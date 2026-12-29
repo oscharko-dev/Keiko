@@ -37,7 +37,6 @@ import type {
 import {
   CODING_CONTEXT_BUDGETS,
   CODING_CONTEXT_SCHEMA_VERSION,
-  toCodingContextWirePack,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-context";
 import {
   EDITOR_INLINE_COMPLETION_SCHEMA_VERSION,
@@ -55,8 +54,7 @@ import { newCorrelationId } from "../correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import { readJsonObject, resolveRequestRoot, runFilesHandler } from "../files.js";
 import { MODEL_AS_YOU_TYPE_TIMEOUT_MS } from "./asYouTypeTimeout.js";
-import { assembleCodingContext } from "./codingContext.js";
-import { recordCodingContextEvidence } from "./codingContextEvidence.js";
+import { assembleRecordedCodingContext } from "./codingContextEvidence.js";
 import { recordEditorCompletionModelEvidence } from "./completionModelEvidence.js";
 import { recordInlineCompletionTelemetryEvidence } from "./inlineCompletionTelemetryEvidence.js";
 import { clientAbortSignal, resolveOverlayPath } from "./languageRoutes.js";
@@ -376,23 +374,11 @@ async function runElectedInlineModel(ctx: ElectedInlineModelContext): Promise<In
   // Pin provider state before context assembly yields: selection and invocation must describe the
   // same runtime-config generation when gateway setup completes concurrently.
   const chat = ctx.chatFactory(ctx.config, ctx.modelId);
-  const pack = await assembleCodingContext(buildContextRequest(ctx.request), {
-    editorOperation: "inline-completion",
-    deps: ctx.deps,
-    realRoot: ctx.realRoot,
-    fs: ctx.fs,
-    signal: ctx.signal,
-    nowMs: ctx.nowMs,
-    budgetBytes: effectiveContextBudgetBytes(ctx.request),
-    // The git context calls the git routes in-process; without the id their failure lines are
-    // orphaned under UNKNOWN_CORRELATION_ID (AGENTS.md §8 Rule 1). #3357.
-    correlationId: ctx.correlationId,
-  });
-  recordCodingContextEvidence(
-    ctx.deps.evidenceStore,
-    strictRedactor(ctx.deps),
-    toCodingContextWirePack(pack),
-    ctx.nowMs,
+  const pack = await assembleRecordedCodingContext(
+    buildContextRequest(ctx.request),
+    ctx,
+    "inline-completion",
+    effectiveContextBudgetBytes(ctx.request),
   );
   const generationInput = inlineGenerationInput(ctx, pack);
   const reservation = reserveInlineCompletion(ctx, generationInput);

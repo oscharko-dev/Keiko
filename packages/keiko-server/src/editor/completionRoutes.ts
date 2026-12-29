@@ -36,7 +36,6 @@ import type {
 import {
   CODING_CONTEXT_SCHEMA_VERSION,
   CODING_CONTEXT_BUDGETS,
-  toCodingContextWirePack,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-context";
 import { DEFAULT_LANGUAGE_SERVICE_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/language-service";
 import {
@@ -52,8 +51,7 @@ import { errorBody, type RouteContext, type RouteResult } from "../routes.js";
 import { currentGateway, currentGatewayConfig, type UiHandlerDeps } from "../deps.js";
 import { readJsonObject, resolveRequestRoot, runFilesHandler } from "../files.js";
 import { MODEL_AS_YOU_TYPE_TIMEOUT_MS } from "./asYouTypeTimeout.js";
-import { assembleCodingContext } from "./codingContext.js";
-import { recordCodingContextEvidence } from "./codingContextEvidence.js";
+import { assembleRecordedCodingContext } from "./codingContextEvidence.js";
 import { recordEditorCompletionModelEvidence } from "./completionModelEvidence.js";
 import {
   clientAbortSignal,
@@ -378,23 +376,11 @@ async function runElectedModel(ctx: ElectedModelContext): Promise<ModelTierOutco
   // Resolve the gateway before the first await so model selection and provider state belong to one
   // runtime-config generation even if setup replaces the live configuration during context intake.
   const chat = ctx.chatFactory(ctx.config, ctx.modelId);
-  const pack = await assembleCodingContext(buildContextRequest(ctx.request), {
-    editorOperation: "completion",
-    deps: ctx.deps,
-    realRoot: ctx.realRoot,
-    fs: ctx.fs,
-    signal: ctx.signal,
-    nowMs: ctx.nowMs,
-    budgetBytes: effectiveContextBudgetBytes(ctx.request),
-    // The git context calls the git routes in-process; without the id their failure lines are
-    // orphaned under UNKNOWN_CORRELATION_ID (AGENTS.md §8 Rule 1).
-    correlationId: ctx.correlationId,
-  });
-  recordCodingContextEvidence(
-    ctx.deps.evidenceStore,
-    strictRedactor(ctx.deps),
-    toCodingContextWirePack(pack),
-    ctx.nowMs,
+  const pack = await assembleRecordedCodingContext(
+    buildContextRequest(ctx.request),
+    ctx,
+    "completion",
+    effectiveContextBudgetBytes(ctx.request),
   );
   const generationInput = completionGenerationInput(ctx, pack);
   const reservation = reserveModelCompletion(ctx, generationInput);
