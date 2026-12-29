@@ -616,7 +616,11 @@ pod is then `stale`, not `ready`, and needs processing until a sync has read its
 a pod whose only documents with text could not be indexed: a succeeded run does not make it `ready`. A pod whose only source is a
 Jira or Confluence connection has no folder a run could read: the interface offers it Start sync in
 place of Process now, Try again and Continue. A direct full rebuild or full re-embed of a
-connector-only Pod answers HTTP 409 with guidance to use Sync and preserves the existing index. A
+connector-only Pod answers HTTP 409 with guidance to use Sync and preserves the existing index.
+Sync indexes the passages without generating retrieval context. Technical details explain this
+limit in place of the retrieval controls. A contextual retrieval PATCH returns HTTP 409 before
+saving any field. Stored preferences stay on record while only Sync fills the Pod. They and the
+environment default contribute no rebuild prompts during that time. A
 running Sync can be paused from the hub or the Pod page after a window reload or a switch to an
 already open window. Both views get the active job for the current Pod connection from the server
 and confirm the same job before showing Pause. A change of

@@ -993,6 +993,33 @@ describe.each([
 // ---------------------------------------------------------------------------
 
 describe("CapsuleDetail — contextual retrieval section", () => {
+  it.each([
+    ["en", englishT, { connectorAuthRef: "approved-connector" }],
+    ["de", germanT, { connectorOnly: true }],
+  ] as const)(
+    "explains why a connected pod cannot save retrieval settings in %s",
+    async (locale, t, binding) => {
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      await loadLocaleMessages(locale);
+      render(
+        <I18nProvider>
+          <CapsuleDetail fetchDetailImpl={resolveDetail({ ...FULL_DETAIL, ...binding })} />
+        </I18nProvider>,
+      );
+      const user = userEvent.setup();
+      await openAdvanced(user, t);
+      await openTechRow(user, "context");
+      const row = await screen.findByTestId("pod-tech-context");
+      expect(row).toHaveTextContent(t("localKnowledge.detail.context.connector"));
+      expect(row).toHaveTextContent(t("localKnowledge.detail.context.status.unavailable"));
+      expect(within(row).queryByRole("checkbox")).toBeNull();
+      expect(
+        within(row).queryByRole("button", { name: t("localKnowledge.detail.context.save") }),
+      ).toBeNull();
+      expect(row).not.toHaveTextContent(t("localKnowledge.detail.context.description"));
+    },
+  );
+
   it("renders disabled contextual retrieval controls and the re-index cost hint by default", async () => {
     const user = userEvent.setup();
     render(<CapsuleDetail fetchDetailImpl={resolveDetail()} />);
