@@ -377,6 +377,7 @@ async function runElectedInlineModel(ctx: ElectedInlineModelContext): Promise<In
   // same runtime-config generation when gateway setup completes concurrently.
   const chat = ctx.chatFactory(ctx.config, ctx.modelId);
   const pack = await assembleCodingContext(buildContextRequest(ctx.request), {
+    editorOperation: "inline-completion",
     deps: ctx.deps,
     realRoot: ctx.realRoot,
     fs: ctx.fs,

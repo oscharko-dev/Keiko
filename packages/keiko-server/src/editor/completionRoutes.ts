@@ -379,6 +379,7 @@ async function runElectedModel(ctx: ElectedModelContext): Promise<ModelTierOutco
   // runtime-config generation even if setup replaces the live configuration during context intake.
   const chat = ctx.chatFactory(ctx.config, ctx.modelId);
   const pack = await assembleCodingContext(buildContextRequest(ctx.request), {
+    editorOperation: "completion",
     deps: ctx.deps,
     realRoot: ctx.realRoot,
     fs: ctx.fs,

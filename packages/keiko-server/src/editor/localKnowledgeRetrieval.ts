@@ -31,23 +31,30 @@ import {
   knowledgeEmbeddingEpochIsCurrent,
 } from "../knowledge-embedding-epoch.js";
 
+export type EditorContextOperation =
+  | "context"
+  | "completion"
+  | "test-generation"
+  | "inline-completion";
+
 function editorScopeChanged(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
-  operation: string,
+  operation: EditorContextOperation | "local-knowledge/retrieve",
+  refused: boolean,
 ): KnowledgeEmbeddingEpochChanged {
   const error = new KnowledgeEmbeddingEpochChanged();
   emitServerDiagnostic(deps.diagnostics, {
     ...serverDiagnosticFromError({
       correlationId: correlationIdOrUnknown(correlationId),
-      operation,
+      operation: `POST /api/editor/${operation}`,
       source: "editor.knowledge.embedding-epoch-changed",
       error,
       redact: () => "editor-knowledge-scope-changed",
     }),
     errorClass: "invalid-request",
-    diagnosticOutcome: "request-refused",
-    httpStatus: 409,
+    diagnosticOutcome: refused ? "request-refused" : "routine",
+    ...(refused ? { httpStatus: 409 } : {}),
   });
   return error;
 }
@@ -58,11 +65,17 @@ export function checkEditorKnowledgeEpoch(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
   epoch: KnowledgeEmbeddingEpoch,
+  operation: EditorContextOperation,
 ): void {
   const env = openStoreForDeps(deps);
   try {
     if (knowledgeEmbeddingEpochIsCurrent(deps, env.store, epoch)) return;
-    const error = editorScopeChanged(deps, correlationId, "POST /api/editor/context");
+    const error = editorScopeChanged(
+      deps,
+      correlationId,
+      operation,
+      operation === "context" || operation === "test-generation",
+    );
     throw new FilesError(409, error.code, error.message);
   } finally {
     env.close();
@@ -102,7 +115,7 @@ export async function retrieveEditorLocalKnowledge(
   queryText: string,
   signal: AbortSignal,
   correlationId: string | undefined,
-  operation = "POST /api/editor/local-knowledge/retrieve",
+  operation: EditorContextOperation | "local-knowledge/retrieve" = "local-knowledge/retrieve",
 ): Promise<EditorLocalKnowledgeOutcome> {
   const selected = selectedCapsulesForScope(scope, store);
   if ("status" in selected) {
@@ -133,7 +146,12 @@ export async function retrieveEditorLocalKnowledge(
   );
   // The model or its index can change while retrieval is waiting for the provider.
   if (!knowledgeEmbeddingEpochIsCurrent(deps, store, epoch)) {
-    const changed = editorScopeChanged(deps, correlationId, operation);
+    const changed = editorScopeChanged(
+      deps,
+      correlationId,
+      operation,
+      operation === "local-knowledge/retrieve",
+    );
     return { kind: "not-ready", reason: changed.code, message: changed.message };
   }
   return {

@@ -16,7 +16,7 @@ import {
 import type { GatewayConfig } from "@oscharko-dev/keiko-model-gateway";
 import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 import type { KnowledgeEmbeddingEpoch } from "../knowledge-embedding-epoch.js";
-import { checkEditorKnowledgeEpoch } from "./localKnowledgeRetrieval.js";
+import { checkEditorKnowledgeEpoch, type EditorContextOperation } from "./localKnowledgeRetrieval.js";
 import { currentGatewayConfig, type UiHandlerDeps } from "../deps.js";
 import { rerankSelection } from "../grounded-rerank-facade.js";
 import {
@@ -47,6 +47,7 @@ const CONNECTED_CONTEXT_ORDER = 5;
 const DEFERRED_CONTEXT_ORDER_BASE = 6;
 
 export interface AssembleCodingContextDeps {
+  readonly editorOperation?: EditorContextOperation;
   readonly deps: UiHandlerDeps;
   readonly realRoot: string;
   readonly fs: WorkspaceFs;
@@ -247,6 +248,7 @@ export async function assembleCodingContext(
   let epoch: KnowledgeEmbeddingEpoch | undefined;
   const providerContext: ProviderContext = {
     ...buildProviderContext(context, budget, currentTimeMs),
+    editorOperation: context.editorOperation ?? "context",
     onKnowledgeRead: (captured) => {
       epoch = captured;
     },
@@ -267,7 +269,12 @@ export async function assembleCodingContext(
   const hasKnowledge = pack.excerpts.some(({ citation }) => citation.sourceKind === "local-knowledge");
   const check = (): void => {
     if (epoch !== undefined && hasKnowledge) {
-      checkEditorKnowledgeEpoch(context.deps, context.correlationId, epoch);
+      checkEditorKnowledgeEpoch(
+        context.deps,
+        context.correlationId,
+        epoch,
+        context.editorOperation ?? "context",
+      );
     }
   };
   check();

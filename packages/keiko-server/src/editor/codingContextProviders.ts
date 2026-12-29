@@ -80,6 +80,7 @@ import {
 import { editorAgentRegistry } from "./agentSessionRegistry.js";
 import {
   buildLocalKnowledgeScope,
+  type EditorContextOperation,
   retrieveEditorLocalKnowledge,
 } from "./localKnowledgeRetrieval.js";
 
@@ -100,6 +101,7 @@ export interface ProviderOutcome {
 }
 
 export interface ProviderContext {
+  readonly editorOperation?: EditorContextOperation;
   readonly onKnowledgeRead?: (epoch: KnowledgeEmbeddingEpoch) => void;
   readonly deps: UiHandlerDeps;
   readonly realRoot: string;
@@ -866,7 +868,7 @@ export async function runLocalKnowledgeProvider(
       query,
       ctx.signal,
       ctx.correlationId,
-      "POST /api/editor/context",
+      ctx.editorOperation ?? "context",
     );
     if (outcome.kind === "conflict") {
       return { excerpts: [], omission: omission("local-knowledge", "denied") };
