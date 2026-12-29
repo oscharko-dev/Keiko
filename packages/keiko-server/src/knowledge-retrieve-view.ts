@@ -6,6 +6,7 @@
 
 import {
   getCapsule,
+  QualityIntelligenceHandoff,
   readCappedCitationExcerpt,
   type CappedExcerpt,
   searchVectorsForScope,
@@ -30,6 +31,8 @@ import { sha256Hex } from "@oscharko-dev/keiko-security";
 import { excerptRedactor } from "./content-redactor.js";
 import type { GroundingLimits } from "./deps.js";
 import {
+  knowledgeDigest,
+  knowledgeDocumentIdentity,
   knowledgeDocumentRevision,
   knowledgeDocumentScope,
   readKnowledgeDocumentPassage,
@@ -173,24 +176,76 @@ interface PassageProjection {
   readonly proof: KnowledgeDocumentReadProof;
 }
 
+// A turn may last hours. Keep only documents the current content policy left intact, up to
+// one whole-document read in total. Every delivered quote still carries the original text
+// proof through knowledgeDocumentReadsStillCurrent, including hits with unchanged metadata.
+const turnProjections = new WeakMap<KnowledgeRetrievalTurn, Map<string, PassageProjection>>();
+
+function rememberedProjection(
+  environment: KnowledgeToolEnvironment,
+  document: SnapshotDocument,
+  turn: KnowledgeRetrievalTurn,
+): PassageProjection | undefined {
+  const { snapshot, store, reuseGuard } = environment;
+  if (reuseGuard === undefined) return readProjection(environment, document);
+  const key = knowledgeDigest(
+    JSON.stringify([snapshot.selection, document.capsuleId, document.documentId, reuseGuard()]),
+  );
+  const previous = turnProjections.get(turn)?.get(key);
+  if (previous !== undefined) {
+    const current = knowledgeDocumentIdentity(store, snapshot.scopes, document);
+    if (
+      current !== undefined &&
+      current.sourceId === previous.proof.sourceId &&
+      knowledgeDocumentRevision(previous.proof.selected) === knowledgeDocumentRevision(document)
+    )
+      return previous;
+  }
+  const whole = readProjection(environment, document);
+  if (whole !== undefined && whole.source === whole.projected) rememberProjection(turn, key, whole);
+  return whole;
+}
+
+function rememberProjection(
+  turn: KnowledgeRetrievalTurn,
+  key: string,
+  whole: PassageProjection,
+): void {
+  const saved = turnProjections.get(turn) ?? new Map<string, PassageProjection>();
+  saved.delete(key);
+  saved.set(key, whole);
+  turnProjections.set(turn, saved);
+  let chars = 0;
+  let documents = 0;
+  for (const [id, entry] of [...saved].reverse()) {
+    chars += entry.source.length;
+    documents += 1;
+    if (
+      chars > QualityIntelligenceHandoff.SCOPE_DOCUMENT_CHARS_MAX ||
+      documents > KNOWLEDGE_RETRIEVE_PASSAGES_MAX
+    )
+      saved.delete(id);
+  }
+}
+
+function readProjection(
+  environment: KnowledgeToolEnvironment,
+  document: SnapshotDocument,
+): PassageProjection | undefined {
+  const read = readKnowledgeDocumentText(environment.store, environment.snapshot.scopes, document);
+  if (read === undefined) return undefined;
+  return { source: read.text, projected: environment.redact(read.text), proof: read.proof };
+}
+
 function projectionOf(
   environment: KnowledgeToolEnvironment,
   document: SnapshotDocument,
   projections: Projections,
+  turn: KnowledgeRetrievalTurn,
 ): PassageProjection | undefined {
-  const key = String(document.documentId);
+  const key = JSON.stringify([document.capsuleId, document.documentId]);
   if (!projections.has(key)) {
-    const read = readKnowledgeDocumentText(
-      environment.store,
-      environment.snapshot.scopes,
-      document,
-    );
-    projections.set(
-      key,
-      read === undefined
-        ? undefined
-        : { source: read.text, projected: environment.redact(read.text), proof: read.proof },
-    );
+    projections.set(key, rememberedProjection(environment, document, turn));
   }
   return projections.get(key);
 }
@@ -221,12 +276,13 @@ function safeExcerpt(
   reference: Reference,
   document: SnapshotDocument | undefined,
   projections: Projections,
+  turn: KnowledgeRetrievalTurn,
   passageChars: number,
 ): (CappedExcerpt & { readonly proof: KnowledgeDocumentReadProof }) | undefined {
   if (document === undefined) return undefined;
   const { store, redact, deps, snapshot } = environment;
   const { citation } = reference;
-  const whole = projectionOf(environment, document, projections);
+  const whole = projectionOf(environment, document, projections, turn);
   if (whole === undefined)
     return readKnowledgeDocumentPassage(
       store,
@@ -257,10 +313,11 @@ function passageFields(
   const { citation } = reference;
   const id = passageId(reference);
   const document = snapshot.documents.find(
-    (candidate) => String(candidate.documentId) === String(citation.documentId),
+    (candidate) =>
+      candidate.capsuleId === reference.capsuleId && candidate.documentId === citation.documentId,
   );
   const where = location(citation);
-  const text = safeExcerpt(environment, reference, document, projections, passageChars);
+  const text = safeExcerpt(environment, reference, document, projections, turn, passageChars);
   const fields: CatalogJsonObject = {
     passageId: id,
     documentName: redact(citation.safeDisplayName).slice(0, 180),
@@ -627,8 +684,8 @@ function fittedPassages(
   turn: KnowledgeRetrievalTurn,
   references: readonly Reference[],
   size: PageSize,
+  projections: Projections,
 ): Page {
-  const projections: Projections = new Map();
   const passages = references.map((reference) =>
     passageFields(environment, reference, turn, projections, size.passageChars),
   );
@@ -667,10 +724,11 @@ function nextPage(
 ): Page {
   const { count } = size;
   const unseen = (reference: Reference): boolean => !turn.seen.has(passageId(reference));
-  const best = fittedPassages(environment, turn, ranked.slice(0, count), size);
+  const projections: Projections = new Map();
+  const best = fittedPassages(environment, turn, ranked.slice(0, count), size, projections);
   if (best.references.some(unseen)) return best;
   const next = ranked.filter(unseen).slice(0, count);
-  return next.length === 0 ? best : fittedPassages(environment, turn, next, size);
+  return next.length === 0 ? best : fittedPassages(environment, turn, next, size, projections);
 }
 
 /** Records only text that reached the model and keeps the best delivered copy under its marker. */

@@ -1,7 +1,7 @@
 import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import type { ExcerptRedactor } from "@oscharko-dev/keiko-local-knowledge";
-import { deepRedactStrings, redact, redactContent } from "@oscharko-dev/keiko-security";
+import { deepRedactStrings, redact, redactContent, sha256Hex } from "@oscharko-dev/keiko-security";
 import type { Redactor, UiHandlerDeps } from "./deps.js";
 import { currentRedactionSecrets } from "./redaction-secrets.js";
 
@@ -32,12 +32,27 @@ export function strictRedactor(deps: UiHandlerDeps): Redactor {
 
 /** Projects private Chat content under the deployment policy, never diagnostics or evidence. */
 export function currentContentRedactor(deps: UiHandlerDeps): Redactor {
-  if (deploymentContentPolicy(deps) === "redact") return deps.redactor;
+  return currentContentProjection(deps).redact;
+}
+
+/** Only the built-in projection has a known, immutable set of inputs for a managed read. */
+export function currentContentProjection(deps: UiHandlerDeps): {
+  readonly redact: Redactor;
+  readonly reuseGuard?: () => string;
+} {
+  if (deploymentContentPolicy(deps) === "redact") return { redact: deps.redactor };
   const secrets = currentRedactionSecrets(deps);
-  return (value: unknown): unknown =>
-    deepRedactStrings(value, (text) => redactContent(text, "preserve", secrets), {
-      keepFixedValues: true,
-    });
+  let stamp: string | undefined;
+  return {
+    redact: (value: unknown): unknown =>
+      deepRedactStrings(value, (text) => redactContent(text, "preserve", secrets), {
+        keepFixedValues: true,
+      }),
+    reuseGuard: () => {
+      stamp ??= sha256Hex(JSON.stringify(secrets));
+      return stamp;
+    },
+  };
 }
 
 /** What masks a Pod passage for a provider: `redact`, with the deployment's secrets beside it. */

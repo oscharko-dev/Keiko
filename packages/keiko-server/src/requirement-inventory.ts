@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 
 import type { UiHandlerDeps } from "./deps.js";
-import { currentContentRedactor } from "./content-redactor.js";
+import { currentContentProjection } from "./content-redactor.js";
 import { withRefusedSources } from "./local-knowledge-source-access.js";
 import type {
   CapsuleSetId,
@@ -605,10 +605,20 @@ function rememberTurn(key: string, entry: TurnEntry): void {
 
 /** The Chat content policy's redactor as a string function. */
 export function contentRedact(deps: UiHandlerDeps): (value: string) => string {
-  const redactor = currentContentRedactor(deps);
-  return (value) => {
-    const redacted = redactor(value);
-    return typeof redacted === "string" ? redacted : "";
+  return contentProjection(deps).redact;
+}
+
+export function contentProjection(deps: UiHandlerDeps): {
+  readonly redact: (value: string) => string;
+  readonly reuseGuard?: () => string;
+} {
+  const projection = currentContentProjection(deps);
+  return {
+    ...projection,
+    redact: (value) => {
+      const redacted = projection.redact(value);
+      return typeof redacted === "string" ? redacted : "";
+    },
   };
 }
 
