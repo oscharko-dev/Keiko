@@ -167,3 +167,29 @@ it("counts a resumable page commit but skips a terminal failure and small files"
   expect(row?.resumableDocuments).toBe(1);
   expect(row).not.toHaveProperty("largeDocument");
 });
+
+it("keeps a damaged live run from blocking a resumable neighbour", () => {
+  job(a, "job-active");
+  job(b, "job-other");
+  localKnowledgeIndexingRegistry.start(String(a));
+  localKnowledgeIndexingRegistry.attachJobId(String(a), "job-active");
+  store._internal.db
+    .prepare("UPDATE indexing_jobs SET source_ids_json = ? WHERE id = ?")
+    .run("{", "job-active");
+
+  recoverAbandonedIndexingJobs(store);
+  const runs = capsuleRunSummaries(store);
+  expect(runs.get(a)).toMatchObject({ status: "running" });
+  expect(runs.get(a)).not.toHaveProperty("resumeJobId");
+  expect(runs.get(b)?.resumeJobId).toBe("job-other");
+});
+
+it("requires a fresh start for an abandoned run with unreadable source metadata", () => {
+  job(a, "job-abandoned");
+  store._internal.db
+    .prepare("UPDATE indexing_jobs SET source_ids_json = ? WHERE id = ?")
+    .run("{", "job-abandoned");
+  expect(capsuleRunSummaries(store).get(a)).not.toHaveProperty("resumeJobId");
+  recoverAbandonedIndexingJobs(store);
+  expect(capsuleRunSummaries(store).get(a)?.status).toBe("failed");
+});

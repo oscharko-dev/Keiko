@@ -183,8 +183,16 @@ export function isJobCancellationRequested(db: DatabaseSync, id: string): boolea
 }
 
 // ─── Row → IndexingJobRecord ──────────────────────────────────────────────────
+// Invalid scope cannot authorize a resume. Treat broken JSON like a malformed array so a
+// single damaged row cannot keep an unrelated Pod from opening.
 export function parseSourceIds(json: string): readonly KnowledgeSourceId[] {
-  const parsed: unknown = JSON.parse(json);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch (error) {
+    if (error instanceof SyntaxError) return [];
+    throw error;
+  }
   if (
     !Array.isArray(parsed) ||
     !parsed.every(
