@@ -1164,7 +1164,7 @@ signed admission and Windows admission of that archive. Use the clean tag checko
 same proof refs again before recovery. Refuse an unavailable or expired proof.
 
 ```bash
-export KEIKO_RELEASE_MAC_PROOFS="$RUNNER_TEMP/mac-release.json"
+export KEIKO_RELEASE_MAC_PROOFS="$(mktemp -d)/mac-release.json"
 node scripts/collect-release-mac-proofs.mjs "$KEIKO_RELEASE_MAC_PROOFS"
 ```
 

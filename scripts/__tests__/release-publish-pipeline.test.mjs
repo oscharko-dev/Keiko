@@ -91,6 +91,13 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       });
     }
 
+    it("refuses to reserve over a foreign draft before the first write", () => {
+      lastRun = reservePhase({ initState: { resumableDraft: true } });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("draft");
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
     it("refuses an already served version before reserving another GitHub draft", () => {
       lastRun = reservePhase({
         initState: { published: true, tagged: true, previousLatest: "v0.0.1" },
@@ -124,6 +131,29 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
           ...change,
         });
       }
+      it.each([
+        [
+          "another npm root",
+          { releaseProofDamage: { productSha256: "f".repeat(64) } },
+          "package digest",
+        ],
+        [
+          "another signing key",
+          {
+            qualificationEnv: {
+              ...ACTIVE_NPM_PUBLISHER_OIDC_ENV,
+              KEIKO_PORTABLE_RELEASE_SIGNING_KEY: "invalid",
+            },
+          },
+          "not a usable",
+        ],
+      ])("refuses npm-first on %s before the first write", (_label, damage, reason) => {
+        lastRun = registryPhase(damage);
+        expect(lastRun.status).toBe(1);
+        expect(lastRun.stderr).toContain(reason);
+        expectNoPublicationSideEffect(lastRun.calls);
+      });
+
       it("refuses a replaced ownership statement before the registry write", () => {
         const reserved = protectedDraft();
         lastRun = registryPhase({
@@ -235,30 +265,6 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
         });
       });
     });
-    it.each([
-      [
-        "another npm root",
-        { releaseProofDamage: { productSha256: "f".repeat(64) } },
-        "package digest",
-      ],
-      [
-        "another signing key",
-        {
-          qualificationEnv: {
-            ...ACTIVE_NPM_PUBLISHER_OIDC_ENV,
-            KEIKO_PORTABLE_RELEASE_SIGNING_KEY: "invalid",
-          },
-        },
-        "not a usable",
-      ],
-      ["a foreign draft", { initState: { resumableDraft: true } }, "draft"],
-    ])("refuses npm-first on %s before the first write", (_label, damage, reason) => {
-      lastRun = reservePhase(damage);
-      expect(lastRun.status).toBe(1);
-      expect(lastRun.stderr).toContain(reason);
-      expectNoPublicationSideEffect(lastRun.calls);
-    });
-
     it.each([
       ["missing fresh receipt", { receipt: null }, "missing Apple silicon runtime receipt"],
       ["clock far ahead", { at: "2099-01-01T00:00:00.000Z" }, "invalid proof date"],

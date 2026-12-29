@@ -1751,6 +1751,9 @@ function publishStepsGate(steps) {
     (step) => step.name === "Build workspace packages for publisher imports",
   );
   const publishIndex = steps.findIndex((step) => step.name === "Publish package");
+  const completion = steps.findIndex(
+    (step) => step.run === 'npm run release:publish -- --tag "$NPM_DIST_TAG" --complete-portable',
+  );
   return (
     buildIndex >= 0 &&
     publishIndex > buildIndex &&
@@ -1758,10 +1761,8 @@ function publishStepsGate(steps) {
     unconditionalStep(steps[buildIndex]) &&
     steps[publishIndex]?.run === 'npm run release:publish -- --tag "$NPM_DIST_TAG" --npm-first' &&
     steps.findIndex((entry) => entry.id === "portable_assets") > publishIndex &&
-    steps.findIndex(
-      (entry) =>
-        entry.run === 'npm run release:publish -- --tag "$NPM_DIST_TAG" --complete-portable',
-    ) > publishIndex
+    completion > publishIndex &&
+    unconditionalStep(steps[completion])
   );
 }
 
@@ -1868,6 +1869,19 @@ describe("customer-shape publish gate", () => {
     );
     if (step === undefined) throw new Error("publisher build step missing");
     step.if = "false";
+    expect(executableGate(stringify(modified))).toBe(false);
+  });
+
+  it.each([
+    ["if", "false"],
+    ["continue-on-error", true],
+  ])("rejects a portable completion step with a %s override", (property, value) => {
+    const modified = parse(workflow);
+    const step = modified.jobs.publish.steps.find(
+      (candidate) => candidate.name === "Publish only the verified complete portable release",
+    );
+    if (step === undefined) throw new Error("portable completion step missing");
+    step[property] = value;
     expect(executableGate(stringify(modified))).toBe(false);
   });
 
