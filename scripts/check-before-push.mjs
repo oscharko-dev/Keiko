@@ -476,15 +476,17 @@ function runWorkflowScan(workflows, { cwd }) {
 }
 
 /** The complete set of workflows, including those with no PR trigger, can affect the scan. */
-export function extraAnalysis(cwd, base, git) {
+export function extraAnalysis(cwd, base, git, group = "analysis") {
   const paths = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD");
   if (paths === undefined) throw new Error("Cannot determine the CodeQL input languages");
   const changed = paths.split("\0").filter(Boolean);
   const run = (name, args) => spawnSync(executableFor(name, cwd), args, {
     cwd, encoding: "utf8", maxBuffer: 2 ** 26, stdio: ["ignore", "pipe", "pipe"],
   });
+  if (group === "codeql") return codeqlChecks(cwd, changed, run);
   const actionlint = workflowChecks(cwd, changed, run);
   console.log(`actionlint ${actionlint} and githubactions:S7631 passed`);
+  if (group === "workflows") return { actionlint };
   return { actionlint, queries: codeqlChecks(cwd, changed, run) };
 }
 
@@ -686,7 +688,29 @@ function needed(planned, affected, elsewhere) {
   return { git: packages, linuxTools, sandbox: packages || evaluation };
 }
 
+export function scanGroup(argv, cwd, git = gitIn(cwd)) {
+  const [, group, since = "origin/dev"] = argv;
+  if (!["workflows", "codeql", "analysis"].includes(group) || argv.length > 3) {
+    throw new Error("Expected --group workflows|codeql|analysis [base]");
+  }
+  if (uncommitted(git)) throw new Error("Commit the working tree before scanning.");
+  const base = git("merge-base", "--", since, "HEAD");
+  const head = git("rev-parse", "HEAD");
+  if (!head || !base) throw new Error("Cannot determine the scan range");
+  const result = extraAnalysis(cwd, base, git, group);
+  if (group !== "codeql") {
+    const scan = runWorkflowScan(readWorkflows(cwd), { cwd });
+    if (scan.unavailable || scan.failed.length) throw new Error(scan.unavailable ?? WORKFLOW_SCAN);
+  }
+  if (git("rev-parse", "HEAD") !== head || uncommitted(git)) {
+    throw new Error("Candidate changed during analysis");
+  }
+  console.log(JSON.stringify({ group, base, head, result }));
+  return 0;
+}
+
 export async function main(argv, cwd, { machine = machineProblems, analyze = extraAnalysis } = {}) {
+  if (argv[0] === "--group") return scanGroup(argv, cwd);
   const workflows = readWorkflows(cwd);
   const online = serviceCommands(workflows);
   const planned = plan(workflowCommands(workflows), process.arch, online);

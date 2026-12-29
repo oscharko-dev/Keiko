@@ -41,6 +41,26 @@ The headline says `PASSED: every job` only when nothing was left unchecked. Othe
 CHECKED`, never under `PASSED`. A job whose condition is false is listed under `SKIPPED`, so every job of
 the triggered workflows is accounted for. With `--job`, the jobs left out are one line with their number.
 
+## Standalone analysis before a push
+
+Run from a clean committed checkout with dependencies installed.
+
+```bash
+npm run check:before-push -- --group analysis
+npm run check:before-push -- --group workflows origin/dev
+npm run check:before-push -- --group codeql origin/dev
+```
+
+The first invocation runs both groups. The optional last argument supplies the base revision.
+The workflow group checks the CI actionlint version on PATH and runs the pinned offline zizmor
+audit over the checkout. The checkout check examines every job in a changed workflow with a
+privileged trigger, even a job whose own condition rules out that event. CodeQL uses the default
+bundle pinned for the two CI languages, materializes tracked sources including tests and times
+each selected language. A missing tool, analysis error, incomplete SARIF or reported alert
+stops the command. Local analysis considers the whole database for each affected language.
+The hosted comparison can distinguish older alerts. These groups can run before the independent
+review. Each group reports only its own verdict.
+
 ## The quick check
 
 `npm run check:before-push` is red unless the local review of exactly the pushed content is recorded

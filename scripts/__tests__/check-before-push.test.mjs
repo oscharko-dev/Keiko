@@ -25,6 +25,7 @@ import {
   otherStepReasons,
   gitIn as checkGit,
   main as beforePush,
+  scanGroup,
   plan,
   PREPARATION,
   runsAlone,
@@ -1219,5 +1220,16 @@ describe("the workflow steps with no npm or node command", () => {
       otherSteps([readFileSync(join(folder, name), "utf8")]),
     );
     expect(found.filter((step, index) => found.indexOf(step) !== index)).toEqual([]);
+  });
+});
+
+
+describe("standalone preflight groups", () => {
+  it("refuses an unknown group, a dirty index and an unresolved base before scanning", () => {
+    const git = vi.fn(() => "untracked");
+    expect(() => scanGroup(["--group", "other"], ".", git)).toThrow(/Expected/u);
+    expect(() => scanGroup(["--group", "analysis"], ".", git)).toThrow(/Commit/u);
+    git.mockReturnValueOnce("").mockReturnValueOnce(undefined);
+    expect(() => scanGroup(["--group", "workflows"], ".", git)).toThrow(/range/u);
   });
 });
