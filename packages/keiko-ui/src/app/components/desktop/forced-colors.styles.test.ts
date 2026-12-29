@@ -18,8 +18,13 @@ function forcedStyles(file: string, selector: string): Record<string, string> {
   return styles;
 }
 
-it("pairs the workspace icon with its system background in forced colors", () => {
-  expect(forcedStyles("TaskWorkspaceSwitcher.module.css", ".cmp-ci")).toMatchObject({
+it("pairs the active workspace label with its system background in forced colors", () => {
+  const file = "TaskWorkspaceManager.module.css";
+  expect(forcedStyles(file, ".cmp-meta")).toMatchObject({
+    background: "Canvas",
+    color: "CanvasText",
+  });
+  expect(forcedStyles(file, ".cmp-active")).toMatchObject({
     background: "Highlight",
     color: "HighlightText",
   });
