@@ -268,6 +268,63 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
           expect(lastRun.stderr).toContain("changed before promotion");
           expect(lastRun.calls.some((line) => line.includes("draft=false"))).toBe(false);
         });
+        // A check after the promotion failed, so the release is public and the job runs again.
+        let promoted;
+        function promotedRelease() {
+          if (promoted) return promoted;
+          const { registry, completion } = registryEvidence();
+          const first = runPublish(completion);
+          expect(first.status, first.stderr).toBe(0);
+          const rerun = (attempt, state = {}) => ({
+            ...completion,
+            npmQualificationOptions: {
+              ...completion.npmQualificationOptions,
+              run: {
+                ...completion.npmQualificationOptions.run,
+                run_attempt: registry.draftReceipt.attempt + attempt,
+              },
+            },
+            // GitHub now presents this release as Latest, no longer its predecessor.
+            initState: {
+              ...first.state,
+              previousLatest: undefined,
+              resumableDraft: false,
+              ...state,
+            },
+          });
+          promoted = { registry, rerun };
+          return promoted;
+        }
+        const releaseWrites = (calls) =>
+          calls.filter((line) =>
+            /^(?:gh \["release","(?:create|edit|upload)"|npm \["publish")/u.test(line),
+          );
+        it("repeats the verification of its own public release on a retry, writing nothing", () => {
+          lastRun = runPublish(promotedRelease().rerun(1));
+          expect(lastRun.status, lastRun.stderr).toBe(0);
+          expect(releaseWrites(lastRun.calls)).toEqual([]);
+          expect(lastRun.stdout).toContain("verified and downloaded on published");
+        });
+        it("passes the registry phase of that retry and signs its receipt again", () => {
+          const { registry, rerun } = promotedRelease();
+          const { initState, npmQualificationOptions } = rerun(1);
+          lastRun = reservePhase({
+            signingKeyPair,
+            initState,
+            npmQualificationOptions,
+            draftOwnership: registry.draftOwnership,
+            extraArgs: ["--npm-first"],
+          });
+          expect(lastRun.status, lastRun.stderr).toBe(0);
+          expect(releaseWrites(lastRun.calls)).toEqual([]);
+          expect(lastRun.draftReceipt.release).toEqual(registry.draftReceipt.release);
+        });
+        it("refuses the public release in the attempt that signed it", () => {
+          lastRun = runPublish(promotedRelease().rerun(0));
+          expect(lastRun.status).toBe(1);
+          expect(lastRun.stderr).toContain("original signed draft is missing or changed");
+          expect(releaseWrites(lastRun.calls)).toEqual([]);
+        });
         it("recovers a complete verified draft on an authorized retry", () => {
           const { registry, completion } = registryEvidence();
           const recovery = {

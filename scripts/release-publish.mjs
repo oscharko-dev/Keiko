@@ -1522,7 +1522,8 @@ function matchesHandoff(snapshot, info, claim) {
   return (
     snapshot.id === claim.release.releaseId &&
     snapshot.id === info.id &&
-    snapshot.draft === true &&
+    // Only a retry reads its own release as public; validateDraft and deliveryDraft admit that.
+    snapshot.draft === (info.published !== true) &&
     snapshot.prerelease === false &&
     snapshot.tag === claim.tag &&
     snapshot.target === claim.commit &&
@@ -2810,7 +2811,7 @@ try {
     );
   }
   assertSplitAuthority(rootPackage, qualifiedVersionExists);
-  const releaseInfo = deliveryDraft(uploadsAssets);
+  const releaseInfo = deliveryDraft(uploadsAssets, qualifiedVersionExists === true);
   if (options.reserveDraft) {
     retainAuthorization(rootPackage, releaseInfo);
   } else if (options.completePortable) {
@@ -2880,19 +2881,27 @@ function verifiedDelivery() {
   return claim;
 }
 
-function deliveryDraft(uploadsAssets) {
+function deliveryDraft(uploadsAssets, npmPublished) {
   if (!portableUploadEnabled(options) || (!uploadsAssets && !options.npmFirst)) return undefined;
-  if (options.completePortable) assertReservedDraft(verifiedDelivery());
-  if (options.npmFirst && !options.reserveDraft) assertReservedDraft(readAuthorization());
+  if (options.completePortable) assertReservedDraft(verifiedDelivery(), npmPublished);
+  if (options.npmFirst && !options.reserveDraft)
+    assertReservedDraft(readAuthorization(), npmPublished);
   if (options.reserveDraft) assertDraftBeforeNpm();
   return ensurePortableRelease(rootPackage, options, githubReleaseNotes);
 }
 
+// A later attempt of the same run repeats the checks on the release it already made public. It
+// writes nothing: the published branch of the delivery only verifies.
+function isLaterAttempt(signedAttempt) {
+  return rootPackage.qualifiedRoot.artifacts.releaseRunAttempt > signedAttempt;
+}
+
 // Verify the numeric id before opening an existing draft. Neither the registry
 // phase nor completion can create a replacement.
-function assertReservedDraft(proof) {
+function assertReservedDraft(proof, npmPublished) {
   const view = existingDraft();
-  if (view?.isDraft !== true || view.databaseId !== proof.release.releaseId)
+  const ownPublicRelease = view?.isDraft === false && npmPublished && isLaterAttempt(proof.attempt);
+  if (!(view?.isDraft === true || ownPublicRelease) || view.databaseId !== proof.release.releaseId)
     fail("original signed draft is missing or changed");
 }
 
@@ -2942,7 +2951,9 @@ function assertSameDelivery(receipt, identity) {
 
 function bindOriginalDraft(pkg, draft, record) {
   const recovery = record.attempt < pkg.qualifiedRoot.artifacts.releaseRunAttempt;
-  const identity = validateDraft(pkg, draft, recovery);
+  if (draft.published === true && !recovery)
+    fail("refusing a public release outside a retry of its own run");
+  const identity = validateDraft(pkg, draft, recovery, record.previous);
   if (recovery) identity.attempt = record.attempt;
   assertSameDelivery(record, identity);
   return identity;
@@ -2977,9 +2988,10 @@ function priorLatest(release) {
   return requirePredecessor(prior, release.tag);
 }
 
-function deliveryIdentity(pkg, draft) {
+function deliveryIdentity(pkg, draft, signedPrevious) {
   const { artifacts, integrity, sha256 } = pkg.qualifiedRoot;
-  if (!draft?.draft) fail("split delivery requires the active protected publisher and its draft");
+  if (!draft?.draft && !draft?.published)
+    fail("split delivery requires the active protected publisher and its draft");
   return {
     release: { releaseId: draft.id },
     repository: draft.repo,
@@ -2990,12 +3002,13 @@ function deliveryIdentity(pkg, draft) {
     packageName: pkg.name,
     integrity,
     sha256,
-    previous: priorLatest(draft),
+    // A public release is Latest itself; its predecessor is the one signed before promotion.
+    previous: draft.published === true ? signedPrevious : priorLatest(draft),
   };
 }
 
-function validateDraft(pkg, draft, recovery = false) {
-  const identity = deliveryIdentity(pkg, draft);
+function validateDraft(pkg, draft, recovery = false, signedPrevious = undefined) {
+  const identity = deliveryIdentity(pkg, draft, signedPrevious);
   const remote = jsonFromCommand(
     runGh(["api", "repos/" + draft.repo + "/releases/" + String(draft.id)]),
   );

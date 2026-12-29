@@ -242,7 +242,8 @@ function openExistingPortableRelease(publisher, existing, { latestArgs, notes, r
   const failure = publishedReleaseBodyFailure(tag, view?.body, notes);
   if (failure !== undefined) publisher.fail(failure);
   publisher.log(`GitHub release ${tag} is already published; verifying it.`);
-  return { notes, published: true, repo, tag };
+  const known = view?.databaseId === undefined ? {} : { id: view.databaseId };
+  return { ...known, notes, published: true, repo, tag };
 }
 
 function resumeDraft(publisher, view, { latestArgs, notes, repo, tag }) {

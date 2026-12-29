@@ -801,7 +801,7 @@ function ghReleaseViewStubLines() {
     "  if (state().releaseViewUnreadable) { process.stderr.write('HTTP 502'); process.exit(1); }",
     "  if (state().existingReleaseIsDraft) { writeFileSync(1, JSON.stringify({ isDraft: true, assets: [] })); process.exit(0); }",
     "  if (state().existingEvaluationRelease) { writeFileSync(1, JSON.stringify({ isDraft: false, assets: [{ name: 'keiko-portable-evaluation-manifest.json' }] })); process.exit(0); }",
-    "  if (state().releasePublished) { writeFileSync(1, JSON.stringify({ isDraft: false, body: state().releaseBody, assets: state().uploadedAssets || [] })); process.exit(0); }",
+    "  if (state().releasePublished) { writeFileSync(1, JSON.stringify({ isDraft: false, databaseId: 987654321, body: state().releaseBody, assets: state().uploadedAssets || [] })); process.exit(0); }",
     // A draft an interrupted run of this publisher left behind: resumed under its own title and id.
     "  if (state().resumableDraft) { writeFileSync(1, JSON.stringify({ isDraft: true, name: 'Keiko ' + VERSION, databaseId: 987654321, assets: state().uploadedAssets || [] })); process.exit(0); }",
     "  if (state().publisherDraft) { writeFileSync(1, JSON.stringify({ isDraft: true, assets: state().uploadedAssets || [] })); process.exit(0); }",
