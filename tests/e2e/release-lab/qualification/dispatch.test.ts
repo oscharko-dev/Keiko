@@ -137,7 +137,7 @@ it("keeps publication receipts bound to validated, body-free source evidence", a
 });
 
 it.each([
-  ["LAB-0129", [2, 4, 1]],
+  ["LAB-0129", [2, 2, 1]],
   ["LAB-0132", [6, 12, 3]],
 ])("%s keeps the tag build and the qualifying dispatch of every release", async (id, sizes) => {
   const [runCount = 0, artifactCount = 0, packageCount = 0] = sizes;
@@ -152,7 +152,7 @@ it.each([
       sha256: "2".repeat(64),
     })),
     packages: Array.from({ length: packageCount }, () => "3".repeat(64)),
-    producers: [1, 1, 2],
+    producers: [2],
   };
   const complete = await runCases([id], {}, () => Promise.resolve({ ...passed, publication }));
   expect(complete.rows).toMatchObject([{ status: "passed" }]);
