@@ -22,6 +22,10 @@ import {
   writeFileDigestList,
 } from "./lib/release-prebuild-files.mjs";
 import { reviewedRoot, prebuildOwed, resolveReleasePrebuild } from "./lib/release-prebuild.mjs";
+import {
+  classifyRegistryVersionResult,
+  registryVersionProbeArgs,
+} from "./lib/npm-registry-observation.mjs";
 
 function documentAt(runGit, commit, path) {
   const name = String(commit) + ":" + path;
@@ -35,7 +39,16 @@ function stagedChannel(read, manifest) {
   return publicationChannel(catalog.entries, manifest);
 }
 
-function pullRequestPlan(env, runGit) {
+// An unreadable registry fails the job: guessing "published" would leave the release without files.
+function unpublishedOnNpm(manifest, runCurl) {
+  const probe = registryVersionProbeArgs(manifest, "https://registry.npmjs.org/");
+  const answer = classifyRegistryVersionResult(manifest, runCurl(probe));
+  if (answer.kind === "missing") return true;
+  if (answer.kind === "available") return false;
+  throw new Error("npm could not say whether " + manifest.version + " is published");
+}
+
+function pullRequestPlan(env, runGit, runCurl) {
   const base = (path) => documentAt(runGit, env.KEIKO_BASE_SHA, path);
   const head = (path) => documentAt(runGit, env.KEIKO_BUILD_SHA, path);
   const before = base("package.json");
@@ -45,6 +58,7 @@ function pullRequestPlan(env, runGit) {
     headRepository: env.KEIKO_HEAD_REPOSITORY,
     baseVersion: before.version,
     headVersion: after.version,
+    unpublished: () => unpublishedOnNpm(after, runCurl),
     maintenance: () =>
       before.name === after.name &&
       stagedChannel(base, before) === "next" &&
@@ -85,9 +99,9 @@ function tagPlan(env, runGh, resolver = resolveReleasePrebuild) {
   };
 }
 
-export function releasePrebuildPlan({ env, runGh, runGit }) {
+export function releasePrebuildPlan({ env, runGh, runGit, runCurl }) {
   return env.GITHUB_EVENT_NAME === "pull_request"
-    ? pullRequestPlan(env, runGit)
+    ? pullRequestPlan(env, runGit, runCurl)
     : tagPlan(env, runGh);
 }
 
@@ -155,6 +169,7 @@ export async function main(argv, { env = process.env, runGh = tokenGh(env) } = {
       env,
       runGh,
       runGit: (args) => spawnHostExecutable("git", args),
+      runCurl: (args) => spawnHostExecutable("curl", args),
     }),
   );
 }

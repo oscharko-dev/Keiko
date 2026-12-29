@@ -312,21 +312,26 @@ export function namedReleaseBuild({ runGh, repository, sha, runId }) {
   }
 }
 
-/** Whether a pull request is a release pull request of this repository: a normal cut or a declared maintenance patch. */
+function isMaintenancePatch(base, head) {
+  return head[0] === base[0] && head[1] + 1 === base[1] && head[2] > 0;
+}
+
+/** Whether a pull request is a release pull request of this repository: a normal cut, a correction of a cut npm does not have yet, or a declared maintenance patch. */
 export function prebuildOwed({
   repository,
   headRepository,
   baseVersion,
   headVersion,
   maintenance,
+  unpublished,
 }) {
   const base = parseStableVersion(baseVersion);
   const head = parseStableVersion(headVersion);
-  return (
-    headRepository === repository &&
-    base !== undefined &&
-    head !== undefined &&
-    (compareStableVersions(head, base) > 0 ||
-      (head[0] === base[0] && head[1] + 1 === base[1] && head[2] > 0 && maintenance?.() === true))
-  );
+  if (headRepository !== repository || base === undefined || head === undefined) return false;
+  const step = compareStableVersions(head, base);
+  if (step > 0) return true;
+  // A correction before publication keeps the version, and the tag moves onto its tree, so it owes
+  // the same files as the cut.
+  if (step === 0) return unpublished?.() === true;
+  return isMaintenancePatch(base, head) && maintenance?.() === true;
 }

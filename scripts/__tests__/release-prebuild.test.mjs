@@ -588,6 +588,43 @@ describe("which pull request builds release files", () => {
     );
   });
 
+  // A correction that keeps a version npm does not have yet moves the release tag onto its tree, and
+  // the tag refuses a tree whose pull request built no files.
+  it.each([
+    ["404", "build=true\n"],
+    ["200", "build=false\n"],
+  ])("builds for a correction of an unpublished cut (registry %s)", (status, outputs) => {
+    const env = {
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_REPOSITORY: REPOSITORY,
+      KEIKO_HEAD_REPOSITORY: REPOSITORY,
+      KEIKO_BASE_SHA: RELEASED,
+      KEIKO_BUILD_SHA: HEAD,
+    };
+    const manifest = JSON.stringify({ name: "@scope/keiko", version: "1.14.0" });
+    const probed = [];
+    const runCurl = (args) => {
+      probed.push(args.at(-1));
+      return { status: 0, stdout: status };
+    };
+    const runGit = () => ({ status: 0, stdout: manifest });
+    expect(releasePrebuildPlan({ env, runGit, runCurl }).outputs).toBe(outputs);
+    expect(probed).toEqual(["https://registry.npmjs.org/%40scope/keiko/1.14.0"]);
+  });
+
+  it("fails the plan when npm cannot say whether the version is published", () => {
+    const env = {
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_REPOSITORY: REPOSITORY,
+      KEIKO_HEAD_REPOSITORY: REPOSITORY,
+      KEIKO_BASE_SHA: RELEASED,
+      KEIKO_BUILD_SHA: HEAD,
+    };
+    const runGit = () => ({ status: 0, stdout: '{"name":"keiko","version":"1.14.0"}' });
+    const runCurl = () => ({ status: 0, stdout: "503" });
+    expect(() => releasePrebuildPlan({ env, runGit, runCurl })).toThrow("npm could not say");
+  });
+
   it("fails the plan when git cannot show a version", () => {
     const env = { GITHUB_EVENT_NAME: "pull_request", KEIKO_BASE_SHA: RELEASED };
     const runGit = () => ({ status: 128, stdout: "" });
