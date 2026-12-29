@@ -38,15 +38,21 @@ sandbox confines this run”. The Seatbelt limits in the table above still apply
 processes it knows to end with the run, but cannot confirm that every one has ended. Nothing is
 required.
 
-With the Windows sandbox, the folder a run works in must be on the drive Windows runs from, usually
-`C:`. A run in a folder on another drive or on a network share is refused. This also applies to the
-worktrees Keiko creates: if Keiko's state folder is on another drive, set `KEIKO_STATE_DIR` to a
-folder inside your home folder on the Windows drive, for example
-`C:\Users\<you>\.keiko-c`, and restart Keiko. Keiko does not move your existing data there. If your
-home folder is on another drive, `KEIKO_STATE_DIR` cannot point to the Windows drive: start
-`keiko start` from a folder on that drive without the variable, so the state folder is `.keiko` in it.
-The folder packages and the portable app cannot run a task with the sandbox then. The repository
-itself may stay on another drive when the run works in a new worktree.
+On Windows, a project check that uses the verified Windows sandbox needs its working folder on
+the system volume, the drive where Windows is installed (usually `C:`). If you run the check in
+your own folder, that folder must be on the system volume. If Keiko creates a worktree, the
+worktree must be there. The original repository can stay on another drive. A network share cannot
+serve as the sandbox's working folder.
+
+Keiko creates worktrees under its state folder. For sandboxed checks, set `KEIKO_STATE_DIR` to a
+folder inside your home folder on the system volume, for example `C:\Users\<you>\.keiko-c`, and
+restart Keiko. Keiko does not move your existing data there. If your home folder is on another
+drive, run `keiko start` from a folder on the system volume with the variable unset. Keiko uses
+`.keiko` there. This option requires the command-line installation.
+
+Native Windows Workbench commands use your signed-in account's permissions. When you select an
+ordinary folder, Keiko works in it directly. The sandbox's volume rule applies only to checks
+that use the sandbox.
 
 A project check or governed command ends together with the processes it started, so a dev server
 that a script leaves running is stopped when that step ends. On Windows without the sandbox this is
