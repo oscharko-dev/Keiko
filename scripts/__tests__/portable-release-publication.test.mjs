@@ -285,6 +285,8 @@ describe("openPortableRelease", () => {
       "body=notes",
       "-F",
       "draft=true",
+      "-f",
+      "make_latest=false",
       "-F",
       "prerelease=false",
     ]);

@@ -199,3 +199,22 @@ it("refuses a revert that did not settle on the observed revision", async () => 
     { requestId: expect.any(String), expectedRevision: 7, action: "undo" },
   );
 });
+
+it("keeps the twin's rejection when it arrives during the final snapshot", async () => {
+  const ctx = context("lab");
+  ctx.record = {};
+  const turn = ctx.script.begin("policy");
+  ctx.script.begin = () => turn;
+  startRun.mockResolvedValue("policy");
+  api.mockImplementation(() => {
+    turn.failed = new Error("tool-result");
+    return { state: "succeeded" };
+  });
+  await expect(task(ctx, "policy")).rejects.toThrow("tool-result");
+  expect(ctx.record.probeState).toEqual({
+    state: "succeeded",
+    completed: 0,
+    finished: false,
+    approvals: 0,
+  });
+});

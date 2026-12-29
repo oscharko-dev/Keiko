@@ -394,6 +394,35 @@ describe("command line", () => {
     expect(events).toEqual(["first closed", "second started"]);
   });
 
+  it("publishes the failing seed and module in the check without assertion content", async () => {
+    const file = join(process.cwd(), "tests", "order.test.ts");
+    const result = absolute("order.test.ts", "failed");
+    result.testResults[0].name = file;
+    result.testResults[0].assertionResults[0].fullName = "private content";
+    result.testResults.push({
+      name: join(process.cwd(), "tests", "failed%0a::warning::.test.ts"),
+      status: "failed",
+      assertionResults: [],
+    });
+    const green = absolute("order.test.ts", "passed");
+    green.testResults[0].name = file;
+    const { spawn } = vitestRuns([green, result], (report) => ({
+      status: Number(report === result),
+      signal: null,
+    }));
+    const { lines, log } = capture();
+    expect(
+      await main(["vitest", "--shard", "4/8", "--repeats", "2"], {
+        env: { GITHUB_ACTIONS: "true" },
+        log,
+        spawn,
+      }),
+    ).toBe(1);
+    expect(lines.filter((line) => line.startsWith("::error"))).toEqual([
+      "::error file=tests/order.test.ts::Vitest seed 4002 failed",
+    ]);
+  });
+
   it("reports a test whose verdict changes between seeds as exit 1", async () => {
     const failedExit = (report) => ({
       status: report.testResults[0].assertionResults[0].status === "failed" ? 1 : 0,
@@ -440,7 +469,7 @@ describe("command line", () => {
           [
             { event: "started", id: "done", path: "finished.test.ts" },
             { event: "finished", id: "done" },
-            { event: "started", id: "lost", path: "lost.test.ts" },
+            { event: "started", id: "lost", path: "tests/lost.test.ts" },
             { event: "started", id: "zebra", path: "Zebra.test.ts" },
             { event: "error", message: "Worker exited unexpectedly" },
           ]
@@ -452,17 +481,19 @@ describe("command line", () => {
     };
     const { lines, log } = capture();
     const exit = await cli(["vitest", "--repeats", "3"], {
-      env: {},
+      env: { GITHUB_ACTIONS: "true" },
       log,
       error: log,
       spawn: spawnWithProgress,
     });
     const output = lines.join("\n");
     expect(exit).toBe(2);
+    expect(output).toContain("::error::Vitest seed 1002 incomplete");
     expect(output).toContain("seed 1001");
     expect(output).toContain("AssertionError: first seed");
     expect(output).toContain("seed 1002");
-    expect(output).toContain("- Zebra.test.ts\n- lost.test.ts");
+    expect(output).toContain("::error file=tests/lost.test.ts::Vitest seed 1002 unfinished");
+    expect(output).toContain("- Zebra.test.ts\n- tests/lost.test.ts");
     expect(output).toContain("Worker exited unexpectedly");
     expect(output).not.toContain("finished.test.ts");
     expect(output).toContain("seed 1003");

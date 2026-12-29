@@ -12,7 +12,7 @@
 // Playwright; the executable AC coverage that runs in `ci` lives in the keiko-ui vitest suites.
 
 import { expect, test, type Page, type Response } from "@playwright/test";
-import { openChatComposer } from "./support/chat-composer.js";
+import { openReadyChatComposer } from "./support/ready-chat-composer.js";
 import { fakeDictationMediaInit } from "./support/dictation-media.js";
 import { evidenceScreenshotPath } from "./support/evidence.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
@@ -53,7 +53,7 @@ async function noVoiceFlow(page: Page): Promise<void> {
   await page.route("**/api/voice/capability", (route) =>
     route.fulfill({ contentType: "application/json", body: JSON.stringify(NO_VOICE_CAPABILITY) }),
   );
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   const composer = page.getByRole("textbox", { name: "Chat message" }).first();
   await composer.fill("plain typed message");
   await expect(composer).toHaveText("plain typed message");
@@ -71,7 +71,7 @@ async function dictateInsertFlow(page: Page): Promise<void> {
       body: JSON.stringify({ transcript: "dictated hello from the smoke test", confidence: 0.9 }),
     }),
   );
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
 
   const composer = page.getByRole("textbox", { name: "Chat message" }).first();
   await composer.fill("Existing draft.");
@@ -101,7 +101,7 @@ async function deniedPermissionFlow(page: Page): Promise<void> {
   await page.route("**/api/voice/capability", (route) =>
     route.fulfill({ contentType: "application/json", body: JSON.stringify(STT_CAPABILITY) }),
   );
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
 
   await page.getByRole("button", { name: "Dictate a message" }).click();
   // Scope to the dictation error text — Next.js also renders an empty role="alert" route announcer.

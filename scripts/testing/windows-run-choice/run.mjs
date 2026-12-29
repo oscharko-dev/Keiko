@@ -93,9 +93,10 @@ function verifyScope(run, ctx, mode, report) {
 }
 
 export async function execute(input, report) {
+  if (!input.baseline) report.stage = input.initial ? "notice" : "restart";
+  delete report.probeState;
   const { observed, lines } = await product(input, async (ctx) => {
     ctx.record = report;
-    report.stage = "notice";
     if (!input.baseline)
       await report.measure(input.initial ? "notice" : "restart", () =>
         notice(ctx, input.initial, report),
@@ -104,6 +105,7 @@ export async function execute(input, report) {
     report.stage = "workbench";
     const result = await journey(ctx, report);
     if (process.platform === "win32") {
+      report.stage = "policy";
       const probe = await report.measure("policy", () => task(ctx, "policy"));
       verifyScope(probe, ctx, input.mode, report);
       result.trust.push({ id: probe.id, prompts: probe.prompts, trustBefore: probe.trustBefore });

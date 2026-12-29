@@ -1,3 +1,4 @@
+import { publicationChannel, githubVisibility } from "./lib/release-channel.mjs";
 import { spawnSync } from "node:child_process";
 import {
   draftAuthorization,
@@ -265,6 +266,15 @@ function applyArg(argv, index, options) {
   fail(`unsupported argument: ${arg}`);
 }
 
+function validateChannelArguments(argv, tag) {
+  const values = argv.filter((arg) => arg === "--tag" || arg.startsWith("--tag="));
+  if (
+    values.length > 1 ||
+    (process.env.NPM_DIST_TAG !== undefined && process.env.NPM_DIST_TAG !== tag)
+  )
+    fail("contradictory or duplicate npm dist-tag arguments.");
+}
+
 function parseArgs(argv) {
   const options = defaultOptions();
 
@@ -274,6 +284,7 @@ function parseArgs(argv) {
   }
 
   validateDistTag(options);
+  validateChannelArguments(argv, options.tag);
   normalizeRegistry(options);
 
   return options;
@@ -286,8 +297,8 @@ function validateDistTag(options) {
   if (!supportedDistTags.has(options.tag)) {
     fail(`unsupported npm dist-tag ${options.tag}. Supported tags: beta, next, latest.`);
   }
-  if (options.allowUntagged && options.tag === "latest") {
-    fail("--allow-untagged cannot be used with --tag latest.");
+  if (options.allowUntagged && options.tag !== "beta") {
+    fail(`--allow-untagged cannot be used with --tag ${options.tag}.`);
   }
 }
 
@@ -295,12 +306,12 @@ function releaseTag(version) {
   return `v${version}`;
 }
 
-function releaseIsPrerelease(version, tag) {
-  return version.includes("-") || tag !== "latest";
+function releaseIsPrerelease(version) {
+  return version.includes("-");
 }
 
-function stableLatestRelease(rootManifest, options) {
-  return options.tag === "latest" && !releaseIsPrerelease(rootManifest.version, options.tag);
+function governedRelease(rootManifest) {
+  return !releaseIsPrerelease(rootManifest.version);
 }
 
 function portableUploadEnabled(options) {
@@ -682,7 +693,7 @@ function loadPortableAssets(rootManifest, options) {
     typeof options.portableAssetsManifest === "string" && options.portableAssetsManifest !== "";
   // Supplying assets and then skipping the GitHub Release would publish an npm dist-tag whose
   // announced downloads do not exist: still refused, for stable and prerelease alike.
-  const stableLatest = stableLatestRelease(rootManifest, options);
+  const stableLatest = governedRelease(rootManifest);
   const live = !options.planOnly && !options.dryRun;
   if (options.npmFirst) {
     return [];
@@ -1414,8 +1425,8 @@ function ensureGithubRelease(rootPackage, options, notes) {
   const repo = githubRepository();
   assertReleaseTagAtHead(repo, tag);
   const title = `Keiko ${rootPackage.version}`;
-  const prerelease = releaseIsPrerelease(rootPackage.version, options.tag);
-  const latestArgs = options.tag === "latest" && !prerelease ? ["--latest"] : [];
+  const prerelease = releaseIsPrerelease(rootPackage.version);
+  const latestArgs = options.tag === "latest" && !prerelease ? ["--latest"] : ["--latest=false"];
   const prereleaseArgs = prerelease ? ["--prerelease"] : [];
   const existing = gh(["release", "view", tag, "--repo", repo, "--json", "isDraft,assets,body"]);
 
@@ -1451,7 +1462,7 @@ function ensureGithubRelease(rootPackage, options, notes) {
     "--notes",
     notes,
     "--verify-tag",
-    ...(latestArgs.length > 0 ? latestArgs : ["--latest=false"]),
+    ...latestArgs,
     ...prereleaseArgs,
   ]);
   return { repo, tag };
@@ -1485,9 +1496,10 @@ function assertPublishedReleaseBody(rootPackage, options, notes) {
 function ensurePortableRelease(rootPackage, options, notes) {
   return openPortableRelease(portablePublisher(), {
     head: commandResult("git", ["rev-parse", "HEAD"]).stdout.trim(),
-    latest: options.tag === "latest",
+    ...(governedRelease(rootPackage)
+      ? githubVisibility(options.tag)
+      : { latest: false, prerelease: true }),
     notes,
-    prerelease: releaseIsPrerelease(rootPackage.version, options.tag),
     repo: githubRepository(),
     tag: releaseTag(rootPackage.version),
     title: `Keiko ${rootPackage.version}`,
@@ -1544,6 +1556,7 @@ function completionPublisher(info) {
 }
 
 function verifyBeforePromotion() {
+  if (options.tag === "next") assertPublicationOrder(rootPackage, npmEnv, options.registry);
   verifyPackage(rootPackage, npmEnv, options.registry, options.tag);
   assertPublishedNpmRootIntegrity(rootPackage, npmEnv, options.registry);
   assertQualifiedNpmTagAtHead(rootPackage.qualifiedRoot.artifacts);
@@ -1996,25 +2009,52 @@ function stableRegistryVersion(value) {
 }
 
 /** A verified older tagged source cannot replace the shared stable channel. */
-function assertLatestCanAdvance(pkg, npmEnv, registry) {
+function assertPublicationOrder(pkg, npmEnv, registry) {
+  const latest = observedChannel(pkg, npmEnv, registry, "latest");
+  if (options.tag === "next") {
+    assertIsolatedOrder(pkg, npmEnv, registry, latest);
+    return;
+  }
+  if (latest === undefined) return;
+  assertOrdered(pkg.version, latest, "latest");
+}
+
+function assertOrdered(version, observed, channel) {
+  const candidate = stableRegistryVersion(version);
+  const current = stableRegistryVersion(observed);
+  if (!candidate || !current)
+    fail("npm " + channel + " could not be ordered against the stable release version.");
+  if (compareStableVersions(current, candidate) > 0)
+    fail("npm " + channel + " already points to a newer stable release (" + observed + ").");
+}
+
+function assertIsolatedOrder(pkg, npmEnv, registry, latest) {
+  if (!stableRegistryVersion(latest)) fail("next requires a stable npm latest");
+  assertOrdered(pkg.version, latest, "latest");
+  const prior = priorLatest({ repo: githubRepository(), tag: releaseTag(pkg.version) });
+  if (prior.tag !== releaseTag(latest))
+    fail("next requires matching npm and GitHub Latest predecessors");
+  if (pkg.initialLatestId !== undefined && pkg.initialLatestId !== prior.id)
+    fail("GitHub Latest changed during publication");
+  pkg.initialLatestId = prior.id;
+  const next = observedChannel(pkg, npmEnv, registry, "next");
+  if (next !== undefined) assertOrdered(pkg.version, next, "next");
+}
+
+function observedChannel(pkg, npmEnv, registry, channel) {
   const { observation } = resolveVersionExistence({
     attempts: prePublishProbeAttempts,
-    read: () => npmViewDistTagResult(pkg, npmEnv, registry, "latest", true),
+    read: () => npmViewDistTagResult(pkg, npmEnv, registry, channel, true),
     onPending: (state, attempt) =>
       console.log(
-        `release-publish: PREPUBLISH npm latest pending (attempt ${String(attempt)}: ${state.reason}).`,
+        `release-publish: PREPUBLISH npm ${channel} pending (attempt ${String(attempt)}: ${state.reason}).`,
       ),
     wait: waitForRegistryPropagation,
   });
-  if (observation.kind === "missing") return;
-  const candidate = stableRegistryVersion(pkg.version);
-  const latest =
-    observation.kind === "available" ? stableRegistryVersion(observation.version) : undefined;
-  if (candidate === undefined || latest === undefined)
-    fail("npm latest could not be ordered against the stable release version.");
-  if (compareStableVersions(latest, candidate) > 0) {
-    fail(`npm latest already points to a newer stable release (${observation.version}).`);
-  }
+  if (observation.kind === "missing") return undefined;
+  if (observation.kind !== "available")
+    fail("npm " + channel + " could not be ordered against the stable release version.");
+  return observation.version;
 }
 
 function versionExistsBeforePublish(pkg, registry) {
@@ -2456,7 +2496,7 @@ function verifyNpmPublisherBeforeMutation(artifacts) {
 }
 
 function loadQualifiedNpmRoot(manifest, options) {
-  if (!stableLatestRelease(manifest, options) || options.dryRun) return undefined;
+  if (!governedRelease(manifest) || options.dryRun) return undefined;
   const artifacts = readQualifiedNpmArtifactSet(manifest);
   const root = mkdtempSync(join(tmpdir(), "keiko-qualified-npm-"));
   const cleanup = () => rmSync(root, { force: true, recursive: true });
@@ -2693,6 +2733,8 @@ function recordAndVerifyReleaseAlignment(rootPackage, options, npmEnv) {
   // checks the signed draft receipt until promotion runs the strict final gate.
   if (options.npmFirst) return;
   const alignment = checkReleaseAlignment({
+    channels: readReleaseImpactCatalog().entries,
+    publishedChannel: options.tag,
     checkoutVersion: rootPackage.version,
     packageName: rootPackage.name,
     registry: options.registry,
@@ -2709,6 +2751,11 @@ function recordAndVerifyReleaseAlignment(rootPackage, options, npmEnv) {
 
 const options = parseArgs(process.argv.slice(2));
 const rootManifest = readJson("package.json");
+if (rootManifest.version.includes("-") && options.tag === "next")
+  fail("next requires a stable version.");
+if (governedRelease(rootManifest)) {
+  publicationChannel(readReleaseImpactCatalog().entries, rootManifest, options.tag);
+}
 const workspaces = collectWorkspaceManifests();
 validateReleaseManifests(rootManifest, workspaces, await currentCompiledPinIdentities());
 const workspacePackages = [];
@@ -2748,11 +2795,7 @@ if (options.npmFirst || options.completePortable) {
     (options.portableAssetsManifest || options.completePortable || options.skipSmoke)
   )
     fail("npm admission cannot consume portable assets");
-  if (
-    !stableLatestRelease(rootManifest, options) ||
-    !portableUploadEnabled(options) ||
-    options.planOnly
-  )
+  if (!governedRelease(rootManifest) || !portableUploadEnabled(options) || options.planOnly)
     fail("split delivery requires a live stable latest release with GitHub publication enabled");
 }
 const portableAssets = loadPortableAssets(rootManifest, options);
@@ -2788,7 +2831,7 @@ try {
     reservation = reserveVerifiedNpmPublication(rootPackage.qualifiedRoot);
     console.log(`release-publish: holding npm publication reservation ${reservation.holder}.`);
     verifyNpmPublisherBeforeMutation(rootPackage.qualifiedRoot.artifacts);
-    assertLatestCanAdvance(rootPackage, npmEnv, options.registry);
+    assertPublicationOrder(rootPackage, npmEnv, options.registry);
   }
   // Stable latest already passed prepack in the credential-free stage and is published as the
   // exact tarball the native consumers installed. Local previews and prereleases use the same
@@ -2805,7 +2848,7 @@ try {
   if (qualifiedVersionExists === true)
     assertPublishedNpmRootIntegrity(rootPackage, npmEnv, options.registry);
   const uploadsAssets = portableAssets.length > 0;
-  if (stableLatestRelease(rootManifest, options) && !uploadsAssets && !options.npmFirst) {
+  if (governedRelease(rootManifest) && !options.dryRun && !uploadsAssets && !options.npmFirst) {
     fail(
       "stable latest is missing portable downloads: supply the portable release-trust bundle from the stable-tag workflow.",
     );
@@ -2821,7 +2864,9 @@ try {
   } else {
     publishRegistry(releaseInfo, qualifiedVersionExists);
   }
-  if (!options.reserveDraft && options.tag === "latest" && !options.dryRun) {
+  if (governedRelease(rootManifest) && options.tag === "next" && !options.dryRun)
+    assertPublicationOrder(rootPackage, npmEnv, options.registry);
+  if (!options.reserveDraft && governedRelease(rootManifest) && !options.dryRun) {
     recordAndVerifyReleaseAlignment(rootPackage, options, npmEnv);
   }
 } finally {

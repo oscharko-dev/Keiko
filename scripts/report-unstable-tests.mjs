@@ -374,7 +374,35 @@ export async function main(argv, deps = {}) {
   return result.unstable.length === 0 && result.failing.length === 0 ? 0 : 1;
 }
 
+// The public Checks API carries annotations when the run log and step
+// summary require a signed-in reader. Publish only source coordinates and
+// the reproduction seed. Titles and stacks may contain fixture data.
+function annotateRun(run, log) {
+  const failed = new Set();
+  for (const [name, status] of run.verdicts) {
+    if (status === "failed") failed.add(name.split(" > ", 1)[0].replace(FILE_VERDICT, ""));
+  }
+  for (const file of failed) annotateModule(file, run.seed, "failed", log);
+  for (const file of run.unfinished) annotateModule(file, run.seed, "unfinished", log);
+  if (incomplete(run))
+    log(
+      `::error::Vitest seed ${String(run.seed)} incomplete, ${String(run.errors.length)} runner errors`,
+    );
+}
+
+function annotateModule(file, seed, reason, log) {
+  if (
+    /^(?:scripts|src|tests|packages)\/[a-zA-Z0-9_./-]+\.test\.[cm]?[jt]sx?$/u.test(file) &&
+    !file.includes("..")
+  ) {
+    log(`::error file=${file}::Vitest seed ${String(seed)} ${reason}`);
+  }
+}
+
 function publishReport(report, runs, log, env) {
+  if (env.GITHUB_ACTIONS === "true") {
+    for (const run of runs) annotateRun(run, log);
+  }
   const formatRuns = (limit) => runs.map((run) => formatVitestRun(run, limit)).join("\n");
   log(report + formatRuns(Infinity));
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, report + formatRuns(8_000));

@@ -536,6 +536,58 @@ describe("which pull request builds release files", () => {
     expect(prebuildOwed({ ...release, baseVersion: "1.8.0-beta.1" })).toBe(false);
   });
 
+  it.each([
+    ["next", "latest", "1.13.1", true],
+    ["latest", "latest", "1.13.1", false],
+    ["next", "next", "1.13.1", false],
+    ["next", "latest", "1.12.1", false],
+    ["next", "latest", "1.13.0", false],
+  ])("prebuilds the protected maintenance transition %s to %s for %s", (from, to, target, owed) => {
+    const env = {
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_REPOSITORY: REPOSITORY,
+      KEIKO_HEAD_REPOSITORY: REPOSITORY,
+      KEIKO_BASE_SHA: RELEASED,
+      KEIKO_BUILD_SHA: HEAD,
+    };
+    const runGit = ([, ref]) => {
+      const base = ref.startsWith(RELEASED + ":");
+      const version = base ? "1.14.0" : target;
+      const name = "keiko";
+      const channel = base ? from : to;
+      const row = {
+        packageName: name,
+        packageVersion: version,
+        releaseTag: "v" + version,
+        distTag: "latest",
+        publicationChannel: channel,
+      };
+      return {
+        status: 0,
+        stdout: JSON.stringify(
+          ref.endsWith(":package.json") ? { name, version } : { entries: [row] },
+        ),
+      };
+    };
+    expect(releasePrebuildPlan({ env, runGit }).outputs).toBe("build=" + String(owed) + "\n");
+  });
+  it("never reads an untrusted maintenance catalog from a fork", () => {
+    const probe = () => {
+      throw new Error("untrusted");
+    };
+    expect(
+      prebuildOwed({
+        ...release,
+        headRepository: "outside/Keiko",
+        headVersion: "1.7.1",
+        maintenance: probe,
+      }),
+    ).toBe(false);
+    expect(() => prebuildOwed({ ...release, headVersion: "1.7.1", maintenance: probe })).toThrow(
+      "untrusted",
+    );
+  });
+
   it("fails the plan when git cannot show a version", () => {
     const env = { GITHUB_EVENT_NAME: "pull_request", KEIKO_BASE_SHA: RELEASED };
     const runGit = () => ({ status: 128, stdout: "" });

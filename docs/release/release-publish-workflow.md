@@ -104,7 +104,7 @@ governed inputs and signed Mac evidence.
    the portable run for the same repository, tag and SHA and the signed handoff. It verifies
    the complete set in private, rechecks npm, tag, draft identity, receipt and remote asset
    digests before promotion and checks public downloads and alignment afterwards.
-   Other dist-tags keep their existing registry-first sequence.
+   The separate prerelease path keeps its existing registry-first sequence.
 
 Release-impact metadata is governed by the [release-impact runbook](release-impact-runbook.md) and
 validated from [`release-impact.catalog.json`](../../release-impact.catalog.json). Publish metadata
@@ -137,12 +137,12 @@ signs the evidence, uploads it, and checks every asset by name, size, and GitHub
 while it is still a draft; it re-reads the tag and publishes the draft only then. An already
 published release is verified, never uploaded into; one that lacks its downloads stops the run,
 because only the next patch version can repair it (v1.0.0 was lost to a create-then-upload publish
-on 2026-09-14). A production stable `latest` publish must end with all four downloads
+on 2026-09-14). A stable release on either channel must end with all four downloads
 (`keiko-windows-x64.zip`, `keiko-macos-arm64.zip`, `keiko-macos-x64.zip`, and
 `keiko-windows-x64-setup.exe`; no Linux archive since #4851) present on the GitHub Release; the publisher
 verifies the draft before promotion. The completion step supplies
 `--portable-assets-manifest` or `KEIKO_PORTABLE_ASSETS_MANIFEST`. A single-phase run that
-supplies a manifest validates it before writing to npm. For stable `latest`,
+supplies a manifest validates it before writing to npm. For both stable channels,
 the publisher creates or updates the GitHub Release, uploads and verifies the four zero-id portable
 candidates, binds the uploaded manifest copies to the actual GitHub release id and archive asset
 ids, signs that final binding with the protected Keiko release key, uploads the evidence assets,
@@ -168,7 +168,7 @@ command validates no release approval comment and does not require the stable wo
 dispatch; only a search-quality waiver has its approval checked. The normal stable workflow follows signed delivery into protected
 `dev` and an allowlisted owner's release-button request. The evaluation command then publishes the
 four downloads plus
-`keiko-portable-evaluation-manifest.json` at `v<version>` as the Latest release. Its body is
+`keiko-portable-evaluation-manifest.json` at `v<version>` with the Latest badge only for the approved `latest` channel. Its body is
 exactly the version's `CHANGELOG.md` entry at the built commit. The entry must include the line below for a stable
 evaluation build. The [first-launch guide](portable-launch-setup-guide.md) gives the setup steps.
 
@@ -251,6 +251,123 @@ The schema-v2 OpenCode approval binds version `2.6.7` to commit
 `f0d02ab75d577579af5a3311ca7770df27b24939174509d291845501af306856`). Reformatted JSON does not
 satisfy this provenance. Codex is not an approved payload or support claim: pending redistribution
 or subscription-auth approval yields `redistribution-unapproved`, with no global-install fallback.
+
+### Keiko 1.14.0 on next
+
+The primary entry for this package and version in `release-impact.catalog.json` declares
+`"publicationChannel": "next"`. A release for everyone declares `"latest"`. The checked-out
+version and its one reviewed decision determine npm and GitHub visibility. The owner button has
+no channel input. An absent, duplicate or contradictory choice stops publication. The CLI's
+`--tag` must agree.
+
+The catalog's historical `distTag` stays `latest` on all stable entries. It describes the update
+contract that already installed clients can read. A stable row with another value would keep
+1.13.0 from reading the catalog when the owner promotes 1.14.0. Both channels require the qualified
+package, attestations, trusted publishing with provenance, owner request, signed delivery handoff,
+checks and complete public download set. A release to next is a public stable release with the Latest
+badge off. An exact install, a range, or a direct download can select those bytes. The channels
+control default installs and update offers. Customers who require only approved builds should pin versions.
+
+The 1.14.0 upgrade requires a stopped backup before its first start. The primary row disables
+one-click installation and tells the person how to prepare. After promotion a client on an older
+version can see 1.14.0 and follow the manual procedure.
+
+#### Cut, verify and test
+
+1. Merge the reviewed build changes first. Obtain the release owner's actual catalog review
+   and record it on the 1.14.0 primary row. The approval reference must identify that review.
+   In the release PR run `npm run release:plan -- --tag next`. Verify signed Mac evidence,
+   the release-specific checks and the exact tree on the completed PR. Only the normal
+   authorized integrator may admit it through native auto-merge after all checks and discussions.
+2. On the approved `dev` push, CI and Release candidate run automatically. The candidate App
+   points `v1.14.0` at that unpublished commit. The tag starts npm qualification and the independent
+   portable build. Confirm `gh run list --workflow release-candidate.yml --branch dev` and
+   `gh api repos/oscharko-dev/Keiko/git/ref/tags/v1.14.0 --jq .object.sha` against the merged
+   commit. A pending catalog makes the candidate ineligible.
+3. Before dispatch record both Latest pointers and the old next tag. Expect npm latest 1.13.0,
+   GitHub Latest v1.13.0 and next 0.3.3 on the first cut. Between tagging and publication the
+   alignment check will fail because the candidate has no public package and release yet.
+
+```sh
+npm view @oscharko-dev/keiko dist-tags --json --prefer-online --registry=https://registry.npmjs.org/
+gh api repos/oscharko-dev/Keiko/releases/latest --jq .tag_name
+```
+
+4. Before another merge, the allowlisted human owner runs `npm run release` once from this
+   repository. Confirm the request on the approved SHA. Release advance dispatches Release on the
+   tag after authorization, qualification and required checks. In the protected job the draft is
+   reserved first, npm receives the qualified root on next with provenance, then the job finishes
+   the verified downloads and publishes the draft with `--latest=false`. Check
+   `gh run list --workflow release.yml --branch v1.14.0`. Use the recovery section below for an
+   interrupted job. Trusted publishing does not grant manual tag repair.
+5. After delivery repeat both pointer reads and verify the public release from a full tag checkout.
+
+```sh
+gh release view v1.14.0 --repo oscharko-dev/Keiko --json tagName,isDraft,isPrerelease,assets
+npm view @oscharko-dev/keiko@1.14.0 dist.integrity dist.attestations --json --registry=https://registry.npmjs.org/
+npm run check:release-alignment
+```
+
+After delivery expect npm latest 1.13.0, GitHub Latest v1.13.0 and next 1.14.0. Confirm the
+v1.14.0 release is public and stable. Verify the provenance against the publish run, SHA and
+approved digest. Record the archive and setup digests, the release id, the integrity of the
+qualified root and the exact two predecessor pointers. After a maintenance cut, substitute the
+currently verified patch for 1.13.0. Verify an exact install from each customer gateway.
+
+#### Owner promotion of the existing bytes
+
+Stop concurrent releases. Review the tester's receipts, rerun the reads above and compare
+the exact version's `dist.integrity`, provenance, release id, tag commit, asset digests and required
+checks with the release run. The two Latest surfaces must agree on the same older version.
+Refuse a downgrade or an incomplete handoff. Record the owner decision in the release record.
+Only an authorized package maintainer acting on that decision, using their own interactive npm
+session and completing npm's second factor, may change the tag. Use the public registry,
+never a customer's proxy. The owner performs the GitHub step. Both steps reuse the published bytes.
+
+```sh
+npm whoami --registry=https://registry.npmjs.org/
+npm dist-tag add @oscharko-dev/keiko@1.14.0 latest --registry=https://registry.npmjs.org/
+npm view @oscharko-dev/keiko dist-tags --json --prefer-online --registry=https://registry.npmjs.org/
+gh release edit v1.14.0 --repo oscharko-dev/Keiko --latest
+gh api repos/oscharko-dev/Keiko/releases/latest --jq .tag_name
+```
+
+If a 1.13.x maintenance deployment was made after v1.14.0, first bring the reviewed
+integration checkout back to the promoted version or its permitted successor. Confirm that
+the existing v1.14.0 deployment succeeded on the exact tag SHA. After both pointer changes,
+the authorized owner records the promotion of that verified deployment. Use the existing
+deployment environment and its required checks. Keep the returned id and the original run URL.
+If review or environment protection blocks the request, stop and complete the required review.
+
+```sh
+repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+gh api "repos/$repo/deployments?environment=npm-publish&per_page=1" --jq '.[0] | {ref,sha}'
+# Only when the newest deployment still names the intervening verified maintenance release
+id=$(gh api --method POST "repos/$repo/deployments" -f ref=v1.14.0 -f environment=npm-publish -F auto_merge=false -f description='Owner promotion of verified v1.14.0' --jq '.id')
+gh api "repos/$repo/deployments/$id" --jq '{ref,sha,environment}'
+# Compare with the receipts and verify the two public pointers and unchanged bytes again.
+gh api --method POST "repos/$repo/deployments/$id/statuses" -f state=success -f description='Existing verified version promoted by owner'
+npm run check:release-alignment
+```
+
+Verify alignment on the confirmed checkout after promotion even if no maintenance release intervened.
+Leave next on 1.14.0. Both npm pointers should now show 1.14.0 and GitHub Latest must show
+v1.14.0. Verify the same integrity, attestation and asset ids. The writes are separate. If
+one fails, freeze further publication, inspect both endpoints and finish only the outstanding
+verified operation. An existing 1.14.0 install stays current. A 1.13.x install can now offer the upgrade.
+
+#### A patch during the test
+
+Keep integration and the release button on `dev`. Obtain owner authorization to temporarily
+service the previous line. Prepare a normal full-check PR against dev from the 1.13.0 product tree,
+with the reviewed delivery tooling, an isolated reviewed patch and the cut to 1.13.1. Use the
+previous line's complete append-only catalog plus the newly approved 1.13.1 row with
+`publicationChannel: "latest"`. Exclude 1.14 features and future catalog rows. The prebuild planner
+reads both PR SHAs and requires ordinary full attestation for this specific transition. Preserve
+the earlier version's rollout and support history. Qualify, review, merge and press Release through
+the same procedure. Confirm the npm next pointer and public v1.14.0 assets separately. Both Latest
+pointers must now name 1.13.1. Return through a reviewed PR that restores all published records
+verbatim, includes the fix, and cuts a fresh successor when bytes change. Never reuse v1.14.0.
 
 ## Automated portable asset staging
 
@@ -862,7 +979,7 @@ The text of the GitHub Release is the `CHANGELOG.md` entry of the released versi
 tagged commit and published without its `## x.y.z` line. The release-cut pull request writes that
 entry from the current version's approved catalog rows ([release policy](release-policy.md)).
 Publishing stops when the entry is missing or empty. Preview the text with
-`npm run release:plan -- --tag latest`. Preserve source issue/PR references, deduplicate equivalent
+`npm run release:plan -- --tag next`. Preserve source issue/PR references, deduplicate equivalent
 user outcomes, and exclude unfinished work. Describe platform and update eligibility only as far as
 the release evidence supports.
 
@@ -883,8 +1000,8 @@ the release evidence supports.
   `github-actions[bot]` for a commit an owner requested with the button, and refuses every other
   actor before any job with credentials starts. The publish job then re-verifies the
   release-required checks for that tag's commit.
-- The npm dist-tag is `latest`: the button releases stable versions only.
-- Production stable `latest` publishes require the four archives plus the Windows setup companion
+- The stable channel comes from the approved version row in the catalog.
+- Stable releases on either channel require the four archives plus the Windows setup companion
   to be present on the GitHub Release when the run finishes; a reviewed portable asset bundle is how
   this run uploads them. Evaluation artifacts are never release-trust inputs. After npm publication
   the publisher identifies the unique independent stable push to `.github/workflows/portable-assets.yml`
@@ -949,7 +1066,7 @@ requested SHA succeeded. The publish job independently verifies those checks aga
 the tag still identifies its immutable workflow SHA, resolves the exact successful portable run and
 attempt, and then executes the full release plan and publish gates.
 
-`npm run release:plan -- --tag latest` validates version consistency, publish manifests and
+`npm run release:plan -- --tag next` validates version consistency, publish manifests and
 release-impact metadata, resolves the applicable portable-asset inputs, and prints the GitHub
 Release text without publishing. It exits before `runReleaseGates`; a successful preview is
 not a build, test, SBOM, installation-smoke or publication qualification.
@@ -957,7 +1074,7 @@ not a build, test, SBOM, installation-smoke or publication qualification.
 The actual publish path runs `npm run prepack` through `runReleaseGates`, in addition to the
 workflow's exact-commit required checks and qualification jobs. Its artifact, supply-chain and
 registry-install checks remain mandatory. Governed portable beta tags stay on the separate
-prerelease orchestration path and are never accepted as stable `latest` publishes.
+prerelease orchestration path and are never accepted as a stable release on either channel.
 
 The `publish` job checks search quality after checkout and toolchain verification, before
 installing dependencies or touching publication. The release-cut pull request runs the same gate
@@ -1035,7 +1152,7 @@ The script:
 - requires portable production artifacts to carry valid Keiko release trust and truthful native
   platform-evidence status, plus macOS runtime qualification for a production macOS artifact, before they may be treated as
   portable-complete release assets,
-- requires production stable `latest` publishes to attach exactly three first-class portable GitHub
+- requires stable releases on either channel to attach exactly three first-class portable GitHub
   Release Assets: `keiko-windows-x64.zip`, `keiko-macos-arm64.zip`, and `keiko-macos-x64.zip`,
 - uploads the standalone folder packages the stable-tag run built into the bundle's
   `folder-packages/` (`keiko-<target>.standalone.zip` and its `.sha256` file for `macos-arm64`,
@@ -1054,8 +1171,8 @@ The script:
   validates staged target directories when `--stage-root` is supplied,
 - takes the GitHub Release text from the version's `CHANGELOG.md` entry, and requires reviewed
   release-impact metadata that renders without unsafe public content,
-- requires `HEAD` to match `v<package.json version>` for stable `latest` publishes,
-- rejects `--allow-untagged` when `--tag latest` is selected,
+- requires `HEAD` to match `v<package.json version>` for a stable release on either channel,
+- rejects `--allow-untagged` for both stable channels,
 - rejects credential-bearing registry URLs before logging or release-note generation,
 - requires reviewed, version-bound release-impact metadata whose approval reference remains a
   durable audit link; the protected merge and the allowlisted owner's release-button press are the
@@ -1067,7 +1184,7 @@ The script:
 - verifies the root npm package version and selected dist-tag,
 - runs mandatory npm and Yarn registry install smokes,
 - creates or updates the matching GitHub Release with that changelog entry,
-- marks stable `--tag latest` publishes as GitHub `Latest`.
+- marks only stable `--tag latest` publishes as GitHub `Latest` and explicitly keeps `next` off it.
 
 Prerelease package versions are blocked from publishing with the `latest` dist-tag, and the
 selected tag must exactly match `v<package.json version>`.
@@ -1196,13 +1313,14 @@ image, not a release image, so a publish from it needs three things added in the
   repository that is not mounted, and every git-reading gate fails on it.
 
 A publisher retains its reservation if it starts a registry write and cannot verify the exact version,
-tarball integrity, and `latest` tag. To recover that reservation or one left by a terminated publisher,
+archive integrity and the declared npm dist-tag. To recover that reservation or one left by a terminated publisher,
 the repository owner must establish that its job or local process has stopped and determine the
 outcome of any pending registry write.
 The publisher logs its unique holder under `refs/heads/keiko-release/npm-publication/owners/`.
 Clear that holder and its matching `tags/v<version>` and `latest` refs atomically with GitHub's
 [`updateRefs` mutation](https://docs.github.com/en/graphql/reference/git#updaterefs), comparing the
-expected source commit on every ref. A tag-only reservation has no `latest` ref. Leave the reservation
+expected source commit on every ref. The `latest` reservation serializes both channels. A tag-only
+reservation has no `latest` ref. Keep the reservation
 in place if the owner or its outcome is uncertain.
 
 The `npm-publish` environment has no required-reviewer protection rule. Do not describe it as an
@@ -1235,17 +1353,23 @@ a separate step. Its body is the version's `CHANGELOG.md` entry and nothing else
 the release's assets. Catalog ids, approval references and the other technical fields stay in
 `release-impact.catalog.json`. Publishing fails closed when the entry, or the notes rendered from the
 catalog, contain obvious local filesystem paths, private key material, or common secret-token
-patterns. Re-running `npm run release:publish -- --tag
-latest` is idempotent for already published packages: it verifies npm versions/dist-tags, reruns the
+patterns. Repeating a publication with its original reviewed channel is idempotent for already published packages: it verifies npm versions/dist-tags, reruns the
 registry smoke, and checks that the published body matches the changelog entry. A resumed
 production draft sets that same body in the edit that makes the draft public.
 
 ## Release alignment (issue #3252)
 
+The published checkout, tag, channel and deployment must agree. On next the alignment check
+also requires the GitHub release by tag, a public stable release with the Latest label off.
+The newest deployment can belong to either channel. A separate query checks the other exact ref.
+During the split the greatest ordinary tag, GitHub Latest and npm latest must still agree. The higher
+stable tag is excluded from that ordering only with a reviewed next declaration. Missing downloads
+during a split delivery require the same protected, time-bounded draft proof on either channel.
+
 Version, tag, GitHub Latest release, npm `latest`, and the `npm-publish` deployment record must
 never diverge silently. 0.3.12-0.3.15 published through the governed-container path, which creates
 no GitHub deployment, so the Deployments panel kept showing v0.3.11 while npm `latest` was already
-0.3.15 — nothing read all five sources together. A real `--tag latest` publish now records a
+0.3.15 — nothing read all five sources together. A real governed stable publish now records a
 `npm-publish` GitHub Deployment itself (skipped only inside the Actions `publish` job, which GitHub
 already deploys for; `scripts/lib/npm-publish-deployment.mjs`) and then runs the alignment gate
 before reporting PASS, failing the publish on any divergence instead of leaving a stale panel.
@@ -1263,11 +1387,11 @@ Run the same check standalone at any time:
 npm run check:release-alignment
 ```
 
-It reads the checkout version, the newest `v*` tag, the GitHub Latest release, npm `latest`, and
-the newest `npm-publish` deployment ref, and passes only when the checkout equals npm `latest` or
-is exactly one patch/minor release ahead of it (a cut pending) and the other four sources all name
-that same version. An unreadable source fails the check without an alignment result, never a
-pass. The ordinary CLI exits 0 when
+With one active stable channel, the newest ordinary tag, GitHub Latest, npm latest and
+the newest npm-publish deployment identify one release. During a split, Keiko additionally
+checks the public next release, its tag and its deployment as described above. The checkout
+can be one patch or minor ahead of latest during a cut. An unreadable source fails the check.
+The ordinary CLI exits 0 when
 aligned, 1 for a divergence every source answered, and 2 when a source could not answer at all (a
 failed command or unparseable output); an empty tag or deployment list is an answer, not an
 unreadable source.

@@ -544,7 +544,7 @@ describe("hermetic end-to-end (scripted gh double)", () => {
       }
     });
 
-    it("publishes at the exact stable tag as the latest release once the source is approved", () => {
+    it("publishes at the exact stable tag with the declared badge once the source is approved", () => {
       const recorded = [];
       publicRun(recorded, {
         answers: [["compare/dev...", JSON.stringify({ status: "behind" })]],
@@ -552,13 +552,16 @@ describe("hermetic end-to-end (scripted gh double)", () => {
 
       const createLine = recorded.find((line) => line.startsWith("gh release create"));
       expect(createLine).toContain(`v${localVersion}`);
-      expect(createLine).toContain("--latest");
+      const channel = JSON.parse(readFileSync("release-impact.catalog.json", "utf8")).entries.find(
+        (entry) => entry.packageVersion === localVersion,
+      ).publicationChannel;
+      expect(createLine).toContain(channel === "next" ? "--latest=false" : "--latest");
       expect(createLine).not.toContain("--prerelease");
       // The evidence the npm publisher re-verifies before it promotes the dist-tag.
       expect(createLine).toContain("keiko-portable-evaluation-manifest.json");
       // The edit that makes it public sets the entry again, so a resumed text cannot survive.
       expect(recorded).toContain(
-        `gh release edit v${localVersion} --draft=false --notes ${canonicalEvaluationNotes}`,
+        `gh release edit v${localVersion} --draft=false --notes ${canonicalEvaluationNotes} ${channel === "next" ? "--latest=false" : "--latest"}`,
       );
     });
 

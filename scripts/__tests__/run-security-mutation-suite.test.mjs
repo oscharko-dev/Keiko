@@ -32,6 +32,28 @@ const sliceOf = (pattern) => {
 };
 
 describe("mutation measurement diagnostics", () => {
+  it("retains progress at the last heartbeat even if the runner never finishes", () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const Reporter = strykerPlugins[0].injectableClass;
+    const reporter = new Reporter(() => ({ status: 1 }));
+    try {
+      reporter.onMutationTestingPlanReady({
+        mutantPlans: [{ mutant: {} }, { mutant: {} }, { mutant: {} }],
+      });
+      reporter.onMutantTested({ status: "Timeout", replacement: "private" });
+      reporter.onMutantTested({ status: "Killed" });
+      vi.advanceTimersByTime(30_000);
+      const sample = JSON.parse(log.mock.calls.at(-1)[0].slice("mutation-part-load: ".length));
+      expect(sample).toMatchObject({ stage: "sample", planned: 3, completed: 2, timeouts: 1 });
+      expect(JSON.stringify(sample)).not.toContain("private");
+    } finally {
+      reporter.wrapUp();
+      log.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("counts the runner and nested workers without counting other jobs on the machine", () => {
     const pid = process.pid;
     const otherParent = pid + 1;

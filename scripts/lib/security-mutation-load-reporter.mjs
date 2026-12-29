@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 import { availableParallelism, freemem } from "node:os";
-import { clearInterval, setInterval } from "node:timers";
 
 const KIB_PER_MIB = 1024;
 const SAMPLE_INTERVAL_MS = 30_000;
@@ -41,12 +40,18 @@ function record(stage, measurements) {
 
 class SecurityMutationLoadReporter {
   constructor(spawn = spawnSync) {
-    this.sample = () => sample(spawn);
+    // A hosted job can vanish without a final report. Keep the last known
+    // progress next to the process footprint, without source or mutant data.
+    this.progress = { planned: null, completed: 0, timeouts: 0 };
+    this.sample = () => ({ ...sample(spawn), ...this.progress });
     record("start", this.sample());
-    this.monitor = setInterval(() => record("sample", this.sample()), SAMPLE_INTERVAL_MS).unref();
+    this.monitor = globalThis
+      .setInterval(() => record("sample", this.sample()), SAMPLE_INTERVAL_MS)
+      .unref();
   }
 
   onMutationTestingPlanReady({ mutantPlans }) {
+    this.progress.planned = mutantPlans.length;
     record("plan", {
       mutants: mutantPlans.length,
       staticMutants: mutantPlans.filter(({ mutant }) => mutant.static === true).length,
@@ -56,8 +61,13 @@ class SecurityMutationLoadReporter {
     });
   }
 
+  onMutantTested({ status }) {
+    this.progress.completed += 1;
+    if (status === "Timeout") this.progress.timeouts += 1;
+  }
+
   wrapUp() {
-    clearInterval(this.monitor);
+    globalThis.clearInterval(this.monitor);
     record("finish", this.sample());
   }
 }

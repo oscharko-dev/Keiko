@@ -312,14 +312,21 @@ export function namedReleaseBuild({ runGh, repository, sha, runId }) {
   }
 }
 
-/** Whether a pull request is a release pull request of this repository: it raises the version. */
-export function prebuildOwed({ repository, headRepository, baseVersion, headVersion }) {
+/** Whether a pull request is a release pull request of this repository: a normal cut or a declared maintenance patch. */
+export function prebuildOwed({
+  repository,
+  headRepository,
+  baseVersion,
+  headVersion,
+  maintenance,
+}) {
   const base = parseStableVersion(baseVersion);
   const head = parseStableVersion(headVersion);
   return (
     headRepository === repository &&
     base !== undefined &&
     head !== undefined &&
-    compareStableVersions(head, base) > 0
+    (compareStableVersions(head, base) > 0 ||
+      (head[0] === base[0] && head[1] + 1 === base[1] && head[2] > 0 && maintenance?.() === true))
   );
 }

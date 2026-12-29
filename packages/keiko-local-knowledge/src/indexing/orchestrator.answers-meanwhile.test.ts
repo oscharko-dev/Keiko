@@ -429,6 +429,93 @@ describe("a pod whose run was cut off", () => {
     ).toEqual({ code: "PARSER_VERSION_CHANGED" });
   });
 
+  function batchingAdapter(): OpenAIEmbeddingAdapter {
+    const { vectorDimensions, modelId } = DEFAULT_EMBEDDING;
+    return {
+      ...happyAdapter(),
+      requestBatch: ({ inputs }): Promise<OpenAIEmbeddingBatchOutcome> =>
+        Promise.resolve({
+          ok: true,
+          value: inputs.map((input) => ({
+            vector: deterministicVector(input, vectorDimensions),
+            modelId,
+          })),
+        }),
+    };
+  }
+
+  const heldTables = (suffix = ""): number =>
+    store._internal.db
+      .prepare("SELECT name FROM sqlite_temp_master WHERE name GLOB ?")
+      .all(`held_version_*${suffix}`).length;
+
+  it("holds both buffered versions in SQLite until publication and releases both", async () => {
+    const path = "history.txt";
+    const options = { largeDocumentPolicy: DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY };
+    await run({ [path]: "Previous edition of the safety procedures. ".repeat(400) }, options);
+    const count = store._internal.db.prepare("SELECT COUNT(*) AS n FROM vectors").get()?.n;
+    if (typeof count !== "number" || count < 2)
+      throw new Error("the fixture needs multiple vectors");
+    // A partial index needs the in-place recovery path. Complete ones use the staging store.
+    store._internal.db.exec("DELETE FROM vectors WHERE id = (SELECT id FROM vectors LIMIT 1)");
+    const duringContext: number[] = [];
+    const observed: number[] = [];
+    await run(
+      { [path]: "Current edition of the handling procedures. ".repeat(400) },
+      {
+        ...options,
+        contextualRetrieval: {
+          enabled: true,
+          modelId: "fixture-chat",
+          documentContextMaxChars: 50,
+          chatGateway: {
+            chat: () => {
+              duringContext.push(heldTables("_document_texts"));
+              return Promise.reject(new Error("fixture gateway is unavailable"));
+            },
+          },
+        },
+        embeddingAdapter: adapterWith(
+          () => observed.push(heldTables("_document_texts")),
+          /Current/u,
+        ),
+      },
+    );
+    // The failed context call writes a diagnostic. The amended copy must replace its predecessor.
+    expect(duringContext).toContain(2);
+    expect(observed).toContain(2);
+    expect(log.find((event) => event.op === "indexing.document.embedded")).toMatchObject({
+      correlationId: log.find((event) => event.op === "indexing.job.started")?.correlationId,
+      extra: { replacedVectorCount: count - 1 },
+    });
+    expect(heldTables()).toBe(0);
+  });
+
+  it("releases the other snapshots when restoring one document fails on stop", async () => {
+    const previous = "Earlier version of the safety procedures. ".repeat(400);
+    const options = { largeDocumentPolicy: DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY };
+    await run({ "a.txt": previous, "b.txt": previous + " B" }, options);
+    const db = store._internal.db;
+    db.exec("DELETE FROM vectors WHERE id IN (SELECT MIN(id) FROM vectors GROUP BY document_id)");
+    let atStop = 0;
+    const interrupted = run(
+      { "a.txt": "New first.", "b.txt": "New second." },
+      { ...options, batchSize: 64, embeddingAdapter: batchingAdapter() },
+      (event) => {
+        if (event.kind !== "document-discovered" || event.relativePath !== "b.txt") return;
+        atStop = heldTables("_document_texts");
+        db.exec(
+          "CREATE TEMP TRIGGER refuse_restore BEFORE UPDATE ON documents " +
+            "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        );
+        throw new Error("consumer stopped");
+      },
+    );
+    await expect(interrupted).rejects.toThrow();
+    expect(atStop).toBeGreaterThanOrEqual(2);
+    expect(heldTables()).toBe(0);
+  });
+
   const bufferedReplacements = [
     ["refresh", "updated edition", {}],
     ["full rebuild", "first edition", { force: true }],
@@ -882,18 +969,7 @@ describe("a pod whose run was cut off", () => {
     await run({ [buffered]: "first edition", [LARGE]: large("A") });
     const previousBounded = index(LARGE);
     const previousCheckpoint = checkpoint();
-    const { vectorDimensions, modelId } = DEFAULT_EMBEDDING;
-    const embeddingAdapter: OpenAIEmbeddingAdapter = {
-      ...happyAdapter(),
-      requestBatch: ({ inputs }): Promise<OpenAIEmbeddingBatchOutcome> =>
-        Promise.resolve({
-          ok: true,
-          value: inputs.map((input) => ({
-            vector: deterministicVector(input, vectorDimensions),
-            modelId,
-          })),
-        }),
-    };
+    const embeddingAdapter = batchingAdapter();
     let restart: (() => KnowledgeStore) | undefined;
     await run(
       { [buffered]: "other edition", [LARGE]: large("B") },

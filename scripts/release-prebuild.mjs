@@ -13,6 +13,7 @@
 
 import { resolve } from "node:path";
 
+import { publicationChannel } from "./lib/release-channel.mjs";
 import { spawnHostExecutable } from "./lib/host-command.mjs";
 import { runReleaseAutomationCli } from "./lib/release-automation-cli.mjs";
 import {
@@ -22,18 +23,32 @@ import {
 } from "./lib/release-prebuild-files.mjs";
 import { reviewedRoot, prebuildOwed, resolveReleasePrebuild } from "./lib/release-prebuild.mjs";
 
-function versionAt(runGit, commit) {
-  const shown = runGit(["show", `${String(commit)}:package.json`]);
-  if (shown.status !== 0) throw new Error(`package.json of ${String(commit)} could not be read`);
-  return JSON.parse(String(shown.stdout)).version;
+function documentAt(runGit, commit, path) {
+  const name = String(commit) + ":" + path;
+  const shown = runGit(["show", name]);
+  if (shown.status !== 0) throw new Error(path + " of " + String(commit) + " could not be read");
+  return JSON.parse(String(shown.stdout));
+}
+
+function stagedChannel(read, manifest) {
+  const catalog = read("release-impact.catalog.json");
+  return publicationChannel(catalog.entries, manifest);
 }
 
 function pullRequestPlan(env, runGit) {
+  const base = (path) => documentAt(runGit, env.KEIKO_BASE_SHA, path);
+  const head = (path) => documentAt(runGit, env.KEIKO_BUILD_SHA, path);
+  const before = base("package.json");
+  const after = head("package.json");
   const owed = prebuildOwed({
     repository: env.GITHUB_REPOSITORY,
     headRepository: env.KEIKO_HEAD_REPOSITORY,
-    baseVersion: versionAt(runGit, env.KEIKO_BASE_SHA),
-    headVersion: versionAt(runGit, env.KEIKO_BUILD_SHA),
+    baseVersion: before.version,
+    headVersion: after.version,
+    maintenance: () =>
+      before.name === after.name &&
+      stagedChannel(base, before) === "next" &&
+      stagedChannel(head, after) === "latest",
   });
   return {
     line: owed

@@ -4,6 +4,14 @@ This runbook explains how maintainers and agents produce the structured release-
 
 The source of truth is [`release-impact.catalog.json`](../../release-impact.catalog.json). The catalog is validated by [`scripts/check-release-impact.mjs`](../../scripts/check-release-impact.mjs) and is bundled in the root npm package.
 
+## Publication channel
+
+For each new stable cut record exactly one `publicationChannel` of `latest` or `next` in the
+primary entry. Leave the stable update record's `distTag` at `latest` for compatibility with
+existing installations. The initial channel is immutable. A correction cannot change it.
+The release workflow verifies the exact version, tag and declaration at every live entry
+point. See [the owner procedure](release-publish-workflow.md#keiko-1140-on-next).
+
 ## When To Fill Metadata
 
 Fill release-impact metadata for any change that affects observable UX, reliability, performance, security, installation, update behavior, compatibility, local state, evidence semantics, or user-facing workflow behavior.
@@ -126,4 +134,4 @@ Run:
 npm run check:release-impact
 ```
 
-`npm run release:plan -- --tag beta` and `npm run release:publish -- --tag <tag>` also run the release-impact gate. The release plan prints the GitHub Release text, the version's `CHANGELOG.md` entry, between `BEGIN KEIKO RELEASE NOTES` and `END KEIKO RELEASE NOTES` markers without publishing a live release. Both the rendered catalog notes and that entry fail closed when they contain obvious local filesystem paths, private key material, or common secret-token patterns. The gate fails when metadata is missing, invalid, contradictory, duplicated, not reviewed, not bundled, or not tied to the current package version.
+`npm run release:plan -- --tag next` and `npm run release:publish -- --tag <tag>` also run the release-impact gate. The release plan prints the GitHub Release text, the version's `CHANGELOG.md` entry, between `BEGIN KEIKO RELEASE NOTES` and `END KEIKO RELEASE NOTES` markers without publishing a live release. Both the rendered catalog notes and that entry fail closed when they contain obvious local filesystem paths, private key material, or common secret-token patterns. The gate fails when metadata is missing, invalid, contradictory, duplicated, not reviewed, not bundled, or not tied to the current package version.

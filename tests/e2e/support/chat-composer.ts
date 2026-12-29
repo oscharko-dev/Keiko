@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type Request, type Response } from "@playwright/test";
 
 // Opens a new chat composer the way a person does: Chat History, then New.
 //
@@ -7,11 +7,18 @@ import { expect, type Locator, type Page } from "@playwright/test";
 // the journey timed out. The product now reports such a stalled chunk and offers the reload that
 // requests it fresh (WindowChunkFallback). This helper takes that product recovery once, as a person
 // would; a chunk that stalls again after the reload still fails the journey.
+// The lab scripts load this file in plain Node: keep it free of relative runtime imports.
 export async function openChatComposer(page: Page): Promise<void> {
   await page.goto("/");
+  await openChatComposerHere(page);
+}
+
+export async function openChatComposerHere(page: Page): Promise<void> {
   const chatHistory = page.getByRole("button", { name: "Chat History", exact: true });
   await chatHistory.click();
-  const newChat = page.getByRole("button", { name: "New", exact: true });
+  const newChat = page
+    .getByRole("region", { name: /^Chat History/u })
+    .getByRole("button", { name: "New", exact: true });
   const reload = page.getByRole("button", { name: "Reload Keiko", exact: true });
   await expect(newChat.or(reload)).toBeVisible({ timeout: 30_000 });
   if (await reload.isVisible()) {
@@ -21,8 +28,50 @@ export async function openChatComposer(page: Page): Promise<void> {
     // The actionable New button and composer below prove recovery. A document load event can
     // remain pending on unrelated resources even after those controls are ready.
   }
-  await newChat.click();
-  await expect(page.getByRole("textbox", { name: "Chat message" }).first()).toBeVisible();
+  await createAndObserveChat(page, newChat);
+}
+
+function createsChat(request: Request): boolean {
+  return request.method() === "POST" && new URL(request.url()).pathname === "/api/desktop/chats";
+}
+
+// A missing input alone cannot distinguish a lost click, a failed creation and
+// a missing view. Keep only the request outcome and window counts on failure.
+async function createAndObserveChat(page: Page, button: Locator): Promise<void> {
+  let creation = "not sent";
+  const sent = (request: Request): void => {
+    if (createsChat(request)) creation = "pending";
+  };
+  const failed = (request: Request): void => {
+    if (createsChat(request)) creation = "transport failed";
+  };
+  const received = (response: Response): void => {
+    if (createsChat(response.request())) creation = String(response.status());
+  };
+  page.on("request", sent);
+  page.on("requestfailed", failed);
+  page.on("response", received);
+  const input = page.getByRole("textbox", { name: "Chat message" });
+  try {
+    await button.click();
+    await expect(input.first()).toBeVisible();
+  } catch (error) {
+    const windows = await page
+      .locator("[data-window-id]")
+      .count()
+      .catch(() => -1);
+    const composers = await input.count().catch(() => -1);
+    throw new Error(
+      `Chat creation: ${creation}, windows: ${String(windows)}, composers: ${String(composers)}`,
+      {
+        cause: error,
+      },
+    );
+  } finally {
+    page.off("request", sent);
+    page.off("requestfailed", failed);
+    page.off("response", received);
+  }
 }
 
 /** Check the live bar just above the old 400 px wrapping breakpoint. */

@@ -30,7 +30,7 @@ tag:
 
 A release never carries a lower bump than its content demands. When a planned patch turns out to
 contain a `feat`, it becomes the next minor. When a merge title does not describe its content, the
-release-cut author derives the bump from the content and corrects the catalog row. Pre-release
+release-cut author derives the bump from the content and corrects the catalog row. The current catalog row names the initial publication channel. Both next and latest require the same staging, approval and provenance. Pre-release
 suffixes (`-beta.N`, `-rc.N`) follow the existing prerelease workflow.
 
 The first release under this policy is 1.6.0, whatever its content; derivation applies from there.
@@ -53,9 +53,10 @@ once, outside the weekly train. A `hotfix/` pull request that carries only the f
 cut takes the [hotfix lane](../qa/hotfix-lane.md): a lean CI proof with every security gate, which
 the `dev` run and the release reuse instead of measuring the merged tree again. A hotfix that commits a
 search-quality record does not get the lane. If `dev` already holds an unreleased `feat`, the release carries it
-and becomes the next minor, because the number must describe the content. A patch of an older
-released line is not available until a maintenance-branch procedure exists in the release
-workflow.
+and becomes the next minor, because the number must describe the content. While the higher minor is on next, a maintenance cut may place a patch of
+the preceding minor on latest through the protected dev procedure in the
+[runbook](release-publish-workflow.md#a-patch-during-the-test). Every normal gate applies.
+The version and the contents of that tree must describe just that patch.
 
 ## Release criteria
 

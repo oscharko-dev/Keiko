@@ -1,5 +1,5 @@
 /**
- * Owns the shape and idempotency of the GitHub Deployment record that proves a `latest` npm
+ * Owns the shape and idempotency of the GitHub Deployment record that proves a stable npm
  * publish actually landed (issue #3252). `.github/workflows/release.yml`'s `publish` job carries
  * `environment: npm-publish`, so GitHub creates and manages that job's own deployment
  * automatically the moment the job starts — recording a second one from inside that job would
@@ -31,7 +31,8 @@ export function runsInsideActionsPublishJob(env) {
 function skipReason({ env, tag, dryRun, planOnly }) {
   if (planOnly === true) return "plan-only run.";
   if (dryRun === true) return "dry run.";
-  if (tag !== "latest") return `dist-tag ${String(tag)} is not latest.`;
+  if (tag !== "latest" && tag !== "next")
+    return `dist-tag ${String(tag)} is neither latest nor next.`;
   if (runsInsideActionsPublishJob(env)) {
     return "running inside the Actions `publish` job, which GitHub already deploys.";
   }
@@ -149,10 +150,10 @@ function createDeploymentStatus({
   );
 }
 
-function deploymentDescription({ npmPublishTimeIso, pathLabel, pkg }) {
+function deploymentDescription({ tag, npmPublishTimeIso, pathLabel, pkg }) {
   return (
     `${pathLabel} npm publish of ${pkg.name}@${pkg.version} ` +
-    `(registry publish time ${npmPublishTimeIso}; dist-tag latest)`
+    `(registry publish time ${npmPublishTimeIso}; dist-tag ${tag})`
   );
 }
 
@@ -166,7 +167,7 @@ function publishPathLabel(env) {
 }
 
 /**
- * Records a GitHub Deployment for a `latest` npm publish that did not run inside the Actions
+ * Records a GitHub Deployment for a stable npm publish that did not run inside the Actions
  * `publish` job (which GitHub already deploys for). Idempotent per ref+environment. Fails closed
  * on a 403/404 from either write call instead of leaving a silently stale Deployments panel.
  *
@@ -237,6 +238,7 @@ export function recordNpmPublishDeployment({
   }
 
   const description = deploymentDescription({
+    tag,
     npmPublishTimeIso: now().toISOString(),
     pathLabel: publishPathLabel(env),
     pkg,

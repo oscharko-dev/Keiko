@@ -941,7 +941,8 @@ describe("GovernedPullRequestCard", () => {
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "topic" } });
     await submitAndConfirm();
     const answer = (await screen.findByTestId("gpr-created")).parentElement;
-    expect(answer?.parentElement?.scrollTop).toBe(280);
+    // The card scrolls in an effect, so the answer is on screen a moment before it is in sight.
+    await waitFor(() => expect(answer?.parentElement?.scrollTop).toBe(280));
     vi.restoreAllMocks();
   });
 
@@ -1129,12 +1130,14 @@ describe("GovernedPullRequestCard — PR description application (#3399)", () =>
         proposalId: "prop-1",
       }),
     );
-    expect(await screen.findByTestId("gpr-description-apply-button")).not.toBeDisabled();
+    // The button is there all along; the approval enables it.
+    await waitFor(() =>
+      expect(screen.getByTestId("gpr-description-apply-button")).not.toBeDisabled(),
+    );
 
     fireEvent.click(screen.getByTestId("gpr-description-apply-button"));
-    expect(await screen.findByTestId("gpr-description-state")).toHaveAttribute(
-      "data-state",
-      "current",
+    await waitFor(() =>
+      expect(screen.getByTestId("gpr-description-state")).toHaveAttribute("data-state", "current"),
     );
     expect(screen.getByTestId("gpr-description-state")).toHaveTextContent("Applied and confirmed");
   });
@@ -1249,7 +1252,10 @@ describe("GovernedPullRequestCard — PR description application (#3399)", () =>
     );
     fireEvent.click(screen.getByTestId("gpr-description-apply-button"));
 
-    expect(await screen.findByTestId("gpr-description-state")).toHaveAttribute("data-state", state);
+    // The status line exists since the preview: wait for its state, not for the line.
+    await waitFor(() =>
+      expect(screen.getByTestId("gpr-description-state")).toHaveAttribute("data-state", state),
+    );
     expect(screen.getByTestId("gpr-description-state")).toHaveTextContent(label);
   });
 
@@ -1367,9 +1373,8 @@ describe("GovernedPullRequestCard — PR description application (#3399)", () =>
       ownerAndRepo: "oscharko-dev/Keiko",
       prNumber: 1499,
     });
-    expect(await screen.findByTestId("gpr-description-state")).toHaveAttribute(
-      "data-state",
-      "current",
+    await waitFor(() =>
+      expect(screen.getByTestId("gpr-description-state")).toHaveAttribute("data-state", "current"),
     );
     // Observing is not generating: a status read never reaches the Model Gateway and never applies.
     expect(client.prDescriptionPreview).not.toHaveBeenCalled();
@@ -1486,8 +1491,10 @@ describe("GovernedPullRequestCard — Description panel localization (DE)", () =
     );
     fireEvent.click(screen.getByTestId("gpr-description-apply-button"));
 
-    expect(await screen.findByTestId("gpr-description-state")).toHaveTextContent(
-      "Übernommen und bestätigt",
+    await waitFor(() =>
+      expect(screen.getByTestId("gpr-description-state")).toHaveTextContent(
+        "Übernommen und bestätigt",
+      ),
     );
   });
 
@@ -1531,6 +1538,9 @@ describe("GovernedPullRequestCard — Description panel localization (DE)", () =
     );
     fireEvent.click(screen.getByTestId("gpr-description-apply-button"));
 
-    expect(await screen.findByTestId("gpr-description-state")).toHaveTextContent(label);
+    // The status line exists since the preview: wait for its label, not for the line.
+    await waitFor(() =>
+      expect(screen.getByTestId("gpr-description-state")).toHaveTextContent(label),
+    );
   });
 });

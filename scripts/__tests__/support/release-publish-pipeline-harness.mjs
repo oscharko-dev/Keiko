@@ -575,7 +575,7 @@ function stubPrologue(logFile, stateFile) {
     `import { writeZipArchiveEntries } from ${JSON.stringify(ZIP_ARCHIVE_LIB_URL)};`,
     `const LOG = ${JSON.stringify(logFile)};`,
     `const STATE = ${JSON.stringify(stateFile)};`,
-    `const VERSION = ${JSON.stringify(RELEASE_VERSION)};`,
+    `const VERSION = ${JSON.stringify(RELEASE_VERSION)} + (state().betaFixture ? "-beta.0" : "");`,
     "const argv = process.argv.slice(2);",
     // The `sh` stub already recorded a bounded call (see makeShStub); under its file-size limit a
     // Linux append to the shared log fails with EFBIG, so the limited stub writes no log line.
@@ -960,11 +960,16 @@ function makeStub(binDir, name, body, logFile, stateFile) {
   const registryFacts =
     name === "npm"
       ? [
+          'if (argv[0] === "view" && argv[2] === "dist-tags.next" && argv.includes("--prefer-online")) {',
+          '  log("npm");',
+          '  process.stdout.write(state().publishedTag === "next" ? VERSION : "0.3.3");',
+          "  process.exit(0);",
+          "}",
           'if (argv[0] === "view" && argv[2] === "dist-tags.latest" && argv.includes("--prefer-online")) {',
           '  log("npm");',
           "  const facts = state();",
           '  if (facts.publicationObservedLatest === null) { process.stderr.write("registry HTTP 503"); process.exit(1); }',
-          '  process.stdout.write(facts.publicationObservedLatest ?? (facts.tagged ? VERSION : ""));',
+          '  process.stdout.write(facts.publicationObservedLatest ?? (facts.tagged && facts.publishedTag !== "next" ? VERSION : ""));',
           "  process.exit(0);",
           "}",
           'if (argv[0] === "view" && argv[2] === "dist.integrity") {',
@@ -1015,6 +1020,7 @@ export function registryVersionBody() {
     '    process.stdout.write(VERSION + "\\n");',
     "    process.exit(0);",
     "  }",
+    '  if (argv.includes("dist-tags.next")) { process.stdout.write(state().publishedTag === "next" ? VERSION : "0.3.3"); process.exit(0); }',
     '  if (argv.some((a) => a.startsWith("dist-tags."))) { process.stdout.write(VERSION + "\\n"); process.exit(0); }',
   ].join("\n");
 }
@@ -1022,6 +1028,7 @@ export function registryVersionBody() {
 export function passthroughViewBody() {
   return [
     '  if (argv.includes("version")) { process.stdout.write(VERSION + "\\n"); process.exit(0); }',
+    '  if (argv.includes("dist-tags.next")) { process.stdout.write(state().publishedTag === "next" ? VERSION : "0.3.3"); process.exit(0); }',
     '  if (argv.some((a) => a.startsWith("dist-tags."))) { process.stdout.write(VERSION + "\\n"); process.exit(0); }',
   ].join("\n");
 }
@@ -1404,15 +1411,19 @@ function writePortableEvidence(targetRoot, manifest, provenanceText) {
   writeFileSync(join(targetRoot, "evidence", "provenance.intoto.jsonl"), provenanceText);
 }
 
-function releaseImpactCatalogForPublishTest() {
+function releaseImpactCatalogForPublishTest(channel) {
   return {
     ...RELEASE_IMPACT_CATALOG,
     entries: RELEASE_IMPACT_CATALOG.entries.map((entry) =>
       entry.packageName === RELEASE_NAME && entry.packageVersion === RELEASE_VERSION
         ? {
             ...entry,
+            publicationChannel: channel,
             review: {
               ...entry.review,
+              reviewedAt: "2026-12-29",
+              status: "reviewed",
+              humanApproved: true,
               approvalReference: "github-pr-review:oscharko-dev/Keiko#999#888",
             },
           }
@@ -1489,7 +1500,7 @@ function publishEnvironment({
 
 // The directory one orchestrator run puts first on PATH: the npm/gh/git/curl/sh stubs, their call
 // log and state, and the catalogs the run reads in place of the repository's.
-function prepareStubDirectory({ npmBody, initState, codingRuntimeReleases }) {
+function prepareStubDirectory({ npmBody, initState, codingRuntimeReleases, channel }) {
   const binDir = mkdtempSync(join(tmpdir(), "keiko-release-publish-stub-"));
   const logFile = join(binDir, "calls.log");
   const stateFile = join(binDir, "state.json");
@@ -1497,7 +1508,7 @@ function prepareStubDirectory({ npmBody, initState, codingRuntimeReleases }) {
   const runtimeReleasesFile = join(binDir, "coding-runtime-npm-packages.json");
   writeFileSync(logFile, "", "utf8");
   writeFileSync(stateFile, JSON.stringify(initState), "utf8");
-  writeFileSync(catalogFile, JSON.stringify(releaseImpactCatalogForPublishTest()), "utf8");
+  writeFileSync(catalogFile, JSON.stringify(releaseImpactCatalogForPublishTest(channel)), "utf8");
   writeFileSync(runtimeReleasesFile, JSON.stringify(codingRuntimeReleases), "utf8");
   makeStub(binDir, "npm", npmBody, logFile, stateFile);
   makeStub(binDir, "gh", ghStubBody(), logFile, stateFile);
@@ -1507,10 +1518,51 @@ function prepareStubDirectory({ npmBody, initState, codingRuntimeReleases }) {
   return { binDir, logFile, stateFile, catalogFile, runtimeReleasesFile };
 }
 
+// Only real prereleases exercise the legacy body checks without stable assets.
+// On this child process give every workspace and its catalog the same beta identity.
+function configureBetaFixture(env, dir, catalogFile) {
+  const version = RELEASE_VERSION + "-beta.0";
+  const catalog = JSON.parse(readFileSync(catalogFile, "utf8"));
+  for (const row of catalog.entries.filter((item) => item.packageVersion === RELEASE_VERSION)) {
+    row.packageVersion = version;
+    row.releaseTag = "v" + version;
+    row.distTag = "beta";
+    row.oneClickEligible = false;
+    delete row.publicationChannel;
+  }
+  writeFileSync(catalogFile, JSON.stringify(catalog));
+  const setup = join(dir, "beta-fixture.mjs");
+  writeFileSync(
+    setup,
+    [
+      'import fs from "node:fs";',
+      'import {syncBuiltinESMExports} from "node:module";',
+      "const read=fs.readFileSync;",
+      "fs.readFileSync=function(file,...args) {",
+      "  const value=read(file,...args);",
+      '  if(!String(file).endsWith("package.json") || typeof value!=="string") return value;',
+      "  const spec=JSON.parse(value);",
+      '  if(spec.name?.startsWith("@oscharko-dev/keiko") && spec.version===' +
+        JSON.stringify(RELEASE_VERSION) +
+        ") return value.replaceAll(JSON.stringify(spec.version),JSON.stringify(" +
+        JSON.stringify(version) +
+        "));",
+      "  return value;",
+      "};",
+      "syncBuiltinESMExports();",
+    ].join("\n"),
+  );
+  env.NODE_OPTIONS = "--import=" + JSON.stringify(pathToFileURL(setup).href);
+}
+
 function runOrchestrator(env, extraArgs, logFile, stateFile) {
   const result = spawnSync(
     process.execPath,
-    ["scripts/release-publish.mjs", "--tag", "latest", ...extraArgs],
+    [
+      "scripts/release-publish.mjs",
+      ...(extraArgs.includes("--tag") ? [] : ["--tag", "latest"]),
+      ...extraArgs,
+    ],
     {
       cwd: REPO_ROOT,
       encoding: "utf8",
@@ -1811,11 +1863,16 @@ function qualifiedNpmReceiptBytes(
   );
 }
 
-const STAGED_NPM_FIXTURE = Buffer.from("synthetic staged npm root bytes");
+// The qualified package includes the version's catalog. Switching its publication
+// decision changes the staged bytes bound by both ownership and delivery evidence.
+function stagedNpmFixture(channel) {
+  return Buffer.from("synthetic staged npm root bytes " + channel);
+}
 
-function qualifiedNpmRootFixture(directory, receiptOverrides, qualificationOptions) {
+function qualifiedNpmRootFixture(root, receiptOverrides, qualificationOptions) {
+  const { binDir: directory, channel } = root;
   const tarballPath = join(directory, "keiko-root.tgz");
-  const artifactBytes = STAGED_NPM_FIXTURE;
+  const artifactBytes = stagedNpmFixture(channel);
   writeFileSync(tarballPath, artifactBytes);
   const receiptsPath = join(directory, "npm-runtime-receipts");
   mkdirSync(receiptsPath);
@@ -1914,11 +1971,17 @@ function resetFixtureBuild() {
   fixtureTagBuiltTargets = [];
 }
 
-function setReleaseAuthority({ binDir, stateFile, initState, releaseProofDamage: damage }) {
+function setReleaseAuthority({
+  binDir,
+  stateFile,
+  initState,
+  channel,
+  releaseProofDamage: damage,
+}) {
   const admission = signedReleaseFixture(
     binDir,
     "c".repeat(40),
-    sha256(STAGED_NPM_FIXTURE),
+    sha256(stagedNpmFixture(channel)),
     damage,
     JSON.parse(
       readFileSync(
@@ -1969,32 +2032,37 @@ function configureArtifact(env, present, directory, settings) {
   if (present) env.KEIKO_PORTABLE_ASSETS_MANIFEST = writePortableAssetsFixture(directory, settings);
 }
 
-export function runPublish({
-  npmBody,
-  initState,
-  portableAssets = true,
-  portableFixtureOptions = {},
-  qualificationEnv = {},
-  releaseProofDamage,
-  draftReceipt,
-  draftOwnership,
-  npmReceiptOverrides = {},
-  npmQualificationOptions = {},
-  extraArgs = [],
-  codingRuntimeReleases = codingRuntimeReleasesForPublishTest(),
-  signingKeyPair = generateKeyPairSync("ed25519"),
-  ...build
-}) {
-  const { binDir, logFile, stateFile, catalogFile, runtimeReleasesFile } = prepareStubDirectory({
-    npmBody,
-    initState,
-    codingRuntimeReleases,
-  });
-  const npmFixture = qualifiedNpmRootFixture(binDir, npmReceiptOverrides, npmQualificationOptions);
-  const macFixture = setReleaseAuthority({ binDir, stateFile, initState, releaseProofDamage });
-  const portableDir = mkdtempSync(join(tmpdir(), "keiko-portable-assets-fixture-"));
-  const publication = { binDir, catalogFile, runtimeReleasesFile, signingKeyPair };
-  const env = publishEnvironment({
+function initialPublicationState(initState, prereleaseFixture) {
+  if (prereleaseFixture)
+    initState = {
+      ...initState,
+      betaFixture: true,
+      changelog: readFileSync("CHANGELOG.md", "utf8").replace(
+        "## " + RELEASE_VERSION + "\n",
+        "## " + RELEASE_VERSION + "-beta.0\n",
+      ),
+    };
+  return initState;
+}
+
+function publishOptions(options) {
+  return {
+    portableAssets: true,
+    portableFixtureOptions: {},
+    qualificationEnv: {},
+    npmReceiptOverrides: {},
+    npmQualificationOptions: {},
+    prereleaseFixture: false,
+    channel: "latest",
+    extraArgs: [],
+    codingRuntimeReleases: options.codingRuntimeReleases ?? codingRuntimeReleasesForPublishTest(),
+    signingKeyPair: options.signingKeyPair ?? generateKeyPairSync("ed25519"),
+    ...options,
+  };
+}
+
+function qualifiedEnvironment(publication, npmFixture, macFixture, qualificationEnv) {
+  return publishEnvironment({
     ...publication,
     qualificationEnv: {
       ...npmFixture,
@@ -2002,6 +2070,41 @@ export function runPublish({
       ...qualificationEnv,
     },
   });
+}
+
+export function runPublish(options) {
+  const {
+    npmBody,
+    initState: rawState,
+    portableAssets,
+    portableFixtureOptions,
+    qualificationEnv,
+    releaseProofDamage,
+    draftReceipt,
+    draftOwnership,
+    npmReceiptOverrides,
+    npmQualificationOptions,
+    prereleaseFixture,
+    channel,
+    extraArgs,
+    codingRuntimeReleases,
+    signingKeyPair,
+    ...build
+  } = publishOptions(options);
+  const initState = initialPublicationState(rawState, prereleaseFixture);
+  const { binDir, logFile, stateFile, catalogFile, runtimeReleasesFile } = prepareStubDirectory({
+    channel,
+    npmBody,
+    initState,
+    codingRuntimeReleases,
+  });
+  const root = { binDir, stateFile, initState, channel, releaseProofDamage };
+  const npmFixture = qualifiedNpmRootFixture(root, npmReceiptOverrides, npmQualificationOptions);
+  const macFixture = setReleaseAuthority(root);
+  const portableDir = mkdtempSync(join(tmpdir(), "keiko-portable-assets-fixture-"));
+  const publication = { binDir, catalogFile, runtimeReleasesFile, signingKeyPair };
+  const env = qualifiedEnvironment(publication, npmFixture, macFixture, qualificationEnv);
+  if (prereleaseFixture) configureBetaFixture(env, binDir, catalogFile);
   bindNpmWorkflow(env, extraArgs, npmFixture);
   useFixtureBuild(env, build);
   configureArtifact(env, portableAssets, portableDir, portableFixtureOptions);
@@ -2052,6 +2155,7 @@ export function npmStub(viewBody, { failOnPublish = false, recordPublishedArchiv
     'if (sub === "view") {',
     viewBody,
     "}",
+    'if (sub === "publish" && argv.includes("--dry-run")) process.exit(0);',
     'if (sub === "publish") {',
     '  logCwd("npm");',
     recordPublishedArchive
@@ -2059,7 +2163,7 @@ export function npmStub(viewBody, { failOnPublish = false, recordPublishedArchiv
       : "",
     failOnPublish
       ? '  process.stderr.write("stub npm: publish must not run when the version already exists\\n"); process.exit(97);'
-      : "  setState({ published: true }); process.exit(0);",
+      : "  setState({ published: true, publishedTag: argv[argv.indexOf('--tag') + 1] }); process.exit(0);",
     "}",
     'if (sub === "dist-tag" && argv[1] === "add") { setState({ tagged: true }); process.exit(0); }',
     'process.stderr.write("stub npm: unhandled " + JSON.stringify(argv) + "\\n");',

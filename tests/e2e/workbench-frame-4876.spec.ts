@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { CodingWorkbenchRuntimeReadiness } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import { openChatComposer } from "./support/chat-composer.js";
+import { openChatComposerHere } from "./support/chat-composer.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { cleanupEditorWorkspaces, createGitEditorWorkspace } from "./support/editorWorkspace.js";
 
@@ -139,7 +139,9 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await expect(page.getByRole("searchbox", { name: "Search coding tasks" })).toBeVisible();
   const workbenchSpacing = await composerSpacing(taskInstructions);
 
-  await openChatComposer(page);
+  // Compare both composers on the same desktop. A second navigation would
+  // bootstrap a new session and restore the saved layout between measurements.
+  await openChatComposerHere(page);
   expect(await composerSpacing(page.getByRole("textbox", { name: "Chat message" }))).toEqual(
     workbenchSpacing,
   );

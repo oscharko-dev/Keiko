@@ -2813,8 +2813,15 @@ describe("runIndexingJob — document snapshot restore atomicity", () => {
       expect(countVectorsForDocument(db, fixture.capsuleId, documentId)).toBe(completeCount - 1);
 
       let beforeRestore: unknown;
+      let heldText = false;
       db.prepare = (sql: string): ReturnType<typeof originalPrepare> => {
-        if (sql.startsWith("DELETE FROM parsed_units")) beforeRestore = persistenceState();
+        if (sql.startsWith("DELETE FROM parsed_units")) {
+          beforeRestore = persistenceState();
+          heldText =
+            originalPrepare(
+              "SELECT 1 FROM sqlite_temp_master WHERE name GLOB 'held_version_*_document_texts'",
+            ).get() !== undefined;
+        }
         if (sql.startsWith("INSERT INTO chunks"))
           throw new Error("injected restore insert failure");
         return originalPrepare(sql);
@@ -2859,6 +2866,12 @@ describe("runIndexingJob — document snapshot restore atomicity", () => {
       expect(row?.last_error_code).toBe(INDEXING_INTERNAL_ERROR_CODE);
       expect(beforeRestore).toBeDefined();
       expect(persistenceState()).toStrictEqual(beforeRestore);
+      expect(heldText).toBe(true);
+      expect(
+        originalPrepare(
+          "SELECT name FROM sqlite_temp_master WHERE name GLOB 'held_version_*'",
+        ).all(),
+      ).toEqual([]);
     } finally {
       db.prepare = originalPrepare;
       fixture.cleanup();

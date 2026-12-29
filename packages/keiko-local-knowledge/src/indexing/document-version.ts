@@ -5,10 +5,9 @@
 // the previous version back while the new one waits for its vectors, publishes the new one in one
 // transaction, and returns to the previous one when the new one failed or was stopped.
 //
-// A version is captured into memory or, when its size has no bound there (a large document read in
-// page windows), held in temporary tables of the store's own connection. The new version of a large
-// document is built beside the stored one instead (`staged-version.ts`); it is held here only where
-// its rows are replaced at once, by a read that failed.
+// A run may hold several old and new versions while it waits for embeddings. Keep their rows
+// in SQLite temporary tables and read them one at a time, even for a document read in one pass.
+// A large document is normally built beside the stored one (staged-version.ts).
 
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
@@ -172,18 +171,6 @@ function tableExists(db: DatabaseSync, table: string): boolean {
   );
 }
 
-function selectRowsForDocument(
-  db: DatabaseSync,
-  table: string,
-  capsuleId: KnowledgeCapsuleId,
-  documentId: DocumentId,
-): readonly RawTableRow[] {
-  const rows = db
-    .prepare(`SELECT * FROM ${table} WHERE capsule_id = :c AND document_id = :d`)
-    .all({ c: String(capsuleId), d: String(documentId) });
-  return rows;
-}
-
 function selectDocumentRow(
   db: DatabaseSync,
   capsuleId: KnowledgeCapsuleId,
@@ -212,19 +199,6 @@ function documentVersion(
       : [],
     vectors: rowsOf("vectors"),
   };
-}
-
-export function captureDocumentVersion(
-  db: DatabaseSync,
-  capsuleId: KnowledgeCapsuleId,
-  documentId: DocumentId,
-): DocumentVersion | undefined {
-  const document = selectDocumentRow(db, capsuleId, documentId);
-  if (document === undefined) return undefined;
-  const vectorCount = countVectorsForDocument(db, capsuleId, documentId);
-  return documentVersion(db, document, vectorCount, (table) =>
-    selectRowsForDocument(db, table, capsuleId, documentId),
-  );
 }
 
 export function versionInPlace(

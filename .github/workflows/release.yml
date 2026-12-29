@@ -185,8 +185,6 @@ jobs:
       statuses: read
     timeout-minutes: 150
     env:
-      # The button releases stable versions only, and a stable version is npm's latest.
-      NPM_DIST_TAG: latest
       PORTABLE_ASSETS_ARTIFACT_NAME: portable-release-assets
       KEIKO_NPM_BUILD_RUN_ATTEMPT: ${{ needs.authorize.outputs.run-attempt }}
       KEIKO_NPM_BUILD_RUN_ID: ${{ needs.authorize.outputs.run-id }}
@@ -236,19 +234,16 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          node <<'NODE'
-          const { version } = require("./package.json");
-          const tag = process.env.NPM_DIST_TAG;
-          const releaseTag = process.env.RELEASE_TAG;
-          if (releaseTag !== `v${version}`) {
-            throw new Error(`Release tag ${releaseTag} does not match package version ${version}.`);
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from "node:fs";
+          import { publicationChannel } from "./scripts/lib/release-channel.mjs";
+          import manifest from "./package.json" with { type: "json" };
+          import catalog from "./release-impact.catalog.json" with { type: "json" };
+          if (process.env.RELEASE_TAG !== "v" + manifest.version) {
+            throw new Error("Release tag does not match package version.");
           }
-          if (!["beta", "next", "latest"].includes(tag)) {
-            throw new Error(`Unsupported npm dist-tag: ${tag}`);
-          }
-          if (version.includes("-") && tag === "latest") {
-            throw new Error("Prerelease versions must not be published with the latest dist-tag.");
-          }
+          const tag = publicationChannel(catalog.entries, manifest, process.env.NPM_DIST_TAG);
+          appendFileSync(process.env.GITHUB_ENV, "NPM_DIST_TAG=" + tag + "\n");
           NODE
       - name: Fetch signed Mac statements for independent verification at publication
         env:

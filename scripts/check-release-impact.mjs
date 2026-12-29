@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { publicationChannel, primaryPublicationEntry } from "./lib/release-channel.mjs";
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -611,8 +612,7 @@ function validateRuntimeApprovalReference(entry, rootManifest, failures) {
   );
 }
 
-// Stable versions publish under the latest dist-tag; prerelease versions (semver with a
-// prerelease suffix, e.g. 0.2.15-beta.0) publish under beta per the release/publish workflow.
+// The updater admits stable impact records through its latest contract, including after promotion.
 function expectedDistTagForVersion(version) {
   return typeof version === "string" && version.includes("-") ? "beta" : "latest";
 }
@@ -627,9 +627,7 @@ function currentPackageEntry(entry, rootManifest) {
 }
 
 function correctionEntry(entry) {
-  return (
-    objectRecord(entry) && (entry.correctionOf !== undefined || entry.supersedes !== undefined)
-  );
+  return objectRecord(entry) && !primaryPublicationEntry(entry);
 }
 
 function validateCurrentEntry(entry, rootManifest, failures) {
@@ -775,6 +773,16 @@ function validateNoEntryAhead(catalog, rootManifest, failures) {
   }
 }
 
+function validatePublicationChannel(catalog, manifest, failures) {
+  const version = parseStableVersion(manifest?.version);
+  if (!version || compareStableVersions(version, [1, 13, 0]) <= 0) return;
+  try {
+    publicationChannel(catalog.entries, manifest);
+  } catch (error) {
+    failures.push(failure(error.message));
+  }
+}
+
 export function validateReleaseImpactCatalog(catalog, rootManifest, options = {}) {
   const failures = [];
   if (!validateCatalogShape(catalog, failures)) return { failures, ok: false };
@@ -784,6 +792,7 @@ export function validateReleaseImpactCatalog(catalog, rootManifest, options = {}
   validateDuplicates(catalog.entries, failures);
   validateCorrectionReferences(catalog.entries, failures);
   validateCurrentPackage(catalog, rootManifest, failures);
+  validatePublicationChannel(catalog, rootManifest, failures);
   validateNoEntryAhead(catalog, rootManifest, failures);
   validateCatalogBundled(rootManifest, failures);
   validateAppendOnly(catalog, options.previousCatalog, failures);

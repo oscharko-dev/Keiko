@@ -1,3 +1,4 @@
+import { pushReview, reviewedPushButton, REVIEW_DIGEST } from "./support/git-push-review.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -339,15 +340,17 @@ function syncExecuteBody(operation: "fetch" | "pull"): unknown {
 // whose preview carried none).
 const PUSH_HEAD_COMMIT_SHA = "a".repeat(40);
 
-function pushPreviewBody(): unknown {
+function pushPreviewBody(mode: SummaryMode): unknown {
+  const branch = mode === "publish" ? "feature/local" : "main";
   return {
     schemaVersion: "1",
     remoteAlias: "origin",
-    remoteBranchName: "main",
-    sourceBranchName: "main",
+    remoteBranchName: branch,
+    sourceBranchName: branch,
+    review: pushReview(branch, { targetState: mode === "publish" ? "new" : "known" }),
     headCommitSha: PUSH_HEAD_COMMIT_SHA,
     riskClass: "normal",
-    wouldCreateRemoteBranch: false,
+    wouldCreateRemoteBranch: mode === "publish",
     wouldTriggerChecks: true,
     forceBlocked: false,
     preflightBlockingCodes: [],
@@ -475,7 +478,7 @@ async function installMutationRoutes(
   });
   await page.route("**/api/git-delivery/push/preview", async (route) => {
     calls.pushPreviews.push(parsePostBody(route));
-    await route.fulfill(jsonBody(pushPreviewBody()));
+    await route.fulfill(jsonBody(pushPreviewBody(modeRef.value)));
   });
   await page.route("**/api/git-delivery/push/execute", async (route) => {
     calls.pushExecutes.push(parsePostBody(route));
@@ -724,9 +727,18 @@ test("Issue #1576 - ahead-only state pushes without force", async ({ page }) => 
   await expect
     .poll(() => calls.pushPreviews.length, { message: "push preview route called" })
     .toBeGreaterThan(0);
+  const confirm = await reviewedPushButton(page, "main");
+  expect(calls.pushExecutes).toEqual([]);
+  await confirm.click();
   await expect
     .poll(() => calls.pushExecutes.length, { message: "push execute route called" })
     .toBeGreaterThan(0);
+  expect(calls.pushExecutes).toHaveLength(1);
+  expect(calls.pushExecutes[0]).toMatchObject({
+    reviewDigest: REVIEW_DIGEST,
+    verifiedCommitSha: PUSH_HEAD_COMMIT_SHA,
+    forcePush: false,
+  });
   expect(calls.pushPreviews.at(-1)).toMatchObject({
     schemaVersion: "1",
     projectId: fixture.browserProjectPath,
@@ -754,6 +766,20 @@ test("Issue #1576 - no-upstream state publishes and sets upstream tracking", asy
     sourceBranchName: "feature/local",
     forcePush: false,
     setUpstreamTracking: true,
+  });
+  const confirm = await reviewedPushButton(page, "feature/local");
+  expect(calls.pushExecutes).toEqual([]);
+  await confirm.click();
+  await expect(
+    gitWindow.getByRole("status", { name: /Publish upstream: succeeded/u }),
+  ).toBeVisible();
+  expect(calls.pushExecutes).toHaveLength(1);
+  expect(calls.pushExecutes[0]).toMatchObject({
+    remoteBranchName: "feature/local",
+    setUpstreamTracking: true,
+    forcePush: false,
+    reviewDigest: REVIEW_DIGEST,
+    verifiedCommitSha: PUSH_HEAD_COMMIT_SHA,
   });
 });
 

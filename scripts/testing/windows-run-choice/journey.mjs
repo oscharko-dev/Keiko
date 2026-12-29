@@ -35,6 +35,7 @@ async function witnessed(ctx, id, op, value) {
 
 async function begin(ctx, name) {
   const { page, workbench, script, mode } = ctx;
+  if (ctx.record) delete ctx.record.probeState;
   const turn = script.begin(name);
   const id = await startRun(page, workbench, { mode, model, text: turn.text });
   return {
@@ -103,6 +104,15 @@ async function observe(ctx, run, ready) {
     if (ctx.record && run.turn.catalog) ctx.record.catalog = run.turn.catalog;
     if (run.turn.failed) throw run.turn.failed;
     const state = await snapshot(ctx.page, run.id);
+    if (ctx.record) {
+      ctx.record.probeState = {
+        state: state.state,
+        completed: run.turn.completed,
+        finished: run.turn.finished,
+        approvals: run.decided.size,
+      };
+    }
+    if (run.turn.failed) throw run.turn.failed;
     if (state.effectiveMode !== undefined) run.authorities.add(state.effectiveMode);
     if (await ready(state)) return state;
     if (TERMINAL_STATES.includes(state.state)) throw new Error("early terminal");
@@ -115,7 +125,8 @@ async function observe(ctx, run, ready) {
 export async function task(ctx, key) {
   const run = await begin(ctx, key);
   const status = await observe(ctx, run, (state) => state.state === "succeeded");
-  if (run.turn.failed || !run.turn.finished || run.turn.completed !== run.turn.calls.length)
+  if (run.turn.failed) throw run.turn.failed;
+  if (!run.turn.finished || run.turn.completed !== run.turn.calls.length)
     throw new Error("tool sequence");
   return { ...run, status };
 }
