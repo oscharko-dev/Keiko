@@ -994,7 +994,14 @@ const PUBLICATION_CALL_PREFIXES = [
   'npm ["dist-tag"',
 ];
 
+// The publisher creates its draft through the REST API, not through `gh release create`.
+const writesReleaseOverRest = (line) =>
+  line.startsWith('gh ["api"') &&
+  /"(?:POST|PATCH|PUT|DELETE)"/u.test(line) &&
+  line.includes("/releases");
+
 export function expectNoPublicationSideEffect(calls) {
+  expect(calls.filter(writesReleaseOverRest)).toEqual([]);
   for (const prefix of PUBLICATION_CALL_PREFIXES) {
     expect(calls.filter((line) => line.startsWith(prefix))).toEqual([]);
   }

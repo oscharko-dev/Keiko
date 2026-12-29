@@ -132,6 +132,16 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expectNoPublicationSideEffect(lastRun.calls);
     });
 
+    describe("the publication side-effect check", () => {
+      it("sees a release created over the REST API", () => {
+        const call = 'gh ["api","--method","POST","repos/owner/repo/releases","-F","draft=true"]';
+        expect(() => expectNoPublicationSideEffect([call])).toThrow();
+        expect(() =>
+          expectNoPublicationSideEffect(['gh ["api","repos/owner/repo/releases/1"]']),
+        ).not.toThrow();
+      });
+    });
+
     describe("protected draft ownership before the first irreversible change", () => {
       const signingKeyPair = generateKeyPairSync("ed25519");
       let ownership;
@@ -1815,7 +1825,7 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       const credentials = lastRun.calls.filter((line) => line.includes('"--config","-"'));
       const redirects = lastRun.calls.filter(
         (line) =>
-          line.includes("api.github.com") &&
+          line.includes("/actions/artifacts/") &&
           line.includes("/zip") &&
           line.includes('"--header","@-"'),
       );

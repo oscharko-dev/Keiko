@@ -135,7 +135,7 @@ jobs:
       pull-requests: read
     # Above the sum of its step limits: a cancelled job would leave the run unsuccessful after a
     # full build, and the publish refuses such a run.
-    timeout-minutes: 40
+    timeout-minutes: 55
     outputs:
       build: ${{ steps.plan.outputs.build }}
       run-id: ${{ steps.verify.outcome == 'success' && steps.plan.outputs.run-id || '' }}
@@ -156,6 +156,7 @@ jobs:
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Decide who builds the release files
         id: plan
+        timeout-minutes: 20
         env:
           GITHUB_TOKEN: ${{ github.token }}
           KEIKO_BASE_SHA: ${{ github.event.pull_request.base.sha }}

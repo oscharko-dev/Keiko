@@ -253,6 +253,13 @@ test("keeps the next task and two isolated Chat drafts across a slow worktree sw
       await saveChatDraft(second, root, "Chat B");
       await page.reload();
       await expect(composer).toHaveValue("Next task instructions");
+      // The draft belongs to the window, so the active task is read from the server.
+      const current = await page.request.get("/api/task-workspaces/active");
+      expect(current.ok()).toBe(true);
+      const { active } = (await current.json()) as {
+        active: { instance: { workspaceId: string } } | null;
+      };
+      expect(active?.instance.workspaceId).toBe(next);
       const listed = await page.request.get("/api/task-workspaces");
       expect(listed.ok()).toBe(true);
       const { instances } = (await listed.json()) as { instances: { workspaceId: string }[] };

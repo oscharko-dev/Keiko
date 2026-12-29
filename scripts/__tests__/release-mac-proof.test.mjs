@@ -57,6 +57,7 @@ describe("Mac release plans", () => {
     expect(script).toContain("process.arch");
     expect(script).not.toContain("macos-x64");
     expect(script).not.toContain("npm pack");
+    expect(script).not.toContain("::add-mask::");
     for (const name of check.steps)
       expect(steps.find((step) => step.name === name)?.script).toBeTruthy();
     if (check.product === "staged-root") {

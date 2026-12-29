@@ -1909,7 +1909,8 @@ describe("customer-shape qualification provisions the pinned ripgrep", () => {
 
   it("rejects a release qualification that never provisions it", () => {
     const weakened = withoutStep(pullRequestWorkflow, "qualify", PROVISION);
-    expect(executableGate(weakened)).toBe(false);
+    expect(qualificationJobGate(parse(pullRequestWorkflow).jobs.qualify)).toBe(true);
+    expect(qualificationJobGate(parse(weakened).jobs.qualify)).toBe(false);
   });
 
   it("rejects a pull-request qualification that never provisions it", () => {

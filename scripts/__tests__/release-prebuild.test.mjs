@@ -639,6 +639,11 @@ describe("the portable workflow keeps the rest of the release after the merge", 
     const job = workflow.jobs["release-files"];
     const steps = job.steps.reduce((sum, step) => sum + (step["timeout-minutes"] ?? 0), 0);
     expect(job["timeout-minutes"]).toBeGreaterThan(steps + 5);
+    // A step that waits for another run counts with its limit, so the sum above includes the wait.
+    for (const step of job.steps) {
+      const wait = /\btimeout (\d+)m /u.exec(step.run ?? "");
+      if (wait) expect(step["timeout-minutes"], step.name).toBeGreaterThan(Number(wait[1]));
+    }
   });
 
   it("requires a successful prebuild decision before a tag can allocate a staging runner", () => {

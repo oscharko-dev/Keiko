@@ -21,7 +21,10 @@ function command(name, script, minutes = 10) {
 function accountSetup(read, parse) {
   const entries = parse(read(account)).runs.steps;
   if (entries.length !== 1 || !entries[0].run) throw new Error("unexpected standard account setup");
-  return 'export GITHUB_WORKSPACE="$PWD" COPY_JDK=false\n' + entries[0].run;
+  // The mask command only means something on GitHub. In the guest it would write the generated
+  // password into the step log.
+  const script = entries[0].run.replace(/^.*::add-mask::.*$/mu, ":");
+  return 'export GITHUB_WORKSPACE="$PWD" COPY_JDK=false\n' + script;
 }
 
 function unconditional(step) {

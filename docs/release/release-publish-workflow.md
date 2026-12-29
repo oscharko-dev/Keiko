@@ -1303,6 +1303,10 @@ set `LANDED_SHA` to the full merge SHA. When a branch has disappeared, recover t
 reviewed head from the pull request ref. A different tree, signer, attempt, input set or archive
 requires another admission. A missing ref stops these instructions.
 
+The Mac qualification proves only the tip of a branch of this repository, or a commit `dev`
+already holds. After a squash the original head is neither once its branch is deleted: restore the
+branch with the pull request's **Restore branch** button first.
+
 ```bash
 set -euo pipefail
 git fetch origin dev
