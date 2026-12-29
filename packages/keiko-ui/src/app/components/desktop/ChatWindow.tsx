@@ -1731,6 +1731,15 @@ function ConversationThreadImpl({
   );
 }
 
+interface ChatPendingTurnProps {
+  readonly sending: boolean;
+  readonly sendStatus: SendStatus;
+  readonly activeChat: Chat | undefined;
+  readonly messages: readonly ChatMessage[];
+  readonly streamingAssistantMessage: ChatMessage | undefined;
+  readonly onCancelGrounded: () => void;
+}
+
 // The live turn's own rows: the typing row with its calm wait notices; the turn's speed goes to the
 // composer's gauge (owner decisions 2026-12-12, 2026-12-18). Its once-a-second clock re-renders only
 // these rows, never the conversation above them.
@@ -1741,14 +1750,7 @@ function ChatPendingTurn({
   messages,
   streamingAssistantMessage,
   onCancelGrounded,
-}: {
-  readonly sending: boolean;
-  readonly sendStatus: SendStatus;
-  readonly activeChat: Chat | undefined;
-  readonly messages: readonly ChatMessage[];
-  readonly streamingAssistantMessage: ChatMessage | undefined;
-  readonly onCancelGrounded: () => void;
-}): ReactNode {
+}: ChatPendingTurnProps): ReactNode {
   const session = useChatSessionContext();
   const modelServiceRetrying = session.modelServiceRetrying === true;
   const chatKey = `${activeChat?.id ?? "new"}:${String(messages.length)}`;
