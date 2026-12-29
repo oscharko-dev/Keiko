@@ -273,7 +273,7 @@ function runOwnerProbe(
   }).catch((error: unknown) => {
     if (windowsCreationUnavailable(error, "spawn-call") && creationRefused(error))
       return "spawn-refused";
-    throw error;
+    return "probe-failed";
   });
 }
 
@@ -392,7 +392,10 @@ function verifiedStdioOwner(
         path: copy.path,
         startTree,
         refused(error): boolean {
-          if (!creationRefused(error)) return false;
+          if (!creationRefused(error)) {
+            recordProbeRefusal(diagnostics, "probe-failed", correlationId);
+            return false;
+          }
           assertMcpNativeStdioOwner({ executable: copy.path, sha256: artifact.sha256 });
           recordProbeRefusal(diagnostics, "spawn-refused", correlationId);
           return true;

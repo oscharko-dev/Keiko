@@ -146,11 +146,11 @@ it.each([true, false])(
   },
 );
 
-function jobTransport(): WindowsStdioTransport {
+function jobTransport(script = "process.stdin.resume()"): WindowsStdioTransport {
   const { _serverParams: params } = transport(() => fixture().tree);
   const launch = {
     ...params.launch,
-    args: ["-e", "process.stdin.resume()"],
+    args: ["-e", script],
     refused: vi.fn(() => true),
   };
   return new WindowsStdioTransport({ ...params, launch });
@@ -161,15 +161,18 @@ it("bounds a refused Job stop and reports the incomplete exit", async () => {
   const failed = vi.fn();
   channel.onerror = failed;
   await channel.start();
+  const exit = Promise.withResolvers<void>();
   const kill = vi.spyOn(ChildProcess.prototype, "kill").mockImplementationOnce(function (
     this: ChildProcess,
   ) {
     // Signal the real child after returning a failed stop so the fixture always retires.
+    this.once("exit", () => exit.resolve());
     queueMicrotask(() => this.kill());
     return false;
   });
   try {
     await expect(channel.close()).rejects.toThrow();
+    await exit.promise;
     expect(failed).toHaveBeenCalledOnce();
   } finally {
     kill.mockRestore();
@@ -177,10 +180,14 @@ it("bounds a refused Job stop and reports the incomplete exit", async () => {
 });
 
 it("a created Job owns its end, including a failed handshake", async () => {
-  const channel = jobTransport();
+  const channel = jobTransport("process.stdin.once('data',()=>process.exit(1))");
   const refused = channel._serverParams.launch.refused;
   await channel.start();
   expect(channel.pid).toBeGreaterThan(0);
+  const closed = Promise.withResolvers<void>();
+  channel.onclose = closed.resolve;
+  await channel.send({ jsonrpc: "2.0", method: "initialize", id: 1 });
+  await closed.promise;
   await channel.close();
   expect(refused).not.toHaveBeenCalled();
 });

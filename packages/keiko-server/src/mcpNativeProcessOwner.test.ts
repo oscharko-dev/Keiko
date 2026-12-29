@@ -697,3 +697,15 @@ it.each([0xc0000017, 0xc000009a, 0xc000012d, 0xc0000017 - 2 ** 32])(
     expect(await discover({}, "win32")).toBeUndefined();
   },
 );
+
+it("classifies a synchronous resource refusal without launching a worker", async () => {
+  portableRuntime();
+  vi.mocked(execFile).mockImplementationOnce(() => {
+    throw Object.assign(new Error("private"), { syscall: "spawn private", code: "ENOMEM" });
+  });
+  expect(await discover({}, "win32")).toBeUndefined();
+  expect(emitServerDiagnostic).toHaveBeenCalledWith(
+    undefined,
+    expect.objectContaining({ code: "stage=mcp-native-owner:reason=probe-failed" }),
+  );
+});

@@ -126,10 +126,12 @@ export class WindowsStdioTransport implements Transport {
   }
 
   #finish(): void {
+    if (this.#closing) return;
     void this.close().catch(() => this.onerror?.(new ManagedMcpError("closed")));
   }
 
   #failed(): void {
+    if (this.#closing) return;
     this.onerror?.(new ManagedMcpError("closed"));
     this.#finish();
   }
