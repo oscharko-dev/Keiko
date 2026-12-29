@@ -190,6 +190,20 @@ export async function executeDraftDeliveryEffect(
     ? push(effect, dispatch)
     : createPullRequest(effect, dispatch);
 }
+// The remote send of either effect goes out only while this attempt is current and still admitted.
+function whileAttemptLasts<T>(
+  effect: EffectContext,
+  dispatch: EffectContext,
+  run: Parameters<typeof withDraftDispatchCheck<T>>[2],
+): Promise<T> {
+  return withDraftDispatchCheck(
+    () => {
+      assertCurrentAttempt(effect);
+    },
+    () => assertBeforeDispatch(effect, dispatch),
+    run,
+  );
+}
 // `dispatch` is live only while this attempt is; what follows the remote effect uses `effect`.
 async function push(effect: EffectContext, dispatch: EffectContext): Promise<DraftDeliveryRecord> {
   const { options, context, proposal } = effect;
@@ -198,31 +212,26 @@ async function push(effect: EffectContext, dispatch: EffectContext): Promise<Dra
   const seams = options.publishSeams(dispatch.context);
   const adapter = seams.publishAdapterFactory?.(context.workspace);
   if (adapter === undefined) throw new DraftDeliveryFailure("provider-failed");
-  const result = await withDraftDispatchCheck(
-    () => {
-      assertCurrentAttempt(effect);
-    },
-    () => assertBeforeDispatch(effect, dispatch),
-    ({ current, beforeSend }) =>
-      executeGovernedPublish(
-        command,
-        effect.claim,
-        context.workspace,
-        options.mutationDeps,
-        {
-          ...seams,
-          authoritySource: "accepted-run",
-          snapshotReader: () => pushSnapshot(effect),
-          beforeRemoteDispatch: current,
-          publishAdapterFactory: () => ({
-            publish: async (request): Promise<GitPublishExecResult> => {
-              await beforeSend();
-              return adapter.publish(request);
-            },
-          }),
-        },
-        context.correlationId,
-      ),
+  const result = await whileAttemptLasts(effect, dispatch, ({ current, beforeSend }) =>
+    executeGovernedPublish(
+      command,
+      effect.claim,
+      context.workspace,
+      options.mutationDeps,
+      {
+        ...seams,
+        authoritySource: "accepted-run",
+        snapshotReader: () => pushSnapshot(effect),
+        beforeRemoteDispatch: current,
+        publishAdapterFactory: () => ({
+          publish: async (request): Promise<GitPublishExecResult> => {
+            await beforeSend();
+            return adapter.publish(request);
+          },
+        }),
+      },
+      context.correlationId,
+    ),
   );
   assertDraftPushSucceeded(result);
   return confirmPushed(effect);
@@ -277,35 +286,30 @@ async function createPullRequest(
   const seams = options.pullRequestSeams(dispatch.context);
   const adapter = seams.prAdapterFactory?.(context.workspace);
   if (adapter === undefined) throw new DraftDeliveryFailure("provider-failed");
-  const result = await withDraftDispatchCheck(
-    () => {
-      assertCurrentAttempt(effect);
-    },
-    () => assertBeforeDispatch(effect, dispatch),
-    ({ current, beforeSend }) =>
-      executeGovernedPullRequest(
-        command,
-        effect.claim,
-        context.workspace,
-        options.mutationDeps,
-        {
-          ...seams,
-          authoritySource: "accepted-run",
-          policyPacks:
-            seams.policyPacks ?? basePinnedPrPolicyPacks("pr-create", record.binding.baseRef),
-          snapshotReader: () => snapshot(effect),
-          beforeRemoteDispatch: current,
-          prAdapterFactory: () => ({
-            updatePullRequest: (request): Promise<GitPrExecResult> =>
-              adapter.updatePullRequest(request),
-            createPullRequest: async (request): Promise<GitPrExecResult> => {
-              await beforeSend();
-              return adapter.createPullRequest(request);
-            },
-          }),
-        },
-        context.correlationId,
-      ),
+  const result = await whileAttemptLasts(effect, dispatch, ({ current, beforeSend }) =>
+    executeGovernedPullRequest(
+      command,
+      effect.claim,
+      context.workspace,
+      options.mutationDeps,
+      {
+        ...seams,
+        authoritySource: "accepted-run",
+        policyPacks:
+          seams.policyPacks ?? basePinnedPrPolicyPacks("pr-create", record.binding.baseRef),
+        snapshotReader: () => snapshot(effect),
+        beforeRemoteDispatch: current,
+        prAdapterFactory: () => ({
+          updatePullRequest: (request): Promise<GitPrExecResult> =>
+            adapter.updatePullRequest(request),
+          createPullRequest: async (request): Promise<GitPrExecResult> => {
+            await beforeSend();
+            return adapter.createPullRequest(request);
+          },
+        }),
+      },
+      context.correlationId,
+    ),
   );
   const identity = result.createdPrIdentity;
   if (identity === undefined)
