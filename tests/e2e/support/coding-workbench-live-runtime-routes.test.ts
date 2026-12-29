@@ -191,7 +191,7 @@ function capturedApiRoute(
 
 describe("installed live runtime model catalog", (): void => {
   it.each(["missing-config", "conversation-not-ready"] as const)(
-    "keeps the refreshed catalog and the Workbench profile consistent for %s",
+    "keeps Chat configured while the Workbench reports %s",
     async (modelBlocker): Promise<void> => {
       const handler = await installedRuntimeHandler({ modelBlocker });
       const profile = capturedApiRoute("/api/coding-sidecar/gateway/profile?modelId=e2e-chat-model");
@@ -206,11 +206,11 @@ describe("installed live runtime model catalog", (): void => {
       const body = JSON.parse(catalog.fulfillment()?.body as string) as {
         models: ModelCapability[];
       };
-      if (modelBlocker === "missing-config") expect(body.models).toEqual([]);
-      else {
-        expect(body.models).toHaveLength(1);
-        expect(body.models[0]).toMatchObject({ id: "e2e-chat-model", conversationReady: false });
-      }
+      expect(body.models).toHaveLength(1);
+      expect(body.models[0]).toMatchObject({
+        id: "e2e-chat-model",
+        conversationReady: modelBlocker === "missing-config",
+      });
     },
   );
 

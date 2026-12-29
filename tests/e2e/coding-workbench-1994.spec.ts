@@ -167,7 +167,7 @@ async function openModelsFromWorkbench(page: Page, action: Locator): Promise<Loc
   await expect(action).toBeVisible();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await settings.getByRole("button", { name: "Security", exact: true }).click();
-  const models = settings.getByRole("heading", { name: "Models", exact: true });
+  const models = settings.getByRole("button", { name: "Models", pressed: true, exact: true });
   await expect(models).toBeHidden();
   await settings.getByRole("button", { name: "Minimize Settings window" }).click();
   await expect(settings).toBeHidden();
@@ -176,7 +176,7 @@ async function openModelsFromWorkbench(page: Page, action: Locator): Promise<Loc
   return settings;
 }
 
-test("Workbench setup opens Models from an empty catalog @smoke", async ({ page }) => {
+test("Workbench setup opens Models for an unconfigured gateway @smoke", async ({ page }) => {
   const fixture = await installLiveCodingWorkbenchRuntime(page, {
     authStatus: "missing",
     modelBlocker: "missing-config",
