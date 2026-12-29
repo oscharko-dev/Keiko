@@ -108,7 +108,7 @@ export function activityLogLossSummaryEvent(
   const lost = totalLost > 0;
   return activityLogEvent(
     ACTIVITY_LOG_LOSS_OPERATION,
-    { level: lost ? "warn" : "info", ...(lost ? { errorKind: "unavailable" as const } : {}) },
+    lossSummaryEnvelope(counters),
     {
       trigger,
       totalLost,
@@ -117,6 +117,24 @@ export function activityLogLossSummaryEvent(
       loss: lost ? "event-dropped" : "none",
     },
   );
+}
+
+// A deliberate admission limit still leaves partial evidence. Inspect each counter directly:
+// subtracting the limited counts from the saturating total could hide a concurrent sink failure.
+const DELIBERATE_LIMITS: ReadonlySet<ActivityLogLossReason> = new Set([
+  "client-rate-suppressed",
+  "client-post-throttled",
+  "client-rejection-suppressed",
+  "client-error-suppressed",
+]);
+
+function lossSummaryEnvelope(
+  counters: ActivityLogLossCounters,
+): { level: "info" } | { level: "warn"; errorKind: "unavailable" } {
+  const failed = ACTIVITY_LOG_LOSS_REASONS.some(
+    (reason) => counters[reason] > 0 && !DELIBERATE_LIMITS.has(reason),
+  );
+  return failed ? { level: "warn", errorKind: "unavailable" } : { level: "info" };
 }
 
 export type ActivityLogLossSummaryOutcome = "persisted" | "unchanged" | "no-writer" | "failed";

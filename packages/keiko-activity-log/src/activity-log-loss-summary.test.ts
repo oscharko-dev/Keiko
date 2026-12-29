@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ACTIVITY_LOG_LOSS_REASONS,
   activityLogLossCounters,
   recordActivityLogLoss,
   resetActivityLogLossCountersForTests,
@@ -17,6 +18,7 @@ import {
   readPersistedActivityLog,
 } from "../../../tests/support/activity-log-proof.js";
 import {
+  activityLogLossSummaryEvent,
   persistActivityLogLossSummary,
   resetActivityLogLossSummaryForTests,
 } from "./activity-log-loss-summary.js";
@@ -70,6 +72,63 @@ describe("Activity Log loss summary", () => {
         loss: "event-dropped",
       },
     );
+  });
+
+  it("persists deliberate limits as partial evidence without claiming an outage", () => {
+    recordActivityLogLoss("client-post-throttled", 490);
+    recordActivityLogLoss("client-rate-suppressed", 2);
+    recordActivityLogLoss("client-rejection-suppressed", 2);
+    recordActivityLogLoss("client-error-suppressed");
+    expect(persistActivityLogLossSummary("heartbeat")).toBe("persisted");
+    const [persisted] = lossLines();
+    const line = expectActivityLogProof("activity-log.loss.heartbeat-summary", persisted ?? "");
+    expect(line).toMatchObject({
+      level: "info",
+      totalLost: 495,
+      clientPostThrottled: 490,
+      clientRateSuppressed: 2,
+      clientRejectionSuppressed: 2,
+      clientErrorSuppressed: 1,
+      completeness: "partial",
+      loss: "event-dropped",
+    });
+    expect(line).not.toHaveProperty("errorKind");
+  });
+
+  it("keeps a single write failure visible among saturated throttle counts", () => {
+    recordActivityLogLoss("client-post-throttled", Number.MAX_SAFE_INTEGER);
+    recordActivityLogLoss("persistence-failed");
+    const summary = activityLogLossSummaryEvent(activityLogLossCounters(), "exit");
+    expect(summary).toMatchObject({
+      level: "warn",
+      errorKind: "unavailable",
+      extra: { clientPostThrottled: Number.MAX_SAFE_INTEGER, persistenceFailed: 1 },
+    });
+  });
+
+  it("persists a distinct count for every reason in the same line", () => {
+    ACTIVITY_LOG_LOSS_REASONS.forEach((reason, index) => recordActivityLogLoss(reason, index + 1));
+    expect(persistActivityLogLossSummary("exit")).toBe("persisted");
+    const line = expectActivityLogProof("activity-log.loss.exit-summary", lossLines()[0] ?? "");
+    expect(line).toMatchObject({
+      totalLost: 136,
+      loggerWriteFailed: 1,
+      loggerUnavailable: 2,
+      schemaRejected: 3,
+      persistenceFailed: 4,
+      diagnosticSinkFailed: 5,
+      portSinkFailed: 6,
+      portUnwired: 7,
+      clientRejected: 8,
+      clientRateSuppressed: 9,
+      clientBufferEvicted: 10,
+      clientPostThrottled: 11,
+      clientPostFailed: 12,
+      clientRejectionSuppressed: 13,
+      clientErrorSuppressed: 14,
+      collectorDropped: 15,
+      summaryWriteFailed: 16,
+    });
   });
 
   it("always persists the exit summary, proving a clean process lost nothing", () => {
