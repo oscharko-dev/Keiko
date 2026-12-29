@@ -55,7 +55,7 @@ The first invocation runs both groups. The optional last argument supplies the b
 The workflow group checks the CI actionlint version on PATH and runs the pinned offline zizmor
 audit over the checkout. The checkout check examines every job in a changed workflow with a
 privileged trigger, even a job whose own condition rules out that event. CodeQL uses the default
-bundle pinned for the two CI languages, materializes tracked sources including tests and times
+bundle pinned for the two CI languages, materializes tracked sources, tests included, and times
 each selected language. A missing tool, analysis error, incomplete SARIF or reported alert
 stops the command. The actions analysis reads every tracked workflow and action. The
 javascript-typescript analysis reads only the changed scripts, because the whole tree took more
