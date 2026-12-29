@@ -2093,6 +2093,7 @@
     "keiko-server/coding-runtime/opencodeSafeActivity",
     "keiko-server/coding-runtime/opencodeScheduleLease",
     "keiko-server/coding-runtime/opencodeScheduledWakeTurn",
+    "keiko-server/coding-runtime/opencodeSelectiveRevert",
     "keiko-server/coding-runtime/opencodeServiceInventory",
     "keiko-server/coding-runtime/opencodeSessionContinuation",
     "keiko-server/coding-runtime/opencodeSessionRetention",

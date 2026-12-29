@@ -230,9 +230,9 @@ describe("CodingWorkbenchRevertBar", () => {
     expect(screen.queryByRole("group")).toBeNull();
   });
 
-  // FU-1224-09.12: Undo also takes back what somebody else changed while Keiko worked.
+  // FU-1224-09.12: Undo leaves uncertain files alone until explicitly picked.
   describe("with files that may hold somebody else's changes", () => {
-    const paths = ["send.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/e.ts", "src/f.ts"];
+    const paths = ["send.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/e.ts", "src/f.ts"] as const;
     const MIXED = { ...NEWEST, fileCount: 9, unattributed: { count: 8, paths } };
 
     async function askFor(
@@ -255,11 +255,31 @@ describe("CodingWorkbenchRevertBar", () => {
       const group = await askFor(MIXED);
 
       expect(group).toHaveAccessibleName(
-        /^9 files return .* a command, an agent, another run or you may have changed them too\./u,
+        /^Undo changes made by Keiko.*These files may also contain your changes/u,
       );
       expect(group).toHaveAccessibleDescription(/send\.ts/u);
       expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
       expect(await axe(group)).toHaveNoViolations();
+    });
+
+    it("avoids a no-op when every file needs a choice", async () => {
+      await askFor({ ...MIXED, fileCount: 8, indexPathCount: 1 });
+      const confirm = screen.getByRole("button", { name: "Undo now" });
+      expect(confirm).toBeDisabled();
+      await userEvent.click(screen.getByRole("checkbox", { name: paths[0] }));
+      expect(confirm).toBeEnabled();
+    });
+
+    it("starts unchecked and sends only the paths still selected at confirmation", async () => {
+      const undo = renderBar(MIXED);
+      await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
+      const boxes = screen.getAllByRole("checkbox");
+      for (const box of boxes) expect(box).not.toBeChecked();
+      await userEvent.click(screen.getByRole("checkbox", { name: "src/b.ts" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "send.ts" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "send.ts" }));
+      await userEvent.click(screen.getByRole("button", { name: "Undo now" }));
+      expect(undo).toHaveBeenCalledWith("undo", ["src/b.ts"]);
     });
 
     it("reaches every one by keyboard, and counts those it cannot name", async () => {
@@ -288,7 +308,7 @@ describe("CodingWorkbenchRevertBar", () => {
 
     it("says it in German", () => {
       expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.undo.unattributed"]).toContain(
-        "Auch ein Befehl, ein Agent, ein anderer Lauf oder du können sie geändert haben.",
+        "Wähle jede Datei aus",
       );
     });
 

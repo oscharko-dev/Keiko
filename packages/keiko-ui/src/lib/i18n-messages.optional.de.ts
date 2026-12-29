@@ -7182,6 +7182,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Dieser Modus erfordert eine Freigabe, bevor die Aktion ausgeführt wird.",
   "atlassianConnectors.reviewReason.deterministic-risk-approval-required":
     "Diese risikoreiche Aktion erfordert immer eine Freigabe.",
+  "atlassianConnectors.result.unconfirmedTitle": "Änderung nicht bestätigt",
+  "atlassianConnectors.result.unconfirmed":
+    "Confluence hat die Anfrage angenommen. Prüfe zuerst die Seite, bevor du es erneut versuchst.",
   "atlassianConnectors.result.succeededTitle": "Abgeschlossen",
   "atlassianConnectors.result.succeeded": "Die Aktion wurde erfolgreich abgeschlossen.",
   "atlassianConnectors.result.succeededTarget": "Ergebnis: {target}",

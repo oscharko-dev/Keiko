@@ -274,6 +274,7 @@ export interface ProductionRuntimeTurnPort {
         runId: string,
         action: CodingWorkbenchRuntimeRevertAction,
         correlationId?: string,
+        includePaths?: readonly string[],
       ) => Promise<CodingRuntimeRevertResult>)
     | undefined;
   readonly revertState?:
@@ -1651,7 +1652,7 @@ function revertRuntimeTask(
       const revertTurn = record.turnPort.revertTurn;
       if (revertTurn === undefined) return undefined;
       return (): Promise<CodingRuntimeRevertResult> =>
-        revertTurn(request.runId, request.action, request.correlationId);
+        revertTurn(request.runId, request.action, request.correlationId, request.includePaths);
     },
     (reason): CodingRuntimeRevertResult => ({
       ok: false,

@@ -351,6 +351,25 @@ const MODES: readonly CodingWorkbenchMode[] = [
   "autonomous-delivery",
 ];
 
+it.each(["create-page", "add-page-comment"] as const)(
+  "reports an accepted %s without a receipt once and records the uncertainty",
+  async (action) => {
+    const counter: FetchCounter = { count: 0, requests: [] };
+    const guard = guardWith(counter, () => response(201, '{"private":"synthetic"}'));
+    const authority = registerEnvelope("autonomous-delivery", BOTH_WRITE_SCOPES);
+    const { body } = await postAction(action, authority, "autonomous-delivery", guard);
+    expect(counter.count).toBe(1);
+    expect(body.result).toEqual({ status: "succeeded-unconfirmed", httpStatus: 201 });
+    const records = atlassianSyncJobRegistry.listActivity(
+      connectorIdForAuthRef(CONFLUENCE_AUTH_REF),
+    );
+    expect(records).toMatchObject([
+      { outcome: "succeeded-unconfirmed", correlationId: body.correlationId },
+    ]);
+    expect(JSON.stringify(records)).not.toContain("private");
+  },
+);
+
 describe("write-action route — ADR-0128 D4 matrix (AC1)", () => {
   it("matches every action × mode cell with the write scopes present", async () => {
     for (const mode of MODES) {

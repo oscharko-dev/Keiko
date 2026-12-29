@@ -883,7 +883,15 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["succeeded", "partial", "failed", "denied", "cancelled", "pending-review"],
+        values: [
+          "succeeded",
+          "partial",
+          "failed",
+          "denied",
+          "cancelled",
+          "pending-review",
+          "succeeded-unconfirmed",
+        ],
       },
       failureReason: {
         type: "string",

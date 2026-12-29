@@ -3068,9 +3068,13 @@ describe("turn revert admission (B3, S04)", () => {
       new Map([["run-r", revertRecord("run-r", { revertTurn })]]),
     );
 
-    await expect(dispatcher.revert?.(revertRequest("run-r", "req-1", 4))).resolves.toEqual(APPLIED);
+    await expect(
+      dispatcher.revert?.({ ...revertRequest("run-r", "req-1", 4), includePaths: ["picked.ts"] }),
+    ).resolves.toEqual(APPLIED);
 
-    expect(revertTurn).toHaveBeenCalledExactlyOnceWith("run-r", "undo", "corr-revert-0001");
+    expect(revertTurn).toHaveBeenCalledExactlyOnceWith("run-r", "undo", "corr-revert-0001", [
+      "picked.ts",
+    ]);
   });
 
   it("revalidates the live authority first: an expired envelope reverts nothing", async () => {

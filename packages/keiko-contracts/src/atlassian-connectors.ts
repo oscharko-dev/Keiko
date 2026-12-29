@@ -1508,7 +1508,7 @@ export const ATLASSIAN_CONNECTOR_HUMAN_INITIATION_REASON: AtlassianConnectorHuma
 // text, ADF/storage-format payloads, field values, raw JQL, tokens, token-bearing URLs. The type
 // has no field that could hold any of them, and the validator additionally rejects unknown keys.
 export type AtlassianConnectorActivityOutcome =
-  "succeeded" | "failed" | "denied" | "cancelled" | "pending-review";
+  "succeeded" | "succeeded-unconfirmed" | "failed" | "denied" | "cancelled" | "pending-review";
 
 export const ATLASSIAN_CONNECTOR_ACTIVITY_OUTCOMES: readonly AtlassianConnectorActivityOutcome[] =
   Object.freeze([
@@ -1516,6 +1516,7 @@ export const ATLASSIAN_CONNECTOR_ACTIVITY_OUTCOMES: readonly AtlassianConnectorA
     "failed",
     "denied",
     "cancelled",
+    "succeeded-unconfirmed",
     "pending-review",
   ] as const satisfies readonly AtlassianConnectorActivityOutcome[]);
 
@@ -1576,7 +1577,9 @@ export interface AtlassianConnectorActionExecutionFailed {
 }
 
 export type AtlassianConnectorActionExecutionResult =
-  AtlassianConnectorActionExecutionSucceeded | AtlassianConnectorActionExecutionFailed;
+  | AtlassianConnectorActionExecutionSucceeded
+  | { readonly status: "succeeded-unconfirmed"; readonly httpStatus: number }
+  | AtlassianConnectorActionExecutionFailed;
 
 // ─── Pending-approval projection (Issue #2244 → rendered by the #2245 UI) ─────
 

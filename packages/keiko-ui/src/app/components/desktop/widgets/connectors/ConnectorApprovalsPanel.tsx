@@ -117,6 +117,16 @@ function ApprovalResultNotice({
       />
     );
   }
+  if (result.result?.status === "succeeded-unconfirmed") {
+    return (
+      <Notice
+        tone="warning"
+        testId="acx-approval-result"
+        labelKey="atlassianConnectors.result.unconfirmedTitle"
+        body={t("atlassianConnectors.result.unconfirmed")}
+      />
+    );
+  }
   if (result.result?.status === "failed") {
     return (
       <Notice

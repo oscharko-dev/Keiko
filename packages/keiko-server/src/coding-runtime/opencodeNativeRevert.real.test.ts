@@ -700,6 +700,53 @@ describe("pinned native OpenCode undo semantics", () => {
     180_000,
   );
 
+  it.skipIf(skip)(
+    "stages history alone and applies only admitted files through Restore and commit",
+    async () => {
+      await withRun(async (run) => {
+        const { port, state } = keikoRevertPort(run);
+        const other = "external.txt";
+        await settledTurn(
+          run,
+          state,
+          {
+            name: "shell",
+            arguments: {
+              command: `echo extra >> ${FIXTURE_FILE} && echo outside > ${other}`,
+              description: "Change the witnessed file and a second file",
+            },
+          },
+          "Write both files.",
+        );
+        const edited = workspaceFile(run);
+        const untouched = workspaceFile(run, other);
+        await expect(port.revertState("run")).resolves.toMatchObject({
+          unattributed: { paths: [other] },
+        });
+        await expect(port.revertTurn("run", "undo")).resolves.toMatchObject({
+          ok: true,
+          fileCount: 1,
+        });
+        expect(workspaceFile(run)).toBe(ORIGINAL_CONTENT);
+        expect(workspaceFile(run, other)).toBe(untouched);
+        await expect(port.revertTurn("run", "restore")).resolves.toMatchObject({
+          ok: true,
+          fileCount: 1,
+        });
+        expect(workspaceFile(run)).toBe(edited);
+        expect(workspaceFile(run, other)).toBe(untouched);
+        await expect(port.revertTurn("run", "undo")).resolves.toMatchObject({
+          ok: true,
+          fileCount: 1,
+        });
+        await expect(port.commitStagedRevert("run")).resolves.toBe("committed");
+        expect(workspaceFile(run)).toBe(ORIGINAL_CONTENT);
+        expect(workspaceFile(run, other)).toBe(untouched);
+      });
+    },
+    120_000,
+  );
+
   // r4368344091: Keiko's automatic verification continuation runs as a native turn of its own after
   // the human's edit turn and changes nothing, so the producer's newest-turn diff is empty. The undo
   // must still reach the human's edit: the continuation is marked as continuing that request.

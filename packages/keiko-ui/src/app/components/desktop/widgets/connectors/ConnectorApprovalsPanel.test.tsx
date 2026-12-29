@@ -236,6 +236,23 @@ describe("ConnectorApprovalsPanel — approve outcomes", () => {
     expect(vi.mocked(client.approveAction)).toHaveBeenCalledWith("ap1");
   });
 
+  it("asks the person to check Confluence before sending again", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      approveAction: vi.fn(async () => ({
+        disposition: "review-required" as const,
+        result: { status: "succeeded-unconfirmed" as const, httpStatus: 201 },
+      })),
+    });
+    render(<ConnectorApprovalsPanel client={client} />);
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    const result = await screen.findByTestId("acx-approval-result");
+    expect(result).toHaveAttribute("data-tone", "warning");
+    expect(result).toHaveTextContent(/not confirmed/i);
+    expect(result).toHaveTextContent(/check the page/i);
+    expect(vi.mocked(client.approveAction)).toHaveBeenCalledOnce();
+  });
+
   it("shows a closed write-failure reason on a failed execution", async () => {
     const user = userEvent.setup();
     const client = makeClient({

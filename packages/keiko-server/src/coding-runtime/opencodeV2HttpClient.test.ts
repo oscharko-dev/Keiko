@@ -811,6 +811,15 @@ describe("OpenCode V2 session diff and revert", () => {
       { file: "src/b.ts", status: "deleted", additions: 0, deletions: 4 },
     ]);
     expect(JSON.stringify(diffs)).not.toContain("the-model-wrote-this");
+    const scoped = await client.sessionDiff(
+      "ses_diff_1",
+      undefined,
+      undefined,
+      undefined,
+      new Set(["src/a.ts"]),
+    );
+    expect(scoped[0]?.patch).toEqual(PATCH);
+    expect(scoped[1]).not.toHaveProperty("patch");
     const [url, init] = fetch.mock.calls[0] ?? [];
     expect(url).toEqual(new URL("http://127.0.0.1:1984/api/session/ses_diff_1/diff?context=0"));
     expect(init).toMatchObject({ method: "GET", redirect: "manual" });
@@ -857,6 +866,14 @@ describe("OpenCode V2 session diff and revert", () => {
     const { client } = clientWith(() => json({ data: files }));
 
     await expect(client.sessionDiff("ses_diff_1")).rejects.toThrow("opencode-v2-envelope-invalid");
+  });
+
+  it("requests only history staging when the worktree needs a file selection", async () => {
+    const { client, fetch } = clientWith(() => json({ data: { messageID: "msg_boundary_1" } }));
+    await client.stageRevert("ses_revert_1", "msg_boundary_1", undefined, false);
+    expect(fetch.mock.calls[0]?.[1]?.body).toBe(
+      JSON.stringify({ messageID: "msg_boundary_1", files: false }),
+    );
   });
 
   it("stages a revert at a user message with the closed body and returns the restored files", async () => {

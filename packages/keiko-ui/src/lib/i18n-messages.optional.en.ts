@@ -6851,6 +6851,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "This mode requires approval before the action runs.",
   "atlassianConnectors.reviewReason.deterministic-risk-approval-required":
     "This high-risk action always requires approval.",
+  "atlassianConnectors.result.unconfirmedTitle": "Change not confirmed",
+  "atlassianConnectors.result.unconfirmed":
+    "Confluence accepted the request. Check the page before trying again.",
   "atlassianConnectors.result.succeededTitle": "Completed",
   "atlassianConnectors.result.succeeded": "The action completed successfully.",
   "atlassianConnectors.result.succeededTarget": "Result: {target}",

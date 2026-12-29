@@ -812,6 +812,24 @@ describe("serving the bound Pod through the relay", () => {
     }
   });
 
+  it("keeps invented figures out of a report comment in the same Workbench run", async () => {
+    const h = retainingHarness(harness());
+    const client = connect(h, h.pods.connections(undefined, bound(h), runAuthority(h)));
+    const summary = await client.call("jira.report", { jql: "project = SYN" });
+    expect(summary.structuredContent?.reportId).toBeTypeOf("string");
+    const result = await client.call("jira.comment", {
+      issueKey: "SYN-1",
+      body: "99 of 100 done",
+    });
+    expect(h.state.comment).toBe("");
+    expect(h.dispatched).not.toHaveBeenCalled();
+    expect(result.isError).toBe(true);
+    expect(proofLines(h)).toContainEqual(
+      expect.objectContaining({ action: "call", outcome: "failed" }),
+    );
+    expect(JSON.stringify(h.records)).not.toContain("99 of 100 done");
+  });
+
   it("comments on the ticket after the relay's durable mutation permit, and reports the receipt", async () => {
     const h = harness();
     const client = connect(h, h.pods.connections(undefined, bound(h), runAuthority(h)));

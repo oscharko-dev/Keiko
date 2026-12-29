@@ -26,6 +26,13 @@ connector-local autonomy vocabulary. It extends
 and extends [ADR-0038](ADR-0038-outbound-egress.md)'s shared proxy/CA-aware egress transport to a
 new connector family, in both cases by composition, not by re-implementation.
 
+## Confluence creation receipts (#2953)
+
+A 2xx acknowledgement with an interrupted or unusable receipt for a page or comment creation
+settles as `succeeded-unconfirmed`. The route and activity record carry that outcome. Keiko asks
+the person to check the page before trying again. Only the closed outcome and ordinary body-free
+metadata reach the log. The transport sends a mutation once.
+
 ## Context
 
 Epic #2238 adds a governed Atlassian connector lane: explicit, user-triggered synchronization of
@@ -2650,6 +2657,13 @@ list beyond 300 lines, or beyond what fits the tool result's 65,536-byte string 
 says how many it left out); the full lists are paged through `section` (`statuses`,
 `epics`, `deviations`, `orphans`, `uncovered`, `requirements`, `assignees`, `sprints`) and `section: "comment"` returns the
 exact numbers-and-keys text for `jira.comment`, so posting the report stays a normal approved write.
+In a report turn or Workbench run the connector checks a comment with figures against that computed
+text before dispatch, including edits and Full access (#4235). It renders the body again from the
+owner's complete report on the current connection. A mismatch is a local field refusal. The model
+can fetch the comment section and submit its exact text. This keeps the reviewed arguments, journal
+digest and dispatched body in agreement. The current report id stays private to the turn or run.
+Follow-up messages use the owner's newest retained report until another report is selected.
+The existing provider result and mutation journal record the refusal without the figures.
 A section page the model does not size is the largest one (100 entries), and every page is cut
 before the entry that would take its items past half of the tool's result bound; `nextStartAt`
 continues from there. Each further page is another model round over a growing context: in lab S12

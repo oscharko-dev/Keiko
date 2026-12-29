@@ -702,6 +702,12 @@ export function validateAtlassianConnectorActivityRecord(
   if (!isOneOfStrings(input.outcome, ATLASSIAN_CONNECTOR_ACTIVITY_OUTCOMES)) {
     errors.push("activity.outcome is invalid");
   }
+  if (
+    input.outcome === "succeeded-unconfirmed" &&
+    (input.provider !== "confluence" ||
+      (input.actionType !== "create-page" && input.actionType !== "add-page-comment"))
+  )
+    errors.push("activity.outcome requires a Confluence creation");
   validateActivityReasonPairing(input, errors);
   validateActivityActionPayloads(input, errors);
   if (errors.length > 0) return { ok: false, errors };
@@ -872,10 +878,18 @@ export function validateAtlassianConnectorActionExecutionResult(
   const errors: string[] = [];
   if (input.status === "succeeded") {
     validateExecutionSucceeded(input, errors);
+  } else if (input.status === "succeeded-unconfirmed") {
+    onlyKnownKeys(input, ["status", "httpStatus"], "executionResult", errors);
+    const status = input.httpStatus;
+    if (typeof status !== "number" || !Number.isInteger(status) || status < 200 || status >= 300)
+      errors.push("executionResult.httpStatus must be a 2xx acknowledgement");
   } else if (input.status === "failed") {
     validateExecutionFailed(input, errors);
   } else {
-    return { ok: false, errors: ["executionResult.status must be succeeded or failed"] };
+    return {
+      ok: false,
+      errors: ["executionResult.status must be succeeded, succeeded-unconfirmed or failed"],
+    };
   }
   if (errors.length > 0) return { ok: false, errors };
   return { ok: true, value: input as unknown as AtlassianConnectorActionExecutionResult };

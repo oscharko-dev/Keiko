@@ -1578,6 +1578,23 @@ describe("CodingRuntimeOperationCoordinator turn revert", () => {
     return dispatcher({ revert: vi.fn(revert) });
   }
 
+  it("admits explicit undo choices only for distinct workspace paths", async () => {
+    const taskDispatcher = withRevert(() => Promise.resolve(applied()));
+    const subject = coordinator({ taskDispatcher });
+    const body = revertBody("undo");
+    for (const includePaths of [["../a"], ["a", "a"], [0]]) {
+      await expect(subject.submitRevert("run-1", { ...body, includePaths })).resolves.toMatchObject(
+        { ok: false },
+      );
+    }
+    await expect(
+      subject.submitRevert("run-1", { ...body, includePaths: ["a"] }),
+    ).resolves.toMatchObject({ ok: true });
+    expect(taskDispatcher.revert).toHaveBeenCalledWith(
+      expect.objectContaining({ includePaths: ["a"] }),
+    );
+  });
+
   it("dispatches an undo with the admitted revision, the action and the request's correlation id", async () => {
     const taskDispatcher = withRevert(() => Promise.resolve(applied()));
     const subject = coordinator({ taskDispatcher });

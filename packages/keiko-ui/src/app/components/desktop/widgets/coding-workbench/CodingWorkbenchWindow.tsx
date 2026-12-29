@@ -4358,10 +4358,14 @@ function WorkbenchTurnUndo({
       busy={state.mutation.status === "pending" || revert.refreshing}
       applying={state.mutation.kind === "revert" && state.mutation.status === "pending"}
       sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
-      onRevert={(action): void => {
+      onRevert={(action, includePaths): void => {
         const run = state.run.value;
         if (run?.runId !== undefined)
-          void actions.revert(action, { runId: run.runId, revision: run.revision });
+          void actions.revert(action, {
+            runId: run.runId,
+            revision: run.revision,
+            ...(includePaths === undefined ? {} : { includePaths }),
+          });
       }}
     />
   );

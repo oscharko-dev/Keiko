@@ -12,6 +12,11 @@ import type {
   CodingWorkbenchRuntimeRevertUnavailable,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
+import {
+  selectiveRevert,
+  writeSelection,
+  type SelectiveRevert,
+} from "./opencodeSelectiveRevert.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
@@ -236,6 +241,7 @@ export type OpenCodeRevertWitness = ReadonlyMap<string, string>;
 
 /** What an undo remembers so a restore can prove the files are still as the undo left them. */
 export interface OpenCodeStagedRevert extends CodingRuntimeRevertCounts {
+  readonly selective?: SelectiveRevert | undefined;
   readonly files: readonly string[];
   /** `undefined` until the undo recorded its witness: such a revert cannot be proven unchanged. */
   witness: OpenCodeRevertWitness | undefined;
@@ -371,6 +377,7 @@ export interface OpenCodeRevertRunPort {
     runId: string,
     action: CodingWorkbenchRuntimeRevertAction,
     correlationId?: string,
+    includePaths?: readonly string[],
   ) => Promise<CodingRuntimeRevertResult>;
   readonly revertState: (
     runId: string,
@@ -387,7 +394,8 @@ export interface OpenCodeRevertRunPort {
 
 export function createOpenCodeRevertRunPort(ports: OpenCodeRevertPorts): OpenCodeRevertRunPort {
   return {
-    revertTurn: (runId, action, correlationId) => revertTurn(ports, runId, action, correlationId),
+    revertTurn: (runId, action, correlationId, includePaths) =>
+      revertTurn(ports, runId, action, correlationId, includePaths),
     revertState: (runId, ended) => revertState(ports, runId, ended),
     commitStagedRevert: (runId) => commitStagedRevert(ports, runId),
   };
@@ -431,11 +439,24 @@ async function commitStagedRevert(
   }
 }
 
+function applyRevertAction(
+  ports: OpenCodeRevertPorts,
+  run: OpenCodeRevertRun,
+  action: CodingWorkbenchRuntimeRevertAction,
+  operationId: string,
+  includePaths: readonly string[] = [],
+): Promise<RevertOutcome> {
+  return action === "undo"
+    ? undoLastTurn(ports, run, operationId, includePaths)
+    : restoreUndo(ports, run, operationId);
+}
+
 async function revertTurn(
   ports: OpenCodeRevertPorts,
   runId: string,
   action: CodingWorkbenchRuntimeRevertAction,
   correlationId: string | undefined,
+  includePaths: readonly string[] | undefined,
 ): Promise<CodingRuntimeRevertResult> {
   const run = ports.readyRun(runId);
   if (run === undefined)
@@ -446,10 +467,8 @@ async function revertTurn(
   if (finish === undefined)
     return recordRevertRefusal(ports, runId, action, "workspace-changed", correlationId);
   try {
-    const outcome =
-      action === "undo"
-        ? await undoLastTurn(ports, run, correlationId ?? runId)
-        : await restoreUndo(ports, run, correlationId ?? runId);
+    const operationId = correlationId ?? runId;
+    const outcome = await applyRevertAction(ports, run, action, operationId, includePaths);
     if (!outcome.ok)
       return recordRevertRefusal(
         ports,
@@ -522,81 +541,160 @@ async function undoLastTurn(
   ports: OpenCodeRevertPorts,
   run: OpenCodeRevertRun,
   correlationId: string,
+  includePaths: readonly string[],
 ): Promise<RevertOutcome> {
   const staged = await stagedUndoRefusal(ports, run, correlationId);
   if (staged !== undefined) return staged;
   // Every check precedes the interrupt: a request that cannot succeed never ends a working turn.
   const range = newestTurnRange(await run.client.messages(run.sessionId));
   const boundary = range?.from;
-  const changed = await changedFiles(run, range);
-  if (nativePeerOwnsFiles(run, changed)) return { ok: false, reason: "workspace-changed" };
-  // A turn that only staged or unstaged files changed no worktree file but is still undoable.
-  if (changed.length === 0 && (await indexUntouched(ports, run)))
+  const diffs = await rangeDiff(run, range);
+  if (diffs.length === 0 && (await indexUntouched(ports, run)))
     return { ok: false, reason: "nothing-to-undo" };
   if (boundary === undefined) return { ok: false, reason: "turn-boundary-missing" };
   const busy = Object.hasOwn(await run.client.active(), run.sessionId);
-  // The runtime restores whole files, so a turn is undone only while every file it changed is
-  // exactly as the turn itself left it: a human edit is never overwritten.
-  const stopped = await provenBeforeStaging(ports, run, { range, changed, busy });
-  if (!("proven" in stopped)) return stopped;
-  const { files, proven } = stopped;
-  return stageTurnRevert(ports, run, { boundary, range, busy, correlationId, files, proven });
+  // An inadmissible choice never stops a working turn. After an interruption,
+  // prove the final set again against the same choices and boundary.
+  let selection = await selectedTurn(run, range, diffs, includePaths, busy);
+  if ("ok" in selection) return selection;
+  if (busy) {
+    if (!(await ports.abortTask(run.runId))) return { ok: false, reason: "interrupt-failed" };
+    selection = await selectedTurn(run, range, await rangeDiff(run, range), includePaths, true);
+    if ("ok" in selection) return selection;
+  }
+  return stageTurnRevert(ports, run, { boundary, range, busy, correlationId, ...selection });
 }
 
-/**
- * The files the turn changed with the contents proven for them. A turn in flight is stopped first
- * (the runtime refuses to rewind a busy session), and what it changed by the time it stopped is
- * proven once more.
- */
-async function provenBeforeStaging(
-  ports: OpenCodeRevertPorts,
+interface SelectedTurn {
+  readonly files: readonly string[];
+  readonly proven: ReadonlyMap<string, string>;
+  readonly selective?: SelectiveRevert | undefined;
+  readonly excluded?: ReadonlySet<string> | undefined;
+  readonly diffs?: readonly OpenCodeV2FileDiff[] | undefined;
+}
+
+async function selectedTurn(
   run: OpenCodeRevertRun,
-  turn: {
-    readonly range: TurnRange | undefined;
-    readonly changed: readonly string[];
-    readonly busy: boolean;
-  },
-): Promise<
-  | { readonly files: readonly string[]; readonly proven: ReadonlyMap<string, string> }
-  | RefusedRevert
-> {
-  const first = await provenTurnImage(run, turn.changed, turn.busy);
-  if (first === undefined) return { ok: false, reason: "workspace-changed" };
-  if (!turn.busy) return { files: turn.changed, proven: first };
-  if (!(await ports.abortTask(run.runId))) return { ok: false, reason: "interrupt-failed" };
-  const files = await changedFiles(run, turn.range);
-  const proven = await provenTurnImage(run, files, true);
-  return proven === undefined ? { ok: false, reason: "workspace-changed" } : { files, proven };
+  range: TurnRange | undefined,
+  diffs: readonly OpenCodeV2FileDiff[],
+  includePaths: readonly string[],
+  busy: boolean,
+): Promise<SelectedTurn | RefusedRevert> {
+  const refusal = { ok: false, reason: "workspace-changed" } as const;
+  const changed = diffs.map(({ file }) => file);
+  if (new Set(changed).size !== changed.length || nativePeerOwnsFiles(run, changed)) return refusal;
+  await run.agentImages?.work;
+  const uncertain = unattributedFiles(run, diffs);
+  const offered = new Set(listedPaths(uncertain));
+  if (includePaths.some((path) => !offered.has(path))) return refusal;
+  const excluded = new Set(uncertain.filter((path) => !includePaths.includes(path)));
+  const files = changed.filter((path) => !excluded.has(path));
+  if (excluded.size > 0 && files.length === 0) {
+    return run.turnImage === undefined ? refusal : { ok: false, reason: "nothing-to-undo" };
+  }
+  const proven = await provenTurnImage(run, files, busy);
+  if (proven === undefined) return refusal;
+  if (excluded.size === 0) return { files, proven };
+  return prepareSelectiveTurn(run, range, proven, excluded, includePaths);
+}
+
+async function prepareSelectiveTurn(
+  run: OpenCodeRevertRun,
+  range: TurnRange | undefined,
+  selected: ReadonlyMap<string, string>,
+  excluded: ReadonlySet<string>,
+  includePaths: readonly string[],
+): Promise<SelectedTurn | RefusedRevert> {
+  const files = [...selected.keys()];
+  const refusal = { ok: false, reason: "workspace-changed" } as const;
+  const chosen = new Set(files);
+  const detailed = await run.client.sessionDiff(
+    run.sessionId,
+    undefined,
+    range?.from,
+    range?.to,
+    chosen,
+  );
+  const scoped = detailed.filter(({ file }) => chosen.has(file));
+  if (scoped.length !== files.length) return refusal;
+  const selective = selectiveRevert(
+    run.workspaceRoot,
+    scoped,
+    selected,
+    run.agentImages?.turnStart,
+    includePaths,
+  );
+  if (!selective) return refusal;
+  return {
+    files,
+    proven: selected,
+    selective,
+    excluded,
+    diffs: scoped.map(({ file, status, additions, deletions }) => ({
+      file,
+      status,
+      additions: deletions,
+      deletions: additions,
+    })),
+  };
+}
+
+async function stageSelection(
+  run: OpenCodeRevertRun,
+  boundary: string,
+  turn: SelectedTurn,
+): ReturnType<OpenCodeRevertRun["client"]["stageRevert"]> {
+  if (turn.selective === undefined) return run.client.stageRevert(run.sessionId, boundary);
+  const staged = await run.client.stageRevert(run.sessionId, boundary, undefined, false);
+  if (staged.messageId !== boundary || staged.files.length > 0)
+    throw new Error("unexpected-selective-stage");
+  try {
+    writeSelection(run.workspaceRoot, turn.selective.undo, turn.proven);
+    return { messageId: staged.messageId, files: turn.diffs ?? [] };
+  } catch (error) {
+    try {
+      await run.client.clearRevert(run.sessionId);
+    } catch (clearError) {
+      throw new AggregateError([error, clearError], "undo-history-unsettled", {
+        cause: clearError,
+      });
+    }
+    throw error;
+  }
+}
+
+function expectedForSelection(
+  run: OpenCodeRevertRun,
+  turn: SelectedTurn,
+  files: readonly OpenCodeV2FileDiff[] = [],
+): ReadonlyMap<string, string> {
+  return turn.selective?.expected ?? expectedAfterUndo(run, files);
 }
 
 async function stageTurnRevert(
   ports: OpenCodeRevertPorts,
   run: OpenCodeRevertRun,
-  turn: {
+  turn: SelectedTurn & {
     readonly boundary: string;
     readonly range: TurnRange | undefined;
     readonly busy: boolean;
     readonly correlationId: string;
-    /** The files the turn changed and the contents the turn itself left in them. */
-    readonly files: readonly string[];
-    readonly proven: ReadonlyMap<string, string>;
   },
 ): Promise<RevertOutcome> {
   const { boundary } = turn;
-  // The runtime writes the files itself, so the write runs under the guard: inside the workspace's
-  // native-write gate, with the proven contents read again right before the request and the files
-  // read once more afterwards to settle the outcome.
+  // The sidecar only knows a whole-turn file switch. With exclusions it rewinds
+  // history alone. Both the native and the scoped writer use the same gate.
   const guarded = await guardedNativeWrite({
     owner: run,
     root: run.workspaceRoot,
     files: turn.files,
     before: turn.proven,
-    call: () => run.client.stageRevert(run.sessionId, boundary),
+    call: () => stageSelection(run, boundary, turn),
   });
   if (guarded.kind === "changed") return { ok: false, reason: "workspace-changed" };
   if (guarded.kind === "failed") throw guarded.error;
   if (guarded.kind === "uncertain") return holdUncertainUndo(run, turn, guarded);
-  const expected = expectedAfterUndo(run, guarded.result?.files ?? []);
+  const expected = expectedForSelection(run, turn, guarded.result?.files);
   if (guarded.result === undefined || !landedAsExpected(expected, guarded.landed))
     return holdUncertainUndo(run, turn, {
       reason: "unexpected-content",
@@ -607,7 +705,7 @@ async function stageTurnRevert(
     landed: guarded.landed,
     expected,
     unknownStart: new Set(
-      guarded.result.files
+      (turn.selective === undefined ? guarded.result.files : [])
         .map((diff) => diff.file)
         .filter((file) => run.agentImages?.turnStart.get(file) === START_UNKNOWN),
     ),
@@ -646,7 +744,7 @@ function landedAsExpected(
  */
 function holdUncertainUndo(
   run: OpenCodeRevertRun,
-  turn: { readonly files: readonly string[]; readonly proven: ReadonlyMap<string, string> },
+  turn: SelectedTurn,
   cause: {
     readonly reason: UncertainReason;
     readonly error?: unknown;
@@ -654,6 +752,7 @@ function holdUncertainUndo(
   },
 ): RevertOutcome {
   run.revert = {
+    ...(turn.selective === undefined ? {} : { selective: turn.selective }),
     fileCount: turn.files.length,
     additions: 0,
     deletions: 0,
@@ -685,6 +784,8 @@ async function recordStagedTurn(
     readonly busy: boolean;
     readonly correlationId: string;
     readonly proven: ReadonlyMap<string, string>;
+    readonly selective?: SelectiveRevert | undefined;
+    readonly excluded?: ReadonlySet<string> | undefined;
     readonly landed: ReadonlyMap<string, string>;
     readonly expected: ReadonlyMap<string, string>;
     /** Files whose start could not be read when their native edit was admitted. */
@@ -702,9 +803,11 @@ async function recordStagedTurn(
       indexMoves = moves;
     },
     correlationId,
+    turn.excluded,
   );
   const record: OpenCodeStagedRevert = {
     ...diffCounts(staged.files),
+    ...(turn.selective === undefined ? {} : { selective: turn.selective }),
     files,
     witness: undefined,
     redo: new Map(files.flatMap((file) => provenEntry(turn.proven, file))),
@@ -764,12 +867,19 @@ async function restoreIndexOrReport(
   run: OpenCodeRevertRun,
   onRestored: (moves: TurnIndexMoves) => void,
   correlationId: string,
+  excluded?: ReadonlySet<string>,
 ): Promise<Awaited<ReturnType<typeof restoreTurnIndex>>> {
   try {
+    const governed = governedIndexRecord(run.runId);
+    const keep = (file: string): boolean => !excluded?.has(file);
     const restored = await restoreTurnIndex(
       run.workspaceRoot,
       run.turnIndex,
-      governedIndexRecord(run.runId),
+      {
+        ...governed,
+        paths: governed.paths.filter(keep),
+        written: new Map([...governed.written].filter(([path]) => keep(path))),
+      },
       onRestored,
       correlationId,
     );
@@ -920,6 +1030,23 @@ function restoredIndex(
  * - files that show neither state are `outcome-uncertain`. The index stays as it is, with its moves
  *   kept, so a later look at the files rolls it back or finishes it (`settleUncertainRevert`).
  */
+async function clearStagedFiles(
+  run: OpenCodeRevertRun,
+  staged: OpenCodeStagedRevert,
+): Promise<void> {
+  const { selective, redo } = staged;
+  if (selective === undefined) return run.client.clearRevert(run.sessionId);
+  writeSelection(run.workspaceRoot, selective.restore, selective.expected);
+  try {
+    await run.client.clearRevert(run.sessionId);
+  } catch (error) {
+    // The local patch proves nothing about the remote history. Roll back only
+    // over the exact bytes we just wrote. Drift stays in the uncertainty guard.
+    writeSelection(run.workspaceRoot, selective.undo, redo ?? new Map());
+    throw error;
+  }
+}
+
 async function clearOrRollBack(
   ports: OpenCodeRevertPorts,
   run: OpenCodeRevertRun,
@@ -933,7 +1060,7 @@ async function clearOrRollBack(
     files: staged.files,
     before: staged.witness ?? new Map<string, string>(),
     after: staged.redo,
-    call: () => run.client.clearRevert(run.sessionId),
+    call: () => clearStagedFiles(run, staged),
   });
   if (guarded.kind === "done") return { ok: true, settlement: guarded.settlement };
   if (guarded.kind === "uncertain") {
@@ -1014,13 +1141,12 @@ async function endUncertainRecord(
 ): Promise<UncertainSettlement> {
   const uncertain = staged.uncertain;
   if (verdict === "unknown" || uncertain === undefined) return "unknown";
-  if (verdict === "applied") {
-    run.revert = undefined;
-    return verdict;
-  }
-  if (uncertain.during === "undo") {
-    if (uncertain.runtimeStaged && !(await clearRuntimeStage(ports, run, staged, correlationId)))
-      return "unknown";
+  if (verdict === "applied" || uncertain.during === "undo") {
+    const clear =
+      verdict === "applied"
+        ? staged.selective !== undefined && uncertain.during === "restore"
+        : uncertain.runtimeStaged;
+    if (clear && !(await clearRuntimeStage(ports, run, staged, correlationId))) return "unknown";
     run.revert = undefined;
     return verdict;
   }
@@ -1050,7 +1176,11 @@ async function clearRuntimeStage(
     call: () => run.client.clearRevert(run.sessionId),
   });
   // A clear the runtime refused (a client error) means it held nothing staged: the record can end.
-  if (guarded.kind === "failed" && provenNotApplied(guarded.error)) {
+  if (
+    staged.selective === undefined &&
+    guarded.kind === "failed" &&
+    provenNotApplied(guarded.error)
+  ) {
     run.revert = undefined;
     return true;
   }
@@ -1449,13 +1579,6 @@ async function witnessHolds(
   });
 }
 
-async function changedFiles(
-  run: OpenCodeRevertRun,
-  range: TurnRange | undefined,
-): Promise<readonly string[]> {
-  return (await rangeDiff(run, range)).map((diff) => diff.file);
-}
-
 /** The runtime's diff of the turn's whole range; `to` is sent only when the turn has several steps. */
 function rangeDiff(
   run: OpenCodeRevertRun,
@@ -1504,7 +1627,7 @@ function settledUnclaimed(run: OpenCodeRevertRun): boolean {
 /**
  * The files somebody besides the turn's own edits may have changed while it ran. Nobody tells Keiko
  * when a program outside it saves a file, and a command does not name what it writes, so the two
- * cannot be told apart: an Undo takes both back, and the question before it names them. Those are
+ * require a separate choice for each such file. Those are
  * the files no settled edit of the turn wrote, and those that did not hold what the turn started
  * with, or what its last edit left, when an edit was admitted.
  */

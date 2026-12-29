@@ -1,3 +1,4 @@
+import { isPortableWorkspaceRelativePath } from "@oscharko-dev/keiko-contracts/runtime/workspace-contract-primitives";
 import type {
   CodingWorkbenchAgent,
   CodingWorkbenchMcpAuthorizationStart,
@@ -14,6 +15,8 @@ import {
   CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES,
   CODING_WORKBENCH_RUNTIME_REVERT_LIVE_STATES,
   isCodingWorkbenchRuntimeRevertAction,
+  CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES,
+  isCodingWorkbenchTurnFilePath,
   parseCodingWorkbenchRuntimeFollowUpRequest,
   parseCodingWorkbenchRuntimeInboxRequest,
   type CodingWorkbenchCommand,
@@ -647,6 +650,9 @@ export class CodingRuntimeOperationCoordinator {
         (await this.deps.taskDispatcher.revert?.({
           ...operationRequest(runId, operation),
           action,
+          ...(validUndoChoices(operation.value.includePaths)
+            ? { includePaths: [...operation.value.includePaths] }
+            : {}),
           ...(correlationId === undefined ? {} : { correlationId }),
         })) ?? { ok: false, reason: "unsupported" }
       );
@@ -856,9 +862,13 @@ export class CodingRuntimeOperationCoordinator {
 
   private prepareRevert(runId: string, input: unknown): PreparedRuntimeOperation {
     const held = this.deps.held?.();
+    const keys =
+      typeof input === "object" && input !== null && Object.hasOwn(input, "includePaths")
+        ? [...REVERT_KEYS, "includePaths"]
+        : REVERT_KEYS;
     return held?.runId === runId && held.runId !== this.deps.current()?.runId
-      ? this.prepare(runId, input, REVERT_KEYS, "exact", { snapshot: held, states: HELD_STATES })
-      : this.prepare(runId, input, REVERT_KEYS);
+      ? this.prepare(runId, input, keys, "exact", { snapshot: held, states: HELD_STATES })
+      : this.prepare(runId, input, keys);
   }
 
   public listQuestions(
@@ -1518,8 +1528,21 @@ function admittedRevertAction(
   if (!operation.ok) return undefined;
   const { state } = operation.current;
   if (!REVERT_STATES.has(state)) return undefined;
-  const action = operation.value.action;
+  const { action, includePaths } = operation.value;
+  if (includePaths !== undefined && (action !== "undo" || !validUndoChoices(includePaths)))
+    return undefined;
   return isCodingWorkbenchRuntimeRevertAction(action) ? action : undefined;
+}
+
+function validUndoChoices(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES &&
+    value.every(
+      (path) => isCodingWorkbenchTurnFilePath(path) && isPortableWorkspaceRelativePath(path),
+    ) &&
+    new Set(value).size === value.length
+  );
 }
 
 /**

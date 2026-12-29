@@ -136,7 +136,7 @@ describe("createRevertMutation", () => {
       const command = createRevertMutation(
         action,
         stateWithRun(snapshot({ revision: 4 })),
-        approvedTarget,
+        action === "undo" ? { ...approvedTarget, includePaths: ["send.ts"] } : approvedTarget,
       );
 
       expect(command.expected).toEqual({ runId: "run-1", revision: 4 });
@@ -152,6 +152,7 @@ describe("createRevertMutation", () => {
         requestId: command.requestId,
         expectedRevision: 4,
         action,
+        ...(action === "undo" ? { includePaths: ["send.ts"] } : {}),
       });
     },
   );

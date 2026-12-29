@@ -36,6 +36,40 @@ function fixture(): CreateAtlassianHttpPortOptions {
 }
 
 describe("the host-independent HTTP activity reporters", () => {
+  it.each([
+    ["/wiki/api/v2/footer-comments", true],
+    ["/context/wiki/api/v2/pages", true],
+    ["/rest/api/2/project", false],
+  ] as const)("handles an interrupted creation receipt at %s", async (path, accepted) => {
+    const options = fixture();
+    const port = createGatewayAtlassianHttpBodyPort({
+      ...options,
+      fetchImpl: () =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream({
+              pull(controller): void {
+                controller.error(new Error("stream interrupted"));
+              },
+            }),
+            { status: 201 },
+          ),
+        ),
+    });
+    const result = await port({
+      ...REQUEST,
+      method: "POST",
+      url: new URL(path, REQUEST.url).href,
+      ...(accepted ? { expectsCreationReceipt: true } : {}),
+    });
+    expect(options.reportObservationFailure).toHaveBeenCalledTimes(accepted ? 1 : 0);
+    expect(result).toEqual(
+      accepted
+        ? { kind: "response", status: 201, bodyText: "", bodyBytes: 0, truncated: true }
+        : { kind: "network-error" },
+    );
+  });
+
   it("reports one reflected credential and withholds the response", async () => {
     const options = fixture();
     const port = createGatewayAtlassianHttpBodyPort(options);

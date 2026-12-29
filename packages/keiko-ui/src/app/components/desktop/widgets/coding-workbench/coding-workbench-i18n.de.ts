@@ -2727,8 +2727,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.undo.confirm.settled":
     "Bis zu deiner nächsten Anfrage kannst du die Änderungen wiederherstellen, höchstens 30 Minuten nach dem Lauf.",
   "codingWorkbench.revert.undo.confirm.stops": "Arbeitet Keiko noch, hält es zuerst an.",
+  "codingWorkbench.revert.undo.selection": "Änderungen von Keiko rückgängig machen.",
   "codingWorkbench.revert.undo.unattributed":
-    "Sieh dir zuerst diese Dateien an. Keiko weiß nicht, ob nur seine eigenen Änderungen darin stehen: Auch ein Befehl, ein Agent, ein anderer Lauf oder du können sie geändert haben. Rückgängig machen nimmt auch diese Änderungen zurück, und danach lässt sich vielleicht nichts wiederherstellen.",
+    "Diese Dateien können auch deine Änderungen enthalten. Wähle jede Datei aus, die du zurücksetzen möchtest. Nicht ausgewählte und nicht aufgeführte Dateien bleiben wie sie sind. Wenn du eine Datei auswählst, lässt sich danach vielleicht nichts wiederherstellen.",
   "codingWorkbench.revert.undo.confirmAction": "Jetzt rückgängig machen",
   "codingWorkbench.revert.restore": "Änderungen wiederherstellen",
   "codingWorkbench.revert.restore.confirm":

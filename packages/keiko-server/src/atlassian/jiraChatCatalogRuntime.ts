@@ -629,6 +629,8 @@ function reportTool(
   return {
     store,
     owner: (context) => context.chatId,
+    commentScope: (context) => context.privateLifetime ?? context.signal,
+    commentRequest: (context) => turnMessage(deps, context)?.content,
     checker: deps.jiraReportChecker,
     requirements: (context) => chatReportRequirementIds(deps, context),
     activity: (activity, context): void => {

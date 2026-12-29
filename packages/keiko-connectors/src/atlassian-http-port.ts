@@ -107,6 +107,8 @@ export interface AtlassianHttpBodyRequest {
   // Serialized JSON request body for POST/PUT, bounded by ATLASSIAN_HTTP_REQUEST_BODY_MAX_BYTES.
   // Never a credential — the Authorization header is materialised by the adapter only.
   readonly bodyJson?: string | undefined;
+  /** Keep an acknowledged creation distinct from an absent response if the receipt stream breaks. */
+  readonly expectsCreationReceipt?: true | undefined;
   // Bounded multipart POST, or fixed email-template ZIP POST with its separate closed flag.
   readonly upload?: AtlassianHttpUpload | undefined;
   /** Server-owned opt-in for the two documented experimental sprint-unmap PUT identities only. */

@@ -132,13 +132,34 @@ function FileRowContent({ file }: { readonly file: TurnFile }): ReactNode {
 }
 
 /** A file that is no longer among the open changes, after a commit for one, has no diff to open. */
+export interface TurnFileSelection {
+  readonly paths: readonly string[];
+  readonly toggle: (path: string) => void;
+}
+
 function FileRow({
+  selection,
   file,
   onOpen,
 }: {
   readonly file: TurnFile;
+  readonly selection?: TurnFileSelection | undefined;
   readonly onOpen: ((path: string) => void) | undefined;
 }): ReactNode {
+  if (selection !== undefined)
+    return (
+      <li>
+        <label className={styles.cmpTurnFile}>
+          <input
+            type="checkbox"
+            checked={selection.paths.includes(file.path)}
+            onChange={() => selection.toggle(file.path)}
+            aria-label={file.path}
+          />
+          <FileRowContent file={file} />
+        </label>
+      </li>
+    );
   return (
     <li>
       {onOpen === undefined ? (
@@ -188,10 +209,12 @@ function MoreFiles({
 }
 
 export function CodingWorkbenchTurnFiles({
+  selection,
   list,
   changes,
   onOpen,
 }: {
+  readonly selection?: TurnFileSelection | undefined;
   readonly list: TurnFileList;
   readonly changes: TurnChanges;
   readonly onOpen: (path: string) => void;
@@ -210,6 +233,7 @@ export function CodingWorkbenchTurnFiles({
       <ul className={styles.cmpTurnFiles}>
         {shown.map((file) => (
           <FileRow
+            selection={selection}
             key={file.path}
             file={file}
             onOpen={openable.has(file.path) ? onOpen : undefined}

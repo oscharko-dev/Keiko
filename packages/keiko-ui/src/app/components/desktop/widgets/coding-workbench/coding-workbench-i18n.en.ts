@@ -2628,8 +2628,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.undo.confirm.settled":
     "You can restore the changes until your next request, for at most 30 minutes after the run.",
   "codingWorkbench.revert.undo.confirm.stops": "If Keiko is still working, it stops first.",
+  "codingWorkbench.revert.undo.selection": "Undo changes made by Keiko.",
   "codingWorkbench.revert.undo.unattributed":
-    "Look at these files first. Keiko cannot tell whether only its own edits are in them: a command, an agent, another run or you may have changed them too. Undo takes those changes back as well, and you may not be able to restore anything afterwards.",
+    "These files may also contain your changes. Select each file you want to undo. Unchecked and unlisted files stay as they are. If you select a file, you may not be able to restore anything afterwards.",
   "codingWorkbench.revert.undo.confirmAction": "Undo now",
   "codingWorkbench.revert.restore": "Restore changes",
   "codingWorkbench.revert.restore.confirm":

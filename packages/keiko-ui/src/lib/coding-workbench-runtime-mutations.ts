@@ -489,6 +489,7 @@ export function revertAdmitsRunState(state: string | undefined): boolean {
 }
 
 export interface CodingWorkbenchRevertTarget {
+  readonly includePaths?: readonly string[] | undefined;
   readonly runId: string;
   readonly revision: number;
 }
@@ -513,9 +514,10 @@ export function createRevertMutation(
   if (target.runId !== runId || target.revision !== snapshot.revision)
     throw codingWorkbenchRuntimeActionError("The turn changed before the undo request was sent.");
   const id = newCodingWorkbenchRuntimeRequestId();
+  const includePaths = target.includePaths?.slice();
   return {
     requestId: id,
-    expected: target,
+    expected: { runId, revision: target.revision },
     mayInstallNewRun: false,
     run: (signal) =>
       revertCodingWorkbenchRuntime(
@@ -524,6 +526,7 @@ export function createRevertMutation(
           requestId: id,
           expectedRevision: target.revision,
           action,
+          ...(includePaths === undefined ? {} : { includePaths }),
         },
         signal,
       ),
