@@ -10,7 +10,7 @@ import { addSourceToCapsule } from "../source-lifecycle.js";
 import { freshStore, sampleCapsuleInput, sampleSourceInput } from "../_support.js";
 
 import { finalizeJobRow, insertJobRow, type JobCounters } from "./job-persist.js";
-import { findResumableJob } from "./job-resume.js";
+import { findResumableJob, listInterruptedIndexingJobs } from "./job-resume.js";
 import type { KnowledgeStore } from "../store.js";
 
 interface Fixture {
@@ -109,6 +109,21 @@ describe("findResumableJob", () => {
       });
     }
     expect(findResumableJob(fixture.store, fixture.capsuleId)?.id).toBe("job-z");
+  });
+
+  it("settles tied runs before the one it would keep", () => {
+    for (const id of ["job-z", "job-a"]) {
+      insertJobRow(fixture.store._internal.db, {
+        id,
+        capsuleId: fixture.capsuleId,
+        sourceIds: [fixture.sourceId],
+        startedAt: 1_700_000_000_000,
+      });
+    }
+    expect(listInterruptedIndexingJobs(fixture.store).map((row) => [row.id, row.latest])).toEqual([
+      ["job-a", false],
+      ["job-z", true],
+    ]);
   });
 
   it("scopes by capsule — a running job on a different capsule is not returned", () => {

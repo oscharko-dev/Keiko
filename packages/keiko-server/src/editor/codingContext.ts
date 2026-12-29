@@ -16,7 +16,10 @@ import {
 import type { GatewayConfig } from "@oscharko-dev/keiko-model-gateway";
 import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 import type { KnowledgeEmbeddingEpoch } from "../knowledge-embedding-epoch.js";
-import { checkEditorKnowledgeEpoch, type EditorContextOperation } from "./localKnowledgeRetrieval.js";
+import {
+  checkEditorKnowledgeEpoch,
+  type EditorContextOperation,
+} from "./localKnowledgeRetrieval.js";
 import { currentGatewayConfig, type UiHandlerDeps } from "../deps.js";
 import { rerankSelection } from "../grounded-rerank-facade.js";
 import {
@@ -266,7 +269,9 @@ export async function assembleCodingContext(
     providers: codingProviders(request, providerContext, lease),
     tierForSourceKind: tierForCodingContextSource,
   });
-  const hasKnowledge = pack.excerpts.some(({ citation }) => citation.sourceKind === "local-knowledge");
+  const hasKnowledge = pack.excerpts.some(
+    ({ citation }) => citation.sourceKind === "local-knowledge",
+  );
   const check = (): void => {
     if (epoch !== undefined && hasKnowledge) {
       checkEditorKnowledgeEpoch(

@@ -115,7 +115,7 @@ export function listInterruptedIndexingJobs(
         "SELECT id, capsule_id, cancellation_requested, resume_token, source_ids_json,",
         " row_number() OVER (PARTITION BY capsule_id ORDER BY started_at DESC, id DESC) AS place",
         "FROM indexing_jobs WHERE status = 'running'",
-        "ORDER BY started_at ASC, id DESC",
+        "ORDER BY started_at ASC, id ASC",
       ].join(" "),
     )
     .all();

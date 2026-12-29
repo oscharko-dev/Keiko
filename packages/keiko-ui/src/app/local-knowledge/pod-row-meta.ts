@@ -53,7 +53,8 @@ function partlyReadMeta(run: LocalKnowledgeCapsuleRunSummary, t: I18nTranslate):
 // Only the unavailable gateway proves a connection problem. The adapter can also refuse
 // a document, and the summary omits the detailed cause.
 function failedMeta(run: LocalKnowledgeCapsuleRunSummary, t: I18nTranslate): string {
-  if (failureCause(run.lastErrorCode) !== "search-model") return t("localKnowledge.pod.meta.failed");
+  if (failureCause(run.lastErrorCode) !== "search-model")
+    return t("localKnowledge.pod.meta.failed");
   return run.lastErrorCode === "EMBEDDING_GATEWAY_UNAVAILABLE"
     ? t("localKnowledge.pod.meta.failedSearchModel")
     : t("localKnowledge.pod.meta.modelProcessingStopped");

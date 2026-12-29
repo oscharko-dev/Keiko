@@ -197,7 +197,9 @@ describe("central embedding-model migration (#4821)", () => {
       expect(readActiveCentralEmbedding(store)).toBeUndefined();
       writer._internal.db.exec("ROLLBACK");
       expect(adoptActiveCentralEmbedding(store, target)).toEqual(selected);
-      expect(resolveActiveCentralEmbedding(store, target)).toEqual(readActiveCentralEmbedding(store));
+      expect(resolveActiveCentralEmbedding(store, target)).toEqual(
+        readActiveCentralEmbedding(store),
+      );
     } finally {
       writer.close();
     }

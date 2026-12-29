@@ -1752,8 +1752,7 @@ export function activeCentralEmbeddingProvider(
   const providers = configuredEmbeddingProviders(config);
   const [target] = providers;
   if (target === undefined) return undefined;
-  const select =
-    purpose === "manage" ? adoptActiveCentralEmbedding : resolveActiveCentralEmbedding;
+  const select = purpose === "manage" ? adoptActiveCentralEmbedding : resolveActiveCentralEmbedding;
   const active = select(store, {
     modelId: target.modelId,
     provider: embeddingProviderIdentity(target),

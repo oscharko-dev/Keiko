@@ -123,7 +123,9 @@ it("reads the latest runs of many Pods with a fixed set of narrow queries", () =
   });
   const sql = queries.mock.calls.map(([statement]) => statement).join(" ");
   expect(queries.mock.calls.length).toBe(2);
-  expect(sql).not.toMatch(/SELECT \*|learned_furniture_json|embedding_identity_json|last_error_message/u);
+  expect(sql).not.toMatch(
+    /SELECT \*|learned_furniture_json|embedding_identity_json|last_error_message/u,
+  );
   expect(JSON.stringify([...rows.values()])).not.toContain("private details");
   expect(latestRunErrorCode(store, b)).toBe("READ_FAILED");
   expect(latestRunErrorCode(store, empty)).toBeUndefined();
@@ -157,8 +159,7 @@ it("counts a resumable page commit but skips a terminal failure and small files"
   db.exec("UPDATE extraction_checkpoints SET phase = 'failed', chunk_cursor = 0");
   db.prepare(
     "UPDATE extraction_checkpoints SET terminal_diagnostics_json = ? WHERE document_id = 'retry'",
-  )
-    .run(JSON.stringify([{ code: "PERSISTENCE_FAILED", severity: "error", message: "private" }]));
+  ).run(JSON.stringify([{ code: "PERSISTENCE_FAILED", severity: "error", message: "private" }]));
   db.exec(
     "UPDATE extraction_checkpoints SET strategy = 'standard-buffer' WHERE document_id = 'standard'",
   );

@@ -332,7 +332,12 @@ describe("one deadline for a whole Git read (#4795)", () => {
   );
 
   it.each([
-    ["diff", handleGitStructuredDiff, "/api/git/diff/structured?scope=unstaged&", "GIT_DIFF_FAILED"],
+    [
+      "diff",
+      handleGitStructuredDiff,
+      "/api/git/diff/structured?scope=unstaged&",
+      "GIT_DIFF_FAILED",
+    ],
     [
       "blame",
       handleGitBlame,

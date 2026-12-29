@@ -358,7 +358,11 @@ describe("assured process evidence", () => {
     setServerLogger(createServerLogger({ sink, level: "debug" }));
     try {
       const evidence = assuredCommandEvidence(source);
-      evidence.onTerminated({ reason: "timeout", childPid: 4242, windowsTreeKill: "not-attempted" });
+      evidence.onTerminated({
+        reason: "timeout",
+        childPid: 4242,
+        windowsTreeKill: "not-attempted",
+      });
       evidence.onDescendantsSwept(
         { outcome: "clean", roundCount: 0, checkCount: 1, identityProofCount: 0, memberCount: 0 },
         5,

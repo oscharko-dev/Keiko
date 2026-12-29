@@ -32,10 +32,7 @@ import {
 } from "../knowledge-embedding-epoch.js";
 
 export type EditorContextOperation =
-  | "context"
-  | "completion"
-  | "test-generation"
-  | "inline-completion";
+  "context" | "completion" | "test-generation" | "inline-completion";
 
 function editorScopeChanged(
   deps: UiHandlerDeps,

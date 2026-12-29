@@ -548,9 +548,7 @@ describe("refreshHtmlManualPod", () => {
           embeddingAdapter: {
             ...adapter,
             request: async (req): ReturnType<typeof adapter.request> =>
-              status === "failed"
-                ? { ok: false, kind: "invalid-response" }
-                : adapter.request(req),
+              status === "failed" ? { ok: false, kind: "invalid-response" } : adapter.request(req),
           },
         }),
       );
