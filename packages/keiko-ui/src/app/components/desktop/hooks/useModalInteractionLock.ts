@@ -202,14 +202,15 @@ export function useModalInteractionLock({
   returnFocusFallback,
   returnFocusOverride,
 }: ModalInteractionLockOptions = {}): void {
-  const locked = useRef(false);
+  const latestLock = useRef<symbol | null>(null);
   const fallbackRef = useRef(returnFocusFallback);
   fallbackRef.current = returnFocusFallback;
   const overrideRef = useRef(returnFocusOverride);
   overrideRef.current = returnFocusOverride;
   useEffect(() => {
     if (!active) return undefined;
-    locked.current = true;
+    const lock = Symbol();
+    latestLock.current = lock;
     const root = document.documentElement;
     const trigger = document.activeElement as HTMLElement | null;
     const fallback = fallbackRef.current;
@@ -229,7 +230,6 @@ export function useModalInteractionLock({
           });
 
     return () => {
-      locked.current = false;
       if (initialFocusFrame !== null) window.cancelAnimationFrame(initialFocusFrame);
       const nextCount = Math.max(0, Number(root.dataset.keikoModalOpenCount ?? "1") - 1);
       if (nextCount === 0) {
@@ -241,7 +241,7 @@ export function useModalInteractionLock({
       emitModalLockChange();
       restoreModalTriggerFocus(overrideRef.current?.() ?? trigger, undefined, {
         // Strict Mode can set up the same lock again before its cleanup frame runs.
-        reopened: () => locked.current,
+        reopened: () => latestLock.current !== lock,
         modalScope,
         fallback,
       });

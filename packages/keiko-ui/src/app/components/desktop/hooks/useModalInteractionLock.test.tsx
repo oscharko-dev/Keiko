@@ -31,7 +31,35 @@ function runNextFrame(frames: FrameRequestCallback[]): void {
   callback(0);
 }
 
+function ToggleLock({ active }: { readonly active: boolean }): ReactNode {
+  useModalInteractionLock({ active });
+  return (
+    <>
+      <button>First trigger</button>
+      <button>Second trigger</button>
+    </>
+  );
+}
+
 describe("useModalInteractionLock", () => {
+  it("only restores the last trigger when two questions close in the same frame", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+    const view = render(<ToggleLock active={false} />);
+    const first = screen.getByText("First trigger");
+    const second = screen.getByText("Second trigger");
+    for (const trigger of [first, second]) {
+      trigger.focus();
+      view.rerender(<ToggleLock active />);
+      view.rerender(<ToggleLock active={false} />);
+      trigger.blur();
+    }
+    runNextFrame(frames);
+    expect(first).not.toHaveFocus();
+    runNextFrame(frames);
+    expect(second).toHaveFocus();
+  });
+
   it("restores focus only after the trigger is no longer inert", async () => {
     const view = render(<Harness open={false} />);
     const trigger = screen.getByRole("button", { name: "Open dialog" });
