@@ -165,7 +165,6 @@ import {
 } from "../embedding-migration.js";
 import { holdPodForIndexing, isPodBeingIndexed, waitUntilPodIsIdle } from "./active-runs.js";
 import {
-  captureDocumentVersion,
   holdDocumentVersion,
   insertRawRows,
   versionInPlace,
@@ -581,7 +580,7 @@ function eligibleForRestoreSnapshot(
 function captureRestoreSnapshotIfEligible(state: RunState, documentId: DocumentId): void {
   const db = state.options.store._internal.db;
   if (!eligibleForRestoreSnapshot(db, state.capsule.id, documentId)) return;
-  const version = captureDocumentVersion(db, state.capsule.id, documentId);
+  const version = holdDocumentVersion(db, state.capsule.id, documentId);
   if (version !== undefined) state.restoreSnapshots.set(String(documentId), version);
 }
 
@@ -788,7 +787,7 @@ function forgetRestoreSnapshot(
 ): DocumentVersion | VersionInPlace | undefined {
   const snapshot = state.restoreSnapshots.get(String(documentId));
   state.restoreSnapshots.delete(String(documentId));
-  state.parkedVersions.delete(String(documentId));
+  releaseParkedVersion(state, documentId);
   state.replacing.delete(documentId);
   return snapshot;
 }
@@ -923,6 +922,13 @@ function discardRestoreSnapshot(state: RunState, documentId: DocumentId): void {
 // `stopped`: the run ended for another document's reason (an identity failure) before this one was
 // embedded, so it, too, gets its pre-run state back unchanged.
 type RestoreReason = "failed" | "cancelled" | "stopped";
+
+function releaseParkedVersion(state: RunState, documentId: DocumentId): void {
+  const key = String(documentId);
+  const parked = state.parkedVersions.get(key);
+  state.parkedVersions.delete(key);
+  parked?.version.release?.();
+}
 
 // A document's new version, read and cut into passages, while the previous one still answers.
 interface ParkedVersion {
@@ -1170,16 +1176,18 @@ function parkNewVersion(state: RunState, documentId: DocumentId): boolean {
   if (previous === undefined) return false;
   refuseWhenPodMoved(state);
   const { db } = state.options.store._internal;
-  const version = captureDocumentVersion(db, state.capsule.id, documentId);
-  if (version === undefined) return false;
+  let version: DocumentVersion | undefined;
   db.exec("BEGIN");
   try {
-    writeRestoredRows(state, documentId, previous, "stopped");
+    // SQLite also rolls back the temporary tables if restoring the prior rows fails.
+    version = holdDocumentVersion(db, state.capsule.id, documentId);
+    if (version !== undefined) writeRestoredRows(state, documentId, previous, "stopped");
     db.exec("COMMIT");
   } catch (cause) {
     rollBackFailedTransaction(db);
     throw new RestoreFailedError(cause);
   }
+  if (version === undefined) return false;
   state.parkedVersions.set(String(documentId), { version, vectors: new Map(), reused: [] });
   recordIndexWithoutGap(state);
   return true;
@@ -1197,11 +1205,12 @@ function amendParkedVersion(state: RunState, documentId: DocumentId, amend: () =
   inWriteTransaction(db, "the new document version could not be completed", () => {
     writeDocumentVersion(db, state.capsule.id, documentId, parked.version, { vectors: [] });
     amend();
-    amended = captureDocumentVersion(db, state.capsule.id, documentId);
+    amended = holdDocumentVersion(db, state.capsule.id, documentId);
     writeRestoredRows(state, documentId, previous, "stopped");
   });
   if (amended !== undefined) {
     state.parkedVersions.set(String(documentId), { ...parked, version: amended });
+    parked.version.release?.();
   }
 }
 
@@ -1276,7 +1285,7 @@ function publishParkedVersion(state: RunState, documentId: DocumentId): void {
     }
     invalidateVectorIndexStateForCapsules(db, [state.capsule.id]);
   });
-  state.parkedVersions.delete(String(documentId));
+  releaseParkedVersion(state, documentId);
 }
 
 // Whether questions may still use the pod while this run writes it: it answered before, and every
@@ -4280,6 +4289,10 @@ function restoreUnsettledSourceWork(state: RunState): void {
     abandonPendingEmbedding(state, state.pendingEmbedding.splice(0));
     returnUnsettledDocuments(state);
   } finally {
+    // Restoring one document can throw while the rest of the batch is still waiting.
+    // The connection stays open for questions after this run ends.
+    for (const snapshot of state.restoreSnapshots.values()) snapshot.release?.();
+    for (const parked of state.parkedVersions.values()) parked.version.release?.();
     closeLeftStagedVersions(state);
   }
   // The documents now hold their final versions. Remove original blobs they no longer reference.
