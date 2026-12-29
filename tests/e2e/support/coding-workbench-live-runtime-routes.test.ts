@@ -152,7 +152,9 @@ describe("parseFixtureEditorSnapshotRequest", (): void => {
 
 type FixtureRouteHandler = (route: Route) => Promise<void>;
 
-async function installedRuntimeHandler(): Promise<FixtureRouteHandler> {
+async function installedRuntimeHandler(
+  options: Parameters<typeof installRuntimeRoutes>[1] = {},
+): Promise<FixtureRouteHandler> {
   let handler: FixtureRouteHandler | undefined;
   const page = {
     route: (pattern: string, installed: FixtureRouteHandler): Promise<void> => {
@@ -160,7 +162,7 @@ async function installedRuntimeHandler(): Promise<FixtureRouteHandler> {
       return Promise.resolve();
     },
   } as unknown as Page;
-  await installRuntimeRoutes(page, {}, createRuntimeFixture({}));
+  await installRuntimeRoutes(page, options, createRuntimeFixture(options));
   if (handler === undefined) throw new Error("Runtime fixture did not install its API handler");
   return handler;
 }
@@ -188,6 +190,31 @@ function capturedApiRoute(
 }
 
 describe("installed live runtime model catalog", (): void => {
+  it.each(["missing-config", "conversation-not-ready"] as const)(
+    "keeps the refreshed catalog and the Workbench profile consistent for %s",
+    async (modelBlocker): Promise<void> => {
+      const handler = await installedRuntimeHandler({ modelBlocker });
+      const profile = capturedApiRoute("/api/coding-sidecar/gateway/profile?modelId=e2e-chat-model");
+      const catalog = capturedApiRoute("/api/models?refresh=1");
+      await handler(profile.route);
+      await handler(catalog.route);
+
+      expect(JSON.parse(profile.fulfillment()?.body as string)).toEqual({
+        status: "unavailable",
+        reason: modelBlocker,
+      });
+      const body = JSON.parse(catalog.fulfillment()?.body as string) as {
+        models: ModelCapability[];
+      };
+      if (modelBlocker === "missing-config") expect(body.models).toEqual([]);
+      else {
+        expect(body.models).toHaveLength(1);
+        expect(body.models[0]).toMatchObject({ id: "e2e-chat-model", conversationReady: false });
+      }
+    },
+  );
+
+
   it.each(["", "?refresh=1"])(
     "serves a freshly verified ready model for GET /api/models%s",
     async (suffix): Promise<void> => {

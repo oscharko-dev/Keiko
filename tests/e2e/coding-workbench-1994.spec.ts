@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 
@@ -157,4 +157,40 @@ test.describe("slow MCP servers", () => {
     }
     fixture.assertValidRequests();
   });
+});
+
+// #4887: both model actions cross the Workbench's window boundary. A Settings window
+// that opened on its default pane would still be visible, so check the destination too.
+async function openModelsFromWorkbench(page: Page, action: Locator): Promise<Locator> {
+  const settings = page.getByRole("region", { name: /^Settings/u });
+  await expect(settings).toBeHidden();
+  await action.click();
+  await expect(settings.getByRole("heading", { name: "Models", exact: true })).toBeVisible();
+  return settings;
+}
+
+test("Workbench setup opens Models from an empty catalog @smoke", async ({ page }) => {
+  const fixture = await installLiveCodingWorkbenchRuntime(page, {
+    authStatus: "missing",
+    modelBlocker: "missing-config",
+  });
+  await fixture.open();
+  const hint = fixture.workbench.getByTestId("coding-workbench-setup-hint");
+  await openModelsFromWorkbench(page, hint.getByRole("button", { name: "Set up a model" }));
+  fixture.assertValidRequests();
+});
+
+test("Workbench opens Models for details of a failed model check @smoke", async ({ page }) => {
+  const fixture = await installLiveCodingWorkbenchRuntime(page, {
+    authStatus: "missing",
+    modelBlocker: "conversation-not-ready",
+  });
+  await fixture.open();
+  const notice = fixture.workbench.getByTestId("coding-workbench-model-activation-failed");
+  const settings = await openModelsFromWorkbench(
+    page,
+    notice.getByRole("button", { name: "Details in Settings > Models" }),
+  );
+  await expect(settings.locator('li[data-model-row="e2e-chat-model"]')).toBeVisible();
+  fixture.assertValidRequests();
 });

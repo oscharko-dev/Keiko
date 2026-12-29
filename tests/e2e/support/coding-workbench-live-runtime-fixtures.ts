@@ -82,7 +82,10 @@ export function fulfillJson(route: Route, body: unknown): Promise<void> {
   });
 }
 
-export function modelCatalog(): { models: ModelCapability[] } {
+export function modelCatalog(
+  blocker?: LiveRuntimeFixtureOptions["modelBlocker"],
+): { models: ModelCapability[] } {
+  if (blocker === "missing-config") return { models: [] };
   // This ready-runtime fixture simulates the current catalog probe as well as the source profile.
   // Stamp each response now: the fixed workspace/event date is not a fresh tool-calling proof.
   const model: ModelCapability = {
@@ -96,6 +99,9 @@ export function modelCatalog(): { models: ModelCapability[] } {
       configurationFingerprint: FIXTURE_DIGEST,
     },
   };
+  if (blocker === "conversation-not-ready") {
+    return { models: [{ ...model, conversationReady: false }] };
+  }
   expect(isCodingWorkbenchModel(model)).toBe(true);
   return { models: [model] };
 }

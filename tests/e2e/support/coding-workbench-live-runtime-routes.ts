@@ -154,6 +154,7 @@ async function handleFoundationRoute(
   route: Route,
   pathname: string,
   authStatus: FixtureAuthStatus,
+  modelBlocker: LiveRuntimeFixtureOptions["modelBlocker"],
 ): Promise<boolean> {
   // Restore-time re-verification (release-audit F-09b): restoring surfaces run the #447
   // reconciliation pass before claiming a persisted binding, so the fixture must answer it the
@@ -168,7 +169,7 @@ async function handleFoundationRoute(
   }
   if (route.request().method() !== "GET") return false;
   if (pathname === "/api/models") {
-    await fulfillJson(route, modelCatalog());
+    await fulfillJson(route, modelCatalog(modelBlocker));
     return true;
   }
   // The pairing dimension of readiness (release-audit F-08/RG-12) reads the workspaces endpoint,
@@ -191,7 +192,9 @@ async function handleFoundationRoute(
     return true;
   }
   if (pathname === "/api/coding-sidecar/gateway/profile") {
-    await fulfillJson(route, sourceProfile());
+    const profile =
+      modelBlocker === undefined ? sourceProfile() : { status: "unavailable", reason: modelBlocker };
+    await fulfillJson(route, profile);
     return true;
   }
   if (pathname === "/api/coding-workbench/codex-subscription/profile") {
@@ -546,7 +549,7 @@ export async function installRuntimeRoutes(
       await handleAutonomyPolicy(route, runtimeOptions.deploymentCeiling, autonomy);
       return;
     }
-    if (await handleFoundationRoute(route, pathname, authStatus)) return;
+    if (await handleFoundationRoute(route, pathname, authStatus, options.modelBlocker)) return;
     if (await handleEditorSnapshotRoute(route, pathname, fixture)) return;
     if (await handleCodexSetupRoute(route, pathname, fixture)) return;
     if (route.request().method() === "GET") {
