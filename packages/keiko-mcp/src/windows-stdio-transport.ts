@@ -55,7 +55,11 @@ export class WindowsStdioTransport implements Transport {
     if (launch.refused !== undefined && (await this.#startJob(launch.refused))) return;
     if (this.#closing) throw new ManagedMcpError("closed");
     admit();
-    this.#startWorker();
+    try {
+      this.#startWorker();
+    } catch {
+      throw new ManagedMcpError("closed", undefined, "none", "spawn");
+    }
   }
 
   async #startJob(refused: (error: unknown) => boolean): Promise<boolean> {

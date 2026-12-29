@@ -8,6 +8,7 @@ import type {
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import { autonomyOptions } from "./autonomyOptions";
 import { useContextDisclosure } from "./useContextDisclosure";
+import { McpTrackingInformation } from "./widgets/panels/McpConnectionFeedback";
 import type { McpServerCatalogStatus, McpServerChoice } from "./useMcpServerChoices";
 import type { PodChoice } from "./useJiraPodChoices";
 import { jiraFailureKey } from "./jiraFailureText";
@@ -420,6 +421,10 @@ function ServerSection(props: ServerSectionProps): ReactNode {
       : props.serversUnavailable;
   return (
     <ConnectorSection title={t("chat.connectors.mcp")} onManage={props.onManageServers}>
+      {unavailable === undefined &&
+        props.servers.some((server) => server.windowsTracked === true) && (
+          <McpTrackingInformation />
+        )}
       {unavailable === undefined ? (
         <ServerChoices {...props} />
       ) : (

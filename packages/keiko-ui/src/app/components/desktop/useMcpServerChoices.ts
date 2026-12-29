@@ -62,6 +62,7 @@ export function writeMcpSettings<T>(path: string, init: RequestInit): Promise<T>
 
 /** One enabled Settings server, with connection health and mapped-runtime eligibility. */
 export interface McpServerChoice {
+  readonly windowsTracked?: true;
   readonly name: string;
   readonly state: "connected" | "attention" | "idle";
   readonly mappedEligibility?: GatewayMappedMcpServerEligibility | "unavailable" | undefined;
@@ -80,6 +81,9 @@ function serverChoices(snapshot: McpSettingsSnapshot): readonly McpServerChoice[
       return {
         name: server.name,
         state,
+        ...(connection?.windowsTracked === true && state === "connected"
+          ? { windowsTracked: true as const }
+          : {}),
         mappedEligibility: gatewayMappedMcpServerEligibility(server),
       };
     });

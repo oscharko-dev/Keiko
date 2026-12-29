@@ -1,3 +1,8 @@
+import { waitFor } from "@testing-library/react";
+import { bffFetchJson } from "@/lib/http";
+import type { McpSettingsSnapshot } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import { I18nProvider } from "@/lib/i18n";
+import { McpSettingsPanel } from "./McpSettingsPanel";
 import { useContext } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
@@ -45,3 +50,71 @@ it("uses a closed reason and never a message from the server", () => {
   });
   expect(connectionProblem(new ApiError("private", "private", 502), false)).toBeUndefined();
 });
+vi.mock("@/lib/http", async (original) => ({
+  ...(await original<typeof import("@/lib/http")>()),
+  bffFetchJson: vi.fn(),
+  isDeniedError: vi.fn().mockReturnValue(false),
+}));
+vi.mock("@/lib/coding-app-session-client", () => ({
+  codingAppSessionPairingSettled: (): Promise<boolean> => Promise.resolve(true),
+  useCodingAppSessionRedemptions: (): number => 0,
+}));
+const api = vi.mocked(bffFetchJson);
+const empty: McpSettingsSnapshot = { revision: "a".repeat(64), servers: [] };
+const saved: McpSettingsSnapshot = {
+  revision: "b".repeat(64),
+  servers: [
+    {
+      name: "notes",
+      enabled: true,
+      description: undefined,
+      discovery: "automatic",
+      transport: {
+        kind: "remote",
+        url: "https://synthetic.example.test/mcp",
+        headers: { Authorization: { secretEnv: "KEIKO_MCP_SECRET_EXISTING", prefix: "Bearer " } },
+      },
+      tools: {},
+    },
+  ],
+};
+async function remoteForm(): Promise<void> {
+  fireEvent.click(await screen.findByRole("button", { name: "Add MCP server" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Save and connect" })).toBeEnabled(),
+  );
+  await waitFor(() => expect(screen.getByLabelText("Server name")).toBeEnabled());
+  fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "notes" } });
+  fireEvent.change(screen.getByLabelText("Server address (HTTPS)"), {
+    target: { value: "https://synthetic.example.test/mcp" },
+  });
+}
+
+it.each([true, false])(
+  "shows actionable connection feedback on the Settings path saved=%s",
+  async (afterSave) => {
+    api.mockReset();
+    api.mockResolvedValueOnce(afterSave ? empty : saved);
+    if (afterSave) api.mockResolvedValueOnce(saved);
+    api.mockRejectedValueOnce(
+      new ApiError(afterSave ? "MCP_CONNECTION_FAILED" : "MCP_LOCAL_START_FAILED", "private", 502),
+    );
+    render(
+      <I18nProvider>
+        <McpConnectionFeedback>
+          <McpSettingsPanel />
+        </McpConnectionFeedback>
+      </I18nProvider>,
+    );
+    if (afterSave) await remoteForm();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: afterSave ? "Save and connect" : "Check connection",
+      }),
+    );
+    expect(
+      await screen.findByText(afterSave ? /review the server settings/i : /program location/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/private/)).toBeNull();
+  },
+);

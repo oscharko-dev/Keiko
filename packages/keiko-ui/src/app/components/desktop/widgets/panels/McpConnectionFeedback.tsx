@@ -32,8 +32,10 @@ export function connectionProblem(error: unknown, saved: boolean): ConnectionPro
 
 function TrackingNotice({
   focusAfter,
+  target,
   close,
 }: {
+  readonly target: string;
   readonly focusAfter: RefObject<HTMLElement | null>;
   readonly close: () => void;
 }): ReactNode {
@@ -50,7 +52,38 @@ function TrackingNotice({
       title={t.title}
       body={t.body}
       close={{ label: t.close, onClose: close }}
-    />
+    >
+      <a
+        href={`#${target}`}
+        onClick={() => {
+          const summary = focusAfter.current;
+          if (summary?.parentElement instanceof HTMLDetailsElement) {
+            summary.parentElement.open = true;
+            summary.focus();
+          }
+        }}
+      >
+        {t.more}
+      </a>
+    </InlineMessage>
+  );
+}
+
+export function McpTrackingInformation(): ReactNode {
+  const t = mcpFeedbackMessages[useLocale()];
+  const next = useRef<HTMLElement>(null);
+  const target = useId();
+  const notice = useWindowsCommandsNotice(true, "mcp");
+  return (
+    <>
+      {notice.open && <TrackingNotice target={target} focusAfter={next} close={notice.close} />}
+      <details>
+        <summary ref={next} id={target}>
+          {t.more}
+        </summary>
+        <p>{t.details}</p>
+      </details>
+    </>
   );
 }
 
@@ -60,11 +93,9 @@ export function McpConnectionFeedback({ children }: { readonly children: ReactNo
     problem: undefined,
   });
   const t = mcpFeedbackMessages[useLocale()];
-  const notice = useWindowsCommandsNotice(tracked, "mcp");
-  const next = useRef<HTMLDivElement>(null);
   return (
     <McpFeedbackContext.Provider value={setFeedback}>
-      {notice.open && <TrackingNotice focusAfter={next} close={notice.close} />}
+      {tracked && <McpTrackingInformation />}
       {problem && (
         <InlineMessage
           compact
@@ -75,9 +106,7 @@ export function McpConnectionFeedback({ children }: { readonly children: ReactNo
           body={t.problems[problem.reason]}
         />
       )}
-      <div ref={next} tabIndex={-1}>
-        {children}
-      </div>
+      {children}
     </McpFeedbackContext.Provider>
   );
 }
