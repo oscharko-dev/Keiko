@@ -159,13 +159,19 @@ test.describe("slow MCP servers", () => {
   });
 });
 
-// #4887: both model actions cross the Workbench's window boundary. A Settings window
-// that opened on its default pane would still be visible, so check the destination too.
+// #4887: both model actions cross the Workbench's window boundary. Verify the destination
+// in the existing Settings window, even when the person left a different pane open.
 async function openModelsFromWorkbench(page: Page, action: Locator): Promise<Locator> {
   const settings = page.getByRole("region", { name: /^Settings/u });
+  await expect(action).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings.getByRole("button", { name: "Security", exact: true }).click();
+  const models = settings.getByRole("heading", { name: "Models", exact: true });
+  await expect(models).toBeHidden();
+  await settings.getByRole("button", { name: "Minimize Settings window" }).click();
   await expect(settings).toBeHidden();
   await action.click();
-  await expect(settings.getByRole("heading", { name: "Models", exact: true })).toBeVisible();
+  await expect(models).toBeVisible();
   return settings;
 }
 

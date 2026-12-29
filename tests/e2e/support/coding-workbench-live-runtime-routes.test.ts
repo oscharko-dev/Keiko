@@ -214,7 +214,6 @@ describe("installed live runtime model catalog", (): void => {
     },
   );
 
-
   it.each(["", "?refresh=1"])(
     "serves a freshly verified ready model for GET /api/models%s",
     async (suffix): Promise<void> => {
