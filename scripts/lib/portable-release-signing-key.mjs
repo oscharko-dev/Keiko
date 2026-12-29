@@ -40,11 +40,12 @@ export function proveReleaseSigningKeyBeforePublishing({
   log,
   now = new Date(),
   portableAssetCount,
+  reserveDraft = false,
   signingKey,
   trustedKeys,
   uploadEnabled,
 }) {
-  if (portableAssetCount === 0 || !uploadEnabled) return;
+  if ((portableAssetCount === 0 && !reserveDraft) || !uploadEnabled) return;
   let verification;
   try {
     verification = probeVerification(signingKey(), trustedKeys(), now);

@@ -59,7 +59,7 @@ export function releaseTiming({ env, runGh, runNpm, spec }) {
   const readRun = (id, label) =>
     readFound(runGh, `repos/${repository}/actions/runs/${requireMatch(id, RUN_ID, label)}`, label);
   const merged = mergeTime(runGh, repository, sha);
-  const build = readRun(env.PORTABLE_ASSETS_RUN_ID, "the stable tag build");
+  const build = readRun(env.KEIKO_NPM_BUILD_RUN_ID, "the stable tag build");
   const publish = readRun(env.GITHUB_RUN_ID, "the publish run");
   const published = ownPublishTime(runNpm, spec, publish?.run_started_at);
   const phases = [

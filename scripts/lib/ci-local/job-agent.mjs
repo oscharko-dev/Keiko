@@ -95,7 +95,7 @@ class Job {
   results = [];
   env = {};
   path = [];
-  groups = [];
+  groups = new Set();
   posts = [];
   failed = false;
   unchecked = false;
@@ -292,7 +292,7 @@ class Job {
       stdio: ["ignore", "inherit", "inherit"],
     });
     // A program that could not be started has no process group; its error event says why.
-    if (child.pid !== undefined) this.groups.push(child.pid);
+    if (child.pid !== undefined) this.groups.add(child.pid);
     return this.settle(child, step, files);
   }
 
@@ -346,7 +346,12 @@ class Job {
     return new Promise((resolveStep, reject) => {
       const timer = setTimeout(() => {
         console.error(`Stopped after ${(limit / MINUTE).toFixed(1)} min: the step or job limit.`);
-        killGroup(child.pid);
+        // Once the deadline has stopped this process group, the numeric id
+        // can be reassigned before job cleanup. Retain every other group.
+        if (child.pid !== undefined) {
+          killGroup(child.pid);
+          this.groups.delete(child.pid);
+        }
       }, limit);
       child.once("error", (error) => {
         clearTimeout(timer);

@@ -43,6 +43,13 @@ contained a job with zero executed steps at all.
 
 ## Decision
 
+**Portable scheduling amendment after run 52353587468.** The push lane on dev now runs only
+Windows staging and smokes. The historical dev rehearsal retry rules below apply to this push
+lane alone. The nightly portable qualification has its own read-only observer group per run and
+cannot enter the retry lane. It checks both scheduled Mac jobs, including cancelled attempts, and
+reports missing execution as **not measured**. The stable-tag retry policy stays in force.
+
+
 **D1 — The load-bearing evidence is structural; the message signature only narrows it.** A failed
 job classifies `infra` when its step list contains zero steps that reached a terminal state **and**
 one of its failure-level annotations matches a pinned signature. The step count is a fact from the

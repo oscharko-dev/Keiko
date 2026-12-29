@@ -7,13 +7,17 @@
 # This lane is that question, on a schedule. Detection only, never repair: a divergence files or
 # updates one tracking issue and fails the lane, and the first aligned run closes that issue again.
 # A source that could not answer at all (exit 2) fails the lane without filing anything, because no
-# alignment result exists. Every value it reads is public already: the tags and releases of this
-# public repository, its deployment list, and the npm registry.
+# alignment result exists. A private draft is read in its own metadata job. A
+# signed waiting period neither creates a report nor closes an existing issue.
 name: Release alignment
 
 on:
   schedule:
     - cron: "40 4 * * *"
+    - cron: "7,17,27,37,47,57 * * * *"
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
 
 permissions: {}
@@ -23,13 +27,76 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  mac-audit:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '40 4 * * *'
+    name: Detect missing native npm measurements independently of the Mac queue
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Require timely measurements on both Mac architectures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-published-mac-control.mjs
+      - name: Raise one native measurement alarm
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          title="Published Mac runtime qualification is incomplete"
+          existing="$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')"
+          if [ -z "$existing" ]; then
+            gh issue create --title "$title" --body "Check both native processors in $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+          fi
+
+  # Draft metadata is visible only with push access. This job executes no
+  # repository or artifact code. Only the identity of empty stable drafts leaves it.
+  confirm-draft:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'workflow_dispatch' && startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: write
+    outputs:
+      drafts: ${{ steps.lookup.outputs.drafts }}
+    steps:
+      - name: Read draft coordinates
+        id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          drafts="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -ce '[.[] | select(.draft == true and .prerelease == false and .assets == [])
+              | select(.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+$"))
+              | select(.target_commitish | test("^[a-f0-9]{40}$"))
+              | {id,tag_name,target_commitish,draft,prerelease,assets}]')"
+          echo "drafts=$drafts" >> "$GITHUB_OUTPUT"
+
   alignment:
+    needs: confirm-draft
+    if: "!cancelled() && needs.confirm-draft.result == 'success' && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'workflow_dispatch' && startsWith(github.event.workflow_run.head_branch, 'v')))"
     name: Verify the published release is coherent
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       deployments: read
+      actions: read
       issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,9 +112,12 @@ jobs:
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install dependencies
         run: npm ci --ignore-scripts
+      - name: Build governed signing verification imports
+        run: npm run build:packages
       - name: Check release alignment
         id: alignment
         env:
+          KEIKO_VISIBLE_DRAFTS: ${{ needs.confirm-draft.outputs.drafts }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
@@ -60,6 +130,7 @@ jobs:
           case "${checker_exit}" in
             0) status=aligned ;;
             1) status=diverged ;;
+            3) status=pending ;;
             *)
               echo "Release alignment could not be determined (exit ${checker_exit}); no tracking issue was filed." \
                 >> "${GITHUB_STEP_SUMMARY}"

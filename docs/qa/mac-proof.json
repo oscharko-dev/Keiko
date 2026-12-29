@@ -3,6 +3,9 @@
   "signers": [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILB+PasWb4vLKZkS5fBFQIW05AadUS3AhjMVOqhylvuu keiko-mac-proof"
   ],
+  "releaseSigners": [
+    "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBOJyawQKhr+Xs5lW+PEvOAGOBMbfVk5ImXci+9oS2B5ScOs463bLevwyj1HyryYOTL5YKmxu0puzdHvRWsXGGWUAAAAEc3NoOg== keiko-release"
+  ],
   "checks": [
     {
       "id": "mac-arm64-secure-read",
@@ -221,5 +224,59 @@
         "calibration": "pending: compare one run of our Mac with GitHub's for the same tree, and let the red control go red"
       }
     ]
-  }
+  },
+  "releaseChecks": [
+    {
+      "id": "release-mac-runtime-arm64",
+      "workflow": ".github/workflows/coding-workbench-customer-shape.yml",
+      "purpose": "fresh-npm-runtime",
+      "product": "staged-root",
+      "target": "macos-arm64",
+      "macos": "27.",
+      "steps": [
+        "Verify native Apple silicon hardware",
+        "Verify governed Node.js and npm toolchain",
+        "Install dependencies",
+        "Build the released-artifact qualification harness",
+        "Install and admit the npm runtime from the reviewed registry artifact"
+      ]
+    },
+    {
+      "id": "release-mac-customer-shape",
+      "workflow": ".github/workflows/coding-workbench-customer-shape.yml",
+      "purpose": "customer-shape",
+      "product": "staged-root",
+      "target": "macos-arm64",
+      "macos": "27.",
+      "steps": [
+        "Verify native Apple silicon hardware",
+        "Verify checked-out commit",
+        "Verify governed Node.js and npm toolchain",
+        "Install dependencies",
+        "Build workspace packages for qualification",
+        "Provision the pinned ripgrep runtime",
+        "Inspect Darwin Git attestation prerequisites",
+        "Install Chromium for customer-shape qualification",
+        "Run customer-shape qualification"
+      ]
+    },
+    {
+      "id": "release-mac-native-boundary",
+      "workflow": ".github/workflows/macos-native-boundary.yml",
+      "purpose": "native-boundary",
+      "product": "checkout",
+      "target": "macos-arm64",
+      "macos": "27.",
+      "steps": [
+        "Verify native Apple silicon hardware",
+        "Verify governed Node.js and npm toolchain",
+        "Install dependencies",
+        "Build workspace packages",
+        "Stage approved OpenCode dev-lane payload",
+        "Provision the pinned ripgrep runtime",
+        "Create the standard account the proofs run as",
+        "Run the boundary proofs as the standard account"
+      ]
+    }
+  ]
 }

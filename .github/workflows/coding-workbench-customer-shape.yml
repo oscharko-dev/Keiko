@@ -1,5 +1,8 @@
 name: Coding Workbench customer-shape qualification
 
+run-name: >-
+  ${{ github.event_name == 'workflow_run' && format('Native npm audit of release run {0} attempt {1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || github.event.pull_request.title || github.workflow }}
+
 on:
   pull_request:
     branches:
@@ -21,6 +24,10 @@ on:
       - "packages/keiko-ui/**"
       - "scripts/**"
       - "src/**"
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: ["v*"]
   schedule:
     - cron: "17 14 * * *"
   workflow_dispatch:
@@ -125,7 +132,7 @@ jobs:
           } finally { Pop-Location }
   qualify:
     name: Qualify staged Coding Workbench on macOS 26
-    if: ${{ github.event_name != 'pull_request' && !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'workflow_run' && !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
     runs-on: macos-26
     timeout-minutes: 45
     permissions:
@@ -134,7 +141,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.sha }}
       - name: Verify checked-out commit
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -163,7 +169,7 @@ jobs:
     # Seatbelt boundary and the repository credential relay (ADR-0184). A wrong login never passes.
     # #4519: the whole acceptance task runs as a standard account the job creates.
     name: Coding acceptance with a password-protected repository on macOS 26
-    if: ${{ github.event_name != 'pull_request' && !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'workflow_run' && !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
     runs-on: macos-26
     timeout-minutes: 45
     permissions:
@@ -172,7 +178,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.sha }}
+      - name: Verify checked-out commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"
@@ -230,6 +237,115 @@ jobs:
             --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/relay-clients.json"
           node scripts/check-vitest-report-ran.mjs "$RUNNER_TEMP/relay-clients.json"
 
+  published-registry:
+    name: Decide whether registry promotion completed
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' &&
+      startsWith(github.event.workflow_run.head_branch, 'v') && github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 10
+    outputs:
+      admitted: ${{ steps.registry.outputs.admitted }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify checked-out commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Inspect the exact registry attempt
+        id: registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-published-mac-control.mjs --registry >> "$GITHUB_OUTPUT"
+
+  published-mac-runtime:
+    name: Audit the published npm runtime on ${{ matrix.target }}
+    # Trusted default-branch harness only. A workflow_run never selects executable
+    # source or a download URL. npm must identify the exact publication commit.
+    needs: published-registry
+    if: >-
+      !cancelled() && (github.event_name == 'schedule' ||
+      (needs.published-registry.result == 'success' && needs.published-registry.outputs.admitted == 'true'))
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-26, target: macos-arm64, arch: arm64, brand: Apple}
+          - {runner: macos-15-intel, target: macos-x64, arch: x64, brand: Intel}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify checked-out commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Require native hardware and measure the published root
+        id: reviewed
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+          BRAND: ${{ matrix.brand }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${ARCH/x64/x86_64}"
+          test "$(node -p process.arch)" = "$ARCH"
+          sysctl -n machdep.cpu.brand_string | grep -F "$BRAND"
+          name="$(node -p 'require("./package.json").name')"
+          spec="$name@latest"
+          if [ -n "$SHA" ]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            spec="$name@${TAG#v}"
+          fi
+          version="$(npm view "$spec" version)"
+          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          digest="$(npm view "$name@$version" dist.integrity)"
+          # Download without running package scripts. Compare to the SSH-signed
+          # root independent of the registry, then use the immutable tag's locks.
+          cd "$RUNNER_TEMP"
+          npm pack --ignore-scripts --silent "$name@$version" > filename
+          package="$(cat filename)"
+          test "sha512-$(openssl dgst -sha512 -binary "$package" | openssl base64 -A)" = "$digest"
+          cd "$GITHUB_WORKSPACE"
+          sha="$(RELEASE_SHA="$SHA" node scripts/check-published-mac-root.mjs "v$version" "$RUNNER_TEMP/$package")"
+          [[ "$package" =~ ^[a-zA-Z0-9._-]+[.]tgz$ ]]
+          printf 'archive=%s\nsha=%s\nversion=%s\n' "$package" "$sha" "$version" >> "$GITHUB_OUTPUT"
+      - name: Load the signed release inputs at the exact published tag
+        env:
+          VERSION: ${{ steps.reviewed.outputs.version }}
+        run: git checkout --detach "refs/tags/v$VERSION"
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Build workspace packages for the published install
+        run: npm run build:packages
+      - name: Verify the native activation and fresh run of the published package
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ steps.reviewed.outputs.archive }}
+          SHA256: ${{ steps.reviewed.outputs.sha }}
+        run: node scripts/testing/qualify-coding-workbench-customer-shape.mjs --npm-runtime-release "$TARGET" "$RUNNER_TEMP/receipt.json" "$RUNNER_TEMP/$ARCHIVE" "$SHA256"
+
   qualify-npm-runtime:
     name: Qualify fresh npm runtime admission on ${{ matrix.target }}
     if: ${{ inputs.qualify_npm_runtime || inputs.npm_runtime_candidate }}
@@ -240,24 +356,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-26
-            target: macos-arm64
-            platform: darwin
-            arch: arm64
-          - runner: macos-15-intel
-            target: macos-x64
-            platform: darwin
-            arch: x64
-          - runner: windows-2025
-            target: windows-x64
-            platform: win32
-            arch: x64
+        # A stable build admits Windows here. Mac evidence is verified on Linux.
+        include: >-
+          ${{ fromJSON(inputs.qualify_npm_runtime
+            && '[{"runner":"windows-2025","target":"windows-x64","platform":"win32","arch":"x64"}]'
+            || '[{"runner":"macos-26","target":"macos-arm64","platform":"darwin","arch":"arm64"},{"runner":"macos-15-intel","target":"macos-x64","platform":"darwin","arch":"x64"},{"runner":"windows-2025","target":"windows-x64","platform":"win32","arch":"x64"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"

@@ -159,6 +159,45 @@ function ghJson(path) {
   }
 }
 
+// A portable result always has its own identity, even when both tag workflows
+// started in the same second. Never accept a green run from another tag or SHA.
+export function portableTagRun({ repository, sha, tag }, read = ghJson) {
+  const path = `repos/${repository}/actions/workflows/portable-assets.yml/runs?event=push&head_sha=${sha}&per_page=100`;
+  const result = read(path);
+  const runs = result?.workflow_runs;
+  if (!Array.isArray(runs) || result.total_count !== runs.length)
+    fail("partial portable run inventory");
+  const matches = runs.filter(
+    (entry) =>
+      entry.event === "push" &&
+      entry.head_branch === tag &&
+      entry.head_sha === sha &&
+      entry.repository?.full_name === repository &&
+      entry.head_repository?.full_name === repository &&
+      String(entry.path).split("@")[0] === PORTABLE_ASSETS_WORKFLOW_PATH,
+  );
+  if (matches.length !== 1) fail("expected one independent portable tag run");
+  const run = matches[0];
+  return {
+    id: positiveInteger(run.id, "portable run id"),
+    attempt: positiveInteger(run.run_attempt, "portable run attempt"),
+  };
+}
+
+export function selectPortableTagRun(env = process.env) {
+  const chosen = portableTagRun({
+    repository: env.GITHUB_REPOSITORY,
+    sha: env.GITHUB_SHA,
+    tag: env.RELEASE_TAG,
+  });
+  if (String(chosen.id) === env.KEIKO_NPM_BUILD_RUN_ID)
+    fail("npm and portable runs must be independent");
+  appendFileSync(
+    env.GITHUB_ENV,
+    `PORTABLE_ASSETS_RUN_ID=${String(chosen.id)}\nPORTABLE_ASSETS_RUN_ATTEMPT=${String(chosen.attempt)}\n`,
+  );
+}
+
 export function validatePortableAssetsRun(env = process.env) {
   const config = portableAssetsConfig(env);
   validateBundleInputCompleteness(config);
@@ -199,7 +238,9 @@ export function writeGithubOutput(manifest, env = process.env) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
-    if (process.argv.includes("--validate-run")) {
+    if (process.argv.includes("--select-tag")) {
+      selectPortableTagRun();
+    } else if (process.argv.includes("--validate-run")) {
       const result = validatePortableAssetsRun();
       writeGithubOutput(String(result.artifactId));
     } else {

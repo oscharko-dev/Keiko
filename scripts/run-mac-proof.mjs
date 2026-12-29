@@ -172,7 +172,7 @@ function redControlOf(cwd, registered) {
  * Fetches dev and the head, and says whether dev already holds it. Any other head must be the tip of
  * a branch of this repository.
  */
-function fetchHead(cwd, head) {
+export function fetchHead(cwd, head) {
   git(cwd, "fetch", "--quiet", "--no-tags", "origin", `+refs/heads/dev:${DEV}`);
   const dev = git(cwd, "rev-parse", "--verify", `${DEV}^{commit}`);
   // A commit dev holds is proven as its own change on the commit before it: that is the tree the push
@@ -279,7 +279,7 @@ function marker(output, name) {
   return found.trim();
 }
 
-async function setUp(guest, prepared, release, out) {
+export async function setUp(guest, prepared, release, out) {
   const logFile = join(out, "setup.log");
   const answer = await guest.run(setupScript(prepared, release), { timeoutMs: 600_000, logFile });
   if (answer.code !== 0) throw new NotCheckedError("the VM could not be prepared; see setup.log");
@@ -335,7 +335,7 @@ function failedAsRegistered(answer, control) {
 }
 
 /** Runs the steps as a runner would: after a failed one, the rest is skipped. */
-async function runSteps(guest, plan, { out, env, control }) {
+export async function runSteps(guest, plan, { out, env, control }) {
   const deadline = Date.now() + plan.minutes * 60_000;
   const results = [];
   let failed = false;
@@ -455,12 +455,12 @@ function requireCheckIds({ check, "red-control": redControl }) {
   }
 }
 
-function options(argv) {
+export function options(argv, extra = {}) {
   const spec = Object.fromEntries(FLAGS.map((name) => [name, { type: "string" }]));
   const flag = { type: "boolean" };
   const { values } = parseArgs({
     args: argv,
-    options: { ...spec, "no-sign": flag, "red-control": flag },
+    options: { ...spec, ...extra, "no-sign": flag, "red-control": flag },
   });
   const sign = values["no-sign"] !== true;
   const required = ["head", "vm", "vmtool", "ssh-key", ...(sign ? ["key"] : [])];

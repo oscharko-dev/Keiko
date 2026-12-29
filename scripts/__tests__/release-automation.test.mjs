@@ -30,7 +30,7 @@ const TAG = "v1.0.5";
 const OWNERS = releaseOwners('["oscharko"]');
 const REQUIRED = JSON.stringify(["ci", "ui"]);
 const RUNS_PATH = `repos/${REPO}/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=100&page=1`;
-const BUILDS_PATH = `repos/${REPO}/actions/workflows/portable-assets.yml/runs?event=push&head_sha=${SHA}&per_page=100`;
+const BUILDS_PATH = `repos/${REPO}/actions/workflows/npm-qualification.yml/runs?event=push&head_sha=${SHA}&per_page=100`;
 const CHECKS_PATH = `repos/${REPO}/commits/${SHA}/check-runs?filter=latest&per_page=100&page=1`;
 
 function ok(value) {
@@ -60,7 +60,7 @@ function build(overrides = {}) {
     head_branch: TAG,
     head_sha: SHA,
     id: 35326313586,
-    path: ".github/workflows/portable-assets.yml",
+    path: ".github/workflows/npm-qualification.yml",
     run_attempt: 1,
     run_number: 7,
     status: "completed",
@@ -170,7 +170,7 @@ describe("owner requests and stable builds", () => {
       build({ run_number: 6, event: "workflow_dispatch" }),
       build({ run_number: 8, head_sha: OTHER }),
       build({ run_number: 9, path: ".github/workflows/ci.yml" }),
-      build({ run_number: 4, path: ".github/workflows/portable-assets.yml@refs/tags/v1.0.5" }),
+      build({ run_number: 4, path: ".github/workflows/npm-qualification.yml@refs/tags/v1.0.5" }),
     ];
     expect(newestStableBuild(runs, TAG, SHA)).toMatchObject({ run_number: 4 });
     expect(newestStableBuild([], TAG, SHA)).toBeUndefined();
@@ -350,11 +350,11 @@ describe("GitHub reads", () => {
   });
 
   it.each([
-    ["a malformed listing", ok({}), "the portable-assets runs are malformed"],
+    ["a malformed listing", ok({}), "the npm qualification runs are malformed"],
     [
       "a full page",
       ok({ workflow_runs: Array.from({ length: 100 }, () => build()) }),
-      "has too many portable-assets runs",
+      "has too many npm qualification runs",
     ],
   ])("refuses %s of builds", (_label, response, message) => {
     const { runGh } = fakeGithub({ [BUILDS_PATH]: response });

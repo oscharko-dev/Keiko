@@ -63,7 +63,11 @@ holds time limits of its own, so it runs with nothing beside it. The secret scan
 commits and over the one commit a squash merge would add, in a fresh checkout with none of your Git
 settings. Its archive is downloaded once, checked against the pinned SHA-256 and kept in
 `~/.cache/keiko/gitleaks`. A scan that cannot run, reports an error or reads fewer commits than add
-text or a new binary file is red, and so is a shallow clone, which may lack history the job scans. Commit first: it refuses uncommitted
+text or a new binary file is red, and so is a shallow clone, which may lack history the job scans. The workflow
+scan is the zizmor step of `workflow-hygiene.yml`: the version and configuration it pins, run with `uvx` or an
+installed `zizmor` of that version, without the audits that ask GitHub. A finding is red; a machine with
+neither program is told that the run is incomplete. actionlint and the shell search for pinned actions of
+that workflow do not run here. Commit first: it refuses uncommitted
 work, because that is not what you push. It also refuses a clone whose release tags differ from those of
 the repository the root manifest names, which in a fork is not `origin`: the support registry history and what takes it over are derived from them, so a missing tag
 leaves them stale without anything looking stale. It asks that repository for the tags; no answer is a refusal too.
@@ -257,6 +261,12 @@ The command needs a macOS VM it can clone:
 
 Without these the command answers `NOT CHECKED` and publishes nothing.
 
+For the release boundary, the isolated guest must also allow the SSH account to
+run noninteractive `sudo -n` and start without the `keikoqa` user or home. The host checks both before
+installing tools. Only the guest creates that standard account. Keep the signing key on the host.
+
+See [the release operator procedure](../release/release-publish-workflow.md#mac-operator-procedure-for-a-stable-npm-root) for the staging digest, separate purposes and signature transport.
+
 Every path the command takes (`--vm`, `--vmtool`, `--ssh-key`, `--key`, `--out`) must lie inside
 the working directory, the home folder or the temporary folder, after links are followed.
 
@@ -316,8 +326,11 @@ for the proof:
 
 What stays open:
 
-- The Mac signs what it observed. Whoever controls that account can sign anything, also for a release,
-  so only a head that the coordinator or the pull request's thread named is proven there.
+- The Mac signs what it observed. Whoever controls that account can sign anything a pull request is
+  judged by, so only a head that the coordinator or the pull request's thread named is proven there. A
+  release has a key of its own, which the release owner must create so that each use asks for
+  their confirmation
+  ([operator procedure](../release/release-publish-workflow.md#mac-operator-procedure-for-a-stable-npm-root)).
 - The VM has the network access of the Mac's NAT: code in it can reach services the Mac or the local
   network offers.
 - The workflow is the pull request's own, as for every check of `ci.yml`: a change that removes a job

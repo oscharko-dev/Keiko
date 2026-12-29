@@ -122,9 +122,21 @@ it("restores the stock container access before every hosted Windows OpenCode qua
   const workflows = resolve(repoRoot, ".github/workflows");
   for (const file of readdirSync(workflows).filter((name) => /\.ya?ml$/u.test(name))) {
     const { jobs } = parse(readFileSync(resolve(workflows, file), "utf8"));
-    for (const [name, { steps = [] }] of Object.entries(jobs)) {
+    for (const [name, job] of Object.entries(jobs)) {
+      const steps = job.steps ?? [];
       const proof = steps.findIndex((step) => entries.test(step.run ?? ""));
       if (proof === -1) continue;
+      if (file === "coding-workbench-customer-shape.yml" && name === "published-mac-runtime") {
+        // This second entry invokes the same admission harness only on the two native Macs.
+        expect(job["runs-on"]).toBe("${{ matrix.runner }}");
+        expect(job.strategy.matrix.include.map(({ runner }) => runner)).toStrictEqual([
+          "macos-26",
+          "macos-15-intel",
+        ]);
+        expect(job.strategy.matrix).toStrictEqual({ include: job.strategy.matrix.include });
+        expect(steps[proof].run).toContain("--npm-runtime-release");
+        continue;
+      }
       qualified.push(`${file}:${name}`);
       expect(steps[proof - 1], `${file}:${name}`).toEqual({
         name: "Restore the stock container access of the hosted Windows image",

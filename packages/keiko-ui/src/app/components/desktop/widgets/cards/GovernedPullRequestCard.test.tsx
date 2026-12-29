@@ -394,7 +394,10 @@ describe("GovernedPullRequestCard", () => {
     const question = await screen.findByRole("alertdialog", { name: "Create this pull request?" });
     for (const fact of ["acme/app", "git.example.com", "feat: x", "claude/issue-477-x", "dev"])
       expect(within(question).getByText(fact)).toBeInTheDocument();
-    expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    // The dialog takes focus in an effect, so it can be on screen a moment before Cancel has it.
+    await waitFor(() =>
+      expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus(),
+    );
     fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(client.prApprove).not.toHaveBeenCalled();

@@ -13,14 +13,17 @@ const SHARDS = ["coverage-packages", "coverage-scripts", "coverage-ui"];
 // Jobs that may be queued beside the shards: what the shards wait for, the order job itself, the
 // short jobs without which nothing starts, the question about a signed proof with what follows it,
 // and the two jobs the SBOM attestation descends from (see the order job in ci.yml).
+const RECORDS = "measurement-records";
+const RECORDS_ONLY = "${{ needs.change-scope.outputs.measurements-only == 'true' }}";
+const FORWARDED = "${{ needs.change-scope.outputs.measurements-only }}";
+const PRODUCT_ORDER =
+  "${{ !contains(needs.verified-tree.outputs.ci-out, ',coverage-first,') && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && needs.verified-tree.outputs.measurements-only != 'true' }}";
 const BESIDE_THE_SHARDS = [
   "build-scan-sbom-smoke",
   "change-scope",
   "coverage-first",
   "hotfix-lane",
   "mac-coverage",
-  // Runs only when the change is measurement records, and then no shard does.
-  "measurement-records",
   "mac-proof",
   "mac-smoke-proof",
   "protected-branch-gate",
@@ -43,7 +46,14 @@ function waitsFor(name) {
 const behind = Object.keys(jobs).filter((name) => waitsFor(name).includes("coverage-first"));
 
 describe("the coverage shards are queued first", () => {
-  it("lets every other long job wait for the order job", () => {
+  it("proves that the records job and the shard queue are mutually exclusive", () => {
+    expect(jobs[RECORDS].needs).toBe("change-scope");
+    expect(jobs[RECORDS].if).toBe(RECORDS_ONLY);
+    expect(jobs["verified-tree"].outputs["measurements-only"]).toBe(FORWARDED);
+    expect(jobs["coverage-first"].if).toBe(PRODUCT_ORDER);
+  });
+
+  it("keeps every other early job out of the product plan", () => {
     const early = Object.keys(jobs).filter(
       (name) =>
         !SHARDS.includes(name) &&
@@ -52,7 +62,8 @@ describe("the coverage shards are queued first", () => {
         name !== "sbom-provenance",
     );
 
-    expect(early).toEqual([]);
+    // The opposite conditions above prevent the records job and the shards sharing a queue.
+    expect(early).toEqual([RECORDS]);
   });
 
   it("queues the order job as soon as the shards can be queued, without waiting for the Mac", () => {
