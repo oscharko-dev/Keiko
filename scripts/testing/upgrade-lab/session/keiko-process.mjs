@@ -198,9 +198,10 @@ async function awaitReadiness(state, deps, readinessTimeoutMs) {
 }
 
 /** Terminates the owned process and returns any error so the caller keeps its own reason. */
-function killFailure(state) {
+function killFailure(state, requireLiveServer = false) {
   try {
-    state.terminate();
+    const requested = state.terminate();
+    if (requireLiveServer && !requested) return new Error("the server exited before the kill");
     return undefined;
   } catch (error) {
     return error;
@@ -242,7 +243,7 @@ async function stopClean(state, deps, timeoutMs = CLEAN_STOP_TIMEOUT_MS) {
 }
 
 async function stopUnclean(state, deps) {
-  const failed = killFailure(state);
+  const failed = killFailure(state, true);
   if (failed !== undefined)
     throw new BenchError("stop-unclean", "the kill failed", { cause: failed });
   const finished = await settledWithin(state.exited, OWNED_EXIT_WAIT_MS, deps);

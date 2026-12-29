@@ -15,7 +15,7 @@ export function killWindowsTree(pid, run = spawnSync) {
   });
   const status = result?.status;
   // 128: the root or a member of its tree was not found. The callers prove the exit themselves.
-  if (status === 0 || status === TASKKILL_NOT_FOUND) return;
+  if (status === 0 || status === TASKKILL_NOT_FOUND) return status === 0;
   throw new Error(`taskkill ended with ${String(status ?? result?.error)}`);
 }
 
@@ -50,7 +50,8 @@ function windowsProcess(child, kill) {
     exited: outcome,
     terminate: () => {
       // The child's exit event ends its ownership. There is no PID-based sweep of orphans.
-      if (!exited && child.pid !== undefined) kill(child.pid);
+      if (exited || child.pid === undefined) return false;
+      return kill(child.pid) !== false;
     },
     send: (message) => child.send(message),
     onMessage: (listener) => subscribe(child, listener),
@@ -87,7 +88,9 @@ function supervisedProcess(child) {
     started: started.promise,
     exited,
     terminate: () => {
-      if (child.connected) child.disconnect();
+      if (!child.connected || outcome !== undefined) return false;
+      child.disconnect();
+      return true;
     },
     send: (value) => child.send({ kind: "relay", value }),
     onMessage: (listener) => subscribe(messages, listener),
