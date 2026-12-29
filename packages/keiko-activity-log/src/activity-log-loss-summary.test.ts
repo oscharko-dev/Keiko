@@ -112,7 +112,9 @@ describe("Activity Log loss summary", () => {
   });
 
   it("persists a distinct count for every reason in the same line", () => {
-    ACTIVITY_LOG_LOSS_REASONS.forEach((reason, index) => recordActivityLogLoss(reason, index + 1));
+    ACTIVITY_LOG_LOSS_REASONS.forEach((reason, index) => {
+      recordActivityLogLoss(reason, index + 1);
+    });
     expect(persistActivityLogLossSummary("exit")).toBe("persisted");
     const line = expectActivityLogProof("activity-log.loss.exit-summary", lossLines()[0] ?? "");
     expect(line).toMatchObject({
