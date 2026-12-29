@@ -6,7 +6,7 @@
         "gateway-transport",
         "models/transport.mjs",
         "retryTransport",
-        "4233767b0844e20b9e2a20f5671192835b1f7443f861d5f2c3975b250fa2bfb4"
+        "a715e6f69c846a11afee7e620b785bc4f4be64531071ad2f34c4e4aecafd3989"
       ]
     ],
     [
@@ -15,7 +15,7 @@
         "linux-native-dialog",
         "desktop/custody.mjs",
         "linuxNativeFileDialog",
-        "daa23d715a464b4797bf74595501615c833c149735b871a98b7a2eb5fddc66d7"
+        "8a9be3e0f3021512ee496565606647f61ecae25efefdbfaf121f924bda68d10d"
       ]
     ],
     [
@@ -24,7 +24,7 @@
         "workbench-model-refusal",
         "workbench/actions.mjs",
         "installedWorkbenchModelRefusal",
-        "2fc7ac15f1a3c026dc498b20d36e3c77b76f6f8715446bf8ca7c919bb36ad42e"
+        "97affd68358c86ad84b05f21609216bdc49dd171c22a793cb8f7326b401fb51e"
       ]
     ],
     [
@@ -33,7 +33,7 @@
         "desktop-platform-evidence",
         "publication/index.mjs",
         "desktopPlatformEvidence",
-        "39514565122d1a4635a25f7322dab9d69ffc3dfe34345cc55a7084fe1eab7ce4"
+        "212a57ad9da56565e7dc2e8b9005631de69fcc3d84ce87d781837037bd76fb7f"
       ]
     ],
     [
@@ -42,7 +42,7 @@
         "checkout-gates",
         "qualification/rehearsal.mjs",
         "checkoutGates",
-        "bd85a5ad055a21ff6c2353b2133c89bb1b61b5398f643d39c8c1fa0ec639aad6"
+        "014df508244a744ef4ec501c29f98036bec03a5e0404edaeb4b1410fbff3fe81"
       ]
     ],
     [
@@ -51,7 +51,7 @@
         "npm-pr-resolver",
         "publication/release-tree.mjs",
         "npmFolderPrVersionResolver",
-        "f99e920b36cf3c207c0ede13d16bf0c13ce986078aa7e2a46e8fb6088e2afd80"
+        "b1688a46f56a0eac80d9b436ae709738437a8cde8d0a685848b759dd621260f2"
       ]
     ],
     [
@@ -60,7 +60,7 @@
         "npm-prerelease-updater",
         "publication/release-tree.mjs",
         "npmPrereleaseUpdater",
-        "3de1f1b2c93e5ae380b8590188fbde3bcb9d61b85d13a17c141742f642f687e5"
+        "f2b59090049290f13905ed6349d780e7480a67c7f64b0ad1fc09eaf033e93df6"
       ]
     ],
     [
@@ -69,7 +69,7 @@
         "activated-model-admission",
         "models/picker.mjs",
         "activatedModelAdmission",
-        "9783e4e1e5c8b7982d7b3a19ae067a2fd92df960ca186b9e8737fea928e6ec44"
+        "1d65e5ee462b32669169f3be2e5ee6a925add4e342bdf5092d48591afd51159e"
       ]
     ],
     [
@@ -78,7 +78,7 @@
         "workbench-model-selection",
         "models/picker.mjs",
         "workbenchSelection",
-        "dd95c5d1655fdfc0cf6cb4c8122c32bb27f75546c5146af233ac5ae3bfdb2206"
+        "707e48dbd96bb0449e0a72fa63f878f1711b1166f7f265570b764d37c5ce55c7"
       ]
     ],
     [
@@ -87,7 +87,7 @@
         "published-npm-folders",
         "publication/archives.mjs",
         "publishedNpmFolders",
-        "5903ccb95ec955dc520188c80f8f5d27d9dfbc8fa733637d91379207038af847"
+        "57b8ca9ea196624968ef0fdf0631d5ca26183f5bcbbe234723288d942a579b1a"
       ]
     ],
     [
@@ -96,7 +96,7 @@
         "published-standalone",
         "folders/archives.mjs",
         "publishedStandalone",
-        "64a5aa8cde0114fd4fa19d1cfb1557a0f987aadfcd4ba626376630163a576696"
+        "d7af66ee8ec0088230c44e363486ba3fb4f6ee77901abac51994576de2b3ab62"
       ]
     ],
     [
@@ -105,7 +105,7 @@
         "repository-dialog",
         "editor/manual.mjs",
         "repositoryDialogLifecycle",
-        "5c39e6b64f8393084f19adb09aa7f20520eb7e52d974554a9d3c2de80b992b77"
+        "d58f67ebbf01941fff2b3711b431591128e266c46e109aca07156f5f5f94686f"
       ]
     ],
     [
@@ -114,7 +114,7 @@
         "workbench-model-state",
         "models/unverified.mjs",
         "workbenchModelState",
-        "6935d696bccc01f27f324b2f2fa12af99dd648e78614e29b8219e7b307cab1f6"
+        "8b3b84bf939f7270449f316d85d746f774f19acdfdbe1a851ce9e8c43dcf249a"
       ]
     ],
     [
@@ -123,7 +123,7 @@
         "npm-closure",
         "publication/integration.mjs",
         "npmClosure",
-        "2c88f7b3dc1251e649d048f372c8d863bd6f64ca4a8a71b99f9ce917c3cf9d52"
+        "ca03f0ddc3f6d73f7db3c688efed26746546d82525c73a871b8e290158bf899c"
       ]
     ],
     [
@@ -132,7 +132,7 @@
         "portable-release",
         "folders/archives.mjs",
         "installedPortableQualification",
-        "07bfbf7795b70d694411b4c7cb5aa779b0b3de125224990550847df250a91df6"
+        "4190b25ce04651e50cff4b1f29b62a9a5dcda046d95b39ce480ece3891ff45cb"
       ]
     ],
     [
@@ -141,7 +141,7 @@
         "native-portable-update",
         "folders/archives.mjs",
         "runNativePortableUpdate",
-        "f32c17e0e64b950284cc6479c2ed01d73edd42e36ff1ad1167ff18b295dfb768"
+        "0ef75fbbf194b6416bebd9ae1d0ad5ebd268f6ce23db4f176c683af6dcbe78a4"
       ]
     ],
     [
@@ -150,7 +150,7 @@
         "limited-browser-export",
         "desktop/support.mjs",
         "installedLimitedBrowserExport",
-        "1d8faadbf85faf08dc241c59d6a60630e3559757db2e0874f5c07398ae4a375c"
+        "f516e255471187815b87d263a300422511d25a9feabf23205e16e7ef0981f85a"
       ]
     ],
     [
@@ -159,7 +159,7 @@
         "cold-workbench-restore",
         "workbench/repository.mjs",
         "installedColdWorkbenchRestore",
-        "aeb867a46d5b4b05169a56d48662827c2e34b114251023368a1695b8bdfa8e81"
+        "b7dd412a5027229822b8a624f80df6a76313349c8c3cdfba1ee1568c4eb35733"
       ]
     ],
     [
@@ -168,7 +168,7 @@
         "files-creation-admission",
         "files/active-responses.mjs",
         "installedFilesCreationAdmission",
-        "f8611f679935f84a6b62197475517a3ef612c89144fe4385be9ff5d1b6e0032f"
+        "7ffef790ecab8621edfc159102f72930114bbc4bd10cff584ebb6be85678bf88"
       ]
     ],
     [
@@ -177,7 +177,7 @@
         "context-overflow-notices",
         "chat/grounded-evidence.mjs",
         "installedContextOverflowNotices",
-        "b1d1406ac25c99bbdfeaf00dd5f55491203d5800708cb6e8807daf87158f7c70"
+        "98931ee21f072587851b68c0dbd8a261ea9c973a2c5ff62eb4c63a6eb6dedecf"
       ]
     ],
     [
@@ -186,7 +186,7 @@
         "grounded-logical-synthesis",
         "chat/grounded-evidence.mjs",
         "installedGroundedLogicalSynthesisCeiling",
-        "714b659086ae5b35814f2f884fa51f08cf2fb01cb954fd35fdd99434d564b7fe"
+        "cfecca49075a04eb11227a916028254b0693762af6d4ff255649d27b6bc48c41"
       ]
     ],
     [
@@ -195,7 +195,7 @@
         "chat-repository",
         "editor/manual.mjs",
         "chatRepositorySearch",
-        "f74c5f4ef5ed6cc8fca3a8f8754c83c41d969452c7125631bd9a61fab915a503"
+        "5b86533e804d5f06d5f91649d953ff689f71e82667f1d1e4f7c46400fbedfbbf"
       ]
     ],
     [
@@ -204,7 +204,7 @@
         "local-dictation",
         "chat/attachments.mjs",
         "localDictation",
-        "d9fe09fe01851c41931e701e80e37e205664984369527b4f658c9ecdee97dde1"
+        "a1342a6fbc73fd570d9bbfb0eedc91afd6b58b8b55c087e0ba244def39d4fac9"
       ]
     ],
     [
@@ -213,7 +213,7 @@
         "answer-clipboard",
         "chat/grounded-evidence.mjs",
         "answerClipboard",
-        "c5a0d777737c987ac893ed5776e5eb38467788697e91ecd5094eb702095da242"
+        "944157beca0a8dfe3dfc1a8f5411f2b15952a0e03f02ee20af816013215bd68a"
       ]
     ],
     [
@@ -222,7 +222,7 @@
         "speech-preparation",
         "chat/grounded-evidence.mjs",
         "speechPreparation",
-        "8fe6a6b6fd12d7607a96590bee72f5b95c3dd40f6ecab2d182e9f2791541d299"
+        "c05860cc65108fad2e81d950d3617e7f60d407571374c139127d8b9976710419"
       ]
     ],
     [
@@ -231,7 +231,7 @@
         "voice-model-refusal",
         "chat/grounded-evidence.mjs",
         "installedVoiceReadinessRefusal",
-        "191cf36168267a0a05831e6cee011ac73164ccfe22f14ef5dfbe0bee823f48f5"
+        "c670f207121514fb03dddae349039779a267f854d44f7b6efd76ced930330b9d"
       ]
     ],
     [
@@ -240,7 +240,7 @@
         "browser-opener",
         "desktop/boot.mjs",
         "nativeBrowserReconnect",
-        "74e578f590217ada7c23268cb388b03276ee9e9cb69fb6514804c3c2b6ba7149"
+        "da9e46f6475cbf0272a3fd9e7b249a14f34ab1a4e4d6388e430aadad79022fe4"
       ]
     ],
     [
@@ -249,7 +249,7 @@
         "gateway-discovery",
         "models/unverified.mjs",
         "gatewaySetupDiscoveryOutcomes",
-        "e708045d3b0df5809ce438de9dd3d1e91d449398e15a2e27ab3f472c6d856968"
+        "7335de48ad66202fc1d3050ebcb6f82fc6669e73a3ad8176aace259a088f6042"
       ]
     ],
     [
@@ -258,7 +258,7 @@
         "gateway-first-activation",
         "models/unverified.mjs",
         "firstGatewayActivation",
-        "b31cec89e830618cd3c7968e8fb066d6410436a632ae90f29436b714cff3b9c9"
+        "8093891bd2ca03b7232f0bd7de55d924591c658ace58b478800c75aa833d60b3"
       ]
     ],
     [
@@ -267,7 +267,7 @@
         "files-scope-notices",
         "files/navigation.mjs",
         "filesScopeNotices",
-        "3c9c90cea454223e548b1c95e84cafad7fb0b8093f59af6d6728bc8fa9d9d553"
+        "2ce03c6495c012233820608f8e5a24aa4e0b3a5face180edec4c2e2aba2b6d3c"
       ]
     ],
     [
@@ -276,7 +276,7 @@
         "settings-wait",
         "models/transport.mjs",
         "settingsWait",
-        "260862e7393836716439c38596b1f2e8679c75cf36249e9f9e7cee6a39f35f32"
+        "0b4b2c7b65bf944aae46977c70e1ab94514bda28661395b2c288719ebedf2a37"
       ]
     ],
     [
@@ -285,7 +285,7 @@
         "workbench-read-deadlines",
         "workbench/actions.mjs",
         "installedWorkbenchReadDeadlines",
-        "b08c8fecdbfc17a92eeef8015844d37e91403b22a8552bc6a5ff0e36e0c44d47"
+        "638d290051e7e65f5619256038a2446126e5d002f97b6aebfb22ba1fe94d12ca"
       ]
     ],
     [
@@ -294,7 +294,7 @@
         "workbench-start-wait",
         "workbench/actions.mjs",
         "installedWorkbenchStartWait",
-        "df7db8105ae98e0bdf9ca436df9d08d781d45a941bd8f1653320809c4fae39ab"
+        "23c3ae48d3315ead8ad593d978176cf606bdd5a03b5aec052a6306da1592bdee"
       ]
     ],
     [
@@ -303,7 +303,7 @@
         "workbench-mcp-wait",
         "workbench/chaos.mjs",
         "installedWorkbenchWait",
-        "37d08b4fc47ab8a2cfd1c38c685eb5cd3dcbddb873ba59bae40e49528811a1e9"
+        "9cc11c1cc5aaafff7a1ec5a2484102931992cec3a630eda4e7ecf025815fbfe1"
       ]
     ],
     [
@@ -312,7 +312,7 @@
         "workbench-deadlines",
         "workbench/actions.mjs",
         "installedWorkbenchDeadlines",
-        "69c06eac5aabe7a6c9b42dd366ffc8c090b4fcfc92c00afe5567fafaa6d587c1"
+        "df22d0fb1e98aa90c0a4fdef2fb72146dcea92d693b71dc2a4dcba033ff19c73"
       ]
     ],
     [
@@ -321,7 +321,7 @@
         "workbench-agent-selection",
         "workbench/actions.mjs",
         "installedWorkbenchAgentSelection",
-        "bdf86c68b449d215ec7220c82b89e5cde35df260ef4c5fdf3e999e7aecc4cf3d"
+        "1cccf70b955a3125d066a6992056e8eec86592b6c98835a5f8d3d9d6ffe0a0d0"
       ]
     ],
     [
@@ -330,7 +330,7 @@
         "workbench-custom-agent-selection",
         "workbench/actions.mjs",
         "installedWorkbenchCustomAgentSelection",
-        "4f0ac8042da9af6803782ce7ec7809d4d3b69eace0c915e0946fd86eff6033ab"
+        "19d8d2bbd82dfbf1b89ccb3ca7437bb3f6ffa85ba22a9df34a70d398361e392b"
       ]
     ],
     [
@@ -339,7 +339,7 @@
         "files-folder-selection",
         "files/navigation.mjs",
         "installedFolderSelectionAndHistory",
-        "a98d0c1674d0da74185e5c6d2f4afae02d68976cc8bdecefd3a830ba48794f9d"
+        "ab727590b4c50b1a75ff2e8ff18d77d16ee449a9a4d518cdc9db7dd3c113757a"
       ]
     ],
     [
@@ -348,7 +348,7 @@
         "files-folders",
         "files/navigation.mjs",
         "explicitFolderNavigation",
-        "dc7e15eaed9bb7e3c909ff947752cdf65480e39184a363852a865b124fe28545"
+        "35655c04a1426a8da36975bb94c80e62ea31a50eaac61e0465e64a92a31e9d0c"
       ]
     ],
     [
@@ -357,7 +357,7 @@
         "settings-tool-copy",
         "models/transport.mjs",
         "toolVerdictCopy",
-        "a8419e16a729d506d417f6fc0ee002fe0dd20356ee0bd0eb73fa2b345ddb6f9d"
+        "4de1851cddba457ae2fa236c4b3ca6515768cb10b14606297273815c6737fe4f"
       ]
     ],
     [
@@ -366,7 +366,7 @@
         "files-replay",
         "files/active-responses.mjs",
         "groundedScopeReplay",
-        "a76b0de562d0aaa151e2815072d691930282d13186e487f349caebfc4049dc2f"
+        "e9dcbe6072e606501b1be2ba89bc99b6441a9165112d2fd36f896e3f354c4cdf"
       ]
     ],
     [
@@ -375,7 +375,7 @@
         "files-bind-admission",
         "files/intents.mjs",
         "installedFilesBindAdmission",
-        "5adc818db5eca3c8a94b23ec4f80c57d69284d0491735cc9c0a6a8069d5bf2fc"
+        "551d198121b0c695d80a3ad224ea23ec823ddee797bd364e40055be15629bf2e"
       ]
     ],
     [
@@ -384,7 +384,7 @@
         "files-failed-edge-navigation",
         "files/failed-edge.mjs",
         "failedEdgeRecoveryDuringNavigation",
-        "a031f9d22bb916fc607681c3b5f5e6f43e87a17f4d33c90e980be8ca9d14ba56"
+        "8a2c02d9cbaa6bed25501636f9218df537aa63cc3d663e95407df6bd35b319ad"
       ]
     ],
     [
@@ -393,7 +393,7 @@
         "files-same-fingerprint-replay",
         "files/active-responses.mjs",
         "installedFilesSameFingerprintScopeChange",
-        "5b0efa90bd8a7fa1c88d175f9a99ef21c8ccd1fa9add5a10b803f8682d7baee9"
+        "2553825836cd88f7a93bfa9bed8d2a141c8957c228d0ce664aed09a362f674ac"
       ]
     ],
     [
@@ -402,7 +402,7 @@
         "workbench-drafts",
         "chat/draft-conflicts.mjs",
         "workbenchDrafts",
-        "a6dd547e4271c428a2e89b046a0758cedf5b4ed9468cebf2d97447086743287a"
+        "465be817262ea57724b5f18db37ac59f50e188faf7743e600fd54cfba6545ac8"
       ]
     ],
     [
@@ -411,7 +411,7 @@
         "workbench-repository",
         "workbench/repository.mjs",
         "repositoryLocation",
-        "015dfb5eda03601facfe5d0214932ba8cfc470f9e9b57682d88e51b6c36d6b28"
+        "7fdc8f7f21eb507629fc4e868504b0ed94ed60f1be5e19e86f0255feab8d8aa0"
       ]
     ],
     [
@@ -420,7 +420,7 @@
         "files-intents",
         "files/intents.mjs",
         "scopeIntents",
-        "7394bce7d9e78081ae37dcbc1f7afbceaa2665ec5b3f72c3788c75e5c98ce96f"
+        "46def44fa02ebd0f11a2dbca5f6be9c30f5b70f1bdd8a2b835ce85bcbb40bc7c"
       ]
     ],
     [
@@ -429,7 +429,7 @@
         "operating-modes",
         "workbench/modes.mjs",
         "operatingModes",
-        "12af0ef6f3412b7166418c7eccc0a4569dd3311893c898cc2ee2c15c3646c4c3"
+        "c4fba1e771965d5740a7e0467697b8e7e803d501383d055f602ca9dfdcf5fca7"
       ]
     ],
     [
@@ -438,7 +438,7 @@
         "chat-stop",
         "chat/cancellation.mjs",
         "cancelResponse",
-        "4a2191ba75c7b7426f4b8f393135c419aff5ebd84df38550343fb731ee74e1f3"
+        "0dc563816ecdc6f089d040d8b29aac58dc15472d9adb2c7b460e68700a8cde34"
       ]
     ],
     [
@@ -447,7 +447,7 @@
         "model-unverified",
         "models/unverified.mjs",
         "unverified",
-        "1b444204080e0087dd228838c1969f275b297605b556f6ab5709c63bfea972d1"
+        "33da0a73e37b246fe49620a8fa4c29f65d4351d80ab959b6e1d86e9a2ee7e78b"
       ]
     ],
     [
@@ -456,7 +456,7 @@
         "pod-answer",
         "pods/grounding.mjs",
         "grounding",
-        "336e57b96a6bd3757df4cca42f1fcb4acc4159da2f65346f7df20c1e0320ebb1"
+        "5b1d3b0b80095de770aec079a1a4d1e88ab7c41e7ec3a5269f57055843bc25a5"
       ]
     ],
     [
@@ -465,7 +465,7 @@
         "editor",
         "editor/recovery.mjs",
         "recover",
-        "9995bb556ce7d3c169061ed11da012b1f12196ad995a36d3a4ab9fd2bce4da46"
+        "06421de77d786a70636521453ec22e668a78f526c41551b116f55253140a9fbe"
       ]
     ],
     [
@@ -474,7 +474,7 @@
         "chat-retention",
         "chat/retention.mjs",
         "retention",
-        "41f4e840770daf913e2bf4f7df6480d87aecd7699efc0c3d9c35673537420e4c"
+        "9fd32862f0ee6eede3e908ecb4d66388cf02dc8aa7f592a077957cf4e33979f7"
       ]
     ],
     [
@@ -483,7 +483,7 @@
         "folders",
         "folders/index.mjs",
         "run",
-        "be1bda23802bfcbcd44e4973510e34f94b98fd8b99ac964d73c0a06a7848c7aa"
+        "27e306fb82c2ab8a36ab778280f9e77f7e87b5281b55c7719c12378b8d4aaa4b"
       ]
     ],
     [
@@ -492,7 +492,7 @@
         "folders",
         "folders/index.mjs",
         "run",
-        "368b5d9d1eb459c43c150cb11a878678acc21c15714fc3d1e40a831f5cde520c"
+        "2913f6950d385d4b0337df8b6a6d1290ebe0a9e4e52bfc7d685dcf3f5cdc3492"
       ]
     ],
     [
@@ -501,7 +501,7 @@
         "model-lifetime",
         "models/lifetime.mjs",
         "modelLifetime",
-        "7bbcfa8d88351687c75c1ac15dba29d88f309cfb9896a40cff11c64229dd3411"
+        "4530b627aea4b4a3063a5c617e2d46badf44b201fa2b7ac8cb641f72e642cdb4"
       ]
     ],
     [
@@ -510,7 +510,7 @@
         "chat-drafts",
         "chat/draft-conflicts.mjs",
         "draftConflicts",
-        "e9b63439c832f1a76836dcd839312793bcdb91cf3f38e88761240446ae0752dc"
+        "d2ca1d20291158e1c7a830394da1e3802ee9335d0c14f2d9275e83e7ffefa0f9"
       ]
     ],
     [
@@ -519,7 +519,7 @@
         "files-navigation",
         "files/navigation.mjs",
         "filesNavigation",
-        "936cb206ca7329d9e04b458c0819444c3c0a339d35abafd1ede859bef1f20258"
+        "03348f9143462de639b7ee1169c1a0e291ad6d84fbb3c58a411677485481a2c4"
       ]
     ],
     [
@@ -528,7 +528,7 @@
         "model-deactivation",
         "models/deactivation.mjs",
         "deactivation",
-        "f0bcff1d37d276b0a979bc7d71b5a528e69ba3b4d5046f3fa0a62bac76455351"
+        "8c6b6c55b8091d050dedab6f44a01f1224b81656dfc4fc28a2c9d20cdfd3b728"
       ]
     ],
     [
@@ -537,7 +537,7 @@
         "desktop",
         "desktop/boot.mjs",
         "recoverBoot",
-        "c7cc752da8c399163737fea1e580abeb3ace19eb6ecf2a1903352f6ccac50ff7"
+        "1d4d9311973733d5b82997d895e07763603f89af1e81dbeeff13be80aa5c66eb"
       ]
     ],
     [
@@ -546,7 +546,7 @@
         "desktop",
         "desktop/support.mjs",
         "analyzeDownloads",
-        "5c58ef1936d2a71cf3e5180354a802a15556ea2507f702466e5b55eedc1bf0f7"
+        "db19dd3dbaedd1815e1f474d746bfcb7e9b7b2172f3a10fbef610d37c93a7adf"
       ]
     ],
     [
@@ -555,7 +555,7 @@
         "desktop",
         "desktop/workspace.mjs",
         "switchStores",
-        "dedbe3ef876193d5c4ca05d2bed9304338a8234b9f2339ba3f85b6229188689c"
+        "bd8496a81602baf02c612bbc2da20e6c92db6c4e5e758f96b5c5122c2fd6736a"
       ]
     ]
   ],
@@ -566,7 +566,7 @@
         "native-folders",
         "folders/index.mjs",
         "runNativeFolders",
-        "37be5d0437b1a01a9884c446b81f17b777cc413d3f700f25671ee1d2c4d86457"
+        "2b856724486d86eab84d0798df11a0d2f6613b8cfbd8660315fda21714c1b63a"
       ]
     ],
     [
@@ -575,7 +575,7 @@
         "native-folders",
         "folders/index.mjs",
         "runNativeFolders",
-        "df558fd3b620892f36b34e9fa9cef52624e8985704a48b9250c8db369a4bedb9"
+        "cdb278d3293438a0e18dc54ee36929666e24fa4d8127772a6b1947a23203d534"
       ]
     ]
   ],
