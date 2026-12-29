@@ -726,7 +726,7 @@ describe("ConnectorPickerWidget — connector node follows the shared catalog", 
     await waitFor(() => {
       expect(mockFetchCapsules).toHaveBeenCalledTimes(1);
     });
-    expect(screen.getByText("Old name")).toBeInTheDocument();
+    expect(await screen.findByText("Old name")).toBeInTheDocument();
     expect(screen.queryByText("Ready")).not.toBeInTheDocument();
     expect(screen.queryByText("Unavailable")).toBeNull();
   });
