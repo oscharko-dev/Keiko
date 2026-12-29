@@ -194,7 +194,11 @@ async function saveChatDraft(page: Page, root: string, title: string): Promise<v
   expect((await put).ok()).toBe(true);
 }
 
-async function leaveNextDraft(page: Page, workbench: Locator, composer: Locator): Promise<string> {
+async function switchToNextTask(
+  page: Page,
+  workbench: Locator,
+  composer: Locator,
+): Promise<string> {
   const location = workbench.getByRole("combobox", { name: "Work in" });
   const bind = holdWorkspaceResponse(page, "/api/task-workspaces/active");
   await bind.install;
@@ -209,14 +213,18 @@ async function leaveNextDraft(page: Page, workbench: Locator, composer: Locator)
   const next = await activatedWorkspace(active);
   await expect(location).not.toHaveAttribute("aria-busy", "true");
   await expect(composer).toHaveValue("");
+  return next;
+}
+
+async function writeWorkbenchDraft(page: Page, composer: Locator, text: string): Promise<void> {
   const saved = page.waitForResponse(
     (response) =>
-      response.url().includes("/api/coding-workbench/drafts/") &&
-      response.request().method() === "PUT",
+      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/") &&
+      response.request().method() === "PUT" &&
+      (response.request().postData() ?? "").includes(`"text":${JSON.stringify(text)}`),
   );
-  await composer.fill("Next task instructions");
+  await composer.fill(text);
   expect((await saved).ok()).toBe(true);
-  return next;
 }
 
 test("keeps the next task and two isolated Chat drafts across a slow worktree switch @smoke", async ({
@@ -237,26 +245,32 @@ test("keeps the next task and two isolated Chat drafts across a slow worktree sw
     await pairBrowserPage(first, FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET);
     const { workbench, workspaceId } = await startOnWorktree(page, "Workbench draft switch", root);
     const composer = workbench.getByLabel("Task instructions");
-    const next = await leaveNextDraft(page, workbench, composer);
+    const next = await switchToNextTask(page, workbench, composer);
     expect(next).not.toBe(workspaceId);
-    await saveChatDraft(first, root, "Chat A");
-    await saveChatDraft(second, root, "Chat B");
-    await page.reload();
-    await expect(composer).toHaveValue("Next task instructions");
-    const listed = await page.request.get("/api/task-workspaces");
-    expect(listed.ok()).toBe(true);
-    const { instances } = (await listed.json()) as { instances: { workspaceId: string }[] };
-    expect(instances.map((tree) => tree.workspaceId)).toEqual(
-      expect.arrayContaining([workspaceId, next]),
-    );
-    for (const [tab, title] of [
-      [first, "Chat A"],
-      [second, "Chat B"],
-    ] as const) {
-      await tab.reload();
-      await expect(tab.getByRole("textbox", { name: "Chat message" })).toHaveText(
-        title + " unsent",
+    try {
+      await writeWorkbenchDraft(page, composer, "Next task instructions");
+      await saveChatDraft(first, root, "Chat A");
+      await saveChatDraft(second, root, "Chat B");
+      await page.reload();
+      await expect(composer).toHaveValue("Next task instructions");
+      const listed = await page.request.get("/api/task-workspaces");
+      expect(listed.ok()).toBe(true);
+      const { instances } = (await listed.json()) as { instances: { workspaceId: string }[] };
+      expect(instances.map((tree) => tree.workspaceId)).toEqual(
+        expect.arrayContaining([workspaceId, next]),
       );
+      for (const [tab, title] of [
+        [first, "Chat A"],
+        [second, "Chat B"],
+      ] as const) {
+        await tab.reload();
+        await expect(tab.getByRole("textbox", { name: "Chat message" })).toHaveText(
+          title + " unsent",
+        );
+      }
+    } finally {
+      // The first Workbench window shares its draft store with the rest of the smoke suite.
+      if ((await composer.inputValue()) !== "") await writeWorkbenchDraft(page, composer, "");
     }
   } finally {
     await Promise.all([left.close(), right.close()]);
