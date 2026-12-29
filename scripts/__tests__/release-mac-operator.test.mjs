@@ -272,3 +272,14 @@ it("shows version, commit and each result before the first signature, then signs
     expect(first.printed).toMatch(new RegExp(`${check}: success, .*SHA-256 ${digest}`, "u"));
   }
 });
+
+it("prints the time of a measurement as a time, never as the text it was written as", async () => {
+  vi.spyOn(console, "log").mockImplementation((line) => host.printed.push(line));
+  await qualify(["--no-sign"]);
+  const file = join(host.directory, "journeys", "release-mac-runtime-arm64", "result.json");
+  const result = JSON.parse(readFileSync(file, "utf8"));
+  const at = `${new Date(result.at).toUTCString()} (\u001b[2K)`;
+  writeFileSync(file, JSON.stringify({ ...result, at }));
+  await qualify(signing());
+  expect(host.printed.join("\n")).not.toContain("\u001b");
+});

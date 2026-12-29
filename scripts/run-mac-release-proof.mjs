@@ -160,7 +160,9 @@ function announce({ prepared, sha }, proofs) {
   for (const [id, { text }] of Object.entries(proofs)) {
     const { result, steps, at } = JSON.parse(text);
     const digest = createHash("sha256").update(text).digest("hex");
-    const measured = `${String(steps.length)} steps passed, measured ${at}`;
+    // Re-written from the parsed time: the text of a result may carry control characters.
+    const time = new Date(Date.parse(at)).toISOString();
+    const measured = `${String(steps.length)} steps passed, measured ${time}`;
     console.log(`${id}: ${result}, ${measured}, statement SHA-256 ${digest}`);
   }
   console.log("Confirm the three signatures only if this is the release you mean.");

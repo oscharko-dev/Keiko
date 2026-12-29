@@ -93,6 +93,7 @@ export const OTHER_STEPS = Object.freeze({
     "cross-platform-smoke/Restore the stock container access of the hosted Windows image",
     "firefox-smoke/Report whether a browser engine can see this change",
     "webkit-smoke/Report whether a browser engine can see this change",
+    "repository-relay/Verify checked-out commit",
     "published-registry/Verify checked-out commit",
     "published-mac-runtime/Verify checked-out commit",
     "published-mac-runtime/Load the signed release inputs at the exact published tag",
