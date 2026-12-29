@@ -862,7 +862,7 @@ export function embeddingMigrationStatus(
   if (!running) settleRunlessMigration(store, correlationId);
   const config = currentGatewayConfig(deps);
   const target = centralEmbeddingModel(config);
-  const guard = activeCentralEmbeddingModel(config, store);
+  const guard = activeCentralEmbeddingModel(config, store, "manage");
   const active = readActiveCentralEmbedding(store);
   const activeConfigured = isSameCentralModel(guard, active);
   const run = currentRun(store, dbPath);

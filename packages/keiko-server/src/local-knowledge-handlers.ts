@@ -39,6 +39,7 @@ import {
   openKnowledgeStore,
   refreshRepositoryPod,
   removeSourceFromCapsule,
+  resolveActiveCentralEmbedding,
   runIndexingJob,
   storedEmbeddingProviderMatches,
   updateSourceScopeInCapsule,
@@ -476,7 +477,7 @@ function forceReembedProviderForCapsule(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
 ): ModelProviderConfig | undefined {
-  return activeCentralEmbeddingProvider(currentGatewayConfig(deps), store);
+  return activeCentralEmbeddingProvider(currentGatewayConfig(deps), store, "manage");
 }
 
 async function verifiedForceReembedIdentity(
@@ -1741,19 +1742,20 @@ export function centralEmbeddingModel(
   return { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
 }
 
-// The model every pod question is embedded with and every pod is guarded against (#4821): the
-// store's ACTIVE central model, adopted from the configuration the first time a store sees one. A
-// changed configuration names only the TARGET; the active model moves at a migration's cutover, so
-// old indexes keep answering meanwhile. When the active model is no longer a configured embedding
-// model it cannot embed a question, so the target becomes the guard and older pods are refused.
+// Pod management records the initial model. Questions resolve exactly the same identity without
+// a write, even on an upgraded store. Configuration only names the target until cutover. If the
+// active endpoint is no longer configured, the target guard refuses the retired indexes.
 export function activeCentralEmbeddingProvider(
   config: GatewayConfig | undefined,
   store: KnowledgeStore,
+  purpose: "query" | "manage" = "query",
 ): ModelProviderConfig | undefined {
   const providers = configuredEmbeddingProviders(config);
   const [target] = providers;
   if (target === undefined) return undefined;
-  const active = adoptActiveCentralEmbedding(store, {
+  const select =
+    purpose === "manage" ? adoptActiveCentralEmbedding : resolveActiveCentralEmbedding;
+  const active = select(store, {
     modelId: target.modelId,
     provider: embeddingProviderIdentity(target),
   });
@@ -1769,8 +1771,9 @@ export function activeCentralEmbeddingProvider(
 export function activeCentralEmbeddingModel(
   config: GatewayConfig | undefined,
   store: KnowledgeStore,
+  purpose: "query" | "manage" = "query",
 ): CentralEmbeddingModel | undefined {
-  const provider = activeCentralEmbeddingProvider(config, store);
+  const provider = activeCentralEmbeddingProvider(config, store, purpose);
   if (provider === undefined) return undefined;
   return { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
 }
@@ -1797,7 +1800,7 @@ export function newPodEmbeddingProvider(
 ):
   | { readonly ok: true; readonly provider: ModelProviderConfig }
   | { readonly ok: false; readonly result: RouteResult } {
-  const provider = activeCentralEmbeddingProvider(config, store);
+  const provider = activeCentralEmbeddingProvider(config, store, "manage");
   if (provider === undefined) return { ok: false, result: conflict(NO_EMBEDDING_FOR_NEW_PODS) };
   const active = readActiveCentralEmbedding(store);
   const bound =

@@ -70,6 +70,7 @@ export {
   readEmbeddingMigrationTarget,
   reembedPodIntoShadow,
   reopenChangedPods,
+  resolveActiveCentralEmbedding,
   SEARCH_MODEL_CHANGE_RUNNING_CODE,
   SEARCH_MODEL_CHANGED_CODE,
   isEmptyEmbeddingMigration,

@@ -62,7 +62,9 @@ import {
   activeCentralEmbeddingProvider,
   centralEmbeddingModel,
   configuredEmbeddingModelIds,
+  newPodEmbeddingProvider,
 } from "./local-knowledge-handlers.js";
+import { centralEmbeddingModelOption } from "./local-knowledge-grounded-qa.js";
 import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { matchRoute, type RouteResult } from "./routes.js";
@@ -230,7 +232,11 @@ async function previewEmbedding(
   return preview.body as GatewayEmbeddingChangePreview;
 }
 
-function seedExistingPod(deps: UiHandlerDeps, rootPath: string): KnowledgeCapsuleId {
+function seedExistingPod(
+  deps: UiHandlerDeps,
+  rootPath: string,
+  origin: "managed" | "legacy" = "managed",
+): KnowledgeCapsuleId {
   const opened = openKnowledgeStoreForDeps(deps);
   const config = currentGatewayConfig(deps);
   const model = centralEmbeddingModel(config);
@@ -238,6 +244,13 @@ function seedExistingPod(deps: UiHandlerDeps, rootPath: string): KnowledgeCapsul
   const capsuleId = "existing-knowledge-pod" as KnowledgeCapsuleId;
   const sourceId = "existing-source" as KnowledgeSourceId;
   try {
+    // Current Pod creation pins the model before writing the first source. Old stores predate it.
+    if (origin === "managed") {
+      expect(newPodEmbeddingProvider(config, opened.store)).toMatchObject({
+        ok: true,
+        provider: { modelId: BEFORE },
+      });
+    }
     createCapsule(opened.store, {
       id: capsuleId,
       displayName: "Existing Pod",
@@ -500,6 +513,33 @@ describe("central retrieval settings", () => {
         revision: preview.revision,
       });
       expect(stale.status).toBe(409);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("selects the old Pod model for a question while another connection holds the writer", async () => {
+    const { deps, configPath } = retrievalSettingsFixture();
+    try {
+      seedExistingPod(deps, dirname(configPath), "legacy");
+      const env = openKnowledgeStoreForDeps(deps);
+      const writer = openKnowledgeStoreForDeps(deps);
+      try {
+        expect(readActiveCentralEmbedding(env.store)).toBeUndefined();
+        env.store._internal.db.exec("PRAGMA busy_timeout = 0");
+        writer.store._internal.db.exec("BEGIN IMMEDIATE");
+        try {
+          expect(centralEmbeddingModelOption(deps, env.store).centralEmbeddingModel?.modelId).toBe(
+            BEFORE,
+          );
+          expect(readActiveCentralEmbedding(env.store)).toBeUndefined();
+        } finally {
+          writer.store._internal.db.exec("ROLLBACK");
+        }
+      } finally {
+        writer.close();
+        env.close();
+      }
     } finally {
       await deps.dispose?.();
     }
