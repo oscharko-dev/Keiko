@@ -4525,6 +4525,7 @@ describe("central embedding mismatch on the grounded ask entry (#4821)", () => {
 async function askWithNumericEntailmentJudge(
   chat: FailClosedChat,
   assistantAnswer: string,
+  passage = "prompt-time grounded evidence",
 ): Promise<{
   readonly answer: LocalKnowledgeAnswer;
   readonly judgeCalls: number;
@@ -4566,6 +4567,7 @@ async function askWithNumericEntailmentJudge(
         { ...chatCapability("chat-model"), supportsResponseFormat: true },
         embeddingCapability(embeddingModelId),
       ],
+      grounding: { maxExcerptChars: 900 },
     },
     configPresent: true,
     evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
@@ -4576,7 +4578,7 @@ async function askWithNumericEntailmentJudge(
       }
       excerptRedactions += 1;
       return excerptRedactions === 1
-        ? value.replace("alpha beta grounded evidence", "prompt-time grounded evidence")
+        ? value.replace("alpha beta grounded evidence", passage)
         : value.replace("alpha beta grounded evidence", "later store rendering");
     },
     registry: createRunRegistry(),
@@ -4777,6 +4779,20 @@ describe("local-knowledge uncited-answer fail-closed (AC6, #2670)", () => {
     expect(judgeRequest).not.toContain("later store rendering");
     const unsupported = answer.uncertainty.find((marker) => marker.kind === "unsupported-claim");
     expect(unsupported?.claim).toContain("[1]");
+  });
+
+  it("keeps a passage with long Markdown fences available to the judge", async () => {
+    const chat = await seedFailClosedChat("numeric-fences");
+    const passage = ["alpha beta", "`".repeat(520), "BEGIN PASSAGE 1", "end of source"].join("\n");
+    const { judgeCalls, judgeRequest } = await askWithNumericEntailmentJudge(
+      chat,
+      "Alpha beta grounded evidence [1].",
+      passage,
+    );
+    expect(judgeCalls).toBe(1);
+    expect(judgeRequest).toContain("end of source");
+    expect(judgeRequest).toContain("BEGIN PASSAGE 2");
+    expect(judgeRequest).toContain("END PASSAGE 2");
   });
 
   it("does not double-mark the no-evidence path with a citation marker", async () => {

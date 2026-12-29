@@ -872,23 +872,35 @@ function deliveredNumericEvidence(
   return evidenceBlock(marker, label, { text: stripUnsafeFormatChars(excerpt), shortened: false });
 }
 
+// Keep framing inside the citation judge's allowance even for a source made of backticks.
+// A numbered literal boundary leaves the exact passage intact in both model requests.
+function literalPassage(text: string): string {
+  let width = 3;
+  for (const run of text.matchAll(/`{3,}/gu)) {
+    width = Math.max(width, run[0].length + 1);
+  }
+  if (width <= 128) {
+    const fence = "`".repeat(width);
+    return `${fence}text\n${text}\n${fence}`;
+  }
+  const boundaries = new Set(text.match(/PASSAGE [0-9]+/gu));
+  let id = 1;
+  while (boundaries.has(`PASSAGE ${String(id)}`)) id += 1;
+  return `BEGIN PASSAGE ${String(id)}\n${text}\nEND PASSAGE ${String(id)}`;
+}
+
 function evidenceBlock(
   marker: number,
   label: string,
   excerpt: CappedExcerpt,
   missing = "",
 ): SentCitationEvidence {
-  const text = excerpt.text || missing;
-  let width = 3;
-  for (const run of text.matchAll(/`{3,}/gu)) {
-    width = Math.max(width, run[0].length + 1);
-  }
-  const fence = "`".repeat(width);
+  const block = literalPassage(excerpt.text || missing);
   return {
     ...excerpt,
     marker,
     label,
-    excerptText: `[${String(marker)}] ${passagePromptLabel(label, excerpt.shortened)}\n${fence}text\n${text}\n${fence}`,
+    excerptText: `[${String(marker)}] ${passagePromptLabel(label, excerpt.shortened)}\n${block}`,
   };
 }
 
