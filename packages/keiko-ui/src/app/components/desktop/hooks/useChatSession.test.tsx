@@ -13163,14 +13163,14 @@ describe("actual model selection lifecycle evidence", () => {
     const { unmount } = await mountSelectionReview([model()]);
     const diagnostic = vi.fn();
     setClientDiagnosticWriter(diagnostic);
-    vi.mocked(fetchModels).mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          setTimeout(() => resolve({ models: [model(), model({ id: "chat-b" })] }), 250);
-        }),
-    );
+    const catalog = deferred<Awaited<ReturnType<typeof fetchModels>>>();
+    vi.mocked(fetchModels).mockReturnValueOnce(catalog.promise);
     act(() => notifyGatewayModelReadinessUpdated());
-    await act(() => vi.advanceTimersByTimeAsync(250));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+      catalog.resolve({ models: [model(), model({ id: "chat-b" })] });
+      await catalog.promise;
+    });
     const adoptions = diagnostic.mock.calls
       .map(([, meta]) => meta)
       .filter(

@@ -5593,7 +5593,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       frames.mockRestore();
     }
     await act(async () => settle());
-    await screen.findByTestId("git-send-notice");
+    expect(screen.getByTestId("git-send-notice")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run sync: Push" })).toHaveFocus();
   });
 
