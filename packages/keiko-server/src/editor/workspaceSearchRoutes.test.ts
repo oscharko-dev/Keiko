@@ -1064,6 +1064,34 @@ describe("POST /api/editor/workspace-search/replace-apply", () => {
     return file;
   }
 
+  it.each([
+    { before: "a\\n+b", after: "sum", ending: "\n" },
+    { before: "old", after: "a\\n-b", ending: "" },
+    { before: "a\\n b", after: "c\\n+d", ending: "\r\n" },
+  ])("applies a reviewed literal backslash-n beside a diff marker ($before)", async (row) => {
+    const path = "src/literal.ts";
+    const original = `const value = "${row.before}";${row.ending}`;
+    await writeFile(join(root, path), original, "utf8");
+    const terms = { query: row.before, replacement: row.after, includeGlobs: [path] };
+    const preview = await handleEditorWorkspaceReplacePreview(
+      postContext(replaceBody(terms), "/api/editor/workspace-search/replace-preview"),
+      deps(),
+    );
+    expect(preview.status).toBe(200);
+    const file = (preview.body as { files: (PreviewedFile & { edits: readonly unknown[] })[] })
+      .files[0];
+    if (file === undefined) throw new Error("Missing literal preview");
+    expect(file.edits).toMatchObject([{ originalText: row.before, newText: row.after }]);
+
+    const result = await handleEditorWorkspaceReplaceApply(
+      postContext(applyBody([file], terms), "/api/editor/workspace-search/replace-apply"),
+      deps(),
+    );
+
+    expect(result.body).toMatchObject({ appliedCount: 1, conflictCount: 0 });
+    expect(await readFile(join(root, path), "utf8")).toBe(original.replace(row.before, row.after));
+  });
+
   it("applies closed-file edits through the governed replace apply route", async () => {
     const file = await previewForApply();
     const result = await handleEditorWorkspaceReplaceApply(

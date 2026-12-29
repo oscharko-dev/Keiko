@@ -2023,7 +2023,8 @@ describe("UpdateWindow", () => {
     expect(screen.queryByRole("button", { name: "Defer" })).toBeNull();
   });
 
-  it("keeps post-install remediation failure scoped to the follow-up panel", async () => {
+  function postInstallRemediationApi(failure: string): UpdateWindowApi {
+    const blocked = failure !== "remediation-execution-failed";
     const { targetVersion: omittedTargetVersion, ...currentReport } = preflight({
       currentVersion: "0.2.10",
       updateAvailable: false,
@@ -2048,7 +2049,7 @@ describe("UpdateWindow", () => {
       },
     });
     expect(omittedTargetVersion).toBe("0.2.10");
-    const api = apiFor({
+    return apiFor({
       report: currentReport,
       status: sessionStatus({
         lastSession: session({
@@ -2060,13 +2061,13 @@ describe("UpdateWindow", () => {
         }),
       }),
       remediation: remediation({
-        overallStatus: "failed",
+        overallStatus: blocked ? "pending" : "failed",
         updateCanComplete: false,
         affectedFeatures: [
           {
             featureId: "local-knowledge",
             label: "Local Knowledge",
-            state: "degraded",
+            state: blocked ? "unavailable" : "degraded",
             reason: "Refresh Local Knowledge vectors before affected workflows are ready.",
             actionIds: ["local-knowledge:reindex"],
           },
@@ -2077,7 +2078,8 @@ describe("UpdateWindow", () => {
             kind: "local-knowledge-reindex",
             store: "local-knowledge",
             remediation: "local-knowledge-reindex-required",
-            status: "failed",
+            status: blocked ? "pending" : "failed",
+            failure,
             required: true,
             canRun: true,
             canDefer: false,
@@ -2089,26 +2091,46 @@ describe("UpdateWindow", () => {
         ],
       }),
     });
+  }
 
-    render(<UpdateWindow api={api} />);
+  it.each(["remediation-execution-failed", "search-model-change-open", "connector-sync-required"])(
+    "keeps post-install remediation failure scoped to the follow-up panel (%s)",
+    async (failure) => {
+      const api = postInstallRemediationApi(failure);
+      render(<UpdateWindow api={api} />);
 
-    expect(await screen.findByRole("heading", { name: "Update installed" })).toBeInTheDocument();
-    expect(screen.getByText("Follow-up failed")).toBeInTheDocument();
-    expect(
-      screen.getByText("The follow-up action did not complete. Run it again before continuing."),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Failed")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Run action" }));
-    await waitFor(() => {
-      expect(api.runRemediationAction).toHaveBeenCalledWith(
-        expect.objectContaining({
-          actionId: "local-knowledge:reindex",
-          decision: "run",
-          targetVersion: "0.2.10",
-        }),
-      );
-    });
-  });
+      expect(await screen.findByRole("heading", { name: "Update installed" })).toBeInTheDocument();
+      if (failure === "connector-sync-required") {
+        expect(screen.getByText(/sync a new pod/iu)).toBeInTheDocument();
+        expect(screen.getByText(/check its answers before removing/iu)).toBeInTheDocument();
+      } else if (failure === "search-model-change-open") {
+        expect(screen.queryByText("Follow-up failed")).toBeNull();
+        expect(
+          screen.getByText(
+            "Finish, retry or discard the search model change in Knowledge Pods, then run this action again.",
+          ),
+        ).toBeInTheDocument();
+      } else {
+        expect(screen.getByText("Follow-up failed")).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            "The follow-up action did not complete. Run it again before continuing.",
+          ),
+        ).toBeInTheDocument();
+        expect(screen.getByText("Failed")).toBeInTheDocument();
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Run action" }));
+      await waitFor(() => {
+        expect(api.runRemediationAction).toHaveBeenCalledWith(
+          expect.objectContaining({
+            actionId: "local-knowledge:reindex",
+            decision: "run",
+            targetVersion: "0.2.10",
+          }),
+        );
+      });
+    },
+  );
 
   it("lets deferred remediation be run later without repeating the defer action", async () => {
     const api = apiFor({

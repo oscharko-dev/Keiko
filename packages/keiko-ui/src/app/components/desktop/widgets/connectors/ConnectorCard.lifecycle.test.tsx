@@ -165,6 +165,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
       />,
     );
     const notice = await screen.findByTestId("acx-compatibility-missing");
+    expect(notice).toHaveAttribute("data-tone", "hint");
     expect(notice).toHaveTextContent(
       "Verify the connection again to obtain them; no permission is added.",
     );
@@ -304,7 +305,15 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     });
     const { container } = render(<AtlassianConnectorsPanel client={api} jiraLive />);
     await podAction("Replace token");
-    await userEvent.type(screen.getByLabelText("New access token"), "synthetic-replacement-pat");
+    expect(screen.getByLabelText("New access token")).toHaveAccessibleDescription(
+      /The Pod and its Chat connections stay/u,
+    );
+    const tokenField = screen.getByLabelText("New access token");
+    fireEvent.submit(screen.getByRole("form", { name: "Replace Jira token" }));
+    expect(tokenField).toHaveAccessibleDescription("Paste the access token.");
+    await userEvent.type(tokenField, "synthetic-replacement-pat");
+    expect(tokenField).toHaveAccessibleDescription(/The Pod and its Chat connections stay/u);
+    expect(tokenField).toHaveAttribute("aria-invalid", "false");
     const form = screen.getByRole("form", { name: "Replace Jira token" });
     fireEvent.submit(form);
     fireEvent.submit(form);
@@ -390,7 +399,9 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     await waitFor(() => expect(status).toHaveAttribute("data-status", "busy"));
     const card = screen.getByTestId("acx-connector");
     expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent("Connected");
-    expect(card.querySelector(".acx-hint")).toHaveTextContent(/the connection was not checked/iu);
+    expect(card.querySelector('[data-tone="warn"][aria-hidden="true"]')).toHaveTextContent(
+      /the connection was not checked/iu,
+    );
     expect(within(card).queryByRole("button", { name: "Verify connection: Lab Jira" })).toBeNull();
   });
   it("shows what a later refresh found instead of the older busy answer", async () => {
@@ -547,7 +558,9 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     await podAction("Replace token");
     await userEvent.type(screen.getByLabelText("New access token"), "synthetic-replacement-pat");
     await userEvent.click(screen.getByRole("button", { name: "Save token" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("could not be confirmed");
+    const failureNotice = await screen.findByRole("alert");
+    expect(failureNotice).toHaveTextContent("could not be confirmed");
+    expect(failureNotice.closest("[data-tone]")).toHaveAttribute("data-tone", "danger");
     expect(diagnostic).toHaveBeenCalledWith(
       "Connector operation failed.",
       expect.objectContaining({

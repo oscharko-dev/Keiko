@@ -1582,8 +1582,14 @@ function validRemediation(value: unknown): boolean {
     enumValue(UPDATE_STATE_STORES, value.store) &&
     enumValue(UPDATE_REMEDIATION_STATUSES, value.status) &&
     validIso(value.updatedAt) &&
-    validOptional(value.warningCode, (entry): entry is string =>
-      enumValue(UPDATE_RUNTIME_WARNING_CODES, entry),
+    validOptional(
+      value.warningCode,
+      (entry): entry is string =>
+        enumValue(UPDATE_RUNTIME_WARNING_CODES, entry) ||
+        ((entry === "search-model-change-open" || entry === "connector-sync-required") &&
+          value.store === "local-knowledge" &&
+          value.remediation === "local-knowledge-reindex-required" &&
+          (value.status === "pending" || value.status === "failed")),
     )
   );
 }

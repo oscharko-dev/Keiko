@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { assessSourceBreadth, isBroadSourceLocation } from "./source-breadth.js";
 import { folderScope, memoryFs } from "./test-support.js";
@@ -103,29 +103,16 @@ describe("isBroadSourceLocation", () => {
 });
 
 describe("assessSourceBreadth", () => {
-  it("asks by location for a redirected Desktop below the file-count bound", () => {
-    const root = `${HOME}/OneDrive/Desktop`;
-    const breadth = assessSourceBreadth(filesIn(root, 1), folderScope(root), { homeDir: HOME });
-    expect(breadth).toEqual({ broad: true, reason: "location", fileCount: 1, capped: false });
-  });
-
-  it("asks first for the Desktop, however few files it holds", () => {
-    const root = `${HOME}/Desktop`;
-    const breadth = assessSourceBreadth(filesIn(root, 40), folderScope(root), { homeDir: HOME });
-    expect(breadth).toEqual({ broad: true, reason: "location", fileCount: 40, capped: false });
-  });
-
-  it("gives an ordinary small folder directly in home the same reason as the home itself", () => {
-    for (const root of [HOME, `${HOME}/keiko-docs`]) {
-      const breadth = assessSourceBreadth(filesIn(root, 12), folderScope(root), { homeDir: HOME });
-      expect(breadth, root).toEqual({
-        broad: true,
-        reason: "location",
-        fileCount: 12,
-        capped: false,
-      });
-    }
-  });
+  it.each([HOME, `${HOME}/Desktop`, `${HOME}/OneDrive/Desktop`, `${HOME}/keiko-docs`])(
+    "asks before the first directory read for a broad location (%s)",
+    (root) => {
+      const fs = filesIn(root, 12);
+      const readDir = vi.fn(fs.readDir);
+      const breadth = assessSourceBreadth({ ...fs, readDir }, folderScope(root), { homeDir: HOME });
+      expect(readDir).not.toHaveBeenCalled();
+      expect(breadth).toEqual({ broad: true, reason: "location", fileCount: 0, capped: true });
+    },
+  );
 
   it("asks first for a deep folder with more files than the bound, and stops counting there", () => {
     const root = `${HOME}/Documents/Archiv`;
@@ -160,10 +147,12 @@ describe("assessSourceBreadth", () => {
         content: "text",
       })),
     );
-    const breadth = assessSourceBreadth(fs, folderScope(root), {
+    const readDir = vi.fn(fs.readDir);
+    const breadth = assessSourceBreadth({ ...fs, readDir }, folderScope(root), {
       homeDir: HOME,
       maxDirectoryReads: 5,
     });
+    expect(readDir).toHaveBeenCalledTimes(5);
     expect(breadth.broad).toBe(true);
     if (!breadth.broad) return;
     expect(breadth.reason).toBe("file-count");

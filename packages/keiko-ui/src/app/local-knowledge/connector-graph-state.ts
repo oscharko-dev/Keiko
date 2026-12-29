@@ -23,12 +23,7 @@ import {
   deleteCapsuleSet,
 } from "@/lib/local-knowledge-api";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
-import {
-  actionFailure,
-  formatError,
-  runEndedWithoutFailure,
-  type ActionFailure,
-} from "./format-error";
+import { actionFailure, formatError, runEndedWithoutFailure } from "./format-error";
 import { observePodSync, useConnectorSyncFocusRefresh, usePodSyncs } from "./pod-sync";
 import type {
   ConnectorGraphProps,
@@ -157,6 +152,16 @@ function continuingPods(
   return new Set(waiting.map((capsule) => capsule.id));
 }
 
+function withoutPod<T>(
+  previous: ReadonlyMap<KnowledgeCapsuleId, T>,
+  id: KnowledgeCapsuleId,
+): ReadonlyMap<KnowledgeCapsuleId, T> {
+  if (!previous.has(id)) return previous;
+  const next = new Map(previous);
+  next.delete(id);
+  return next;
+}
+
 interface CapsuleActionImpls {
   readonly startIndexingImpl: typeof startIndexing;
   readonly cancelIndexingImpl: typeof cancelIndexing;
@@ -170,10 +175,9 @@ function useCapsuleActions(
   impls: CapsuleActionImpls,
   onOpenCapsule: ((id: KnowledgeCapsuleId) => void) | undefined,
 ): {
-  actionBusy: KnowledgeCapsuleId | null;
-  actionKind: RowActionKind | null;
-  actionError: ActionFailure | null;
-  clearActionError: () => void;
+  pendingActions: ConnectorGraphState["pendingActions"];
+  actionErrors: ConnectorGraphState["actionErrors"];
+  clearActionError: ConnectorGraphState["clearActionError"];
   handleStartIndexing: (id: KnowledgeCapsuleId) => void;
   handleCancelIndexing: (id: KnowledgeCapsuleId) => void;
   handleContinue: (id: KnowledgeCapsuleId, resumeJobId: string | undefined) => void;
@@ -189,21 +193,39 @@ function useCapsuleActions(
   const [removedIds, setRemovedIds] = useState<ReadonlySet<KnowledgeCapsuleId>>(() => new Set());
   const [continued, setContinued] = useState<ContinuedRuns>(() => new Map());
   const router = useRouter();
-  const [actionBusy, setActionBusy] = useState<KnowledgeCapsuleId | null>(null);
-  // Tracked alongside the busy id so the row can swap the triggered button's
-  // label to "Indexing…" / "Cancelling…" / "Disconnecting…" — matching the
-  // detail page's busy feedback (uiux-fix F048, C233).
-  const [actionKind, setActionKind] = useState<RowActionKind | null>(null);
-  const [actionError, setActionError] = useState<ActionFailure | null>(null);
+  // The action last asked for on each Pod. A Continue answers only when its run ends.
+  const newest = useRef(new Map<KnowledgeCapsuleId, symbol>());
+
+  function claim(id: KnowledgeCapsuleId): symbol {
+    const request = Symbol("pod action");
+    newest.current.set(id, request);
+    return request;
+  }
+
+  const [pendingActions, setPendingActions] = useState<ConnectorGraphState["pendingActions"]>(
+    () => new Map(),
+  );
+  const [actionErrors, setActionErrors] = useState<ConnectorGraphState["actionErrors"]>(
+    () => new Map(),
+  );
+
+  function clearActionError(id: KnowledgeCapsuleId): void {
+    setActionErrors((previous) => withoutPod(previous, id));
+  }
+
+  function recordActionError(id: KnowledgeCapsuleId, error: unknown): void {
+    const failure = actionFailure(error);
+    setActionErrors((previous) => new Map(previous).set(id, failure));
+  }
 
   async function runAction(
     id: KnowledgeCapsuleId,
     kind: RowActionKind,
     action: () => Promise<CapsuleActionResponse>,
   ): Promise<void> {
-    setActionBusy(id);
-    setActionKind(kind);
-    setActionError(null);
+    claim(id);
+    setPendingActions((previous) => new Map(previous).set(id, kind));
+    clearActionError(id);
     try {
       await action();
       reload();
@@ -213,10 +235,9 @@ function useCapsuleActions(
         return;
       }
       reportPodFailure(`row action ${kind}`, error);
-      setActionError(actionFailure(error));
+      recordActionError(id, error);
     } finally {
-      setActionBusy(null);
-      setActionKind(null);
+      setPendingActions((previous) => withoutPod(previous, id));
     }
   }
 
@@ -236,15 +257,16 @@ function useCapsuleActions(
     // Interrupted: the server continues exactly this job from its checkpoint (mode "resume" with
     // resumeJobId). That request answers only when the run ends, so the row waits for the list
     // instead (continuingPods); the 2 s refresh of a processing pod shows the run.
-    setActionError(null);
+    const request = claim(id);
+    clearActionError(id);
     setContinued((previous) => new Map(previous).set(id, resumeJobId));
     impls.resumeCapsuleImpl(id, resumeJobId).then(reload, (error: unknown) => {
       // Refused, failed or paused: if the list still offers the run, it may be continued again.
-      setContinued((previous) => new Map([...previous].filter(([podId]) => podId !== id)));
+      setContinued((previous) => withoutPod(previous, id));
       reload();
       if (runEndedWithoutFailure(error)) return;
       reportPodFailure("row action continue", error);
-      setActionError(actionFailure(error));
+      if (newest.current.get(id) === request) recordActionError(id, error);
     });
     reload();
   }
@@ -266,16 +288,9 @@ function useCapsuleActions(
     router.push(`/local-knowledge/capsule?capsuleId=${encodeURIComponent(id)}`);
   }
 
-  // Error banners need an explicit dismiss — previously they stuck around
-  // until the next action replaced them (uiux-fix F032, C230).
-  function clearActionError(): void {
-    setActionError(null);
-  }
-
   return {
-    actionBusy,
-    actionKind,
-    actionError,
+    pendingActions,
+    actionErrors,
     clearActionError,
     handleStartIndexing,
     handleCancelIndexing,
@@ -288,29 +303,39 @@ function useCapsuleActions(
   };
 }
 
+// Each collection keeps its own waiting state and failure, so two deletes do not overwrite
+// one another.
 function useCapsuleSetActions(
   reload: () => void,
   deleteCapsuleSetImpl: typeof deleteCapsuleSet,
 ): {
-  capsuleSetActionBusy: CapsuleSetId | null;
-  capsuleSetActionError: string | null;
-  clearCapsuleSetActionError: () => void;
+  capsuleSetActionBusy: ConnectorGraphState["capsuleSetActionBusy"];
+  capsuleSetActionErrors: ConnectorGraphState["capsuleSetActionErrors"];
+  clearCapsuleSetActionError: ConnectorGraphState["clearCapsuleSetActionError"];
   handleDeleteCapsuleSet: (id: CapsuleSetId) => void;
 } {
-  const [capsuleSetActionBusy, setCapsuleSetActionBusy] = useState<CapsuleSetId | null>(null);
-  const [capsuleSetActionError, setCapsuleSetActionError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<ReadonlySet<CapsuleSetId>>(() => new Set());
+  const [errors, setErrors] = useState<ReadonlyMap<CapsuleSetId, string>>(() => new Map());
+
+  function clearCapsuleSetActionError(id: CapsuleSetId): void {
+    setErrors((previous) => {
+      const next = new Map(previous);
+      next.delete(id);
+      return next;
+    });
+  }
 
   async function runDelete(id: CapsuleSetId): Promise<void> {
-    setCapsuleSetActionBusy(id);
-    setCapsuleSetActionError(null);
+    setBusy((previous) => new Set(previous).add(id));
+    clearCapsuleSetActionError(id);
     try {
       await deleteCapsuleSetImpl(id);
       reload();
     } catch (error) {
       reportPodFailure("collection delete", error);
-      setCapsuleSetActionError(formatError(error));
+      setErrors((previous) => new Map(previous).set(id, formatError(error)));
     } finally {
-      setCapsuleSetActionBusy(null);
+      setBusy((previous) => new Set([...previous].filter((other) => other !== id)));
     }
   }
 
@@ -318,13 +343,9 @@ function useCapsuleSetActions(
     void runDelete(id);
   }
 
-  function clearCapsuleSetActionError(): void {
-    setCapsuleSetActionError(null);
-  }
-
   return {
-    capsuleSetActionBusy,
-    capsuleSetActionError,
+    capsuleSetActionBusy: busy,
+    capsuleSetActionErrors: errors,
     clearCapsuleSetActionError,
     handleDeleteCapsuleSet,
   };
@@ -391,9 +412,8 @@ export function useConnectorGraph(props: ConnectorGraphProps): ConnectorGraphSta
   );
   const syncs = usePodSyncs(reload);
   const {
-    actionBusy,
-    actionKind,
-    actionError,
+    pendingActions,
+    actionErrors,
     clearActionError,
     handleStartIndexing,
     handleCancelIndexing,
@@ -410,7 +430,7 @@ export function useConnectorGraph(props: ConnectorGraphProps): ConnectorGraphSta
   );
   const {
     capsuleSetActionBusy,
-    capsuleSetActionError,
+    capsuleSetActionErrors,
     clearCapsuleSetActionError,
     handleDeleteCapsuleSet,
   } = useCapsuleSetActions(reload, deleteCapsuleSetImpl);
@@ -420,10 +440,9 @@ export function useConnectorGraph(props: ConnectorGraphProps): ConnectorGraphSta
     capsuleSets,
     loadStatus,
     loadError,
-    actionBusy,
-    actionKind,
+    pendingActions,
     continuing: continuingPods(capsules, continued),
-    actionError,
+    actionErrors,
     creating,
     createError,
     reload,
@@ -438,7 +457,7 @@ export function useConnectorGraph(props: ConnectorGraphProps): ConnectorGraphSta
     handleOpenHealth,
     handleCreateCapsule,
     capsuleSetActionBusy,
-    capsuleSetActionError,
+    capsuleSetActionErrors,
     clearCapsuleSetActionError,
     handleDeleteCapsuleSet,
   };

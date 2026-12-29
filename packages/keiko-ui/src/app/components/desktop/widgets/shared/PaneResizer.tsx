@@ -7,6 +7,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import styles from "./PaneResizer.module.css";
 
 /** How a resize was made; the closed value the Activity Log records for a finished resize. */
 export type PaneResizeInput = "pointer" | "keyboard";
@@ -172,7 +173,7 @@ export function PaneResizer(props: PaneResizerProps): ReactNode {
   return (
     <hr
       tabIndex={0}
-      className={props.className}
+      className={[styles.cmpPaneResizer, props.className].filter(Boolean).join(" ")}
       aria-label={props.label}
       aria-orientation={props.orientation}
       aria-valuemin={props.min}

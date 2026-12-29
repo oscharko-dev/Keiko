@@ -946,6 +946,24 @@ describe("EmbeddingMigrationPanel", () => {
     expect(container.querySelector("section")).toHaveAttribute("data-tone", "warn");
   });
 
+  it("explains a mismatched staged index without blaming the connection", async () => {
+    fetchMock.mockResolvedValue({
+      ...NEEDED,
+      pods: [
+        {
+          ...NEEDED.pods[0]!,
+          choice: "reindex",
+          state: "failed",
+          errorCode: "shadow-identity-mismatch",
+        },
+      ],
+    });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(
+      await screen.findByText(/the new index did not match the selected search model/iu),
+    ).toBeVisible();
+  });
+
   it("names an error of Keiko's own instead of blaming the model", async () => {
     fetchMock.mockResolvedValue({
       ...NEEDED,

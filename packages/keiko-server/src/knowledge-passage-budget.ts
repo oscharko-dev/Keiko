@@ -11,6 +11,15 @@ import {
   isNoEvidenceAnswerText,
   shouldUseGermanForSystemAnswer,
 } from "@oscharko-dev/keiko-contracts/runtime/no-evidence-answer";
+import { capExcerpt, type CappedExcerpt } from "@oscharko-dev/keiko-local-knowledge";
+
+// The evidence already fits its byte budget. An ellipsis takes three UTF-8 bytes,
+// so replacing only two ASCII characters can otherwise grow a fitted prompt.
+export function capPromptPassage(raw: string, limit: number): CappedExcerpt {
+  const cut = capExcerpt(raw, limit);
+  if (!cut.shortened || Buffer.byteLength(cut.text) <= Buffer.byteLength(raw)) return cut;
+  return capExcerpt(raw, limit - 1);
+}
 
 /** The shortest a grounded answer's passage is cut before the answer keeps fewer passages. */
 export const ANSWER_PASSAGE_CHARS_MIN = 900;

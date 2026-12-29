@@ -6203,6 +6203,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.remediation.failedTitle": "Follow-up failed",
   "updates.remediation.failedBody":
     "The follow-up action did not complete. Run it again before continuing.",
+  "updates.remediation.connectorSync":
+    "A connected Pod is missing saved text. Use the same connection to sync a new Pod. Check its answers before removing the old Pod.",
+  "updates.remediation.searchModelChange":
+    "Finish, retry or discard the search model change in Knowledge Pods, then run this action again.",
   "updates.remediation.failedActionHelp": "Retry this action to finish the follow-up.",
   "updates.remediation.canComplete": "All required follow-up work is complete.",
   "updates.remediation.needsAction": "Run or defer this action before finishing.",

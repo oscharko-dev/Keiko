@@ -98,8 +98,9 @@ import {
   insertDocumentTextRow,
   insertPageRow,
   insertParsedUnitRow,
-  insertSectionRows,
+  insertSectionRow,
   readExistingDocumentRow,
+  resolveDocumentStructure,
   updateDocumentStatusRow,
   withdrawStoredDocumentBlob,
 } from "./persist.js";
@@ -470,8 +471,11 @@ function persistDependentRows(
     );
   }
   for (const page of parserResult.pages) insertPageRow(db, capsuleId, page);
-  insertSectionRows(db, deps.store._internal.contentCipher, capsuleId, parserResult.sections);
-  parserResult.units.forEach((unit, index) => {
+  const structure = resolveDocumentStructure(parserResult.sections, parserResult.units);
+  for (const section of structure.sections) {
+    insertSectionRow(db, deps.store._internal.contentCipher, capsuleId, section);
+  }
+  structure.units.forEach((unit, index) => {
     insertParsedUnitRow(
       db,
       deps.store._internal.contentCipher,

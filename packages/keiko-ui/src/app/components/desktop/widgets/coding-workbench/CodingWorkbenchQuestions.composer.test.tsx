@@ -21,6 +21,9 @@ import {
   WITH_COMMANDS,
 } from "./_composerPromptTestSupport";
 import type { ComposerHandle } from "./CodingWorkbenchSections";
+import { windowClosePreparation } from "../../windows/chatWindowActivity";
+import { useCodingWorkbenchTaskSeed } from "./codingWorkbenchTaskSeed";
+import { CodingWorkbenchSlotScope } from "./CodingWorkbenchSlotScope";
 import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
 
 const reportInteraction = vi.hoisted(() => vi.fn());
@@ -305,5 +308,110 @@ describe("Enter after a question left while its answer was being typed", () => {
       window.localStorage.removeItem(I18N_STORAGE_KEY);
       resetLoadedMessageCatalogs();
     }
+  });
+});
+
+function QuestionWindow({
+  save,
+  legacy = false,
+}: {
+  readonly save: () => Promise<boolean>;
+  readonly legacy?: boolean;
+}): ReactElement {
+  useCodingWorkbenchTaskSeed(
+    undefined,
+    "",
+    vi.fn(),
+    undefined,
+    "apply",
+    undefined,
+    legacy
+      ? undefined
+      : {
+          windowId: "coding",
+          prepareClose: save,
+          isCloseReady: (): boolean => true,
+        },
+  );
+  return (
+    <CodingWorkbenchQuestionsSurface
+      variant="inline"
+      result={RESULT}
+      draftTarget={{ runId: undefined, composer: createRef<ComposerHandle>() }}
+    />
+  );
+}
+
+function mountQuestionWindow(save = vi.fn(async () => true)): HTMLInputElement {
+  render(
+    <I18nProvider>
+      <CodingWorkbenchSlotScope slot={0}>
+        <QuestionWindow save={save} />
+      </CodingWorkbenchSlotScope>
+    </I18nProvider>,
+  );
+  return screen.getByRole("textbox", { name: /Style/u });
+}
+
+describe("closing a Workbench during an answer", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+  it("protects the restored window id without giving it a draft store", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const save = vi.fn(async () => true);
+    render(
+      <I18nProvider>
+        <CodingWorkbenchSlotScope slot={0} windowId="coding-old">
+          <QuestionWindow legacy save={save} />
+        </CodingWorkbenchSlotScope>
+      </I18nProvider>,
+    );
+    const field = screen.getByRole("textbox", { name: /Style/u });
+    fireEvent.change(field, { target: { value: "Local reply" } });
+    expect(windowClosePreparation("coding")).toBeUndefined();
+    await expect(windowClosePreparation("coding-old")?.prepare?.()).resolves.toBe(false);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
+  });
+  it("asks before dropping a blurred custom answer and keeps the question on Cancel", async () => {
+    const confirm = vi
+      .spyOn(window, "confirm")
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    const save = vi.fn(async () => true);
+    const field = mountQuestionWindow(save);
+    const close = windowClosePreparation("coding");
+    const user = userEvent.setup();
+    await user.type(field, "Unsent words");
+    await user.tab();
+    expect(close?.isReady?.()).toBe(false);
+    expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(false);
+    await expect(close?.prepare?.()).resolves.toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    expect(field).toHaveValue("Unsent words");
+    expect(field).toHaveFocus();
+    expect(reportInteraction).toHaveBeenCalledWith({ interaction: "pending-decision-focused" });
+    expect(confirm).toHaveBeenCalledWith("Close this Workbench and discard your unsent answers?");
+    await expect(close?.prepare?.()).resolves.toBe(true);
+    expect(close?.isReady?.()).toBe(true);
+    expect(save).toHaveBeenCalledOnce();
+    expect(JSON.stringify(reportInteraction.mock.calls)).not.toContain("Unsent words");
+  });
+
+  it("blocks a late edit during draft save and stops guarding a cleared field", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const field = mountQuestionWindow();
+    const close = windowClosePreparation("coding");
+    const saved = close?.prepare?.();
+    fireEvent.change(field, { target: { value: "another edit" } });
+    await expect(saved).resolves.toBe(true);
+    expect(close?.isReady?.()).toBe(false);
+    fireEvent.change(field, { target: { value: "" } });
+    expect(close?.isReady?.()).toBe(true);
+    expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(true);
+    await expect(close?.prepare?.()).resolves.toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
   });
 });

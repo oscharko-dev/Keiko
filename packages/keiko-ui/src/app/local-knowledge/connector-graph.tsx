@@ -812,8 +812,7 @@ interface CapsuleSectionProps {
   readonly capsules: readonly CapsuleListEntry[];
   readonly handlers: CapsuleRowHandlers;
   readonly isLoading: boolean;
-  readonly actionBusy: KnowledgeCapsuleId | null;
-  readonly actionKind: RowActionKind | null;
+  readonly pendingActions: ReadonlyMap<KnowledgeCapsuleId, RowActionKind>;
   readonly continuing: ReadonlySet<KnowledgeCapsuleId>;
   readonly syncs: PodSyncs;
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
@@ -840,8 +839,7 @@ function CapsuleSection(props: CapsuleSectionProps): ReactNode {
       <PodGroupHeading id={headingId}>{t("localKnowledge.hub.group.documents")}</PodGroupHeading>
       <CapsuleList
         capsules={capsules}
-        actionBusy={props.actionBusy}
-        actionKind={props.actionKind}
+        pendingActions={props.pendingActions}
         continuing={props.continuing}
         syncs={props.syncs}
         handlers={props.handlers}
@@ -853,10 +851,9 @@ function CapsuleSection(props: CapsuleSectionProps): ReactNode {
 /** What is at work on a pod's row; a continued run counts until the list shows it. */
 function rowActionKind(
   id: KnowledgeCapsuleId,
-  props: Pick<CapsuleSectionProps, "actionBusy" | "actionKind" | "continuing">,
+  props: Pick<CapsuleSectionProps, "pendingActions" | "continuing">,
 ): RowActionKind | null {
-  if (props.actionBusy === id) return props.actionKind;
-  return props.continuing.has(id) ? "index" : null;
+  return props.pendingActions.get(id) ?? (props.continuing.has(id) ? "index" : null);
 }
 
 /** The rows; the estimate per pod follows the overview's own 2 s refresh. */
@@ -1031,12 +1028,12 @@ function CapsuleSetSection({
   capsuleSets,
   podNames,
   onDelete,
-  deleteBusyId,
+  deleteBusyIds,
 }: {
   readonly capsuleSets: readonly CapsuleSetListEntry[];
   readonly podNames: ReadonlyMap<string, string>;
   readonly onDelete: (capsuleSet: CapsuleSetListEntry) => void;
-  readonly deleteBusyId: CapsuleSetId | null;
+  readonly deleteBusyIds: ReadonlySet<CapsuleSetId>;
 }): ReactNode {
   const t = useTranslate();
   if (capsuleSets.length === 0) return null;
@@ -1050,7 +1047,7 @@ function CapsuleSetSection({
               capsuleSet={capsuleSet}
               podNames={podNames}
               onDelete={() => onDelete(capsuleSet)}
-              deleteBusy={deleteBusyId === capsuleSet.id}
+              deleteBusy={deleteBusyIds.has(capsuleSet.id)}
             />
           </li>
         ))}
@@ -1166,18 +1163,19 @@ interface GraphPageHeaderProps {
   readonly showBackToWorkspace: boolean;
   readonly loadStatus: string;
   readonly loadError: string | null;
-  readonly actionError: ActionFailure | null;
+  readonly actionErrors: ReadonlyMap<KnowledgeCapsuleId, ActionFailure>;
+  readonly podNames: ReadonlyMap<string, string>;
   readonly createError: string | null;
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
   readonly reload: () => void;
   readonly createHandlers: CreatePodHandlers;
   readonly onDismissCreateError: () => void;
-  readonly onDismissActionError: () => void;
+  readonly onDismissActionError: (id: KnowledgeCapsuleId) => void;
 }
 
 /** What went wrong on the page, each with its way on. */
 function PageBanners(props: GraphPageHeaderProps): ReactNode {
-  const { loadError, actionError, createError, headingRef } = props;
+  const { loadError, actionErrors, createError, headingRef } = props;
   return (
     <>
       {/* The failure stands until the list was read, so Retry stays in place while it is read. */}
@@ -1199,14 +1197,19 @@ function PageBanners(props: GraphPageHeaderProps): ReactNode {
           onDismiss={props.onDismissCreateError}
         />
       ) : null}
-      {actionError !== null ? (
-        <AlertBanner
-          failed="action"
-          {...actionError}
-          headingRef={headingRef}
-          onDismiss={props.onDismissActionError}
-        />
-      ) : null}
+      {Array.from(actionErrors, ([id, error]) => {
+        const name = props.podNames.get(id);
+        return (
+          <AlertBanner
+            key={id}
+            failed="action"
+            message={name === undefined ? error.message : `${name} — ${error.message}`}
+            waits={error.waits}
+            headingRef={headingRef}
+            onDismiss={() => props.onDismissActionError(id)}
+          />
+        );
+      })}
     </>
   );
 }
@@ -1426,8 +1429,7 @@ function OwnPodsGroup({
       capsules={capsules}
       // The failed list's banner already says that the list is being read again.
       isLoading={isLoading && graph.loadError === null}
-      actionBusy={graph.actionBusy}
-      actionKind={graph.actionKind}
+      pendingActions={graph.pendingActions}
       continuing={graph.continuing}
       syncs={graph.syncs}
       headingRef={headingRef}
@@ -1570,7 +1572,7 @@ function OverviewList({
           capsuleSets={graph.capsuleSets}
           podNames={podNamesById(graph.capsules)}
           onDelete={(capsuleSet) => dialogs.setDeleteRequest({ kind: "collection", capsuleSet })}
-          deleteBusyId={graph.capsuleSetActionBusy}
+          deleteBusyIds={graph.capsuleSetActionBusy}
         />
       </div>
     </section>
@@ -1685,7 +1687,8 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
         showBackToWorkspace={showBackToWorkspace}
         loadStatus={graph.loadStatus}
         loadError={graph.loadError}
-        actionError={graph.actionError}
+        actionErrors={graph.actionErrors}
+        podNames={podNamesById(graph.capsules)}
         createError={graph.createError}
         headingRef={headingRef}
         reload={graph.reload}
@@ -1698,14 +1701,15 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
         onDismissCreateError={graph.clearCreateError}
         onDismissActionError={graph.clearActionError}
       />
-      {graph.capsuleSetActionError !== null ? (
+      {Array.from(graph.capsuleSetActionErrors, ([id, message]) => (
         <AlertBanner
+          key={id}
           failed="action"
-          message={graph.capsuleSetActionError}
+          message={message}
           headingRef={headingRef}
-          onDismiss={graph.clearCapsuleSetActionError}
+          onDismiss={() => graph.clearCapsuleSetActionError(id)}
         />
-      ) : null}
+      ))}
       <PodSyncNotices
         graph={graph}
         headingRef={headingRef}

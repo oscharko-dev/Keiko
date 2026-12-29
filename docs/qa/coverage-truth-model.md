@@ -99,7 +99,10 @@ get recorded, so a measurement-only regeneration would drop every one of them.
 The `Change scope` job reads the exact Node pin, verifies Node and npm, and runs
 `scripts/select-ci-tests.mjs` from the same base revision of the pull request.
 For an eligible workspace source change it measures the changed
-workspace and every reverse dependency. Root integration tests still run because npm
+workspace and every reverse dependency, including imports discovered in workspace tests and
+their helpers. The scoped root integration test registers the Activity Log, operation catalogue drift and
+tool catalogue conformance tests listed in `SCOPED_GUARDS`. Their script coverage still comes
+from the full scripts lane. Root integration tests still run because npm
 workspace dependencies do not describe them. Browser journeys and platform qualification
 keep their existing owning lanes. Full Vitest coverage for a verified documentation
 or back-end change preserves the existing platform and browser classification.

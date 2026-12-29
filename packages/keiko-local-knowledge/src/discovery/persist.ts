@@ -600,15 +600,40 @@ export function disambiguateSectionPaths(
   });
 }
 
-export function insertSectionRows(
-  db: DatabaseSync,
-  cipher: StoreContentCipher,
-  capsuleId: KnowledgeCapsuleId,
+// A section and its parsed unit can be emitted in different orders, with other
+// unit kinds in between. Match the original path and exact span before sealing.
+function sectionMatchKey(section: SectionRecord): string {
+  return JSON.stringify([
+    section.documentId,
+    section.sectionPath,
+    section.characterStart,
+    section.characterEnd,
+  ]);
+}
+
+export function resolveDocumentStructure(
   sections: readonly SectionRecord[],
-): void {
-  for (const section of disambiguateSectionPaths(sections)) {
-    insertSectionRow(db, cipher, capsuleId, section);
-  }
+  units: readonly ParsedUnit[],
+): { readonly sections: readonly SectionRecord[]; readonly units: readonly ParsedUnit[] } {
+  const resolved = disambiguateSectionPaths(sections);
+  if (resolved.every((section, index) => section === sections[index])) return { sections, units };
+
+  // A parser can emit the same title twice at one offset. Use each assignment
+  // once, in occurrence order, even there.
+  const matches = new Map<string, SectionRecord[]>();
+  sections.forEach((section, index) => {
+    const key = sectionMatchKey(section);
+    const group = matches.get(key) ?? [];
+    group.push(resolved[index] ?? section);
+    matches.set(key, group);
+  });
+  for (const group of matches.values()) group.reverse();
+  const aligned = units.map((unit) => {
+    if (unit.kind !== "section") return unit;
+    const match = matches.get(sectionMatchKey(unit))?.pop();
+    return match === undefined ? unit : { ...unit, sectionPath: match.sectionPath };
+  });
+  return { sections: resolved, units: aligned };
 }
 
 export function insertSectionRow(

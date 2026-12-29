@@ -45,7 +45,7 @@ export function GitHubTokenGuidance({ baseUrl }: { readonly baseUrl: string }): 
   const t = useOptionalWidgetTranslate();
   const href = githubTokenCreationUrl(baseUrl);
   return (
-    <details className={`acx-hint ${styles.cmpTokenGuide}`}>
+    <details className={styles.cmpTokenGuide}>
       <summary>{t("githubPods.tokenGuide.summary")}</summary>
       <p>{t("githubPods.tokenGuide.type")}</p>
       <PermissionList heading="githubPods.tokenGuide.readHeading" keys={READ_PERMISSIONS} />

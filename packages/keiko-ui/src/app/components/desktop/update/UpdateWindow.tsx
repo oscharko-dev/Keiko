@@ -1246,6 +1246,12 @@ function RemediationActionItem({
         </div>
         <small>{actionDescriptionText(action, feature, manualReviewAction, t)}</small>
         {action.instructions !== undefined ? <small>{action.instructions}</small> : null}
+        {action.failure === "search-model-change-open" ? (
+          <small>{t("updates.remediation.searchModelChange")}</small>
+        ) : null}
+        {action.failure === "connector-sync-required" ? (
+          <small>{t("updates.remediation.connectorSync")}</small>
+        ) : null}
         {action.status === "failed" ? (
           <small className={styles.failedCopy}>{t("updates.remediation.failedActionHelp")}</small>
         ) : null}
@@ -1275,6 +1281,10 @@ function RemediationPanel({
   const showFeatureSummary = remediation.actions.length === 0;
   const isManualReview = remediation.overallStatus === "manual-review-required";
   const hasFailedAction = remediationHasFailure(remediation);
+  const hasBlockedAction = visibleActions.some(
+    (action) =>
+      action.failure === "search-model-change-open" || action.failure === "connector-sync-required",
+  );
   const hasDeferredAction = visibleActions.some((action) => action.status === "deferred");
   const showDecisionCopy =
     !isManualReview && report.impact?.userActionRequired === true && !remediation.updateCanComplete;
@@ -1282,7 +1292,7 @@ function RemediationPanel({
     <section
       className={classNames(
         "upd-panel",
-        isManualReview && styles.warningRemediation,
+        (isManualReview || (hasBlockedAction && !hasFailedAction)) && styles.warningRemediation,
         hasFailedAction && styles.failedRemediation,
       )}
       aria-labelledby="updates-remediation-title"

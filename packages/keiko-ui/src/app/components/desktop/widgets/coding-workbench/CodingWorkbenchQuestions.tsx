@@ -31,6 +31,7 @@ import { PanelTitle } from "./CodingWorkbenchPanelTitle";
 import { Icons } from "../../Icons";
 import { isTextInputTarget } from "../../interactionGuards";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
+import { usePendingAnswers } from "./CodingWorkbenchSlotScope";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
   useCodingWorkbenchTranslate,
@@ -372,6 +373,7 @@ function QuestionRequestForm({
 }: QuestionRequestFormProps): ReactNode {
   const [selections, setSelections] = useState<string[][]>(() => request.questions.map(() => []));
   const [customValues, setCustomValues] = useState<string[]>(() => request.questions.map(() => ""));
+  const form = usePendingAnswers(customValues);
   const latestCustomValues = useRef(customValues);
   const [validationVisible, setValidationVisible] = useState(false);
   const answers = useMemo(
@@ -396,6 +398,7 @@ function QuestionRequestForm({
     // The form scopes shortcuts to its native fields and buttons.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <form
+      ref={form}
       className={styles.questionRequest}
       onSubmit={submit}
       onKeyDown={activateDecisionKey}

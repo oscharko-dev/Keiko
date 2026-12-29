@@ -218,6 +218,7 @@ const FAILURE_REASON_KEYS: Readonly<Record<string, LocalKnowledgeMessageKey>> = 
   interrupted: "localKnowledge.migration.reason.interrupted",
   "policy-denied": "localKnowledge.migration.reason.policyDenied",
   "source-refused": "localKnowledge.migration.reason.sourceRefused",
+  "shadow-identity-mismatch": "localKnowledge.migration.reason.indexMismatch",
   "target-changed": "localKnowledge.migration.reason.settingsChanged",
   "target-not-configured": "localKnowledge.migration.reason.settingsChanged",
   // An error of Keiko's own, not the model's refusal.

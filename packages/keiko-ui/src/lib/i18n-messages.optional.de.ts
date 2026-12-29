@@ -6512,6 +6512,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "updates.remediation.failedTitle": "Folgeaktion fehlgeschlagen",
   "updates.remediation.failedBody":
     "Die Folgeaktion wurde nicht abgeschlossen. Führe sie erneut aus, bevor du fortfährst.",
+  "updates.remediation.connectorSync":
+    "In einem verbundenen Pod fehlt gespeicherter Text. Synchronisiere einen neuen Pod über dieselbe Verbindung. Prüfe seine Antworten, bevor du den alten Pod entfernst.",
+  "updates.remediation.searchModelChange":
+    "Schließe in Knowledge Pods den Suchmodellwechsel ab, wiederhole ihn oder verwirf ihn. Starte die Aktion dann erneut.",
   "updates.remediation.failedActionHelp":
     "Versuche diese Aktion erneut, um die Folgearbeit abzuschließen.",
   "updates.remediation.canComplete": "Alle erforderlichen Folgearbeiten sind abgeschlossen.",

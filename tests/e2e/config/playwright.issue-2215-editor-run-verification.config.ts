@@ -1,19 +1,38 @@
 import { defineConfig } from "@playwright/test";
 
-import { PUBLIC_NPM_INSTALL_ENV } from "../support/dev-server-env.js";
+import { HERMETIC_OUTBOUND_ENV } from "../support/dev-server-env.js";
+import {
+  VERIFICATION_REGISTRY_PORT,
+  verificationInstallEnv,
+} from "../support/verification-install-env.js";
 import baseConfig from "./playwright.config.js";
 
-// The journey's verification installs the fixture's declared packages (vitest, typescript) from the
-// public npm registry; every other outbound request stays hermetic (dev-server-env.ts). Its servers
-// replace the base config's: `defineConfig(base, override)` would start both lists.
+// Replace the inherited list so each Keiko server sees the same isolated registry.
 const servers = [baseConfig.webServer ?? []].flat();
 
 export default defineConfig({
   ...baseConfig,
   testMatch: ["editor-run-verification-2215.spec.ts"],
   timeout: 120_000,
-  webServer: servers.map((server) => ({
-    ...server,
-    env: { ...server.env, ...PUBLIC_NPM_INSTALL_ENV },
-  })),
+  webServer: [
+    {
+      cwd: process.cwd(),
+      command: "node tests/e2e/support/verification-registry.ts",
+      url: `http://127.0.0.1:${String(VERIFICATION_REGISTRY_PORT)}/healthz`,
+      reuseExistingServer: false,
+      env: {
+        ...HERMETIC_OUTBOUND_ENV,
+        KEIKO_OS_KEYCHAIN: "off",
+        KEIKO_E2E_VERIFICATION_REGISTRY_PORT: String(VERIFICATION_REGISTRY_PORT),
+      },
+    },
+    ...servers.map((server) => ({
+      ...server,
+      env: {
+        ...HERMETIC_OUTBOUND_ENV,
+        ...server.env,
+        ...verificationInstallEnv(VERIFICATION_REGISTRY_PORT),
+      },
+    })),
+  ],
 });

@@ -45,6 +45,7 @@ import {
 import {
   bindTurnEmbeddingEpoch,
   citationNumberFor,
+  moreCompleteExcerpt,
   createKnowledgeRetrievalTurn,
   KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX,
   type KnowledgeRetrievalTurn,
@@ -672,17 +673,6 @@ function nextPage(
   return next.length === 0 ? best : fittedPassages(environment, turn, next, size);
 }
 
-// The first text stands, unless it was cut and a later result delivered more of it.
-function replaces(delivered: CappedExcerpt | undefined, next: CappedExcerpt): boolean {
-  if (delivered === undefined) return true;
-  return (
-    delivered.shortened &&
-    next.text.startsWith(delivered.text.slice(0, -1)) &&
-    (next.text.length > delivered.text.length ||
-      (!next.shortened && next.text.length === delivered.text.length))
-  );
-}
-
 /** Records only text that reached the model and keeps the best delivered copy under its marker. */
 export function recordDeliveredPassages(
   turn: KnowledgeRetrievalTurn,
@@ -692,7 +682,7 @@ export function recordDeliveredPassages(
     const { passageId: id, text } = item;
     if (typeof id !== "string" || typeof text !== "string") continue;
     const excerpt = { text, shortened: item.shortened === true };
-    if (replaces(turn.delivered.get(id), excerpt)) turn.delivered.set(id, excerpt);
+    if (moreCompleteExcerpt(turn.delivered.get(id), excerpt)) turn.delivered.set(id, excerpt);
   }
 }
 

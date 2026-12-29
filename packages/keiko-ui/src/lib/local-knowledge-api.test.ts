@@ -24,6 +24,8 @@ import {
   createCapsule,
   createCapsuleSet,
   deleteCapsule,
+  deleteCapsuleSet,
+  KNOWLEDGE_SOURCE_REMOVED_EVENT,
   disconnectCapsule,
   fetchCapsuleDetail,
   fetchCapsules,
@@ -35,6 +37,7 @@ import {
   renameCapsule,
   repairCapsuleFailedFiles,
   resumeCapsuleLargeDocuments,
+  startEmbeddingMigration,
   startIndexing,
   updateCapsuleContextualRetrieval,
   updateCapsuleModelUsePolicy,
@@ -897,6 +900,51 @@ describe("local knowledge BFF boundary helpers", () => {
 
     expect(capsuleSet?.knowledgePod?.sourceKinds).toEqual(["html-manual-http", "folder"]);
     expect(capsuleSet?.knowledgePod?.guidance).toBeUndefined();
+  });
+
+  it("refreshes only for confirmed removals during a search model change", async () => {
+    const changed = vi.fn();
+    const target = { modelId: "next", revision: "v2" };
+    const choices = [
+      { capsuleId: "first", choice: "delete" },
+      { capsuleId: "second", choice: "delete" },
+      { capsuleId: "third", choice: "leave" },
+    ] as const;
+    const kept = { capsuleId: "second" };
+    const both = [kept, { capsuleId: "first" }];
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ pods: both }))
+      .mockResolvedValueOnce(jsonResponse({ pods: [kept], notDeleted: ["Remaining"] }))
+      .mockResolvedValueOnce(jsonResponse({ pods: [] }));
+    vi.stubGlobal("fetch", request);
+    window.addEventListener(KNOWLEDGE_SOURCE_REMOVED_EVENT, changed);
+    try {
+      await startEmbeddingMigration(target, choices);
+      expect(changed).not.toHaveBeenCalled();
+      await startEmbeddingMigration(target, choices);
+      expect(changed).toHaveBeenCalledOnce();
+      await startEmbeddingMigration(target, choices);
+      expect(changed).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener(KNOWLEDGE_SOURCE_REMOVED_EVENT, changed);
+    }
+  });
+
+  it("signals removal only when the delete request succeeds", async () => {
+    const changed = vi.fn();
+    window.addEventListener(KNOWLEDGE_SOURCE_REMOVED_EVENT, changed);
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation(() => Promise.resolve(new Response(null, { status: 500 }))),
+      );
+      await expect(deleteCapsule("source" as KnowledgeCapsuleId)).rejects.toThrow();
+      await expect(deleteCapsuleSet("set" as CapsuleSetId)).rejects.toThrow();
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(KNOWLEDGE_SOURCE_REMOVED_EVENT, changed);
+    }
   });
 
   it("encodes capsule list, composition, metadata, connection, indexing, and repair routes", async () => {

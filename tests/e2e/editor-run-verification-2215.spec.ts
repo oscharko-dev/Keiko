@@ -15,8 +15,14 @@
 // visible source line (mirroring editor-baseline-1377.spec.ts's F12/Shift+F12 verification pattern) —
 // not merely that some editor surface remained visible, which would pass even if the jump were broken.
 
+import { artifactUnderTest } from "./support/artifact-under-test.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  openVerificationEditor,
+  runPaletteCommand,
+  PALETTE_CHORD,
+} from "./support/editor-verification.js";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import {
@@ -24,22 +30,14 @@ import {
   cleanupEditorWorkspaces,
   createEditorWorkspace,
   firstPane,
-  openEditorWorkspace,
-  seedEditorWindow,
 } from "./support/editorWorkspace.js";
+import {
+  verificationInstallEnv,
+  VERIFICATION_REGISTRY_PORT,
+} from "./support/verification-install-env.js";
+import { verificationLock } from "./support/verification-registry.js";
 import { replaceEditorBuffer } from "./support/editor-chord.js";
 import { clickWindowChromeButton } from "./support/window-chrome.js";
-
-// "ControlOrMeta", NOT `editorModifier`: `workspace.commands` is a PRODUCT shortcut (the
-// CommandPalette shell component, i18n key `commandPalette.query` — "Command
-// query" below), and the product resolves its modifier from `navigator.platform`
-// (useKeyboardShortcuts' detectPlatform). Playwright's device presets override the userAgent but
-// NOT navigator.platform, so on a Mac the page still reports "MacIntel" and the product waits for
-// metaKey — which is exactly what the host-derived "ControlOrMeta" sends. `editorModifier` reads
-// the userAgent and would send Control here, failing on every real Mac (see
-// a11y.smoke.spec.ts's `openCommandPalette`, which proves this same chord both ways). It is the
-// right helper for MONACO chords only; see support/editor-chord.ts.
-const PALETTE_CHORD = "ControlOrMeta+Shift+KeyP";
 
 const FAILING_TEST = "src/sum.test.ts";
 const SOURCE = "src/sum.ts";
@@ -60,6 +58,10 @@ const PACKAGE_JSON = JSON.stringify(
       typecheck: "tsc --noEmit",
     },
     devDependencies: { typescript: "*", vitest: "*" },
+    // The pinned graph includes repository overrides, including the PostCSS nanoid range.
+    overrides: (
+      JSON.parse(readFileSync("package.json", "utf8")) as { overrides: Record<string, unknown> }
+    ).overrides,
   },
   null,
   2,
@@ -83,11 +85,12 @@ const BLOCKING_BUILD = "setInterval(() => undefined, 1_000);\n";
 // third line of the (deliberately minimal) failing-test fixture above.
 const FAILING_LINE = 3;
 
-const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
-
 function workspace(): { readonly root: string } {
+  const registry = verificationInstallEnv(VERIFICATION_REGISTRY_PORT).npm_config_registry;
+  if (!registry) throw new Error("Missing editor verification registry");
   const fixture = createEditorWorkspace([
     { path: "package.json", content: `${PACKAGE_JSON}\n` },
+    { path: "package-lock.json", content: `${verificationLock(registry, PACKAGE_JSON)}\n` },
     { path: "tsconfig.json", content: `${TSCONFIG}\n` },
     { path: "scripts/block-build.mjs", content: BLOCKING_BUILD },
     { path: SOURCE, content: BROKEN_SOURCE },
@@ -104,36 +107,7 @@ function workspace(): { readonly root: string } {
 }
 
 async function openEditorFor(page: Page, root: string): Promise<Locator> {
-  const project = await page.request.post("/api/projects", {
-    headers: MUTATION_HEADERS,
-    data: { path: root, name: "Editor verification E2E" },
-  });
-  expect(project.ok(), await project.text()).toBe(true);
-  // The global folder selector is the human authorization point for a selected root. This fixture
-  // registers that choice through the same governed trust route before opening the editor; the
-  // managed editor intentionally exposes no second trust command or prompt for the active root.
-  const trust = await page.request.post("/api/editor/verification/trust", {
-    headers: MUTATION_HEADERS,
-    data: { projectId: root },
-  });
-  expect(trust.status(), await trust.text()).toBe(200);
-  await seedEditorWindow(page, { root, active: SOURCE, openFiles: [SOURCE, FAILING_TEST] });
-  await page.goto("/");
-  return openEditorWorkspace(page);
-}
-
-// Drives Issue #2212's command palette exactly as a user would: open it in "commands" mode with the
-// real keybinding, type enough of the target command's title to uniquely match it, then activate the
-// top (only) result. Throws (via the `option` locator's own timeout) if the command never becomes
-// available — e.g. because the run-affordance wiring this test exists to prove is broken.
-async function runPaletteCommand(page: Page, commandTitle: string): Promise<void> {
-  await page.keyboard.press(PALETTE_CHORD);
-  const combobox = page.getByRole("combobox", { name: "Command query" });
-  await expect(combobox).toBeVisible();
-  await combobox.fill(`>${commandTitle}`);
-  const option = page.getByRole("option").filter({ hasText: commandTitle }).first();
-  await expect(option).toBeVisible();
-  await option.click();
+  return openVerificationEditor(page, root, SOURCE, [SOURCE, FAILING_TEST]);
 }
 
 // Waits for the workspace Problems panel (Issue #2213) to render at least one row — the user-visible
@@ -288,4 +262,62 @@ test("fixing and saving in Monaco before rerunning clears the problem", async ({
 
   await openProblems(page);
   await expect(page.locator(`[data-testid="problems-empty"]`)).toBeVisible({ timeout: 30_000 });
+});
+
+// A failed lint alone would also be consistent with a broken launcher. Run a green command
+// first, then make lint fail only after it has actually started.
+function verificationProject(): string {
+  const manifest = {
+    name: "installed-verification-proof",
+    private: true,
+    scripts: { typecheck: "node check.js", lint: "node lint.js" },
+  };
+  return createEditorWorkspace([
+    { path: "package.json", content: JSON.stringify(manifest) },
+    { path: "check.js", content: 'process.stdout.write("checked\\n");' },
+    {
+      path: "lint.js",
+      content:
+        'process.stderr.write("check.js\\n  1:1  error  lint finding  example-rule\\n"); process.exitCode = 1;',
+    },
+  ]).root;
+}
+
+async function checkCommand(
+  page: Page,
+  pane: Locator,
+  command: string,
+  outcome: string,
+): Promise<void> {
+  const started = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/editor/verification/runs",
+  );
+  await runPaletteCommand(page, command);
+  expect((await started).ok()).toBe(true);
+  await expect(pane.locator(`${EDITOR_SELECTORS.statusBar} [data-field="run"]`)).toHaveText(
+    outcome,
+    { timeout: 60_000 },
+  );
+}
+
+test("installed Editor runs a clean check and reports a lint failure without Docker or Podman @installed-verification", async ({
+  page,
+}) => {
+  test.skip(artifactUnderTest() === undefined, "Requires the installed release-lab artifact.");
+  test.setTimeout(180_000);
+  const { probeBackends } = await import("@oscharko-dev/keiko-sandbox");
+  const { docker, podman } = probeBackends();
+  expect({ docker, podman }).toEqual({ docker: false, podman: false });
+  const workspace = await openVerificationEditor(page, verificationProject(), "check.js", [
+    "check.js",
+  ]);
+  const pane = firstPane(workspace);
+  await checkCommand(page, pane, "Run Typecheck", "Verification: passed");
+  await checkCommand(page, pane, "Run Lint", "Verification: failed");
+  await runPaletteCommand(page, "Open Problems");
+  const finding = page.getByTestId("problems-row").filter({ hasText: "lint finding" });
+  await expect(finding).toBeVisible();
+  await expect(finding).toContainText("check.js");
 });

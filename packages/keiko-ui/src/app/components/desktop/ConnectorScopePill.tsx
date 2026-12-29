@@ -224,6 +224,9 @@ export function ConnectorScopePill({
     <span className="scope-pill-group scope-pill-group--connector">
       {announcer}
       <ScopePillError error={error} />
+      {labelsSettled && scopes.some((scope) => !labels.get(scopeKey(scope))) ? (
+        <output>{t("localKnowledge.picker.label")}</output>
+      ) : null}
       {scopes.map((scope) => (
         <ConnectorPillItem
           key={scopeKey(scope)}

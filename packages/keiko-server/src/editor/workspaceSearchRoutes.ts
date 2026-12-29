@@ -670,10 +670,14 @@ function validateReplacePatchPreflight(
   // text below so no-final-newline files are not normalized by the hunk applier. The limits
   // override is required — see REPLACE_APPLY_PREFLIGHT_LIMITS.
   const diff = renderFullFileModifyDiff(file.path, original, next);
-  const validation = validatePatch(scope.workspace, diff, {
+  // Only this renderer supplies the diff markers. A literal backslash-n in the reviewed text
+  // belongs to the file, including when a plus, minus or space follows it.
+  const preflight = {
     fs,
     limits: REPLACE_APPLY_PREFLIGHT_LIMITS,
-  });
+    lineBreakMarkers: "verbatim",
+  } as const;
+  const validation = validatePatch(scope.workspace, diff, preflight);
   if (!validation.ok) {
     return {
       path: file.path,
@@ -683,10 +687,9 @@ function validateReplacePatchPreflight(
   }
   try {
     applyPatch(scope.workspace, diff, {
+      ...preflight,
       applyEnabled: true,
       signal,
-      limits: REPLACE_APPLY_PREFLIGHT_LIMITS,
-      fs,
       writer: PREFLIGHT_WRITER,
     });
     return null;

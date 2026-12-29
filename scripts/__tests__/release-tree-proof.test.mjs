@@ -178,6 +178,34 @@ describe("release qualifications proven on the publication commit", () => {
     }
   });
 
+  it("binds nightly jobs across a complete inventory without consulting pull requests", () => {
+    const prefix = `repos/${REPO}/commits/${SHA}/check-runs?filter=latest&per_page=100&page=`;
+    const first = Array.from({ length: 99 }, (_, index) => ({ name: `other ${String(index)}` }));
+    const routes = {
+      [prefix + "1"]: ok({ total_count: 101, check_runs: [check(CUSTOMER, 0), ...first] }),
+      [prefix + "2"]: ok({ total_count: 101, check_runs: [check(BOUNDARY, 1)] }),
+    };
+    const read = fakeGithub({ routes });
+    const paths = [];
+    const jobs = proven((args) => {
+      const path = args.at(-1);
+      paths.push(path);
+      return read(args);
+    });
+    expect(jobs).toStrictEqual([CUSTOMER.releaseJob, BOUNDARY.releaseJob]);
+    expect(paths.slice(0, 2)).toEqual([prefix + "1", prefix + "2"]);
+    expect(paths.some((path) => path.includes("/pulls"))).toBe(false);
+  });
+
+  it.each([404, 502])("remeasures the affected job after HTTP %i on either lookup", (status) => {
+    for (const path of ["actions/jobs/800", "actions/runs/900"]) {
+      const routes = {
+        [`repos/${REPO}/${path}`]: { status: 1, stdout: "", stderr: `HTTP ${String(status)}` },
+      };
+      expect(proven(fakeGithub({ routes }))).toStrictEqual([BOUNDARY.releaseJob]);
+    }
+  });
+
   it("rechecks the actual job conclusions on every publisher read", () => {
     const routes = {};
     const reader = fakeGithub();

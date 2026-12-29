@@ -31,6 +31,9 @@ export interface KnowledgeRetrievalTurn {
    * Coding run, a turn without a grounded answer): passages get no marker.
    */
   citationBase: number | undefined;
+  /** Only the first fitted prompt establishes these markers. Re-fitting can omit its tail. */
+  promptReferences: readonly RetrievalReference[];
+  readonly repeated: Map<number, CitablePassage>;
   /** Returned passages in marker order: marker `citationBase + position + 1`. */
   readonly citable: CitablePassage[];
   /**
@@ -56,7 +59,8 @@ export function shortenedKnowledgeCapsules(
   followUp: KnowledgeCitationReadout | undefined,
 ): ReadonlySet<KnowledgeCapsuleId> {
   const capsules = new Set(initial);
-  for (const passage of followUp?.passages() ?? []) {
+  const delivered = [...(followUp?.passages() ?? []), ...(followUp?.repeated?.() ?? [])];
+  for (const passage of delivered) {
     if (passage?.shortened === true) capsules.add(passage.reference.capsuleId);
   }
   return capsules;
@@ -75,6 +79,8 @@ export function createKnowledgeRetrievalTurn(
     embeddingEpoch: undefined,
     seen: new Set(),
     citationBase: undefined,
+    promptReferences: [],
+    repeated: new Map(),
     citable: [],
     delivered,
     get shortened(): boolean {
@@ -103,6 +109,12 @@ export function citationNumberFor(
 ): number | undefined {
   const base = turn.citationBase;
   if (base === undefined) return undefined;
+  // Retrieval scores can change between queries. The marker belongs to the underlying chunk.
+  const prompt = turn.promptReferences.findIndex((entry) => samePassage(entry, passage.reference));
+  if (prompt >= 0) {
+    turn.repeated.set(prompt + 1, passage);
+    return prompt + 1;
+  }
   const known = turn.citable.findIndex((entry) => entry.passageId === passage.passageId);
   if (known >= 0) return base + known + 1;
   turn.citable.push(passage);
@@ -113,34 +125,46 @@ export function citationNumberFor(
 export interface KnowledgeCitationReadout {
   /** Pins the initial grounded retrieval and native tool follow-ups to the same epoch. */
   readonly bindEmbeddingEpoch?: (epoch: KnowledgeEmbeddingEpoch) => KnowledgeEmbeddingEpoch;
-  /** Numbers follow-up passages after `count` prompt references; the first call wins. */
-  readonly open: (count: number) => void;
+  /** Reuse the fitted prompt's markers. Reserve all `count` slots for later fits and repairs. */
+  readonly open: (count: number, sent?: readonly RetrievalReference[]) => void;
   /** The count passages are numbered after; undefined until a prompt opened the turn. */
   readonly base: () => number | undefined;
   /** Every numbered passage in marker order; undefined where its text never reached the model. */
   readonly passages: () => readonly (DeliveredPassage | undefined)[];
+  /** Tool copies under a marker already used by the first prompt. */
+  readonly repeated?: () => readonly FollowUpCitation[];
   /** Whether a search of the turn handed the model a shortened passage. */
   readonly shortened?: () => boolean;
+}
+
+function deliveredPassage(
+  turn: KnowledgeRetrievalTurn,
+  entry: CitablePassage,
+): DeliveredPassage | undefined {
+  const excerpt = turn.delivered.get(entry.passageId);
+  if (excerpt === undefined) return undefined;
+  return {
+    reference: entry.reference,
+    excerpt: excerpt.text,
+    ...(excerpt.shortened ? { shortened: true } : {}),
+  };
 }
 
 export function knowledgeCitationReadout(turn: KnowledgeRetrievalTurn): KnowledgeCitationReadout {
   return {
     bindEmbeddingEpoch: (epoch): KnowledgeEmbeddingEpoch => bindTurnEmbeddingEpoch(turn, epoch),
-    open: (count): void => {
-      turn.citationBase ??= count;
+    open: (count, sent = []): void => {
+      if (turn.citationBase !== undefined) return;
+      turn.citationBase = count;
+      turn.promptReferences = sent.slice(0, count);
     },
     base: (): number | undefined => turn.citationBase,
     shortened: (): boolean => turn.shortened,
-    passages: (): readonly (DeliveredPassage | undefined)[] =>
-      turn.citable.map((entry) => {
-        const excerpt = turn.delivered.get(entry.passageId);
-        return excerpt === undefined
-          ? undefined
-          : {
-              reference: entry.reference,
-              excerpt: excerpt.text,
-              ...(excerpt.shortened ? { shortened: true as const } : {}),
-            };
+    passages: () => turn.citable.map((entry) => deliveredPassage(turn, entry)),
+    repeated: () =>
+      [...turn.repeated].flatMap(([marker, entry]) => {
+        const passage = deliveredPassage(turn, entry);
+        return passage === undefined ? [] : [{ marker, ...passage }];
       }),
   };
 }
@@ -171,11 +195,12 @@ function attachedPassages(
 ): readonly FollowUpCitation[] {
   const base = citations?.base();
   if (citations === undefined || base === undefined || sentCount > base) return [];
-  const out: FollowUpCitation[] = [];
+  // A shorter repair can drop a prompt position whose text a tool delivered again.
+  const out = (citations.repeated?.() ?? []).filter((entry) => entry.marker > sentCount);
   citations.passages().forEach((passage, position) => {
     if (passage !== undefined) out.push({ marker: base + position + 1, ...passage });
   });
-  return out;
+  return out.sort((left, right) => left.marker - right.marker);
 }
 
 /** A follow-up passage under the marker the model saw, with the excerpt it received. */
@@ -194,4 +219,47 @@ export function followUpCitations(
   citations: KnowledgeCitationReadout | undefined,
 ): readonly FollowUpCitation[] {
   return attachedPassages(sentCount, citations);
+}
+
+// The first text stands, unless it was cut and a later result delivered more of it.
+export function moreCompleteExcerpt(
+  delivered: CappedExcerpt | undefined,
+  next: CappedExcerpt,
+): boolean {
+  if (delivered === undefined) return true;
+  return (
+    delivered.shortened &&
+    next.text.startsWith(delivered.text.slice(0, -1)) &&
+    (next.text.length > delivered.text.length ||
+      (!next.shortened && next.text.length === delivered.text.length))
+  );
+}
+
+function samePassage(left: RetrievalReference, right: RetrievalReference): boolean {
+  return left.capsuleId === right.capsuleId && left.chunkId === right.chunkId;
+}
+
+/** The judge and lexical checks share one delivered excerpt per marker, including reused numbers. */
+export function deliveredCitationEvidence<T extends CappedExcerpt & { readonly marker: number }>(
+  prompt: readonly T[],
+  references: readonly RetrievalReference[],
+  citations: KnowledgeCitationReadout | undefined,
+  render: (passage: FollowUpCitation) => T,
+): readonly T[] {
+  const base = citations?.base();
+  if (base === undefined || references.length > base) return prompt;
+  const best = new Map(prompt.map((entry) => [entry.marker, entry] as const));
+  for (const passage of attachedPassages(0, citations)) {
+    const { marker, reference } = passage;
+    const current = references[marker - 1];
+    if (
+      marker <= references.length &&
+      (current === undefined || !samePassage(current, reference))
+    ) {
+      continue;
+    }
+    const next = render(passage);
+    if (moreCompleteExcerpt(best.get(marker), next)) best.set(marker, next);
+  }
+  return [...best.values()].sort((left, right) => left.marker - right.marker);
 }

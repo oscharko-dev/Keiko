@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { useFocusHandOver } from "../../useFocusHandOver";
 import { useReadAfterFailure } from "../../useReadAfterFailure";
+import { ConnectorMessage } from "./ConnectorMessage";
 import { Button } from "../shared/Button";
 import styles from "./connectors.module.css";
 
@@ -78,7 +79,11 @@ export function UnreadList({
   const retry = useFocusHandOver(focusPanel);
   return (
     <div className={`acx-actions ${styles.cmpPodUnread}`}>
-      {reading ? <output>{t("githubPods.loading")}</output> : <p role="alert">{failure}</p>}
+      {reading ? (
+        <output>{t("githubPods.loading")}</output>
+      ) : (
+        <ConnectorMessage tone="danger">{failure}</ConnectorMessage>
+      )}
       <Button
         ref={retry}
         variant="ghost"

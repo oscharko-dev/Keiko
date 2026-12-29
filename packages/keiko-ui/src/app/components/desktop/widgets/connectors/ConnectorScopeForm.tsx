@@ -1,5 +1,7 @@
 "use client";
 
+import { FieldMessage } from "./ConnectorMessage";
+import styles from "./connectors.module.css";
 import { Button } from "../shared/Button";
 
 import {
@@ -72,13 +74,22 @@ function useScopeState(
   const removeKey = (key: string): void => {
     const nextKeys = keys.filter((entry) => entry !== key);
     setKeys(nextKeys);
+    if (
+      error === "atlassianConnectors.scope.maxKeys" ||
+      (error === "atlassianConnectors.scope.duplicateKey" && key === draft.trim())
+    )
+      setError(undefined);
     emit(nextKeys, jql);
   };
   const updateJql = (value: string): void => {
     setJql(value);
     emit(keys, value);
   };
-  return { keys, draft, jql, error, setDraft, setJql: updateJql, addKey, removeKey };
+  function editDraft(value: string): void {
+    setError(undefined);
+    setDraft(value);
+  }
+  return { keys, draft, jql, error, setDraft: editDraft, setJql: updateJql, addKey, removeKey };
 }
 
 function ScopeChips({
@@ -134,9 +145,7 @@ function JqlField({
         aria-describedby={`${id}-hint`}
         onChange={(event) => onChange(event.target.value)}
       />
-      <p className="acx-hint" id={`${id}-hint`}>
-        {t("atlassianConnectors.scope.jqlHint")}
-      </p>
+      <FieldMessage id={`${id}-hint`} hint={t("atlassianConnectors.scope.jqlHint")} />
     </div>
   );
 }
@@ -186,20 +195,17 @@ export function ConnectorScopeForm({
             {t("atlassianConnectors.scope.addKey")}
           </Button>
         </div>
-        {scope.error !== undefined ? (
-          <p className="acx-error" role="alert">
-            {t(scope.error)}
-          </p>
-        ) : null}
-        <p className="acx-hint" id={`${prefix}-key-hint`}>
-          {t("atlassianConnectors.scope.keyHint", { max: ATLASSIAN_SYNC_SCOPE_MAX_KEYS })}
-        </p>
+        <FieldMessage
+          id={`${prefix}-key-hint`}
+          error={scope.error === undefined ? undefined : t(scope.error)}
+          hint={t("atlassianConnectors.scope.keyHint", { max: ATLASSIAN_SYNC_SCOPE_MAX_KEYS })}
+        />
       </div>
       <ScopeChips keys={scope.keys} onRemove={scope.removeKey} />
       {provider === "jira" ? (
         <JqlField id={`${prefix}-jql`} value={scope.jql} onChange={scope.setJql} />
       ) : null}
-      <p className="acx-hint">
+      <p className={styles.cmpFieldMessage}>
         {t("atlassianConnectors.scope.bounds", {
           maxItems: DEFAULT_ATLASSIAN_SYNC_BOUNDS.maxItems,
         })}

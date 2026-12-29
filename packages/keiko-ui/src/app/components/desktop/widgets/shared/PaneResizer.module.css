@@ -1,0 +1,8 @@
+/* System colors replace the thin background line. Keep the ring inside clipped panes.
+   The orientation attribute puts it ahead of the editor's focus reset in either axis. */
+@media (forced-colors: active) {
+  .cmpPaneResizer[aria-orientation]:focus-visible {
+    outline: var(--focus-w) solid Highlight;
+    outline-offset: calc(-1 * var(--focus-w));
+  }
+}

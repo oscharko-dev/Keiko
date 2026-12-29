@@ -1,0 +1,58 @@
+import type { ReactNode } from "react";
+import { Icons } from "../../Icons";
+import { InlineMessage } from "../shared/InlineMessage";
+import styles from "./connectors.module.css";
+
+const GLYPH = { hint: Icons.plug, warn: Icons.alert, danger: Icons.error };
+
+/** A card or form outcome. Repeated verification guidance has its own live region. */
+export function ConnectorMessage({
+  tone,
+  children,
+  urgent = false,
+  hiddenFromReader,
+  testId,
+}: {
+  readonly tone: keyof typeof GLYPH;
+  readonly children: string;
+  readonly urgent?: boolean;
+  readonly hiddenFromReader?: boolean;
+  readonly testId?: string;
+}): ReactNode {
+  const Mark = GLYPH[tone];
+  return (
+    <InlineMessage
+      compact
+      tone={tone}
+      title={children}
+      icon={<Mark />}
+      announce={(tone === "danger" || urgent) && !hiddenFromReader ? "now" : false}
+      aria-hidden={hiddenFromReader}
+      data-testid={testId}
+    />
+  );
+}
+
+/** One slot directly under the input. A correction replaces its resting hint. */
+export function FieldMessage({
+  id,
+  error,
+  hint,
+}: {
+  readonly id: string;
+  readonly error?: string | undefined;
+  readonly hint?: string | undefined;
+}): ReactNode {
+  if (error === undefined && hint === undefined) return null;
+  return (
+    <span
+      id={id}
+      className={styles.cmpFieldMessage}
+      role={error === undefined ? undefined : "alert"}
+      data-tone={error === undefined ? "hint" : "warn"}
+    >
+      {error === undefined ? null : <Icons.alert size={15} />}
+      {error ?? hint}
+    </span>
+  );
+}

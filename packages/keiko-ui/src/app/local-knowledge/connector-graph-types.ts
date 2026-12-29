@@ -60,16 +60,15 @@ export interface ConnectorGraphState {
   readonly capsuleSets: readonly CapsuleSetListEntry[];
   readonly loadStatus: LoadStatus;
   readonly loadError: string | null;
-  readonly actionBusy: KnowledgeCapsuleId | null;
-  readonly actionKind: RowActionKind | null;
+  readonly pendingActions: ReadonlyMap<KnowledgeCapsuleId, RowActionKind>;
   /** Pods whose interrupted run was asked to go on and that the list does not show running yet. */
   readonly continuing: ReadonlySet<KnowledgeCapsuleId>;
-  readonly actionError: ActionFailure | null;
+  readonly actionErrors: ReadonlyMap<KnowledgeCapsuleId, ActionFailure>;
   readonly creating: boolean;
   readonly createError: string | null;
   readonly reload: () => void;
   readonly clearCreateError: () => void;
-  readonly clearActionError: () => void;
+  readonly clearActionError: (id: KnowledgeCapsuleId) => void;
   readonly handleStartIndexing: (id: KnowledgeCapsuleId) => void;
   readonly handleCancelIndexing: (id: KnowledgeCapsuleId) => void;
   /** Continue: a run Keiko stopped by being closed, by its resume id; a paused pod, anew. */
@@ -80,9 +79,9 @@ export interface ConnectorGraphState {
   readonly handleDeleteCapsule: (id: KnowledgeCapsuleId) => void;
   readonly handleOpenHealth: (id: KnowledgeCapsuleId) => void;
   readonly handleCreateCapsule: (name: string) => Promise<KnowledgeCapsuleId>;
-  readonly capsuleSetActionBusy: CapsuleSetId | null;
-  readonly capsuleSetActionError: string | null;
-  readonly clearCapsuleSetActionError: () => void;
+  readonly capsuleSetActionBusy: ReadonlySet<CapsuleSetId>;
+  readonly capsuleSetActionErrors: ReadonlyMap<CapsuleSetId, string>;
+  readonly clearCapsuleSetActionError: (id: CapsuleSetId) => void;
   readonly handleDeleteCapsuleSet: (id: CapsuleSetId) => void;
 }
 

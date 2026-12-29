@@ -1,5 +1,6 @@
 "use client";
 
+import { ConnectorMessage } from "./ConnectorMessage";
 import { Button } from "../shared/Button";
 // One Jira Pod (owner decision 2026-11-02): its name, base URL and a status chip in one row, one
 // visible primary action, and the secondary actions behind a single "…" menu. A healthy Pod shows
@@ -136,9 +137,12 @@ function useFailureGuidance(status: AtlassianConnectorVerifyStatus): string {
 
 function FailedHint({ status }: { readonly status: AtlassianConnectorVerifyStatus }): ReactNode {
   return (
-    <p className="acx-hint" aria-hidden="true">
+    <ConnectorMessage
+      tone={verifyStatusTone(status) === "danger" ? "danger" : "warn"}
+      hiddenFromReader
+    >
       {useFailureGuidance(status)}
-    </p>
+    </ConnectorMessage>
   );
 }
 
@@ -148,10 +152,18 @@ function StatusHint({ state }: { readonly state: LivePodState }): ReactNode {
   if (state.kind === "ready" && state.unchecked !== undefined)
     return <FailedHint status={state.unchecked} />;
   if (state.kind === "unknown") {
-    return <p className="acx-hint">{t("atlassianConnectors.live.refreshRequired")}</p>;
+    return (
+      <ConnectorMessage tone="hint">
+        {t("atlassianConnectors.live.refreshRequired")}
+      </ConnectorMessage>
+    );
   }
   if (state.kind === "unverified") {
-    return <p className="acx-hint">{t("atlassianConnectors.live.verifyRequired")}</p>;
+    return (
+      <ConnectorMessage tone="hint">
+        {t("atlassianConnectors.live.verifyRequired")}
+      </ConnectorMessage>
+    );
   }
   return null;
 }

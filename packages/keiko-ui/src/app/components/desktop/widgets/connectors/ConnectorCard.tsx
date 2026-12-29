@@ -1,5 +1,6 @@
 "use client";
 
+import { ConnectorMessage } from "./ConnectorMessage";
 import { isUnconfirmedVerification } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { Button } from "../shared/Button";
 
@@ -242,11 +243,7 @@ function cardVerification(
 
 function CardError({ error }: { readonly error: string | undefined }): ReactNode {
   if (error === undefined) return null;
-  return (
-    <p className="acx-error" role="alert">
-      {error}
-    </p>
-  );
+  return <ConnectorMessage tone="danger">{error}</ConnectorMessage>;
 }
 
 /** An existing Pod obtains the retained compatibility facts only by an explicit verification. */
@@ -259,9 +256,9 @@ function CompatibilityNotice({
   if (connector.deployment !== "data-center" || connector.livePod?.compatibilityFacts !== "missing")
     return null;
   return (
-    <p className="acx-hint" data-testid="acx-compatibility-missing">
+    <ConnectorMessage tone="hint" testId="acx-compatibility-missing">
       {translate("atlassianConnectors.live.compatibilityMissing")}
-    </p>
+    </ConnectorMessage>
   );
 }
 

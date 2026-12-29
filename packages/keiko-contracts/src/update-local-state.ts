@@ -132,7 +132,8 @@ export interface UpdateRemediationActionState {
   readonly store: UpdateStateStore;
   readonly status: UpdateRemediationStatus;
   readonly updatedAt: string;
-  readonly warningCode?: UpdateRuntimeWarningCode | undefined;
+  readonly warningCode?:
+    UpdateRuntimeWarningCode | "search-model-change-open" | "connector-sync-required" | undefined;
 }
 
 export interface UpdateRuntimeState {

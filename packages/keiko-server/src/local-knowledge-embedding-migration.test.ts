@@ -1676,6 +1676,54 @@ describe("central embedding-model migration routes (#4821)", () => {
     });
   });
 
+  it.each(["before", "during"])(
+    "refuses a reindex choice withdrawn %s the model check before applying any choices",
+    async (when) => {
+      const tmp = tempWorkspace();
+      const [sealed, other] = await podPair(tmp);
+      const seal = (): void => {
+        inStore(tmp, (store) => {
+          updateCapsuleDetails(store, sealed as KnowledgeCapsuleId, {
+            modelUsePolicy: sealedLocalPodModelUsePolicy(),
+          });
+        });
+      };
+      const body = {
+        ...(await confirmedTarget(tmp)),
+        pods: [
+          { capsuleId: sealed, choice: "reindex" },
+          { capsuleId: other, choice: "delete" },
+        ],
+      };
+      if (when === "before") seal();
+      const sink = capture();
+      const changed = depsFor(tmp, NEW_MODEL);
+      const probe = vi.fn(
+        (request: OpenAIEmbeddingBatchRequest): Promise<OpenAIEmbeddingBatchOutcome> => {
+          if (when === "during") seal();
+          return Promise.resolve({
+            ok: true,
+            value: request.inputs.map(() => vectorFor(request.modelId)),
+          });
+        },
+      );
+
+      const result = await handleStartEmbeddingMigration(ctx("POST", body), {
+        ...changed,
+        localKnowledgeEmbeddingBatchRequest: probe,
+      });
+
+      expect(result.status).toBe(409);
+      expect(result.body).toEqual(refusedWith("MIGRATION_CHOICES_INCOMPLETE"));
+      expect(probe.mock.calls.length > 0).toBe(when === "during");
+      expect(podModel(tmp, other)).toBe(OLD_MODEL);
+      expect(lineFor(sink, "embedding-migration.refused").extra).toMatchObject({
+        reason: "undecided-pods",
+      });
+      expect(statusOf(await handleGetEmbeddingMigration(ctx("GET"), changed)).running).toBe(false);
+    },
+  );
+
   it("says which pods keep their content on this computer", async () => {
     const tmp = tempWorkspace();
     const [sealed, open] = await podPair(tmp);

@@ -79,8 +79,8 @@ export function CodingWorkbenchSchedules({
   const view = useTaskSchedules(taskId, runActive, onWakeMayHaveRun);
   useReportPlanned(view.schedules, onPlanned);
   if (taskId === undefined) return null;
-  // A list that could not be read says so without the panel: nobody opens it to look for a failure.
-  if (panel?.open === false) return <ClosedScheduleFailure view={view} />;
+  // The closed panel still explains a blocked continuation or a failed read.
+  if (panel?.open === false) return <ClosedSchedules view={view} />;
   if (panel === undefined && view.schedules.length === 0) return null;
   const contents = (
     <ScheduleList view={view} runActive={runActive} labelled={panel === undefined} />
@@ -109,11 +109,39 @@ function useReportPlanned(
   }, [planned, onPlanned]);
 }
 
-function ClosedScheduleFailure({ view }: { readonly view: ScheduleView }): ReactNode {
-  // #3880: an unpaired window cannot read the list; the run status sentence says why.
-  const held = useHeldNotice("schedules", view.listFailed);
+// The task menu already counts every active continuation. Show each distinct reason once
+// in the scrollable notice area, independent of how many continuations share it.
+function closedWaitSummary(view: ScheduleView, t: CodingWorkbenchTranslate): string {
+  if (view.listStale || view.sessionWait) return "";
+  const reasons = new Set<string>();
+  for (const schedule of view.schedules) {
+    if (schedule.status === "active" && schedule.wait !== undefined) {
+      reasons.add(t(`codingWorkbench.schedules.hold.${schedule.wait}`));
+    }
+  }
+  return [...reasons].join(" ");
+}
+
+function ClosedSchedules({ view }: { readonly view: ScheduleView }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const summary = closedWaitSummary(view, t);
+  const held = useHeldNotice("schedules", view.listFailed || summary !== "");
   const shown = !held && view.listFailed;
   const keepFocus = useFocusAfterNoticeRetry(shown);
+  if (!held && summary !== "") {
+    return (
+      <AsWorkbenchHeadNotice>
+        <InlineMessage
+          compact
+          tone="hint"
+          announce
+          icon={<Icons.clock size={16} />}
+          title={t("codingWorkbench.schedules.title")}
+          body={summary}
+        />
+      </AsWorkbenchHeadNotice>
+    );
+  }
   if (!shown) return null;
   return (
     <AsWorkbenchHeadNotice>
@@ -226,6 +254,8 @@ interface ScheduleView {
   readonly failed: boolean;
   /** The read alone failed; a failed change is only met inside the open panel. */
   readonly listFailed: boolean;
+  /** A failed list read leaves the previous waits unconfirmed, even while pairing again. */
+  readonly listStale: boolean;
   /** The browser has to connect again before the list can be read. */
   readonly sessionWait: boolean;
   readonly waiting: ScheduleHold | undefined;
@@ -319,6 +349,7 @@ function useTaskSchedules(
     // first, and the failed change is said once the list can be read.
     failed: !sessionWait && (standing || action.failed),
     listFailed: current,
+    listStale: standing,
     sessionWait,
   };
 }
@@ -381,7 +412,7 @@ function useScheduleAction(
   taskId: string | undefined,
   runActive: boolean,
   { followRun, runReads, reread, settleList }: ScheduleActionPorts,
-): Omit<ScheduleView, "schedules" | "loading" | "listFailed" | "sessionWait"> {
+): Omit<ScheduleView, "schedules" | "loading" | "listFailed" | "listStale" | "sessionWait"> {
   const [failedFor, setFailedFor] = useState<string | undefined>(undefined);
   // `reads` is the count of shown run reads when the change was held: a later one settles it.
   const [heldFor, setHeldFor] = useState<HeldChange | undefined>(undefined);

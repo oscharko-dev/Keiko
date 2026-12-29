@@ -138,6 +138,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "With all its subfolders that is at least {count} files. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
   "localKnowledge.add.broad.text.more.one":
     "With all its subfolders that is at least {count} file. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
+  "localKnowledge.add.broad.text.location":
+    "Include the whole folder and its subfolders in this pod? For a few documents, choose a smaller folder or single files instead.",
   "localKnowledge.add.broad.text.unknown":
     "This folder is too large to count its files quickly. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
   "localKnowledge.add.broad.confirm": "Add this folder",
@@ -1072,6 +1074,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.state.currentAfterChange":
     "Already on {to}: answers once the change is complete",
   "localKnowledge.migration.reason.incomplete": "some passages could not be processed",
+  "localKnowledge.migration.reason.indexMismatch":
+    "the new index did not match the selected search model. Keiko kept the previous index. Try again",
   "localKnowledge.migration.reason.changed":
     "the pod changed during processing. Try again to include it",
   "localKnowledge.migration.reason.interrupted":

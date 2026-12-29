@@ -12,6 +12,7 @@ import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { ApiError } from "@/lib/api";
+import { useRepositoryBranchState } from "../../hooks/useRepositoryBranchState";
 import { notifyProjectRemoved } from "../../hooks/useChatSession";
 import { notifyGitRepositoryStateInvalidated } from "../cards/git-repository-state-events";
 
@@ -432,6 +433,45 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
       "Keiko runs a coding task only in a new worktree of a Git repository",
     );
     expect(screen.queryByTestId("coding-workbench-folder-hint")).not.toBeInTheDocument();
+  });
+
+  it("retries the composer and readiness branch reads for the same root together", async () => {
+    const root = "/repos/plain-folder";
+    selectableRepositories.mockResolvedValue([project(root)]);
+    listBranches.mockResolvedValue({
+      available: false,
+      state: "unavailable",
+      reason: "git-error",
+      branches: [],
+    });
+    const { result } = renderHook(useRepositoryBranchState, { initialProps: root });
+    renderSelector({ placement: "composer", root });
+    await waitFor(() => expect(result.current.gitRefusal).toBe("git-error"));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    listBranches.mockResolvedValue(branchList(["main"]));
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(result.current.response?.available).toBe(true);
+  });
+
+  it("explains a failed Git command and retries without switching to folder mode", async () => {
+    selectableRepositories.mockResolvedValue([project("/repos/plain-folder")]);
+    listBranches
+      .mockResolvedValueOnce({
+        available: false,
+        state: "unavailable",
+        reason: "git-error",
+        branches: [],
+      })
+      .mockResolvedValue(branchList(["main"]));
+    renderSelector();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveAttribute("data-tone", "danger");
+    expect(alert).toHaveTextContent("The Git command to read branches failed.");
+    expect(screen.queryByTestId("coding-workbench-folder-hint")).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(listBranches).toHaveBeenCalledTimes(2);
   });
 
   it("names a repository of another account instead of guessing an ordinary folder", async () => {

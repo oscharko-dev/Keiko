@@ -247,9 +247,9 @@ export interface LocalKnowledgeCapsulesResponse {
 // `confirmBroadFolder: true` adds it. Body-free: a closed reason and a count, never a path.
 export interface LocalKnowledgeSourceConfirmation {
   readonly reason: "location" | "file-count";
-  /** Files the folder holds, counted up to the bound. */
+  /** Observed lower bound. Zero with capped means no count is available. */
   readonly fileCount: number;
-  /** True when it holds more files than `fileCount`. */
+  /** True when the count is partial or the location made a count unnecessary. */
   readonly capped: boolean;
 }
 

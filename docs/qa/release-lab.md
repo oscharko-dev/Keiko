@@ -26,13 +26,22 @@ npm run lab:release -- --out /tmp/lab --grep uf-4757      # another output folde
 `scripts/testing/release-lab/prepare-artifact.mjs` installs the package into
 `<out>/artifact/install` with `npm install --ignore-scripts` (optional dependencies included, no
 install script, as the owner decisions for the folder packages require), and writes
-`<out>/artifact/artifact.json`. Of the 38 catalogued journeys, 23 have a Tier 1 (`@smoke`) case,
-7 are covered only by other lanes (nightly or per-issue suites) and report `not-run`, and 8 have no
+`<out>/artifact/artifact.json`. Of the 39 catalogued journeys, 23 have a Tier 1 (`@smoke`) case,
+8 are covered only by other lanes (nightly or per-issue suites) and report `not-run`, and 8 have no
 case yet and report `gap`. With `KEIKO_E2E_ARTIFACT` naming that record,
 `tests/e2e/config/playwright.config.ts` starts the installed `keiko ui` instead of the development
 runner, with the same isolated state directory, fixture configuration, hermetic outbound traffic and
 test pairing secret, and no `NODE_ENV` or development switch. Without the variable every lane runs
 exactly as before.
+
+For J39, start on a supported host with neither Docker nor Podman on the search path.
+Prepare the checkout with `npm ci` and `npm run build:packages` so the journey can read the
+host capability probe. Install Chromium with `npx playwright install chromium` on a fresh lab.
+Run `npm run lab:release -- --from tarball /path/keiko.tgz --grep @installed-verification`.
+The installed Editor must pass Typecheck and show a failed Lint for the deliberately failing
+script. Expect exit 0 and one passing case. J39 stays `partial` because the native host
+qualification has its own receipt. Keep the two together. On Windows, also run the native
+step lab to establish AppContainer identity and the independent command-runner verdict.
 
 The default output folder is `.keiko-lab/release/` (ignored by git). A run replaces only a missing or
 empty folder or one it wrote itself. Exit code 0 means every selected case passed, 1 a case failed or

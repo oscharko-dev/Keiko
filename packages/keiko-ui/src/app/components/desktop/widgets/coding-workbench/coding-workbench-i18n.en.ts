@@ -1,7 +1,9 @@
 import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 
-const EDITS_BLOCKED =
-  "Keiko stopped this run because it could not safely apply an edit. If a rollback was incomplete, review the workspace before trying again. Edits may be refused several times in a row when no Coding Workbench is connected for this workspace, access was lost or a policy protects the path. Fix the cause before you start the task again.";
+const FOLDER_CLEANUP =
+  "Keiko removes only empty folders it created for this edit and can still identify. Keep any files added in the meantime.";
+
+const EDITS_BLOCKED = `Keiko stopped this run because it could not safely apply an edit. If a rollback was incomplete, review the workspace before trying again. Edits may be refused several times in a row when no Coding Workbench is connected for this workspace, access was lost or a policy protects the path. Fix the cause before you start the task again. ${FOLDER_CLEANUP}`;
 
 export const EN_CODING_WORKBENCH_MESSAGES = {
   ...EN_AUTONOMY_MODE_LABELS,
@@ -48,6 +50,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.paused": "{label} · paused",
   "codingWorkbench.schedules.done": "{label} · done",
   "codingWorkbench.schedules.removed": "{label} · removed by the runtime update",
+  "codingWorkbench.schedules.hold.run-active": "Waiting for the task to become available.",
+  "codingWorkbench.schedules.hold.workspace-inactive": "Waiting for this task’s workspace.",
+  "codingWorkbench.schedules.hold.retrying": "Keiko will try again shortly.",
+  "codingWorkbench.schedules.hold.unprotected-choice":
+    "Waiting for the sandbox. Start a run to decide whether to continue without it.",
   "codingWorkbench.schedules.wait.run-active": "{label} · due, waits for the current run",
   "codingWorkbench.schedules.wait.workspace-inactive":
     "{label} · due, waits for this task's workspace",
@@ -817,6 +824,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Rejecting the question was not accepted ({code}). The question is still open — try again.",
   "codingWorkbench.questions.retry": "Check again",
   "codingWorkbench.questions.requestTitle": "Runtime needs your input",
+  "codingWorkbench.questions.closeUnsent": "Close this Workbench and discard your unsent answers?",
   "codingWorkbench.questions.required": "Answer every question before sending.",
   "codingWorkbench.questions.answer": "Send answer",
   "codingWorkbench.questions.reject": "Reject question",
@@ -867,6 +875,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "A Coding run is still active, in this or in another repository. Open that run in the Coding Workbench and choose “Stop run”, then choose Retry.",
   "codingWorkbench.repository.locationUnbound":
     "Reconnect this repository in Git, then choose Retry.",
+  "codingWorkbench.repository.gitCommandFailed":
+    "The Git command to read branches failed. Try again.",
   "codingWorkbench.repository.locationGitUnreadable":
     "Git could not open this checkout. Check that Git is installed and that you chose the repository's top folder, then try again.",
   "codingWorkbench.repository.locationUnsafe":
@@ -1108,6 +1118,18 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.goToFile": "Go to file",
   "codingWorkbench.changes.viewed": "Viewed",
   "codingWorkbench.changes.addReferences": "Add to draft ({count})",
+  "codingWorkbench.changes.selected": "Selected lines",
+  "codingWorkbench.changes.editComment": "Edit a comment",
+  "codingWorkbench.changes.notesTooLong": "Shorten the comments or add fewer lines to the draft.",
+  "codingWorkbench.changes.commentOn": "Comment on {reference}",
+  "codingWorkbench.changes.keepComment": "Add comment",
+  "codingWorkbench.changes.removeLine": "Remove this line",
+  "codingWorkbench.changes.cancelComment": "Cancel",
+  "codingWorkbench.changes.commentHint":
+    "Saved comments stay in this review until you add them to the task draft.",
+  "codingWorkbench.changes.discardPrompt": "Discard comments and selections?",
+  "codingWorkbench.changes.discardAll": "Discard all",
+  "codingWorkbench.changes.keepEditing": "Keep editing",
   "codingWorkbench.changes.clearReferences": "Clear selections",
   "codingWorkbench.changes.diff.fileRegion": "Diff for {path}",
   "codingWorkbench.changes.idle": "Start a run to inspect its workspace changes.",
@@ -2110,8 +2132,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The editor did not respond in time. Check the files before continuing.",
   "codingWorkbench.activity.editRefusal.QUEUE_FULL":
     "The review queue is full. Finish the pending reviews first.",
-  "codingWorkbench.activity.editRefusal.CANCELLED":
-    "The edit was cancelled. Check the files before continuing.",
+  "codingWorkbench.activity.editRefusal.CANCELLED": `The edit was cancelled. Check the files before continuing. ${FOLDER_CLEANUP}`,
   "codingWorkbench.activity.editRefusal.PROVIDER_UNAVAILABLE":
     "The editor is unavailable. Reopen this task and check the files.",
   "codingWorkbench.activity.editRefusal.UNSUPPORTED_OPERATION":
@@ -2172,8 +2193,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Keiko changed no files. Check folder access and whether another app has a file open.",
   "codingWorkbench.activity.editRefusal.EDIT_LEASE_ROLLED_BACK":
     "Write permission ended. Keiko restored the files. Check access.",
-  "codingWorkbench.activity.editRefusal.EDIT_CANCELLED_ROLLED_BACK":
-    "Edit cancelled. Keiko restored the files. Check them before continuing.",
+  "codingWorkbench.activity.editRefusal.EDIT_CANCELLED_ROLLED_BACK": `Edit cancelled. Keiko restored the files. Check them before continuing. ${FOLDER_CLEANUP}`,
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_ROLLED_BACK":
     "Writing failed. Keiko restored the previous files. Review them before continuing.",
   "codingWorkbench.activity.editRefusal.EDIT_COMMIT_FAILED":

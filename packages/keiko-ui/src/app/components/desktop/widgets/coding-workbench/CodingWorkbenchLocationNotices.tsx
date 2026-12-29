@@ -1,3 +1,4 @@
+import { notifyGitRepositoryStateInvalidated } from "../cards/git-repository-state-events";
 import type { ReactNode } from "react";
 import type { RestoredWorkspaceRunHold } from "@/lib/verified-task-workspace-restore";
 
@@ -29,6 +30,7 @@ const WarningIcon = Icons.warning;
 // for every other failure (#4404: a Windows checkout said "choose a branch" when Git was the cause).
 const LOCATION_FAILURE_KEYS = {
   unregistered: "codingWorkbench.repository.locationUnregistered",
+  "git-error": "codingWorkbench.repository.gitCommandFailed",
   "git-unreadable": "codingWorkbench.repository.locationGitUnreadable",
   "unsafe-repository": "codingWorkbench.repository.locationUnsafe",
   unbound: "codingWorkbench.repository.locationUnbound",
@@ -155,7 +157,7 @@ function StartPlaceNotice({
 }
 
 export function LocationBindingNotices(props: LocationChoiceProps): ReactNode {
-  const { locationState } = props;
+  const { locationState, repositoryRoot } = props;
   const t = useCodingWorkbenchTranslate();
   // Without a connection the checkout cannot be read; the one connection notice says what to do.
   const held = useHeldNotice("checkout", locationState.error);
@@ -170,10 +172,19 @@ export function LocationBindingNotices(props: LocationChoiceProps): ReactNode {
       text={t(locationBlockerKey(locationState))}
       className={styles.cmpRepositorySelectorNotice}
       role="alert"
-      tone={locationState.reason === undefined ? "danger" : "info"}
+      tone={
+        locationState.reason === undefined || locationState.reason === "git-error"
+          ? "danger"
+          : "info"
+      }
       retry={{
         label: t("codingWorkbench.repository.retryLoad"),
-        onRetry: locationState.retrySelection,
+        onRetry: () => {
+          // Restore the checkout too when its read failed alongside the branch read.
+          locationState.retrySelection();
+          if (locationState.reason === "git-error" && repositoryRoot !== null)
+            notifyGitRepositoryStateInvalidated(repositoryRoot);
+        },
       }}
     />
   );

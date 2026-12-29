@@ -1,5 +1,6 @@
 "use client";
 
+import { ConnectorMessage } from "./ConnectorMessage";
 import { Button } from "../shared/Button";
 // One GitHub Pod, built like a Jira Pod card: its name, a status chip only while something needs
 // attention, one visible action and the remaining actions behind a single "…" menu. The connection
@@ -151,7 +152,11 @@ function StatusHint({
   const paused =
     rotation === undefined ? undefined : t("githubPods.hint.replacementPaused", { ...rotation });
   const text = key === undefined ? (paused ?? expiryLine(connection, now, t, locale)) : t(key);
-  return text === undefined ? null : <p className="acx-hint">{text}</p>;
+  return text === undefined ? null : (
+    <ConnectorMessage tone={key === undefined && paused === undefined ? "hint" : "warn"}>
+      {text}
+    </ConnectorMessage>
+  );
 }
 
 // The token action of a connected Pod. While a replacement that already moved Pods is paused, it
@@ -424,11 +429,11 @@ function RotateForm({
       aria-label={t("githubPods.rotateTitle")}
       onSubmit={submit}
     >
-      <p className="acx-hint">{t("githubPods.rotateHint")}</p>
       <ConnectionFacts connection={connection} />
       <TextField
         id={id}
         labelKey="atlassianConnectors.live.newToken"
+        hintKey="githubPods.rotateHint"
         type="password"
         autoComplete="new-password"
         value={token}
@@ -491,10 +496,15 @@ function CardProblem({
       return `${replacementNotice(t, shown)} ${text(shown.paused)}`;
     return replacementNotice(t, shown);
   };
+  const paused =
+    typeof problem !== "string" &&
+    "kind" in problem &&
+    problem.kind === "partly-replaced" &&
+    problem.paused !== undefined;
   return (
-    <p className="acx-error" role="alert">
+    <ConnectorMessage tone={paused ? "warn" : "danger"} urgent>
       {text(problem)}
-    </p>
+    </ConnectorMessage>
   );
 }
 

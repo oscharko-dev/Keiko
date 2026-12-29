@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { chromium } from "@playwright/test";
+import { playwrightEnvironment } from "../playwright-environment.mjs";
 import { reserveLoopbackPort } from "../../../lib/smoke-browser-pairing.mjs";
 import { readJson, repo, scratch } from "./installed.mjs";
 
@@ -15,30 +15,10 @@ async function environment(root, artifact) {
   const [ui, model] = await Promise.all([reserveLoopbackPort(), reserveLoopbackPort()]);
   if (ui === model) throw new Error("port collision");
   return {
-    PATH: process.env.PATH,
-    SystemRoot: process.env.SystemRoot,
-    USERPROFILE: root,
-    HOME: root,
-    TMPDIR: root,
-    TEMP: root,
-    TMP: root,
-    LOCALAPPDATA: root,
-    APPDATA: root,
-    KEIKO_OS_KEYCHAIN: "off",
-    KEIKO_E2E_ARTIFACT: record,
-    KEIKO_E2E_STATE_DIR: join(root, "state"),
+    ...playwrightEnvironment(root, record, join(root, "report.json")),
     KEIKO_E2E_UI_PORT: String(ui),
     KEIKO_E2E_MODEL_PORT: String(model),
-    PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? browserCache(),
-    PLAYWRIGHT_JSON_OUTPUT_NAME: join(root, "report.json"),
   };
-}
-
-function browserCache() {
-  const executable = chromium.executablePath();
-  const match = executable.match(/^(.*)[/\\]chromium-\d+[/\\]/u);
-  if (!match) throw new Error("missing browser cache");
-  return match[1];
 }
 
 // Playwright reports may include screenshots, assertion bodies and local paths. Never forward

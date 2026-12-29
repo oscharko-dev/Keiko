@@ -10,7 +10,7 @@ import {
   collectPageErrors,
   createGitEditorWorkspace,
   openEditorWorkspace,
-  seedEditorWindow,
+  openTreeFile,
   type GitEditorWorkspace,
 } from "./support/editorWorkspace.js";
 import { replaceEditorBuffer } from "./support/editor-chord.js";
@@ -34,8 +34,6 @@ test.afterEach(() => {
   cleanupEditorWorkspaces();
 });
 
-// The seeded windows name a folder nobody connected, which has no Local History by design; a person
-// connects the repository first, so the journeys that save do the same.
 async function connectRepository(
   request: APIRequestContext,
   fixture: GitEditorWorkspace,
@@ -64,16 +62,27 @@ async function openFixtureEditor(
   fixture: GitEditorWorkspace,
   active: string,
 ): Promise<Locator> {
-  await seedEditorWindow(page, {
-    root: fixture.root,
-    active,
-    openFiles: [active],
-    windowId: `editor-source-control-2235-${active.replaceAll("/", "-")}`,
-    resetWorkspace: true,
-    maximized: true,
-  });
-  await page.goto("/");
+  const files = await openFixtureFiles(page, fixture);
+  const folders: string[] = [];
+  for (const segment of active.split("/").slice(0, -1)) {
+    folders.push(segment);
+    const row = files.locator(`${EDITOR_SELECTORS.treeRow}[data-path="${folders.join("/")}"]`);
+    if ((await row.getAttribute("aria-expanded")) !== "true") await row.press("ArrowRight");
+  }
+  return openTreeFileInEditor(page, files, active);
+}
+
+async function openTreeFileInEditor(page: Page, files: Locator, active: string): Promise<Locator> {
+  await openTreeFile(files, active);
+  await page
+    .getByTestId("file-preview-viewer")
+    .getByRole("button", { name: "Open in editor" })
+    .click();
   const workspace = await openEditorWorkspace(page);
+  await expect(workspace.locator('[role="tab"][aria-selected="true"]')).toHaveAttribute(
+    "data-tab-file",
+    active,
+  );
   await expect(workspace.locator(EDITOR_SELECTORS.monaco).first()).toBeVisible();
   return workspace;
 }
@@ -112,42 +121,53 @@ async function currentSessionId(
   return typeof session?.sessionId === "string" ? session.sessionId : null;
 }
 
-async function seedFilesAndEditorWindows(page: Page, fixture: GitEditorWorkspace): Promise<void> {
+// Start with the project's Files tree. The preview creates the editor with its real
+// window identity and repository binding. Replace the previous server layout by revision.
+async function openFixtureFiles(page: Page, fixture: GitEditorWorkspace): Promise<Locator> {
+  await connectRepository(page.request, fixture);
+  const { root } = fixture;
+  const windows = [
+    {
+      id: "source-control-files-2235",
+      type: "files",
+      x: 10,
+      y: 10,
+      w: 440,
+      h: 650,
+      z: 10,
+      cfg: { root },
+      max: false,
+    },
+  ];
+  await expect
+    .poll(async () => {
+      const current = await page.request.get("/api/workspace/state");
+      const { workspace } = (await current.json()) as { workspace: { storageId: string } };
+      const response = await page.request.put("/api/workspace/state", {
+        data: { windows, connections: [] },
+        headers: {
+          ...MUTATION_HEADERS,
+          "If-Match": current.headers().etag ?? "",
+          "X-Keiko-Workspace-Storage": workspace.storageId,
+        },
+      });
+      return response.status();
+    })
+    .toBe(200);
   await page.addInitScript(
-    ({ argument: { root, file }, storageKeys }) => {
+    ({ argument, storageKeys }) => {
+      if (window.location.protocol === "about:") return;
       window.localStorage.setItem("keiko.theme", "dark");
       window.localStorage.setItem(storageKeys.view, JSON.stringify({ zoom: 1, x: 0, y: 0 }));
-      window.localStorage.setItem(
-        storageKeys.workspace,
-        JSON.stringify([
-          {
-            id: "source-control-files-2235",
-            type: "files",
-            x: 10,
-            y: 10,
-            w: 440,
-            h: 650,
-            z: 10,
-            cfg: { root },
-            max: false,
-          },
-          {
-            id: "source-control-editor-2235",
-            type: "editor",
-            x: 465,
-            y: 10,
-            w: 760,
-            h: 650,
-            z: 11,
-            cfg: { root, file, openFiles: [file] },
-            max: false,
-          },
-        ]),
-      );
+      window.localStorage.setItem(storageKeys.workspace, JSON.stringify(argument));
       window.localStorage.removeItem(storageKeys.connections);
     },
-    await workspaceStorageArgs(page, { root: fixture.root, file: fixture.nestedChangedPath }),
+    await workspaceStorageArgs(page, windows),
   );
+  await page.goto("/");
+  const files = page.getByRole("region", { name: /^Files/u });
+  await expect(files).toBeVisible();
+  return files;
 }
 
 async function readStructuredDiff(
@@ -167,6 +187,7 @@ test("staged and unstaged gutter channels open the bounded hunk peek", async ({
 }) => {
   const fixture = createGitEditorWorkspace();
   const errors = collectPageErrors(page);
+  const workspace = await openFixtureEditor(page, fixture, fixture.stagedPath);
   const [staged, unstaged] = await Promise.all([
     readStructuredDiff(request, fixture, "staged"),
     readStructuredDiff(request, fixture, "unstaged"),
@@ -183,9 +204,7 @@ test("staged and unstaged gutter channels open the bounded hunk peek", async ({
       ),
     ),
   ).toBe(true);
-  const workspace = await openFixtureEditor(page, fixture, fixture.stagedPath);
-
-  await workspace.getByRole("button", { name: /Refresh (?:editor )?change indicators/u }).click();
+  // The gutter reads both layers when the file opens.
   await expect(workspace.locator(".keiko-git-gutter-staged").first()).toBeVisible();
   await expect(workspace.locator(".keiko-git-gutter-unstaged").first()).toBeVisible();
   await placeCursorAtLine(page, workspace, 4);
@@ -213,12 +232,14 @@ test("on-demand blame opens its commit in the internal Git history", async ({ pa
   await expect(workspace.locator(".keiko-blame-gutter").first()).toBeVisible();
   await runEditorCommand(page, workspace, "Open line commit in Git");
 
-  const git = page.locator('[aria-label="Git"]').last();
+  const git = page
+    .locator(".window[data-window-id]")
+    .filter({ has: page.getByRole("list", { name: "Commit history" }) });
   await expect(git).toBeVisible();
   await expect(git.getByRole("tab", { name: "History" })).toHaveAttribute("aria-selected", "true");
-  await expect(git.getByRole("option", { selected: true })).toContainText(
-    "test: seed source-control fixture",
-  );
+  await expect(
+    git.getByRole("list", { name: "Commit history" }).locator('button[aria-current="true"]'),
+  ).toContainText("test: seed source-control fixture");
   await expect(git.getByRole("region", { name: "Commit details" })).toContainText(
     fixture.baseCommit,
   );
@@ -227,10 +248,8 @@ test("on-demand blame opens its commit in the internal Git history", async ({ pa
 
 test("conflict actions are navigable, undoable, and remain buffer-only until save", async ({
   page,
-  request,
 }) => {
   const fixture = createGitEditorWorkspace();
-  await connectRepository(request, fixture);
   const errors = collectPageErrors(page);
   const workspace = await openFixtureEditor(page, fixture, fixture.conflictPath);
   const tab = workspace.getByRole("tab", { name: /merge conflicts/u });
@@ -267,21 +286,15 @@ test("conflict actions are navigable, undoable, and remain buffer-only until sav
   expect(errors).toEqual([]);
 });
 
-test("Files reflects conflict, folder, ignored, and post-save status", async ({
-  page,
-  request,
-}) => {
+test("Files reflects conflict, folder, ignored, and post-save status", async ({ page }) => {
   const fixture = createGitEditorWorkspace();
-  await connectRepository(request, fixture);
-  await seedFilesAndEditorWindows(page, fixture);
+
   const errors = collectPageErrors(page);
   let statusReads = 0;
   page.on("request", (sent) => {
     if (new URL(sent.url()).pathname === "/api/git/status") statusReads += 1;
   });
-  await page.goto("/");
-  const files = page.getByRole("region", { name: /^Files/u });
-  await expect(files).toBeVisible();
+  const files = await openFixtureFiles(page, fixture);
   const src = files.locator(`${EDITOR_SELECTORS.treeRow}[data-path="src"]`);
   await expect(src.getByTitle(/conflict/u)).toBeVisible();
   // The caret is aria-hidden since #2605 (role="tree" may own only treeitem/group), so it is
@@ -298,8 +311,9 @@ test("Files reflects conflict, folder, ignored, and post-save status", async ({
   await expect(
     files.getByRole("treeitem", { name: /^ignored\.log .*Ignored by Git/u }),
   ).toBeVisible();
+  await nested.press("ArrowRight");
+  const workspace = await openTreeFileInEditor(page, files, fixture.nestedChangedPath);
   const beforeSave = statusReads;
-  const workspace = page.locator(EDITOR_SELECTORS.workspace).first();
   const pane = workspace.locator(EDITOR_SELECTORS.pane).first();
   await replaceEditorBuffer(page, pane, "export const nested = 2235;\n", fixture.root);
   await saveProtected(page, () => page.keyboard.press("Control+KeyS"));

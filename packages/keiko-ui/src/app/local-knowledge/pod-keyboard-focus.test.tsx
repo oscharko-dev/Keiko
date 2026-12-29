@@ -431,7 +431,7 @@ describe("Knowledge Pods list", () => {
     const { send, request } = renderList(before);
     await press(await screen.findByRole("button", { name: `${label}: Pod` }));
     await request.reject(new Error("offline"));
-    expect(screen.getByText("offline")).toBeVisible();
+    expect(screen.getByText(/— offline$/)).toBeVisible();
     expect(button(`${label}: Pod`)).toHaveFocus();
     expect(send).toHaveBeenCalledTimes(1);
   });
@@ -526,7 +526,7 @@ describe("Knowledge Pods list", () => {
       await press(button(confirm));
       // The control that opened the question works again while the dialog still tries to return.
       await request.reject(new Error("offline"));
-      expect(screen.getByText("offline")).toBeVisible();
+      expect(screen.getByText(/(^|— )offline$/)).toBeVisible();
       expect(button(trigger)).toBeEnabled();
       await afterFocusRestoration();
       expect(heading()).toHaveFocus();
@@ -552,7 +552,7 @@ describe("Knowledge Pods list", () => {
       await press(button(confirm));
       await request.reject(new Error("offline"));
       await press(button("Dismiss error"));
-      expect(screen.queryByText("offline")).toBeNull();
+      expect(screen.queryByText(/(^|— )offline$/)).toBeNull();
       expect(heading()).toHaveFocus();
     },
   );
@@ -640,7 +640,7 @@ describe("Knowledge Pods list", () => {
     const { send, request } = renderList(INTERRUPTED);
     await press(await screen.findByRole("button", { name: "Continue: Pod" }));
     await request.reject(new Error("offline"));
-    expect(screen.getByText("offline")).toBeVisible();
+    expect(screen.getByText(/— offline$/)).toBeVisible();
     expect(button("Continue: Pod")).toHaveFocus();
     expect(button("Continue: Pod")).not.toHaveAttribute("aria-disabled");
     await userEvent.setup().keyboard("{Enter}");

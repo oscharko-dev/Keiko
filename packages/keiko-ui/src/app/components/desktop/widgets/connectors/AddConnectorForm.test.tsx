@@ -127,6 +127,15 @@ describe("AddConnectorForm — validation", () => {
     await user.type(screen.getByLabelText("Access token"), TOKEN);
     await user.click(screen.getByRole("button", { name: "Save connector" }));
     expect(screen.getByText(/HTTPS address with no embedded credentials/i)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveAttribute("data-tone", "warn");
+    expect(screen.getByLabelText("Address")).toHaveAccessibleDescription(
+      /HTTPS address with no embedded credentials/iu,
+    );
+    const address = screen.getByLabelText("Address");
+    await user.clear(address);
+    await user.type(address, "https://jira.example.com");
+    expect(address).toHaveAttribute("aria-invalid", "false");
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(vi.mocked(client.createConnector)).not.toHaveBeenCalled();
   });
 

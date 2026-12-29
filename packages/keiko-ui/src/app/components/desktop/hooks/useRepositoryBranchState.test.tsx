@@ -106,7 +106,7 @@ it("keeps calling it an ordinary folder while the same root is read again", asyn
 // they were bound in place, and the server refused the bind with a sentence about branches.
 it.each([
   ["unsafe-repository", "unsafe-repository"],
-  ["git-error", "git-unreadable"],
+  ["git-error", "git-error"],
   ["timeout", "git-unreadable"],
   ["repository-root-outside-root", "git-unreadable"],
   ["unknown", "git-unreadable"],

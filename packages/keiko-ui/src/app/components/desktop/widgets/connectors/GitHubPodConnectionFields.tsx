@@ -1,5 +1,6 @@
 "use client";
 
+import { ConnectorMessage } from "./ConnectorMessage";
 import { Button } from "../shared/Button";
 // A GitHub Pod is created like a Jira Pod: label, base URL and token in one form. The token is
 // write-only. It rides one verification request and is cleared from component state before that
@@ -185,9 +186,7 @@ export function UnusedConnectionRemoval({
         </Button>
       </div>
       {failed ? (
-        <p className="acx-error" role="alert">
-          {t("githubPods.operationFailed")}
-        </p>
+        <ConnectorMessage tone="danger">{t("githubPods.operationFailed")}</ConnectorMessage>
       ) : null}
     </>
   );

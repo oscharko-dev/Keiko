@@ -58,6 +58,13 @@ function fixture(root, version, path = "packages/keiko-editor/src/range.ts") {
   write(root, "packages/keiko-editor/src/range.ts", "export const offset = 1;");
   write(root, "packages/keiko-ui/src/app/page.test.ts", "// dependent test");
   write(root, "packages/keiko-sdk/src/index.test.ts", "// skipped test");
+  write(root, "packages/keiko-consumer/package.json", manifest("consumer"));
+  write(root, "packages/keiko-consumer/src/index.test.ts", 'await import("editor/range");');
+  write(
+    root,
+    "packages/keiko-parent/package.json",
+    manifest("parent", { dependencies: { consumer: "*" } }),
+  );
   git("add", ".");
   git("commit", "-m", "base");
   const base = git("rev-parse", "HEAD");
@@ -170,7 +177,7 @@ describe("the GitHub CI selector entry point", () => {
         return;
       }
       expect(output).toContain(
-        'test-packages=["keiko-cli","keiko-editor","keiko-tools","keiko-ui"]',
+        'test-packages=["keiko-cli","keiko-consumer","keiko-editor","keiko-parent","keiko-tools","keiko-ui"]',
       );
       expect(JSON.parse(readFileSync(join(root, "ci-skipped-tests/skipped.json"), "utf8"))).toEqual(
         {
@@ -179,7 +186,14 @@ describe("the GitHub CI selector entry point", () => {
           base: commits.base,
           tree: commits.tree,
           paths: ["packages/keiko-sdk/src/index.test.ts"],
-          packages: ["keiko-cli", "keiko-editor", "keiko-tools", "keiko-ui"],
+          packages: [
+            "keiko-cli",
+            "keiko-consumer",
+            "keiko-editor",
+            "keiko-parent",
+            "keiko-tools",
+            "keiko-ui",
+          ],
         },
       );
     } finally {
