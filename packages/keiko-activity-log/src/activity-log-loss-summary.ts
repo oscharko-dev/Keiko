@@ -115,26 +115,6 @@ export function activityLogLossSummaryEvent(
   });
 }
 
-// A deliberate admission limit still leaves partial evidence. Inspect each counter directly:
-// subtracting the limited counts from the saturating total could hide a concurrent sink failure.
-const DELIBERATE_LIMITS: ReadonlySet<ActivityLogLossReason> = new Set([
-  "client-rate-suppressed",
-  "client-post-throttled",
-  "client-rejection-suppressed",
-]);
-
-function lossSummaryEnvelope(counters: ActivityLogLossCounters): {
-  level: "info" | "warn";
-  errorKind?: "unavailable";
-} {
-  for (const reason of ACTIVITY_LOG_LOSS_REASONS) {
-    if (reason === "client-error-suppressed" || DELIBERATE_LIMITS.has(reason)) continue;
-    if (counters[reason] > 0) return { level: "warn", errorKind: "unavailable" };
-  }
-  // This counter combines a browser cap with failures to read error evidence.
-  return { level: counters["client-error-suppressed"] > 0 ? "warn" : "info" };
-}
-
 export type ActivityLogLossSummaryOutcome = "persisted" | "unchanged" | "no-writer" | "failed";
 
 // The counters last persisted, so an unchanged heartbeat writes nothing: the log grows only when
@@ -149,9 +129,13 @@ export interface ActivityLogLossSummaryOptions {
 }
 
 /**
- * Persists the loss summary for `trigger`. A heartbeat whose counters did not change writes
- * nothing; the exit summary is always written, so a clean shutdown also proves "no loss". Only the
- * production file writer persists — an explicit test writer or an unavailable writer has no log.
+ * A heartbeat writes only when a counter changed. Exit always snapshots the process ledger.
+ * Each snapshot carries the cumulative total and one field per nonzero reason. A warning can
+ * therefore include earlier failures alongside recent admission limits. The level describes
+ * the entire snapshot.
+ *
+ * Only the production file writer persists these mandatory lines, regardless of level. An
+ * explicit test writer or an unavailable writer has no log.
  */
 export function persistActivityLogLossSummary(
   trigger: ActivityLogLossSummaryTrigger,
@@ -177,4 +161,24 @@ export function persistActivityLogLossSummary(
 /** Test-only: forgets which counters were already persisted. */
 export function resetActivityLogLossSummaryForTests(): void {
   lastPersistedKey = ZERO_LEDGER_KEY;
+}
+
+// A deliberate admission limit still leaves partial evidence. Inspect each counter directly:
+// subtracting the limited counts from the saturating total could hide a concurrent sink failure.
+const DELIBERATE_LIMITS: ReadonlySet<ActivityLogLossReason> = new Set([
+  "client-rate-suppressed",
+  "client-post-throttled",
+  "client-rejection-suppressed",
+]);
+
+function lossSummaryEnvelope(counters: ActivityLogLossCounters): {
+  level: "info" | "warn";
+  errorKind?: "unavailable";
+} {
+  for (const reason of ACTIVITY_LOG_LOSS_REASONS) {
+    if (reason === "client-error-suppressed" || DELIBERATE_LIMITS.has(reason)) continue;
+    if (counters[reason] > 0) return { level: "warn", errorKind: "unavailable" };
+  }
+  // This counter combines a browser cap with failures to read error evidence.
+  return { level: counters["client-error-suppressed"] > 0 ? "warn" : "info" };
 }
