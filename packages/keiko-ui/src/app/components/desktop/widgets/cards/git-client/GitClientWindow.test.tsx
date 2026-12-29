@@ -3548,7 +3548,9 @@ describe("GitClientWindow — toolbar actions", () => {
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     expect(await screen.findByRole("region", { name: "Commit draft" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /Create pull request/ }));
+    const create = screen.getByRole("button", { name: /Create pull request/ });
+    await waitFor(() => expect(create).toBeEnabled());
+    await user.click(create);
     expect(await screen.findByRole("region", { name: "Pull Request" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Back to changes" }));
 
@@ -5628,11 +5630,17 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     const switchTo = async (branch: string): Promise<void> => {
       const reads = vi.mocked(client.getSummary).mock.calls.length;
       summary = makeSummary({ ahead: 2, branch });
+      const refresh = Promise.withResolvers<typeof summary>();
+      vi.mocked(client.getSummary).mockReturnValueOnce(refresh.promise);
       act(() => notifyGitRepositoryStateInvalidated(REPO_A.path, REPO_A.path));
       await waitFor(() =>
         expect(vi.mocked(client.getSummary).mock.calls.length).toBeGreaterThan(reads),
       );
-      await act(async () => undefined);
+      // The branch effect must see the new summary before the pending push settles.
+      await act(async () => {
+        refresh.resolve(summary);
+        await refresh.promise;
+      });
     };
     await confirmPush(await pressPush(client));
     await waitFor(() => expect(client.pushPropose).toHaveBeenCalled());
@@ -6003,16 +6011,23 @@ describe("GitClientWindow — Changes/History tabs", () => {
     await user.click(await screen.findByRole("button", { name: "Load more commits" }));
     await user.click(screen.getByRole("combobox", { name: "Repository" }));
     await user.click(await screen.findByRole("option", { name: /beta/ }));
-    expect(await screen.findByRole("button", { name: /commit 500/ })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /commit 500/ })).toBeInTheDocument(),
+    );
 
-    act((): void => resolveStalePage(makeHistoryPage(100, 1, { skip: 50, truncated: false })));
+    await act(async () => {
+      resolveStalePage(makeHistoryPage(100, 1, { skip: 50, truncated: false }));
+      await stalePage;
+    });
     await waitFor(() =>
       expect(getHistory).toHaveBeenCalledWith({ root: REPO_B.path, limit: 50, skip: 0 }),
     );
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("list", { name: "Commit history" })).getAllByRole("button"),
+      ).toHaveLength(1),
+    );
     expect(screen.queryByText("commit 100")).not.toBeInTheDocument();
-    expect(
-      within(screen.getByRole("list", { name: "Commit history" })).getAllByRole("button"),
-    ).toHaveLength(1);
   });
 
   it("keeps loaded commits and retries the same cursor without exposing the failure body", async () => {
@@ -7527,7 +7542,7 @@ describe("GitClientWindow — commit composer (Issue #1575)", () => {
     expect(await screen.findByText("index.ts")).toBeInTheDocument();
 
     // The change list comes from status. Generation also needs the saved message revision.
-    expect(readGitCommitDraft).toHaveBeenCalledOnce();
+    await waitFor(() => expect(readGitCommitDraft).toHaveBeenCalledOnce());
     expect(screen.queryByRole("button", { name: "Generate with Keiko" })).not.toBeInTheDocument();
     expect(client.commitDraft).not.toHaveBeenCalled();
     await act(async () => {

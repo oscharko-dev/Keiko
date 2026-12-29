@@ -585,11 +585,9 @@ describe("useGitActions", () => {
     await waitFor(() => expect(result.current.flow.busy).toBe(false));
 
     // Resolve the first (stale) mutation — its outcome must be ignored
-    act(() => resolveFirst());
-
-    // Allow microtasks to drain
     await act(async () => {
-      await new Promise((res) => setTimeout(res, 20));
+      resolveFirst();
+      await firstDone;
     });
 
     // The second outcome must win; the first stale outcome must NOT replace it
@@ -617,7 +615,7 @@ describe("useGitActions", () => {
 
     await act(async () => {
       resolveFirst(makePreview(1));
-      await new Promise((res) => setTimeout(res, 20));
+      await firstPreview;
     });
 
     expect(result.current.previewDraft).toBe("feat: new");
@@ -639,7 +637,7 @@ describe("useGitActions", () => {
 
     await act(async () => {
       resolvePreview(makePreview(1));
-      await new Promise((res) => setTimeout(res, 20));
+      await pendingPreview;
     });
 
     expect(result.current.preview).toBeNull();
