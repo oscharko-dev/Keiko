@@ -51,6 +51,10 @@ export function isAcceptedChatToolTurn(
   );
 }
 
+export function chatToolRunId(chatId: string, userMessageId: string): string {
+  return `chat-${sha256Hex(canonicalise({ chatId, userMessageId }))}`;
+}
+
 /** Construct only after accepted-turn and source admission; domain adapters own their scope. */
 export function acceptedChatToolAuthorityEnvelope<
   Subject extends ChatToolAuthorityEnvelope["subject"],
@@ -63,7 +67,7 @@ export function acceptedChatToolAuthorityEnvelope<
   budget: ChatToolAuthorityEnvelope["budget"],
   connectorScopes: Scopes,
 ): ChatToolAuthorityEnvelope & { readonly subject: Subject; readonly connectorScopes: Scopes } {
-  const runId = `chat-${sha256Hex(canonicalise({ chatId: turn.chatId, userMessageId: turn.userMessageId }))}`;
+  const runId = chatToolRunId(turn.chatId, turn.userMessageId);
   return {
     schemaVersion: "1",
     kind: "chat-tool-authority",

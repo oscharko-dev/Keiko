@@ -3,6 +3,7 @@
 // runner applies migrations whose 1-based index > current user_version.
 
 import { ensureChatCutAnswersTable } from "./chatCutAnswers.js";
+import { ASK_HUMAN_SCHEMA_SQL } from "../ask-human/schema.js";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ServerLogSink } from "../observability/index.js";
@@ -31,7 +32,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 117;
+export const SCHEMA_VERSION = 118;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -4101,6 +4102,7 @@ export const MIGRATIONS: readonly Migration[] = [
       PRIMARY KEY(chat_id, message_id)
     ) STRICT;`,
   },
+  { version: 118, sql: ASK_HUMAN_SCHEMA_SQL },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {

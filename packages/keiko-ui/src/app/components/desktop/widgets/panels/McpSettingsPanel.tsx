@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ASK_HUMAN_PRODUCT_ENABLED } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
+import { AskHumanMcpSettings } from "./AskHumanMcpSettings";
 import type {
   McpServerConnectionView,
   McpServerDefinition,
@@ -237,7 +239,8 @@ function McpOverview({ model, t }: ViewProps): ReactNode {
         {t("settings.mcp.loading")}
       </output>
     );
-  if (snapshot.servers.length === 0)
+  const count = snapshot.servers.length + Number(ASK_HUMAN_PRODUCT_ENABLED);
+  if (count === 0)
     return (
       <div className={styles.cmpEmpty}>
         <ServerIcon />
@@ -249,10 +252,11 @@ function McpOverview({ model, t }: ViewProps): ReactNode {
     <div className={styles.cmpOverview}>
       <div className={styles.cmpListHeading}>
         <h3>{t("settings.mcp.configured")}</h3>
-        <span>{t("settings.mcp.serverCount", { count: snapshot.servers.length })}</span>
+        <span>{t("settings.mcp.serverCount", { count })}</span>
       </div>
       <OutsideSandboxNote model={model} t={t} />
       <ul className={styles.cmpServers} aria-label={t("settings.mcp.configured")}>
+        <AskHumanMcpSettings />
         {snapshot.servers.map((server) => (
           <McpServerCard key={server.name} server={server} model={model} t={t} />
         ))}

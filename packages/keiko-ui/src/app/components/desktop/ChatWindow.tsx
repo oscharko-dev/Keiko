@@ -2,6 +2,9 @@
 
 import { isInterruptedAnswer } from "./chat-interrupted-answer";
 
+import { askHumanScopeId } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
+import { useRestartDraft } from "./ask-human/useRestartDraft";
+import { AskHumanWindow } from "./ask-human/AskHumanWindow";
 import { formatClockTime, formatDate } from "@/lib/format";
 import { isBrowserSessionWait } from "@/lib/browser-session-wait";
 import { isBrowserSessionRequired } from "@/lib/http";
@@ -3348,6 +3351,8 @@ interface ComposerCoreProps {
   /** The added files still being read; a typed message waits for them. */
   readonly reading: ReadingFiles;
   readonly sendAfterFiles: FilesBeforeSend["send"];
+  readonly sendTypedMessage: (text: string) => void;
+  readonly onEditorCleared: () => void;
 }
 
 // Extracted from ComposerCoreImpl (SonarCloud S3776) — the realtime voice session's chat context
@@ -3872,6 +3877,8 @@ function ComposerCoreImpl({
   ready,
   reading,
   sendAfterFiles,
+  sendTypedMessage,
+  onEditorCleared,
   placeholder,
   inputRef,
   suspended = false,
@@ -4400,12 +4407,13 @@ function ComposerCoreImpl({
 
   const handleDraftChange = useCallback(
     (next: string, cursor: number): number | void => {
+      if (next === "") onEditorCleared();
       const revision = setDraft(next);
       if (cursor < 0) setRepositoryMention(null);
       else updateRepositoryMentionFromTextarea(next, cursor);
       return revision;
     },
-    [setDraft, updateRepositoryMentionFromTextarea],
+    [setDraft, updateRepositoryMentionFromTextarea, onEditorCleared],
   );
 
   const handleDraftSelect = useCallback(
@@ -4437,7 +4445,7 @@ function ComposerCoreImpl({
       if (sending) refuseSend();
       else
         sendAfterFiles(() => {
-          void sendMessage({ text: value, clearDraftOnAdmission: true });
+          sendTypedMessage(value);
         });
     },
     [
@@ -4448,7 +4456,7 @@ function ComposerCoreImpl({
       repositoryHighlightedIndex,
       repositoryPickerOpen,
       repositorySearch.results,
-      sendMessage,
+      sendTypedMessage,
       skillSelectionLoading,
     ],
   );
@@ -6638,6 +6646,8 @@ function ChatWindowComposerFooter({
   effectiveBarCompact,
   ready,
   loading,
+  sendTypedMessage,
+  onEditorCleared,
   onSubmit,
   inputRef,
   draftPersistence,
@@ -6664,6 +6674,8 @@ function ChatWindowComposerFooter({
   readonly effectiveBarCompact: boolean;
   readonly ready: boolean;
   readonly loading: boolean;
+  readonly sendTypedMessage: (text: string) => void;
+  readonly onEditorCleared: () => void;
   readonly onSubmit: () => void;
   readonly inputRef: RefObject<ComposerInputHandle | null>;
   readonly error: string | undefined;
@@ -6692,6 +6704,8 @@ function ChatWindowComposerFooter({
               ready={ready && files.reading.files.length === 0}
               reading={files.reading}
               sendAfterFiles={files.send}
+              sendTypedMessage={sendTypedMessage}
+              onEditorCleared={onEditorCleared}
               placeholder={composerPlaceholder(visible.length, loading, t)}
               inputRef={inputRef}
               suspended={suspended}
@@ -6785,6 +6799,38 @@ export function ChatWindow({
     lastSentDocuments,
     forgetMemoryAction,
   } = session;
+  const chatScope = activeChat
+    ? askHumanScopeId({ surface: "chat", chatId: activeChat.id })
+    : undefined;
+  const restart = useRestartDraft("chat", chatScope, {
+    token: windowId,
+    empty: () =>
+      !loading &&
+      !sending &&
+      draft === "" &&
+      composerInputRef.current?.currentMarkdown === "" &&
+      session.draftPersistence?.phase === "saved" &&
+      session.pendingAttachments.length === 0,
+    write: (text): void => {
+      session.setDraft(text);
+    },
+    focus: () => composerInputRef.current?.focus(),
+  });
+  const sendTypedMessage = (text: string): void => {
+    const options = { text, clearDraftOnAdmission: true } as const;
+    if (restart.source?.card.restart !== "draft") {
+      void sendMessage(options);
+      return;
+    }
+    const complete = restart.submitting();
+    void sendMessage({ ...options, reportOutcome: true }).then((result) => {
+      const accepted =
+        result.status === "completed" ||
+        ("userPersisted" in result && result.userPersisted === true);
+      if (accepted) complete?.sent();
+      else complete?.rejected();
+    });
+  };
   const submitComposer = (): void => {
     const live = composerInputRef.current?.currentMarkdown;
     if (live === undefined) {
@@ -6797,7 +6843,7 @@ export function ChatWindow({
         composerActivity: "literal-input-preserved",
       });
     }
-    void sendMessage({ text: live, clearDraftOnAdmission: true });
+    sendTypedMessage(live);
   };
   useBrowserReconnect(error, session.clearError);
   const displayedError = presentChatSessionError(error, optionalT);
@@ -6945,6 +6991,12 @@ export function ChatWindow({
             loading={loading}
             onOpenModelSettings={onOpenModelSettings}
           />
+          <AskHumanWindow
+            surface="chat"
+            editor={restart}
+            scopeId={chatScope}
+            live={sending && !suspended}
+          />
           {/* uiux-fix F009 C078 — the log is a scrollable region with (often) no
           focusable children: tabIndex makes it keyboard-scrollable (axe
           scrollable-region-focusable); role="log" keeps the implicit polite
@@ -7022,6 +7074,8 @@ export function ChatWindow({
             effectiveBarCompact={effectiveBarCompact}
             ready={ready}
             loading={loading}
+            sendTypedMessage={sendTypedMessage}
+            onEditorCleared={restart.clear}
             onSubmit={submitComposer}
             inputRef={composerInputRef}
             draftPersistence={session.draftPersistence}

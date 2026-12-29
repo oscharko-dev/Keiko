@@ -254,6 +254,12 @@ const ALLOWED_GITHUB_ISSUE_READER_AUTHORIZATION_COLUMNS = new Set([
 // table missing here still fails the forbidden-substring scan; this pin only guarantees the
 // human review happens too.
 const EXPECTED_TABLES = new Set([
+  "ask_human_context",
+  "ask_human_requests",
+  "ask_human_restart",
+  "ask_human_runs",
+  "ask_human_settings",
+  "ask_human_workbench",
   "browser_approvals",
   "browser_approval_installation",
   "chat_creation_intents",

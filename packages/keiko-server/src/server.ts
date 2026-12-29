@@ -9,8 +9,8 @@ import { releaseWindowsProgramProbes } from "./coding-runtime/windowsProgramProb
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { OperatorCapability } from "./operator-capability.js";
 import { extname, join, resolve, sep } from "node:path";
-import { type Duplex, Readable } from "node:stream";
-import { createGzip } from "node:zlib";
+import type { Duplex } from "node:stream";
+import { writeJson } from "./json-route-response.js";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -70,7 +70,6 @@ import { UI_HOST } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 export { UI_HOST };
 export { DEFAULT_UI_PORT } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 const CSP_CACHE_TTL_MS = 1000;
-const JSON_GZIP_MIN_BYTES = 1024;
 // The http-request line's query-param-NAME field admits only a bounded identifier shape — the
 // same bar `log-redaction.ts`'s own field-name guard holds a field NAME to, applied here to a
 // query PARAM name before it ever reaches `extra`. Restated rather than imported: importing
@@ -143,42 +142,6 @@ export interface RequestLogContext {
   routeTemplate?: string;
   queryParamNames?: readonly string[];
   queryParamDroppedCount?: number;
-}
-
-function acceptsGzip(acceptEncoding: string | readonly string[] | undefined): boolean {
-  const value =
-    typeof acceptEncoding === "string" ? acceptEncoding : (acceptEncoding ?? []).join(",");
-  return value
-    .split(",")
-    .map((item) => item.trim().toLowerCase())
-    .some((item) => item === "gzip" || item.startsWith("gzip;"));
-}
-
-function writeJson(
-  req: IncomingMessage,
-  res: ServerResponse,
-  status: number,
-  body: unknown,
-  headers: Readonly<Record<string, string | readonly string[]>> = {},
-): void {
-  res.statusCode = status;
-  for (const [key, value] of Object.entries(headers)) {
-    res.setHeader(key, typeof value === "string" ? value : [...value]);
-  }
-  if (status === 204 || status === 304) {
-    res.end();
-    return;
-  }
-  const payload = Buffer.from(JSON.stringify(body), "utf8");
-  res.setHeader("Content-Type", "application/json; charset=utf-8");
-  if (payload.byteLength >= JSON_GZIP_MIN_BYTES && acceptsGzip(req.headers["accept-encoding"])) {
-    res.setHeader("Content-Encoding", "gzip");
-    res.setHeader("Vary", "Accept-Encoding");
-    Readable.from(payload).pipe(createGzip()).pipe(res);
-    return;
-  }
-  res.setHeader("Content-Length", payload.byteLength);
-  res.end(payload);
 }
 
 function isJsonRequest(req: IncomingMessage): boolean {

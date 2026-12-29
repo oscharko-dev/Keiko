@@ -512,6 +512,7 @@ interface OpenCodeRuntimeCompositionModule {
     body: string | undefined,
   ) => number;
   createOpenCodeRuntimeComposition(input: {
+    readonly askHuman?: OpenCodeRuntimeCompositionInput["askHuman"];
     readonly scheduleWorkspacePatchCleanup?: OpenCodeRuntimeCompositionInput["scheduleWorkspacePatchCleanup"];
     readonly activityLog?: ServerLogSink;
     readonly canSpawnRuntime?: (request: Parameters<CodingRuntimeManager["start"]>[0]) => boolean;
@@ -873,6 +874,7 @@ type FixtureSafeActivity = NonNullable<
 type ReadinessChallengePhase = "before-prompt" | "prompt-pending" | "aborted";
 
 interface StartBridgeControl {
+  readonly askHuman?: OpenCodeRuntimeCompositionInput["askHuman"];
   readonly toolIsolation?: "sandbox" | "standalone";
   readonly stateDirectory?: string;
   readonly projectScripts?: OpenCodeRuntimeCompositionInput["projectScripts"];
@@ -2050,6 +2052,7 @@ async function startBridgeFixture(
   }) as unknown as typeof globalThis.fetch;
   const runtime = (await compositionModule()).createOpenCodeRuntimeComposition({
     ...windowsBoundary(control),
+    askHuman: control?.askHuman,
     get toolProfile(): "direct" | "code-mode" | "native" | undefined {
       return control?.readToolProfile?.();
     },
@@ -18130,4 +18133,130 @@ describe("the program card follows the verified runtime's pin (#4359)", () => {
       await expect(runProgram(mode, true)).resolves.toEqual({ answered: false, asked: true });
     },
   );
+});
+
+type FixtureAskHuman = NonNullable<OpenCodeRuntimeCompositionInput["askHuman"]>;
+
+function fixtureAskHuman(close: FixtureAskHuman["close"]): FixtureAskHuman {
+  return {
+    mcp: { definition: OAUTH_SERVER, wrap: vi.fn(), close: vi.fn() },
+    bind: vi.fn(),
+    wait: vi.fn(),
+    beforeWake: () => true,
+    interrupt: vi.fn(),
+    close,
+  };
+}
+
+it("retries Ask Human retirement before dropping composed runtime state", async () => {
+  const close = vi.fn<NonNullable<OpenCodeRuntimeCompositionInput["askHuman"]>["close"]>();
+  close.mockRejectedValueOnce(new Error("Fixture retirement failed.")).mockResolvedValue(undefined);
+  const fixture = await startBridgeFixture(
+    { execute: () => Promise.resolve({ status: "observed", evidence: [] }) },
+    undefined,
+    {
+      askHuman: fixtureAskHuman(close),
+    },
+  );
+  try {
+    const { manager } = fixture.runtime;
+    const root = join(fixture.stateBaseRoot, FIXTURE_RUN_ID);
+    expect(await manager.stop(FIXTURE_RUN_ID)).toMatchObject({ ok: true });
+    expect(manager.health()).toMatchObject({ cleanupPending: true });
+    expect(existsSync(root)).toBe(true);
+    expect(await manager.reconcile(FIXTURE_RUN_ID)).toMatchObject({ ok: true });
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(existsSync(root)).toBe(false);
+  } finally {
+    await fixture.stop();
+  }
+});
+
+it("keeps the native root when the disposal deadline expires after the Ask Human channel closes", async () => {
+  const awaitingClose = deferred<undefined>();
+  const closeCompleted = deferred<undefined>();
+  const released = vi.fn<(runId: string) => void>();
+  const fixture = await startBridgeFixture(
+    { execute: () => Promise.resolve({ status: "observed", evidence: [] }) },
+    undefined,
+    {
+      askHuman: fixtureAskHuman(() => {
+        awaitingClose.resolve(undefined);
+        return closeCompleted.promise;
+      }),
+      onRelease: released,
+    },
+  );
+  const root = join(fixture.stateBaseRoot, FIXTURE_RUN_ID);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
+  try {
+    await awaitingClose.promise;
+    closeCompleted.resolve(undefined);
+    queueMicrotask(() => {
+      vi.advanceTimersByTime(fixtureShutdownTimeout(undefined));
+    });
+    await stopping;
+    expect(fixture.runtime.manager.health()).toMatchObject({ cleanupPending: true });
+    expect(released).not.toHaveBeenCalled();
+    expect(existsSync(root)).toBe(true);
+  } finally {
+    closeCompleted.resolve(undefined);
+    vi.useRealTimers();
+    await fixture.runtime.manager.reconcile(FIXTURE_RUN_ID);
+    await fixture.stop();
+  }
+});
+
+it.each([
+  { name: "person stops first", first: undefined, second: "app-shutdown", preserve: false },
+  { name: "app shutdown stops first", first: "app-shutdown", second: undefined, preserve: true },
+] as const)(
+  "uses the original lifecycle intent when $name",
+  async ({ first, second, preserve }) => {
+    const close = vi.fn<FixtureAskHuman["close"]>().mockResolvedValue(undefined);
+    const fixture = await startBridgeFixture(
+      { execute: () => Promise.resolve({ status: "observed", evidence: [] }) },
+      undefined,
+      { askHuman: fixtureAskHuman(close) },
+    );
+    try {
+      const { manager } = fixture.runtime;
+      const owner = manager.stop(FIXTURE_RUN_ID, "cancelled", first);
+      const follower = manager.stop(FIXTURE_RUN_ID, "cancelled", second);
+      await expect(owner).resolves.toMatchObject({ ok: true });
+      await expect(follower).resolves.toMatchObject({ ok: true });
+      expect(close).toHaveBeenCalledExactlyOnceWith(preserve);
+    } finally {
+      await fixture.stop();
+    }
+  },
+);
+
+it("starts native interruption while retiring the Ask Human card is still blocked", async () => {
+  const unpublished = deferred<undefined>();
+  const interrupt = vi.fn(() => unpublished.promise);
+  const runControl = {
+    promptBodies: [] as string[],
+    abortSessions: [] as string[],
+    statusResponses: [],
+  };
+  const fixture = await startBridgeFixture(
+    { execute: () => Promise.resolve({ status: "observed", evidence: [] }) },
+    undefined,
+    {
+      askHuman: { ...fixtureAskHuman(() => Promise.resolve()), interrupt },
+      runControl,
+    },
+  );
+  const stopping = fixture.runtime.runPort.abortTask(FIXTURE_RUN_ID);
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(interrupt).toHaveBeenCalledOnce();
+    expect([...runControl.abortSessions]).toEqual(["ses_tool"]);
+  } finally {
+    unpublished.resolve(undefined);
+    await stopping;
+    await fixture.stop();
+  }
 });

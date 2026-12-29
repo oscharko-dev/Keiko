@@ -37,6 +37,7 @@
   "sideEffects": false,
   "scripts": {
     "build:packages": "npm run check:typescript-toolchain && node scripts/build-packages.mjs",
+    "package:ask-human-mcp": "npm run build:packages && node scripts/build-ask-human-mcp-package.mjs",
     "build": "npm run build:packages && node node_modules/@typescript/native/bin/tsc -p tsconfig.build.json",
     "keiko:start": "node dist/cli/index.js start",
     "keiko:stop": "node dist/cli/index.js stop",
@@ -350,6 +351,7 @@
   },
   "dependencies": {
     "@oscharko-dev/keiko-activity-log": "1.14.0",
+    "@oscharko-dev/keiko-ask-human": "1.14.0",
     "@oscharko-dev/keiko-cli": "1.14.0",
     "@oscharko-dev/keiko-connector-runtime": "1.14.0",
     "@oscharko-dev/keiko-connectors": "1.14.0",
@@ -388,6 +390,7 @@
   },
   "bundleDependencies": [
     "@oscharko-dev/keiko-activity-log",
+    "@oscharko-dev/keiko-ask-human",
     "@oscharko-dev/keiko-connector-runtime",
     "@oscharko-dev/keiko-connectors",
     "@oscharko-dev/keiko-contracts",

@@ -150,6 +150,7 @@ function looseInOverview(list: Element): Element[] {
 describe("depth on demand", () => {
   it("covers the pages that show results and sources", () => {
     expect(pages.map(({ file }) => file).sort()).toEqual([
+      "ask-human.html",
       "coding-workbench-frame.html",
       "connector-results.html",
       "patterns.html",

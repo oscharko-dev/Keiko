@@ -48,3 +48,6 @@ export type {
   ManagedMcpToolResult,
   ManagedMcpLogPort,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+export * from "./ask-human-serve.js";
+export { createRelayedAskHumanConnection, type RelayedAskHumanOptions } from "./ask-human-relay.js";
+export { askHumanResultRecord } from "./ask-human-wire.js";

@@ -1744,6 +1744,18 @@ describe("production runtime manager", () => {
     expect(stopped.dispose).toHaveBeenCalledTimes(1);
   });
 
+  it("forwards the app shutdown's stop origin through the production manager", async () => {
+    const stop = vi.fn(() => Promise.resolve({ ok: true as const, status: "stopped" as const }));
+    const runs = new Map([["run-1", managedRecord("run-1", fakeManager({ stop }))]]);
+    const manager = createProductionRuntimeManager(runs, fakeAuthority());
+    await manager.start(launch("run-1"));
+
+    await expect(manager.stop("run-1", "cancelled", "app-shutdown")).resolves.toMatchObject({
+      ok: true,
+    });
+    expect(stop).toHaveBeenCalledExactlyOnceWith("run-1", "cancelled", "app-shutdown");
+  });
+
   it("stops a runtime whose manager cannot hold it", async () => {
     const stop = vi.fn(() => Promise.resolve({ ok: true as const, status: "stopped" as const }));
     const runs = new Map([["run-1", managedRecord("run-1", fakeManager({ stop }))]]);

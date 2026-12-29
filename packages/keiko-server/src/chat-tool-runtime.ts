@@ -13,6 +13,8 @@ import type { ChatToolTurnCancelReason } from "./chat-tool-turn-ending.js";
 import { createJiraChatToolTurn } from "./atlassian/jiraChatToolTurn.js";
 import { createMcpChatToolTurn } from "./mcp/mcpChatToolTurn.js";
 import { createChatSourcesToolTurn } from "./chat-tool-sources-turn.js";
+import { createAskHumanChatTurn } from "./ask-human/chat-turn.js";
+import { prepareChatAskHuman } from "./ask-human/chat-supplement.js";
 import { correlationIdOrUnknown } from "./correlation.js";
 import { chatTurnDeadlineSignal } from "./chat-tool-turn-deadline.js";
 import { openTraceSession } from "./requirement-trace.js";
@@ -71,7 +73,8 @@ export async function createChatToolTurn(
     correlationId,
     sources,
   );
-  const turnDeps = scopeGitHubTurn(deps, message, github, chat, sources);
+  const prepared = scopeGitHubTurn(deps, message, github, chat, sources);
+  const turnDeps = withChatInformation(prepared, message);
   if (chat?.jiraPodBinding === undefined) {
     const turn = await createUnboundChatToolTurn(
       turnDeps,
@@ -81,7 +84,12 @@ export async function createChatToolTurn(
       correlationId,
       sources,
     );
-    return turn ?? standaloneGitHubTurn(github, deps, message, correlationId);
+    const standalone = { ...deps, chatAskHumanSupplement: turnDeps.chatAskHumanSupplement };
+    return (
+      turn ??
+      standaloneGitHubTurn(github, standalone, message, correlationId) ??
+      createAskHumanChatTurn(prepared, modelId, message, signal, correlationId)
+    );
   }
   const mcp = await deps.mcpChatCatalog?.get(
     correlationIdOrUnknown(correlationId),
@@ -98,6 +106,11 @@ export async function createChatToolTurn(
       )
     : createChatSourcesToolTurn(turnDeps, modelId, message, signal, correlationId, mcp);
 }
+function withChatInformation(deps: UiHandlerDeps, message: ChatMessage): UiHandlerDeps {
+  const source = prepareChatAskHuman(deps, message);
+  return source === undefined ? deps : { ...deps, chatAskHumanSupplement: source };
+}
+
 function standaloneGitHubTurn(
   github: Awaited<ReturnType<typeof prepareGitHubChatSource>>,
   deps: UiHandlerDeps,

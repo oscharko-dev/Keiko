@@ -281,6 +281,7 @@ export interface ProductionOpenCodeActivationInput {
   readonly codingGitHubPods?: ProductionOpenCodeBackendInput["codingGitHubPods"];
   readonly codingKnowledgePods?: ProductionOpenCodeBackendInput["codingKnowledgePods"];
   readonly codingMemoryRecall?: ProductionOpenCodeBackendInput["codingMemoryRecall"];
+  readonly codingAskHuman?: ProductionOpenCodeBackendInput["codingAskHuman"];
   readonly env: NodeJS.ProcessEnv;
   /** Host identity injection for deterministic tests; production omits both. */
   readonly platform?: NodeJS.Platform | undefined;
@@ -436,6 +437,7 @@ function nativeMcpBackendInputs(
     ...(input.codingGitHubPods ? { codingGitHubPods: input.codingGitHubPods } : {}),
     ...(input.codingKnowledgePods ? { codingKnowledgePods: input.codingKnowledgePods } : {}),
     ...(input.codingMemoryRecall ? { codingMemoryRecall: input.codingMemoryRecall } : {}),
+    ...(input.codingAskHuman === undefined ? {} : { codingAskHuman: input.codingAskHuman }),
   };
 }
 

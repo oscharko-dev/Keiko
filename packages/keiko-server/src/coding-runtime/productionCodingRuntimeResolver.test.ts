@@ -2657,6 +2657,37 @@ describe("production coding runtime resolver", () => {
   // F9 (#3873): the composed host answers whether a run's Authority Envelope ran out of time, on the
   // composition's own clock, so a run that reached its envelope's end (run
   // `run-272120967981827964065820685403290179367`) settles under that cause, not an internal error.
+  it("parks only Workbench execution time while the issued action authority continues to age", () => {
+    const fixture = workspaceFixture();
+    const confirmations = confirmationFixture();
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(fixture, createRun, confirmations.consumer),
+    );
+    if (host === undefined) throw new Error("expected qualified host");
+    const request = launchRequest(fixture.workspace);
+    confirmations.issue(resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request));
+    host.launchResolver.resolve(request);
+
+    const options = createRun.mock.calls[0]?.[0];
+    if (!options?.awaitAskHuman || !options.pausedMs) throw new Error("Missing information clock.");
+    fixture.advanceNow(25);
+    const expiresAt = options.context.expiresAt;
+    const left = Date.parse(expiresAt) - fixture.nowMs();
+    options.awaitAskHuman.begin("pending-information");
+    fixture.advanceNow(left - 1);
+    expect(options.pausedMs()).toBe(left - 1);
+    expect(host.envelopeDurationExhausted?.(request.runId)).toBe(false);
+    fixture.advanceNow(1);
+    expect(host.envelopeDurationExhausted?.(request.runId)).toBe(true);
+    options.awaitAskHuman.finish("pending-information");
+    expect(options.pausedMs()).toBe(left);
+    expect(host.envelopeDurationExhausted?.(request.runId)).toBe(true);
+    expect(options.context.expiresAt).toBe(expiresAt);
+  });
+
   it("answers a run's envelope end from its minted authority on the composition clock", () => {
     const fixture = workspaceFixture();
     const confirmations = confirmationFixture();

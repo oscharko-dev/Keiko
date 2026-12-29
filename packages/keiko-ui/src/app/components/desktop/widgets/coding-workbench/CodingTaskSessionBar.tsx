@@ -348,6 +348,7 @@ interface PreviewProps extends Pick<CodingTaskSession, "pending" | "error" | "re
   readonly onHistory: () => void;
   readonly onClose: () => void;
   readonly earlierDraftRecovery?: ReactNode;
+  readonly liveRunNotice?: ReactNode;
 }
 
 function PreviewActions({
@@ -383,7 +384,7 @@ function PreviewActions({
 }
 
 export function CodingTaskPreview(props: PreviewProps): ReactNode {
-  const { detail, pending, error, earlierDraftRecovery } = props;
+  const { detail, pending, error, earlierDraftRecovery, liveRunNotice } = props;
   const t = useCodingWorkbenchTranslate();
   const list = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -399,6 +400,7 @@ export function CodingTaskPreview(props: PreviewProps): ReactNode {
         <PreviewActions {...props} />
       </div>
       <CodingRunContextNotice text={t("codingWorkbench.history.preview")} />
+      {liveRunNotice}
       {earlierDraftRecovery}
       {detail.task.rollbackIncomplete ? <IncompleteRestorationNotice /> : null}
       <CodingEarlierRunNotes task={detail.task} />

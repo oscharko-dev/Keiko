@@ -7,6 +7,7 @@ import {
   type KnowledgeChatCatalogRuntime,
 } from "./knowledge-chat-catalog.js";
 import type { SourceDeliveryReporter } from "./chat-source-delivery.js";
+import { productAskHuman } from "./ask-human/product.js";
 import {
   installConnectedFolderChatCatalogRuntime,
   type ConnectedFolderChatCatalogRuntime,
@@ -698,6 +699,7 @@ import {
   type CodingAppSessionChannel,
   type CodingAppSessionContentSource,
 } from "./coding-app-session/sessionChannel.js";
+import { redactAppSessionProof } from "./coding-app-session/sessionCookie.js";
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
 import { createBrowserApprovalService } from "./coding-app-session/browserApproval.js";
 import type { SessionPairingPort } from "./coding-app-session/sessionPairingPort.js";
@@ -1365,6 +1367,10 @@ export interface UiHandlerDeps
   readonly chatGitHubSupplement?: GitHubChatSource | undefined;
   /** A selected GitHub source that failed preparation for this turn. */
   readonly chatGitHubUnavailableNotice?: string | undefined;
+  readonly chatAskHumanSupplement?:
+    import("./ask-human/chat-supplement.js").ChatAskHumanSupplement | undefined;
+  /** BFF ingress bound the current Chat to an actual paired browser session. */
+  readonly chatAskHumanBrowserCurrent?: (() => boolean) | undefined;
   /**
    * The Chat's stored history holds a GitHub result. Set for every Chat turn, whether or not a
    * GitHub Pod is still bound: the conversation re-supplies that content either way, and no write
@@ -2943,9 +2949,13 @@ function runtimeContentRedactString(
   redactString: (value: string) => string,
   policy: ResolvedContentRedactionPolicy,
 ): (value: string) => string {
-  if (policy.policy === "redact") return redactString;
+  if (policy.policy === "redact") return (value) => redactString(redactAppSessionProof(value));
   return (value): string =>
-    redactContent(value, "preserve", runtimeRedactionSecrets(env, runtimeConfig, egress));
+    redactContent(
+      redactAppSessionProof(value),
+      "preserve",
+      runtimeRedactionSecrets(env, runtimeConfig, egress),
+    );
 }
 
 /**
@@ -8570,17 +8580,13 @@ function resolveProductionRuntimePorts(
   const injected = injectedRuntimePorts(args);
   if (injected !== undefined) return injected;
   const activation = resolveProductionOpenCodeActivation({
-    scheduleWorkspacePatchCleanup: (root, runId): void => {
-      if (process.platform !== "win32") return;
-      setImmediate((): void => {
-        resumeRecordedPatchCleanup(args.bundle, runId, root);
-      }).unref();
-    },
+    scheduleWorkspacePatchCleanup: windowsPatchCleanup(args.bundle),
     historyCapture: createNativeHistoryCapture(args.bundle.uiStore, processServerLogSink()),
     sessionContinuity: args.codingSessionContinuity,
     ...credentialRelayInputs(args),
     ...(args.mcpConnections === undefined ? {} : { mcpConnections: args.mcpConnections }),
     ...codingPodServices(args),
+    codingAskHuman: () => runtimeAskHuman(args),
     mcpMutations: nativeMcpMutationJournalFor(args),
     env: args.options.env,
     runtimeStateDir: dirname(args.resolvedUiDbPath),
@@ -8603,6 +8609,28 @@ function resolveProductionRuntimePorts(
     evidenceClass: activation.evidenceClass,
     runtimeVersion: activation.runtimeVersion,
     activated: activation.ports !== undefined,
+  };
+}
+
+function runtimeAskHuman(args: UiHandlerDepsAssemblyArgs): ReturnType<typeof productAskHuman> {
+  return productAskHuman({
+    store: args.bundle.uiStore,
+    config: args.runtimeConfig.current(),
+    gatewayConfig: args.runtimeConfig,
+    env: args.options.env,
+    contentRedaction: args.contentPolicy.policy,
+    activityLog: args.options.activityLog,
+  });
+}
+
+function windowsPatchCleanup(
+  bundle: UiHandlerDepsAssemblyArgs["bundle"],
+): (root: string, runId: string) => void {
+  return (root, runId): void => {
+    if (process.platform !== "win32") return;
+    setImmediate((): void => {
+      resumeRecordedPatchCleanup(bundle, runId, root);
+    }).unref();
   };
 }
 

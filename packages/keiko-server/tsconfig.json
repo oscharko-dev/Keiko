@@ -19,6 +19,7 @@
     "src/test-support/**"
   ],
   "references": [
+    { "path": "../keiko-ask-human/tsconfig.json" },
     {
       "path": "../keiko-activity-log/tsconfig.json"
     },

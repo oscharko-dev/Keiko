@@ -1,4 +1,5 @@
 import type { CodingRuntimeProjectItemNamesPort } from "./codingRuntimeProjectItemNames.js";
+import { workbenchWakePrompt, type WorkbenchAskHumanRun } from "../ask-human/workbench-run.js";
 import {
   REPOSITORY_ITEM_KINDS,
   type RepositoryItemRefusalReason,
@@ -738,6 +739,7 @@ export type McpOAuthIssuerPort = (
 ) => Promise<McpOAuthIssuerValidation>;
 
 export interface OpenCodeRuntimeCompositionInput {
+  readonly askHuman?: WorkbenchAskHumanRun | undefined;
   readonly scheduleWorkspacePatchCleanup?: ((root: string, runId: string) => void) | undefined;
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
   /**
@@ -1337,20 +1339,37 @@ export function createOpenCodeRuntimeComposition(
   return {
     manager,
     toolBridge: bridge.publicPort,
-    runPort: createRunPort(runs, input.diagnostics, input.activityLog, approvals, {
-      selectableAgents: openCodeSelectableAgents(toolProfile, captured.portable.target),
-      customAgents: toolProfile === "native",
-      mcpMutations: input.mcpMutations,
-      mcpRecovery,
-      ...undoProfile(toolProfile, input.toolIsolation),
-      mcpAuthorization: toolProfile === "native",
-      mappedMcpStatus: toolProfile === "direct" && hasRuntimeMcp(input),
-      mcpCredentials: input.mcpCredentials,
-      promptInputs: openCodePromptInputs(toolProfile),
-      refreshInstructions: (run) =>
-        refreshRepositoryInstructions(input, run.runId, run.runRoot, undefined),
-      observeStartingMcpServers: input.safeActivity?.observeStartingMcpServers,
-    }),
+    runPort: createRunPort(
+      runs,
+      input.diagnostics,
+      input.activityLog,
+      approvals,
+      runPortProfile(input),
+    ),
+  };
+}
+
+function runPortProfile(
+  input: OpenCodeRuntimeCompositionInput & {
+    readonly toolProfile: OpenCodeToolProfile;
+    readonly mcpRecovery: RunPortProfile["mcpRecovery"];
+  },
+): RunPortProfile {
+  const { toolProfile } = input;
+  return {
+    selectableAgents: openCodeSelectableAgents(toolProfile, input.portable.target),
+    customAgents: toolProfile === "native",
+    mcpMutations: input.mcpMutations,
+    askHuman: input.askHuman,
+    mcpRecovery: input.mcpRecovery,
+    ...undoProfile(toolProfile, input.toolIsolation),
+    mcpAuthorization: toolProfile === "native",
+    mappedMcpStatus: toolProfile === "direct" && hasRuntimeMcp(input),
+    mcpCredentials: input.mcpCredentials,
+    promptInputs: openCodePromptInputs(toolProfile),
+    refreshInstructions: (run) =>
+      refreshRepositoryInstructions(input, run.runId, run.runRoot, undefined),
+    observeStartingMcpServers: input.safeActivity?.observeStartingMcpServers,
   };
 }
 
@@ -1543,6 +1562,7 @@ function revertPorts(
 
 /** What the tool profile decides about a run's port. */
 interface RunPortProfile {
+  readonly askHuman?: WorkbenchAskHumanRun | undefined;
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
   readonly mcpRecovery: (runId: string) => Promise<void>;
   readonly selectableAgents: readonly CodingWorkbenchBuiltInAgent[];
@@ -1595,7 +1615,7 @@ async function finishNativeTurn(
   diagnostics: ServerDiagnosticSink | undefined,
   activityLog: ServerLogSink | undefined,
 ): ReturnType<OpenCodeRunPort["waitForTerminal"]> {
-  const outcome = await run.runtimeAdapter.waitForTerminal(signal);
+  const outcome = await waitForNativeTurn(run, signal, profile, diagnostics);
   if (profile.mcpMutations?.unsettled(run.runId)) {
     endOpenCodeTurn(run);
     await profile.mcpRecovery(run.runId);
@@ -1605,6 +1625,52 @@ async function finishNativeTurn(
   if (profile.snapshots) recordOpenCodeTurnImage(run, activityLog);
   endOpenCodeTurn(run);
   return outcome;
+}
+
+async function waitForNativeTurn(
+  run: ReadyRun,
+  signal: AbortSignal,
+  profile: RunPortProfile,
+  diagnostics: ServerDiagnosticSink | undefined,
+): Promise<OpenCodeTurnOutcome> {
+  const askHuman = profile.askHuman;
+  const stopEpoch = run.interruptSeq;
+  const current = (): boolean =>
+    !signal.aborted && stopEpoch % 2 === 0 && !stopSince(run, stopEpoch);
+  // Every human follow-up belongs to the original interrupt epoch and starts
+  // only after the previous run step reached its terminal state.
+  const waitForStep = async (): Promise<OpenCodeTurnOutcome> => {
+    const outcome = await run.runtimeAdapter.waitForTerminal(signal);
+    if (
+      outcome !== true ||
+      !askHuman ||
+      signal.aborted ||
+      profile.mcpMutations?.unsettled(run.runId)
+    )
+      return outcome;
+    if (!current()) return "interrupted";
+    return afterInformation(askHuman, outcome);
+  };
+  const afterInformation = async (
+    information: WorkbenchAskHumanRun,
+    outcome: OpenCodeTurnOutcome,
+  ): Promise<OpenCodeTurnOutcome> => {
+    const checkpoint = await information.wait(signal);
+    if (!current() || checkpoint === "authority-ended") return "interrupted";
+    if (checkpoint === undefined) return outcome;
+    if (!run.runtimeAdapter.armTurn()) return "interrupted";
+    const prompt = (): Promise<void> => {
+      if (!current() || !information.beforeWake(checkpoint))
+        throw new Error("The information request is no longer authorized.");
+      return run.client.prompt(run.sessionId, workbenchWakePrompt(checkpoint), signal, undefined, {
+        id: checkpoint.wakeMessageId,
+        origin: "ask-human-continuation",
+      });
+    };
+    await turnStartingSend(run, postOnceMore(prompt, diagnostics, run, stopEpoch));
+    return waitForStep();
+  };
+  return waitForStep();
 }
 
 function nativeWaitForTerminal(
@@ -1655,7 +1721,7 @@ function createRunPort(
   approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>,
   profile: RunPortProfile,
 ): OpenCodeRunPort {
-  const { selectableAgents, promptInputs, refreshInstructions } = profile;
+  const { selectableAgents, promptInputs } = profile;
   const readyRun = (runId: string): ReadyRun | undefined => {
     const run = runs.get(runId);
     return isReadyRun(run) ? run : undefined;
@@ -1667,17 +1733,17 @@ function createRunPort(
     diagnostics,
     activityLog,
   );
-  const abortTask = createAbortTask(readyRun, diagnostics, activityLog, withdrawPendingInbox);
+  const abortTask = createAbortTask(
+    readyRun,
+    diagnostics,
+    activityLog,
+    withdrawPendingInbox,
+    profile.askHuman,
+  );
   return {
     submitTask: createSubmitTask(
       readyRun,
-      {
-        diagnostics,
-        activityLog,
-        refreshInstructions,
-        mcpMutations: profile.mcpMutations,
-        observeStartingMcpServers: profile.observeStartingMcpServers,
-      },
+      taskSubmissionOptions(profile, diagnostics, activityLog),
       selectableAgents,
     ),
     selectableAgents,
@@ -1692,6 +1758,20 @@ function createRunPort(
     listSchedules: (runId) => liveRunSchedules(runs.get(runId)),
     replyPermission: createReplyPermission(readyRun, diagnostics, approvals),
     ...createQuestionRunPort(readyRun, diagnostics, activityLog),
+  };
+}
+
+function taskSubmissionOptions(
+  profile: RunPortProfile,
+  diagnostics: ServerDiagnosticSink | undefined,
+  activityLog: ServerLogSink | undefined,
+): Parameters<typeof createSubmitTask>[1] {
+  return {
+    diagnostics,
+    activityLog,
+    refreshInstructions: profile.refreshInstructions,
+    mcpMutations: profile.mcpMutations,
+    observeStartingMcpServers: profile.observeStartingMcpServers,
   };
 }
 
@@ -2537,6 +2617,7 @@ function createAbortTask(
   diagnostics: ServerDiagnosticSink | undefined,
   activityLog: ServerLogSink | undefined,
   withdrawPendingInbox: OpenCodeInboxRunPort["withdrawPendingInbox"],
+  askHuman: WorkbenchAskHumanRun | undefined,
 ): OpenCodeRunPort["abortTask"] {
   return async (runId): Promise<boolean> => {
     const run = readyRun(runId);
@@ -2553,6 +2634,7 @@ function createAbortTask(
       await settledWithin(dispatch.settled, AbortSignal.timeout(ABORT_SETTLEMENT_TIMEOUT_MS));
     }
     try {
+      const retired = retireInterruptedQuestion(askHuman, diagnostics, runId);
       // The whole native session tree: a background child keeps running when only the parent is
       // interrupted, and its end would start another turn of the parent (`interruptNativeTree`).
       const stopped = await interruptNativeTree(run.client, nativeSessionTree(run, run.sessionId), {
@@ -2573,7 +2655,11 @@ function createAbortTask(
       } else {
         run.runtimeAdapter.cancelTurn();
       }
-      return stopped.settled && run.ready;
+      const retiredInTime = await settledWithin(
+        retired,
+        AbortSignal.timeout(ABORT_SETTLEMENT_TIMEOUT_MS),
+      );
+      return retiredInTime === true && stopped.settled && run.ready;
     } catch (error) {
       recordCompositionDisposalFailure(diagnostics, runId, "task-abort", error);
       run.runtimeAdapter.cancelTurn();
@@ -2582,6 +2668,20 @@ function createAbortTask(
       run.interruptSeq += 1;
     }
   };
+}
+
+async function retireInterruptedQuestion(
+  askHuman: WorkbenchAskHumanRun | undefined,
+  diagnostics: ServerDiagnosticSink | undefined,
+  runId: string,
+): Promise<boolean> {
+  try {
+    await askHuman?.interrupt();
+    return true;
+  } catch (error) {
+    recordCompositionDisposalFailure(diagnostics, runId, "task-abort", error);
+    return false;
+  }
 }
 
 function createQuestionRunPort(
@@ -2743,8 +2843,7 @@ async function disposeRun(
     releaseRunRelays(input, runId);
     if (!(await drained)) return false;
     if (run === undefined) return true;
-    if (!currentDisposal(runs, run, signal)) return false;
-    await run.runtimeAdapter?.close();
+    if (!(await closeDisposingRun(input, runs, run, signal, settlement))) return false;
     if (!currentDisposal(runs, run, signal)) return false;
     finalizeComposedRun(input, runs, run, settlement);
     removeRunRoot(input, run);
@@ -2753,6 +2852,20 @@ async function disposeRun(
     recordCompositionDisposalFailure(input.diagnostics, runId, "run-dispose", error);
     return false;
   }
+}
+
+async function closeDisposingRun(
+  input: OpenCodeRuntimeCompositionInput,
+  runs: Map<string, PreparedRun>,
+  run: PreparedRun,
+  signal?: AbortSignal,
+  settlement?: OpenCodeLifecycleSettlement,
+): Promise<boolean> {
+  if (!currentDisposal(runs, run, signal)) return false;
+  await run.runtimeAdapter?.close();
+  if (!currentDisposal(runs, run, signal)) return false;
+  await input.askHuman?.close(settlement?.stopOrigin === "app-shutdown");
+  return true;
 }
 
 function finalizeComposedRun(
@@ -3197,6 +3310,7 @@ function nativeMcpAdmission(
     relays: checks.relays,
     managed: hostManagesMcp(input),
     grantedServers: input.mcpGrantedServers,
+    askHumanServer: input.askHuman?.mcp.definition,
     platform: input.mcpPlatform,
     sandboxed: isolationWithholdsShell(input.toolIsolation),
   });
@@ -4152,12 +4266,28 @@ async function handshake(
       return { ok: false, reason: "preparation-missing" };
     }
     bindHandshakenRuntime(run, client, adapter, result.sessionId);
+    bindAskHumanNative(input.askHuman, run, runs, client, result.sessionId);
     return { ok: true };
   } catch (error) {
     recordCompositionDisposalFailure(input.diagnostics, request.runId, "handshake", error);
     await closeFailedHandshakeAdapter(input.diagnostics, request.runId, adapter);
     return { ok: false, reason: "readiness-failed" };
   }
+}
+
+function bindAskHumanNative(
+  askHuman: WorkbenchAskHumanRun | undefined,
+  run: PreparedRun,
+  runs: Map<string, PreparedRun>,
+  client: OpenCodeV2HttpClient,
+  sessionId: string,
+): void {
+  askHuman?.bind({
+    sessionId,
+    client,
+    current: () =>
+      run.ready && run.interruptSeq % 2 === 0 && handshakeMayBind(runs, run, undefined),
+  });
 }
 
 /**

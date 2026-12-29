@@ -1,5 +1,6 @@
 "use client";
 
+import { askHumanScopeId } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import { CodingRunAgentModelsNotice } from "./CodingRunAgentModelsNotice";
 import { CodingRunProjectAgentsNotice } from "./CodingRunProjectAgentsNotice";
 import { requestCodingAppSessionReinspection } from "@/lib/coding-app-session-client";
@@ -19,6 +20,12 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { CodingEarlierRunNotes, CodingShownRunNote } from "./CodingWorkbenchRunNote";
 import { lastRunAction } from "./codingWorkbenchRecovery";
 import { useReportWorkbenchAttention } from "../../context/WsContext";
+import {
+  useRestartDraft,
+  type DraftController,
+  type DraftDestination,
+} from "../../ask-human/useRestartDraft";
+import { AskHumanWindow } from "../../ask-human/AskHumanWindow";
 import type {
   ClientCodingWorkbenchActivationTrigger,
   ClientCodingWorkbenchStartBlocker,
@@ -2113,6 +2120,13 @@ export function CodingWorkbenchWindow({
       context={{ state, activeWorkspace, runWorkspace, history, location, selectedBranch }}
     />
   );
+  const askHuman = useWorkbenchAskHumanScope(
+    runtimeState.run.value,
+    history,
+    activeWorkspace.activeInstance,
+    repositoryRoot,
+  );
+  const recovery = useWorkbenchRecovery(askHuman, runtimeState.mutation, draftKey);
   const content = (
     <CodingWorkbenchOpenFileProvider
       root={referenceRootOf(shownRunScope(state, runWorkspace), activeWorkspace, repositoryRoot)}
@@ -2121,6 +2135,7 @@ export function CodingWorkbenchWindow({
       <ColumnReportContext.Provider value={columnReport}>
         <ModelSpeedReadingProvider modelKey={speedModelKey(state)}>
           <WorkbenchContent
+            askHuman={recovery}
             shell={shell}
             history={history}
             onOpenHistory={onOpenHistory}
@@ -2181,6 +2196,7 @@ export function CodingWorkbenchWindow({
     onSelectRepository,
     onOpenHistory,
     earlierDraftRecovery,
+    <AskHumanWindow {...askHuman} suspended={false} noticeOnly />,
   );
 }
 
@@ -2272,6 +2288,7 @@ function workbenchWithHistory(
   onSelectRepository: (root: string) => void,
   onOpenHistory: () => void,
   earlierDraftRecovery: ReactNode,
+  liveRunNotice: ReactNode,
 ): ReactNode {
   // Hide the entire live surface, including its effects, while retaining unsent draft files.
   // The preview has no editor provider, composer, run actions or live tool controls.
@@ -2287,6 +2304,7 @@ function workbenchWithHistory(
           error={history.error}
           retry={history.retry}
           earlierDraftRecovery={earlierDraftRecovery}
+          liveRunNotice={liveRunNotice}
           onHistory={onOpenHistory}
           onClose={(): void => {
             onSelectRepository(activeWorkspace.activeInstance?.repositoryRoot ?? "");
@@ -2782,6 +2800,7 @@ function NewWorkbenchButton({ onOpen }: { readonly onOpen: (() => void) | undefi
 }
 
 interface WorkbenchContentProps {
+  readonly askHuman: ComponentProps<typeof AskHumanWindow>;
   readonly shell: RefObject<HTMLElement | null>;
   readonly history: CodingTaskSession;
   readonly onOpenHistory: () => void;
@@ -3545,6 +3564,25 @@ function WorkbenchFrameBody({
   );
 }
 
+function restartChoiceOf(props: WorkbenchColumnsInput["askHuman"]): DraftController["choice"] {
+  return props.editor?.choice;
+}
+function savedAnswerOf(
+  props: WorkbenchColumnsInput["askHuman"],
+): NonNullable<DraftController["source"]>["card"] | undefined {
+  return props.editor?.source?.card;
+}
+
+function hostsRecoveryButton({ state, askHuman }: WorkbenchColumnsInput): boolean {
+  const snapshot = state.run.value;
+  return (
+    snapshot?.state === "recovery-required" &&
+    snapshot.noteClosed !== true &&
+    snapshot.retryUnavailable === undefined &&
+    snapshot.runId === askHuman.editor?.choice?.runId
+  );
+}
+
 function WorkbenchNotices({ columns }: { readonly columns: WorkbenchColumnsInput }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const setupStep = useWorkbenchModelSetupStep();
@@ -3593,6 +3631,68 @@ interface WorkbenchHeaderMenuProps {
   readonly openPanel: (panel: FramePanel) => void;
 }
 
+function matchesVisibleTask(
+  history: CodingTaskSession,
+  actualRun: CodingWorkbenchRuntimeState["run"]["value"],
+): boolean {
+  if (!history.visibleRun) return true;
+  const selected = history.detail?.task.id;
+  const conversation = actualRun?.conversationId;
+  return selected === undefined || actualRun === undefined || selected === conversation;
+}
+
+function workbenchAskHumanScope(
+  actualRun: CodingWorkbenchRuntimeState["run"]["value"],
+  history: CodingTaskSession,
+): ComponentProps<typeof AskHumanWindow> {
+  const selected = history.detail?.task;
+  const hidden = { surface: "workbench" as const, scopeId: undefined, live: false };
+  if (!matchesVisibleTask(history, actualRun)) return hidden;
+  if (actualRun && activeRunState(actualRun.state)) {
+    if (!history.visibleRun && actualRun.conversationId !== selected?.id) return hidden;
+    return conversationWindow(actualRun.conversationId, actualRun.runId, true);
+  }
+  return conversationWindow(selected?.id, selected?.latestRunId, false);
+}
+
+function conversationWindow(
+  conversationId: string | undefined,
+  runId: string | undefined,
+  live: boolean,
+): ComponentProps<typeof AskHumanWindow> {
+  const scopeId =
+    conversationId === undefined
+      ? undefined
+      : askHumanScopeId({ surface: "workbench", conversationId });
+  return { surface: "workbench", scopeId, runId, live };
+}
+
+function useWorkbenchAskHumanScope(
+  actualRun: CodingWorkbenchRuntimeState["run"]["value"],
+  history: CodingTaskSession,
+  instance: ActiveWorkspaceApi["activeInstance"],
+  repositoryRoot: string | null,
+): ComponentProps<typeof AskHumanWindow> {
+  const workspaceKey = instance?.workspaceId ?? JSON.stringify([repositoryRoot]);
+  const { scopeId, runId, live } = workbenchAskHumanScope(actualRun, history);
+  const [held, setHeld] = useState<{
+    readonly workspaceKey: string;
+    readonly window: ComponentProps<typeof AskHumanWindow>;
+  }>();
+  useEffect(() => {
+    setHeld((previous) => {
+      if (scopeId === undefined)
+        return previous?.workspaceKey === workspaceKey ? previous : undefined;
+      return { workspaceKey, window: { surface: "workbench", scopeId, runId, live } };
+    });
+  }, [scopeId, runId, live, workspaceKey]);
+  // History can clear the selected task while a preview opens. Keep the card hidden as long as
+  // the working context is the same, and release it when an accepted workspace replaces it.
+  if (scopeId === undefined && held?.workspaceKey === workspaceKey)
+    return { ...held.window, suspended: true };
+  return { surface: "workbench", scopeId, runId, live };
+}
+
 function WorkbenchHeader({
   schedules,
   ...menu
@@ -3623,6 +3723,7 @@ function WorkbenchHeader({
         panel={schedules}
         onPlanned={setPlanned}
       />
+      <AskHumanWindow {...columns.askHuman} retryInNote={hostsRecoveryButton(columns)} />
       <ApprovedSkillsReadNotice status={columns.skills.status} retry={columns.skills.retry} />
     </header>
   );
@@ -4191,25 +4292,103 @@ interface WorkbenchColumnDraft {
   readonly addLineReference: AddLineReference | null;
 }
 
+const EMPTY_RESTART_TARGET: DraftDestination = {
+  empty: () => false,
+  write: () => undefined,
+  focus: () => undefined,
+};
+
+function useWorkbenchRecovery(
+  windowProps: ComponentProps<typeof AskHumanWindow>,
+  mutation: CodingWorkbenchMutationState,
+  draftKey: string | undefined,
+): ComponentProps<typeof AskHumanWindow> {
+  const [target, setTarget] = useState<DraftDestination>();
+  const verified = useRestartDraft("workbench", windowProps.scopeId, {
+    ...(target ?? EMPTY_RESTART_TARGET),
+    token: JSON.stringify([draftKey, target?.token]),
+  });
+  useSentInformation(mutation, verified);
+  return { ...windowProps, editor: verified, bindComposer: setTarget };
+}
+
+function recordDraftClear(
+  change: (next: string) => void,
+  controller: DraftController | undefined,
+): (text: string) => void {
+  return (text: string): void => {
+    if (text === "") controller?.clear();
+    change(text);
+  };
+}
+
+function useBoundInformationEditor(
+  props: WorkbenchColumnsProps,
+  field: SummaryDraft,
+  handle: RefObject<ComposerHandle | null>,
+  owned: boolean,
+): void {
+  const { askHuman, history, activeWorkspace, state } = props;
+  const token = JSON.stringify([
+    activeWorkspace.activeBinding?.workspaceId,
+    history.detail?.task.id,
+    summaryWorkspaceKey(props),
+    field.active,
+    state.run.value?.runId,
+  ]);
+  const locked =
+    owned ||
+    props.composerHasFiles ||
+    askHuman.live ||
+    askHuman.suspended ||
+    !savedDraftRead(props.draftPersistence) ||
+    draftBaseLoading(field.persistence);
+  const bind = askHuman.bindComposer;
+  const editor = useMemo(
+    (): DraftDestination => ({
+      token,
+      empty: () => !locked && field.text.length === 0,
+      write: field.change,
+      focus: () => handle.current?.focus(),
+    }),
+    [token, locked, field.text, field.change, handle],
+  );
+  useLayoutEffect(() => {
+    bind?.(editor);
+    return (): void => {
+      bind?.(undefined);
+    };
+  }, [bind, editor]);
+}
+
+function useSentInformation(mutation: CodingWorkbenchMutationState, editor: DraftController): void {
+  const submitted = useRef<ReturnType<DraftController["submitting"]>>(undefined);
+  useEffect(() => {
+    if (consumesTaskIntent(mutation)) {
+      submitted.current ??= editor.submitting();
+      return;
+    }
+    const finish = submitted.current;
+    submitted.current = undefined;
+    if (!finish) return;
+    if (sendSucceeded(mutation)) finish.sent();
+    else finish.rejected();
+  }, [mutation, editor]);
+}
+
 function useWorkbenchColumnDraft(
   props: WorkbenchColumnsProps,
   issuePending: boolean,
 ): WorkbenchColumnDraft {
-  const {
-    state,
-    history,
-    authority,
-    taskIntent: savedTaskIntent,
-    onTaskIntentChange: setSavedTaskIntent,
-  } = props;
+  const { state, history, authority } = props;
   const composerHandle = useRef<ComposerHandle | null>(null);
   const draftSettlement = useDraftSettlement(state.mutation);
   const summaryTarget = summaryWorkspaceKey(props);
   const inComposer = useInComposer(composerHandle);
   const summaryDraft = useBoundSummaryDraft(
     summaryTarget,
-    savedTaskIntent,
-    setSavedTaskIntent,
+    props.taskIntent,
+    props.onTaskIntentChange,
     () => composerHandle.current?.focus(),
     inComposer || !savedDraftRead(props.draftPersistence),
     props.draftController,
@@ -4218,6 +4397,7 @@ function useWorkbenchColumnDraft(
   useClearTaskIntentOnMutationSuccess(state.mutation, summaryDraft);
   const composerBusy = composerDraftOwned(issuePending || history.newTaskWaiting === true, state);
   const draftOwned = history.draftHeld === true || composerBusy;
+  useBoundInformationEditor(props, summaryDraft, composerHandle, draftOwned);
   const configurationLocked =
     history.draftHeld === true || startConfigurationLocked(state, authority.pending, issuePending);
   const addLineReference = useAddLineReference(
@@ -4234,7 +4414,7 @@ function useWorkbenchColumnDraft(
     taskIntent,
     onTaskIntentChange,
     canOfferSummaryDraft:
-      savedTaskIntent.trim() === "" && !props.composerHasFiles && !summaryDraft.active,
+      props.taskIntent.trim() === "" && !props.composerHasFiles && !summaryDraft.active,
     draftOwned,
     composerBusy,
     configurationLocked,
@@ -4651,7 +4831,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       temporaryDraft={summaryDraft.active}
       onAttachmentsPresent={props.onComposerFiles}
       taskIntent={taskIntent}
-      onTaskIntentChange={onTaskIntentChange}
+      onTaskIntentChange={recordDraftClear(onTaskIntentChange, props.askHuman.editor)}
       actions={taskActions.composer}
       promptInputs={offeredCodingWorkbenchPromptInputs(state)}
       referenceRoot={referenceRootOf(
@@ -4910,6 +5090,8 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                   run={{
                     state: taskBranchMove === null ? state : { ...state, canRetry: false },
                     taskIntent,
+                    savedAnswer: savedAnswerOf(props.askHuman),
+                    restartChoice: restartChoiceOf(props.askHuman),
                     composerHandle,
                     actions: draftSending.actions,
                     expectedRoot: repositoryRoot,

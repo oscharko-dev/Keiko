@@ -31,7 +31,9 @@ import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { handleSendDesktopChat } from "./chat-handlers.js";
 import { handleUpdateChat } from "./store-handlers.js";
 import { deriveChatGroundingScopeIdentity } from "./store/chat-grounding-scope-identity.js";
-import { mockRequest, mockResponse } from "./_support.js";
+import { deferred, mockRequest, mockResponse } from "./_support.js";
+import { productAskHuman } from "./ask-human/product.js";
+import { bindRequestStreamAuthority } from "./sse-write.js";
 import type { RouteContext } from "./routes.js";
 import { jiraChatActorDigest } from "./atlassian/jiraPodAccess.js";
 import { handleDecideChatWriteApproval } from "./atlassian/chatWriteApprovalRoutes.js";
@@ -72,6 +74,13 @@ import { seedPermissiveJiraTemplates } from "../../../tests/support/jira-test-te
 // jiraChatCatalogRuntime.test.ts and codingJiraPodBinding.test.ts, and the base round here is
 // pinned as production offers it, without `jira_attach`.
 const releaseScope = vi.hoisted(() => ({ attachmentsOn: false }));
+const informationFeature = vi.hoisted(() => ({ enabled: false }));
+vi.mock("@oscharko-dev/keiko-contracts/runtime/ask-human", async (load) => ({
+  ...(await load<typeof import("@oscharko-dev/keiko-contracts/runtime/ask-human")>()),
+  get ASK_HUMAN_PRODUCT_ENABLED(): boolean {
+    return informationFeature.enabled;
+  },
+}));
 vi.mock("@oscharko-dev/keiko-contracts/runtime/atlassian-connectors", async (importOriginal) => {
   const original =
     await importOriginal<
@@ -89,13 +98,15 @@ const POD = "d5f5681e-ce98-4c3c-b27e-51d707c9d018";
 const CORRELATION = "combined-chat-proof";
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
+  informationFeature.enabled = false;
   for (const close of cleanup.splice(0)) await close();
   vi.restoreAllMocks();
 });
 interface Options {
   readonly demandDiscovery?: boolean;
   readonly jiraAction?: {
-    readonly canonicalId: "keiko.jira.draft" | "keiko.jira.attach" | "keiko.jira.update.myself";
+    readonly canonicalId:
+      "keiko.jira.draft" | "keiko.jira.attach" | "keiko.jira.comment" | "keiko.jira.update.myself";
     readonly arguments: () => Record<string, unknown>;
   };
   readonly reasoningHistory?: "required-with-tools" | undefined;
@@ -1990,4 +2001,94 @@ describe("combined Jira review admission parity", () => {
       await settlePendingJira(f, pending);
     }
   });
+});
+
+it("offers Ask Human beside Jira and MCP in the bound turn without treating Yes as consent", async () => {
+  informationFeature.enabled = true;
+  const comment = { issueKey: "KEIKO-1", body: "Synthetic comment requiring consent." };
+  const f = fixture({
+    write: true,
+    jiraAction: { canonicalId: "keiko.jira.comment", arguments: () => comment },
+    steps: (round) =>
+      [
+        {
+          canonicalId: "keiko.askhuman.request",
+          args: {
+            kind: "needs_source",
+            question: "Which version is in the private guide?",
+            why: "The report needs it.",
+          },
+        },
+        { canonicalId: "keiko.jira.comment", args: comment },
+      ].at(round - 1),
+  });
+  const product = productAskHuman(f.deps);
+  if (product === undefined) throw new Error("Missing enabled Ask Human owner.");
+  const requested = deferred<undefined>();
+  const off = product.observe((): void => {
+    requested.resolve(undefined);
+  });
+  const ctx = context({
+    chatId: f.chatId,
+    projectPath: f.root,
+    modelId: MODEL,
+    content: "Check the version.",
+    clientTurnId: "mixed-information-turn",
+    memory: { enabled: false, budgetTokens: 0, mode: "governed-assist", context: {} },
+  });
+  bindRequestStreamAuthority(ctx.req, () => true, "fixture-browser");
+  const completed = handleSendDesktopChat(ctx, f.deps);
+  try {
+    await Promise.race([
+      requested.promise,
+      completed.then(() => {
+        throw new Error("The shared Chat turn did not request information.");
+      }),
+    ]);
+    const [card] = await product.store.cards({ surface: "chat", scopeId: f.chatId });
+    if (card === undefined) throw new Error("Missing Chat card.");
+    const catalog = f.calls[0]?.toolCatalog;
+    if (catalog?.kind !== "bound") throw new Error("Missing the shared bound catalog.");
+    expect(catalog.projection.tools.map(({ alias }) => alias)).toEqual(
+      expect.arrayContaining(["ask_human", "jira_comment"]),
+    );
+    expect(catalog.projection.tools.some(({ alias }) => alias.includes("_get_status_"))).toBe(true);
+    expect(
+      await product.respond(
+        {
+          surface: "chat",
+          scopeId: f.chatId,
+          requestId: card.requestId,
+          correlationId: CORRELATION,
+        },
+        { action: "answer", text: "Yes." },
+        () => true,
+      ),
+    ).toEqual({ accepted: true });
+    const approval = await Promise.race([
+      pendingWrite(f, "jira-chat-write"),
+      completed.then(() => {
+        throw new Error("The requested write did not await separate consent.");
+      }),
+    ]);
+    expect(f.calls.at(-1)?.messages.find(({ role }) => role === "tool")?.content).toContain(
+      '"authority":"none"',
+    );
+    expect(f.effects).toEqual([]);
+    expect(
+      (
+        await handleDecideChatWriteApproval(
+          context(
+            { decision: "reject", actionDigest: approval.actionDigest },
+            { approvalId: approval.approvalId },
+          ),
+          f.deps,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await completed).status).toBe(200);
+    expect(f.effects).toEqual([]);
+  } finally {
+    off();
+  }
 });

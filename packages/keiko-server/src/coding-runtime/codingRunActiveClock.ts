@@ -76,6 +76,13 @@ export class CodingRunActiveClock {
   }
 }
 
+const expiredRuns = new WeakSet<AbortSignal>();
+
+/** Distinguish the issued run deadline from Stop, sign-out and process disposal. */
+export function isRuntimeDeadline(signal: AbortSignal | undefined): boolean {
+  return signal !== undefined && expiredRuns.has(signal);
+}
+
 // A run whose time is up just as it pauses is looked at again after this long, not at once.
 const RUN_EXPIRY_RECHECK_MIN_MS = 1_000;
 
@@ -99,7 +106,10 @@ export function armRunExpiry(
       const nowMs = now();
       const leftMs = deadlineMs(nowMs) - nowMs;
       if (leftMs > 0) arm(Math.max(RUN_EXPIRY_RECHECK_MIN_MS, leftMs));
-      else controller.abort();
+      else {
+        expiredRuns.add(controller.signal);
+        controller.abort();
+      }
     }, delayMs);
     timeout.unref();
   };

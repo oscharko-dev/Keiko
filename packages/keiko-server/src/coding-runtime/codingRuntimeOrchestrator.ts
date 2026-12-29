@@ -5738,7 +5738,7 @@ export class CodingRuntimeOrchestrator {
     if (cause !== undefined) this.shutdownStopCause = { runId: current.runId, cause };
     let result: CodingRuntimeOrchestratorResult;
     try {
-      result = await this.end("stop", current.runId, { requestId: current.runId });
+      result = await this.end("stop", current.runId, { requestId: current.runId }, "app-shutdown");
     } finally {
       this.shutdownStopCause = undefined;
     }
@@ -7607,6 +7607,7 @@ export class CodingRuntimeOrchestrator {
     kind: "stop" | "takeover",
     runId: string,
     input: unknown,
+    origin?: "app-shutdown",
   ): Promise<CodingRuntimeOrchestratorResult> {
     const parsed = this.parseEndRequest(kind, input);
     const current = this.current();
@@ -7622,7 +7623,7 @@ export class CodingRuntimeOrchestrator {
     // promise inside the serial lane, so a promise nobody resolves would queue every later operation.
     let completed: CodingRuntimeOrchestratorResult = this.fail("runtime-failed");
     try {
-      const result = await this.executeEndRequest(kind, current.runId);
+      const result = await this.executeEndRequest(kind, current.runId, origin);
       completed = this.completeEndRequest(kind, runId, result);
     } catch (error) {
       // The turn may already have yielded to this end. Recover here, outside the serial
@@ -7756,11 +7757,13 @@ export class CodingRuntimeOrchestrator {
   private async executeEndRequest(
     kind: "stop" | "takeover",
     runId: string,
+    origin: "app-shutdown" | undefined,
   ): Promise<Awaited<ReturnType<CodingRuntimeManager["stop"]>> | undefined> {
     try {
-      return kind === "stop"
+      if (kind === "takeover") return await this.deps.manager.takeover(runId);
+      return origin === undefined
         ? await this.deps.manager.stop(runId)
-        : await this.deps.manager.takeover(runId);
+        : await this.deps.manager.stop(runId, "cancelled", origin);
     } catch (error) {
       recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "stop-failed", error);
       this.recordEndRequestException(runId);

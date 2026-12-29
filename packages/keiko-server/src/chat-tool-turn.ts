@@ -1,3 +1,8 @@
+import { chatExecutionTime, releaseChatExecutionTime } from "./ask-human/execution-clock.js";
+import { ASK_HUMAN_CHAT_TOOL_ID } from "./ask-human/chat-catalog.js";
+import { retireFinishedChatInformation } from "./ask-human/chat-lifecycle.js";
+import type { ProductAskHuman } from "./ask-human/product.js";
+import { bindWithAskHuman, withAskHumanProjection } from "./ask-human/chat-supplement.js";
 import {
   KEIKO_INVENTORY_CALL_ID_PREFIX,
   KNOWLEDGE_DOCUMENTS_TOOL_ID,
@@ -328,6 +333,16 @@ export function transcriptReportsToolAction(exchanges: readonly ChatToolExchange
 }
 type ModelAttempt = NonNullable<GatewayCallRequest["attemptAdmission"]>;
 type ChatRoundCatalog = Pick<ManagedProviderCatalog<CatalogConsumer>, "catalog" | "projection">;
+function turnCatalog(
+  managed: ChatRoundCatalog,
+  deps: Pick<UiHandlerDeps, "chatGitHubSupplement" | "chatAskHumanSupplement">,
+): ChatRoundCatalog {
+  return withAskHumanProjection(
+    withGitHubProjection(managed, deps.chatGitHubSupplement),
+    deps.chatAskHumanSupplement,
+  );
+}
+
 type ChatCatalogBind<Context extends ToolConsumerContext> = (
   context: Context,
   budget: ReturnType<typeof createHarnessCatalogBudget>["port"],
@@ -353,6 +368,8 @@ export interface ChatToolTurnOptions<Context extends ToolConsumerContext> {
     | "activityLog"
     | "diagnostics"
     | "chatGitHubSupplement"
+    | "chatAskHumanSupplement"
+    | "chatAskHumanBrowserCurrent"
   > &
     Partial<Pick<UiHandlerDeps, "redactor">>;
   readonly message: ChatMessage;
@@ -381,6 +398,7 @@ export interface ChatToolTurnOptions<Context extends ToolConsumerContext> {
   readonly finalizeInvocation?: (actionId: string) => void;
   /** Await private lifetime cleanup when this turn ends, retaining it across adopted retries. */
   readonly finalizeTurn?: () => Promise<void>;
+  readonly askHumanOwner?: ProductAskHuman;
   readonly selectTools?: (
     identities: readonly string[],
   ) => Promise<ChatToolCatalogSelection<Context>>;
@@ -445,6 +463,7 @@ function usableModelObservation(
     origin !== "runtime" &&
     exchange.result?.status === "completed" &&
     exchange.result.data !== null &&
+    exchange.result.toolRef?.canonicalId !== ASK_HUMAN_CHAT_TOOL_ID &&
     (exchange.mutationOutcome === undefined || exchange.mutationOutcome === "succeeded")
   );
 }
@@ -616,14 +635,13 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   /** Transcript exchanges when that answer was given; any later exchange makes it stale. */
   private uncorrectedExchangeCount = 0;
   protected constructor(private readonly options: ChatToolTurnOptions<Context>) {
-    const github = options.deps.chatGitHubSupplement;
-    this.baseManaged = withGitHubProjection(options.managed, github);
+    this.baseManaged = turnCatalog(options.managed, options.deps);
     this.managed = this.baseManaged;
     this.toolDefinitions = gatewayToolDefinitions(
       this.managed.catalog,
       this.managed.projection.profile,
     );
-    this.instruction = chatToolInstructions(options.guidance, github);
+    this.instruction = chatToolInstructions(options.guidance, options.deps.chatGitHubSupplement);
     this.installWriteConsent();
     this.context = {
       ...options.context,
@@ -659,7 +677,10 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
       ...this.context,
       counters: this.counters,
       limits: this.limits,
-      now: Date.now,
+      now: chatExecutionTime(
+        options.askHumanOwner ?? options.deps.chatAskHumanSupplement?.product,
+        this.context.runId,
+      ),
       deadlineAt: Date.parse(this.context.deadlineAt),
     });
   }
@@ -733,10 +754,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
       this.context.signal.throwIfAborted();
       const binder = selection.bind(this.context, this.budget.port, this.invocationRegistry);
       const offered = binder.offer();
-      const managed = withGitHubProjection(
-        selection.managed,
-        this.options.deps.chatGitHubSupplement,
-      );
+      const managed = turnCatalog(selection.managed, this.options.deps);
       this.admitBinding(managed, offered, identities);
       const definitions = gatewayToolDefinitions(managed.catalog, managed.projection.profile);
       const tools = offeredDefinitions(managed, definitions, offered);
@@ -851,9 +869,32 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     }
     await Promise.all([pending?.close(), selected?.close(), prepared?.close()]);
   }
+  private async retireInformationRequest(): Promise<void> {
+    const { askHumanOwner, deps, message, correlationId } = this.options;
+    try {
+      await retireFinishedChatInformation(
+        askHumanOwner ?? deps.chatAskHumanSupplement?.product,
+        {
+          surface: "chat",
+          scopeId: message.chatId,
+          runId: this.context.runId,
+          correlationId,
+        },
+        this.context.signal,
+        deps.chatAskHumanBrowserCurrent,
+      );
+    } catch (error) {
+      reportTurnFailure(this.options, error, "chat.tool-turn.finalize");
+    }
+  }
   private async finalizeTurn(): Promise<void> {
     this.finished = true;
     for (const listener of this.finishedListeners.splice(0)) listener();
+    releaseChatExecutionTime(
+      this.options.askHumanOwner ?? this.options.deps.chatAskHumanSupplement?.product,
+      this.context.runId,
+    );
+    await this.retireInformationRequest();
     try {
       await this.releaseToolSelection();
     } catch (error) {
@@ -1358,7 +1399,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     this.activeRequest = request;
     let keepSelection = false;
     const cancel = (): void => {
-      this.abortController.abort();
+      this.abortController.abort(signal.reason);
     };
     signal.addEventListener("abort", cancel, { once: true });
     if (signal.aborted) cancel();
@@ -2556,7 +2597,10 @@ export interface ConnectedFolderTurnReadout {
 export function bindChatToolCatalog<Consumer extends CatalogConsumer>(options: {
   readonly deps: Pick<
     UiHandlerDeps,
-    "diagnostics" | "chatGitHubSupplement" | "chatRetainsGitHubObservations"
+    | "diagnostics"
+    | "chatGitHubSupplement"
+    | "chatRetainsGitHubObservations"
+    | "chatAskHumanSupplement"
   >;
   readonly managed: ManagedProviderCatalog<Consumer>;
   readonly context: Consumer["context"];
@@ -2586,12 +2630,12 @@ export function bindChatToolCatalog<Consumer extends CatalogConsumer>(options: {
       options.invocationRegistry ?? createCodingToolInvocationRegistry({ now: Date.now }),
   };
   const github = deps.chatGitHubSupplement;
-  if (github !== undefined) return bindWithGitHub(managed, input, runtime, github);
+  const askHuman = deps.chatAskHumanSupplement;
+  const bind: typeof createCatalogToolBinder = (given, composition) =>
+    bindWithAskHuman(given, composition, askHuman);
+  if (github !== undefined) return bindWithGitHub(managed, input, runtime, github, bind);
   const retained = deps.chatRetainsGitHubObservations;
-  return createCatalogToolBinder(
-    retained === undefined ? input : withoutWritesAfterGitHub(input, retained),
-    runtime,
-  );
+  return bind(retained === undefined ? input : withoutWritesAfterGitHub(input, retained), runtime);
 }
 
 type ClaimKind =

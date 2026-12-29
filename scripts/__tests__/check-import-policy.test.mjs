@@ -194,6 +194,26 @@ describe("checkArchitectureImportPolicy", () => {
     ]);
   });
 
+  it("rejects subpaths of forbidden Ask Human core modules", async () => {
+    root = makeRoot("ask-human-import-policy-");
+    const specifiers = [
+      "dns/promises",
+      "inspector/promises",
+      "node:dns/promises",
+      "node:inspector/promises",
+    ];
+    writeText(
+      root,
+      "packages/keiko-ask-human/src/capabilities.ts",
+      specifiers.map((specifier) => `import ${JSON.stringify(specifier)};`).join("\n"),
+    );
+    const violations = await checkArchitectureImportPolicy(root);
+    expect(violations.map(({ rule }) => rule)).toEqual(
+      specifiers.map(() => "adr-0188-ask-human-no-io"),
+    );
+    expect(violations.map(({ specifier }) => specifier).sort()).toEqual(specifiers.sort());
+  });
+
   it("counts the import-policy negative fixtures by rule", async () => {
     const counts = countImportPolicyViolationsByRule(
       await checkArchitectureImportPolicy(REPO_ROOT, { mode: "fixtures" }),
@@ -219,6 +239,7 @@ describe("checkArchitectureImportPolicy", () => {
       "adr-0185-provider-no-host": 5,
       "adr-0185-server-connector-runtime-package-export": 2,
       "adr-0186-standalone-connector-governed-egress": 3,
+      "adr-0188-ask-human-no-io": 6,
       "gen-arch-coding-runtime-restricted-egress": 1,
       "gen-perf-cli-001-cli-heavy-graphs-load-lazily": 1,
     });

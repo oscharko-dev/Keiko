@@ -1555,3 +1555,14 @@ original producer on 2026-12-28 on Linux x64 with Node 26.13.1, because it chang
 message catalogs. All nine Chromium cases passed, including the real-BFF outage case. The PNG bytes
 differ from the earlier set, which was captured on another platform. This remains updater fixture
 evidence, not Workbench acceptance.
+
+## Ask Human (#4954)
+
+The English and German message catalogs gained the Ask Human card. The updater evidence
+producer ran on macOS arm64 with Node 26.13.1 on 2026-12-29. All nine Chromium cases passed, including
+the real BFF outage. The three generated records now bind the current catalogs.
+The tracked reference screenshots come from the earlier Linux capture.
+
+The late-response labels changed both shared catalogs again. The same producer passed all nine
+Chromium cases on macOS arm64 on 2026-12-29. The three generated records track this revision.
+The Linux reference images still apply to this unchanged updater.

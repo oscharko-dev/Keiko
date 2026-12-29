@@ -8,7 +8,18 @@
  * `TimeoutError` that comes from anything else (a per-call or provider timeout that surfaces on a
  * signal) is therefore never mistaken for the turn's own deadline.
  */
+export const CHAT_TURN_STOPPED_BY_PERSON = "human stopped Chat turn";
+export const CHAT_REVIEW_AUTHORITY_LOST = "approval continuation authority lost";
+export const CHAT_REVIEW_LEASE_EXPIRED = "approval continuation expired";
+
 const DEADLINE_REASONS = new WeakSet();
+
+/** A detached card has the same authority cutoff whether the session watchdog or the turn fires first. */
+export function informationDeadlineReason(): DOMException {
+  const end = new DOMException("Chat information permission expired", "TimeoutError");
+  DEADLINE_REASONS.add(end);
+  return end;
+}
 
 /** `AbortSignal.timeout` whose abort reason is recorded as the turn's deadline. */
 export function chatTurnDeadlineSignal(milliseconds: number): AbortSignal {

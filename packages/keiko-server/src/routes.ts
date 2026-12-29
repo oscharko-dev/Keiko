@@ -200,6 +200,7 @@ import {
   WORKBENCH_STREAM_MULTIPLEX_PATH,
 } from "./workbench-stream-multiplex.js";
 import { CHAT_TURN_PAGE_ROUTES } from "./chat-turn-page.js";
+import { ASK_HUMAN_ROUTES } from "./ask-human/routes.js";
 import { BROWSER_APPROVAL_ROUTES } from "./coding-app-session/browserApprovalRoutes.js";
 import { handleGetUpdatePreflight, handlePostUpdatePreflightCheck } from "./update-preflight.js";
 import {
@@ -1959,6 +1960,7 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
   },
   ...GIT_COMMIT_DRAFT_ROUTE_GROUP,
   ...CHAT_WRITE_APPROVAL_ROUTE_GROUP,
+  ...ASK_HUMAN_ROUTES,
   ...JIRA_REPORT_ROUTE_GROUP,
   ...JIRA_DRAFT_ROUTE_GROUP,
   // #4351: a person's explicit pick of a chat model starts the one check of that model.

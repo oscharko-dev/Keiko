@@ -455,7 +455,8 @@ function buildProductionRuntimeManager(
     pause: (runId) => pauseProductionRuntime(context, runId),
     resume: (runId, requestedMode) => resumeProductionRuntime(context, runId, requestedMode),
     keepPauseHold: (runId) => context.lifetimes.authority(runId)?.keepPauseHold(runId),
-    stop: (runId, resultStatus) => stopProductionRuntime(runs, context, runId, resultStatus),
+    stop: (runId, resultStatus, origin) =>
+      stopProductionRuntime(runs, context, runId, resultStatus, origin),
     hold: (runId, resultStatus) => holdProductionRuntime(runs, context, runId, resultStatus),
     takeover: (runId) => settleProductionRuntime(context, runId, "takeover"),
     reconcile: (runId) => settleProductionRuntime(context, runId, "reconcile"),
@@ -698,11 +699,14 @@ async function stopProductionRuntime(
   context: ProductionRuntimeManagerContext,
   runId: string,
   resultStatus?: Parameters<CodingRuntimeManager["stop"]>[1],
+  origin?: Parameters<CodingRuntimeManager["stop"]>[2],
 ): ReturnType<CodingRuntimeManager["stop"]> {
   const manager = context.lifetimes.manager(runId);
   if (manager === undefined) return releaseUnlaunchedRun(runs, context, runId);
   const startingAuthority = context.lifetimes.interruptStart(runId);
-  const result = await manager.stop(runId, resultStatus);
+  const result = await (origin === undefined
+    ? manager.stop(runId, resultStatus)
+    : manager.stop(runId, resultStatus, origin));
   if (result.ok) {
     captureTerminalResult(context, manager, runId);
     await abandonUnlaunchedRuntime(context, runId, startingAuthority);

@@ -3513,3 +3513,26 @@ The `diagnostic-readiness-notice` stage starts when the browser shows the inform
 about incomplete support reports. It settles when the message leaves the row. The stage carries
 its correlation id and display duration. The health diagnostics and report creation retain their
 own evidence.
+
+## Ask Human standalone edge
+
+`ask-human.standalone.edge` records standalone process startup and shutdown, HTTP bearer rotation,
+refused writer ownership, and refused local requests. The line carries a phase, a closed reason,
+the correlation id, and a structured failure kind when applicable. It never includes a host,
+port, header value, question, answer, credential, page link, page proof or file path. The shared
+Ask Human owner records request and resume state through `ask-human.request` in the same Activity Log.
+The request kind is `needs_internet` or `needs_source`. A person's refusal has the normal
+`declined` phase. An authenticated form that needs correction can redisplay a credential-floored
+draft. The draft stays in the response to the person and contributes no text to either operation.
+
+## Ask Human in the app
+
+`ask-human.settings` records changes to the paired browser's Ask Human setting. It carries the
+new setting and the correlation id. Changes apply before the next request commits. A decision on
+an already open request still uses the normal paired browser boundary.
+
+`ask-human.workbench` records `parked` when OpenCode has stopped after the durable request, `waking`
+when the request is settled and the live run can collect it, and `delivered` when the gateway
+observes a provider dispatch for the matching completed native tool result. The request id links these states to
+`ask-human.request` in the support timeline. The lines include the correlation id and carry no
+question, reference, answer, native history, or credential.

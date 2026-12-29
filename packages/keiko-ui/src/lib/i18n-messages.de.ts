@@ -1,5 +1,45 @@
 import type { MessageCatalog } from "./i18n-messages.en";
 export const DE_MESSAGES = {
+  "askHuman.name": "Ask Human",
+  "askHuman.open": "Information angefragt",
+  "askHuman.manual": "Lauf beendet. Antwort lokal speichern",
+  "askHuman.manualNote":
+    "Die Berechtigung für diesen Lauf ist abgelaufen. Deine Antwort bleibt hier. Du kannst sie für einen neuen Lauf prüfen, ändern und selbst senden.",
+  "askHuman.saveLocally": "Für neuen Lauf speichern",
+  "askHuman.savedNote":
+    "Der frühere Lauf ist beendet. Nur du kannst die Antwort als Entwurf übernehmen und senden.",
+  "askHuman.saved": "Antwort gespeichert",
+  "askHuman.closed": "Lauf beendet",
+  "askHuman.draft": "Antwort im Entwurf",
+  "askHuman.used": "In neuer Nachricht gesendet",
+  "askHuman.endedNote": "Dieser Lauf ist beendet. Du kannst diese Frage nicht mehr beantworten.",
+  "askHuman.answer": "Deine Antwort",
+  "askHuman.reading": "Deine Antwort wird geladen …",
+  "askHuman.again": "Erneut starten",
+  "askHuman.busy": "Deine Nachricht bleibt erhalten. Sende oder leere sie zuerst.",
+  "askHuman.ready": "Prüfe deinen Entwurf vor dem Senden.",
+  "askHuman.prepare":
+    "Mit „Erneut starten“ fügst du die Antwort in das Nachrichtenfeld ein. Du entscheidest, wann du sie sendest.",
+  "askHuman.sent": "Information gesendet",
+  "askHuman.refused": "Information verweigert",
+  "askHuman.dismissed": "Anfrage verworfen",
+  "askHuman.stopped": "Nachfragen beendet",
+  "askHuman.ended": "Anfrage beendet",
+  "askHuman.needs_internet": "Information aus dem Internet",
+  "askHuman.needs_source": "Information aus einer Quelle",
+  "askHuman.why": "Warum die Information nötig ist",
+  "askHuman.source": "Wo du suchen kannst",
+  "askHuman.entry": "Information einfügen",
+  "askHuman.send": "Information senden",
+  "askHuman.refuse": "Verweigern",
+  "askHuman.stop": "In diesem Lauf nicht mehr fragen",
+  "askHuman.rejected":
+    "Die Information konnte nicht gesendet werden. Prüfe den Text und versuche es erneut.",
+  "askHuman.unavailable": "Ask Human konnte nicht aktualisiert werden. Versuche es erneut.",
+  "askHuman.retry": "Erneut versuchen",
+  "askHuman.managed": "Integrierter Server",
+  "askHuman.enabled": "Aktiviert",
+  "askHuman.disabled": "Deaktiviert",
   "chat.pendingCancellation.unconfirmed":
     "Der Abbruch konnte nicht bestätigt werden. Versuche erneut, die Antwort zu stoppen.",
   "chat.pendingObservation.unknown":

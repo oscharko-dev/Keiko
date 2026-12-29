@@ -19,6 +19,7 @@ import type {
   CatalogToolHandlerBinding,
 } from "../tool-catalog/catalogToolPorts.js";
 import { requireDispatch } from "../tool-catalog/catalogToolErrors.js";
+import { primaryCatalogApproval } from "../tool-catalog/catalogPrimaryApproval.js";
 import type { ManagedProviderCatalog } from "../tool-catalog/managedProviderCatalog.js";
 import type { GitHubChatSource } from "./chatTurn.js";
 import {
@@ -191,21 +192,6 @@ function combinedConsumer<Primary extends CatalogConsumer>(
   };
 }
 
-function combinedApproval<Primary extends CatalogConsumer>(
-  primary: CatalogToolBinderInput<Primary>["approvalPort"],
-): CatalogToolBinderInput<Combined<Primary>>["approvalPort"] {
-  return {
-    available: (action, context) =>
-      !isGitHubCatalogAction(action) && primary.available(action, context),
-    request: (action, context) =>
-      isGitHubCatalogAction(action) ? Promise.resolve(undefined) : primary.request(action, context),
-    preflight: (action, context) =>
-      isGitHubCatalogAction(action)
-        ? Promise.resolve()
-        : (primary.preflight?.(action, context) ?? Promise.resolve()),
-  };
-}
-
 /**
  * For a turn without an active GitHub scope. Earlier GitHub content can still be before the model,
  * through the stored history, after the Pod was unbound or became unavailable. The primary
@@ -234,12 +220,13 @@ export function bindWithGitHub<Primary extends CatalogConsumer>(
   primary: CatalogToolBinderInput<Primary>,
   options: CatalogToolBinderOptions<Primary>,
   github: GitHubChatSource,
+  bind: typeof createCatalogToolBinder = createCatalogToolBinder,
 ): CatalogToolBinder {
   const active = github.active();
   // Preserve the projection identity even if a pending reservation was revoked before binding.
   const combined = withGitHubProjection(initial, github);
   if (active === undefined) {
-    return createCatalogToolBinder(
+    return bind(
       {
         ...withoutWritesAfterGitHub(primary, github.retainsObservations),
         projection: combined.projection,
@@ -248,7 +235,7 @@ export function bindWithGitHub<Primary extends CatalogConsumer>(
     );
   }
   const context = active.context;
-  return createCatalogToolBinder<Combined<Primary>>(
+  return bind<Combined<Primary>>(
     {
       ...primary,
       projection: combined.projection,
@@ -260,7 +247,10 @@ export function bindWithGitHub<Primary extends CatalogConsumer>(
       ],
       consumerPort: combinedConsumer(primary, context),
       authorityPort: combinedAuthority(primary, context, github),
-      approvalPort: combinedApproval<Primary>(primary.approvalPort),
+      approvalPort: primaryCatalogApproval<Primary, Combined<Primary>>(
+        primary.approvalPort,
+        (action): action is Primary["action"] => !isGitHubCatalogAction(action),
+      ),
     },
     { ...options, catalog: combined.catalog, mintId: randomUUID },
   );

@@ -17,6 +17,30 @@
         "functions": 98.04
       }
     },
+    "keiko-ask-human": {
+      "files": 17,
+      "uncoveredFiles": 0,
+      "uncoveredLines": 1,
+      "totalLines": 795,
+      "coverage": {
+        "lines": 99.87,
+        "statements": 99.56,
+        "branches": 97.82,
+        "functions": 100
+      }
+    },
+    "keiko-ask-human-mcp": {
+      "files": 20,
+      "uncoveredFiles": 0,
+      "uncoveredLines": 59,
+      "totalLines": 736,
+      "coverage": {
+        "lines": 91.98,
+        "statements": 88.78,
+        "branches": 81.7,
+        "functions": 94.85
+      }
+    },
     "keiko-cli": {
       "files": 102,
       "uncoveredFiles": 0,
@@ -66,7 +90,7 @@
       }
     },
     "keiko-contracts": {
-      "files": 290,
+      "files": 291,
       "uncoveredFiles": 13,
       "uncoveredLines": 1726,
       "totalLines": 20942,
@@ -150,7 +174,7 @@
       }
     },
     "keiko-mcp": {
-      "files": 20,
+      "files": 27,
       "uncoveredFiles": 0,
       "uncoveredLines": 37,
       "totalLines": 1180,
@@ -282,7 +306,7 @@
       }
     },
     "keiko-server": {
-      "files": 1442,
+      "files": 1464,
       "uncoveredFiles": 1,
       "uncoveredLines": 6338,
       "totalLines": 113259,
@@ -318,7 +342,7 @@
       }
     },
     "keiko-ui": {
-      "files": 1048,
+      "files": 1054,
       "uncoveredFiles": 4,
       "uncoveredLines": 2939,
       "totalLines": 58777,
