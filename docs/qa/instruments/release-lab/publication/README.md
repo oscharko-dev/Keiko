@@ -55,8 +55,8 @@ measures the captured race. File fixtures exercise the timing and group controls
 ## LAB-0129
 
 Keep the release run and listings directly under the ID. For each artifact keep the original
-download at `<artifact-id>.zip`. Require one first-attempt stage, two copied native successes and
-one failed leg executed again. All other checks of the release dispatch must have run successfully. The lab checks
+download at `<artifact-id>.zip`. Require one first-attempt stage and the hosted Windows leg
+executed again after a failure. The release dispatch must have verified the signed Mac statements. The lab checks
 the archive sizes, digests and sole regular entries, matches the native timestamps to the selected
 receipt artifacts and checks their contents against the actual tarball and committed release
 inputs. The control simulates a second staging execution over the original receipts and requires

@@ -12,6 +12,8 @@ function command(name, script, minutes = 10) {
     name,
     script: 'export RUNNER_TEMP="$TMPDIR"\n' + script,
     minutes,
+    // SECURITY-SHELL-OK: names the guest step's shell as its CI job does; no host process gets a
+    // shell, and the script comes from the reviewed workflow and fixed text.
     shell: "bash",
   };
 }

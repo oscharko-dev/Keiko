@@ -128,6 +128,7 @@ export async function selectArtifacts(root, treeProvenJobs) {
     treeProvenJobs,
     archiveLimit: ARCHIVE,
     receiptLimit: RECEIPT,
+    signedAdmission: true,
   };
   return { input, selected: qualifiedNpmArtifactSet(input), resolve: qualifiedNpmArtifactSet };
 }
@@ -141,13 +142,9 @@ export async function artifacts(root, treeProvenJobs) {
   return { ...release, proof: verifiedRelease(input, selected, productSha256) };
 }
 
+// The tag build admits one native leg, Windows, on a hosted runner. A claimed rerun executed it.
 export function requireAttemptMix(attempts) {
-  requireProof(
-    attempts.length === 3 &&
-      attempts.filter((n) => n === 1).length === 2 &&
-      attempts.filter((n) => n === 2).length === 1,
-    "executing attempt",
-  );
+  requireProof(attempts.length === 1 && attempts[0] === 2, "executing attempt");
 }
 
 function originalAttempt({ jobs, run }, { target, artifact }) {
