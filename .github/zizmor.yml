@@ -74,11 +74,13 @@ rules:
       - process-control.yml:19
       # #5023: a published release is measured again on hosted Macs and checked for coherence once
       # Release has completed, and `workflow_run` is the trigger that fires after the whole run.
-      # Neither is the classic misuse. Every job runs only for a release dispatch of this repository
-      # on a `v*` tag or on its schedule, checks out the default-branch commit its own definition
-      # came from, takes no artifact of the triggering run and reads its commit and tag through
-      # `env:`. The audit job then checks out the release tag only after the published bytes matched
-      # the signed statement for that tag's tree; it holds `contents: read` and no secret. The one
+      # Neither is the classic misuse. On `workflow_run` every job that runs requires a release
+      # dispatch of this repository whose ref name starts with `v`. Each checks out the
+      # default-branch commit its own definition came from and executes nothing of the triggering
+      # run: its commit and tag arrive through `env:`, and the only artifact read is the signed
+      # portable handoff of a running release, checked against the release trust keys. The
+      # audit job then checks out the release tag only after the published bytes matched the signed
+      # statement for that tag's tree; it holds `contents: read` and no secret. The one
       # job with `contents: write` reads the draft list and runs no repository code.
       - coding-workbench-customer-shape.yml:6
       - release-alignment.yml:14
