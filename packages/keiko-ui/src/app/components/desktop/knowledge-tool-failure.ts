@@ -42,7 +42,7 @@ export function knowledgeToolFailureView(
 ): KnowledgeToolFailureView | undefined {
   const cause = verifiedReason(exchange);
   if (cause === undefined) return undefined;
-  const search = isDocumentSearch(exchange) ? retrievalFailure(cause) : undefined;
+  const search = searchFailure(exchange, cause);
   if (search !== undefined) return search;
   const reason = knowledgeStaleSourceReason(cause);
   return reason === undefined
@@ -63,7 +63,13 @@ export function knowledgeSearchStop(exchange: ChatToolExchange): WidgetMessageKe
   }
 }
 
-function retrievalFailure(reason: string): KnowledgeToolFailureView | undefined {
+function searchFailure(
+  exchange: ChatToolExchange,
+  reason: string,
+): KnowledgeToolFailureView | undefined {
+  const { call } = exchange;
+  const keyword = call.name === "knowledge_documents" && call.arguments.view === "search";
+  if (!isDocumentSearch(exchange) && !(keyword && reason === "query-required")) return undefined;
   if (reason === "query-required")
     return {
       reason: "chat.knowledge.search.queryRequired",

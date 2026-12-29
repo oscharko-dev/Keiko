@@ -239,6 +239,17 @@ describe("canonical Knowledge refusal boundary", () => {
     ).toBeUndefined();
   });
 
+  it("names a missing query in either search and keeps routine stops specific to retrieval", () => {
+    const input = refusal("query-required");
+    const call = { ...input.call, arguments: { view: "search" } };
+    expect(knowledgeToolFailureView({ ...input, call })?.reason).toBe(
+      "chat.knowledge.search.queryRequired",
+    );
+    expect(knowledgeSearchStop({ ...refusal("no-new-evidence"), call })).toBeUndefined();
+    expect(knowledgeToolFailureView({ ...refusal("pods-need-reindex"), call })).toBeUndefined();
+    expect(knowledgeToolFailureView(input)).toBeUndefined();
+  });
+
   it("keeps unverified search stops and real outages visible as failures", () => {
     const failed = refusal("no-new-evidence");
     const search = { ...failed, call: unavailableSearch().call };
