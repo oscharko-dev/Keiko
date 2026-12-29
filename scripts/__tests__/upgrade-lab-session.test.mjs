@@ -427,6 +427,7 @@ function fakeWorld({
       // A real kill's exit event comes later, on another turn of the event loop.
       if (exitAfterKill === "next-poll") state.pendingExit = true;
       else exit(1);
+      return true;
     },
   };
   return { child, deps, state, written, exit, exitsOnShutdown };
@@ -740,6 +741,42 @@ describe("startKeiko", () => {
     });
     world.exit(1);
     await server.exited;
+  });
+
+  it("rejects a natural server exit reported while the supervisor disconnects", async () => {
+    const world = fakeWorld();
+    const child = Object.assign(world.child, {
+      connected: true,
+      disconnect: () => {
+        world.state.alive = false;
+        child.emit("message", { kind: "exit", value: { code: 0, signal: null } });
+        child.emit("disconnect");
+        child.emit("exit", null, "SIGKILL");
+      },
+    });
+    world.deps.launch = (args, options) => {
+      const run = launchNode(args, options, { platform: "linux", launch: () => child });
+      child.emit("message", { kind: "started", value: child.pid });
+      return run;
+    };
+    const server = await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4116 },
+      world.deps,
+    );
+    await expect(server.stopUnclean()).rejects.toMatchObject({ reason: "stop-unclean" });
+  });
+
+  it.each([undefined, 0, false])("needs positive termination evidence for %s", async (ack) => {
+    const world = fakeWorld();
+    world.deps.killTree = () => {
+      world.exit(1);
+      return ack;
+    };
+    const server = await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4116 },
+      world.deps,
+    );
+    await expect(server.stopUnclean()).rejects.toMatchObject({ reason: "stop-unclean" });
   });
 
   it("rejects an unclean stop for a server that already exited without killing a reused process id", async () => {

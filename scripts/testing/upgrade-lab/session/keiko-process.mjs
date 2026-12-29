@@ -252,6 +252,8 @@ async function stopUnclean(state, deps) {
     throw new BenchError("stop-unclean", "the server process cleanup failed", {
       cause: finished.error,
     });
+  if (!state.confirmsKill(finished))
+    throw new BenchError("stop-unclean", "the server exited before the forced stop");
   await confirmGone(state, deps, "unclean stop");
   return finished;
 }
@@ -298,6 +300,7 @@ async function readyServer(run, { port, sandbox, ipc, readinessTimeoutMs }, deps
     dataDir: sandbox.dataDir,
     exited: run.exited,
     terminate: run.terminate,
+    confirmsKill: run.confirmsKill,
   };
   const timeLeft = Math.max(0, readinessTimeoutMs - (deps.now() - startedAt));
   await awaitReadiness(state, deps, timeLeft);

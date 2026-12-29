@@ -48,10 +48,12 @@ function windowsProcess(child, kill) {
     child,
     started: child.pid,
     exited: outcome,
+    // taskkill supplies the acknowledgement directly. Its exit code varies by platform.
+    confirmsKill: () => true,
     terminate: () => {
       // The child's exit event ends its ownership. There is no PID-based sweep of orphans.
       if (exited || child.pid === undefined) return false;
-      return kill(child.pid) !== false;
+      return kill(child.pid) === true;
     },
     send: (message) => child.send(message),
     onMessage: (listener) => subscribe(child, listener),
@@ -87,6 +89,9 @@ function supervisedProcess(child) {
     child,
     started: started.promise,
     exited,
+    // A natural exit can still be queued when the caller disconnects. Only a group kill
+    // without a separate child exit report proves the intended interruption.
+    confirmsKill: (finished) => outcome === undefined && finished.signal === "SIGKILL",
     terminate: () => {
       if (!child.connected || outcome !== undefined) return false;
       child.disconnect();
