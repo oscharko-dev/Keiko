@@ -2818,6 +2818,27 @@ describe("local-knowledge handlers", () => {
     expect(JSON.stringify(result.body)).not.toContain("manhattan");
   });
 
+  it("reads configured Pod health while another connection has the write lock", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId } = seedStore(tmp);
+    try {
+      const ocrPage = vi.fn<OcrAdapter["ocrPage"]>(() => {
+        store._internal.db.exec("BEGIN IMMEDIATE");
+        return Promise.resolve({ ok: false, reason: "ocr-not-configured" });
+      });
+      const result = await handleGetLocalKnowledgeCapsule(
+        { ...baseCtx(tmp, "GET"), params: { capsuleId: capId } },
+        { ...depsFor(tmp), localKnowledgeOcrAdapter: { kind: "ocr", ocrPage } },
+      );
+      expect(ocrPage).toHaveBeenCalledOnce();
+      expect(result.status).toBe(200);
+      expect(result.body).toMatchObject({ capsule: { id: capId }, health: { chunkCount: 0 } });
+    } finally {
+      store.close();
+    }
+  });
+
   it("returns 404 if the Pod disappears during capability discovery", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);

@@ -1545,9 +1545,8 @@ async function buildCapsuleResponseBody(
     import("./atlassian/syncService.js"),
   ]);
   // A run can finish during discovery. Re-read the Pod together with its capped histories.
-  // Health can adopt the initial embedding model on first use.
-  const providers = configuredEmbeddingProviders(currentGatewayConfig(deps));
-  return withKnowledgeSnapshot(store, providers.length === 0 ? "read" : "may-write", () => {
+  // Health uses the same read-only model selection as a question, even before adoption.
+  return withKnowledgeSnapshot(store, "read", () => {
     const stored = getCapsule(store, id);
     if (stored === undefined) throw new KnowledgeNotFoundError(`Capsule not found: ${id}`);
     const capsule = withRefusedSources(store, stored);
