@@ -2848,7 +2848,7 @@ try {
   if (qualifiedVersionExists === true)
     assertPublishedNpmRootIntegrity(rootPackage, npmEnv, options.registry);
   const uploadsAssets = portableAssets.length > 0;
-  if (governedRelease(rootManifest) && !uploadsAssets && !options.npmFirst) {
+  if (governedRelease(rootManifest) && !options.dryRun && !uploadsAssets && !options.npmFirst) {
     fail(
       "stable latest is missing portable downloads: supply the portable release-trust bundle from the stable-tag workflow.",
     );

@@ -962,14 +962,14 @@ function makeStub(binDir, name, body, logFile, stateFile) {
       ? [
           'if (argv[0] === "view" && argv[2] === "dist-tags.next" && argv.includes("--prefer-online")) {',
           '  log("npm");',
-          '  process.stdout.write(state().published ? VERSION : "0.3.3");',
+          '  process.stdout.write(state().publishedTag === "next" ? VERSION : "0.3.3");',
           "  process.exit(0);",
           "}",
           'if (argv[0] === "view" && argv[2] === "dist-tags.latest" && argv.includes("--prefer-online")) {',
           '  log("npm");',
           "  const facts = state();",
           '  if (facts.publicationObservedLatest === null) { process.stderr.write("registry HTTP 503"); process.exit(1); }',
-          '  process.stdout.write(facts.publicationObservedLatest ?? (facts.tagged ? VERSION : ""));',
+          '  process.stdout.write(facts.publicationObservedLatest ?? (facts.tagged && facts.publishedTag !== "next" ? VERSION : ""));',
           "  process.exit(0);",
           "}",
           'if (argv[0] === "view" && argv[2] === "dist.integrity") {',
@@ -1020,6 +1020,7 @@ export function registryVersionBody() {
     '    process.stdout.write(VERSION + "\\n");',
     "    process.exit(0);",
     "  }",
+    '  if (argv.includes("dist-tags.next")) { process.stdout.write(state().publishedTag === "next" ? VERSION : "0.3.3"); process.exit(0); }',
     '  if (argv.some((a) => a.startsWith("dist-tags."))) { process.stdout.write(VERSION + "\\n"); process.exit(0); }',
   ].join("\n");
 }
@@ -1027,6 +1028,7 @@ export function registryVersionBody() {
 export function passthroughViewBody() {
   return [
     '  if (argv.includes("version")) { process.stdout.write(VERSION + "\\n"); process.exit(0); }',
+    '  if (argv.includes("dist-tags.next")) { process.stdout.write(state().publishedTag === "next" ? VERSION : "0.3.3"); process.exit(0); }',
     '  if (argv.some((a) => a.startsWith("dist-tags."))) { process.stdout.write(VERSION + "\\n"); process.exit(0); }',
   ].join("\n");
 }
@@ -1861,11 +1863,16 @@ function qualifiedNpmReceiptBytes(
   );
 }
 
-const STAGED_NPM_FIXTURE = Buffer.from("synthetic staged npm root bytes");
+// The qualified package includes the version's catalog. Switching its publication
+// decision changes the staged bytes bound by both ownership and delivery evidence.
+function stagedNpmFixture(channel) {
+  return Buffer.from("synthetic staged npm root bytes " + channel);
+}
 
-function qualifiedNpmRootFixture(directory, receiptOverrides, qualificationOptions) {
+function qualifiedNpmRootFixture(root, receiptOverrides, qualificationOptions) {
+  const { binDir: directory, channel } = root;
   const tarballPath = join(directory, "keiko-root.tgz");
-  const artifactBytes = STAGED_NPM_FIXTURE;
+  const artifactBytes = stagedNpmFixture(channel);
   writeFileSync(tarballPath, artifactBytes);
   const receiptsPath = join(directory, "npm-runtime-receipts");
   mkdirSync(receiptsPath);
@@ -1964,11 +1971,17 @@ function resetFixtureBuild() {
   fixtureTagBuiltTargets = [];
 }
 
-function setReleaseAuthority({ binDir, stateFile, initState, releaseProofDamage: damage }) {
+function setReleaseAuthority({
+  binDir,
+  stateFile,
+  initState,
+  channel,
+  releaseProofDamage: damage,
+}) {
   const admission = signedReleaseFixture(
     binDir,
     "c".repeat(40),
-    sha256(STAGED_NPM_FIXTURE),
+    sha256(stagedNpmFixture(channel)),
     damage,
     JSON.parse(
       readFileSync(
@@ -2085,8 +2098,9 @@ export function runPublish(options) {
     initState,
     codingRuntimeReleases,
   });
-  const npmFixture = qualifiedNpmRootFixture(binDir, npmReceiptOverrides, npmQualificationOptions);
-  const macFixture = setReleaseAuthority({ binDir, stateFile, initState, releaseProofDamage });
+  const root = { binDir, stateFile, initState, channel, releaseProofDamage };
+  const npmFixture = qualifiedNpmRootFixture(root, npmReceiptOverrides, npmQualificationOptions);
+  const macFixture = setReleaseAuthority(root);
   const portableDir = mkdtempSync(join(tmpdir(), "keiko-portable-assets-fixture-"));
   const publication = { binDir, catalogFile, runtimeReleasesFile, signingKeyPair };
   const env = qualifiedEnvironment(publication, npmFixture, macFixture, qualificationEnv);
@@ -2141,6 +2155,7 @@ export function npmStub(viewBody, { failOnPublish = false, recordPublishedArchiv
     'if (sub === "view") {',
     viewBody,
     "}",
+    'if (sub === "publish" && argv.includes("--dry-run")) process.exit(0);',
     'if (sub === "publish") {',
     '  logCwd("npm");',
     recordPublishedArchive
@@ -2148,7 +2163,7 @@ export function npmStub(viewBody, { failOnPublish = false, recordPublishedArchiv
       : "",
     failOnPublish
       ? '  process.stderr.write("stub npm: publish must not run when the version already exists\\n"); process.exit(97);'
-      : "  setState({ published: true }); process.exit(0);",
+      : "  setState({ published: true, publishedTag: argv[argv.indexOf('--tag') + 1] }); process.exit(0);",
     "}",
     'if (sub === "dist-tag" && argv[1] === "add") { setState({ tagged: true }); process.exit(0); }',
     'process.stderr.write("stub npm: unhandled " + JSON.stringify(argv) + "\\n");',
