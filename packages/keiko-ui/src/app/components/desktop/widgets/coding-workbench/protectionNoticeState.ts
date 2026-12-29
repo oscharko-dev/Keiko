@@ -138,7 +138,10 @@ export function resetProtectionNoticeForTests(): void {
 }
 
 /** An installation fact needs no answer. Only the Workbench that won the store write shows it. */
-export function useWindowsCommandsNotice(active: boolean): {
+export function useWindowsCommandsNotice(
+  active: boolean,
+  source: "coding" | "mcp" = "coding",
+): {
   readonly open: boolean;
   readonly close: () => void;
 } {
@@ -147,7 +150,9 @@ export function useWindowsCommandsNotice(active: boolean): {
   useEffect(() => {
     if (!active) return;
     // Keep the same request if React attaches the effect again before its answer.
-    pending.current ??= claimWindowsCommandsNotice().catch((error: unknown) => {
+    pending.current ??= (
+      source === "mcp" ? claimWindowsCommandsNotice(true) : claimWindowsCommandsNotice()
+    ).catch((error: unknown) => {
       reportClientDiagnostic("[keiko] coding workbench command notice unavailable", {
         kind: "other",
         errorKind: "unavailable",
@@ -164,6 +169,6 @@ export function useWindowsCommandsNotice(active: boolean): {
     return (): void => {
       present = false;
     };
-  }, [active]);
+  }, [active, source]);
   return { open: active && open, close: () => setOpen(false) };
 }

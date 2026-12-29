@@ -72,6 +72,7 @@ const WINDOWS_COMMANDS_NOTICE = defineActivityLogOperation({
 type NoticeDeps = Pick<
   UiHandlerDeps,
   | "activityLog"
+  | "mcpConnections"
   | "editorSettingsControl"
   | "codingRuntimeHostQualified"
   | "codingRuntimePortableTarget"
@@ -83,11 +84,17 @@ async function windowsWorkbenchNotice(
   deps: NoticeDeps,
   ctx: RouteContext,
   start: string,
+  mcp = false,
 ): Promise<RouteResult> {
-  const applies =
-    deps.codingRuntimeHostQualified === true &&
-    deps.codingRuntimePortableTarget === "windows-x64" &&
-    deps.openCodeGatewayReadinessRegistry?.toolProfile === "native";
+  const applies = mcp
+    ? deps.mcpConnections
+        ?.inspect(ctx.correlationId ?? newCorrelationId())
+        .some(
+          (connection) => connection.state === "connected" && connection.windowsTracked === true,
+        ) === true
+    : deps.codingRuntimeHostQualified === true &&
+      deps.codingRuntimePortableTarget === "windows-x64" &&
+      deps.openCodeGatewayReadinessRegistry?.toolProfile === "native";
   const show =
     applies && (await deps.editorSettingsControl?.claimWindowsCommandsNotice?.()) === true;
   if (applies) {
@@ -144,6 +151,13 @@ export function createProtectionNoticeHandlers(): ProtectionNoticeHandlers {
     read: answer,
     async close(ctx, deps): Promise<RouteResult> {
       const body = await readJsonObject(ctx.req, MAX_BODY_BYTES);
+      if (
+        "shown" in body &&
+        body.shown === true &&
+        body.mcp === true &&
+        Object.keys(body).length === 2
+      )
+        return windowsWorkbenchNotice(deps, ctx, start, true);
       if ("shown" in body && body.shown === true && Object.keys(body).length === 1)
         return windowsWorkbenchNotice(deps, ctx, start);
       const refused = refusal(body);

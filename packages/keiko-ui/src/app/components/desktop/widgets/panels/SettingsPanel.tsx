@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { McpConnectionFeedback } from "./McpConnectionFeedback";
 const McpSettingsPanel = dynamic(() =>
   import("./McpSettingsPanel").then((module) => module.McpSettingsPanel),
 );
@@ -933,7 +934,11 @@ export function SettingsPanel({
         ))}
       </div>
       <div className="set-body">
-        {tab === "mcp" && <McpSettingsPanel />}
+        {tab === "mcp" && (
+          <McpConnectionFeedback>
+            <McpSettingsPanel />
+          </McpConnectionFeedback>
+        )}
         {tab === "models" && (
           <ModelsTabContent
             gatewayConfigured={gatewayConfigured}

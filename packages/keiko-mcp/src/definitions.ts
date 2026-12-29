@@ -1,3 +1,4 @@
+import type { ConnectCause } from "./external-failure.js";
 import type { Tool } from "@modelcontextprotocol/client";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
@@ -26,6 +27,7 @@ export class ManagedMcpError extends Error {
     public readonly reason: ManagedMcpFailure,
     structuredResult?: CatalogJsonObject,
     public readonly effect: ManagedMcpEffect = "possible",
+    public readonly connectCause?: ConnectCause,
   ) {
     super("Managed MCP operation failed");
     this.name = "ManagedMcpError";

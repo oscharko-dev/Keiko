@@ -573,6 +573,11 @@ class ExternalClient implements ExternalMcpConnection {
   get tools(): readonly ExternalMcpTool[] {
     return this.#tools;
   }
+  get windowsTracked(): true | undefined {
+    return this.#transport instanceof WindowsStdioTransport && this.#transport.tracked
+      ? true
+      : undefined;
+  }
   get refusedTools(): readonly ExternalMcpRefusedTool[] {
     return this.#refused;
   }
@@ -1022,9 +1027,10 @@ function recordConnectFailure(
 ): ManagedMcpError {
   const reason =
     failure === "deadline-exceeded" || failure === "aborted" ? failure : "protocol-error";
+  const cause = connectCause(error, signal);
   recordManagedMcp(options.log, options.correlationId, "failed", 0, sha256Hex("[]"), reason, {
-    connectCause: connectCause(error, signal),
+    connectCause: cause,
     ...(options.serverDigest === undefined ? {} : { serverDigest: options.serverDigest }),
   });
-  return new ManagedMcpError(reason);
+  return new ManagedMcpError(reason, undefined, "possible", cause);
 }

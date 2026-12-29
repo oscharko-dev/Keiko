@@ -684,6 +684,8 @@ export function parseCodingWorkbenchMcpAuthorizationRequest(
 }
 
 export interface McpServerConnectionView {
+  /** Connected through Coding's Windows process tracker after application control refused the helper. */
+  readonly windowsTracked?: true;
   readonly authentication?: "none" | "required" | "authorized";
   readonly name: string;
   readonly state: "disabled" | "idle" | "connecting" | "connected" | "failed" | "unsupported";
