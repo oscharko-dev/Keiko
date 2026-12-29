@@ -82,6 +82,12 @@ A release is cut only when all of these hold:
    anything else lands on `dev`: the release path then reuses the two runs for the identical tree.
    A qualification it cannot bind to such a run it runs itself, on a hosted macOS arm64 runner.
 
+   **Where the Mac evidence of the release run comes from** is one of two routes, never a mix. By
+   default the owner's Mac signs three statements. With the repository variable
+   `KEIKO_RELEASE_MAC_EVIDENCE` set to `hosted`, GitHub's Macs run the checks instead. Set it before
+   the tag build starts: that build reads it to decide whether the Macs admit the npm runtime. If it
+   changes afterwards, run npm qualification again as a whole. Any other value is refused.
+
 6. The release pull request, the release request and the publish job run the
    [search quality check](search-quality.md). It reports, without stopping the release, that search
    changed since the last stable version on npm and which comparison is missing. Set to block, it

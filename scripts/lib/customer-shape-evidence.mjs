@@ -1,5 +1,6 @@
 import { STAGED_ROOT_NAME } from "./staged-npm-root.mjs";
 export { stagedNpmRootArtifact } from "./staged-npm-root.mjs";
+import { SIGNED_ADMISSION_JOB } from "./mac-evidence.mjs";
 import { lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -1305,7 +1306,12 @@ function qualifyingNpmReceiptArtifact({
   const job = latestQualificationJob(jobs, run, jobName);
   const executedAttempt = executedQualificationAttempt(jobs, run, job);
   if (!successfulQualificationJob(job) || executedAttempt < stageAttempt) {
-    throw new Error(`the tagged release has no unique successful native receipt for ${target}`);
+    const hint = target.startsWith("macos-")
+      ? "; on the hosted route the tag build must run with KEIKO_RELEASE_MAC_EVIDENCE=hosted"
+      : "";
+    throw new Error(
+      `the tagged release has no unique successful native receipt for ${target}${hint}`,
+    );
   }
   const artifactName = `npm-runtime-release-${String(stage.id)}-${String(executedAttempt)}-${target}`;
   const matches = artifacts.filter(
@@ -1350,6 +1356,22 @@ function treeProvenSkip(input, name) {
   );
 }
 
+// The other route's job must not have run: one release carries one kind of Mac evidence.
+function assertRouteUnused(input, name) {
+  const job = latestQualificationJob(input.releaseJobs, input.releaseRun, name);
+  if (job !== undefined && !skippedJob(job)) {
+    throw new Error(`the release run mixes both routes of Mac evidence: ${name}`);
+  }
+}
+
+function assertSignedRoute(input) {
+  const job = latestQualificationJob(input.releaseJobs, input.releaseRun, SIGNED_ADMISSION_JOB);
+  if (!successfulQualificationJob(job)) {
+    throw new Error("the tagged release qualification did not succeed for " + SIGNED_ADMISSION_JOB);
+  }
+  for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) assertRouteUnused(input, name);
+}
+
 /**
  * The release dispatch's own part: its current attempt was authorized for this tag, and the
  * customer-shape journey and the macOS native boundary passed there or were proven on this commit.
@@ -1367,11 +1389,10 @@ function assertReleaseRunQualifications(input) {
     throw new Error("the release run did not authorize the publish of this tag");
   }
   if (input.signedAdmission) {
-    const name = "Verify the three signed Mac release checks";
-    if (!successfulQualificationJob(latestQualificationJob(releaseJobs, releaseRun, name)))
-      throw new Error("the tagged release qualification did not succeed for " + name);
+    assertSignedRoute(input);
     return;
   }
+  assertRouteUnused(input, SIGNED_ADMISSION_JOB);
   for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) {
     const job = latestQualificationJob(releaseJobs, releaseRun, name);
     if (!successfulQualificationJob(job) && !treeProvenSkip(input, name)) {

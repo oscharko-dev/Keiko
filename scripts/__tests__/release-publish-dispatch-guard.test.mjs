@@ -100,21 +100,32 @@ describe("release dispatch guard (#3505, ADR-0177 D9)", () => {
       checks: "read",
       contents: "read",
     });
-    expect(authorize.steps.some((step) => step["continue-on-error"])).toBe(false);
+    // Only the hosted route's nightly lookup may fail without stopping: its jobs then run.
+    expect(
+      authorize.steps.filter((step) => step["continue-on-error"]).map((step) => step.id),
+    ).toStrictEqual(["tree-proof"]);
     expect(JSON.stringify(authorize)).not.toMatch(/secrets\./u);
   });
 
   it("starts the publish only after authorization and all native qualifications succeeded", () => {
     const admission = release.jobs["mac-admission"];
-    expect(publish.needs).toStrictEqual(["authorize", "mac-admission"]);
-    expect(normalized(publish.if)).toBe(
-      "${{ !cancelled() && needs.authorize.result == 'success' && needs.mac-admission.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}",
-    );
+    expect(publish.needs).toStrictEqual([
+      "authorize",
+      "mac-admission",
+      "qualify-customer-shape",
+      "native-boundary",
+    ]);
+    // Which combinations publish is decided in release-mac-evidence.test.mjs.
+    expect(normalized(publish.if)).toContain("needs.authorize.outputs.mac-evidence == 'signed'");
+    expect(normalized(publish.if)).toContain("needs.authorize.outputs.mac-evidence == 'hosted'");
     expect(admission.needs).toBe("authorize");
     expect(admission.permissions).toStrictEqual({ contents: "read", actions: "read" });
     expect(admission["runs-on"]).toBe("ubuntu-latest");
     expect(admission.steps.at(-1).run).toContain("scripts/collect-release-mac-proofs.mjs");
-    expect(JSON.stringify(release.jobs)).not.toMatch(/macos-|tree-proof|outputs[.]customer-shape/u);
+    for (const name of ["qualify-customer-shape", "native-boundary"]) {
+      expect(release.jobs[name].if).toContain("needs.authorize.outputs.mac-evidence == 'hosted'");
+      expect(JSON.stringify(release.jobs[name])).not.toMatch(/secrets\./u);
+    }
     expect(
       publish.steps.find((step) => step.name === "Publish package").env.KEIKO_RELEASE_MAC_PROOFS,
     ).toBe("${{ runner.temp }}/mac-release.json");

@@ -418,6 +418,38 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
         });
       });
     });
+    describe("on the hosted route of Mac evidence", () => {
+      // No statement exists on this route: a publisher that still asked for one would refuse.
+      const hosted = (change = {}) =>
+        runPublish({
+          npmBody: npmStub("", { failOnPublish: true }),
+          initState: { published: false },
+          qualificationEnv: { KEIKO_RELEASE_MAC_EVIDENCE: "hosted" },
+          npmQualificationOptions: { macEvidence: "hosted", ...change },
+          releaseProofDamage: "missing",
+        });
+      const wroteToNpm = (calls) => calls.some((call) => call.startsWith('npm ["publish"'));
+
+      it("reaches npm on every target's own receipt and no signed statement", () => {
+        lastRun = hosted();
+        expect(wroteToNpm(lastRun.calls), lastRun.stderr).toBe(true);
+      });
+
+      it.each([
+        ["a red Mac check", { jobs: { shape: { conclusion: "failure" } } }, "customer shape"],
+        [
+          "a signed admission beside it",
+          { jobs: { signedMac: { conclusion: "success" } } },
+          "mixes both",
+        ],
+      ])("stops before npm on %s", (_name, change, message) => {
+        lastRun = hosted(change);
+        expect(lastRun.stderr).toContain(message);
+        expect(wroteToNpm(lastRun.calls)).toBe(false);
+        expectNoPublicationSideEffect(lastRun.calls);
+      });
+    });
+
     it.each([
       ["missing fresh receipt", { receipt: null }, "missing Apple silicon runtime receipt"],
       ["clock far ahead", { at: "2099-01-01T00:00:00.000Z" }, "invalid proof date"],

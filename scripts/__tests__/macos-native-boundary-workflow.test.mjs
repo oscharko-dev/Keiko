@@ -66,7 +66,14 @@ describe("macOS native boundary lane (#4521)", () => {
   });
 
   it("grants no publishing permissions or deployment to a native Mac", () => {
-    expect(release.jobs["native-boundary"]).toBeUndefined();
+    // The hosted route calls the same workflow, with nothing but read access.
+    expect(release.jobs["native-boundary"].permissions).toStrictEqual({ contents: "read" });
+    expect(release.jobs["native-boundary"].uses).toBe(
+      "./.github/workflows/macos-native-boundary.yml",
+    );
+    expect(release.jobs["native-boundary"].if).toContain(
+      "needs.authorize.outputs.mac-evidence == 'hosted'",
+    );
     expect(release.jobs["mac-admission"].permissions).toStrictEqual({
       contents: "read",
       actions: "read",

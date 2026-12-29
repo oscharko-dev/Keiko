@@ -239,16 +239,23 @@ jobs:
 
   published-registry:
     name: Decide whether registry promotion completed
+    # Every use of gh stays on Linux: the Macs only measure the reference this job resolved.
     if: >-
+      github.event_name == 'schedule' ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' &&
       startsWith(github.event.workflow_run.head_branch, 'v') && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    # attestations and pull-requests serve the reference of a release on the hosted Mac route.
     permissions:
-      contents: read
       actions: read
-    timeout-minutes: 10
+      attestations: read
+      contents: read
+      pull-requests: read
+    timeout-minutes: 15
     outputs:
       admitted: ${{ steps.registry.outputs.admitted }}
+      sha: ${{ steps.reference.outputs.sha }}
+      version: ${{ steps.reference.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -264,9 +271,37 @@ jobs:
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Inspect the exact registry attempt
         id: registry
+        if: github.event_name == 'workflow_run'
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/check-published-mac-control.mjs --registry >> "$GITHUB_OUTPUT"
+      - name: Resolve the authenticated reference of the published root
+        id: reference
+        if: github.event_name == 'schedule' || steps.registry.outputs.admitted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          name="$(node -p 'require("./package.json").name')"
+          spec="$name@latest"
+          if [ -n "$SHA" ]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            spec="$name@${TAG#v}"
+          fi
+          version="$(npm view "$spec" version)"
+          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          digest="$(npm view "$name@$version" dist.integrity)"
+          # Download without running package scripts. Compare to the SSH-signed
+          # root independent of the registry, then use the immutable tag's locks.
+          cd "$RUNNER_TEMP"
+          npm pack --ignore-scripts --silent "$name@$version" > filename
+          package="$(cat filename)"
+          test "sha512-$(openssl dgst -sha512 -binary "$package" | openssl base64 -A)" = "$digest"
+          cd "$GITHUB_WORKSPACE"
+          sha="$(RELEASE_SHA="$SHA" node scripts/check-published-mac-root.mjs "v$version" "$RUNNER_TEMP/$package")"
+          printf 'sha=%s\nversion=%s\n' "$sha" "$version" >> "$GITHUB_OUTPUT"
 
   published-mac-runtime:
     name: Audit the published npm runtime on ${{ matrix.target }}
@@ -274,8 +309,8 @@ jobs:
     # source or a download URL. npm must identify the exact publication commit.
     needs: published-registry
     if: >-
-      !cancelled() && (github.event_name == 'schedule' ||
-      (needs.published-registry.result == 'success' && needs.published-registry.outputs.admitted == 'true'))
+      !cancelled() && needs.published-registry.result == 'success' &&
+      (github.event_name == 'schedule' || needs.published-registry.outputs.admitted == 'true')
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -302,8 +337,8 @@ jobs:
       - name: Require native hardware and measure the published root
         id: reviewed
         env:
-          SHA: ${{ github.event.workflow_run.head_sha }}
-          TAG: ${{ github.event.workflow_run.head_branch }}
+          VERSION: ${{ needs.published-registry.outputs.version }}
+          REFERENCE: ${{ needs.published-registry.outputs.sha }}
           TARGET: ${{ matrix.target }}
           ARCH: ${{ matrix.arch }}
           BRAND: ${{ matrix.brand }}
@@ -313,24 +348,16 @@ jobs:
           test "$(node -p process.arch)" = "$ARCH"
           sysctl -n machdep.cpu.brand_string | grep -F "$BRAND"
           name="$(node -p 'require("./package.json").name')"
-          spec="$name@latest"
-          if [ -n "$SHA" ]; then
-            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-            spec="$name@${TAG#v}"
-          fi
-          version="$(npm view "$spec" version)"
-          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
-          digest="$(npm view "$name@$version" dist.integrity)"
-          # Download without running package scripts. Compare to the SSH-signed
-          # root independent of the registry, then use the immutable tag's locks.
+          [[ "$VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          [[ "$REFERENCE" =~ ^[0-9a-f]{64}$ ]]
           cd "$RUNNER_TEMP"
-          npm pack --ignore-scripts --silent "$name@$version" > filename
+          npm pack --ignore-scripts --silent "$name@$VERSION" > filename
           package="$(cat filename)"
-          test "sha512-$(openssl dgst -sha512 -binary "$package" | openssl base64 -A)" = "$digest"
+          sha="$(shasum -a 256 "$package" | cut -d' ' -f1)"
+          test "$sha" = "$REFERENCE"
           cd "$GITHUB_WORKSPACE"
-          sha="$(RELEASE_SHA="$SHA" node scripts/check-published-mac-root.mjs "v$version" "$RUNNER_TEMP/$package")"
           [[ "$package" =~ ^[a-zA-Z0-9._-]+[.]tgz$ ]]
-          printf 'archive=%s\nsha=%s\nversion=%s\n' "$package" "$sha" "$version" >> "$GITHUB_OUTPUT"
+          printf 'archive=%s\nsha=%s\nversion=%s\n' "$package" "$sha" "$VERSION" >> "$GITHUB_OUTPUT"
       - name: Load the signed release inputs at the exact published tag
         env:
           VERSION: ${{ steps.reviewed.outputs.version }}
@@ -356,9 +383,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A stable build admits Windows here. Mac evidence is verified on Linux.
+        # On the signed route a stable build admits Windows here, and Mac evidence is verified on
+        # Linux. On the hosted route the Macs admit the same staged root here.
         include: >-
-          ${{ fromJSON(inputs.qualify_npm_runtime
+          ${{ fromJSON(inputs.qualify_npm_runtime && vars.KEIKO_RELEASE_MAC_EVIDENCE != 'hosted'
             && '[{"runner":"windows-2025","target":"windows-x64","platform":"win32","arch":"x64"}]'
             || '[{"runner":"macos-26","target":"macos-arm64","platform":"darwin","arch":"arm64"},{"runner":"macos-15-intel","target":"macos-x64","platform":"darwin","arch":"x64"},{"runner":"windows-2025","target":"windows-x64","platform":"win32","arch":"x64"}]') }}
     steps:

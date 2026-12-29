@@ -1089,7 +1089,7 @@ describe("native npm runtime qualification", () => {
     const native = parse(pullRequestWorkflow).jobs["qualify-npm-runtime"];
     expect(native.permissions).toEqual({ contents: "read" });
     expect(native.environment).toBeUndefined();
-    const variants = Array.from(native.strategy.matrix.include.matchAll(/'([^']+)'/gu), (m) =>
+    const variants = Array.from(native.strategy.matrix.include.matchAll(/'(\[[^']+\])'/gu), (m) =>
       JSON.parse(m[1]),
     );
     expect(variants[0]).toStrictEqual([

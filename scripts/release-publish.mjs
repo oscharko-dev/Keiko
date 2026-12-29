@@ -91,7 +91,9 @@ import {
 } from "./lib/customer-shape-evidence.mjs";
 import { readFound } from "./lib/github-api.mjs";
 import { namedReleaseBuild } from "./lib/release-prebuild.mjs";
+import { treeProvenReleaseJobs } from "./lib/release-tree-proof.mjs";
 import { checkStagedRoot } from "./lib/mac-proof/release.mjs";
+import { macEvidenceRoute } from "./lib/mac-evidence.mjs";
 import { HOST_COMMAND_MAX_BUFFER_BYTES } from "./lib/host-command.mjs";
 import { readJsonFile } from "./lib/json.mjs";
 import { resolveGithubRepository } from "./lib/github-repository.mjs";
@@ -2261,8 +2263,17 @@ function readQualifiedNpmArtifactSet(manifest) {
   const coordinates = npmQualificationCoordinates(manifest);
   const { runPath, workflowRun, artifacts, artifactId, stage, jobs } = readNpmTagBuild(coordinates);
   const { releaseRunPath, releaseRun, releaseJobs } = readNpmReleaseRun(coordinates);
+  const signedAdmission = signedMacRoute();
   const qualified = qualifiedNpmArtifactSet({
-    signedAdmission: true,
+    signedAdmission,
+    // Hosted route: a Mac check may be skipped only when this publisher proves it on the commit.
+    treeProvenJobs: signedAdmission
+      ? undefined
+      : treeProvenReleaseJobs({
+          runGh: npmQualificationGithub,
+          repository: coordinates.repository,
+          sha: coordinates.commit,
+        }),
     run: workflowRun,
     releaseRun,
     releaseJobs,
@@ -2389,7 +2400,18 @@ function extractNpmQualificationFile({
   return join(directory, file);
 }
 
+/** The one route of Mac evidence this release run was authorized with. */
+function signedMacRoute() {
+  try {
+    return macEvidenceRoute(process.env.KEIKO_RELEASE_MAC_EVIDENCE) === "signed";
+  } catch (error) {
+    return fail(error.message);
+  }
+}
+
+// On the hosted route the Macs' own receipts and jobs are the evidence, and there is no statement.
 function verifyMacRoot(productSha256) {
+  if (!signedMacRoute()) return undefined;
   return checkStagedRoot({
     git: (args) => run("git", args, { stdio: "pipe" }).stdout,
     productSha256,
@@ -2417,7 +2439,7 @@ function readQualifiedNpmRoot(
   // digest of exactly these downloaded bytes.
   const productSha256 = sha256FileChunked(tarballPath);
   assertNpmReleaseTarball(tarballPath, productSha256);
-  const local = verifyMacRoot(productSha256)["release-mac-runtime-arm64"];
+  const local = verifyMacRoot(productSha256)?.["release-mac-runtime-arm64"];
   const receipts = receiptArtifacts.map(({ target, artifact }) => {
     const path = extractNpmQualificationFile({
       repository,
@@ -2434,10 +2456,10 @@ function readQualifiedNpmRoot(
   });
   // The PR commit and the tagged squash may differ. The host bound both
   // identities through the guest checkout tree and the actual installed bytes.
-  receipts.push(local.receipt);
+  if (local) receipts.push(local.receipt);
   assertNpmReleaseReceipts({
-    signedAdmission: true,
-    guestCommit: local.guestCommit,
+    signedAdmission: local !== undefined,
+    guestCommit: local?.guestCommit,
     manifest,
     lockfile: readJson("package-lock.json"),
     register: readCodingRuntimeReleases(),
