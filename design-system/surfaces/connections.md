@@ -19,6 +19,7 @@ Provider pickers, approval and sync need a consistent distinction between saved,
 - [ConnectDialog.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectDialog.tsx)
 - [ConnectorApprovalsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorApprovalsPanel.tsx)
 - [ConnectorCard.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorCard.tsx)
+- [ConnectorMessage.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorMessage.tsx)
 - [ConnectorScopeForm.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorScopeForm.tsx)
 - [ConnectorSyncPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorSyncPanel.tsx)
 - [ConnectorUpdateForm.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorUpdateForm.tsx)

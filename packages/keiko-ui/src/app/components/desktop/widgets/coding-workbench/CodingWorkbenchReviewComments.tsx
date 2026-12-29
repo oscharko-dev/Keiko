@@ -4,7 +4,9 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { seededDraft } from "../../hooks/chat-draft-state";
+import { Icons } from "../../Icons";
 import { Button } from "../shared/Button";
+import { InlineMessage } from "../shared/InlineMessage";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { AddLineReference } from "./codingWorkbenchLineComment";
 import styles from "./CodingWorkbenchWindow.module.css";
@@ -202,6 +204,21 @@ function useAddReviewLines(
   return { tooLong: text.length > room, submit };
 }
 
+function NotesTooLong(): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <div className={notes.cmpHelp}>
+      <InlineMessage
+        compact
+        announce
+        tone="warn"
+        icon={<Icons.alert />}
+        title={t("codingWorkbench.changes.notesTooLong")}
+      />
+    </div>
+  );
+}
+
 export function ReviewDraftActions({
   references,
   addReferences,
@@ -229,9 +246,7 @@ export function ReviewDraftActions({
     <div className={`${styles.cmpReviewFooter} ${notes.cmpControls}`}>
       {line === undefined ? null : <ReviewComment line={line} references={references} />}
       {hasNotes || line === undefined ? <ReviewLines references={references} /> : null}
-      {tooLong ? (
-        <output className={notes.cmpHelp}>{t("codingWorkbench.changes.notesTooLong")}</output>
-      ) : null}
+      {tooLong ? <NotesTooLong /> : null}
       <Button
         ref={clear}
         variant="ghost"

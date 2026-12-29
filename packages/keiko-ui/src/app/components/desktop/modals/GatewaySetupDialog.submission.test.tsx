@@ -239,7 +239,7 @@ describe("GatewaySetupDialog explicit submission", () => {
       await user.click(screen.getByRole("button", { name: /test & save/i }));
       expect(await screen.findByRole("alert")).toHaveTextContent("Synthetic gateway refused");
       expect(token).toHaveValue(SYNTHETIC_TOKEN);
-      expect(screen.getByLabelText(/^base url/i)).toHaveFocus();
+      await waitFor(() => expect(screen.getByLabelText(/^base url/i)).toHaveFocus());
       expect(listener).not.toHaveBeenCalled();
       fireEvent.keyDown(screen.getByLabelText(/^base url/i), { key: "Enter" });
       await waitFor(() => expect(token).toHaveValue(""));

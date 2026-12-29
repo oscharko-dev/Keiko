@@ -39,6 +39,7 @@ Globals, native resets and local picker geometry have no common target, density 
 - [InlineMessage.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/InlineMessage.module.css)
 - [InlineMessage.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/InlineMessage.tsx)
 - [PaneResizer.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/PaneResizer.tsx)
+- [PaneResizer.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/PaneResizer.module.css)
 - [Toggle.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/Toggle.tsx)
 - [globals.css](../../packages/keiko-ui/src/app/globals.css)
 - [client-only-component.tsx](../../packages/keiko-ui/src/lib/client-only-component.tsx)

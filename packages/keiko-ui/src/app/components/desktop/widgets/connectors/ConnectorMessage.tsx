@@ -12,12 +12,15 @@ export function ConnectorMessage({
   urgent = false,
   hiddenFromReader,
   testId,
+  subject,
 }: {
   readonly tone: keyof typeof GLYPH;
   readonly children: string;
   readonly urgent?: boolean;
   readonly hiddenFromReader?: boolean;
   readonly testId?: string;
+  /** What the message is about, where the same words can stand on several cards. */
+  readonly subject?: string;
 }): ReactNode {
   const Mark = GLYPH[tone];
   return (
@@ -28,6 +31,7 @@ export function ConnectorMessage({
       icon={<Mark />}
       announce={(tone === "danger" || urgent) && !hiddenFromReader ? "now" : false}
       aria-hidden={hiddenFromReader}
+      aria-label={subject === undefined ? undefined : `${subject}: ${children}`}
       data-testid={testId}
     />
   );

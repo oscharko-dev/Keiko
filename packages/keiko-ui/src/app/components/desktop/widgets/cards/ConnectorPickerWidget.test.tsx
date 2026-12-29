@@ -22,6 +22,7 @@ import type {
 // ─── Mock the local-knowledge-api module ──────────────────────────────────────
 
 vi.mock("@/lib/local-knowledge-api", () => ({
+  KNOWLEDGE_SOURCE_REMOVED_EVENT: "keiko:knowledge-source-removed",
   capsulesForKnowledgePodUi: vi.fn((response: CapsulesResponse) => response.capsules),
   capsuleSetsForKnowledgePodUi: vi.fn((response: CapsuleSetsResponse) => response.capsuleSets),
   fetchCapsules: vi.fn(),

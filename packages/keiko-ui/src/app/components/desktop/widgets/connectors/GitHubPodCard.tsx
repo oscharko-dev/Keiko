@@ -139,7 +139,9 @@ function StatusHint({
   connection,
   rotation,
   now,
+  podName,
 }: {
+  readonly podName: string;
   readonly state: GitHubPodState;
   readonly connection: GitHubConnectionView | undefined;
   /** A paused token replacement of this Pod's connection, when the server reports one. */
@@ -153,7 +155,10 @@ function StatusHint({
     rotation === undefined ? undefined : t("githubPods.hint.replacementPaused", { ...rotation });
   const text = key === undefined ? (paused ?? expiryLine(connection, now, t, locale)) : t(key);
   return text === undefined ? null : (
-    <ConnectorMessage tone={key === undefined && paused === undefined ? "hint" : "warn"}>
+    <ConnectorMessage
+      tone={key === undefined && paused === undefined ? "hint" : "warn"}
+      subject={podName}
+    >
       {text}
     </ConnectorMessage>
   );
@@ -473,7 +478,9 @@ function replacementNotice(
 function CardProblem({
   ctrl,
   account,
+  podName,
 }: {
+  readonly podName: string;
   readonly ctrl: GitHubPodCardController;
   /** The GitHub account the Pod reads as, when its connection is known. */
   readonly account: string | undefined;
@@ -502,7 +509,7 @@ function CardProblem({
     problem.kind === "partly-replaced" &&
     problem.paused !== undefined;
   return (
-    <ConnectorMessage tone={paused ? "warn" : "danger"} urgent>
+    <ConnectorMessage tone={paused ? "warn" : "danger"} urgent subject={podName}>
       {text(problem)}
     </ConnectorMessage>
   );
@@ -616,9 +623,10 @@ export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
         // The card's own notice says the same right after the replacement paused.
         rotation={ctrl.problem === undefined ? pod.rotation : undefined}
         now={now}
+        podName={pod.displayName}
       />
       <VerifiedNotice shown={ctrl.verified} />
-      <CardProblem ctrl={ctrl} account={connection?.accountLogin} />
+      <CardProblem ctrl={ctrl} account={connection?.accountLogin} podName={pod.displayName} />
       <CardPanel ctrl={ctrl} connection={connection} />
     </li>
   );

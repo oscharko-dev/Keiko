@@ -1083,6 +1083,25 @@ function sendGatewaySetup(
   return setupGateway(payload);
 }
 
+function voiceModelValidationError(
+  fields: GatewayFormFields,
+  t: GatewaySetupTranslate,
+): string | undefined {
+  if (
+    realtimeTranscriptionRequired(fields) &&
+    fields.voiceRealtimeTranscriptionModelId.trim() === ""
+  ) {
+    return t("gatewaySetup.voice.realtimeTranscriptionRequired");
+  }
+  if (
+    fields.voiceSpeechOutputModelId.trim() !== "" &&
+    (!fields.voiceOutputVoiceIdConfigured || fields.voiceOutputVoiceId.trim() === "")
+  ) {
+    return t("gatewaySetup.voice.outputVoiceRequired");
+  }
+  return undefined;
+}
+
 function voiceRoleValidationError(
   fields: GatewayFormFields,
   t: GatewaySetupTranslate,
@@ -1100,19 +1119,7 @@ function voiceRoleValidationError(
   ) {
     return t("gatewaySetup.voice.deploymentRequired");
   }
-  if (
-    realtimeTranscriptionRequired(fields) &&
-    fields.voiceRealtimeTranscriptionModelId.trim() === ""
-  ) {
-    return t("gatewaySetup.voice.realtimeTranscriptionRequired");
-  }
-  if (
-    fields.voiceSpeechOutputModelId.trim() !== "" &&
-    (!fields.voiceOutputVoiceIdConfigured || fields.voiceOutputVoiceId.trim() === "")
-  ) {
-    return t("gatewaySetup.voice.outputVoiceRequired");
-  }
-  return undefined;
+  return voiceModelValidationError(fields, t);
 }
 
 async function performGatewaySubmission(
