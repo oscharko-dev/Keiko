@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { CODING_RUNTIME_RELEASES_FILE } from "../../../lib/coding-runtime-releases.mjs";
 import { sha256FileChunked } from "../../../lib/digest.mjs";
+import { requireReleaseProofs } from "../../../lib/mac-proof/release.mjs";
+import { REGISTER_PATH } from "../../../verify-mac-proof.mjs";
 import { folderPackageArchiveName } from "../../../lib/folder-package-release.mjs";
 import {
   extractZipArchiveEntries,
@@ -48,19 +50,54 @@ function extract(root, scratch, artifact, file, ceiling) {
   return dir;
 }
 
-function committed(sha, file) {
-  const command = spawnSync("git", ["--no-replace-objects", "show", sha + ":" + file], {
+function localObject(spec, operation = "show") {
+  const command = spawnSync("git", ["--no-replace-objects", operation, spec], {
     cwd: ROOT,
     env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_NO_LAZY_FETCH: "1" },
     maxBuffer: RECEIPT,
   });
   requireProof(command.status === 0, "local release objects");
-  return { sha: digest(command.stdout), value: JSON.parse(command.stdout.toString("utf8")) };
+  return command.stdout;
 }
 
-async function verifyBytes(root, run, selection, scratch) {
-  const { assertNpmReleaseReceipts, assertNpmReleaseTarball } =
-    await import("../../../lib/customer-shape-evidence.mjs");
+function committed(sha, file) {
+  const bytes = localObject(sha + ":" + file);
+  return { sha: digest(bytes), value: JSON.parse(bytes.toString("utf8")) };
+}
+
+function signedInputs(commit) {
+  const register = committed(commit, REGISTER_PATH);
+  requireProof(register.sha === committed("HEAD", REGISTER_PATH).sha, "reviewed Mac register");
+  const tree = localObject(commit + "^{tree}", "rev-parse")
+    .toString("utf8")
+    .trim();
+  const read = (file) => localObject(commit + ":" + file).toString("utf8");
+  return { register: register.value, read, tree };
+}
+
+function admissionTime({ releaseRun, releaseJobs }) {
+  const name = "Verify the three signed Mac release checks";
+  const job = exactJob(releaseJobs, releaseRun, name, releaseRun.run_attempt);
+  executed(job);
+  const step = single(
+    job.steps.filter(
+      (item) => item.name === "Verify the signed statements against the staged npm root",
+    ),
+    "Mac verification step",
+  );
+  const now = Date.parse(step.completed_at);
+  requireProof(
+    step.conclusion === "success" &&
+      Date.parse(job.started_at) <= now &&
+      now <= Date.parse(job.completed_at),
+    "Mac verification time",
+  );
+  return now;
+}
+
+async function verifyBytes(root, input, selection, scratch) {
+  const { run } = input;
+  const { assertNpmReleaseTarball } = await import("../../../lib/customer-shape-evidence.mjs");
   const commit = run.head_sha;
   const manifest = committed(commit, "package.json");
   const lockfile = committed(commit, "package-lock.json");
@@ -75,17 +112,32 @@ async function verifyBytes(root, run, selection, scratch) {
     return receipt;
   });
   assertNpmReleaseTarball(tarball, productSha256);
-  assertNpmReleaseReceipts({
-    manifest: manifest.value,
-    lockfile: lockfile.value,
-    register: committed(commit, CODING_RUNTIME_RELEASES_FILE).value,
-    commit,
-    manifestSha256: manifest.sha,
-    lockfileSha256: lockfile.sha,
-    productSha256,
+  await verifyAdmission(
+    {
+      manifest: manifest.value,
+      lockfile: lockfile.value,
+      register: committed(commit, CODING_RUNTIME_RELEASES_FILE).value,
+      commit,
+      manifestSha256: manifest.sha,
+      lockfileSha256: lockfile.sha,
+      productSha256,
+    },
     receipts,
-  });
+    { ...signedInputs(commit), proofs: json(root, "mac-release.json"), now: admissionTime(input) },
+  );
   return productSha256;
+}
+
+export async function verifyAdmission(source, receipts, evidence) {
+  const { assertNpmReleaseReceipts } = await import("../../../lib/customer-shape-evidence.mjs");
+  const statements = requireReleaseProofs({ ...evidence, productSha256: source.productSha256 });
+  const guest = statements["release-mac-runtime-arm64"];
+  assertNpmReleaseReceipts({
+    ...source,
+    signedAdmission: true,
+    guestCommit: guest.guestCommit,
+    receipts: [...receipts, guest.receipt],
+  });
 }
 
 export function verifiedRelease({ run, releaseRun }, { stage, receipts }, productSha256) {
@@ -136,9 +188,7 @@ export async function selectArtifacts(root, treeProvenJobs) {
 export async function artifacts(root, treeProvenJobs) {
   const release = await selectArtifacts(root, treeProvenJobs);
   const { input, selected } = release;
-  const productSha256 = await scratch((temporary) =>
-    verifyBytes(root, input.run, selected, temporary),
-  );
+  const productSha256 = await scratch((temporary) => verifyBytes(root, input, selected, temporary));
   return { ...release, proof: verifiedRelease(input, selected, productSha256) };
 }
 
