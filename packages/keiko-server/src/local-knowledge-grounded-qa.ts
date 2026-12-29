@@ -883,7 +883,7 @@ function literalPassage(text: string): string {
     const fence = "`".repeat(width);
     return `${fence}text\n${text}\n${fence}`;
   }
-  const boundaries = new Set(text.match(/PASSAGE [0-9]+/gu));
+  const boundaries = new Set(text.match(/PASSAGE \d+/gu));
   let id = 1;
   while (boundaries.has(`PASSAGE ${String(id)}`)) id += 1;
   return `BEGIN PASSAGE ${String(id)}\n${text}\nEND PASSAGE ${String(id)}`;

@@ -122,7 +122,7 @@ it("reads the latest runs of many Pods with a fixed set of narrow queries", () =
     largeDocument: { documentId: "doc-1", processedPages: 1240, embeddedChunkCount: 11420 },
   });
   const sql = queries.mock.calls.map(([statement]) => statement).join(" ");
-  expect(queries.mock.calls.length).toBe(2);
+  expect(queries.mock.calls).toHaveLength(2);
   expect(sql).not.toMatch(
     /SELECT \*|learned_furniture_json|embedding_identity_json|last_error_message/u,
   );
@@ -146,7 +146,7 @@ it("checks all surviving interrupted runs in one read when the list opens", () =
   job(b, "job-second");
   const queries = vi.spyOn(store._internal.db, "prepare");
   recoverAbandonedIndexingJobs(store);
-  expect(queries.mock.calls.length).toBe(1);
+  expect(queries.mock.calls).toHaveLength(1);
   const runs = capsuleRunSummaries(store);
   expect(runs.get(a)?.resumeJobId).toBe("job-active");
   expect(runs.get(b)?.resumeJobId).toBe("job-second");

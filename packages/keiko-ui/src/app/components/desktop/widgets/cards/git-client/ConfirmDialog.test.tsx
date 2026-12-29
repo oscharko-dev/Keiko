@@ -117,4 +117,5 @@ it("focuses the safe action before paint on each new question and restores the t
 
 it("focuses the dialog before paint for callers without a question key", () => {
   render(review());
+  expect(screen.getByRole("alertdialog")).toHaveFocus();
 });

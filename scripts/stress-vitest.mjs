@@ -41,6 +41,7 @@ async function run() {
 if (isMainThread) await run();
 else {
   // Occupy one competing CPU thread for the lifetime of this invocation.
-  const counter = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-  for (;;) Atomics.add(counter, 0, 1);
+  // The first cell stays zero: `terminate()` ends this thread, not the condition.
+  const cells = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
+  while (Atomics.load(cells, 0) === 0) Atomics.add(cells, 1, 1);
 }

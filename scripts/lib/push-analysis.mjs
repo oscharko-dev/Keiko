@@ -68,7 +68,7 @@ export function workflowChecks(cwd, paths, run) {
   const workflows = readdirSync(join(cwd, FOLDER))
     .filter((name) => /\.ya?ml$/u.test(name))
     .map((name) => `${FOLDER}/${name}`)
-    .sort();
+    .sort((first, second) => first.localeCompare(second));
   const hygiene = read(cwd, `${FOLDER}/workflow-hygiene.yml`);
   if (!workflowScanPins([hygiene])) throw new Error("Missing zizmor pin in workflow hygiene");
   const version = actionlint(hygiene, workflows, run);

@@ -64,9 +64,9 @@ function enclosingFunction(source, node) {
 }
 
 function stateRead(source, node) {
-  const members = source.getTokens(node).map((token) => token.value);
-  if (members.includes("activeElement")) return "focus";
-  if (members.includes("scrollTop") || members.includes("scrollLeft")) return "scroll";
+  const members = new Set(source.getTokens(node).map((token) => token.value));
+  if (members.has("activeElement")) return "focus";
+  if (members.has("scrollTop") || members.has("scrollLeft")) return "scroll";
   return undefined;
 }
 
@@ -87,7 +87,7 @@ function checkAssertion(context, pending, node, owner) {
   const source = context.sourceCode;
   const outer = waitOwner(source, owner);
   const matcher = name(node.callee);
-  if (outer && /^toHaveBeenCalled/u.test(matcher)) {
+  if (outer && matcher?.startsWith("toHaveBeenCalled")) {
     pending.set(outer, { ...pending.get(outer), mock: true });
     return;
   }
