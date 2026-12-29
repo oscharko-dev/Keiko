@@ -9,10 +9,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL, URL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { CaseFailure } from "../testing/gateway-lab/cases.mjs";
 import { startDenyProxy } from "../testing/gateway-lab/deny-proxy.mjs";
 import {
   isDirectStart,
   parseArgs,
+  runCase,
   selectedCases,
   verdictText,
 } from "../testing/gateway-lab/run.mjs";
@@ -91,6 +93,28 @@ describe("gateway lab instruments", () => {
     await expect(startGatewayTap("https://gateway.example.test/")).rejects.toThrow(
       "gateway-tap-needs-http",
     );
+  });
+
+  it("distinguishes a failed case from an interrupted measurement", async () => {
+    const context = { tap: { refusals: () => ({}) } };
+    const entry = {
+      id: "fixture",
+      title: "fixture",
+      run: async () => {
+        throw new CaseFailure("missing dependency");
+      },
+    };
+    await expect(runCase(entry, context)).resolves.toMatchObject({
+      status: "failed",
+      reason: "missing dependency",
+    });
+    const broken = {
+      ...entry,
+      run: async () => {
+        throw new Error("private client output");
+      },
+    };
+    await expect(runCase(broken, context)).rejects.toThrow(/^case interrupted: fixture$/u);
   });
 
   it("a tried public host fails a run whose cases all passed", () => {
