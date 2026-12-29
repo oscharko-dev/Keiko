@@ -1,3 +1,4 @@
+import { pushReview, reviewedPushButton, REVIEW_DIGEST } from "./support/git-push-review.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { existsSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
@@ -61,6 +62,10 @@ function previewBody(remoteBranchName: string): unknown {
     preflightBlockingCodes: [],
     preflightAdvisoryCodes: [],
     signatureRequirement: "not-required",
+    review: pushReview(remoteBranchName, {
+      targetState: "known",
+      refusal: safe ? undefined : "protected-branch",
+    }),
     policyOutcome: safe ? "allowed" : "blocked",
     // `protected-branch`, not the generic `policy-pack-blocked`: the default publish pack states
     // the protection directly (KEIKO_PROTECTED_REMOTE_BRANCHES) instead of deriving it from an
@@ -75,6 +80,7 @@ interface PostedRequest {
   readonly sourceBranchName?: unknown;
   readonly projectId?: unknown;
   readonly verifiedCommitSha?: unknown;
+  readonly reviewDigest?: unknown;
 }
 
 function readPosted(route: Route): PostedRequest {
@@ -205,6 +211,7 @@ async function interceptReadRoutes(page: Page): Promise<void> {
 // the publish path hitting preview, and on execute being reachable ONLY when policy allows.
 interface RouteLedger {
   previewBodies: PostedRequest[];
+  approvals: PostedRequest[];
   executeBodies: PostedRequest[];
 }
 
@@ -238,6 +245,7 @@ async function interceptGovernedPushRoutes(page: Page, ledger: RouteLedger): Pro
     await route.fulfill(jsonBody(previewBody(target)));
   });
   await page.route(APPROVE_ROUTE, async (route) => {
+    ledger.approvals.push(readPosted(route));
     await route.fulfill(jsonBody(approveBody()));
   });
   await page.route(EXECUTE_ROUTE, async (route) => {
@@ -354,7 +362,12 @@ async function assertProtectedTargetIsBlocked(
     .poll(() => ledger.previewBodies.length, { message: "governed push preview called" })
     .toBeGreaterThan(0);
   expect(ledger.previewBodies.at(-1)?.remoteBranchName).toBe(PROTECTED_BRANCH);
-  await expect(gitWindow.getByText("Blocked: protected-branch")).toBeVisible();
+  const notice = gitWindow.getByTestId("git-send-notice");
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveAttribute("data-reason", "protected-branch");
+  await expect(notice).toContainText(`${PROTECTED_BRANCH} is protected`);
+  await expect(gitWindow.page().getByRole("alertdialog")).toHaveCount(0);
+  expect(ledger.approvals).toEqual([]);
   expect(ledger.executeBodies).toEqual([]);
 }
 
@@ -366,7 +379,14 @@ async function assertSafeTargetSucceeds(page: Page, ledger: RouteLedger): Promis
   const gitWindow = page.locator(`.window[data-window-id="${WINDOW_ID}"]`);
   await expect(gitWindow).toBeVisible();
   await runPush(gitWindow);
-  await expect(gitWindow.getByText("Push: succeeded")).toBeVisible();
+  const confirm = await reviewedPushButton(page, SAFE_BRANCH);
+  expect(ledger.approvals).toEqual([]);
+  expect(ledger.executeBodies).toEqual([]);
+  await confirm.click();
+  await expect(gitWindow.getByRole("status", { name: /Push: succeeded/u })).toBeVisible();
+  expect(ledger.approvals).toHaveLength(1);
+  expect(ledger.approvals[0]?.reviewDigest).toBe(REVIEW_DIGEST);
+  expect(ledger.executeBodies[0]?.reviewDigest).toBe(REVIEW_DIGEST);
   await expect
     .poll(() => ledger.executeBodies.length, { message: "governed push execute called" })
     .toBe(1);
@@ -427,7 +447,7 @@ function writeEvidenceManifest(ledger: RouteLedger): void {
 test("Issue #476 — browser publish path cannot bypass governed target policy", async ({ page }) => {
   test.setTimeout(120_000);
   ensureEvidenceDir();
-  const ledger: RouteLedger = { previewBodies: [], executeBodies: [] };
+  const ledger: RouteLedger = { previewBodies: [], approvals: [], executeBodies: [] };
 
   const gitWindow = await openGovernedWindow(page, ledger);
   await assertProtectedTargetIsBlocked(gitWindow, ledger);

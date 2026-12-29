@@ -374,20 +374,36 @@ test(`AC2 theme and tokenisation stay stable across a page reload ${TAG}`, async
     const editorWindow = await openInEditor(page, SCSS_FILE);
     const monaco = editorWindow.locator(".monaco-editor").first();
     await expect(monaco).toBeVisible();
-    const tokenSpan = editorWindow.locator(".monaco-editor .view-line span[class*='mtk']").first();
-    await expect(tokenSpan).toBeVisible({ timeout: 20_000 });
-    // Monaco paints the themed editor surface on `.monaco-editor-background`; reading the computed
-    // colour there (not the `.monaco-editor` shell, which is often transparent) is the stable theme
-    // signal. The `data-theme` document attribute corroborates which theme is active.
-    const editorBackground = await editorWindow
-      .locator(".monaco-editor .monaco-editor-background")
-      .first()
-      .evaluate((node) => getComputedStyle(node).backgroundColor);
-    const tokenColour = await tokenSpan.evaluate((node) => getComputedStyle(node).color);
-    const documentTheme = await page.evaluate(
-      () => document.documentElement.getAttribute("data-theme") ?? "",
-    );
-    return { editorBackground, tokenColour, documentTheme };
+    // Monaco replaces the visible lines during tokenisation. A handle resolved
+    // before that paint can be detached by the time getComputedStyle runs.
+    const sample = { editorBackground: "", tokenColour: "", documentTheme: "" };
+    await expect
+      .poll(
+        async () => {
+          const current = await monaco.evaluate((editor) => {
+            const surface = editor.querySelector(".monaco-editor-background");
+            const token = editor.querySelector(".view-line span[class*='mtk']");
+            if (
+              !surface ||
+              !token?.isConnected ||
+              !token.checkVisibility({ visibilityProperty: true })
+            )
+              return null;
+            const box = token.getBoundingClientRect();
+            if (!box.width || !box.height) return null;
+            return {
+              tokenColour: getComputedStyle(token).color,
+              editorBackground: getComputedStyle(surface).backgroundColor,
+              documentTheme: document.documentElement.getAttribute("data-theme") ?? "",
+            };
+          });
+          if (current) Object.assign(sample, current);
+          return current?.tokenColour;
+        },
+        { timeout: 20_000 },
+      )
+      .toBeTruthy();
+    return sample;
   };
 
   const before = await captureThemeAndToken();

@@ -65,9 +65,12 @@ async function createAndObserveChat(page: Page, button: Locator): Promise<void> 
       .count()
       .catch(() => -1);
     const composers = await input.count().catch(() => -1);
-    throw new Error(`Chat creation: ${creation}, windows: ${windows}, composers: ${composers}`, {
-      cause: error,
-    });
+    throw new Error(
+      `Chat creation: ${creation}, windows: ${String(windows)}, composers: ${String(composers)}`,
+      {
+        cause: error,
+      },
+    );
   } finally {
     page.off("request", sent);
     page.off("requestfailed", failed);

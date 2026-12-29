@@ -142,7 +142,9 @@ async function restartWithClaim(read) {
   };
   ui.launch.mockResolvedValue({ newPage: () => page, close: vi.fn() });
   ui.activate.mockImplementationOnce(() => listener()({ ...claim, json: read }));
-  ui.reopen.mockImplementationOnce(() => listener()({ ...claim, json: async () => ({ show: false }) }));
+  ui.reopen.mockImplementationOnce(() =>
+    listener()({ ...claim, json: async () => ({ show: false }) }),
+  );
   try {
     vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
     await product(
