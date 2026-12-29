@@ -1,11 +1,11 @@
-import { writeFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { EXPECTED_NODE_BASELINE } from "../check-runtime-toolchain.mjs";
 import { CODING_RUNTIME_RELEASES_FILE } from "../lib/coding-runtime-releases.mjs";
 import { npmRuntimeCandidateIdentity } from "../lib/customer-shape-evidence.mjs";
-import { RELEASE_MAC_CHECKS } from "../lib/mac-proof/release.mjs";
+import * as macProof from "../lib/mac-proof/release.mjs";
 import {
   rejectTreeReuse,
   replayDispatch,
@@ -42,7 +42,7 @@ function receipt(target, platform, architecture, commit) {
   };
 }
 
-function releaseJobs(now, conclusion, recovery = false) {
+function releaseJobs(now, conclusion) {
   const releaseRun = { id: 21, run_attempt: 2, head_sha: source.commit };
   const job = (name, step, outcome, time) => {
     const started_at = new Date(time).toISOString();
@@ -58,10 +58,6 @@ function releaseJobs(now, conclusion, recovery = false) {
     };
   };
   const publisher = job("Publish to npm", "Publish package", conclusion, now + 2000);
-  const draft = "Authenticate the new empty draft before writing to the registry";
-  const step = publisher.steps[0];
-  publisher.steps.unshift({ ...step, name: draft, conclusion: recovery ? "skipped" : conclusion });
-  if (!recovery && conclusion === "failure") step.conclusion = "skipped";
   return {
     releaseRun,
     releaseJobs: [
@@ -76,30 +72,50 @@ function releaseJobs(now, conclusion, recovery = false) {
   };
 }
 
-// A failed publish alone cannot show why it stopped. Force the proof checker to distinguish each cause.
 async function publicationControls(root, measured, admission) {
-  const { proofs, now } = admission;
-  const replay = (outcome, phase) =>
-    replayDispatch(root, releaseJobs(now, outcome), measured, admission, phase);
+  const { proofs, now, ...signed } = admission;
+  const replay = (phase) =>
+    replayDispatch(root, releaseJobs(now, "success"), measured, signed, phase);
   const publisher = (bundle) =>
     writeFileSync(join(root, "publisher-mac-release.json"), JSON.stringify(bundle));
+  await expect(replay("lost")).rejects.toThrow("ENOENT");
   publisher(proofs);
-  const verified = await replay("success", "identical");
+  const late = releaseJobs(now, "success");
+  late.releaseJobs[1] = releaseJobs(now + 25 * 3600000, "success").releaseJobs[1];
+  await expect(replayDispatch(root, late, measured, signed, "published")).rejects.toThrow(
+    "too old",
+  );
+  const verified = await replay("identical");
   expect(() => rejectTreeReuse(verified, "9".repeat(40))).not.toThrow();
   expect(() => rejectTreeReuse(verified, verified.tree)).toThrow("changed release tree");
-  await expect(replay("failure", "lost")).rejects.toThrow("one missing Mac proof");
+  await replay("lost");
+  const actual = macProof.requireReleaseProofs;
+  const broken = vi.spyOn(macProof, "requireReleaseProofs");
+  try {
+    broken.mockImplementation((input) =>
+      Object.keys(input.proofs).length < 3 ? {} : actual(input),
+    );
+    await expect(replay("lost")).rejects.toThrow("invalid Mac admission accepted");
+    broken.mockImplementation(() => ({}));
+    expect(() => rejectTreeReuse(verified, "9".repeat(40))).toThrow(
+      "invalid Mac admission accepted",
+    );
+    broken.mockImplementation(() => {
+      throw new Error("unrelated");
+    });
+    expect(() => rejectTreeReuse(verified, "9".repeat(40))).toThrow("Mac refusal reason");
+  } finally {
+    broken.mockRestore();
+  }
   const remaining = { ...proofs };
   delete remaining["release-mac-runtime-arm64"];
   publisher(remaining);
-  await replay("failure", "lost");
-  await replayDispatch(root, releaseJobs(now, "failure", true), measured, admission, "lost");
-  await expect(replay("success", "published")).rejects.toThrow("missing signed proof");
-  await expect(replay("success", "lost")).rejects.toThrow("Mac verification time");
-  publisher({ ...remaining, "release-mac-customer-shape": {} });
-  await expect(replay("failure", "lost")).rejects.toThrow("Mac refusal reason");
-  await expect(replay("success", "identical")).rejects.toThrow("retained statements");
-  publisher({});
-  await expect(replay("failure", "lost")).rejects.toThrow("one missing Mac proof");
+  await expect(replay("published")).rejects.toThrow("missing signed proof");
+  await expect(replay("lost")).rejects.toThrow("missing signed proof");
+  await expect(replay("identical")).rejects.toThrow("retained statements");
+  await expect(
+    replayDispatch(root, releaseJobs(now, "failure"), measured, signed, "published"),
+  ).rejects.toThrow("Mac verification time");
 }
 
 it("replays Windows and the signed Mac guest against the same staged release", async () => {
@@ -113,7 +129,15 @@ it("replays Windows and the signed Mac guest against the same staged release", a
     const admission = { proofs, tree, register: bundle.register, read, now: Date.now() };
     writeFileSync(join(root, "mac-release.json"), JSON.stringify(proofs));
     const measured = { source, receipts: [windows] };
-    await replayDispatch(root, releaseJobs(admission.now, "success"), measured, admission);
+    const jobs = releaseJobs(admission.now, "success");
+    const trusted = { tree, register: bundle.register, read };
+    await replayDispatch(root, jobs, measured, trusted);
+    const invalid = { ...proofs, "release-mac-runtime-arm64": {} };
+    writeFileSync(join(root, "mac-release.json"), JSON.stringify(invalid));
+    await expect(replayDispatch(root, jobs, measured, trusted)).rejects.toThrow(
+      "no registered key signed it",
+    );
+    writeFileSync(join(root, "mac-release.json"), JSON.stringify(proofs));
     await publicationControls(root, measured, admission);
     const wrongGuest = { ...mac, lockfileSha256: "1".repeat(64) };
     const other = signedReleaseFixture(
@@ -140,7 +164,7 @@ it("replays Windows and the signed Mac guest against the same staged release", a
     await expect(
       verifyAdmission(source, [windows], { ...admission, now: admission.now + 25 * 3600000 }),
     ).rejects.toThrow("too old");
-    for (const id of RELEASE_MAC_CHECKS) {
+    for (const id of macProof.RELEASE_MAC_CHECKS) {
       const altered = { ...proofs, [id]: { ...proofs[id], text: proofs[id].text + " " } };
       await expect(
         verifyAdmission(source, [windows], { ...admission, proofs: altered }),

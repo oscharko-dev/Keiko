@@ -80,49 +80,24 @@ function signedInputs(commit) {
   return { register: register.value, read, tree };
 }
 
-function verificationTime({ releaseRun, releaseJobs }, name, lost = false) {
+function verificationTime({ releaseRun, releaseJobs }, name, stepName) {
   const job = exactJob(releaseJobs, releaseRun, name, releaseRun.run_attempt);
-  const stepName = proofStep(job, lost);
   const step = single(
     job.steps.filter((item) => item.name === stepName),
     "Mac verification step",
   );
+  const started = Date.parse(step.started_at);
   const now = Date.parse(step.completed_at);
-  const expected = lost ? "failure" : "success";
   requireProof(
     job.status === "completed" &&
-      job.conclusion === expected &&
-      step.conclusion === expected &&
-      Date.parse(job.started_at) <= Date.parse(step.started_at) &&
-      Date.parse(step.started_at) <= now &&
+      job.conclusion === "success" &&
+      step.conclusion === "success" &&
+      Date.parse(job.started_at) <= started &&
+      started <= now &&
       now <= Date.parse(job.completed_at),
     "Mac verification time",
   );
-  return now;
-}
-
-function proofStep(job, lost) {
-  if (job.name !== "Publish to npm")
-    return "Verify the signed statements against the staged npm root";
-  const draft = single(
-    job.steps.filter(
-      (step) => step.name === "Authenticate the new empty draft before writing to the registry",
-    ),
-    "draft verification",
-  );
-  if (lost && draft.conclusion === "failure") {
-    const publish = single(
-      job.steps.filter((step) => step.name === "Publish package"),
-      "publish step",
-    );
-    requireProof(publish.conclusion === "skipped", "publication after refusal");
-    return draft.name;
-  }
-  requireProof(
-    draft.conclusion === "skipped" || (!lost && draft.conclusion === "success"),
-    "draft authorization",
-  );
-  return "Publish package";
+  return { started, now };
 }
 
 async function verifyBytes(root, run, selection, scratch) {
@@ -157,24 +132,27 @@ async function verifyBytes(root, run, selection, scratch) {
 
 export async function replayDispatch(root, input, measured, signed, publication = "stage") {
   const { source, receipts } = measured;
-  const now = verificationTime(input, "Verify the three signed Mac release checks");
+  const { now } = verificationTime(
+    input,
+    "Verify the three signed Mac release checks",
+    "Verify the signed statements against the staged npm root",
+  );
   const proofs = json(root, "mac-release.json");
   await verifyAdmission(source, receipts, { ...signed, proofs, now });
   if (publication === "stage") return;
-  const lost = publication === "lost";
-  const atPublish = verificationTime(input, "Publish to npm", lost);
-  requireProof(now <= atPublish, "publication order");
+  const atPublish = verificationTime(input, "Publish to npm", "Publish package");
+  requireProof(now <= atPublish.started, "publication order");
   const publisher = json(root, "publisher-mac-release.json");
   if (publication === "identical")
     requireProof(isDeepStrictEqual(proofs, publisher), "retained statements");
   const fresh = {
     ...signed,
-    now: atPublish,
+    now: atPublish.now,
     proofs: publisher,
     productSha256: source.productSha256,
   };
-  if (lost) rejectMissingProof(fresh);
-  else await verifyAdmission(source, receipts, fresh);
+  await verifyAdmission(source, receipts, fresh);
+  if (publication === "lost") rejectMissingProof(fresh);
   return fresh;
 }
 
@@ -184,12 +162,12 @@ export function rejectTreeReuse(admission, tree) {
   requireMacRefusal({ ...admission, tree }, failures.join(", "));
 }
 
+// Start with an independently verified publisher bundle. Lose just one purpose at a time.
 function rejectMissingProof(input) {
-  const missing = single(
-    RELEASE_MAC_CHECKS.filter((id) => !Object.hasOwn(input.proofs, id)),
-    "one missing Mac proof",
-  );
-  requireMacRefusal(input, missing + " — missing signed proof");
+  for (const id of RELEASE_MAC_CHECKS) {
+    const proofs = Object.fromEntries(Object.entries(input.proofs).filter(([key]) => key !== id));
+    requireMacRefusal({ ...input, proofs }, id + " — missing signed proof");
+  }
 }
 
 function requireMacRefusal(input, reason) {

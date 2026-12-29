@@ -278,18 +278,20 @@ it("LAB-0129 rejects the original Windows receipt only for a newly staged artifa
     for (const [file, value] of Object.entries({ ...capture, run, jobs, artifacts }))
       writeFileSync(join(root, file + ".json"), JSON.stringify(value));
     const release = await selectArtifacts(root);
-    expect(() => rejectRestagedRoot(release)).not.toThrow();
-    expect(() => rejectRestagedRoot({ ...release, resolve: () => release.selected })).toThrow(
-      "old receipts accepted after restaging",
-    );
-    expect(() =>
+    expect(() => {
+      rejectRestagedRoot(release);
+    }).not.toThrow();
+    expect(() => {
+      rejectRestagedRoot({ ...release, resolve: () => release.selected });
+    }).toThrow("old receipts accepted after restaging");
+    expect(() => {
       rejectRestagedRoot({
         ...release,
         resolve: () => {
           throw new Error("unrelated");
         },
-      }),
-    ).toThrow("stage control");
+      });
+    }).toThrow("stage control");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -323,7 +325,7 @@ it("LAB-0129 selects the published artifacts from the tag build and its release 
     await expect(selectArtifacts(root)).rejects.toThrow("incomplete listing");
     write({ "release-jobs": { total_count: 1, jobs: jobs.slice(0, 1) } });
     await expect(selectArtifacts(root)).rejects.toThrow("signed Mac release checks");
-    write({ "release-jobs": capture["release-jobs"] ?? {}, "release-run": capture.run ?? {} });
+    write({ "release-jobs": capture["release-jobs"], "release-run": capture.run });
     await expect(selectArtifacts(root)).rejects.toThrow("authorized release workflow");
   } finally {
     rmSync(root, { recursive: true, force: true });
