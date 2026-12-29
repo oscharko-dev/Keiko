@@ -106,17 +106,13 @@ export function activityLogLossSummaryEvent(
 ): ServerLogEvent {
   const totalLost = activityLogLossTotal(counters);
   const lost = totalLost > 0;
-  return activityLogEvent(
-    ACTIVITY_LOG_LOSS_OPERATION,
-    lossSummaryEnvelope(counters),
-    {
-      trigger,
-      totalLost,
-      ...lossSummaryCounts(counters),
-      completeness: lost ? "partial" : "complete",
-      loss: lost ? "event-dropped" : "none",
-    },
-  );
+  return activityLogEvent(ACTIVITY_LOG_LOSS_OPERATION, lossSummaryEnvelope(counters), {
+    trigger,
+    totalLost,
+    ...lossSummaryCounts(counters),
+    completeness: lost ? "partial" : "complete",
+    loss: lost ? "event-dropped" : "none",
+  });
 }
 
 // A deliberate admission limit still leaves partial evidence. Inspect each counter directly:
@@ -125,16 +121,18 @@ const DELIBERATE_LIMITS: ReadonlySet<ActivityLogLossReason> = new Set([
   "client-rate-suppressed",
   "client-post-throttled",
   "client-rejection-suppressed",
-  "client-error-suppressed",
 ]);
 
-function lossSummaryEnvelope(
-  counters: ActivityLogLossCounters,
-): { level: "info" } | { level: "warn"; errorKind: "unavailable" } {
-  const failed = ACTIVITY_LOG_LOSS_REASONS.some(
-    (reason) => counters[reason] > 0 && !DELIBERATE_LIMITS.has(reason),
-  );
-  return failed ? { level: "warn", errorKind: "unavailable" } : { level: "info" };
+function lossSummaryEnvelope(counters: ActivityLogLossCounters): {
+  level: "info" | "warn";
+  errorKind?: "unavailable";
+} {
+  for (const reason of ACTIVITY_LOG_LOSS_REASONS) {
+    if (reason === "client-error-suppressed" || DELIBERATE_LIMITS.has(reason)) continue;
+    if (counters[reason] > 0) return { level: "warn", errorKind: "unavailable" };
+  }
+  // This counter combines a browser cap with failures to read error evidence.
+  return { level: counters["client-error-suppressed"] > 0 ? "warn" : "info" };
 }
 
 export type ActivityLogLossSummaryOutcome = "persisted" | "unchanged" | "no-writer" | "failed";

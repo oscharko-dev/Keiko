@@ -588,12 +588,13 @@ closed reason:
 
 The server persists cumulative counters in an `activity-log.loss` summary on a heartbeat when
 counters change and always at exit. Read the latest summary per process. Each nonzero reason has
-its own count on that line. Browser POST throttling, server rate suppression and capped browser
-rejection and error evidence alone produce an informational summary without an error kind.
-Any other positive counter, even alongside these limits, produces a warning. Both cases retain
-the total, partial completeness and dropped-event marker. Only a zero total proves a loss-free
-exit. A summary that cannot be written only increments its own counter, so the accounting never
-recurses into the failing sink. The browser counts its own side in the same closed vocabulary.
+its own count on that line. Browser POST throttling, server rate suppression and capped rejection
+reports alone produce an informational summary. Suppressed browser errors can also mean unreadable
+evidence, so they warrant a warning. Neither case asserts an outage. Any other positive counter
+retains the warning with `errorKind: unavailable`, even alongside these limits. Every positive total
+retains partial completeness and the dropped-event marker. Zero means this process counted no
+loss through that snapshot. A failed summary increments its own counter without recursing into
+the failing sink. The browser counts its own side in the same closed vocabulary.
 It sends the counts with its next report and once more when the page is hidden. The BFF adds
 them to its ledger and records them on the `client.diagnostic` line.
 

@@ -75,24 +75,29 @@ describe("Activity Log loss summary", () => {
   });
 
   it("persists deliberate limits as partial evidence without claiming an outage", () => {
-    recordActivityLogLoss("client-post-throttled", 490);
+    recordActivityLogLoss("client-post-throttled", 491);
     recordActivityLogLoss("client-rate-suppressed", 2);
     recordActivityLogLoss("client-rejection-suppressed", 2);
-    recordActivityLogLoss("client-error-suppressed");
     expect(persistActivityLogLossSummary("heartbeat")).toBe("persisted");
     const [persisted] = lossLines();
     const line = expectActivityLogProof("activity-log.loss.heartbeat-summary", persisted ?? "");
     expect(line).toMatchObject({
       level: "info",
       totalLost: 495,
-      clientPostThrottled: 490,
+      clientPostThrottled: 491,
       clientRateSuppressed: 2,
       clientRejectionSuppressed: 2,
-      clientErrorSuppressed: 1,
       completeness: "partial",
       loss: "event-dropped",
     });
     expect(line).not.toHaveProperty("errorKind");
+  });
+
+  it("warns when browser error evidence could be unreadable without inferring an outage", () => {
+    recordActivityLogLoss("client-error-suppressed");
+    const summary = activityLogLossSummaryEvent(activityLogLossCounters(), "exit");
+    expect(summary).toMatchObject({ level: "warn", extra: { clientErrorSuppressed: 1 } });
+    expect(summary).not.toHaveProperty("errorKind");
   });
 
   it("keeps a single write failure visible among saturated throttle counts", () => {
