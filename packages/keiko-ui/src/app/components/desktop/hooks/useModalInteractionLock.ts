@@ -124,6 +124,7 @@ function holdRestoredFocus(trigger: HTMLElement, correlationId: string): void {
 }
 
 interface FocusRestorationOptions {
+  readonly reopened?: () => boolean;
   readonly modalScope?: HTMLElement | null;
   readonly fallback?: (() => HTMLElement | null) | undefined;
 }
@@ -163,7 +164,7 @@ export function restoreModalTriggerFocus(
   const initiallyOutside = focusWasOutsideClosingScope(options.modalScope, initialFocus, trigger);
   const restore = (frames: number): void => {
     window.requestAnimationFrame(() => {
-      if (initiallyOutside) return settle("cancelled");
+      if (initiallyOutside || options.reopened?.() === true) return settle("cancelled");
       const target = returnFocusTarget(trigger, options.fallback);
       if (target?.isConnected !== true) return settle("unavailable");
       if (focusMovedAway(initialFocus, target)) return settle("cancelled");
@@ -201,12 +202,14 @@ export function useModalInteractionLock({
   returnFocusFallback,
   returnFocusOverride,
 }: ModalInteractionLockOptions = {}): void {
+  const locked = useRef(false);
   const fallbackRef = useRef(returnFocusFallback);
   fallbackRef.current = returnFocusFallback;
   const overrideRef = useRef(returnFocusOverride);
   overrideRef.current = returnFocusOverride;
   useEffect(() => {
     if (!active) return undefined;
+    locked.current = true;
     const root = document.documentElement;
     const trigger = document.activeElement as HTMLElement | null;
     const fallback = fallbackRef.current;
@@ -226,6 +229,7 @@ export function useModalInteractionLock({
           });
 
     return () => {
+      locked.current = false;
       if (initialFocusFrame !== null) window.cancelAnimationFrame(initialFocusFrame);
       const nextCount = Math.max(0, Number(root.dataset.keikoModalOpenCount ?? "1") - 1);
       if (nextCount === 0) {
@@ -236,6 +240,8 @@ export function useModalInteractionLock({
       }
       emitModalLockChange();
       restoreModalTriggerFocus(overrideRef.current?.() ?? trigger, undefined, {
+        // Strict Mode can set up the same lock again before its cleanup frame runs.
+        reopened: () => locked.current,
         modalScope,
         fallback,
       });

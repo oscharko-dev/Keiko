@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { StrictMode, useLayoutEffect, type ReactNode } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 describe("ConfirmDialog actions", () => {
@@ -56,7 +56,8 @@ describe("ConfirmDialog in a small window", () => {
 // A sibling observes this commit before a passive effect or a queued animation frame can run.
 function Question({ revision }: { readonly revision: string | undefined }): ReactNode {
   useLayoutEffect(() => {
-    const target = revision === undefined ? screen.getByRole("alertdialog") : screen.getByText("Cancel");
+    const target =
+      revision === undefined ? screen.getByRole("alertdialog") : screen.getByText("Cancel");
     expect(target).toHaveFocus();
   }, [revision]);
   return null;
@@ -80,23 +81,37 @@ function review(revision?: string): ReactNode {
 }
 
 it("focuses the safe action before paint on each new question and restores the trigger", async () => {
-  const view = render(<button>Open</button>);
+  const closed = (
+    <StrictMode>
+      <button>Open</button>
+    </StrictMode>
+  );
+  const view = render(closed);
   const trigger = screen.getByText("Open");
   trigger.focus();
   const question = (key: string): ReactNode => (
-    <>
+    <StrictMode>
       <button>Open</button>
       {review(key)}
-    </>
+    </StrictMode>
   );
-  view.rerender(question("first"));
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  try {
+    view.rerender(question("first"));
+    act(() => {
+      vi.advanceTimersToNextFrame();
+    });
+    expect(screen.getByText("Cancel")).toHaveFocus();
+  } finally {
+    vi.useRealTimers();
+  }
   const confirm = screen.getByText("Confirm");
   confirm.focus();
   view.rerender(question("first"));
   expect(confirm).toHaveFocus();
   view.rerender(question("second"));
   expect(screen.getByText("Cancel")).toHaveFocus();
-  view.rerender(<><button>Open</button></>);
+  view.rerender(closed);
   await waitFor(() => expect(trigger).toHaveFocus());
 });
 

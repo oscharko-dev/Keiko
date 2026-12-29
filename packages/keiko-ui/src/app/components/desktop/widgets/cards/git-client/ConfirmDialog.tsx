@@ -97,7 +97,8 @@ function useDialogFocus(
   useLayoutEffect(() => {
     const active = document.activeElement;
     // Strict Mode can replay the mount with focus already inside the same question.
-    if (active instanceof HTMLElement && !dialog.current?.contains(active)) trigger.current = active;
+    if (active instanceof HTMLElement && !dialog.current?.contains(active))
+      trigger.current = active;
   }, [dialog]);
   useModalInteractionLock({
     initialFocusRef: dialog,
