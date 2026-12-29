@@ -147,6 +147,20 @@ afterEach(() => {
 });
 
 describe("local checkout selection", () => {
+  it("refuses a registered checkout that became a data folder before switching branches", () => {
+    const service = fixture();
+    vi.stubEnv("KEIKO_STATE_DIR", root);
+    try {
+      expect(() => service.selectLocal({ root, branch: "feature", requestedBy: "test" })).toThrow(
+        expect.objectContaining({ code: "UNSAFE_PATH" }),
+      );
+      expect(service.getActive()).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(git("branch", "--show-current")).toBe("main");
+  });
+
   it("binds Git's native top-level path spelling and preserves correlated lifecycle evidence", () => {
     const gitRoot = git("rev-parse", "--show-toplevel");
     const registeredIdentity = statSync(root);

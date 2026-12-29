@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import {
   FOLDER_WORKSPACE_BRANCH,
@@ -112,6 +112,20 @@ it("keeps the previous folder state when persisting a selection fails", () => {
 });
 
 describe("folder workspace selection (owner decision 2026-10-30)", () => {
+  it("refuses a registered folder that became a data folder", () => {
+    const { service, instances, pointer } = fixture();
+    vi.stubEnv("KEIKO_STATE_DIR", root);
+    try {
+      expect(() => service.selectFolder({ root, requestedBy: "test" })).toThrow(
+        expect.objectContaining({ code: "UNSAFE_PATH" }),
+      );
+      expect(pointer.get()).toBeUndefined();
+      expect(instances.listAll()).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("binds an ordinary folder in place without a branch, a worktree or a HEAD", () => {
     const { service, instances } = fixture();
     const active = service.selectFolder({ root, requestedBy: "test", correlationId: "folder-1" });
