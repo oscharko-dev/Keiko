@@ -1773,7 +1773,7 @@ describe("ChatWindowSessionHost target missing", () => {
         "request-1",
       );
     });
-    expect(screen.getByText("Opening chat...")).toBeInTheDocument();
+    expect(await screen.findByText("Opening chat...")).toBeInTheDocument();
     expect(screen.queryByTestId("chat-window")).not.toBeInTheDocument();
     view.rerender(
       <I18nProvider>
@@ -3023,7 +3023,7 @@ describe("ChatWindowSessionHost target missing", () => {
       ),
     );
     expect(lookupLoadId()).toEqual(expect.any(String));
-    expect(screen.getByText("Opening chat...")).toBeInTheDocument();
+    expect(await screen.findByText("Opening chat...")).toBeInTheDocument();
     expect(screen.queryByText("Chat not found")).toBeNull();
     expect(ctx.updateCfg).not.toHaveBeenCalledWith({ chatId: flaggedId });
   });

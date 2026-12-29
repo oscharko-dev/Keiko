@@ -198,7 +198,7 @@ describe("useMcpServerChoices", () => {
       .mockResolvedValueOnce(snapshot([server("wiki")]))
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(snapshot([server("build")]));
-    const { result, rerender } = renderHook(() => useMcpServerChoices(fetchSnapshot));
+    const { result } = renderHook(() => useMcpServerChoices(fetchSnapshot));
     await waitFor(() => expect(result.current.servers).toHaveLength(1));
     act(() => result.current.reload());
     await waitFor(() => expect(result.current.failed).toBe(true));
