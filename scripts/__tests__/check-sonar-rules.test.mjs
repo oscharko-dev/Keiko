@@ -981,3 +981,54 @@ describe("lintGroupInChild", () => {
     }
   }, 120_000);
 });
+
+describe("timing guard on changed test files", () => {
+  async function evaluateTest(source) {
+    const diff = "packages/keiko-ui/src/example.test.tsx\n";
+    const run = ([task]) => {
+      if (task === "merge-base") return "before";
+      if (task === "diff") return diff;
+      if (task === "show") return source;
+      throw new Error("Unexpected read");
+    };
+    return evaluate({ argv: ["--scope=changed"], exists: () => true, lint: async () => [], run });
+  }
+
+  it.each([
+    "const dialog = await screen.findByRole('alertdialog'); expect(within(dialog).getByRole('button')).toHaveFocus();",
+    "const el = await screen.findByText('Done'); expect(el.parentElement.scrollTop).toBe(280);",
+    "await screen.findByRole('dialog'); expect(title).toBeVisible(); expect(cancel).toHaveFocus();",
+    "expect(await screen.findByTestId('output')).toHaveAttribute('data-state', state);",
+    "await screen.findByRole('dialog'); expect(document.activeElement).toBe(cancel);",
+    "await screen.findByText('Done'); await waitFor(() => expect(title).toBeVisible()); expect(ok).toHaveFocus();",
+    "const button = await screen.findByRole('button'); expect(button).toBeDisabled(); expect(button).toHaveFocus();",
+    "await screen.findByRole('button'); if (open) { expect(field).toHaveFocus(); }",
+    "await screen.findByRole('button'); expect(panel.scrollLeft).toBe(5);",
+    "await screen.findByRole('button'); await new Promise(r => setTimeout(r, 20));",
+    "await new Promise(r => window.setTimeout(r, 25));",
+    "await new Promise(r => globalThis.setTimeout(r, 25));",
+    "await new Promise(r => setTimeout(r, 25));",
+    "const began = performance.now(); parse(); expect(performance.now()-began).toBeLessThan(12);",
+  ])("rejects a host-dependent verdict in %s", async (code) => {
+    const verdict = await evaluateTest("async function check() { " + code + " }");
+    expect(verdict.ok).toBe(false);
+    expect(verdict.failures[0]).toContain("example.test.tsx:1");
+  });
+
+  it.each([
+    "await screen.findByRole('dialog'); await waitFor(() => expect(cancel).toHaveFocus());",
+    "const b = await screen.findByRole('button'); b.focus(); expect(b).toHaveFocus();",
+    "await screen.findByText('Done'); await user.tab(); expect(field).toHaveFocus();",
+    "expect(await screen.findByText('Done')).toBeInTheDocument();",
+    "await waitFor(() => expect(screen.getByTestId('state')).toHaveAttribute('data-state', state));",
+    "render(<Dialog />); expect(cancel).toHaveFocus();",
+    "await screen.findByRole('dialog'); await waitFor(() => expect(cancel).toHaveFocus()); expect(cancel).toHaveFocus();",
+    "await screen.findByRole('dialog'); const other = () => expect(field).toHaveFocus();",
+    "await screen.findByRole('dialog'); await waitFor(() => expect(panel.scrollTop).toBe(5));",
+    "const field = await screen.findByRole('textbox'); await user.click(field); expect(field).toHaveFocus();",
+    "const color: string = 'blue'; render(<Icon color={color} />);",
+    "vi.useFakeTimers(); await vi.advanceTimersByTimeAsync(25);",
+  ])("keeps a condition or explicit action in %s", async (code) => {
+    expect((await evaluateTest("async function check() { " + code + " }")).ok).toBe(true);
+  });
+});

@@ -320,15 +320,24 @@ function insidePollingLoop(sourceCode, node) {
   return false;
 }
 
+function isTimerCallback(callee) {
+  if (callee.type === "Identifier") return callee.name === "setTimeout";
+  return (
+    memberName(callee) === "setTimeout" && ["window", "globalThis"].includes(callee.object.name)
+  );
+}
+
 function isFixedSleep(sourceCode, node) {
   if (insidePollingLoop(sourceCode, node)) return false;
   const callee = node.callee;
   if (memberName(callee) === "waitForTimeout") return positiveNumber(node.arguments[0]);
-  if (callee.type !== "Identifier") return false;
-  if (isTimerPromiseImport(sourceCode.getScope(node), callee.name)) {
+  if (
+    callee.type === "Identifier" &&
+    isTimerPromiseImport(sourceCode.getScope(node), callee.name)
+  ) {
     return positiveNumber(node.arguments[0]);
   }
-  if (callee.name !== "setTimeout" || !positiveNumber(node.arguments[1])) return false;
+  if (!isTimerCallback(callee) || !positiveNumber(node.arguments[1])) return false;
   const resolver = resolvedCallee(node.arguments[0]);
   return resolver !== null && isPromiseResolver(sourceCode, node, resolver);
 }
