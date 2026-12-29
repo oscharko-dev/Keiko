@@ -1,12 +1,16 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  BUNDLE,
   actionlint,
   checkoutFindings,
   codeqlChecks,
   languagePlan,
   sarifFindings,
+  workflowChecks,
 } from "../lib/push-analysis.mjs";
 
 const hygiene = readFileSync(".github/workflows/workflow-hygiene.yml", "utf8");
@@ -80,6 +84,36 @@ describe("the workflow hygiene actionlint binary", () => {
     expect(run).toHaveBeenLastCalledWith("actionlint", ["-color", "a.yml", "b.yml"]);
     expect(() => actionlint("", [], run)).toThrow();
   });
+});
+
+it("hands every workflow to actionlint, .yaml files included", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "keiko-workflows-"));
+  try {
+    mkdirSync(join(cwd, ".github/workflows"), { recursive: true });
+    writeFileSync(join(cwd, ".github/workflows/workflow-hygiene.yml"), hygiene);
+    writeFileSync(join(cwd, ".github/workflows/extra.yaml"), "on: push\n");
+    const run = vi.fn(() => ({ status: 0, stdout: "1.7.12" }));
+    workflowChecks(cwd, [], run);
+    expect(run).toHaveBeenLastCalledWith("actionlint", [
+      "-color",
+      ".github/workflows/extra.yaml",
+      ".github/workflows/workflow-hygiene.yml",
+    ]);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+it("reads a changed page with inline script instead of skipping it", () => {
+  const run = vi.fn((tool) =>
+    tool === "codeql" ? { status: 1, stdout: "" } : { status: 0, stdout: "" },
+  );
+  run.mockReturnValueOnce({ status: 0, stdout: JSON.stringify({ version: BUNDLE }) });
+  expect(() => codeqlChecks(".", ["design-system/index.html"], run)).toThrow("extraction failed");
+  expect(run).toHaveBeenCalledWith(
+    "git",
+    expect.arrayContaining(["checkout-index", "design-system/index.html"]),
+  );
 });
 
 it("checks both action revisions and the actual init arguments", () => {

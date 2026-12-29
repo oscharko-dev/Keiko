@@ -71,11 +71,7 @@ export function workflowChecks(cwd, paths, run) {
     .sort();
   const hygiene = read(cwd, `${FOLDER}/workflow-hygiene.yml`);
   if (!workflowScanPins([hygiene])) throw new Error("Missing zizmor pin in workflow hygiene");
-  const version = actionlint(
-    hygiene,
-    workflows.filter((path) => path.endsWith(".yml")),
-    run,
-  );
+  const version = actionlint(hygiene, workflows, run);
   // Evaluate the whole changed workflow, including inactive jobs and pre-existing trigger lines.
   workflowRules(
     cwd,
@@ -169,7 +165,8 @@ function analyze(language, root, source, run) {
   return { language, ms };
 }
 
-const SCRIPT = /\.(?:[cm]?[jt]sx?)$/iu;
+// Every changed file that can hold code CodeQL reads, pages with inline script included.
+const SCRIPT = /\.(?:[cm]?[jt]sx?|es6|vue|html?|svelte|astro)$/iu;
 export const CHANGED_ONLY =
   "CodeQL javascript-typescript read the changed files only: a data flow through an unchanged file is seen on GitHub.";
 

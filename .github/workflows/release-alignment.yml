@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           title="Published Mac runtime qualification is incomplete"
-          existing="$(gh issue list --state open --limit 500 --json number,title \
+          existing="$(gh issue list --state open --limit 5000 --json number,title \
             --jq "[.[] | select(.title == \"$title\")][0].number // empty")"
           if [ -z "$existing" ]; then
             gh issue create --title "$title" --body "Check both native processors in $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
@@ -73,7 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           title="Published Mac runtime qualification is incomplete"
-          gh issue list --state open --limit 500 --json number,title \
+          gh issue list --state open --limit 5000 --json number,title \
             --jq ".[] | select(.title == \"$title\") | .number" |
             while read -r number; do
               gh issue close "$number" --comment "Both native processors are measured again in $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID."

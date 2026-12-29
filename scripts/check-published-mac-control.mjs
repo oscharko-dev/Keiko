@@ -45,8 +45,15 @@ function nightlyMeasurement(nights, publications, now) {
   throw new Error("missing completed nightly Mac control");
 }
 
-// The nightly run measures the npm `latest` version only, so it can stand in for that release.
-function publicationMeasurement(entry, { after, now, night, latest }) {
+// The nightly run measures the npm `latest` version only, so it can stand in for that release. A
+// release published to `next` is never the measured one, whatever `latest` says after a promotion.
+function nightlyStandsIn(entry, { night, latest, channel }) {
+  const version = entry.head_branch.slice(1);
+  const later = night && begun(night) > Date.parse(entry.updated_at);
+  return Boolean(later) && channel(version) !== "next" && latest() === version;
+}
+
+function publicationMeasurement(entry, { after, now, night, latest, channel }) {
   const published = Date.parse(entry.updated_at);
   const title =
     "Native npm audit of release run " + String(entry.id) + " attempt " + String(entry.run_attempt);
@@ -58,18 +65,35 @@ function publicationMeasurement(entry, { after, now, night, latest }) {
     const running = run.status !== undefined && run.status !== "completed";
     return running && !overdue(published, now) ? waiting : { run };
   }
-  if (night && begun(night) > published && latest() === entry.head_branch.slice(1)) return {};
+  if (nightlyStandsIn(entry, { night, latest, channel })) return {};
   if (!overdue(published, now)) return waiting;
   throw new Error("missing post-publication Mac control for " + entry.head_branch);
 }
 
-export function requiredMeasurements({ nights, releases, after, now, latest = () => undefined }) {
+function catalogChannel(version) {
+  const url = new URL("../release-impact.catalog.json", import.meta.url);
+  const rows = JSON.parse(readFileSync(url, "utf8")).entries;
+  const next = rows.some(
+    (row) => row.packageVersion === version && row.publicationChannel === "next",
+  );
+  return next ? "next" : undefined;
+}
+
+export function requiredMeasurements(input) {
+  const { nights, releases, after, now } = input;
+  const { latest = () => undefined, channel = catalogChannel } = input;
   const publications = publicationsOf(releases);
   const nightly = nightlyMeasurement(nights, publications, now);
   const required = nightly.run ? [nightly.run] : [];
   const pending = [...nightly.pending];
   for (const entry of publications) {
-    const found = publicationMeasurement(entry, { after, now, night: nightly.run, latest });
+    const found = publicationMeasurement(entry, {
+      after,
+      now,
+      night: nightly.run,
+      latest,
+      channel,
+    });
     if (found.run) required.push(found.run);
     if (found.pending) pending.push("post-publication Mac control for " + found.pending);
   }

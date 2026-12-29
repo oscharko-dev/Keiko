@@ -273,6 +273,18 @@ describe("published Mac monitor", () => {
       "post-publication",
     );
   });
+  it("never lets a nightly run stand in for a release published to next", () => {
+    // The night measures what latest is when it runs; a later promotion does not change that.
+    const input = {
+      now: Date.parse("2026-12-29T07:00:00Z"),
+      nights: [{ ...night, created_at: "2026-12-28T15:00:00Z" }],
+      releases: [item],
+      after: [],
+      latest: () => "1.13.0",
+      channel: (version) => (version === "1.13.0" ? "next" : undefined),
+    };
+    expect(() => requiredMeasurements(input)).toThrow("post-publication");
+  });
   it("measures both processors, refuses a missing or queued processor and rejects a red leg", () => {
     const jobs = ["macos-arm64", "macos-x64"].map((target) => ({
       name: "Audit the published npm runtime on " + target,
