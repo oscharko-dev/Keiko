@@ -12,10 +12,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { SecurityLogEvent } from "@oscharko-dev/keiko-security";
 import * as launcherState from "./launcher-state.js";
 import { launcherFor } from "./launcher-platforms.js";
 import { runLauncherCli, type LauncherCliDeps } from "./launcher.js";
-import type { SecurityLogEvent } from "./security-log.js";
 import { makeCapturedIo } from "./test-support/cli-io.js";
 import { withUiLifecycleGuard } from "./ui-lifecycle-guard.js";
 import { runUninstallCli } from "./uninstall.js";
