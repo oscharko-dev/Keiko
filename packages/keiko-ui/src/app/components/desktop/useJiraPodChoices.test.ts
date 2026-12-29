@@ -8,13 +8,12 @@ import { usePodChoices } from "./useJiraPodChoices";
 // identity is no reason to read again: one mount reads once, and only `reload` reads again.
 it("reads once when its reader is a new function on every render", async () => {
   const read = vi.fn((): ReturnType<typeof listAtlassianConnectors> => Promise.resolve([]));
-  const { result } = renderHook(() => usePodChoices(() => read(), true));
+  const { result, rerender } = renderHook(() => usePodChoices(() => read(), true));
   await waitFor(() => {
     expect(result.current.loading).toBe(false);
   });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  });
+  rerender();
+  expect(result.current.loading).toBe(false);
   expect(read).toHaveBeenCalledOnce();
   act(() => {
     result.current.reload();

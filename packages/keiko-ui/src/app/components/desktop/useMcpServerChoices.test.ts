@@ -198,7 +198,7 @@ describe("useMcpServerChoices", () => {
       .mockResolvedValueOnce(snapshot([server("wiki")]))
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(snapshot([server("build")]));
-    const { result } = renderHook(() => useMcpServerChoices(fetchSnapshot));
+    const { result, rerender } = renderHook(() => useMcpServerChoices(fetchSnapshot));
     await waitFor(() => expect(result.current.servers).toHaveLength(1));
     act(() => result.current.reload());
     await waitFor(() => expect(result.current.failed).toBe(true));
@@ -260,9 +260,7 @@ describe("useMcpServerChoices", () => {
     await waitFor(() => expect(result.current.servers).toHaveLength(1));
     rerender();
     rerender();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
+    expect(result.current.servers).toHaveLength(1);
     expect(http.bffFetchJson).toHaveBeenCalledExactlyOnceWith(
       "/api/mcp/servers",
       { signal: expect.any(AbortSignal) },
@@ -282,13 +280,12 @@ describe("useMcpServerChoices", () => {
 // identity is no reason to read again: one mount reads once, and only `reload` reads again.
 it("reads once when its reader is a new function on every render", async () => {
   const read = vi.fn((_signal?: AbortSignal) => Promise.resolve(snapshot([server("alpha")])));
-  const { result } = renderHook(() => useMcpServerChoices((signal) => read(signal)));
+  const { result, rerender } = renderHook(() => useMcpServerChoices((signal) => read(signal)));
   await waitFor(() => {
     expect(result.current.servers).toHaveLength(1);
   });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  });
+  rerender();
+  expect(result.current.loading).toBe(false);
   expect(read).toHaveBeenCalledOnce();
   act(() => {
     result.current.reload();

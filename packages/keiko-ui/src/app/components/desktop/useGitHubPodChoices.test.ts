@@ -19,13 +19,14 @@ it.for([
   "reads the Pods once when its reader is a new function on every render and the server %s",
   async ([, answer]) => {
     const read = vi.fn((_signal?: AbortSignal) => answer());
-    const { result } = renderHook(() => useGitHubPodsCatalog(true, (signal) => read(signal)));
+    const { result, rerender } = renderHook(() =>
+      useGitHubPodsCatalog(true, (signal) => read(signal)),
+    );
     await waitFor(() => {
       expect(result.current.loading).toBe(false);
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    rerender();
+    expect(result.current.loading).toBe(false);
     expect(read).toHaveBeenCalledOnce();
     act(() => {
       result.current.reload();
@@ -94,7 +95,7 @@ it("takes no answer that was asked for before the connectors changed", async () 
   await act(async () => {
     window.dispatchEvent(new Event(GITHUB_CONNECTORS_CHANGED_EVENT));
     answer(0, [POD]);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await Promise.resolve();
   });
   expect(result.current).toMatchObject({ loading: true, pods: [] });
   expect(result.current.admitPick(POD.id)).toBe(false);
