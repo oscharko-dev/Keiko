@@ -75,6 +75,12 @@ function latestSource(): FakeEventSource {
   return source;
 }
 
+async function advanceBridgeClock(ms: number): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
 async function flushMicrotasks(): Promise<void> {
   await act(async () => {
     for (let index = 0; index < 8; index += 1) await Promise.resolve();
@@ -341,9 +347,7 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
     expect(result.current.pendingReview).not.toBeNull();
     expect(result.current.pendingReview?.deciding).toBe(true);
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(200);
-    });
+    await advanceBridgeClock(200);
     await flushMicrotasks();
 
     expect(result.current.pendingReview).toBeNull();
@@ -372,16 +376,16 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
       emitApplyChangeset(source, sessionId ?? "");
     });
     await flushMicrotasks();
+    // Let the initial trailing snapshot finish before counting reconnects.
+    await advanceBridgeClock(300);
     const registrationsBeforeDecision = postSnapshotSpy.mock.calls.length;
 
     act(() => {
       result.current.approve();
     });
 
-    // Drain the bounded retry budget (150 + 400 + 900ms) while every attempt keeps rejecting.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1_600);
-    });
+    // Flush the suspended render before resuming the hook in a separate React commit.
+    await advanceBridgeClock(150 + 400 + 900);
     await flushMicrotasks();
     // Still deciding: the forced-reconnect escalation has not resolved yet.
     expect(result.current.pendingReview?.deciding).toBe(true);
@@ -389,9 +393,9 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
     // Let the reconnect cycle's success settle: the next attempt after reconnect uses the base
     // (non-rejecting) resolved value queued in beforeEach once the "always reject" mock is cleared.
     postResultSpy.mockResolvedValue({ result: { status: "succeeded" } });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
-    });
+    await advanceBridgeClock(120);
+    expect(postSnapshotSpy.mock.calls.length).toBeGreaterThan(registrationsBeforeDecision);
+    await advanceBridgeClock(120);
     await flushMicrotasks();
 
     expect(result.current.pendingReview).toBeNull();
@@ -612,9 +616,7 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
     // (EDITOR_SNAPSHOT_DEBOUNCE_MS, a 300ms timer) — flushing only microtasks would let this
     // assertion pass even without the fix, since that timer never gets to fire. Advance past it
     // so a still-unlocked root has every chance to prove itself.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
-    });
+    await advanceBridgeClock(400);
 
     // The invariant this pin exists for: no registration EVER names the workspace the operator
     // switched to. It now also pins the other half (#3381 review) — the session keeps being
@@ -657,9 +659,7 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
 
     // The delayed Start response lands: the run id appears while the live pointer names B.
     rerender({ root: "/repo/other-workspace", runId: "run-1" });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
-    });
+    await advanceBridgeClock(400);
 
     expect(postSnapshotSpy).toHaveBeenCalled();
     for (const call of postSnapshotSpy.mock.calls) {
@@ -707,9 +707,7 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
         active: true,
       }),
     );
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
-    });
+    await advanceBridgeClock(400);
     expect(postSnapshotSpy).not.toHaveBeenCalled();
   });
 
@@ -759,9 +757,7 @@ describe("useCodingWorkbenchEditorBridge — registration retry", () => {
     expect(createSourceSpy).toHaveBeenCalledTimes(1);
     // Give any (wrongly triggered) retry cycle every chance to run — it must not, since nothing
     // ever failed.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(700);
-    });
+    await advanceBridgeClock(700);
     expect(createSourceSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -783,11 +779,10 @@ describe("useCodingWorkbenchEditorBridge — registration retry", () => {
     // The first registration attempt fails and is surfaced.
     await flushMicrotasks();
     expect(result.current.bridgeUnavailable).toBe(true);
-    // The disabled portion of a reconnect also reports available. Require a second
-    // registration and a live stream before accepting the healthy state.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2_000);
-    });
+    // Separate suspension from resubscription. A trailing read at 300 ms could
+    // otherwise mask a broken reconnect. Observe the new registration before that.
+    await advanceBridgeClock(120);
+    await advanceBridgeClock(120);
     expect(postSnapshotSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
     const lastSnapshot = postSnapshotSpy.mock.calls.at(-1)?.[0] as { workspaceRoot: string };
     expect(lastSnapshot.workspaceRoot).toBe("/repo/task-1");
@@ -797,9 +792,7 @@ describe("useCodingWorkbenchEditorBridge — registration retry", () => {
     expect(createSourceSpy).toHaveBeenCalled();
 
     // Recovery holds: it does not flip back to unavailable once healthy.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(700);
-    });
+    await advanceBridgeClock(700);
     expect(result.current.bridgeUnavailable).toBe(false);
   });
 
@@ -1241,9 +1234,10 @@ describe("useCodingWorkbenchEditorBridge — bridgeUnavailable", () => {
     expect(result.current.bridgeUnavailable).toBe(true);
 
     postSnapshotSpy.mockResolvedValue({ snapshot: null, bridgeDecisionCapability: "A".repeat(43) });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
-    });
+    await advanceBridgeClock(120);
+    await advanceBridgeClock(120);
+    expect(postSnapshotSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(createSourceSpy).toHaveBeenCalled();
     await flushMicrotasks();
     expect(result.current.bridgeUnavailable).toBe(false);
   });
