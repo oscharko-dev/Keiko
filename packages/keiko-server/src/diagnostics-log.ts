@@ -10,6 +10,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { providerErrorDetail } from "@oscharko-dev/keiko-model-gateway";
 
+import { editDiagnosticCode } from "./editor/editFileDiagnostic.js";
 import { isValidCorrelationId } from "./correlation.js";
 import {
   ROLLBACK_INCOMPLETE_MESSAGE,
@@ -1358,6 +1359,9 @@ export function serverDiagnosticFromError(input: {
     source: diagnosticLabel(input.source, SOURCE_LABEL_SHAPE, "server.diagnostic"),
     errorClass: described.errorClass,
     message,
-    ...describedErrorFields(described),
+    ...describedErrorFields({
+      ...described,
+      code: editDiagnosticCode(input.operation, input.error, described.code),
+    }),
   };
 }

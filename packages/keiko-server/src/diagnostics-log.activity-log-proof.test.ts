@@ -25,6 +25,7 @@ import {
 import {
   DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
   defaultServerDiagnosticSink,
+  serverDiagnosticFromError,
   type ServerDiagnosticRecord,
 } from "./diagnostics-log.js";
 import type { ConnectedContextPack } from "@oscharko-dev/keiko-contracts/connected-context";
@@ -51,6 +52,35 @@ describe("server.diagnostic.failure activity log proof (#3532)", () => {
     vi.unstubAllEnvs();
     rmSync(stateDir, { recursive: true, force: true });
   });
+  it("keeps the failed edit operation in the support line without either file name", () => {
+    const cause = Object.assign(new Error("private-edit-message"), {
+      syscall: "rename",
+      code: "EBUSY",
+      path: "private-old-name",
+      dest: "private-new-name",
+    });
+    defaultServerDiagnosticSink.record(
+      serverDiagnosticFromError({
+        correlationId: "edit-commit-proof",
+        operation: "editor.agent.applyChangeset",
+        source: "editor.agent.commitChangeset",
+        error: new Error("private-wrapper", { cause }),
+        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      }),
+    );
+    const [line] = persistedActivityLogLines(
+      readPersistedActivityLog(stateDir),
+      "server.diagnostic.failure",
+    );
+    const event = expectActivityLogProof("server.diagnostic.failure.activity-log-line", line ?? "");
+    expect(event).toMatchObject({
+      correlationId: "edit-commit-proof",
+      diagnosticOperation: "editor.agent.applyChangeset",
+      code: "rename.EBUSY",
+    });
+    expect(line).not.toContain("private-");
+  });
+
   it("keeps routine memory observations out of failure clusters and incident reservations (#4247)", () => {
     setSupportIncidentTriggerForTests(true);
     defaultServerDiagnosticSink.record({
