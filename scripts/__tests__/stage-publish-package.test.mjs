@@ -452,6 +452,38 @@ describe("staged publish package", () => {
     expect(existsSync(join(staged.packageDir, "README.md"))).toBe(true);
   });
 
+  it("pins the staged README to the package tag without changing the source", () => {
+    const root = fixture();
+    const repo = "example/Keiko";
+    const web = `https://github.com/${repo}`;
+    const raw = `https://raw.githubusercontent.com/${repo}`;
+    updateJson(join(root, "package.json"), (manifest) => {
+      manifest.repository = { type: "git", url: web };
+    });
+    const markdown = [
+      `<img src="${raw}/dev/img/avatar.png" alt="Keiko" />`,
+      `[guide](${web}/blob/dev/docs/guide.md#start) [top](#top)`,
+      `[docs]: ${web}/tree/dev/docs`,
+      `<a href="${web}/blob/dev/LICENSE">License</a>`,
+      `[previous](${web}/blob/v1.1.0/README.md)`,
+      "[other](https://github.com/example/other/blob/dev/file.md)",
+      "",
+    ].join("\n");
+    writeFileSync(join(root, "README.md"), markdown, "utf8");
+
+    const staged = createStagedPublishPackage({ repoRoot: root });
+    roots.push(staged.packageDir);
+    const readme = readFileSync(join(staged.packageDir, "README.md"), "utf8");
+    expect(readme).toContain(`${raw}/v1.2.3/img/avatar.png`);
+    expect(readme).toContain(`${web}/blob/v1.2.3/docs/guide.md#start`);
+    expect(readme).toContain(`${web}/tree/v1.2.3/docs`);
+    expect(readme).toContain(`${web}/blob/v1.2.3/LICENSE`);
+    expect(readme).toContain(`${web}/blob/v1.1.0/README.md`);
+    expect(readme).toContain("https://github.com/example/other/blob/dev/file.md");
+    expect(readme).toContain("[top](#top)");
+    expect(readFileSync(join(root, "README.md"), "utf8")).toBe(markdown);
+  });
+
   it("finds no relative target in the repository README that npm publishes", () => {
     const readme = readFileSync(join(import.meta.dirname, "..", "..", "README.md"), "utf8");
     expect(findRelativeReadmeTargets(readme)).toEqual([]);
