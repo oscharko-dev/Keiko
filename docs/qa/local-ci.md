@@ -442,6 +442,7 @@ What stays open:
 
 ## Pull-request step parity and first failures
 
+Actionlint, CodeQL, the workflow guard and the CLI review describe the target preflight below.
 Inventory at the head of #5039. Read a row by job id, then count the workflow's
 `steps` from one, including conditional and unnamed steps. The ranges cover every step of every
 PR job, including each matrix leg. A job condition can still remove a leg. See
@@ -468,9 +469,9 @@ plan, including each extracted command and reason for omission. It uses HEAD aga
 | [ci.yml](../../.github/workflows/ci.yml) job | Steps and exceptions |
 | --- | --- |
 | protected-branch-gate | 1 G |
-| change-scope | 1–12 R, 5 and 10 G for candidate fetch and reproduction metadata |
+| change-scope | 1–12 R, 5, 9 and 10 G for candidate fetch and reproduction metadata |
 | verified-tree | 1–8 R, 4–8 G for hosted proofs and reuse decisions. Local jobs measure again |
-| measurement-records | 1–11 R, 3 depends on merge identity |
+| measurement-records | 1–11 R, 7–9 push only, 3 depends on merge identity |
 | semantic-duplication, repository-lint, sonar-rules-engine | 1–6 R each, including lint shards and full rule scan |
 | secret-scan | 1–8 R. Quick scan also uses the pinned Gitleaks and checks history and squash |
 | core-quality | 1–39 R, including repository gates and generation. Runner enforcement and timed measurements depend on host |
@@ -479,7 +480,7 @@ plan, including each extracted command and reason for omission. It uses HEAD aga
 | coverage-first | 1 R |
 | coverage-packages, coverage-ui | 1–15 R each, hosted proof restoration G, run fresh shards |
 | coverage-scripts | 1–16 R, same proof exception |
-| coverage-sonar | 1–37 R, 7 and 9 G for hosted failures and job outcomes, 20–22 need shard evidence, 27–36 use S for analysis and G for Cloud evidence |
+| coverage-sonar | 1–37 R, 7 and 9 G for hosted failures and job outcomes, 20–22 need shard evidence, 27–28 R, 29–36 use S for analysis and G for Cloud evidence, 37 push or dispatch only |
 | portable-secure-read | 1–14 M, 1 and 3–4 G, 9 W |
 | hotfix-lane | 1–12 R when selected, admission depends on event |
 | plan-checks | 1–11 R, 6 and 8 G for hosted shard disposition and proof |
@@ -487,18 +488,18 @@ plan, including each extracted command and reason for omission. It uses HEAD aga
 | build-scan-sbom-smoke | 1–34 R, including static export and install smoke. Registry audit uses live data. The initial page ceiling stays 349184 B |
 | cross-platform-smoke | 1–35 M, 2–3 G, 16 and Windows-specific legs W |
 | firefox-smoke, webkit-smoke | 1–11 R each, both shards per engine |
-| ui | 1–21 R, 1 G, including Chromium smoke at 15 and release checks at 19 |
+| ui | 1–21 R, 1 and 19 G, 17–18 and 20 push only. Chromium smoke at 15 |
 | ui-journeys | 1–15 R, 1 G |
-| sbom-provenance | 1–6 G for hosted artifact provenance |
+| sbom-provenance | Push only, 1–6 G for hosted artifact provenance |
 
 | Other workflow and job | Steps and exceptions |
 | --- | --- |
-| [workflow-hygiene](../../.github/workflows/workflow-hygiene.yml) | 1 A, 2–3 actionlint 1.7.12 on all workflow yml files (Linux download digest in CI, local binary version check), 4 R SHA grep, 5–6 R anchors and branch parity, 7 zizmor 1.26.1 with the same config offline (network audits differ), 8 G OSV action and live database, 9–10 G event text and measured base |
+| [workflow-hygiene](../../.github/workflows/workflow-hygiene.yml) | 1 A, 2–3 actionlint 1.7.12 on all workflow yml files (Linux download digest in CI, local binary version check), 4 R SHA grep, 5–6 R anchors and branch parity, 7 zizmor 1.26.1 with the same config offline (network audits differ), 8 G OSV v2.7.1 action and live database, 9–10 G event text and measured base |
 | [codeql](../../.github/workflows/codeql.yml) Analyze | 1 A, 2–3 init and analyze v4.39.7 for actions and javascript-typescript, build mode none, default suite. Local CLI database and default queries cover source. Action version alone does not establish CLI or pack equality. GitHub compares alerts with its own baseline |
 | [dependency-review](../../.github/workflows/dependency-review.yml) dependency-review | 1 A, 2 R reviewed licenses, 3 G dependency graph diff v5.0.1 |
-| [main-promotion](../../.github/workflows/main-promotion.yml) only-dev-may-merge-to-main | 1 G source repository and branch |
-| [portable-assets](../../.github/workflows/portable-assets.yml), [windows-governed-checks](../../.github/workflows/windows-governed-checks.yml), [windows-native-toolchain](../../.github/workflows/windows-native-toolchain.yml), [workbench-journeys](../../.github/workflows/workbench-journeys.yml) input-plan | 1–5 R each, 4 G for the hosted merge ref, local reproduction uses a local merge |
-| portable-assets release-files | 1–9 R, 5–9 depend on artifacts, attestation and prior hosted review |
+| [main-promotion](../../.github/workflows/main-promotion.yml) only-dev-may-merge-to-main | PRs into main only, 1 G source repository and branch |
+| [portable-assets](../../.github/workflows/portable-assets.yml), [windows-governed-checks](../../.github/workflows/windows-governed-checks.yml), [windows-native-toolchain](../../.github/workflows/windows-native-toolchain.yml), [workbench-journeys](../../.github/workflows/workbench-journeys.yml) input-plan | 1–5 R each, 4–5 G for the hosted merge ref and token |
+| portable-assets release-files | 1–9 R, 4–9 G, depend on the workflow token, artifacts, attestation and prior hosted review |
 | portable-assets attest-release-files, attest-npm-root | 1–9 and 1–6 respectively, R preparation and G attestation |
 | portable-assets stage, stage-npm-root | 1–21 M and 1–10 R respectively. Windows toolchain W, PR artifact identities G |
 | windows-governed-checks governed-checks, windows-native-toolchain verify | 1–8 and 1–9 W respectively |
