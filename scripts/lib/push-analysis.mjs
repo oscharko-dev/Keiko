@@ -167,7 +167,7 @@ function analyze(language, root, source, run) {
 
 // Every changed file that can hold code CodeQL reads, pages with inline script included.
 const SCRIPT = /\.(?:[cm]?[jt]sx?|es6|vue|html?|svelte|astro)$/iu;
-export const CHANGED_ONLY =
+const CHANGED_ONLY =
   "CodeQL javascript-typescript read the changed files only: a data flow through an unchanged file is seen on GitHub.";
 
 // The whole JavaScript tree took more than 50 minutes on a four-core machine, so only the changed

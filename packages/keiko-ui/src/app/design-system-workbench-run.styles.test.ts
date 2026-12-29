@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { parse } from "postcss";
 import { expect, it } from "vitest";
 
 // The dock's .ph represents the typing line even when a permission has a delivery note.
 it("keeps the input line in the narrow Workbench while a decision waits", () => {
-  const path = new URL("../../design-system/workbench-run.css", import.meta.url);
+  const path = resolve(__dirname, "../../../../design-system/workbench-run.css");
   const css = readFileSync(path, "utf8");
   const hidden: string[] = [];
   const inputs: string[] = [];
