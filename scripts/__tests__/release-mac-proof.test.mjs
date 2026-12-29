@@ -99,7 +99,7 @@ describe("Mac release plans", () => {
       );
       const proofs = JSON.parse(read(bundle.path));
       const reference = {
-        signers: bundle.register.signers,
+        register: bundle.register,
         tree,
         proof: proofs[RELEASE_MAC_CHECKS[0]],
         measured: sha,
@@ -122,6 +122,54 @@ describe("Mac release plans", () => {
       expect(() => requireReleaseProofs({ ...input, read: edit })).toThrow("workflow inputs");
     } finally {
       rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Mac release authority", () => {
+  const tree = "b".repeat(40);
+  const receipt = {
+    commit: "1".repeat(40),
+    productSha256: sha,
+    target: "macos-arm64",
+    productOrigin: "staged-release",
+    admission: "succeeded",
+  };
+  const verdict = (damage, tamper = (proofs) => proofs) => {
+    const directory = mkdtempSync(join(tmpdir(), "mac-authority-"));
+    try {
+      const bundle = signedReleaseFixture(directory, tree, sha, damage, receipt);
+      const proofs = tamper(JSON.parse(read(bundle.path)));
+      const { register } = bundle;
+      const input = { tree, productSha256: sha, register, proofs, read, now: Date.now() };
+      return () => requireReleaseProofs(input);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  };
+  const first = RELEASE_MAC_CHECKS[0];
+  const edited = (change) => (proofs) => ({ ...proofs, [first]: change(proofs[first]) });
+
+  it("accepts the release signer in the release namespace", () => {
+    expect(Object.keys(verdict({})())).toStrictEqual(RELEASE_MAC_CHECKS);
+  });
+
+  it.each([
+    ["a statement of the pull request key", { ciAuthority: true }, undefined],
+    ["another namespace of the release key", { namespace: "keiko-mac-proof" }, undefined],
+    ["a key nobody registered", { foreignKey: true }, undefined],
+    ["changed content", {}, edited((p) => ({ ...p, text: p.text.replace("success", "succes5") }))],
+    ["no signature", {}, edited((p) => ({ text: p.text, signature: "" }))],
+  ])("refuses %s", (_name, damage, tamper) => {
+    expect(verdict(damage, tamper)).toThrow("no registered key signed it");
+  });
+
+  it("keeps the registered release signers on hardware keys that sign nothing else", () => {
+    const register = JSON.parse(read("docs/qa/mac-proof.json"));
+    expect(register.releaseSigners.length).toBeGreaterThan(0);
+    for (const key of register.releaseSigners) {
+      expect(key).toMatch(/^sk-ecdsa-sha2-nistp256@openssh\.com /u);
+      expect(register.signers).not.toContain(key);
     }
   });
 });

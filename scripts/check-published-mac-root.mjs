@@ -4,12 +4,13 @@
 import { readFileSync } from "node:fs";
 import { sha256FileChunked } from "./lib/digest.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
-import { git, signatureValid, fetchProof, proofRef, REGISTER_PATH } from "./verify-mac-proof.mjs";
+import { git, fetchProof, proofRef, REGISTER_PATH } from "./verify-mac-proof.mjs";
+import { releaseSignature } from "./lib/mac-proof/release.mjs";
 
 const runtime = "release-mac-runtime-arm64";
 
-export function reviewedDigest({ signers, tree, proof, measured }) {
-  if (!proof || !signatureValid(proof.text, proof.signature, signers))
+export function reviewedDigest({ register, tree, proof, measured }) {
+  if (!proof || !releaseSignature(register, proof))
     throw new Error("no authenticated reference for the published npm package");
   return referenceDigest(JSON.parse(proof.text), tree, measured);
 }
@@ -40,7 +41,7 @@ if (isMainModule(import.meta.url)) {
   const proof = fetchProof(proofRef(tree, runtime), root);
   console.log(
     reviewedDigest({
-      signers: register.signers,
+      register,
       tree,
       proof,
       measured: sha256FileChunked(archive),

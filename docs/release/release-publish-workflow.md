@@ -1372,13 +1372,25 @@ HEAVY_SLOT_PRIORITY=1 "$HOME/.keiko-lab/governor/heavy-slot.sh" codex39-owner-re
   node scripts/run-mac-release-proof.mjs --head "$REVIEWED_HEAD" \
   --archive "$REVIEWED_ROOT" --sha256 "$REVIEWED_SHA256" \
   --vm "$BASE_VM" --vmtool "$VM_RUNNER" --ssh-key "$GUEST_SSH_KEY" \
-  --key "$HOST_SIGNING_KEY" --out "$PROOF_DIR"
+  --no-sign --out "$PROOF_DIR"
 ```
 
-The signing command publishes the three statements together under the tree's
-Mac proof refs. Replace `--key "$HOST_SIGNING_KEY"` with `--no-sign` for a local
-diagnostic. A diagnostic does not authorize publication. A normal CI smoke or
-a skipped hosted job cannot replace any release purpose. Windows still installs
+That run measures and authorizes nothing. A release is signed with a key of its own: the release
+owner holds it in the Secure Enclave of their Mac, and every signature needs their confirmation
+there. The key of the pull request proofs authorizes no release. The release owner starts the
+signing themselves, from a clean checkout of the current `dev`, and confirms the three signatures:
+
+```bash
+node scripts/run-mac-release-proof.mjs --sign-results "$PROOF_DIR" --head "$REVIEWED_HEAD" \
+  --archive "$REVIEWED_ROOT" --sha256 "$REVIEWED_SHA256" --key "$RELEASE_KEY"
+```
+
+It signs only results that name this tree and this package, and publishes the three statements
+together under the tree's Mac proof refs. The confirmation shows that someone at that Mac approved a
+signature. It does not show what was measured: the results are the measuring account's own. The
+public key is registered in `releaseSigners` of `docs/qa/mac-proof.json`; the verifier checks the
+signature and cannot check the confirmation, which is a property of how the key was created. A normal
+CI smoke or a skipped hosted job cannot replace any release purpose. Windows still installs
 the staged npm root on Windows x64. Intel admission follows publication. The
 nightly and post-release controls compare registry bytes with the signed product
 digest before a native launch. The independent Ubuntu observer in Release

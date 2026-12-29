@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { signText } from "../../sign-mac-proof.mjs";
 import { signatureValid } from "../../verify-mac-proof.mjs";
-import { releaseDefinition } from "../../lib/mac-proof/release.mjs";
+import { RELEASE_NAMESPACE, releaseDefinition } from "../../lib/mac-proof/release.mjs";
 
 const registry = "docs/qa/mac-proof.json";
 const purposes = [
@@ -36,28 +36,35 @@ function statement(check, tree, productSha256) {
 }
 
 // A corrupt proof may still be correctly signed. Check that premise first.
-function signedBy(key, statement) {
+function signedBy(key, statement, namespace) {
   const text = JSON.stringify(statement);
-  const signature = signText(text, key.file);
-  if (!signatureValid(text, signature, [key.pub])) throw new Error("fixture signing failed");
+  const signature = signText(text, key.file, namespace);
+  if (!signatureValid(text, signature, [key.pub], namespace))
+    throw new Error("fixture signing failed");
   return { text, signature };
 }
 
 export function signedReleaseFixture(directory, tree, digest, damage = {}, receipt) {
   const own = fixtureKey(directory, "fixture-host");
   const register = JSON.parse(readFileSync(registry, "utf8"));
-  register.signers = [own.pub];
+  const ci = fixtureKey(directory, "fixture-ci");
+  register.signers = [ci.pub];
+  register.releaseSigners = [own.pub];
   const bundle = {};
   for (const id of purposes) {
     const check = register.releaseChecks.find((item) => item.id === id);
-    const { foreignKey, omitted, ...overrides } = id === purposes[0] ? damage : {};
+    // `ciAuthority` is what signed a release until the release got a key of its own.
+    const { ciAuthority, namespace: otherNamespace, ...first } = damage;
+    const { foreignKey, omitted, ...overrides } = id === purposes[0] ? first : {};
     if (omitted) continue;
-    const key = foreignKey ? fixtureKey(directory, "other") : own;
-    bundle[id] = signedBy(key, {
+    const key = foreignKey ? fixtureKey(directory, "other") : ciAuthority ? ci : own;
+    const content = {
       ...statement(check, tree, digest),
       ...(id === purposes[0] ? { receipt, guestCommit: receipt.commit } : {}),
       ...overrides,
-    });
+    };
+    const namespace = ciAuthority ? "keiko-mac-proof" : (otherNamespace ?? RELEASE_NAMESPACE);
+    bundle[id] = signedBy(key, content, namespace);
   }
   const path = join(directory, "mac-release-proofs.json");
   writeFileSync(path, JSON.stringify(bundle));

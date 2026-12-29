@@ -2,13 +2,15 @@
 // Run from the trusted dev checkout. The operator supplies the reviewed PR
 // artifact and its separately checked SHA-256. No guest receives a signing key.
 import { execFileSync } from "node:child_process";
-import { openSync, closeSync, mkdirSync, writeFileSync } from "node:fs";
+import { openSync, closeSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import { Guest } from "./lib/mac-proof/guest.mjs";
 import { pinnedParser } from "./lib/mac-proof/yaml.mjs";
 import { releasePlan } from "./lib/mac-proof/release-plan.mjs";
 import {
   RELEASE_MAC_CHECKS,
+  RELEASE_NAMESPACE,
   releaseDefinition,
   requireReleaseProofs,
 } from "./lib/mac-proof/release.mjs";
@@ -30,6 +32,10 @@ import {
 } from "./run-mac-proof.mjs";
 import { REGISTER_PATH, proofRef } from "./verify-mac-proof.mjs";
 import { storeCommit, pushRefs, signText } from "./sign-mac-proof.mjs";
+
+// The release key lives in the Secure Enclave of the release owner's Mac. macOS reaches it through
+// this library, and ssh-keygen says on stderr when it waits for the owner.
+const ENCLAVE = "/usr/lib/ssh-keychain.dylib";
 
 export function reviewedRelease(cwd, head) {
   const { dev, landed } = fetchHead(cwd, head);
@@ -149,7 +155,8 @@ function signedChecks(input, statements) {
   const proofs = {};
   for (const statement of statements) {
     const text = JSON.stringify(statement) + "\n";
-    proofs[statement.check] = { text, signature: signText(text, values.key) };
+    const signature = signText(text, values.key, RELEASE_NAMESPACE, { provider: ENCLAVE });
+    proofs[statement.check] = { text, signature };
   }
   requireReleaseProofs({ ...prepared, productSha256: sha, proofs, now: Date.now() });
   const refs = {};
@@ -163,14 +170,48 @@ function signedChecks(input, statements) {
   pushRefs(process.cwd(), refs);
 }
 
+function reviewedArchive(values) {
+  const archive = confined("archive", values.archive);
+  if (!/^[a-f0-9]{64}$/u.test(values.sha256) || sha256FileChunked(archive) !== values.sha256)
+    throw new Error("reviewed npm digest differs");
+  return archive;
+}
+
+/** Signs what an earlier `--no-sign` run measured, so that the measuring account needs no key. */
+function signResults(argv) {
+  const names = ["sign-results", "head", "archive", "sha256", "key"];
+  const spec = Object.fromEntries(names.map((name) => [name, { type: "string" }]));
+  const { values } = parseArgs({ args: argv, options: spec });
+  const missing = names.find((name) => values[name] === undefined);
+  if (missing) throw new Error(`--${missing} is missing`);
+  reviewedArchive(values);
+  const folder = confined("sign-results", values["sign-results"]);
+  const prepared = reviewedRelease(process.cwd(), values.head);
+  const statements = RELEASE_MAC_CHECKS.map((id) =>
+    JSON.parse(readFileSync(join(folder, id, "result.json"), "utf8")),
+  );
+  const foreign = statements.some(
+    (statement) =>
+      statement.tree !== prepared.tree ||
+      (statement.productSha256 ?? values.sha256) !== values.sha256,
+  );
+  if (foreign) throw new Error("a measured result names another tree or package");
+  console.log(
+    `Release tree ${prepared.tree}, npm SHA-256 ${values.sha256}: confirm each signature.`,
+  );
+  signedChecks(
+    { prepared, values: { key: confined("key", values.key) }, sha: values.sha256 },
+    statements,
+  );
+}
+
 export async function qualify(argv) {
+  if (argv.some((word) => word.startsWith("--sign-results"))) return signResults(argv);
   const values = options(argv, { archive: { type: "string" }, sha256: { type: "string" } });
   if (!values.archive || values.base || values["red-control"] || argv.includes("--check"))
     throw new Error("use --archive with the release head");
-  const archive = confined("archive", values.archive);
+  const archive = reviewedArchive(values);
   const sha = values.sha256;
-  if (!/^[a-f0-9]{64}$/u.test(sha) || sha256FileChunked(archive) !== sha)
-    throw new Error("reviewed npm digest differs");
   const prepared = reviewedRelease(process.cwd(), values.head);
   const out = outputFolder(values.out);
   const parse = pinnedParser({ lockfile: prepared.hostLock, directory: out });

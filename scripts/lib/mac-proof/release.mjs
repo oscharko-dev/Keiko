@@ -10,6 +10,15 @@ export const RELEASE_MAC_CHECKS = Object.freeze([
   "release-mac-native-boundary",
 ]);
 
+// A release is signed with a key of its own, in a namespace of its own: the key and the namespace
+// that answer for a pull request authorize no release.
+export const RELEASE_NAMESPACE = "keiko-mac-release";
+
+export function releaseSignature(register, proof) {
+  const signers = register.releaseSigners ?? [];
+  return signatureValid(proof.text, proof.signature, signers, RELEASE_NAMESPACE);
+}
+
 const releaseInputs = [
   ".github/workflows/release.yml",
   ".github/workflows/macos-native-boundary.yml",
@@ -87,8 +96,7 @@ function receiptRefusal(statement) {
 
 function releaseRefusal(input, check, proof) {
   if (!proof) return "missing signed proof";
-  if (!signatureValid(proof.text, proof.signature, input.register.signers))
-    return "no registered key signed it";
+  if (!releaseSignature(input.register, proof)) return "no registered key signed it";
   const statement = JSON.parse(proof.text);
   if (statement.tree !== input.tree) return "another tree";
   if (statement.definition !== releaseDefinition(check, input.read))

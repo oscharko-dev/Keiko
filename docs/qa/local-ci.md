@@ -326,8 +326,10 @@ for the proof:
 
 What stays open:
 
-- The Mac signs what it observed. Whoever controls that account can sign anything, also for a release,
-  so only a head that the coordinator or the pull request's thread named is proven there.
+- The Mac signs what it observed. Whoever controls that account can sign anything a pull request is
+  judged by, so only a head that the coordinator or the pull request's thread named is proven there. A
+  release has a key of its own that this account cannot use alone
+  ([operator procedure](../release/release-publish-workflow.md#mac-operator-procedure-for-a-stable-npm-root)).
 - The VM has the network access of the Mac's NAT: code in it can reach services the Mac or the local
   network offers.
 - The workflow is the pull request's own, as for every check of `ci.yml`: a change that removes a job

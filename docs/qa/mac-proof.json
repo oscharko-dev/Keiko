@@ -3,6 +3,9 @@
   "signers": [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILB+PasWb4vLKZkS5fBFQIW05AadUS3AhjMVOqhylvuu keiko-mac-proof"
   ],
+  "releaseSigners": [
+    "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBOJyawQKhr+Xs5lW+PEvOAGOBMbfVk5ImXci+9oS2B5ScOs463bLevwyj1HyryYOTL5YKmxu0puzdHvRWsXGGWUAAAAEc3NoOg== keiko-release"
+  ],
   "checks": [
     {
       "id": "mac-arm64-secure-read",

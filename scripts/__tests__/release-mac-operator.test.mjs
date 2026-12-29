@@ -9,6 +9,7 @@ import { parse } from "yaml";
 import { sha256FileChunked } from "../lib/digest.mjs";
 import { signedReleaseFixture } from "./support/release-mac-fixture.mjs";
 import { qualify } from "../run-mac-release-proof.mjs";
+import { releaseSignature } from "../lib/mac-proof/release.mjs";
 
 const host = vi.hoisted(() => ({}));
 const gitCommit = "c".repeat(40);
@@ -191,4 +192,35 @@ it("refuses a second archive before the first guest boots", async () => {
   writeFileSync(host.values.archive, "replacement");
   await expect(qualify([])).rejects.toThrow("reviewed npm digest differs");
   expect(host.boots).toStrictEqual([]);
+});
+
+// The agent that measures holds no release key: the key holder signs the measured results later.
+const signing = () => {
+  const { head, archive, sha256, key } = host.values;
+  const folder = join(host.directory, "journeys");
+  const flags = { "sign-results": folder, head, archive, sha256, key };
+  return Object.entries(flags).flatMap(([name, value]) => ["--" + name, value]);
+};
+
+it("signs the results of an unsigned run as the release, without starting a guest", async () => {
+  await qualify(["--no-sign"]);
+  await qualify(signing());
+  expect(host.boots).toHaveLength(3);
+  expect(host.refs).toHaveLength(3);
+  for (const entry of host.published) {
+    const proof = { text: entry["proof.json"], signature: entry["proof.json.sig"] };
+    expect(releaseSignature(host.register, proof)).toBe(true);
+  }
+});
+
+it.each([
+  ["another tree", { tree: "a".repeat(40) }],
+  ["another package", { productSha256: "a".repeat(64) }],
+])("asks for no signature when a result names %s", async (_name, change) => {
+  await qualify(["--no-sign"]);
+  const file = join(host.directory, "journeys", "release-mac-customer-shape", "result.json");
+  const result = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...result, ...change }));
+  await expect(qualify(signing())).rejects.toThrow("another tree or package");
+  expect(host.published).toHaveLength(0);
 });

@@ -16,13 +16,16 @@ import {
   SSH_KEYGEN,
 } from "./verify-mac-proof.mjs";
 
-export function signText(text, keyFile, namespace = NAMESPACE) {
+// `provider` is the library that reaches a hardware key. It asks its holder on the terminal, so its
+// messages are shown.
+export function signText(text, keyFile, namespace = NAMESPACE, { provider } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "keiko-sign-"));
   try {
     const file = join(directory, "proof.json");
     writeFileSync(file, text);
     execFileSync(SSH_KEYGEN, ["-Y", "sign", "-q", "-f", keyFile, "-n", namespace, file], {
-      stdio: ["ignore", "ignore", "pipe"],
+      stdio: ["ignore", "ignore", provider ? "inherit" : "pipe"],
+      env: provider ? { ...process.env, SSH_SK_PROVIDER: provider } : process.env,
     });
     return readFileSync(`${file}.sig`, "utf8");
   } finally {

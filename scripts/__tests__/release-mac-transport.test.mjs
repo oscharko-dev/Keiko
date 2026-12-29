@@ -8,7 +8,11 @@ import { afterEach, beforeEach, it, expect } from "vitest";
 import { sha256FileChunked } from "../lib/digest.mjs";
 import { collectMacProofs } from "../collect-release-mac-proofs.mjs";
 import { signedReleaseFixture } from "./support/release-mac-fixture.mjs";
-import { releaseDefinition, RELEASE_MAC_CHECKS } from "../lib/mac-proof/release.mjs";
+import {
+  releaseDefinition,
+  RELEASE_MAC_CHECKS,
+  RELEASE_NAMESPACE,
+} from "../lib/mac-proof/release.mjs";
 import { storeCommit, pushRefs, signText } from "../sign-mac-proof.mjs";
 import { proofRef, REGISTER_PATH } from "../verify-mac-proof.mjs";
 
@@ -69,7 +73,7 @@ function installReferences() {
         admission: "succeeded",
       };
     const text = JSON.stringify(statement) + "\n";
-    const signature = signText(text, placeholder.signer);
+    const signature = signText(text, placeholder.signer, RELEASE_NAMESPACE);
     refs[proofRef(tree, purpose)] = storeCommit(
       checkout,
       { "proof.json": text, "proof.json.sig": signature },
