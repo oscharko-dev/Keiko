@@ -446,6 +446,7 @@ interface OpenCodeRuntimeComposition {
           runId: string,
           action: "restore" | "undo",
           correlationId?: string,
+          includePaths?: readonly string[],
         ) => Promise<
           | {
               readonly ok: true;
