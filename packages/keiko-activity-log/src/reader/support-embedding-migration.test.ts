@@ -84,6 +84,16 @@ describe("support analyze — search model change", () => {
     ]);
   });
 
+  it.each(["target-changed", "target-not-configured", "unexpected"])(
+    "names %s on a Pod settled after a stopped run",
+    (podErrorKind) => {
+      const timeline = timelineOf(
+        entry("pod-settled", { podState: "failed", capsuleIdDigest: POD, podErrorKind }),
+      );
+      expect(timeline.embeddingMigration?.[0]?.fields).toMatchObject({ podErrorKind });
+    },
+  );
+
   it("orders the observed steps by process sequence and leaves a partial run open", () => {
     const event = (phase: string, seq: number): string =>
       JSON.stringify({
