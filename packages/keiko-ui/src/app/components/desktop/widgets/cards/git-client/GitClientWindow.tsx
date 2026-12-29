@@ -1393,7 +1393,9 @@ function PushNotice({
  */
 function useFocusAfterPush(busy: boolean): (target: HTMLElement | null) => void {
   const waiting = useRef<HTMLElement | null>(null);
-  useEffect(() => {
+  // Finish the preview commit before a person can answer. A late passive effect
+  // from that preview could consume the trigger saved for the actual push.
+  useLayoutEffect(() => {
     if (busy) return;
     const target = waiting.current;
     waiting.current = null;
