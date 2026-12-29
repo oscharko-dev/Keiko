@@ -155924,7 +155924,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/local-knowledge-store-open.ts:225",
+      "site": "packages/keiko-server/src/local-knowledge-store-open.ts:223",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -160588,7 +160588,7 @@
     {
       "op": "local-knowledge.indexing-recovery",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/local-knowledge-store-open.ts:114",
+      "site": "packages/keiko-server/src/local-knowledge-store-open.ts:112",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
