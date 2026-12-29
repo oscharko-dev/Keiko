@@ -1045,7 +1045,7 @@ describe("CapsuleDetail — contextual retrieval section", () => {
       });
     });
     expect(
-      screen.getByText(
+      await screen.findByText(
         "Run Full rebuild / rechunk on this pod to apply the retrieval text changes.",
       ),
     ).toBeInTheDocument();
@@ -1143,13 +1143,17 @@ describe("CapsuleDetail — sources section", () => {
     };
     const { unmount } = render(<CapsuleDetail fetchDetailImpl={resolveDetail(clean)} />);
     const ok = await screen.findByTestId("pod-source-state");
-    expect(ok).toHaveTextContent(/^Processed$/u);
+    await waitFor(() => {
+      expect(screen.getByTestId("pod-source-state")).toHaveTextContent(/^Processed$/u);
+    });
     expect(ok).toHaveAttribute("data-tone", "ok");
     unmount();
 
     render(<CapsuleDetail fetchDetailImpl={resolveDetail()} />);
     const failed = await screen.findByTestId("pod-source-state");
-    expect(failed).toHaveTextContent(/^1 document unreadable$/u);
+    await waitFor(() => {
+      expect(screen.getByTestId("pod-source-state")).toHaveTextContent(/^1 document unreadable$/u);
+    });
     expect(failed).toHaveAttribute("data-tone", "warn");
   });
 

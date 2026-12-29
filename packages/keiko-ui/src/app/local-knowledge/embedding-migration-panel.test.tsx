@@ -883,7 +883,9 @@ describe("EmbeddingMigrationPanel", () => {
     expect(cancelMock).toHaveBeenCalledWith("run-7");
     // The banner is gone with the change: the panel says what happened, and the notice closes.
     expect(await screen.findByText("The change was discarded.")).toBeVisible();
-    expect(screen.getByRole("heading", { name: "The change was discarded." })).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "The change was discarded." })).toHaveFocus();
+    });
     expect(screen.queryByRole("button", { name: "Discard this change" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Close notice" }));
     expect(container).toBeEmptyDOMElement();

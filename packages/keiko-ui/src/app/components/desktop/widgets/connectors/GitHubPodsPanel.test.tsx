@@ -1278,7 +1278,9 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     const user = userEvent.setup();
     await showPods(locale, { pods: [{ ...POD, connectionCurrent: false }], connections: [] });
     const card = within((await screen.findAllByTestId("github-pod"))[0] as HTMLElement);
-    expect(await card.findByTestId("github-pod-state")).toHaveTextContent(labels.missing);
+    await waitFor(() => {
+      expect(card.getByTestId("github-pod-state")).toHaveTextContent(labels.missing);
+    });
     expect(await menuActions(user, labels.more)).toEqual([labels.remove]);
     await user.click(card.getByRole("button", { name: nextName(labels.edit) }));
     expect(await screen.findByRole("form", { name: labels.edit })).toBeVisible();
@@ -1294,7 +1296,9 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
       connections: [expired],
     });
     const card = within((await screen.findAllByTestId("github-pod"))[0] as HTMLElement);
-    expect(await card.findByTestId("github-pod-state")).toHaveTextContent(labels.expired);
+    await waitFor(() => {
+      expect(card.getByTestId("github-pod-state")).toHaveTextContent(labels.expired);
+    });
     expect(card.queryByRole("button", { name: nextName(labels.update) })).not.toBeInTheDocument();
     await user.click(card.getByRole("button", { name: nextName(labels.replace) }));
     expect(card.getByLabelText(labels.newToken)).toHaveFocus();
@@ -1335,7 +1339,9 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
         window.dispatchEvent(new Event("keiko:github-connectors-changed"));
         await vi.advanceTimersByTimeAsync(10);
       });
-      expect(await card.findByTestId("github-pod-state")).toHaveTextContent(labels.expired);
+      await waitFor(() => {
+        expect(card.getByTestId("github-pod-state")).toHaveTextContent(labels.expired);
+      });
       expect(card.getByRole("button", { name: nextName(labels.replace) })).toBeVisible();
       expect(card.queryByRole("button", { name: nextName(labels.update) })).not.toBeInTheDocument();
     } finally {

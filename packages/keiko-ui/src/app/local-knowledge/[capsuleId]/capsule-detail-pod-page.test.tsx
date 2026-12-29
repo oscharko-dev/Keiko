@@ -327,9 +327,11 @@ describe("CapsuleDetail — the pod page header", () => {
       />,
     );
 
-    expect(await screen.findByTestId("pod-page-state")).toHaveTextContent(
-      /^Processing 9 of 12 documents$/u,
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("pod-page-state")).toHaveTextContent(
+        /^Processing 9 of 12 documents$/u,
+      );
+    });
   });
 
   // The chat picker offers a pod that is processed again; its own page must not say otherwise.
@@ -408,7 +410,9 @@ describe("CapsuleDetail — the pod page header", () => {
           actionImpls={{ startIndexingImpl: start }}
         />,
       );
-      expect(await screen.findByTestId("pod-page-state")).toHaveTextContent(/^Interrupted/u);
+      await waitFor(() => {
+        expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Interrupted/u);
+      });
       if (compatible) {
         expect(screen.getByRole("button", { name: "Use in chat: Fresh Pod" })).not.toHaveAttribute(
           "aria-disabled",
@@ -589,7 +593,9 @@ describe("CapsuleDetail — the documents' state follows the page's state", () =
     if (!stay) outside.focus();
     release(await okAction());
     const pause = await screen.findByRole("button", { name: "Pause" });
-    expect(stay ? pause : outside).toHaveFocus();
+    await waitFor(() => {
+      expect(stay ? pause : outside).toHaveFocus();
+    });
   });
 
   it("moves focus to the Pod name if no next step remains", async () => {
@@ -604,7 +610,9 @@ describe("CapsuleDetail — the documents' state follows the page's state", () =
   // folder row once said "Processing" beside it.
   it("does not call an interrupted run's folder Processing", async () => {
     render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(INTERRUPTED_POD)} />);
-    expect(await screen.findByTestId("pod-page-state")).toHaveTextContent(/^Interrupted/u);
+    await waitFor(() => {
+      expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Interrupted/u);
+    });
     expect(screen.queryByText("Being processed")).toBeNull();
   });
 
