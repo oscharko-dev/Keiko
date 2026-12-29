@@ -1,6 +1,9 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
 import { deferred } from "../../packages/keiko-server/src/_support.js";
+import { pairBrowserPage } from "./support/browser-pairing.js";
 import { cleanupEditorWorkspaces, createGitEditorWorkspace } from "./support/editorWorkspace.js";
+import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "./support/file-history-2531.js";
+import { workspaceStorageArgs } from "./support/workspace-storage.js";
 
 test.afterEach(cleanupEditorWorkspaces);
 
@@ -68,8 +71,11 @@ async function openWhenReady(
   }).toPass({ timeout: 15_000 });
 }
 
-async function startOnWorktree(page: Page, name: string): Promise<Locator> {
-  const { root } = createGitEditorWorkspace();
+async function startOnWorktree(
+  page: Page,
+  name: string,
+  root = createGitEditorWorkspace().root,
+): Promise<{ readonly workbench: Locator; readonly workspaceId: string }> {
   const project = await page.request.post("/api/projects", {
     headers: { "X-Keiko-CSRF": "1" },
     data: { path: root, name },
@@ -89,22 +95,18 @@ async function startOnWorktree(page: Page, name: string): Promise<Locator> {
   }
   const location = workbench.getByRole("combobox", { name: "Work in" });
   await openWhenReady(page, location, "mouse", "New local worktree");
-  const activation = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/api/task-workspaces/active" &&
-      response.request().method() === "POST",
-  );
+  const activation = waitForActivation(page);
   await page.getByRole("option", { name: "New local worktree", exact: true }).click();
-  expect((await activation).ok()).toBe(true);
+  const workspaceId = await activatedWorkspace(activation);
   await expect(location).toBeEnabled();
-  return workbench;
+  return { workbench, workspaceId };
 }
 
 for (const method of ["mouse", "keyboard"] as const) {
   test(`keeps an open Work in menu through a new worktree bind by ${method} @smoke`, async ({
     page,
   }, testInfo) => {
-    const workbench = await startOnWorktree(page, `Workbench fixture ${method}`);
+    const { workbench } = await startOnWorktree(page, `Workbench fixture ${method}`);
     const location = workbench.getByRole("combobox", { name: "Work in" });
     const menu = page.getByRole("listbox", { name: "Work in" });
     const provision = holdWorkspaceResponse(page, "/api/task-workspaces");
@@ -141,3 +143,120 @@ for (const method of ["mouse", "keyboard"] as const) {
     await page.keyboard.press("Escape");
   });
 }
+
+function waitForActivation(page: Page): Promise<Response> {
+  return page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/task-workspaces/active" &&
+      response.request().method() === "POST",
+  );
+}
+
+async function activatedWorkspace(activation: Promise<Response>): Promise<string> {
+  const reply = await activation;
+  expect(reply.ok()).toBe(true);
+  const { instance } = (await reply.json()) as { instance: { workspaceId: string } };
+  expect(instance.workspaceId).toBeTruthy();
+  return instance.workspaceId;
+}
+
+async function saveChatDraft(page: Page, root: string, title: string): Promise<void> {
+  const created = await page.request.post("/api/chats", {
+    headers: { "X-Keiko-CSRF": "1" },
+    data: { projectPath: root, title, selectedModel: "e2e-chat-model" },
+  });
+  expect(created.status()).toBe(201);
+  const { chat } = (await created.json()) as { chat: { id: string } };
+  await page.addInitScript(
+    ({ argument, storageKeys }) => {
+      if (localStorage.getItem(storageKeys.workspace) !== null) return;
+      localStorage.setItem("keiko.locale", "en");
+      localStorage.setItem(storageKeys.workspace, JSON.stringify([argument]));
+    },
+    await workspaceStorageArgs(page, {
+      id: "restart-" + chat.id,
+      type: "chat",
+      x: 40,
+      y: 48,
+      w: 900,
+      h: 700,
+      z: 10,
+      cfg: { chatId: chat.id, title },
+      max: true,
+    }),
+  );
+  await page.goto("/");
+  const message = page.getByRole("textbox", { name: "Chat message" });
+  const put = page.waitForResponse(
+    (response) => response.url().endsWith("/draft") && response.request().method() === "PUT",
+  );
+  await message.fill(title + " unsent");
+  expect((await put).ok()).toBe(true);
+}
+
+async function leaveNextDraft(page: Page, workbench: Locator, composer: Locator): Promise<string> {
+  const location = workbench.getByRole("combobox", { name: "Work in" });
+  const bind = holdWorkspaceResponse(page, "/api/task-workspaces/active");
+  await bind.install;
+  const active = waitForActivation(page);
+  try {
+    await workbench.getByRole("button", { name: "New task", exact: true }).click();
+    expect(await bind.arrived).toBe(200);
+    await expect(location).toHaveAttribute("aria-busy", "true");
+  } finally {
+    bind.release();
+  }
+  const next = await activatedWorkspace(active);
+  await expect(location).not.toHaveAttribute("aria-busy", "true");
+  await expect(composer).toHaveValue("");
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/coding-workbench/drafts/") &&
+      response.request().method() === "PUT",
+  );
+  await composer.fill("Next task instructions");
+  expect((await saved).ok()).toBe(true);
+  return next;
+}
+
+test("keeps the next task and two isolated Chat drafts across a slow worktree switch @smoke", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const { root } = createGitEditorWorkspace();
+  // Pair the separate browser before a task can retire the lab's launcher handoffs.
+  const left = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
+  const right = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
+  try {
+    const first = await left.newPage();
+    const second = await right.newPage();
+    await pairBrowserPage(second, FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET);
+    await pairBrowserPage(first, FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET);
+    const { workbench, workspaceId } = await startOnWorktree(page, "Workbench draft switch", root);
+    const composer = workbench.getByLabel("Task instructions");
+    const next = await leaveNextDraft(page, workbench, composer);
+    expect(next).not.toBe(workspaceId);
+    await saveChatDraft(first, root, "Chat A");
+    await saveChatDraft(second, root, "Chat B");
+    await page.reload();
+    await expect(composer).toHaveValue("Next task instructions");
+    const listed = await page.request.get("/api/task-workspaces");
+    expect(listed.ok()).toBe(true);
+    const { instances } = (await listed.json()) as { instances: { workspaceId: string }[] };
+    expect(instances.map((tree) => tree.workspaceId)).toEqual(
+      expect.arrayContaining([workspaceId, next]),
+    );
+    for (const [tab, title] of [
+      [first, "Chat A"],
+      [second, "Chat B"],
+    ] as const) {
+      await tab.reload();
+      await expect(tab.getByRole("textbox", { name: "Chat message" })).toHaveText(
+        title + " unsent",
+      );
+    }
+  } finally {
+    await Promise.all([left.close(), right.close()]);
+  }
+});
