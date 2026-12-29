@@ -36,6 +36,11 @@ it("claims once only for a connected tracked worker and dismisses without a ques
   const connect = screen.getByRole("button", { name: "Connect" });
   fireEvent.click(connect);
   const close = await screen.findByRole("button", { name: "Close notice" });
+  const more = screen.getByRole("link", { name: "How Keiko stops local servers" });
+  fireEvent.click(more);
+  const summary = screen.getByText("How Keiko stops local servers", { selector: "summary" });
+  expect(summary).toHaveFocus();
+  expect(summary.closest("details")).toHaveAttribute("open");
   close.focus();
   fireEvent.click(close);
   fireEvent.click(connect);

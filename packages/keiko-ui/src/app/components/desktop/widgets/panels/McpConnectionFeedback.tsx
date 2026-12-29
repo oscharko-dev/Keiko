@@ -9,6 +9,8 @@ import { useWindowsCommandsNotice } from "../coding-workbench/protectionNoticeSt
 import { useFocusHandover } from "../coding-workbench/CodingWorkbenchProtectionNotice";
 import { mcpFeedbackMessages } from "./mcp-feedback.messages";
 
+const { info: InfoIcon, error: ErrorIcon } = Icons;
+
 type Problem = keyof typeof mcpFeedbackMessages.en.problems;
 export interface ConnectionProblem {
   readonly reason: Problem;
@@ -48,7 +50,7 @@ function TrackingNotice({
       compact
       tone="info"
       announce
-      icon={<Icons.info size={18} />}
+      icon={<InfoIcon size={18} />}
       title={t.title}
       body={t.body}
       close={{ label: t.close, onClose: close }}
@@ -101,7 +103,7 @@ export function McpConnectionFeedback({ children }: { readonly children: ReactNo
           compact
           tone="danger"
           announce="now"
-          icon={<Icons.error size={18} />}
+          icon={<ErrorIcon size={18} />}
           title={problem.saved ? t.saved : t.failed}
           body={t.problems[problem.reason]}
         />

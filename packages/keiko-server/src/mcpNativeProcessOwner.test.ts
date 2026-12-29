@@ -7,6 +7,7 @@ import {
   attachActivityLogEventRegistration,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { formatActivityLogProofLine } from "../../../tests/support/activity-log-proof.js";
+import { WindowsUnguardedRuntimeTree } from "./coding-runtime/windowsUnguardedRuntime.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import {
   assertMcpNativeStdioOwner,
@@ -635,6 +636,39 @@ it.each(["UNKNOWN", "EACCES", "EPERM"])("admits a tracked worker after spawn %s"
     undefined,
     expect.objectContaining({ code: "stage=mcp-native-owner:reason=spawn-refused" }),
   );
+});
+
+it("records the refusal on the connection before starting only the admitted worker", async () => {
+  portableRuntime();
+  vi.mocked(execFile).mockImplementationOnce(childProbe("bad reply"));
+  const owner = await discover({}, "win32");
+  const lease = await owner?.acquire("fixture-connection", new AbortController().signal);
+  const write = vi.spyOn(processServerLogSink(), "write").mockImplementation(() => undefined);
+  const start = vi.spyOn(WindowsUnguardedRuntimeTree, "start").mockImplementationOnce(() => {
+    throw new Error("synthetic start failure");
+  });
+  const worker = {
+    executable: process.execPath,
+    args: ["private-worker"],
+    cwd: "private-folder",
+    env: {},
+  };
+  try {
+    expect(() => lease?.startTree?.(worker)).toThrow("synthetic start failure");
+    expect(start.mock.calls[0]?.[0]).toEqual({ ...worker, runId: "fixture-connection" });
+    expect(write).toHaveBeenCalledWith(
+      expect.objectContaining({
+        op: "runtime.process-guard.unavailable",
+        correlationId: "fixture-connection",
+        extra: expect.objectContaining({ reason: "probe-mismatch" }),
+      }),
+    );
+    expect(JSON.stringify(write.mock.calls)).not.toContain("private-");
+  } finally {
+    start.mockRestore();
+    write.mockRestore();
+    await lease?.release();
+  }
 });
 
 it.each(["ENOMEM", "EMFILE", "EAGAIN", "ENFILE", "ENOENT", "ABORT_ERR", "EBUSY"])(

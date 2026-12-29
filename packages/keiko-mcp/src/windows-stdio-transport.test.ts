@@ -64,6 +64,39 @@ it("runs the provider inside the Windows worker with the same encoded environmen
   expect(launch.env.KEIKO_MCP_STDIO_ENV_0).toBe('["SERVICE","value"]');
 });
 
+it("reports one closed error for an oversized frame and a subsequent pipe error", async () => {
+  const { tree } = fixture();
+  const channel = transport(() => tree);
+  const failed = vi.fn();
+  channel.onerror = failed;
+  await channel.start();
+  expect(channel.tracked).toBe(true);
+  expect(channel.pid).toBeNull();
+  expect(channel.stderr).toBeNull();
+  tree.stdout.write(Buffer.alloc(4097, 0x78));
+  expect(failed).toHaveBeenCalledOnce();
+  tree.stderr.emit("error", new Error("private diagnostic"));
+  await channel.close();
+  expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: "closed" }));
+  expect(tree.reconcile).toHaveBeenCalledOnce();
+  await expect(channel.send({ jsonrpc: "2.0", method: "ping", id: 1 })).rejects.toThrow();
+});
+
+it("classifies a worker creation failure without forwarding OS details", async () => {
+  const channel = transport(() => {
+    throw new Error("private launch data");
+  });
+  await expect(channel.start()).rejects.toMatchObject({
+    name: "ManagedMcpError",
+    reason: "closed",
+    effect: "none",
+    connectCause: "spawn",
+    message: "Managed MCP operation failed",
+  });
+  expect(channel.tracked).toBe(false);
+  await channel.close();
+});
+
 it.each(["disconnect", "provider exit", "invalid frame"])(
   "shares one tree sweep on %s and shutdown",
   async (reason) => {
