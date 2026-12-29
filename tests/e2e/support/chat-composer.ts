@@ -1,7 +1,5 @@
 import { expect, type Locator, type Page, type Request, type Response } from "@playwright/test";
 
-import { activateChatModel } from "./chat-model-activation.js";
-
 // Opens a new chat composer the way a person does: Chat History, then New.
 //
 // Dev CI run 35438847738 lost the Chat History window's chunk to a WebKit network process crash:
@@ -9,10 +7,8 @@ import { activateChatModel } from "./chat-model-activation.js";
 // the journey timed out. The product now reports such a stalled chunk and offers the reload that
 // requests it fresh (WindowChunkFallback). This helper takes that product recovery once, as a person
 // would; a chunk that stalls again after the reload still fails the journey.
+// The lab scripts load this file in plain Node: keep it free of relative runtime imports.
 export async function openChatComposer(page: Page): Promise<void> {
-  // New requires a ready conversation model even before the first send.
-  // A fresh worker must not depend on a different journey having activated it.
-  await activateChatModel(page.request);
   await page.goto("/");
   await openChatComposerHere(page);
 }

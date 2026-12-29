@@ -10,7 +10,7 @@
 // re-activation), so this smoke asserts only what the browser can actually observe today.
 
 import { expect, test, type Page } from "@playwright/test";
-import { openChatComposer } from "./support/chat-composer.js";
+import { openReadyChatComposer } from "./support/ready-chat-composer.js";
 import { fakeDictationMediaInit } from "./support/dictation-media.js";
 
 const REALTIME_CAPABILITY = {
@@ -63,7 +63,7 @@ async function stubCapability(page: Page, body: unknown): Promise<void> {
 
 async function noVoiceFlow(page: Page): Promise<void> {
   await stubCapability(page, NO_VOICE_CAPABILITY);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   const composer = page.getByRole("textbox", { name: "Chat message" }).first();
   await composer.fill("plain typed message");
   await expect(composer).toHaveText("plain typed message");
@@ -72,7 +72,7 @@ async function noVoiceFlow(page: Page): Promise<void> {
 
 async function playbackOnlyFlow(page: Page): Promise<void> {
   await stubCapability(page, SPEECH_OUTPUT_CAPABILITY);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   // Playback-only deployments capture no user transcript, so the recap control must be absent: a recap
   // derives from the committed user transcript, never from assistant speech output (AC1).
   await expect(page.getByRole("button", { name: RECAP_BUTTON })).toHaveCount(0);
@@ -80,7 +80,7 @@ async function playbackOnlyFlow(page: Page): Promise<void> {
 
 async function noRecapControlFlow(page: Page, body: unknown, text: string): Promise<void> {
   await stubCapability(page, body);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
 
   await expect(page.getByRole("button", { name: RECAP_BUTTON })).toHaveCount(0);
   const composer = page.getByRole("textbox", { name: "Chat message" }).first();
