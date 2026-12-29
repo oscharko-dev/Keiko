@@ -176,6 +176,8 @@ function projectBody(): Record<string, unknown> {
 function statusBody(): unknown {
   return {
     schemaVersion: "1",
+    // Without the draft owner the Git window keeps the commit fields locked.
+    commitDraftOwner: "a".repeat(64),
     root: EVIDENCE_PROJECT_PATH,
     repositoryRoot: EVIDENCE_PROJECT_PATH,
     state: "available",
