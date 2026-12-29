@@ -52,6 +52,27 @@ describe("server.diagnostic.failure activity log proof (#3532)", () => {
     vi.unstubAllEnvs();
     rmSync(stateDir, { recursive: true, force: true });
   });
+  it.each([
+    ["ECONNRESET", "unavailable"],
+    ["UND_ERR_CONNECT_TIMEOUT", "timeout"],
+  ] as const)("preserves an edit bridge transport failure %s as %s", (code, errorKind) => {
+    defaultServerDiagnosticSink.record(
+      serverDiagnosticFromError({
+        correlationId: "edit-bridge-proof",
+        operation: "coding-runtime.editor-changeset",
+        source: "coding-tool-read-edit-ports.browser",
+        error: new TypeError("fetch failed", { cause: { code } }),
+        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      }),
+    );
+    const [line] = persistedActivityLogLines(
+      readPersistedActivityLog(stateDir),
+      "server.diagnostic.failure",
+    );
+    expect(expectActivityLogProof("server.diagnostic.failure.activity-log-line", line ?? ""))
+      .toMatchObject({ correlationId: "edit-bridge-proof", code, errorKind });
+  });
+
   it("keeps the failed edit operation in the support line without either file name", () => {
     const cause = Object.assign(new Error("private-edit-message"), {
       syscall: "rename",

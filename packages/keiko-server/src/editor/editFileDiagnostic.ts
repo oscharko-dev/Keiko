@@ -60,6 +60,25 @@ const FILE_CODES = new Set([
   "EXDEV",
 ]);
 
+// The editor bridge also reports transport errors. Keep the closed Node and undici
+// values used by the server's deadline and availability classifier intact.
+const TRANSPORT_CODES = new Set([
+  "ETIMEDOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "ECONNABORTED",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ENOTFOUND",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EPIPE",
+  "EAI_AGAIN",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+]);
+
 /** Keep the operation and cause together through a patch wrapper. Never infer them from prose. */
 export function editDiagnosticCode(
   operation: string,
@@ -67,8 +86,7 @@ export function editDiagnosticCode(
   fallback: string | undefined,
 ): string | undefined {
   if (!EDIT_OPERATIONS.has(operation)) return fallback;
-  // These codes already determine the event's timeout or availability classification.
-  if (fallback === "ETIMEDOUT" || fallback === "EPIPE") return fallback;
+  if (fallback !== undefined && TRANSPORT_CODES.has(fallback)) return fallback;
   let current = error;
   for (let depth = 0; depth <= 5 && current !== undefined; depth += 1) {
     const code = safeProperty(current, "code");

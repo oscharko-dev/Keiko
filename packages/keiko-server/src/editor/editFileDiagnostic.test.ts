@@ -46,7 +46,7 @@ describe("workspace edit diagnostics", () => {
   });
 
   it("preserves the timeout and unavailable classifications", () => {
-    for (const code of ["ETIMEDOUT", "EPIPE"]) {
+    for (const code of ["ETIMEDOUT", "EPIPE", "ENOTFOUND", "UND_ERR_CLOSED", "EAI_AGAIN"]) {
       expect(diagnostic({ syscall: "open", code })).toMatchObject({ code });
     }
   });
