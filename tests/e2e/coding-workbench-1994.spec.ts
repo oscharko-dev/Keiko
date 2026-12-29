@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { paceWorkbenchActivity } from "./support/workbench-speed-stream.js";
+import { activeTaskFeed, paceWorkbenchActivity } from "./support/workbench-speed-stream.js";
 import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 
@@ -204,7 +204,7 @@ test("Workbench opens Models for details of a failed model check @smoke", async 
 
 test("the Workbench composer measures output from its running task", async ({ page }) => {
   const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
-  await page.addInitScript(paceWorkbenchActivity, FIXTURE_RUN_ID);
+  await page.addInitScript(paceWorkbenchActivity, activeTaskFeed(FIXTURE_RUN_ID));
   await fixture.open();
   const gauge = fixture.workbench.locator("[data-model-speed]");
   await expect(gauge).toBeVisible();
