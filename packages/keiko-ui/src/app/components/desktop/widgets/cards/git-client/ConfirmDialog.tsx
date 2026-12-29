@@ -3,6 +3,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   type CSSProperties,
   type MouseEvent,
@@ -86,14 +87,27 @@ function useEscapeToCancel(onCancel: () => void): void {
   }, [onCancel]);
 }
 
-/** Moves focus to Cancel when the question starts and each time it changes. */
-function useFocusCancel(
+/** Save the trigger before moving focus. The lock's passive effect would otherwise capture Cancel. */
+function useDialogFocus(
+  dialog: RefObject<HTMLDivElement | null>,
   cancel: RefObject<HTMLButtonElement | null>,
   key: string | undefined,
 ): void {
-  useEffect(() => {
+  const trigger = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    // Strict Mode can replay the mount with focus already inside the same question.
+    if (active instanceof HTMLElement && !dialog.current?.contains(active)) trigger.current = active;
+  }, [dialog]);
+  useModalInteractionLock({
+    initialFocusRef: dialog,
+    modalFocusScopeRef: dialog,
+    returnFocusOverride: () => trigger.current,
+  });
+  useLayoutEffect(() => {
     if (key !== undefined) cancel.current?.focus();
-  }, [cancel, key]);
+    else if (!dialog.current?.contains(document.activeElement)) dialog.current?.focus();
+  }, [cancel, dialog, key]);
 }
 
 type ConfirmActionsProps = Pick<
@@ -157,8 +171,7 @@ export function ConfirmDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   useDialogTabTrap(dialogRef);
-  useModalInteractionLock({ initialFocusRef: dialogRef });
-  useFocusCancel(cancelRef, cancelFocusKey);
+  useDialogFocus(dialogRef, cancelRef, cancelFocusKey);
   useEscapeToCancel(actions.onCancel);
   const descriptionId = useId();
   const detailsId = useId();
