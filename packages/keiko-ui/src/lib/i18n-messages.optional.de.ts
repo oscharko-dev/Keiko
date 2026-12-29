@@ -2696,6 +2696,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Das ausgewählte Dokument wurde geändert oder liegt außerhalb der aktuell verbundenen Knowledge Pods.",
   "chat.knowledge.failure.sourceChanged":
     "Die verbundenen Quellen wurden während dieser Anfrage geändert.",
+  "chat.knowledge.failure.retrievalUnavailable":
+    "Keiko konnte die verbundenen Knowledge Pods nicht vollständig durchsuchen.",
+  "chat.knowledge.failure.retryRetrieval":
+    "Bitte Keiko in einer neuen Nachricht, die Dokumente erneut zu durchsuchen.",
   "chat.knowledge.failure.restartSource":
     "Bitte Keiko, die Dokumente aus den aktuell verbundenen Knowledge Pods erneut zu lesen.",
   "chat.knowledge.outcome.results": "Wissensergebnisse",

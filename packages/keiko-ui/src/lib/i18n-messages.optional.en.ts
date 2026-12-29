@@ -2544,6 +2544,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.knowledge.failure.documentStaleOrOutOfScope":
     "The selected document changed or is outside the currently connected Knowledge Pods.",
   "chat.knowledge.failure.sourceChanged": "The connected sources changed during this request.",
+  "chat.knowledge.failure.retrievalUnavailable":
+    "Keiko could not finish searching the connected Knowledge Pods.",
+  "chat.knowledge.failure.retryRetrieval":
+    "Ask Keiko to search the documents again in a new message.",
   "chat.knowledge.failure.restartSource":
     "Ask Keiko to read the documents again from the currently connected Knowledge Pods.",
   "chat.knowledge.outcome.results": "Knowledge results",

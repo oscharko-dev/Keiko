@@ -33,8 +33,17 @@ export function knowledgeToolFailureView(
     return undefined;
   const data = result.data;
   if (data?.outcome !== "failed") return undefined;
+  if (data.reason === "retrieval-unavailable") return retrievalFailure(call);
   const reason = knowledgeStaleSourceReason(data.reason);
   return reason === undefined
     ? undefined
     : { reason: SOURCE_REFUSAL_MESSAGES[reason], recovery: "chat.knowledge.failure.restartSource" };
+}
+
+function retrievalFailure(call: ChatToolExchange["call"]): KnowledgeToolFailureView | undefined {
+  if (call.name !== "knowledge_documents" || call.arguments.view !== "retrieve") return undefined;
+  return {
+    reason: "chat.knowledge.failure.retrievalUnavailable",
+    recovery: "chat.knowledge.failure.retryRetrieval",
+  };
 }

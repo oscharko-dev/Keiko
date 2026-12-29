@@ -32,6 +32,11 @@ function refusal(reason = "cursor-stale", data: CatalogJsonObject = {}): ChatToo
   };
 }
 
+function unavailableSearch(): ChatToolExchange {
+  const failed = refusal("retrieval-unavailable");
+  return { ...failed, call: { ...failed.call, arguments: { view: "retrieve" } } };
+}
+
 function transcript(exchange: ChatToolExchange): ChatToolTranscript {
   return JSON.parse(
     JSON.stringify({ schemaVersion: 1, exchanges: [exchange] }),
@@ -113,6 +118,31 @@ describe.each(["en", "de"] as const)("Knowledge source refusal in %s", (locale) 
     expect(screen.getByText(recovery)).toBeVisible();
   });
 
+  it("distinguishes a failed Pod search from a search with no matches", async () => {
+    const saved = transcript(unavailableSearch());
+    const { container } = render(
+      <I18nProvider>
+        <JiraChatTools transcript={saved} turnState="completed" />
+      </I18nProvider>,
+    );
+    expect(
+      screen.getByText(
+        locale === "en"
+          ? "Keiko could not finish searching the connected Knowledge Pods."
+          : "Keiko konnte die verbundenen Knowledge Pods nicht vollständig durchsuchen.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        locale === "en"
+          ? "Ask Keiko to search the documents again in a new message."
+          : "Bitte Keiko in einer neuen Nachricht, die Dokumente erneut zu durchsuchen.",
+      ),
+    ).toBeVisible();
+    expect(container.textContent).not.toMatch(/untrusted|private-cursor|retrieval-unavailable/iu);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
   it("keeps unknown failures opaque even when their next step looks actionable", () => {
     render(
       <I18nProvider>
@@ -138,6 +168,24 @@ describe("canonical Knowledge refusal boundary", () => {
       expect(knowledgeToolFailureView(refusal("cursor-stale", { reason }))).toBeUndefined();
     },
   );
+
+  it("limits the search notice to a canonical failed retrieval", () => {
+    const exchange = unavailableSearch();
+    expect(knowledgeToolFailureView(refusal("retrieval-unavailable"))).toBeUndefined();
+    expect(
+      knowledgeToolFailureView({
+        ...exchange,
+        call: { ...exchange.call, arguments: { view: "retrieve " } },
+      }),
+    ).toBeUndefined();
+    if (exchange.result === undefined) throw new TypeError("Expected a failed search.");
+    expect(
+      knowledgeToolFailureView({
+        ...exchange,
+        result: { ...exchange.result, toolRef: createToolRef("keiko.knowledge.documents", 2) },
+      }),
+    ).toBeUndefined();
+  });
 
   it("refuses alias-only, foreign, old-version and mismatched producer identities", () => {
     const input = refusal();
