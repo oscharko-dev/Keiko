@@ -1375,7 +1375,7 @@ HEAVY_SLOT_PRIORITY=1 "$HOME/.keiko-lab/governor/heavy-slot.sh" codex39-owner-re
   --no-sign --out "$PROOF_DIR"
 ```
 
-That run measures and authorizes nothing. A release is signed with a key of its own: the release
+That run measures the release; it authorizes no publication. A release is signed with a key of its own: the release
 owner keeps it in the Secure Enclave of their Mac and must create it so that each use asks for their
 confirmation. No negative test of that setting on the Mac is recorded here. The key of the pull
 request proofs authorizes no release. The release owner starts the signing themselves, from a clean

@@ -17,11 +17,14 @@ import {
   persistedActivityLogLines,
   readPersistedActivityLog,
 } from "../../../tests/support/activity-log-proof.js";
+import { processExitingActivityLogEvent } from "../../keiko-cli/src/process-activity-log.js";
+import { persistActivityLogEvents } from "./activity-log-persistence.js";
 import {
   activityLogLossSummaryEvent,
   persistActivityLogLossSummary,
   resetActivityLogLossSummaryForTests,
 } from "./activity-log-loss-summary.js";
+import { analyzeLogText } from "./reader/support-analyze.js";
 import { resetServerLogFailureNotices } from "./server-log.js";
 import { resetServerLogger } from "./server-logger.js";
 
@@ -48,6 +51,13 @@ describe("Activity Log loss summary", () => {
 
   function lossLines(): readonly string[] {
     return persistedActivityLogLines(readPersistedActivityLog(stateDir), "activity-log.loss");
+  }
+
+  // What a support report concludes: the summary beside another event of the same process.
+  function sufficiency(): ReturnType<typeof analyzeLogText>["sufficiency"] {
+    const event = processExitingActivityLogEvent({ reason: "fatal-exception", uptimeMs: 12 });
+    expect(persistActivityLogEvents(stateDir, [event])).toBe(true);
+    return analyzeLogText(readPersistedActivityLog(stateDir)).sufficiency;
   }
 
   it("writes nothing on a heartbeat while nothing was lost", () => {
@@ -91,6 +101,7 @@ describe("Activity Log loss summary", () => {
       loss: "event-dropped",
     });
     expect(line).not.toHaveProperty("errorKind");
+    expect(sufficiency().status).toBe("complete");
   });
 
   it("warns when browser error evidence could be unreadable without inferring an outage", () => {
@@ -98,6 +109,8 @@ describe("Activity Log loss summary", () => {
     const summary = activityLogLossSummaryEvent(activityLogLossCounters(), "exit");
     expect(summary).toMatchObject({ level: "warn", extra: { clientErrorSuppressed: 1 } });
     expect(summary).not.toHaveProperty("errorKind");
+    expect(persistActivityLogLossSummary("exit")).toBe("persisted");
+    expect(sufficiency().status).toBe("complete");
   });
 
   it("keeps a single write failure visible among saturated throttle counts", () => {
@@ -108,6 +121,16 @@ describe("Activity Log loss summary", () => {
       level: "warn",
       errorKind: "unavailable",
       extra: { clientPostThrottled: Number.MAX_SAFE_INTEGER, persistenceFailed: 1 },
+    });
+  });
+
+  it("reports a write failure among deliberate limits as lost evidence", () => {
+    recordActivityLogLoss("client-post-throttled", 491);
+    recordActivityLogLoss("persistence-failed");
+    expect(persistActivityLogLossSummary("exit")).toBe("persisted");
+    expect(sufficiency()).toMatchObject({
+      status: "degraded",
+      reasons: expect.arrayContaining(["activity-log-loss"]) as unknown,
     });
   });
 

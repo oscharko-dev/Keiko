@@ -295,14 +295,10 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
           promoted = { registry, rerun };
           return promoted;
         }
-        const releaseWrites = (calls) =>
-          calls.filter((line) =>
-            /^(?:gh \["release","(?:create|edit|upload)"|npm \["publish")/u.test(line),
-          );
         it("repeats the verification of its own public release on a retry, writing nothing", () => {
           lastRun = runPublish(promotedRelease().rerun(1));
           expect(lastRun.status, lastRun.stderr).toBe(0);
-          expect(releaseWrites(lastRun.calls)).toEqual([]);
+          expectNoPublicationSideEffect(lastRun.calls);
           expect(lastRun.stdout).toContain("verified and downloaded on published");
         });
         it("passes the registry phase of that retry and signs its receipt again", () => {
@@ -316,14 +312,14 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
             extraArgs: ["--npm-first"],
           });
           expect(lastRun.status, lastRun.stderr).toBe(0);
-          expect(releaseWrites(lastRun.calls)).toEqual([]);
+          expectNoPublicationSideEffect(lastRun.calls);
           expect(lastRun.draftReceipt.release).toEqual(registry.draftReceipt.release);
         });
         it("refuses the public release in the attempt that signed it", () => {
           lastRun = runPublish(promotedRelease().rerun(0));
           expect(lastRun.status).toBe(1);
           expect(lastRun.stderr).toContain("original signed draft is missing or changed");
-          expect(releaseWrites(lastRun.calls)).toEqual([]);
+          expectNoPublicationSideEffect(lastRun.calls);
         });
         it("recovers a complete verified draft on an authorized retry", () => {
           const { registry, completion } = registryEvidence();

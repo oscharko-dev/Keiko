@@ -26,12 +26,25 @@ it("checks out no named revision where a finished release can start it", () => {
   expect(checkouts.filter(({ ref }) => ref !== undefined).map(({ job }) => job)).toEqual([]);
 });
 
-// Before and after: these jobs compare what was checked out with the commit of their own run.
-it.each(["qualify", "repository-relay", "qualify-npm-runtime"])(
-  "%s proves that it measures the commit of its run",
-  (name) => {
-    const script = jobs[name].steps.map((step) => step.run ?? "").join("\n");
-    expect(script).toMatch(/git rev-parse HEAD/u);
-    expect(script).toContain("GITHUB_SHA");
-  },
-);
+// The whole failing comparison, not its two operands: a job that only printed both would pass those.
+const SHELL_CHECK = 'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"';
+const PWSH_CHECK = [
+  "$sha = git rev-parse HEAD",
+  "if ($LASTEXITCODE -or $sha -ne $env:GITHUB_SHA) { throw 'Unexpected candidate checkout' }",
+].join("\n");
+
+it.each([
+  ["qualify", (run) => run === SHELL_CHECK],
+  ["repository-relay", (run) => run === SHELL_CHECK],
+  ["qualify-npm-runtime", (run) => run.startsWith(`${PWSH_CHECK}\n`)],
+])("%s fails unless it checked out the commit of its run", (name, compares) => {
+  // The first step that reads the checkout, and nothing that lets the job go on when it fails.
+  const { steps, "continue-on-error": tolerated } = jobs[name];
+  const check = steps.find((step) => step.run?.includes("git rev-parse HEAD"));
+  expect(compares(check.run)).toBe(true);
+  expect([tolerated, check.if, check["continue-on-error"]]).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
