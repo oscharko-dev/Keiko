@@ -100,7 +100,9 @@ function absentRoot(
   rows: readonly UnguardedProcessEntry[],
 ): WindowsRootReconciliation {
   const { createdAt } = root;
-  if (createdAt === undefined) return "absent";
+  if (createdAt === undefined) {
+    return rows.some((row) => row.parentPid === root.pid) ? "stop-unconfirmed" : "absent";
+  }
   if (!decimalFileTime(createdAt) || createdAt === "0") return "ambiguous";
   return hasUnlinkedProcess(createdAt, rows) ? "stop-unconfirmed" : "absent";
 }
