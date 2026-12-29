@@ -10,7 +10,7 @@ import { addSourceToCapsule } from "../source-lifecycle.js";
 import { freshStore, sampleCapsuleInput, sampleSourceInput } from "../_support.js";
 
 import { finalizeJobRow, insertJobRow, type JobCounters } from "./job-persist.js";
-import { findResumableJob, listInterruptedIndexingJobs } from "./job-resume.js";
+import { findResumableJob, interruptedIndexingJobs } from "./job-resume.js";
 import type { KnowledgeStore } from "../store.js";
 
 interface Fixture {
@@ -120,7 +120,7 @@ describe("findResumableJob", () => {
         startedAt: 1_700_000_000_000,
       });
     }
-    expect(listInterruptedIndexingJobs(fixture.store).map((row) => [row.id, row.latest])).toEqual([
+    expect(interruptedIndexingJobs(fixture.store).map((row) => [row.id, row.latest])).toEqual([
       ["job-a", false],
       ["job-z", true],
     ]);

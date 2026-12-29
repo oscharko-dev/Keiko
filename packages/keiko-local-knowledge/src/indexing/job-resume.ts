@@ -77,7 +77,7 @@ interface LatestJobRow {
 }
 
 /** One narrow projection per Pod. Only a running job can supply a recovery candidate. */
-export function listLatestIndexingJobs(store: KnowledgeStore): readonly LatestIndexingJob[] {
+export function latestIndexingJobPerPod(store: KnowledgeStore): readonly LatestIndexingJob[] {
   const rows = store._internal.db.prepare(LATEST_JOBS_SQL).all() as unknown as LatestJobRow[];
   return rows.map((row) => ({
     capsuleId: row.capsule_id,
@@ -106,9 +106,7 @@ export interface InterruptedIndexingJob {
 
 // Recovery must settle the older orphans first, but only the newest running job can be kept.
 // The cancellation and registry checks belong to the caller, which also handles live jobs.
-export function listInterruptedIndexingJobs(
-  store: KnowledgeStore,
-): readonly InterruptedIndexingJob[] {
+export function interruptedIndexingJobs(store: KnowledgeStore): readonly InterruptedIndexingJob[] {
   const rows = store._internal.db
     .prepare(
       [

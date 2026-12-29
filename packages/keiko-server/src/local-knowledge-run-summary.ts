@@ -11,7 +11,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { INDEXING_JOB_STATUSES } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-records";
 import {
-  listLatestIndexingJobs,
+  latestIndexingJobPerPod,
   podReadingCounters,
   withKnowledgeSnapshot,
   type KnowledgeStore,
@@ -82,7 +82,7 @@ export function capsuleRunSummaries(
 ): ReadonlyMap<KnowledgeCapsuleId, LocalKnowledgeCapsuleRunSummary> {
   return withKnowledgeSnapshot(store, "read", () => {
     const summaries = new Map<KnowledgeCapsuleId, LocalKnowledgeCapsuleRunSummary>();
-    const latest = listLatestIndexingJobs(store);
+    const latest = latestIndexingJobPerPod(store);
     if (latest.length === 0) return summaries;
     const counters = podReadingCounters(store);
     for (const job of latest) {

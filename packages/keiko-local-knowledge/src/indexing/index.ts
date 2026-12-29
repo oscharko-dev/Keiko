@@ -19,9 +19,9 @@ export {
 
 export {
   findResumableJob,
-  listInterruptedIndexingJobs,
+  interruptedIndexingJobs,
   type InterruptedIndexingJob,
-  listLatestIndexingJobs,
+  latestIndexingJobPerPod,
   type LatestIndexingJob,
 } from "./job-resume.js";
 

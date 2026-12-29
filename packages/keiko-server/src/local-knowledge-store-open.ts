@@ -8,7 +8,7 @@ import type {
 import {
   createLocalKnowledgeStoreVectorIndexPort,
   findResumableJob,
-  listInterruptedIndexingJobs,
+  interruptedIndexingJobs,
   type InterruptedIndexingJob,
   isPodBeingIndexed,
   KnowledgeStoreError,
@@ -102,7 +102,7 @@ export function recoverAbandonedIndexingJobs(
   store: KnowledgeStore,
   diagnostics?: ServerDiagnosticSink,
 ): void {
-  for (const row of listInterruptedIndexingJobs(store)) {
+  for (const row of interruptedIndexingJobs(store)) {
     if (shouldPreserveRunningRow(row)) continue;
     try {
       settleInterruptedPod(store, row.capsuleId, row.id);
