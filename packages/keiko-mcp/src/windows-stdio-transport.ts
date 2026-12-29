@@ -83,6 +83,14 @@ export class WindowsStdioTransport implements Transport {
       job.on("error", () => {
         if (this.#job?.pid !== undefined) this.#failed();
       });
+      // A refused Windows image can have allocated pipes. Their ENOTCONN can precede
+      // the creation error. Only a created helper may own protocol streams.
+      if (job.pid === undefined) {
+        for (const pipe of job.stdio) pipe?.on("error", () => undefined);
+        throw await new Promise<Error>((resolve) => {
+          job?.once("error", resolve);
+        });
+      }
       this.#wire(job);
       await once(job, "spawn");
       return true;

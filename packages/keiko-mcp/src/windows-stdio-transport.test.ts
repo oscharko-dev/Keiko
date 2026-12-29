@@ -1,9 +1,15 @@
-import { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { ChildProcess, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { Client } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
 import { ownedStdioLaunch, type OwnedStdioLaunch } from "./owned-stdio.js";
 import { WindowsStdioTransport } from "./windows-stdio-transport.js";
+
+vi.mock("node:child_process", async (original) => {
+  const natives = await original<typeof import("node:child_process")>();
+  return { ...natives, spawn: vi.fn(natives.spawn) };
+});
 
 function fixture() {
   const stdin = new PassThrough();
@@ -77,44 +83,66 @@ it.each(["disconnect", "provider exit", "invalid frame"])(
   },
 );
 
-it("reaps the SDK's legacy probe sibling before the session and closes both", async () => {
-  const roots: ReturnType<typeof fixture>[] = [];
-  const channel = transport(() => {
-    const root = fixture();
-    roots.push(root);
-    root.tree.stdin.on("data", (bytes: Buffer) => {
-      const request = JSON.parse(bytes.toString()) as { id?: number; method: string };
-      if (request.id === undefined) return;
-      const reply =
-        request.method === "initialize"
-          ? {
-              result: {
-                protocolVersion: "2025-11-25",
-                capabilities: { tools: {} },
-                serverInfo: { name: "fixture", version: "1" },
-              },
-            }
-          : { error: { code: -32601, message: "Method not found" } };
-      queueMicrotask(() => {
-        root.tree.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, ...reply }) + "\n");
+it.each([false, true])(
+  "reaps the SDK probe sibling before the session with cancellation=%s",
+  async (cancel) => {
+    const roots: ReturnType<typeof fixture>[] = [];
+    const control = new AbortController();
+    const channel = transport(() => {
+      const root = fixture();
+      if (cancel)
+        root.tree.reconcile.mockImplementationOnce(async () => {
+          control.abort();
+          return true;
+        });
+      roots.push(root);
+      root.tree.stdin.on("data", (bytes: Buffer) => {
+        const request = JSON.parse(bytes.toString()) as { id?: number; method: string };
+        if (request.id === undefined) return;
+        const reply =
+          request.method === "initialize"
+            ? {
+                result: {
+                  protocolVersion: "2025-11-25",
+                  capabilities: { tools: {} },
+                  serverInfo: { name: "fixture", version: "1" },
+                },
+              }
+            : { error: { code: -32601, message: "Method not found" } };
+        queueMicrotask(() => {
+          root.tree.stdout.write(
+            JSON.stringify({ jsonrpc: "2.0", id: request.id, ...reply }) + "\n",
+          );
+        });
       });
+      return root.tree;
     });
-    return root.tree;
-  });
-  const client = new Client(
-    { name: "fixture", version: "1" },
-    { versionNegotiation: { mode: "auto", probe: { maxRetries: 0 } } },
-  );
-  try {
-    await client.connect(channel, { timeout: 2000 });
-    expect(roots).toHaveLength(2);
-    expect(roots[0]?.tree.reconcile).toHaveBeenCalledOnce();
-    expect(roots[1]?.tree.reconcile).not.toHaveBeenCalled();
-  } finally {
-    await client.close();
-  }
-  expect(roots[1]?.tree.reconcile).toHaveBeenCalledOnce();
-});
+    const client = new Client(
+      { name: "fixture", version: "1" },
+      { versionNegotiation: { mode: "auto", probe: { maxRetries: 0 } } },
+    );
+    try {
+      const admitted = new WindowsStdioTransport({
+        ...channel._serverParams,
+        admit: () => control.signal.throwIfAborted(),
+      });
+      const pending = client.connect(admitted, { timeout: 2000 });
+      if (cancel) {
+        await expect(pending).rejects.toThrow();
+        expect(roots).toHaveLength(1);
+        expect(roots[0]?.tree.reconcile).toHaveBeenCalledOnce();
+        return;
+      }
+      await pending;
+      expect(roots).toHaveLength(2);
+      expect(roots[0]?.tree.reconcile).toHaveBeenCalledOnce();
+      expect(roots[1]?.tree.reconcile).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+    }
+    expect(roots[1]?.tree.reconcile).toHaveBeenCalledOnce();
+  },
+);
 
 it.each([true, false])(
   "starts a worker after no PID only with a verified refusal (%s)",
@@ -190,4 +218,41 @@ it("a created Job owns its end, including a failed handshake", async () => {
   await closed.promise;
   await channel.close();
   expect(refused).not.toHaveBeenCalled();
+});
+
+it("uses the authoritative no-PID creation refusal even if a pipe fails first", async () => {
+  const { tree } = fixture();
+  const startTree = vi.fn(() => tree);
+  const base = transport(startTree);
+  const params = base._serverParams;
+  const rejected = Object.assign(new EventEmitter(), {
+    pid: undefined,
+    stdout: new PassThrough(),
+    stdin: new PassThrough(),
+    stderr: new PassThrough(),
+    get stdio() {
+      return [this.stdin, this.stdout, this.stderr];
+    },
+  });
+  const failure = Object.assign(new Error(), { code: "UNKNOWN", syscall: "spawn private" });
+  vi.mocked(spawn).mockImplementationOnce(() => {
+    queueMicrotask(() => {
+      rejected.stdout.emit("error", Object.assign(new Error(), { code: "ENOTCONN" }));
+      rejected.emit("error", failure);
+      rejected.emit("close");
+    });
+    return rejected as unknown as ChildProcessWithoutNullStreams;
+  });
+  const refused = vi.fn(() => true);
+  const channel = new WindowsStdioTransport({
+    ...params,
+    launch: { ...params.launch, refused, workerArgs: params.launch.args },
+  });
+  try {
+    await channel.start();
+    expect(refused).toHaveBeenCalledWith(failure);
+    expect(startTree).toHaveBeenCalledOnce();
+  } finally {
+    await channel.close();
+  }
 });
