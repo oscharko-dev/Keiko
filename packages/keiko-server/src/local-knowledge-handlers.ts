@@ -90,7 +90,7 @@ import {
   DEFAULT_DISCOVERY_OPTIONS,
   KnowledgeNotFoundError,
   KnowledgeStoreError,
-  readKnowledgeSnapshot,
+  withKnowledgeSnapshot,
 } from "@oscharko-dev/keiko-local-knowledge";
 import {
   findIndexingRecoveryCandidate,
@@ -1544,7 +1544,9 @@ async function buildCapsuleResponseBody(
     import("./atlassian/syncService.js"),
   ]);
   // A run can finish during discovery. Re-read the Pod together with its capped histories.
-  return readKnowledgeSnapshot(store, () => {
+  // Health can adopt the initial embedding model on first use.
+  const providers = configuredEmbeddingProviders(currentGatewayConfig(deps));
+  return withKnowledgeSnapshot(store, providers.length === 0 ? "read" : "may-write", () => {
     const stored = getCapsule(store, id);
     if (stored === undefined) throw new KnowledgeNotFoundError(`Capsule not found: ${id}`);
     const capsule = withRefusedSources(store, stored);

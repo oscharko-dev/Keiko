@@ -13,7 +13,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { readExistingDocumentRow } from "./discovery/persist.js";
 import type { KnowledgeStore } from "./store.js";
 import { mapChunkToCitation } from "./chunking/citation-mapper.js";
-import { readKnowledgeSnapshot } from "./transaction.js";
+import { withKnowledgeSnapshot } from "./transaction.js";
 
 interface ChunkRow {
   readonly id: string;
@@ -111,7 +111,7 @@ export function lookupCitationPreviewSnapshot(
   chunkId: ChunkId,
 ): CitationPreviewSnapshotLookup {
   const db = store._internal.db;
-  return readKnowledgeSnapshot(store, () => {
+  return withKnowledgeSnapshot(store, "read", () => {
     const chunk = readChunkRow(db, capsuleId, chunkId);
     if (chunk === undefined) {
       return { kind: "missing-chunk" };
@@ -142,7 +142,7 @@ export function lookupCitationPreviewSnapshotForStoredCitation(
   if (exact.kind !== "missing-chunk") return exact;
 
   const db = store._internal.db;
-  return readKnowledgeSnapshot(store, () => {
+  return withKnowledgeSnapshot(store, "read", () => {
     const chunk = readChunkRowByStoredSpan(db, citation);
     if (chunk === undefined) return exact;
 

@@ -2843,9 +2843,18 @@ describe("local-knowledge handlers", () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);
     const { store, capId } = seedStore(tmp);
+    updateCapsuleState(store, capId, "indexing");
     try {
       const ocrPage = vi.fn<OcrAdapter["ocrPage"]>(() => {
         seedIndexedChunk(store, capId, tmp);
+        store._internal.db
+          .prepare(
+            `INSERT INTO indexing_jobs (
+              id, capsule_id, source_ids_json, started_at, finished_at, status, total_documents,
+              processed_documents, failed_documents, skipped_documents, cancellation_requested
+            ) VALUES ('job-finished', :c, '["src-context"]', 12, 13, 'succeeded', 1, 1, 0, 0, 0)`,
+          )
+          .run({ c: capId });
         updateCapsuleState(store, capId, "ready");
         return Promise.resolve({ ok: false, reason: "ocr-not-configured" });
       });
@@ -2860,7 +2869,9 @@ describe("local-knowledge handlers", () => {
       expect(result.body).toMatchObject({
         capsule: { sourceIds: ["src-context"], lifecycleState: "ready" },
         health: { sourceIds: ["src-context"], chunkCount: 1 },
-        sources: [{ sourceId: "src-context" }],
+        sources: [{ sourceId: "src-context", indexedCount: 1 }],
+        indexingJobs: [{ id: "job-finished", status: "succeeded", processedDocuments: 1 }],
+        indexingJobsTotal: 1,
       });
     } finally {
       store.close();

@@ -20,9 +20,15 @@ export function rollBackFailedSavepoint(db: DatabaseSync, name: string): void {
 }
 
 /** Read related rows from one SQLite version. Resolve all async dependencies before entering. */
-export function readKnowledgeSnapshot<T>(store: KnowledgeStore, work: () => T): T {
+export function withKnowledgeSnapshot<T>(
+  store: KnowledgeStore,
+  access: "read" | "may-write",
+  work: () => T,
+): T {
   const db = store._internal.db;
-  db.exec("BEGIN DEFERRED");
+  // Reserve the writer before the first SELECT when a metadata update is possible. SQLite
+  // cannot promote a stale WAL reader after a different connection commits.
+  db.exec(access === "may-write" ? "BEGIN IMMEDIATE" : "BEGIN DEFERRED");
   try {
     const result = work();
     db.exec("COMMIT");
