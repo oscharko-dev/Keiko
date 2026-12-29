@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { workflowScanPins } from "./workflow-scan.mjs";
 
 const FOLDER = ".github/workflows";
 const LANGUAGES = ["actions", "javascript-typescript"];
@@ -63,8 +64,10 @@ export function workflowChecks(cwd, paths, run) {
     .filter((name) => /\.ya?ml$/u.test(name))
     .map((name) => `${FOLDER}/${name}`)
     .sort();
+  const hygiene = read(cwd, `${FOLDER}/workflow-hygiene.yml`);
+  if (!workflowScanPins([hygiene])) throw new Error("Missing zizmor pin in workflow hygiene");
   const version = actionlint(
-    read(cwd, `${FOLDER}/workflow-hygiene.yml`),
+    hygiene,
     workflows.filter((path) => path.endsWith(".yml")),
     run,
   );
@@ -73,13 +76,22 @@ export function workflowChecks(cwd, paths, run) {
   return version;
 }
 
+const ACTION_PIN = "536ab0cf61cdc964bbc218ac93b5274e7c297b2c";
+
 function codeqlLanguages(source) {
   const job = parse(source).jobs.Analyze;
-  const init = job.steps.find((step) => step.uses?.startsWith("github/codeql-action/init@"));
+  const [checkout, init, analyze] = job.steps;
   const languages = job.strategy.matrix.language;
-  if (JSON.stringify(languages) !== JSON.stringify(LANGUAGES) || init.with["build-mode"] !== "none" ||
-      init.with.queries !== undefined || init.with["config-file"] !== undefined ||
-      !source.includes("# v4.39.7")) {
+  const expected = { languages: "${{ matrix.language }}", "build-mode": "none" };
+  if (
+    !checkout.uses.startsWith("actions/checkout@") ||
+    init.uses !== `github/codeql-action/init@${ACTION_PIN}` ||
+    analyze.uses !== `github/codeql-action/analyze@${ACTION_PIN}` ||
+    job.steps.length !== 3 ||
+    JSON.stringify(languages) !== JSON.stringify(LANGUAGES) ||
+    JSON.stringify(init.with) !== JSON.stringify(expected) ||
+    JSON.stringify(analyze.with) !== JSON.stringify({ category: "/language:${{ matrix.language }}" })
+  ) {
     throw new Error("CodeQL changed. Compare the bundle, languages and query suite with CI.");
   }
   return languages;

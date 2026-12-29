@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
-import { actionlint, checkoutFindings, languagePlan, sarifFindings } from "../lib/push-analysis.mjs";
+import { actionlint, checkoutFindings, codeqlChecks, languagePlan, sarifFindings } from "../lib/push-analysis.mjs";
 
 const hygiene = readFileSync(".github/workflows/workflow-hygiene.yml", "utf8");
 const codeql = readFileSync(".github/workflows/codeql.yml", "utf8");
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: ${{ github.sha }}
+          ref: \${{ github.sha }}
   relay: *job
   runtime: *job
 `;
@@ -65,4 +65,34 @@ describe("the workflow hygiene actionlint binary", () => {
     expect(run).toHaveBeenLastCalledWith("actionlint", ["-color", "a.yml", "b.yml"]);
     expect(() => actionlint("", [], run)).toThrow();
   });
+});
+
+it("checks both action revisions and the actual init arguments", () => {
+  for (const other of [
+    codeql.replace("init@", "init@1"),
+    codeql.replace("analyze@", "analyze@1"),
+    codeql.replace("languages: ", "config: {}\n          languages: "),
+    codeql.replace("matrix.language }}", "matrix.changed }}").replace("languages: ${{ matrix.language }}", "languages: actions"),
+  ]) {
+    expect(() => languagePlan(other, [])).toThrow();
+  }
+});
+
+it("checks the database commands and reads the SARIF even when the tool exits zero", () => {
+  const clean = { results: [], invocations: [{ executionSuccessful: true }] };
+  const run = vi.fn((_tool, args) => {
+    if (args.includes("--format=json")) return { status: 0, stdout: JSON.stringify({ version: "2.27.7" }) };
+    if (args.includes("analyze")) {
+      const file = args.find((arg) => arg.startsWith("--output=")).slice(9);
+      writeFileSync(file, JSON.stringify({ runs: [clean] }));
+    }
+    return { status: 0 };
+  });
+  const check = () => codeqlChecks(process.cwd(), ["scripts/example.test.mjs"], run);
+  expect(check()).toMatchObject([{ language: "javascript-typescript" }]);
+  expect(run.mock.calls.at(-1)[1]).toContain("analyze");
+  clean.results.push({ ruleId: "js/incomplete-url-substring-sanitization" });
+  expect(check).toThrow(/findings/u);
+  run.mockReturnValueOnce({ status: 1 });
+  expect(check).toThrow(/CodeQL/u);
 });

@@ -686,7 +686,7 @@ function needed(planned, affected, elsewhere) {
   return { git: packages, linuxTools, sandbox: packages || evaluation };
 }
 
-export async function main(argv, cwd, { machine = machineProblems } = {}) {
+export async function main(argv, cwd, { machine = machineProblems, analyze = extraAnalysis } = {}) {
   const workflows = readWorkflows(cwd);
   const online = serviceCommands(workflows);
   const planned = plan(workflowCommands(workflows), process.arch, online);
@@ -703,6 +703,12 @@ export async function main(argv, cwd, { machine = machineProblems } = {}) {
   if (refusal !== undefined) {
     console.log(refusal);
     return 2;
+  }
+  try {
+    analyze(cwd, base, git);
+  } catch (error) {
+    console.log(error.message);
+    return 1;
   }
   // Before minutes of checks, so that a package graph nobody can read stops the run at once, and a
   // machine whose tests could not judge is told so instead of reporting them red.
@@ -760,14 +766,6 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   // First: they take seconds, and need no build.
   const failed = runReviewRecord(base, context);
   const scanned = runWorkflowScan(workflows, context);
-  if (existsSync(join(cwd, WORKFLOWS, "workflow-hygiene.yml"))) {
-    try {
-      extraAnalysis(cwd, base, git);
-    } catch (error) {
-      console.log(error.message);
-      return 1;
-    }
-  }
   const unlisted = planned.steps.filter(({ reason }) => reason === undefined);
   failed.push(
     ...unlisted.map(({ step }) => `${step}: ${UNLISTED}`),
