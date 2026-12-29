@@ -61,10 +61,9 @@ In the timeline, find the run's `coding-runtime.native-build-settings.admitted` 
   `activeProfiles` and not active by default). It is not relayed and gets no credential; a build that
   activates the profile with `-P` fails with a 401 for exactly this reason.
 - `index-invalid`: a Python index page was not UTF-8 text.
-- `pip` or `uv` still reaches the public index: the run reads its pip settings from the file
-  `PIP_CONFIG_FILE` names and its uv settings from the run's own `uv.toml`; a project's own
-  `[tool.uv.index]` with `default = true` takes precedence over that file and is reached without a
-  credential.
+- If `pip` or `uv` still reaches the public index, check which configuration the run selected.
+  For a configured Python index, `PIP_CONFIG_FILE` names the run's `pip.conf` and
+  `UV_CONFIG_FILE` names its `uv.toml`. Check the command for explicit index overrides too.
 - `upstream-rejected`: the repository answered the credential with an authentication failure.
 - `credential-in-response`: a served file contains the credential.
 - `npm_config_offline` / `ENOTCACHED` below Full access with `relayNpmBoundCount` above zero: not
