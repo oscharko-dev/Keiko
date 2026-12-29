@@ -1060,7 +1060,9 @@ describe("central embedding-model migration (#4821)", () => {
   it("keeps the live pod when another writer removes a passage just before publication", async () => {
     const store = await twoPodStore();
     const other = secondConnection(store);
-    cleanups.unshift(() => other.close());
+    cleanups.unshift(() => {
+      other.close();
+    });
     const db = store._internal.db;
     const exec = db.exec.bind(db);
     const before = count(store, LIVE, POD_A);
@@ -1071,7 +1073,9 @@ describe("central embedding-model migration (#4821)", () => {
       }
       exec(sql);
     });
-    cleanups.unshift(() => publish.mockRestore());
+    cleanups.unshift(() => {
+      publish.mockRestore();
+    });
 
     const outcome = await replacePodIndexModel(
       store,

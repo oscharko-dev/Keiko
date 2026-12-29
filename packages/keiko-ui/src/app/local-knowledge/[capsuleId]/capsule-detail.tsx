@@ -897,7 +897,7 @@ function OverviewSection({ data }: { readonly data: CapsuleDetailData }): ReactN
 interface ContextualRetrievalSectionProps {
   readonly data: CapsuleDetailData;
   readonly beginReplacement: CapsuleDetailState["beginReplacement"];
-  readonly updateImpl?: typeof updateCapsuleContextualRetrieval;
+  readonly updateImpl: typeof updateCapsuleContextualRetrieval | undefined;
 }
 
 function positiveIntOrUndefined(value: string): number | undefined {
@@ -2559,9 +2559,7 @@ function TechSettingsRows(props: TechnicalDetailsProps): ReactNode {
           <ContextualRetrievalSection
             data={data}
             beginReplacement={props.beginReplacement}
-            {...(props.updateContextualRetrievalImpl !== undefined
-              ? { updateImpl: props.updateContextualRetrievalImpl }
-              : {})}
+            updateImpl={props.updateContextualRetrievalImpl}
           />
         )}
       </TechRow>
