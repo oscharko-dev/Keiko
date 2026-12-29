@@ -168,23 +168,38 @@ function originalAttempt({ jobs, run }, { target, artifact }) {
 
 export async function partial(root) {
   const { input, selected, proof, resolve } = await artifacts(root, new Set());
-  const { run, jobs, stage } = input;
+  const { run, stage } = input;
   requireProof(run.run_attempt === 2 && stage.name === "npm-root-release-1", "partial rerun");
   const producers = selected.receipts.map((item) => originalAttempt(input, item));
   requireAttemptMix(producers);
+  rejectRestagedRoot({ input, resolve });
+  return { ...proof, producers };
+}
+
+export function rejectRestagedRoot({ input, resolve }) {
+  const { run, jobs, stage } = input;
   const copy = exactJob(jobs, run, STAGE, 2);
   const reexecuted = { ...copy, started_at: run.run_started_at, completed_at: run.updated_at };
   requireProof(Date.parse(reexecuted.started_at) > Date.parse(copy.completed_at), "stage timing");
-  const newStage = { ...stage, name: "npm-root-release-2" };
+  // Even a byte-identical upload gets a fresh id. Leave the Windows receipt bound to the old one.
+  const id = Math.max(...input.artifacts.map((item) => item.id)) + 1;
+  requireProof(Number.isSafeInteger(id), "restaged artifact id");
+  const newStage = { ...stage, id, name: "npm-root-release-2" };
   try {
     resolve({
       ...input,
       stage: newStage,
+      artifactId: id,
+      artifacts: [...input.artifacts, newStage],
       jobs: jobs.map((job) => (job === copy ? reexecuted : job)),
     });
   } catch (error) {
-    requireProof(error.message.includes("no unique successful native receipt"), "stage control");
-    return { ...proof, producers };
+    requireProof(
+      error.message ===
+        "the tagged release has no unique successful native receipt for windows-x64",
+      "stage control",
+    );
+    return;
   }
   throw new Error("old receipts accepted after restaging");
 }
