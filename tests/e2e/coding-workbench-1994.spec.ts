@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { paceWorkbenchActivity } from "./support/workbench-speed-stream.js";
 import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 
@@ -198,5 +199,20 @@ test("Workbench opens Models for details of a failed model check @smoke", async 
     notice.getByRole("button", { name: "Details in Settings > Models" }),
   );
   await expect(settings.locator('li[data-model-row="e2e-chat-model"]')).toBeVisible();
+  fixture.assertValidRequests();
+});
+
+test("the Workbench composer measures output from its running task", async ({ page }) => {
+  const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
+  await page.addInitScript(paceWorkbenchActivity, FIXTURE_RUN_ID);
+  await fixture.open();
+  const gauge = fixture.workbench.locator("[data-model-speed]");
+  await expect(gauge).toBeVisible();
+  await expect(gauge).toHaveAttribute("data-level", "slow", { timeout: 15_000 });
+  await expect(gauge.getByRole("button")).toHaveAttribute(
+    "aria-label",
+    /Slow, about (2\.[5-9]|3(\.[0-5])?) tokens per second/u,
+  );
+  await expect(fixture.workbench).toHaveAttribute("data-state", "running");
   fixture.assertValidRequests();
 });
