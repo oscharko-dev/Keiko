@@ -815,6 +815,16 @@ function reindexPodNames(answer: GroundedAnswer): readonly string[] {
   return answer.retrievalActivity?.pods.filter(podNeedsReindex).map((pod) => pod.displayName) ?? [];
 }
 
+function FollowUpSearchNotice({ answer }: { readonly answer: GroundedAnswer }): ReactNode {
+  const t = useTranslate();
+  if (answer.groundingKind !== "local-knowledge" || answer.followUpSearchFailed !== true) return null;
+  return (
+    <div className="grounded-meta" role="note">
+      {t(answer.noEvidence ? "grounded.detail.searchFailed" : "grounded.detail.earlierResults")}
+    </div>
+  );
+}
+
 function KnowledgePodReindexNotice({ answer }: { readonly answer: GroundedAnswer }): ReactNode {
   const locale = useLocale();
   const windows = useConnectorWindows();
@@ -2089,11 +2099,7 @@ export function GroundedAnswer({
         <GroundedAnswerWarnings answer={answer} />
         <KnowledgePodReindexNotice answer={answer} />
         <PodKeywordOnlyNotice activity={answer.retrievalActivity} />
-        {answer.groundingKind === "local-knowledge" && answer.followUpSearchFailed === true && (
-          <p className="grounded-meta" role="note">
-            {t(answer.noEvidence ? "grounded.detail.searchFailed" : "grounded.detail.earlierResults")}
-          </p>
-        )}
+        <FollowUpSearchNotice answer={answer} />
         <GroundedEvidenceDisclosure
           title={t("grounded.title.knowledge")}
           summary={knowledgeEvidenceSummary(citations, contextPack, t)}
