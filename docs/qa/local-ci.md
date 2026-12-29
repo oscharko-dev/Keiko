@@ -63,7 +63,11 @@ holds time limits of its own, so it runs with nothing beside it. The secret scan
 commits and over the one commit a squash merge would add, in a fresh checkout with none of your Git
 settings. Its archive is downloaded once, checked against the pinned SHA-256 and kept in
 `~/.cache/keiko/gitleaks`. A scan that cannot run, reports an error or reads fewer commits than add
-text or a new binary file is red, and so is a shallow clone, which may lack history the job scans. Commit first: it refuses uncommitted
+text or a new binary file is red, and so is a shallow clone, which may lack history the job scans. The workflow
+scan is the zizmor step of `workflow-hygiene.yml`: the version and configuration it pins, run with `uvx` or an
+installed `zizmor` of that version, without the audits that ask GitHub. A finding is red; a machine with
+neither program is told that the run is incomplete. actionlint and the shell search for pinned actions of
+that workflow do not run here. Commit first: it refuses uncommitted
 work, because that is not what you push. It also refuses a clone whose release tags differ from those of
 the repository the root manifest names, which in a fork is not `origin`: the support registry history and what takes it over are derived from them, so a missing tag
 leaves them stale without anything looking stale. It asks that repository for the tags; no answer is a refusal too.

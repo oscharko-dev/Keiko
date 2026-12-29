@@ -36,6 +36,7 @@ import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
 import { judgeReview } from "../lib/review-record/check.mjs";
 import { secretScan } from "../lib/secret-scan.mjs";
+import { workflowScan } from "../lib/workflow-scan.mjs";
 import { checkProperty } from "../../tests/support/property-testing.ts";
 
 // Every script the quick check starts, and when it ended.
@@ -69,6 +70,8 @@ vi.mock("../lib/host-npm-invocation.mjs", async (load) => {
 
 // The scan downloads its scanner; secret-scan.test.mjs covers it. Without a job there is none.
 vi.mock("../lib/secret-scan.mjs", () => ({ secretScan: vi.fn(() => undefined) }));
+// The same for the workflow scan, which workflow-scan.test.mjs covers.
+vi.mock("../lib/workflow-scan.mjs", () => ({ workflowScan: vi.fn(() => undefined) }));
 
 const WORKFLOWS = resolve(import.meta.dirname, "..", "..", ".github", "workflows");
 const REPOSITORY = resolve(WORKFLOWS, "..", "..");
@@ -1005,6 +1008,19 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(await main([], root)).toBe(1);
     expect(printed).toContain("leaks found: 1");
     expect(printed).toContain("RED:\n  the pull request's secret scan");
+  }, 60_000);
+
+  it("is red when the workflow scan is red, and not green when it cannot run", async () => {
+    checkout();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    workflowScan.mockReturnValueOnce({ code: 1, output: "error[dangerous-triggers]", ms: 0 });
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("error[dangerous-triggers]");
+    expect(printed).toContain("RED:\n  the pull request's workflow scan (zizmor)");
+    printed = "";
+    workflowScan.mockReturnValueOnce({ unavailable: "install uv" });
+    expect(await main([], root)).toBe(3);
+    expect(printed).toContain("the pull request's workflow scan (zizmor): install uv");
   }, 60_000);
 
   it("says on a red run too that no reading test was found", async () => {

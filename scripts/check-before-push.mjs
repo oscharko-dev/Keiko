@@ -37,6 +37,7 @@ import { releaseRepository, releaseTagProblem } from "./lib/release-tags.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
 import { secretScan } from "./lib/secret-scan.mjs";
+import { workflowScan } from "./lib/workflow-scan.mjs";
 import { GUARD_FOLDERS, readingTests } from "./lib/reading-tests.mjs";
 import { LOCAL_MAX_WORKERS } from "./lib/vitest-workers.mjs";
 import { machineProblems } from "./lib/test-machine.mjs";
@@ -459,6 +460,19 @@ function runSecretScan(base, { cwd }) {
   return result.code === 0 ? [] : [SECRET_SCAN];
 }
 
+const WORKFLOW_SCAN = "the pull request's workflow scan (zizmor)";
+
+/** Red on a finding; `unavailable` when this machine cannot run the scanner at all. */
+function runWorkflowScan(workflows, { cwd }) {
+  const result = workflowScan({ workflows, cwd });
+  if (result === undefined) return { failed: [] };
+  if (result.unavailable !== undefined) {
+    return { failed: [], unavailable: `${WORKFLOW_SCAN}: ${result.unavailable}` };
+  }
+  report({ ...result, command: WORKFLOW_SCAN });
+  return { failed: result.code === 0 ? [] : [WORKFLOW_SCAN] };
+}
+
 const REVIEW_RECORD = "the record of the local review";
 
 /** Red unless a review is recorded for exactly what would be pushed; it says nothing on its quality. */
@@ -477,7 +491,7 @@ function printSteps(steps = []) {
 }
 
 function printPlan({ run, leftOut, steps }, { reading, others, marked }, { suites, untested }) {
-  for (const own of [REVIEW_RECORD, SECRET_SCAN]) console.log(`run       ${own}`);
+  for (const own of [REVIEW_RECORD, SECRET_SCAN, WORKFLOW_SCAN]) console.log(`run       ${own}`);
   for (const command of [...PREPARATION, ...run]) console.log(`run       ${command}`);
   const count = `${String(reading.length + marked.length)} test files that only read the repository`;
   const windows = process.platform === "win32";
@@ -579,13 +593,14 @@ function notRun({ leftOut, affected, untested }) {
  * What this run should have judged and could not: a green result would claim more than was checked.
  * What a caller leaves out on request, and what never runs here, is listed under NOT RUN instead.
  */
-function couldNotCheck({ leftOut, unchecked, expected, untested, elsewhere }) {
+function couldNotCheck({ leftOut, unchecked, expected, untested, elsewhere, unavailable }) {
   const partly = leftOut.filter((entry) => entry.partly);
   return [
     unchecked !== undefined && expected
       ? `the tests that only read the repository (${unchecked})`
       : undefined,
     elsewhere ? undefined : untested,
+    unavailable,
     ...partly.map(({ command, reason }) => `${command}, in full (${reason})`),
   ].filter(Boolean);
 }
@@ -690,7 +705,8 @@ export async function main(argv, cwd, { machine = machineProblems } = {}) {
   const interrupt = () => process.exit(130);
   process.once("SIGINT", interrupt);
   try {
-    return await judge(planned, { base, head, affected, elsewhere, evidence, git, cwd });
+    const run = { base, head, affected, elsewhere, evidence, git, cwd, workflows };
+    return await judge(planned, run);
   } finally {
     process.off("exit", remove);
     process.off("SIGINT", interrupt);
@@ -710,7 +726,7 @@ function summarizeFirstStage(failed, second, started) {
 }
 
 /** Builds, runs every planned command and returns the exit code. */
-async function judge(planned, { base, head, affected, elsewhere, evidence, git, cwd }) {
+async function judge(planned, { base, head, affected, elsewhere, evidence, git, cwd, workflows }) {
   const started = Date.now();
   // The release-only checks judge the change of the root version against this base, as on GitHub.
   const environment = {
@@ -728,10 +744,12 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   const early = alone.filter((command) => !later.includes(command));
   // First: they take seconds, and need no build.
   const failed = runReviewRecord(base, context);
+  const scanned = runWorkflowScan(workflows, context);
   const unlisted = planned.steps.filter(({ reason }) => reason === undefined);
   failed.push(
     ...unlisted.map(({ step }) => `${step}: ${UNLISTED}`),
     ...runSecretScan(base, context),
+    ...scanned.failed,
     ...(await runAll([...PREPARATION, ...early], context, 1)),
   );
   // A type check needs up to 4 GB, so the number of checks at once stays small.
@@ -760,7 +778,9 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   const unchecked = readingTestsUnchecked(tests.reading.length + tests.marked.length);
   const expected = [tests.reading, tests.marked, tests.others].some((files) => files.length > 0);
   const { leftOut } = planned;
-  return conclude(failed, { leftOut, unchecked, expected, affected, untested, elsewhere });
+  const { unavailable } = scanned;
+  const result = { leftOut, unchecked, expected, affected, untested, elsewhere, unavailable };
+  return conclude(failed, result);
 }
 
 if (startedDirectly(import.meta.url))
