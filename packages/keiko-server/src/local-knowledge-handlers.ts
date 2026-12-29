@@ -90,6 +90,7 @@ import {
   DEFAULT_DISCOVERY_OPTIONS,
   KnowledgeNotFoundError,
   KnowledgeStoreError,
+  readKnowledgeSnapshot,
 } from "@oscharko-dev/keiko-local-knowledge";
 import {
   findIndexingRecoveryCandidate,
@@ -1532,40 +1533,42 @@ function connectorPodSyncState(
   return activeSyncJobId === undefined ? binding : { ...binding, activeSyncJobId };
 }
 
-// F4 (Epic #189): the response shape for both GET /capsules/:id and POST /capsules
-// includes truncation metadata so a future UI can prompt the user to refine their
-// view when the persisted history grew past the per-response cap.
 async function buildCapsuleResponseBody(
   deps: UiHandlerDeps,
   store: ReturnType<typeof openKnowledgeStore>,
   dbPath: string,
-  stored: KnowledgeCapsule,
+  id: KnowledgeCapsuleId,
 ): Promise<Record<string, unknown>> {
-  const capsule = withRefusedSources(store, stored);
-  const diagnostics = loadParserDiagnostics(store, capsule.id);
-  const jobs = loadIndexingJobs(store, capsule.id);
   const [capabilities, { resolveAtlassianSyncJobRegistry }] = await Promise.all([
     localKnowledgeExtractionCapabilitiesFor(localKnowledgeOcrAdapter(deps)),
     import("./atlassian/syncService.js"),
   ]);
-  return {
-    capsule,
-    ...connectorPodSyncState(store, capsule, resolveAtlassianSyncJobRegistry(deps)),
-    health: buildCapsuleHealth(deps, store, dbPath, capsule),
-    largeDocumentHealth: buildLargeDocumentHealth(
-      store,
+  // A run can finish during discovery. Re-read the Pod together with its capped histories.
+  return readKnowledgeSnapshot(store, () => {
+    const stored = getCapsule(store, id);
+    if (stored === undefined) throw new KnowledgeNotFoundError(`Capsule not found: ${id}`);
+    const capsule = withRefusedSources(store, stored);
+    const diagnostics = loadParserDiagnostics(store, capsule.id);
+    const jobs = loadIndexingJobs(store, capsule.id);
+    return {
       capsule,
-      resolveLargeDocumentPolicy(),
-      capabilities,
-    ),
-    sources: loadSourceStats(store, capsule.id),
-    parserDiagnostics: diagnostics.items,
-    parserDiagnosticsTotal: diagnostics.total,
-    parserDiagnosticsTruncated: diagnostics.total > diagnostics.items.length,
-    indexingJobs: jobs.items,
-    indexingJobsTotal: jobs.total,
-    indexingJobsTruncated: jobs.total > jobs.items.length,
-  };
+      ...connectorPodSyncState(store, capsule, resolveAtlassianSyncJobRegistry(deps)),
+      health: buildCapsuleHealth(deps, store, dbPath, capsule),
+      largeDocumentHealth: buildLargeDocumentHealth(
+        store,
+        capsule,
+        resolveLargeDocumentPolicy(),
+        capabilities,
+      ),
+      sources: loadSourceStats(store, capsule.id),
+      parserDiagnostics: diagnostics.items,
+      parserDiagnosticsTotal: diagnostics.total,
+      parserDiagnosticsTruncated: diagnostics.total > diagnostics.items.length,
+      indexingJobs: jobs.items,
+      indexingJobsTotal: jobs.total,
+      indexingJobsTruncated: jobs.total > jobs.items.length,
+    };
+  });
 }
 
 function deleteActionResponse(input: {
@@ -3099,7 +3102,7 @@ export async function handleUpdateLocalKnowledgeCapsule(
       const capsule = updateCapsuleDetails(env.store, capsuleId, patch);
       return {
         status: 200,
-        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule),
+        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id),
       };
     } finally {
       env.close();
@@ -3138,7 +3141,7 @@ export async function handleCreateLocalKnowledgeCapsule(
       );
       return {
         status: 201,
-        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule),
+        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id),
       };
     } finally {
       env.close();
@@ -3160,7 +3163,7 @@ export async function handleGetLocalKnowledgeCapsule(
       }
       return {
         status: 200,
-        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule),
+        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id),
       };
     } finally {
       env.close();
@@ -4390,8 +4393,7 @@ async function refreshedCapsuleResponse(
   capsule: KnowledgeCapsule,
   status: 200 | 201,
 ): Promise<RouteResult> {
-  const updated = getCapsule(env.store, capsule.id) ?? capsule;
-  return { status, body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, updated) };
+  return { status, body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id) };
 }
 
 export async function handleConnectLocalKnowledgeCapsule(
@@ -4417,7 +4419,7 @@ export async function handleConnectLocalKnowledgeCapsule(
         settleSourceConnect(attempt, { outcome: "already-connected" });
         return {
           status: 200,
-          body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule),
+          body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id),
         };
       }
       addSourceToCapsule(

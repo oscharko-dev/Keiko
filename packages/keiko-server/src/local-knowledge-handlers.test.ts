@@ -22,6 +22,7 @@ import {
   capsuleCanAnswer,
   createCapsule,
   createCapsuleSet,
+  deleteCapsule,
   getCapsule,
   listCapsules,
   openKnowledgeStore,
@@ -2815,6 +2816,55 @@ describe("local-knowledge handlers", () => {
     expect(result.status).toBe(503);
     expect(JSON.stringify(result.body)).toContain("Local knowledge storage is unavailable.");
     expect(JSON.stringify(result.body)).not.toContain("manhattan");
+  });
+
+  it("returns 404 if the Pod disappears during capability discovery", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId } = seedStore(tmp);
+    try {
+      const ocrPage = vi.fn<OcrAdapter["ocrPage"]>(() => {
+        deleteCapsule(store, capId);
+        return Promise.resolve({ ok: false, reason: "ocr-not-configured" });
+      });
+      const result = await handleGetLocalKnowledgeCapsule(
+        { ...baseCtx(tmp, "GET"), params: { capsuleId: capId } },
+        { ...depsFor(tmp), localKnowledgeOcrAdapter: { kind: "ocr", ocrPage } },
+      );
+      expect(ocrPage).toHaveBeenCalledOnce();
+      expect(result.status).toBe(404);
+      expect(JSON.stringify(result.body)).not.toContain("Audit Capsule");
+    } finally {
+      store.close();
+    }
+  });
+
+  it("reads one Pod version when an indexing job finishes during capability discovery", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId } = seedStore(tmp);
+    try {
+      const ocrPage = vi.fn<OcrAdapter["ocrPage"]>(() => {
+        seedIndexedChunk(store, capId, tmp);
+        updateCapsuleState(store, capId, "ready");
+        return Promise.resolve({ ok: false, reason: "ocr-not-configured" });
+      });
+
+      const result = await handleGetLocalKnowledgeCapsule(
+        { ...baseCtx(tmp, "GET"), params: { capsuleId: capId } },
+        { ...depsFor(tmp), localKnowledgeOcrAdapter: { kind: "ocr", ocrPage } },
+      );
+
+      expect(ocrPage).toHaveBeenCalledOnce();
+      expect(result.status).toBe(200);
+      expect(result.body).toMatchObject({
+        capsule: { sourceIds: ["src-context"], lifecycleState: "ready" },
+        health: { sourceIds: ["src-context"], chunkCount: 1 },
+        sources: [{ sourceId: "src-context" }],
+      });
+    } finally {
+      store.close();
+    }
   });
 
   it("returns capsule detail with health, source stats, diagnostics, and jobs", async () => {
