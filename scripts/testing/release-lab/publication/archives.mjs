@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { CODING_RUNTIME_RELEASES_FILE } from "../../../lib/coding-runtime-releases.mjs";
 import { sha256FileChunked } from "../../../lib/digest.mjs";
-import { requireReleaseProofs } from "../../../lib/mac-proof/release.mjs";
+import { RELEASE_MAC_CHECKS, requireReleaseProofs } from "../../../lib/mac-proof/release.mjs";
 import { REGISTER_PATH } from "../../../verify-mac-proof.mjs";
 import { folderPackageArchiveName } from "../../../lib/folder-package-release.mjs";
 import {
@@ -71,32 +72,60 @@ function signedInputs(commit) {
   const tree = localObject(commit + "^{tree}", "rev-parse")
     .toString("utf8")
     .trim();
-  const read = (file) => localObject(commit + ":" + file).toString("utf8");
+  const files = new Map();
+  const read = (file) => {
+    if (!files.has(file)) files.set(file, localObject(commit + ":" + file).toString("utf8"));
+    return files.get(file);
+  };
   return { register: register.value, read, tree };
 }
 
-function admissionTime({ releaseRun, releaseJobs }) {
-  const name = "Verify the three signed Mac release checks";
+function verificationTime({ releaseRun, releaseJobs }, name, lost = false) {
   const job = exactJob(releaseJobs, releaseRun, name, releaseRun.run_attempt);
-  executed(job);
+  const stepName = proofStep(job, lost);
   const step = single(
-    job.steps.filter(
-      (item) => item.name === "Verify the signed statements against the staged npm root",
-    ),
+    job.steps.filter((item) => item.name === stepName),
     "Mac verification step",
   );
   const now = Date.parse(step.completed_at);
+  const expected = lost ? "failure" : "success";
   requireProof(
-    step.conclusion === "success" &&
-      Date.parse(job.started_at) <= now &&
+    job.status === "completed" &&
+      job.conclusion === expected &&
+      step.conclusion === expected &&
+      Date.parse(job.started_at) <= Date.parse(step.started_at) &&
+      Date.parse(step.started_at) <= now &&
       now <= Date.parse(job.completed_at),
     "Mac verification time",
   );
   return now;
 }
 
-async function verifyBytes(root, input, selection, scratch) {
-  const { run } = input;
+function proofStep(job, lost) {
+  if (job.name !== "Publish to npm")
+    return "Verify the signed statements against the staged npm root";
+  const draft = single(
+    job.steps.filter(
+      (step) => step.name === "Authenticate the new empty draft before writing to the registry",
+    ),
+    "draft verification",
+  );
+  if (lost && draft.conclusion === "failure") {
+    const publish = single(
+      job.steps.filter((step) => step.name === "Publish package"),
+      "publish step",
+    );
+    requireProof(publish.conclusion === "skipped", "publication after refusal");
+    return draft.name;
+  }
+  requireProof(
+    draft.conclusion === "skipped" || (!lost && draft.conclusion === "success"),
+    "draft authorization",
+  );
+  return "Publish package";
+}
+
+async function verifyBytes(root, run, selection, scratch) {
   const { assertNpmReleaseTarball } = await import("../../../lib/customer-shape-evidence.mjs");
   const commit = run.head_sha;
   const manifest = committed(commit, "package.json");
@@ -112,8 +141,8 @@ async function verifyBytes(root, input, selection, scratch) {
     return receipt;
   });
   assertNpmReleaseTarball(tarball, productSha256);
-  await verifyAdmission(
-    {
+  return {
+    source: {
       manifest: manifest.value,
       lockfile: lockfile.value,
       register: committed(commit, CODING_RUNTIME_RELEASES_FILE).value,
@@ -123,9 +152,57 @@ async function verifyBytes(root, input, selection, scratch) {
       productSha256,
     },
     receipts,
-    { ...signedInputs(commit), proofs: json(root, "mac-release.json"), now: admissionTime(input) },
+  };
+}
+
+export async function replayDispatch(root, input, measured, signed, publication = "stage") {
+  const { source, receipts } = measured;
+  const now = verificationTime(input, "Verify the three signed Mac release checks");
+  const proofs = json(root, "mac-release.json");
+  await verifyAdmission(source, receipts, { ...signed, proofs, now });
+  if (publication === "stage") return;
+  const lost = publication === "lost";
+  const atPublish = verificationTime(input, "Publish to npm", lost);
+  requireProof(now <= atPublish, "publication order");
+  const publisher = json(root, "publisher-mac-release.json");
+  if (publication === "identical")
+    requireProof(isDeepStrictEqual(proofs, publisher), "retained statements");
+  const fresh = {
+    ...signed,
+    now: atPublish,
+    proofs: publisher,
+    productSha256: source.productSha256,
+  };
+  if (lost) rejectMissingProof(fresh);
+  else await verifyAdmission(source, receipts, fresh);
+  return fresh;
+}
+
+export function rejectTreeReuse(admission, tree) {
+  requireProof(admission.tree !== tree, "changed release tree");
+  const failures = RELEASE_MAC_CHECKS.map((id) => id + " — another tree");
+  requireMacRefusal({ ...admission, tree }, failures.join(", "));
+}
+
+function rejectMissingProof(input) {
+  const missing = single(
+    RELEASE_MAC_CHECKS.filter((id) => !Object.hasOwn(input.proofs, id)),
+    "one missing Mac proof",
   );
-  return productSha256;
+  requireMacRefusal(input, missing + " — missing signed proof");
+}
+
+function requireMacRefusal(input, reason) {
+  try {
+    requireReleaseProofs(input);
+  } catch (error) {
+    requireProof(
+      error.message === "Mac release qualification refused: " + reason,
+      "Mac refusal reason",
+    );
+    return;
+  }
+  throw new Error("invalid Mac admission accepted");
 }
 
 export async function verifyAdmission(source, receipts, evidence) {
@@ -157,7 +234,7 @@ function releaseDispatch(root, expected, assertRun) {
   return { releaseRun, releaseJobs: listed(root, "jobs", "release-jobs") };
 }
 
-export async function selectArtifacts(root, treeProvenJobs) {
+export async function selectArtifacts(root) {
   const { assertNpmQualificationRun, assertNpmReleaseRun, qualifiedNpmArtifactSet } =
     await import("../../../lib/customer-shape-evidence.mjs");
   const run = json(root, "run.json");
@@ -177,7 +254,6 @@ export async function selectArtifacts(root, treeProvenJobs) {
     artifactId: stage.id,
     artifacts: all,
     jobs,
-    treeProvenJobs,
     archiveLimit: ARCHIVE,
     receiptLimit: RECEIPT,
     signedAdmission: true,
@@ -185,11 +261,14 @@ export async function selectArtifacts(root, treeProvenJobs) {
   return { input, selected: qualifiedNpmArtifactSet(input), resolve: qualifiedNpmArtifactSet };
 }
 
-export async function artifacts(root, treeProvenJobs) {
-  const release = await selectArtifacts(root, treeProvenJobs);
+export async function artifacts(root, publication) {
+  const release = await selectArtifacts(root);
   const { input, selected } = release;
-  const productSha256 = await scratch((temporary) => verifyBytes(root, input, selected, temporary));
-  return { ...release, proof: verifiedRelease(input, selected, productSha256) };
+  const measured = await scratch((temporary) => verifyBytes(root, input.run, selected, temporary));
+  const signed = signedInputs(input.run.head_sha);
+  const admission = await replayDispatch(root, input, measured, signed, publication);
+  const { productSha256 } = measured.source;
+  return { ...release, admission, proof: verifiedRelease(input, selected, productSha256) };
 }
 
 // The tag build admits one native leg, Windows, on a hosted runner. A claimed rerun executed it.
@@ -217,7 +296,7 @@ function originalAttempt({ jobs, run }, { target, artifact }) {
 }
 
 export async function partial(root) {
-  const { input, selected, proof, resolve } = await artifacts(root, new Set());
+  const { input, selected, proof, resolve } = await artifacts(root);
   const { run, stage } = input;
   requireProof(run.run_attempt === 2 && stage.name === "npm-root-release-1", "partial rerun");
   const producers = selected.receipts.map((item) => originalAttempt(input, item));

@@ -138,7 +138,7 @@ it("keeps publication receipts bound to validated, body-free source evidence", a
 
 it.each([
   ["LAB-0129", [2, 2, 1]],
-  ["LAB-0132", [6, 12, 3]],
+  ["LAB-0132", [6, 6, 3]],
 ])("%s keeps the tag build and the qualifying dispatch of every release", async (id, sizes) => {
   const [runCount = 0, artifactCount = 0, packageCount = 0] = sizes;
   const publication = {
@@ -156,6 +156,12 @@ it.each([
   };
   const complete = await runCases([id], {}, () => Promise.resolve({ ...passed, publication }));
   expect(complete.rows).toMatchObject([{ status: "passed" }]);
+  const legacy = {
+    ...publication,
+    artifacts: [...publication.artifacts, ...publication.artifacts],
+  };
+  const stale = await runCases([id], {}, () => Promise.resolve({ ...passed, publication: legacy }));
+  expect(stale.rows).toMatchObject([{ failureCode: "publication-receipt-shape" }]);
   const short = { ...publication, runs: publication.runs.slice(1) };
   const missing = await runCases([id], {}, () =>
     Promise.resolve({ ...passed, publication: short }),

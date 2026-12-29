@@ -923,7 +923,7 @@ const publicationSizes = new Map([
   // A published release counts twice: its tag build and the dispatch that qualified it.
   ["LAB-0129", [2, 2, 1]],
   ["LAB-0131", [6, 0, 0]],
-  ["LAB-0132", [6, 12, 3]],
+  ["LAB-0132", [6, 6, 3]],
 ]);
 
 function publicationHex(value, digits) {
