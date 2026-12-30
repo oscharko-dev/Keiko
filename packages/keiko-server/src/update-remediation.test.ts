@@ -842,6 +842,26 @@ describe("update remediation manager", () => {
     );
   });
 
+  it("asks for the search model change before connector sync when both block reindexing", async () => {
+    const fake = fakeLocalKnowledge("failed");
+    const subject = manager(makeStateDir(), {
+      inspect: fake.inspect,
+      reindexAll: async () => ({
+        ...(await fake.reindexAll()),
+        failedCapsules: 2,
+        blockedByModelChange: 1,
+        needsConnectorSync: 1,
+      }),
+    });
+    const report = await subject.runAction({
+      actionId: "local-knowledge-reindex:local-knowledge",
+      targetVersion: TARGET,
+      impact: localKnowledgeImpact,
+    });
+    expect(report.overallStatus).toBe("pending");
+    expect(report.actions[0]?.failure).toBe("search-model-change-open");
+  });
+
   it("retains failures alongside a search model blocker", async () => {
     const fake = fakeLocalKnowledge("failed");
     const subject = manager(makeStateDir(), {
