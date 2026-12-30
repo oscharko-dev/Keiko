@@ -4,21 +4,21 @@ import { linksStayWithin } from "./launcher-paths.js";
 
 const inspected = vi.hoisted(() => new Set<string>());
 
-vi.mock("node:path", async (original) => {
+vi.mock("node:path", async (original): Promise<typeof import("node:path")> => {
   const paths = await original<typeof import("node:path")>();
   return { ...paths, ...paths.win32 };
 });
 
-vi.mock("node:fs", async (original) => {
+vi.mock("node:fs", async (original): Promise<unknown> => {
   const fs = await original<typeof import("node:fs")>();
   return {
     ...fs,
-    realpathSync: (path: string) => path,
-    lstatSync: (path: string) => {
+    realpathSync: (path: string): string => path,
+    lstatSync: (path: string): { isSymbolicLink: () => boolean } => {
       inspected.add(path);
-      return { isSymbolicLink: () => path === "C:\\home\\data" };
+      return { isSymbolicLink: (): boolean => path === "C:\\home\\data" };
     },
-    readlinkSync: () => "D:\\outside\\target",
+    readlinkSync: (): string => "D:\\outside\\target",
   };
 });
 

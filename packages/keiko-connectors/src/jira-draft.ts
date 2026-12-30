@@ -1485,6 +1485,13 @@ function watchReads(scope: ReconciliationScope): {
   };
 }
 
+/** An unassigned summary hit that lost its identity markers: it may belong to any approval. */
+function unidentifiedHit({ key, fields }: Candidate, assigned: ReadonlySet<string>): boolean {
+  return (
+    !assigned.has(key) && versionMarkers(fields).length === 0 && legacyLabels(fields).length === 0
+  );
+}
+
 /** A subset can omit items that gave an earlier approval its position. Verify
  * both generations in one scope before assigning any key to a new reference. */
 async function recoverSelection(
@@ -1511,15 +1518,7 @@ async function recoverSelection(
     reads.refusal() ?? identityConflict([...direct, ...plausible]);
   // An unassigned summary hit can have lost its identity markers. Its text alone
   // cannot establish which approval it represents or authorize another create.
-  if (
-    plausible.some(
-      ({ key, fields }) =>
-        !assigned.has(key) &&
-        versionMarkers(fields).length === 0 &&
-        legacyLabels(fields).length === 0,
-    )
-  )
-    return unsettled();
+  if (plausible.some((issue) => unidentifiedHit(issue, assigned))) return unsettled();
   if (overlappingSource(candidates, item, parentKey)) return unsettled();
   if (
     candidates.some(

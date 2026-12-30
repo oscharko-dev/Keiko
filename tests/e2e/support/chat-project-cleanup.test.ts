@@ -7,9 +7,9 @@ it("tries both cleanup steps for every project and reports all failures in order
   const removal = new Error("removal failed");
   const result = cleanChatProjects(
     ["first", "second", "third"],
-    async (root) => {
+    (root) => {
       calls.push("unregister " + root);
-      if (root === "first") throw unregister;
+      return root === "first" ? Promise.reject(unregister) : Promise.resolve();
     },
     (root) => {
       calls.push("remove " + root);
@@ -31,8 +31,8 @@ it("accepts an empty project list", async () => {
   await expect(
     cleanChatProjects(
       [],
-      async () => {},
-      () => {},
+      () => Promise.resolve(),
+      () => undefined,
     ),
   ).resolves.toBeUndefined();
 });

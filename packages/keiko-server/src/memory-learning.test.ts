@@ -1306,11 +1306,11 @@ describe("memory learning passes", () => {
     const [original] = learned(deps, chat);
     if (original === undefined) throw new Error("expected the original fact");
     const edit = "I write Atlas in Kotlin.";
-    const learner = promptLearner((prompt) => {
+    const learner = promptLearner((prompt): string => {
       vaultOf(deps).updateMemory(original.id, { body: edit }, original.updatedAt + 1);
       return salienceAnswer(prompt);
     });
-    const changed = { ...deps, modelPortFactory: () => learner.port };
+    const changed = { ...deps, modelPortFactory: (): typeof learner.port => learner.port };
     writeTurn(changed, chat, "I write Atlas in Swift.");
     writeTurn(changed, chat, "I live in Berlin.");
     await memoryLearningRuntime(changed).runPass("inactivity", undefined);

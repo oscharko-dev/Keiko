@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 import { expect, it, vi } from "vitest";
 import { runGroundedRetrievalLatencyEval } from "@oscharko-dev/keiko-server";
 import { runGroundedRetrievalLatencyGate } from "../check-grounded-retrieval-latency.mjs";

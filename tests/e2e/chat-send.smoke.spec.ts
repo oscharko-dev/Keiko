@@ -124,7 +124,9 @@ test.afterEach(async ({ request }): Promise<void> => {
       });
       expect(removed.status(), await removed.text()).toBe(204);
     },
-    (root) => rmSync(root, { recursive: true, force: true }),
+    (root) => {
+      rmSync(root, { recursive: true, force: true });
+    },
   );
 });
 
