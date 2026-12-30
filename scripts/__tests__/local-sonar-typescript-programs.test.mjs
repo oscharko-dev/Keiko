@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import {
   generatedTsconfigPath,
   planChangedTypeScriptPrograms,
+  planFullTypeScriptPrograms,
   readTsconfigPaths,
   removeChangedTypeScriptPrograms,
   runCli,
@@ -99,6 +100,47 @@ describe("planChangedTypeScriptPrograms", () => {
   });
 });
 
+describe("nightly TypeScript roots", () => {
+  it("partitions every root once and supplies the owner's declarations to each part", () => {
+    const roots = Array.from({ length: 4200 }, (_, i) => `src/${String(i)}.ts`);
+    const owners = [
+      { configPath: "tsconfig.json", rootDir: ".", fileNames: [...roots, "src/env.d.ts"] },
+      { configPath: "ui/tsconfig.json", rootDir: "ui", fileNames: ["ui/index.tsx"] },
+    ];
+    const plans = planFullTypeScriptPrograms(owners);
+    const rootPlans = plans.filter((plan) => dirname(plan.path) === ".keiko");
+    expect(rootPlans.length).toBeGreaterThan(1);
+    expect(new Set(plans.map((plan) => plan.path)).size).toBe(plans.length);
+    for (const { config } of rootPlans) {
+      expect(config.files).toContain("../src/env.d.ts");
+      expect(config.files.length).toBeLessThanOrEqual(2001);
+    }
+    const files = rootPlans.flatMap(({ config }) =>
+      config.files.filter((file) => !file.endsWith(".d.ts")),
+    );
+    expect(files.sort()).toEqual(roots.map((file) => "../" + file).sort());
+    expect(plans.at(-1)).toMatchObject({
+      path: "ui/.keiko/sonar-full-3.json",
+      config: { extends: "../tsconfig.json", files: ["../index.tsx"] },
+    });
+  });
+
+  it("keeps declaration-only owners and fails closed on empty ones", () => {
+    const owner = { configPath: "types/tsconfig.json", rootDir: "types" };
+    expect(
+      planFullTypeScriptPrograms([{ ...owner, fileNames: ["types/global.d.ts"] }])[0].config.files,
+    ).toEqual(["../global.d.ts"]);
+    expect(() => planFullTypeScriptPrograms([{ ...owner, fileNames: [] }])).toThrow("has no roots");
+  });
+
+  it("uses the complete plan on dev without any changed-file inclusions", () => {
+    const workflow = readFileSync(join(root, ".github/workflows/sonar-dev-analysis.yml"), "utf8");
+    expect(workflow).toContain("node scripts/local-sonar-typescript-programs.mjs --full");
+    expect(workflow).toContain('-Dsonar.typescript.tsconfigPaths="${programs}"');
+    expect(workflow).not.toMatch(/-Dsonar\.(?:test\.)?inclusions=/u);
+  });
+});
+
 describe("generated programs on this repository", () => {
   const checkoutId = "feedfacecafe";
   const changedFile = "tests/e2e/support/dev-server-env.ts";
@@ -161,7 +203,7 @@ describe("generated programs on this repository", () => {
     expect(existsSync(generated)).toBe(false);
     expect(await runCli({ ...io, argv: ["--list"], stdin: () => "[]" })).toBe(1);
     expect(errors).toEqual([
-      "local-sonar-typescript-programs: FAIL - usage: --write <checkout id> | --remove <id>",
+      "local-sonar-typescript-programs: FAIL - usage: --write <checkout id> | --remove <id> | --full",
     ]);
   });
 

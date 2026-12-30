@@ -159,6 +159,8 @@ jobs:
           sudo mkswap /sonar-extra.swap >/dev/null
           sudo swapon /sonar-extra.swap
           free -m
+          programs="$(node scripts/local-sonar-typescript-programs.mjs --full)"
+          test -n "$programs"
           scanner_home="$RUNNER_TEMP/sonar-scanner-8.1.0.6389-linux-x64"
           # ADR-0139 D6: transient SonarCloud-side provisioning or network failures retry with
           # backoff; genuine quality-gate failures are never retried.
@@ -168,6 +170,8 @@ jobs:
               -Dsonar.projectBaseDir="$GITHUB_WORKSPACE" \
               -Dsonar.projectVersion="${STEPS_SONAR_VERSION_OUTPUTS_VERSION}" \
               -Dsonar.scm.revision="${SONAR_HEAD_SHA}" \
+              -Dsonar.typescript.tsconfigPaths="${programs}" \
+              -Dsonar.javascript.node.debugMemory=true \
               -Dsonar.analysisCache.enabled=false \
               -Dsonar.sensor.cache.enable=false \
               -Dsonar.qualitygate.wait=true \
