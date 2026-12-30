@@ -298,3 +298,38 @@ test("Models applies only the verified difference after explicit confirmation @s
   await expect(note).toHaveCount(0);
   expect(writes).toEqual([{ fields: { toolCalling: false } }]);
 });
+
+test("Models applies the verified window only after confirmation @smoke", async ({ page }) => {
+  const endpoint = `/api/gateway/capabilities/${encodeURIComponent(E2E_CHAT_MODEL_ID)}`;
+  let catalog = alternateModelCatalog();
+  const writes: unknown[] = [];
+  await page.route(MODEL_CATALOG, (route) => route.fulfill({ json: catalog }));
+  await page.route("**/api/gateway/readiness", (route) =>
+    route.fulfill({ json: readinessFor(E2E_CHAT_MODEL_ID) }),
+  );
+  await page.route(`**${endpoint}`, async (route) => {
+    const body: unknown = route.request().postDataJSON();
+    writes.push(body);
+    if (route.request().method() !== "PATCH") {
+      await route.fulfill({ status: 405 });
+      return;
+    }
+    catalog = alternateModelCatalog({ contextWindow: 32_000 });
+    await route.fulfill({ json: { ok: true, model: catalog.models[0] } });
+  });
+
+  const row = chatRow(await openModelSettings(page));
+  await row.getByRole("button", { name: "Activate", exact: true }).click();
+  const differences = row.getByTestId("capability-disagreements");
+  await expect(differences).toContainText(/configured 4,096; verified 32,000/u);
+  const apply = differences.getByRole("button", { name: "Apply verified values" });
+  const dialog = page.getByRole("alertdialog", { name: "Apply verified model capabilities?" });
+  await apply.click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(writes).toEqual([]);
+  await apply.click();
+  await dialog.getByRole("button", { name: "Apply values" }).click();
+  await expect(differences).toHaveCount(0);
+  expect(writes).toEqual([{ fields: { contextWindow: 32_000 } }]);
+});
