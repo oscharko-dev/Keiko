@@ -1,5 +1,15 @@
-import { lstatSync, readFileSync } from "node:fs";
-import { posix, win32 } from "node:path";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readlinkSync,
+  readSync,
+  realpathSync,
+  type BigIntStats,
+} from "node:fs";
+import { basename, dirname, join, posix, win32 } from "node:path";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import { isWindowsOrdinaryPathComponent } from "../windowsHostPath.js";
@@ -31,8 +41,8 @@ export interface PackageSourceLocation {
 }
 
 /**
- * A configuration file that exists but cannot be used: not a regular file (a symbolic link is not
- * followed), larger than the cap, or unreadable. Its source is refused, never treated as absent,
+ * A configuration file that exists but cannot be used: outside the approved directory,
+ * non-regular, too large or unreadable. Its source is refused, never treated as absent,
  * so a path never falls back to a public registry because the person's own file could not be read.
  */
 export interface RefusedPackageSourceFile {
@@ -54,30 +64,121 @@ function isRefusedFile(
   return typeof read === "object";
 }
 
-/** Whether a file-system error only means the file is not there: the tool's default applies. */
-function isAbsence(error: unknown): boolean {
-  const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
-  return code === "ENOENT" || code === "ENOTDIR";
+// A linked profile must be selected by the operator inside the settings directory. A checkout
+// cannot supply the source or its target. A sibling profile keeps the tool's own name and a suffix.
+function protectedDirectory(parent: string, link: BigIntStats, folder: BigIntStats): boolean {
+  if (realpathSync(parent) !== parent || !folder.isDirectory()) return false;
+  const uid = process.getuid?.();
+  if (uid === undefined || (folder.uid !== BigInt(uid) && folder.uid !== 0n)) return false;
+  return link.uid === folder.uid && (folder.mode & 0o022n) === 0n;
 }
 
-/**
- * The production reader: a regular file up to the size cap, read as UTF-8. An absent file is an
- * ordinary state. Any other file is refused, as the run's own settings reader refuses it, and a
- * failure to read one is reported body-free under `correlationId`.
- */
-export function packageSourceFileReader(correlationId?: string): PackageSourceFileReader {
-  return (path) => {
-    try {
-      const stat = lstatSync(path);
-      if (!stat.isFile() || stat.size > PACKAGE_SOURCE_FILE_MAX_BYTES)
-        return REFUSED_PACKAGE_SOURCE_FILE;
-      return readFileSync(path, "utf8");
-    } catch (error) {
-      if (isAbsence(error)) return undefined;
-      emitPackageSourceReadFailure(correlationId, error);
-      return REFUSED_PACKAGE_SOURCE_FILE;
-    }
+function outsideCheckout(parent: string): boolean {
+  for (let dir = parent; ; dir = dirname(dir)) {
+    if (lstatSync(join(dir, ".git"), { throwIfNoEntry: false }) !== undefined) return false;
+    if (dir === dirname(dir)) return true;
+  }
+}
+
+function trustedProfile(path: string, link: BigIntStats, folder: BigIntStats): string | undefined {
+  const parent = dirname(path);
+  if (!protectedDirectory(parent, link, folder) || !outsideCheckout(parent)) return undefined;
+  const target = readlinkSync(path);
+  const name = basename(target);
+  if (!name.startsWith(`${basename(path)}.`) || name === `${basename(path)}.`) return undefined;
+  const sibling = join(parent, name);
+  if (target !== name && target !== sibling) return undefined;
+  return sibling;
+}
+
+function sameSource(before: BigIntStats, after: BigIntStats): boolean {
+  return (
+    before.ino !== 0n &&
+    before.ino === after.ino &&
+    before.dev === after.dev &&
+    before.size === after.size &&
+    before.ctimeNs === after.ctimeNs &&
+    before.mtimeNs === after.mtimeNs
+  );
+}
+
+function boundedText(fd: number, file: BigIntStats): string | RefusedPackageSourceFile {
+  const buffer = Buffer.alloc(Number(file.size) + 1);
+  let length = 0;
+  while (length < buffer.length) {
+    const bytes = readSync(fd, buffer, length, buffer.length - length, length);
+    if (bytes === 0) break;
+    length += bytes;
+  }
+  return length === Number(file.size) && sameSource(file, fstatSync(fd, { bigint: true }))
+    ? buffer.toString("utf8", 0, length)
+    : REFUSED_PACKAGE_SOURCE_FILE;
+}
+
+function privateProfile(file: BigIntStats, entry: BigIntStats): boolean {
+  return file.uid === entry.uid && file.nlink === 1n && (file.mode & 0o077n) === 0n;
+}
+
+function readBoundSource(target: string, file: BigIntStats): string | RefusedPackageSourceFile {
+  if (!file.isFile() || file.size > BigInt(PACKAGE_SOURCE_FILE_MAX_BYTES))
+    return REFUSED_PACKAGE_SOURCE_FILE;
+  const { O_NONBLOCK, O_NOFOLLOW } = constants as {
+    readonly O_NONBLOCK?: number;
+    readonly O_NOFOLLOW?: number;
   };
+  const flags = constants.O_RDONLY | (O_NONBLOCK ?? 0) | (O_NOFOLLOW ?? 0);
+  const fd = openSync(target, flags);
+  try {
+    if (!sameSource(file, fstatSync(fd, { bigint: true }))) return REFUSED_PACKAGE_SOURCE_FILE;
+    const text = boundedText(fd, file);
+    if (!sameSource(file, lstatSync(target, { bigint: true }))) return REFUSED_PACKAGE_SOURCE_FILE;
+    return text;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readAdmittedSource(path: string, entry: BigIntStats): string | RefusedPackageSourceFile {
+  if (!entry.isSymbolicLink()) return readBoundSource(path, entry);
+  const parent = dirname(path);
+  const folder = lstatSync(parent, { bigint: true });
+  const target = trustedProfile(path, entry, folder);
+  if (target === undefined) return REFUSED_PACKAGE_SOURCE_FILE;
+  const file = lstatSync(target, { bigint: true });
+  if (!privateProfile(file, entry)) return REFUSED_PACKAGE_SOURCE_FILE;
+  const text = readBoundSource(target, file);
+  if (!sameSource(entry, lstatSync(path, { bigint: true }))) return REFUSED_PACKAGE_SOURCE_FILE;
+  if (!sameSource(folder, lstatSync(parent, { bigint: true }))) return REFUSED_PACKAGE_SOURCE_FILE;
+  return text;
+}
+
+/** Only an absent initial entry enables a tool default. A failed target stays refused. */
+export function readPackageSettings(
+  path: string,
+  report: (error: unknown) => void,
+  purpose: "discovery" | "settings" | "master" = "discovery",
+): ReturnType<PackageSourceFileReader> {
+  let entry: BigIntStats;
+  try {
+    entry = lstatSync(path, { bigint: true });
+  } catch (error) {
+    const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+    if (code === "ENOENT" || (purpose === "discovery" && code === "ENOTDIR")) return undefined;
+    report(error);
+    return REFUSED_PACKAGE_SOURCE_FILE;
+  }
+  try {
+    if (entry.isSymbolicLink() && purpose === "master") return REFUSED_PACKAGE_SOURCE_FILE;
+    return readAdmittedSource(path, entry);
+  } catch (error) {
+    report(error);
+    return REFUSED_PACKAGE_SOURCE_FILE;
+  }
+}
+
+export function packageSourceFileReader(correlationId?: string): PackageSourceFileReader {
+  return (path) =>
+    readPackageSettings(path, (error) => emitPackageSourceReadFailure(correlationId, error));
 }
 
 function emitPackageSourceReadFailure(correlationId: string | undefined, error: unknown): void {
