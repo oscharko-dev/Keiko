@@ -229,18 +229,21 @@ in their original scopes until a person deletes them.
   the memories weighed together (`poolWordsOf`; no stopword list of any language, see
   [the standing profile](memoria-viva-standing-profile.md) for what that gives up). Without a query
   signal nothing is recalled.
-- **Coding recall.** A Coding run's recall also reads how
+- **Word evidence.** Both Chat and Coding recall read how
   the person writes: a question word stated by at least 3 and more than one in ten of the person's
   own Chat messages names no topic. The counts come from the local Chat word index
   (`messageWordCounts`), which also holds the text of the documents attached to those messages;
   they are read once per recall and only while Memory is on, and only counts leave the database.
-  A word is counted as the person wrote it (case folded, accents kept). With fewer than 50 of the
-  person's messages (`MIN_BACKGROUND_DOCUMENTS`), or when the counts cannot be read, a shared word
-  alone is no evidence and recall finds nothing on words. The recall's Activity Log line names which
+  A word is counted as the person wrote it (case folded, accents kept).
+  Below 20 user messages, Chat uses the vault's topic filter and a single informative match,
+  as in 1.15.0. From 20 through 49, a new fact needs two independent matches in one statement.
+  The local index must confirm one of them in at least two messages and at most one in ten.
+  A line already selected for the standing profile can move to recall on one match when it
+  has no history. At 50 messages the usual frequency filter admits a single informative match.
+  Chat requires two independent matches at every history size before including earlier values.
+  Coding requires semantic evidence below 50 messages.
+  Missing or invalid counts supply no lexical evidence for Chat. Coding recall's Activity Log line names which
   case applied (`wordEvidence`: `read`, `too-small` or `unavailable`).
-  The configured embedding model can also rule out a shared word used in another sense: each
-  scored candidate must reach that model's semantic floor, and a memory without a compatible score
-  keeps the word rule.
 - **Ranking.** The signals (semantic similarity, relevance, pin, correction, recency, confidence,
   importance, reinforcement, graph) are fused by reciprocal rank fusion, then the admitted
   memories are ranked again among themselves (`ranking.ts`). `memory-retrieval-signals.ts` builds

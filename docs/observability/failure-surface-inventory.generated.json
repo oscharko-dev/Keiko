@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a4b50a0e1621accd504c9f43d33781de36aebe2e5133619de71cb8aba64510ab"
+    "catalogDigest": "cf532407eb55b1fdbb845dc1c69e46e566a0d8898d5ff5251703c52983ec418a"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -1884,7 +1884,7 @@
       "packages/keiko-cli/src/install-layout.activity-log-proof.test.ts"
     ],
     "cli.launcher-secret.cleanup-failed.phase": [
-      "packages/keiko-cli/src/launcher-handoff-file.test.ts"
+      "packages/keiko-cli/src/launcher-secret-file.test.ts"
     ],
     "cli.launcher.entry-selected.emitted-line": [
       "packages/keiko-cli/src/launcher-activity-log.activity-log-proof.test.ts"

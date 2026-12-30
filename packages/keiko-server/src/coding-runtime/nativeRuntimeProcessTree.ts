@@ -200,6 +200,10 @@ function writeControlPacket(
 }
 
 export class NativeRuntimeTree implements RuntimeProcessTree {
+  public get verificationPid(): number | undefined {
+    return this.child.pid;
+  }
+
   public readonly treeId: string;
   public readonly stdin: Writable;
   public readonly stdout: Readable;

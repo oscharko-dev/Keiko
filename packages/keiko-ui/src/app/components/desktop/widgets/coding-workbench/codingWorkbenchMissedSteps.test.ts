@@ -164,6 +164,8 @@ describe("the steps a request tried and that did not happen", () => {
     ["review-incomplete", "not-reviewable"],
     ["preflight-block", "git-refused"],
     ["checkout-busy", "git-busy"],
+    ["verification-unconfirmed", "verification-unconfirmed"],
+    ["verification-running", "verification-running"],
   ] as const)("explains a commit that ended %s", (reason, cause) => {
     expect(missed([call(COMMIT)], { verifiedCommitResult: commit({ reason }) })).toEqual([
       { step: "commit", cause },

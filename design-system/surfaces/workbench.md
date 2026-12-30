@@ -13,6 +13,8 @@ The transcript study leaves frame, long-session navigation, disclosures, interru
   unsent answers. Cancel returns focus to the first unsent answer and explains beside Send how
   to finish or clear it. Browser navigation uses the draft
   warning. Clearing an answer releases its hold.
+- When a verification process survives a restart, the blocked commit explains that the check
+  still runs in this checkout. The person can retry the same commit once the check finishes.
 - Thinking, agent and tool rows
 - Progress, retry and trust
 - Review. Selecting a changed line opens a comment field beside the diff. Keiko keeps the words

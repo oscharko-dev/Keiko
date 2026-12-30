@@ -8748,6 +8748,62 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
     ]);
   }
 
+  it("retires the exact native job on a later committed report", async () => {
+    const facet = createCodingToolNativeSettlementFacet(undefined);
+    const observe = vi.fn<NonNullable<typeof facet.verificationShell>>();
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const messages = [
+      ...history([
+        {
+          ...part("call_live", "shell", "completed"),
+          state: {
+            status: "completed",
+            input: { command: "npm test" },
+            content: [{ type: "text", text: "PRIVATE_HANDOFF" }],
+            metadata: { status: "running", shellID: "sh_fixture" },
+          },
+        },
+      ]),
+    ];
+    const fixture = await startBridgeFixture(
+      {
+        execute: vi.fn(() => Promise.resolve(completed)),
+        nativeSettlement: { ...facet, verificationShell: observe },
+      },
+      undefined,
+      {
+        mode: "autonomous-delivery",
+        readToolProfile: () => "native",
+        onSseStart: (controller): void => {
+          streams.push(controller);
+        },
+        historyResponseFactory: () => Promise.resolve(v2Envelope(messages)),
+      },
+    );
+    try {
+      await vi.waitFor(() => {
+        expect(observe).toHaveBeenCalledWith(
+          expect.objectContaining({ state: "running", callId: "call_live", shellId: "sh_fixture" }),
+        );
+      });
+      messages.unshift({
+        id: "msg_done",
+        type: "synthetic",
+        time: { created: 12 },
+        metadata: { source: "shell", shellID: "sh_fixture", state: "completed", exit: 0 },
+        text: "PRIVATE_REPORT",
+        description: "PRIVATE_DESCRIPTION",
+      });
+      streams[0]?.enqueue(frame("session.step.ended", 1));
+      await vi.waitFor(() => {
+        expect(observe).toHaveBeenCalledWith({ state: "ended", shellId: "sh_fixture" });
+      });
+      expect(observe).toHaveBeenCalledTimes(2);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it.each([0, 7])(
     "projects a native shell terminal state with its exit status, not its check evidence (%i)",
     async (exitCode) => {

@@ -19,6 +19,8 @@ export interface RuntimeCleanupContext {
 
 // Literal sources keep these closed stages identifiable in a redacted support report.
 const CLEANUP_SOURCES = {
+  "check-owner": { source: "coding-runtime.check-owner" },
+  "check-boot": { source: "coding-runtime.check-boot" },
   "cleanup-release": { source: "coding-runtime.cleanup-release" },
   "authority-release": { source: "coding-runtime.authority-release" },
   "end-actions": { source: "coding-runtime.end-actions" },
@@ -56,13 +58,15 @@ export type RuntimeReapStage =
   | "graceful-failed"
   | "forced"
   | "force-failed"
+  | "verification-recovery"
   | "cleanup-pending"
   | "cleanup-finished"
   | "folder-hold-expired"
   | "recovery-required"
   | "recovery-mark-failed";
 
-export type RuntimeReapOutcome = "escalated" | "reaped" | "root-only" | "unproven" | "failed";
+export type RuntimeReapOutcome =
+  "running" | "escalated" | "reaped" | "root-only" | "unproven" | "failed";
 
 export const CODING_RUNTIME_REAP_STAGE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -82,6 +86,7 @@ export const CODING_RUNTIME_REAP_STAGE_OPERATION = defineActivityLogOperation({
         "graceful-failed",
         "forced",
         "force-failed",
+        "verification-recovery",
         "cleanup-pending",
         "cleanup-finished",
         "folder-hold-expired",
@@ -93,7 +98,7 @@ export const CODING_RUNTIME_REAP_STAGE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["escalated", "reaped", "root-only", "unproven", "failed"],
+      values: ["running", "escalated", "reaped", "root-only", "unproven", "failed"],
     },
     durationMs: { type: "integer", dataClass: "duration", required: true },
     frames: {

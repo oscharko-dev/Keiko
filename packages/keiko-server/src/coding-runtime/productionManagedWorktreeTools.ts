@@ -3546,7 +3546,7 @@ function nativeCommitProof(
   const editRevision = input.verificationRevision?.();
   // Taken before the ticket's Git read: the shell line does not wait for it.
   const admittedAtMs = checkOrderNowMs();
-  const lease = reserveCheck(input);
+  const lease = input.verifiedCommitService.reserveVerification?.(input.workspaceRoot, "native");
   if (lease === "busy") return "busy";
   const opened = openNativeCommitProof(input, lease);
   return {
