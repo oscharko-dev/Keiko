@@ -69,11 +69,13 @@ function runningStatusOf(current: RunningRetries): RunningRetries {
   return new Set([...current].filter((operation) => operation === "status-read"));
 }
 
-function withoutPending(
+function settlePending(
   current: PendingRetries,
   operation: EditorGitReadOperation,
+  repeat?: () => void,
 ): PendingRetries {
   if (!current.has(operation)) return current;
+  if (repeat !== undefined) return new Map(current).set(operation, repeat);
   return new Map([...current].filter(([candidate]) => candidate !== operation));
 }
 
@@ -85,18 +87,25 @@ function withoutOperation(
   return new Set([...current].filter((candidate) => candidate !== operation));
 }
 
+function gutterUnavailable(
+  operation: EditorGitReadOperation,
+  result: GitReadAnswer | null,
+): boolean {
+  return operation === "diff-read" && result?.available !== true;
+}
+
 interface EditorGitDeadlines {
   readonly pending: PendingRetries;
   readonly running: RunningRetries;
   /** Takes over the operation for one read and returns how to record that read's end. */
   readonly begin: (
     read: Omit<EditorGitRead<never>, "request" | "answer">,
-  ) => (end: unknown) => void;
-  readonly start: (operations: readonly EditorGitReadOperation[]) => void;
+  ) => (result: GitReadAnswer | null, error?: unknown) => void;
+  readonly start: (operations: RunningRetries) => void;
 }
 
-// A notice, waiting or running, lasts until the newest read of its operation ends, so a refresh
-// that replaces the read keeps the notice and its focus. A dismissed read takes its notice along.
+// The newest read owns the notice and its focus. A gutter refresh can return an unavailable
+// placeholder, so only a successful read or dismissal clears its deadline.
 function useEditorGitDeadlines(
   root: string | undefined,
   file: string | undefined,
@@ -121,33 +130,31 @@ function useEditorGitDeadlines(
 
   const begin = useCallback<EditorGitDeadlines["begin"]>(
     ({ operation, signal, retry, isCurrent }) => {
+      const canRetry = (): boolean => signal !== undefined && isCurrent?.() !== false;
       const turn = Symbol(operation);
       newest.current.set(operation, turn);
-      const finish = (): void => {
+      const finish = (repeat?: () => void): void => {
         if (newest.current.get(operation) !== turn) return;
-        setPending((current) => withoutPending(current, operation));
+        setPending((current) => settlePending(current, operation, repeat));
         setRunning((current) => withoutOperation(current, operation));
       };
       // A replacement read starts in the same task as the abort and then owns the notice.
-      const retire = (): void => queueMicrotask(finish);
+      const retire = (): void => queueMicrotask(() => finish());
       if (signal?.aborted === true) retire();
       else signal?.addEventListener("abort", retire, { once: true });
-      return (end): void => {
-        if (signal?.aborted === true) return;
-        finish();
-        if (signal === undefined || retry === undefined || isCurrent?.() === false) return;
-        if (isGitReadTimeout(end)) {
+      return (result, error): void => {
+        if (signal?.aborted === true || newest.current.get(operation) !== turn) return;
+        const eligible = retry !== undefined && canRetry();
+        const keep = eligible && gutterUnavailable(operation, result);
+        finish(keep ? retry : undefined);
+        if (eligible && isGitReadTimeout(result ?? error)) {
           setPending((current) => new Map(current).set(operation, retry));
         }
       };
     },
     [],
   );
-  const start = useCallback<EditorGitDeadlines["start"]>((operations) => {
-    setPending(NO_RETRIES);
-    setRunning(new Set(operations));
-  }, []);
-  return { pending, running, begin, start };
+  return { pending, running, begin, start: setRunning };
 }
 
 // Status and the gutter can share one refresh, while blame only reruns the annotation the person
@@ -178,7 +185,7 @@ export function useEditorGitRetry(
         end(answer(result));
         return result;
       } catch (error: unknown) {
-        end(error);
+        end(null, error);
         throw error;
       }
     },
@@ -188,7 +195,7 @@ export function useEditorGitRetry(
   const retry = (): void => {
     if (running.size > 0) return;
     const operations = [...pending.keys()];
-    start(operations);
+    start(new Set(operations));
     for (const operation of operations) {
       reports.current.get(operation)?.superseded();
       reports.current.set(operation, beginGitReadRetry(operation));
