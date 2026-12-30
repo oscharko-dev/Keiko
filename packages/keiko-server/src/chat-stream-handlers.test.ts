@@ -1,3 +1,4 @@
+import { seedRecallHistory } from "./test-support/recallHistory.js";
 import type { ChatMessage } from "./store/index.js";
 import {
   chatCutAnswerReason,
@@ -6276,34 +6277,38 @@ describe("desktop chat SSE streaming handler", () => {
     }
   });
 
-  it("injects retrieved memory text into the streamed prompt's latest user turn", async () => {
-    const memoryDir = join(tmp, "memory-vault");
-    mkdirSync(memoryDir);
-    const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
-    insertAcceptedMemory(memoryVault, "Use pnpm instead of npm for installs.");
+  it.each([false, true])(
+    "uses a shared word for lexical Chat recall with enough history: %s",
+    async (ready) => {
+      const memoryDir = join(tmp, "memory-vault");
+      mkdirSync(memoryDir);
+      const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+      insertAcceptedMemory(memoryVault, "Use pnpm instead of npm for installs.");
 
-    const chatId = seedChat();
-    const { model, recorded } = streamingModel("answer");
-    const res = captureRes();
-    await handleSendDesktopChatStream(
-      routeContext(
-        makeReq({
-          chatId,
-          projectPath: projectDir,
-          modelId: CHAT_MODEL,
-          content: "Which package manager should I use?",
-          memory: { enabled: true, budgetTokens: 900, context: {} },
-        }),
-        res.res,
-      ),
-      deps(model, { memoryVault }),
-    );
+      const chatId = seedChat();
+      if (ready) seedRecallHistory(store, projectDir);
+      const { model, recorded } = streamingModel("answer");
+      const res = captureRes();
+      await handleSendDesktopChatStream(
+        routeContext(
+          makeReq({
+            chatId,
+            projectPath: projectDir,
+            modelId: CHAT_MODEL,
+            content: "Which package manager should I use?",
+            memory: { enabled: true, budgetTokens: 900, context: {} },
+          }),
+          res.res,
+        ),
+        deps(model, { memoryVault }),
+      );
 
-    expect(lastRecordedRole(recorded)).toBe("user");
-    expect(lastRecordedContent(recorded)).toContain("Included memory context:");
-    expect(lastRecordedContent(recorded)).toContain("Use pnpm instead of npm");
-    memoryVault.close();
-  });
+      expect(lastRecordedRole(recorded)).toBe("user");
+      expect(lastRecordedContent(recorded).includes("Included memory context:")).toBe(ready);
+      expect(lastRecordedContent(recorded).includes("Use pnpm instead of npm")).toBe(ready);
+      memoryVault.close();
+    },
+  );
 
   it("persists the canonical user before a fallible streamed-memory retrieval", async () => {
     const memoryDir = join(tmp, "failing-memory-vault");

@@ -85,10 +85,10 @@ query signal of the permissive floor. Which memories an answer drew on (for "Ver
 only a word that no other memory of the store states, so it fails toward naming none
 (`memoriesUsedInConversationAnswer`).
 
-Coding recall has no semantic score yet (#4859), so it also reads how the person writes: a question
-word stated by at least three and by more than one in ten of the person's own Chat messages names no
+Chat and Coding recall both read how the person writes. A question
+word stated by at least three and by more than one in ten of the person's own messages names no
 topic, and below 50 such messages a shared word alone is no evidence (see
-[the memory overview](README.md)). Chat recall does not read these counts.
+[the memory overview](README.md)).
 
 Case, accents and ß fold, and a short inflection matches ("Tabelle", "Tabellen"); the word
 check reads the fact text only, while ranking among admitted memories still counts the person's own

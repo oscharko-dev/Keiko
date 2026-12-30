@@ -1,3 +1,4 @@
+import { seedRecallHistory } from "./test-support/recallHistory.js";
 // Desktop canvas chat routes: real UI chat persistence with an injected ModelPort, keeping provider
 // credentials behind the existing gateway seam and avoiding network calls in tests.
 
@@ -2454,6 +2455,7 @@ describe("desktop chat routes", () => {
   // #4698 review: a slow gateway resends a regenerated answer's prompt on every outage retry. A
   // memory the person forgets while the answer waits leaves the next attempt.
   it("leaves a memory forgotten while a regenerated answer waits out of the next attempt", async () => {
+    seedRecallHistory(store, projectDir);
     const memoryDir = join(tmp, "memory-vault-regenerate-refresh");
     mkdirSync(memoryDir);
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
@@ -2522,6 +2524,7 @@ describe("desktop chat routes", () => {
   // #4698 review: on a tight prompt the allocator leaves memories out; a regenerated answer names
   // and credits only the memories its prompt carried.
   it("names only the memories a regenerated answer's tight prompt carried", async () => {
+    seedRecallHistory(store, projectDir);
     const memoryDir = join(tmp, "memory-vault-regenerate-tight");
     mkdirSync(memoryDir);
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
@@ -2588,6 +2591,7 @@ describe("desktop chat routes", () => {
 
   // #4698 review: a committed regenerated answer records the memory it used, like any answer.
   it("records the memory a committed regenerated answer used", async () => {
+    seedRecallHistory(store, projectDir);
     const memoryDir = join(tmp, "memory-vault-regenerate-use");
     mkdirSync(memoryDir);
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
@@ -3001,6 +3005,7 @@ describe("desktop chat routes", () => {
   });
 
   it("remembers that an answer used a recalled memory without strengthening it (#4212)", async () => {
+    seedRecallHistory(store, projectDir);
     const memoryDir = join(tmp, "memory-vault-used-reinforcement");
     mkdirSync(memoryDir);
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
@@ -3464,6 +3469,7 @@ describe("desktop chat routes", () => {
   });
 
   it("includes accepted global memories in desktop chat retrieval", async () => {
+    seedRecallHistory(store, projectDir);
     const memoryDir = join(tmp, "memory-vault-global");
     mkdirSync(memoryDir);
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
