@@ -1088,7 +1088,9 @@ function focusMovedSince(origin: Element | null): boolean {
 
 const NO_CONTENT_FLOOR = { w: 0, h: 0 } as const;
 
-// A compact frame keeps its content at the window type's smallest size and scrolls to it.
+// A compact frame keeps its body mounted as if it had the window type's smallest size. Only the
+// height is also laid out at that size: the width follows the frame, so content reflows at 320 px
+// instead of running out of the screen (WCAG 1.4.10).
 function contentFloor(
   compact: boolean,
   tiny: { readonly w: number; readonly h: number },
@@ -1147,7 +1149,7 @@ function WindowFrameImpl({
   const contentHeight =
     Math.round((Math.max(0, win.h - WINDOW_FRAME_BORDER_PX) / zoom) * 1000) / 1000;
   // At high page zoom the viewport itself can be smaller than the recovery threshold.
-  // Keep the live body mounted and let the frame scroll to the rest of its controls.
+  // Keep the live body mounted and let the frame scroll down to the rest of its controls.
   const floor = contentFloor(compact, def.tiny);
   const ew = Math.max(contentWidth, floor.w);
   const eh = Math.max(contentHeight, floor.h);
@@ -1625,9 +1627,9 @@ function WindowFrameImpl({
   );
   const contentZoomStyle = useMemo<CSSProperties>(
     () => ({
-      width: viewWidth,
+      width: compact ? contentWidth : viewWidth,
       height: viewHeight,
-      minWidth: floor.w,
+      minWidth: 0,
       minHeight: floor.h,
       maxWidth: contentMaxWidthForZoom(viewZoom),
       maxHeight: `calc(100% / ${String(viewZoom)})`,
@@ -1635,7 +1637,7 @@ function WindowFrameImpl({
       transform: `scale(${String(viewZoom)})`,
       transformOrigin: "0 0",
     }),
-    [viewWidth, viewHeight, viewZoom, floor.w, floor.h],
+    [compact, contentWidth, viewWidth, viewHeight, viewZoom, floor.h],
   );
   // The selected-state ring is rendered by Workspace.tsx as a z-indexed overlay
   // on this window's stacking layer (see WorkspaceSelection.module.css

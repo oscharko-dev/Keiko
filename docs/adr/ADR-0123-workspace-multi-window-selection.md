@@ -115,8 +115,8 @@ arrangement as a whole:
   protects the arrangement, which a resize does not change. The stylesheet's small-screen caps are
   divided by the scene zoom, so they limit what is painted and not the frame before the zoom.
 - At 320 CSS pixels of workspace width or less, windows stack at the chosen zoom. The front
-  window fills the visible area. A frame below its content minimum scrolls to keep controls
-  reachable. Widening the workspace shows the placed windows again.
+  window fills the visible area. Its content takes the frame's width and reflows. A frame below
+  its content's minimum height scrolls to keep controls reachable. Widening the workspace shows the placed windows again.
 - A maximized window keeps filling the workspace; the frame it returns to is scaled like any other.
   While it is in front it covers the arrangement, so the canvas is the workspace itself and the
   camera does not zoom out for windows nobody sees: its controls stay at full size on a small
