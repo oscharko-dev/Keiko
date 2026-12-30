@@ -1909,6 +1909,15 @@ function isOpenCodeDenial(
   return signal.kind === "tool" && signal.state === "denied" && !keikoSignal(signal);
 }
 
+// A settled approval outcome on the held call names the cause; anything else is the permission check.
+function nativeDenialReason(held: CodingSafeActivityTool | undefined): NativeToolDenial["reason"] {
+  if (held?.state !== "denied" && held?.state !== "cancelled") return "permission-rejected";
+  const cause = held.presentation?.refusalCause;
+  return cause === "approval-declined" || cause === "approval-expired"
+    ? cause
+    : "permission-rejected";
+}
+
 // An update from OpenCode itself (it names a message and carries no verdict of Keiko's) that
 // settles a call as denied reports a permission rejection, whatever its origin.
 function newNativeToolDenial(
@@ -1920,13 +1929,8 @@ function newNativeToolDenial(
     ({ callId }) => callId === signal.callId,
   );
   const tool = signal.tool ?? existing?.tool ?? "";
-  const cause =
-    existing?.state === "denied" || existing?.state === "cancelled"
-      ? existing.presentation?.refusalCause
-      : undefined;
   return {
-    reason:
-      cause === "approval-declined" || cause === "approval-expired" ? cause : "permission-rejected",
+    reason: nativeDenialReason(existing),
     tool: NATIVE_TOOL_DENIED_TOOL_SET.has(tool) ? tool : "other",
     callIdSha256: callIdDigest(signal.callId),
   };

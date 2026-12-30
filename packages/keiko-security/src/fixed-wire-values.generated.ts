@@ -7812,6 +7812,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "per-section",
   "permission",
   "permission-denied",
+  "permission-rejected",
   "permission-requested",
   "permission-scope-missing",
   "permissionRequest",
