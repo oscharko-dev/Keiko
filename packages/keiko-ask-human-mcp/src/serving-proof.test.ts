@@ -1,12 +1,7 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { expect, it, vi } from "vitest";
-import {
-  CHALLENGE_HEADER,
-  PROOF_HEADER,
-  proveServing,
-  verifyServing,
-} from "./serving-proof.js";
+import { CHALLENGE_HEADER, PROOF_HEADER, proveServing, verifyServing } from "./serving-proof.js";
 
 it("verifies the serving instance directly even when global HTTP requests use a proxy", async () => {
   const instance = "serving-instance";
