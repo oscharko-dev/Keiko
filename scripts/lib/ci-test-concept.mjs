@@ -412,6 +412,8 @@ const workflows = {
       "debug-launch-1": "N",
       "debug-launch-2": "N",
       "debug-launch-3": "N",
+      "debug-launch-4": "N",
+      "debug-launch-5": "N",
     },
     "mutation-quality-gate": "N",
   },
