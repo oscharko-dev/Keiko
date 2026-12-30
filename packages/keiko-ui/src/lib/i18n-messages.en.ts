@@ -536,11 +536,6 @@ export const EN_MESSAGES = {
   // "gitClientWindow.sync.operationStatus" as {status}. A failed result is ALSO styled and announced
   // as a failure — see git-client/sync-outcome.ts, which owns the severity of every member.
 
-  "gitClientWindow.ui.closeRepository": "Close repository",
-  "gitClientWindow.ui.removeRepository": "Remove {name} from Keiko",
-  "gitClientWindow.ui.repositoryUnavailableHelp":
-    "Keiko cannot read where this folder is right now. Restore access to it, or remove the repository from this list.",
-
   // Accessible names for the named <section> landmarks the #2721 wave introduced. They were
   // hardcoded English on the role="region" elements these sections replace; a screen reader
   // announces them, so they belong in the catalog like any other user-facing string.

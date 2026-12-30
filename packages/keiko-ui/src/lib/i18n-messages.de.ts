@@ -550,11 +550,6 @@ export const DE_MESSAGES = {
   // "gitClientWindow.sync.operationStatus" eingesetzt. Ein fehlgeschlagenes Ergebnis wird zusätzlich
   // als Fehler dargestellt und angesagt — siehe git-client/sync-outcome.ts.
 
-  "gitClientWindow.ui.closeRepository": "Repository schließen",
-  "gitClientWindow.ui.removeRepository": "{name} aus Keiko entfernen",
-  "gitClientWindow.ui.repositoryUnavailableHelp":
-    "Keiko kann den Ort dieses Ordners gerade nicht lesen. Den Zugriff wiederherstellen oder das Repository aus dieser Liste entfernen.",
-
   // Zugängliche Namen der benannten <section>-Landmarks aus Welle #2721. Sie standen als
   // fest verdrahtetes Englisch auf den role="region"-Elementen, die diese Sections ersetzen;
   // ein Screenreader liest sie vor, also gehören sie wie jeder andere Nutzertext in den Katalog.

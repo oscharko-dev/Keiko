@@ -12,6 +12,8 @@ import {
   useOptionalWidgetTranslate,
   useOptionalWidgetTranslate as useTranslate,
 } from "@/lib/optional-widget-i18n";
+import { formatI18nMessage } from "@/lib/i18n";
+import { useRepositoryMessages } from "./git-repository-i18n";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { unreadableLocation } from "../../../windows/listedRegistration";
 import { Icons } from "../../../Icons";
@@ -85,6 +87,7 @@ export function RepositoryErrorNotice({
  */
 function UnavailableRepositoryRow({ repo }: { readonly repo: ProjectWithAvailability }): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const messages = useRepositoryMessages();
   // Not the path: a path with a space would split into two id references.
   const noteId = useId();
   return (
@@ -102,7 +105,7 @@ function UnavailableRepositoryRow({ repo }: { readonly repo: ProjectWithAvailabi
         <span className={styles.cmpRepositoryName}>{repo.name}</span>
         <span className={styles.cmpRepositoryPath}>{repo.path}</span>
         <span id={noteId} className={`${styles.cmpText} ${styles.cmpTextSmall}`}>
-          {t("gitClientWindow.ui.repositoryUnavailableHelp")}
+          {messages["gitClientWindow.ui.repositoryUnavailableHelp"]}
         </span>
       </span>
       <span className={styles.cmpUnavailable}>{t("gitClientWindow.ui.repositoryUnavailable")}</span>
@@ -144,8 +147,10 @@ function RemoveRepositoryButton({
   readonly repo: ProjectWithAvailability;
   readonly onRemove: (path: string) => void;
 }): ReactNode {
-  const t = useOptionalWidgetTranslate();
-  const label = t("gitClientWindow.ui.removeRepository", { name: repo.name });
+  const messages = useRepositoryMessages();
+  const label = formatI18nMessage(messages["gitClientWindow.ui.removeRepository"], {
+    name: repo.name,
+  });
   return (
     <Button
       iconOnly

@@ -7,6 +7,8 @@ import {
   useOptionalWidgetTranslate,
   useOptionalWidgetTranslate as useTranslate,
 } from "@/lib/optional-widget-i18n";
+import { formatI18nMessage } from "@/lib/i18n";
+import { useRepositoryMessages } from "./git-repository-i18n";
 import type { GitRepositoryStatusResponse, ProjectWithAvailability } from "@/lib/types";
 import { Icons } from "../../../Icons";
 import KeikoSelect, { type KeikoSelectProps } from "../../../KeikoSelect";
@@ -184,6 +186,7 @@ function ToolbarActions({
   onCloseRepository,
 }: ToolbarActionsProps): ReactNode {
   const t = useTranslate();
+  const messages = useRepositoryMessages();
   const actions = [onOpenEditor, onOpenFiles, onConnectToChat, onCloseRepository];
   if (actions.every((action) => action === undefined)) return null;
   return (
@@ -215,7 +218,7 @@ function ToolbarActions({
       ) : null}
       {onCloseRepository !== undefined ? (
         <ToolbarIconButton
-          label={t("gitClientWindow.ui.closeRepository")}
+          label={messages["gitClientWindow.ui.closeRepository"]}
           icon={<CloseIcon size={15} />}
           onClick={onCloseRepository}
         />
@@ -303,10 +306,14 @@ interface RepositoryOptionLabels {
 
 function useRepositoryOptionLabels(canRemove: boolean): RepositoryOptionLabels {
   const t = useTranslate();
+  const messages = useRepositoryMessages();
   return {
     boundWorkspace: t("gitClientWindow.ui.boundWorkspace"),
     unavailable: t("gitClientWindow.ui.repositoryUnavailable"),
-    remove: canRemove ? (name) => t("gitClientWindow.ui.removeRepository", { name }) : undefined,
+    remove: canRemove
+      ? (name: string): string =>
+          formatI18nMessage(messages["gitClientWindow.ui.removeRepository"], { name })
+      : undefined,
   };
 }
 
