@@ -414,8 +414,9 @@ describe("closing a Workbench during an answer", () => {
       expect(await close?.prepare?.()).toBe(false);
     });
     const notice = screen.getByText(/before closing this window/u);
-    expect(notice.parentElement).toBe(submit.parentElement);
-    expect(notice).toHaveRole("status");
+    // The shared compact message, in the row of the Send button.
+    expect(notice.closest("section")?.parentElement).toBe(submit.parentElement);
+    expect(notice.closest("output")).toHaveRole("status");
     expect(field).toHaveValue("Only this window");
     expect(save).not.toHaveBeenCalled();
     fireEvent.change(field, { target: { value: "" } });

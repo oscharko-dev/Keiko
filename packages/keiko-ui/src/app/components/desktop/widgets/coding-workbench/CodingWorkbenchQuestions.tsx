@@ -29,6 +29,7 @@ import {
 } from "@/lib/useCodingWorkbenchQuestions";
 import { PanelTitle } from "./CodingWorkbenchPanelTitle";
 import { Icons } from "../../Icons";
+import { InlineMessage } from "../shared/InlineMessage";
 import { isTextInputTarget } from "../../interactionGuards";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import { useTranslate } from "@/lib/i18n";
@@ -439,7 +440,15 @@ function QuestionRequestForm({
         ))}
         {/* Answer buttons of their own scroll as a list; a form's Send stays in view with its message. */}
         <div className={cx(styles.controls, direct === undefined && styles.cmpDecisionAnswers)}>
-          {closeHeld ? <output>{translate("window.answerRetained")}</output> : null}
+          {closeHeld ? (
+            <InlineMessage
+              compact
+              announce
+              tone="info"
+              icon={<Icons.info />}
+              title={translate("window.answerRetained")}
+            />
+          ) : null}
           {validationVisible ? <p role="alert">{t("codingWorkbench.questions.required")}</p> : null}
           {direct !== undefined ? null : (
             <button className={styles.button} type="submit" disabled={busy}>
