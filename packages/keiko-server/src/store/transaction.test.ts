@@ -68,4 +68,26 @@ describe("nested store transactions", () => {
     }).toThrow("no transaction is active");
     expect(published).toEqual([]);
   });
+
+  it("isolates a fresh write after a caught statement rolls back the outer transaction", () => {
+    using db = new DatabaseSync(":memory:");
+    db.exec("CREATE TABLE records (id TEXT PRIMARY KEY)");
+    const published: string[] = [];
+    expect(() => {
+      withImmediateTransaction(db, () => {
+        db.exec("INSERT INTO records VALUES ('old')");
+        afterCommit(db, () => published.push("old"));
+        expect(() => {
+          db.exec("INSERT OR ROLLBACK INTO records VALUES ('old')");
+        }).toThrow("UNIQUE constraint failed");
+        expect(db.isTransaction).toBe(false);
+        withImmediateTransaction(db, () => {
+          db.exec("INSERT INTO records VALUES ('new')");
+          afterCommit(db, () => published.push("new"));
+        });
+      });
+    }).toThrow("no transaction is active");
+    expect(db.prepare("SELECT id FROM records").all()).toEqual([{ id: "new" }]);
+    expect(published).toEqual(["new"]);
+  });
 });
