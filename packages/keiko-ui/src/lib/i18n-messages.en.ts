@@ -317,6 +317,7 @@ export const EN_MESSAGES = {
   "window.minimize": "Minimize {label} window",
   "window.restore": "Restore {label} window",
   "window.fullscreen": "Full screen {label} window",
+  "window.answerRetained": "Your answer is still here. Send or clear it before closing this window.",
   "window.close": "Close {label} window",
   "workspace.connect.fallbackTitle": "window",
   "workspace.connect.start":

@@ -31,6 +31,7 @@ import { PanelTitle } from "./CodingWorkbenchPanelTitle";
 import { Icons } from "../../Icons";
 import { isTextInputTarget } from "../../interactionGuards";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
+import { useTranslate } from "@/lib/i18n";
 import { usePendingAnswers } from "./CodingWorkbenchSlotScope";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
@@ -373,7 +374,8 @@ function QuestionRequestForm({
 }: QuestionRequestFormProps): ReactNode {
   const [selections, setSelections] = useState<string[][]>(() => request.questions.map(() => []));
   const [customValues, setCustomValues] = useState<string[]>(() => request.questions.map(() => ""));
-  const form = usePendingAnswers(customValues);
+  const { form, closeHeld } = usePendingAnswers(customValues);
+  const translate = useTranslate();
   const latestCustomValues = useRef(customValues);
   const [validationVisible, setValidationVisible] = useState(false);
   const answers = useMemo(
@@ -434,6 +436,7 @@ function QuestionRequestForm({
         ))}
         {/* Answer buttons of their own scroll as a list; a form's Send stays in view with its message. */}
         <div className={cx(styles.controls, direct === undefined && styles.cmpDecisionAnswers)}>
+          {closeHeld ? <p role="status">{translate("window.answerRetained")}</p> : null}
           {validationVisible ? <p role="alert">{t("codingWorkbench.questions.required")}</p> : null}
           {direct !== undefined ? null : (
             <button className={styles.button} type="submit" disabled={busy}>
