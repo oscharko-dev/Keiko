@@ -532,6 +532,7 @@ interface PersistedCandidate {
   readonly disposition: CaptureDisposition;
   // A reason was written to a learned decision.
   readonly reasonAdded?: true;
+  readonly storedId?: MemoryId;
 }
 
 // Who decided, in which mode, under which correlation: what every capture decision of one turn shares.
@@ -805,15 +806,15 @@ function learnedFromThisMessage(
   vault: MemoryVaultStore,
   body: string,
   trace: LearningTrace,
-): boolean {
-  if (trace.sourceMessageId === undefined) return false;
+): MemoryId | undefined {
+  if (trace.sourceMessageId === undefined) return undefined;
   return vault
     .listMemoriesAcrossScopes(trace.scopes, {
       sourceMessageId: trace.sourceMessageId,
       sensitivity: ["public"],
       includeExpired: true,
     })
-    .some((record) => record.body === body && restsOn(record, trace.sourceMessageId));
+    .find((record) => record.body === body && restsOn(record, trace.sourceMessageId))?.id;
 }
 
 function standsAsSeen(vault: MemoryVaultStore, id: MemoryId, seen: SeenFact | undefined): boolean {
@@ -833,9 +834,10 @@ function settleBeforeInsert(
 ): PersistedCandidate | null {
   const exactSuppression = personRefused(vault, record, trace);
   if (exactSuppression !== null) return refuse(exactSuppression);
-  if (learnedFromThisMessage(vault, record.body, trace)) {
+  const storedId = learnedFromThisMessage(vault, record.body, trace);
+  if (storedId !== undefined) {
     recordRelation(outcome, "merged", trace);
-    return { action: null, disposition: "merged" };
+    return { action: null, disposition: "merged", storedId };
   }
   return null;
 }
@@ -908,7 +910,7 @@ function notInserted(
       return settle.refuse(stored.reason);
     case "merged":
       recordRelation(outcome, settle.decision, trace);
-      return { action: null, disposition: "merged" };
+      return { action: null, disposition: "merged", storedId: stored.mergedInto };
   }
 }
 
@@ -920,7 +922,11 @@ function acceptedCandidate(
 ): PersistedCandidate {
   const { mode, surface, correlationId } = trace;
   recordAutoAcceptedMemoryCaptureDecision(deps, mode, surface, inserted, correlationId);
-  const stored = { action: acceptedMemoryAction(inserted), disposition: "accepted" } as const;
+  const stored = {
+    action: acceptedMemoryAction(inserted),
+    disposition: "accepted",
+    storedId: inserted.id,
+  } as const;
   return addsReason(replaced, inserted) ? { ...stored, reasonAdded: true } : stored;
 }
 
@@ -1035,15 +1041,12 @@ export interface StoredWindowTurn {
 }
 
 // The fact an earlier turn's item became, as the store now holds it: the record it confirmed or
-// added to by id, the record it added by its exact body. Nothing else relates two items.
+// added to or the record the novelty gate actually stored or merged into.
 function earlierFact(
   item: LearnedItem | undefined,
   facts: readonly KnownFact[],
 ): KnownFact | undefined {
-  if (item === undefined) return undefined;
-  return item.kind === "known"
-    ? facts.find((fact) => fact.id === item.memoryId)
-    : facts.find((fact) => fact.body === item.body);
+  return item === undefined ? undefined : facts.find((fact) => fact.id === item.memoryId);
 }
 
 function learnFromWindowTurn(
@@ -1256,11 +1259,22 @@ interface SalienceCaptureResult {
   readonly summary: SalienceCaptureSummary;
 }
 
+// A proposal identifies an answer position until the vault settles it. A rejected
+// candidate never lends a same-worded record to another turn.
+function bindStoredItem(window: StoredWindowTurn, outcome: LearnedCandidate, id?: MemoryId): void {
+  for (const [position, item] of window.learned) {
+    if (item.kind !== "stored" || item.memoryId !== String(outcome.proposal.proposalId)) continue;
+    if (id === undefined) window.learned.delete(position);
+    else window.learned.set(position, { kind: "known", memoryId: id });
+  }
+}
+
 async function persistSalienceActions(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   outcomes: readonly SalienceOutcome[],
   trace: LearningTrace,
+  window: StoredWindowTurn | undefined,
 ): Promise<SalienceCaptureResult> {
   const actions: ConversationMemoryActionWire[] = [];
   const summary = emptySalienceCaptureSummary();
@@ -1274,6 +1288,9 @@ async function persistSalienceActions(
     )
       return;
     const persisted = await settleCandidate(deps, outcome, vault, trace);
+    if (window !== undefined && outcome.kind === "candidate") {
+      bindStoredItem(window, outcome, persisted.storedId);
+    }
     if (persisted.action !== null) actions.push(persisted.action);
     tallyDisposition(summary, persisted.disposition);
     tallyStored(summary, outcome, persisted);
@@ -1390,6 +1407,7 @@ async function runSalienceCapture(
       erasedLater: (record) =>
         inputs.sourceAvailable?.() === false || inputs.erasedLater?.(record) === true,
     },
+    inputs.window,
   );
   if (outcomes.length > 0) logSettlement(deps, mode, summary, request, correlationId);
   return { kind: "captured", actions };
