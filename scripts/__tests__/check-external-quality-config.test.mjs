@@ -99,6 +99,38 @@ describe("external quality integration configuration", () => {
     expect(findings({ hygieneWorkflow: commented })).toHaveLength(2);
   });
 
+  it.each([
+    ['GITLEAKS_VERSION: "8.30.1"', "Gitleaks must remain pinned to the reviewed OSS release"],
+    [
+      'run: npm run check:semantic-duplication -- --changed-since "$QUALITY_BASE_SHA"',
+      "required ci must run diff-scoped semantic duplication",
+    ],
+    ["- secret-scan", "required ci must aggregate the secret scan"],
+    ["- semantic-duplication", "required ci must aggregate semantic duplication"],
+    [
+      "- run: npm run check:external-quality-config",
+      "required ci must execute check:external-quality-config",
+    ],
+    [
+      'node scripts/resolve-quality-range.mjs >> "$GITHUB_OUTPUT"',
+      "quality gates must share exactly two immutable-range resolver calls",
+    ],
+  ])("rejects a commented CI line: %s", (line, finding) => {
+    const ciWorkflow = sources.ciWorkflow.replace(line, `# ${line}`);
+    expect(findings({ ciWorkflow })).toContain(finding);
+  });
+
+  it("rejects an extra resolver even when it has a trailing comment", () => {
+    const resolver = 'node scripts/resolve-quality-range.mjs >> "$GITHUB_OUTPUT"';
+    const ciWorkflow = sources.ciWorkflow.replace(
+      resolver,
+      `${resolver}\n          ${resolver} # extra`,
+    );
+    expect(findings({ ciWorkflow })).toContain(
+      "quality gates must share exactly two immutable-range resolver calls",
+    );
+  });
+
   it("fails closed when required CI stops aggregating deterministic gates", () => {
     const weakened = sources.ciWorkflow
       .replace("npm run check:external-quality-config", "node --version")

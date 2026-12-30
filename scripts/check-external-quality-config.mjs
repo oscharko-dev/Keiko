@@ -209,25 +209,32 @@ function validateSecretScans(executable) {
   return problems;
 }
 
+function missingWorkflowLines(source, checks) {
+  const lines = new Set(source.split("\n").map((line) => line.trim()));
+  return checks.flatMap(([expected, finding]) => (lines.has(expected) ? [] : [finding]));
+}
+
 function validateCiWorkflow(source) {
   const checks = [
     ['GITLEAKS_VERSION: "8.30.1"', "Gitleaks must remain pinned to the reviewed OSS release"],
     [
-      'npm run check:semantic-duplication -- --changed-since "$QUALITY_BASE_SHA"',
+      'run: npm run check:semantic-duplication -- --changed-since "$QUALITY_BASE_SHA"',
       "required ci must run diff-scoped semantic duplication",
     ],
-    ["      - secret-scan", "required ci must aggregate the secret scan"],
-    ["      - semantic-duplication", "required ci must aggregate semantic duplication"],
+    ["- secret-scan", "required ci must aggregate the secret scan"],
+    ["- semantic-duplication", "required ci must aggregate semantic duplication"],
     [
-      "npm run check:external-quality-config",
+      "- run: npm run check:external-quality-config",
       "required ci must execute check:external-quality-config",
     ],
   ];
-  const problems = checks.flatMap(([expected, finding]) => missingText(source, expected, finding));
+  const problems = missingWorkflowLines(source, checks);
   problems.push(...validateSecretScans(executableWorkflowSource(source)));
-  const resolverCalls =
-    source.match(/node scripts\/resolve-quality-range\.mjs >> "\$GITHUB_OUTPUT"/gu)?.length ?? 0;
-  if (resolverCalls !== 2) {
+  const resolver = 'node scripts/resolve-quality-range.mjs >> "$GITHUB_OUTPUT"';
+  const lines = executableWorkflowSource(source)
+    .split("\n")
+    .filter((line) => line.includes(resolver));
+  if (lines.length !== 2 || lines.some((line) => line.trim() !== resolver)) {
     problems.push("quality gates must share exactly two immutable-range resolver calls");
   }
   return problems;
@@ -247,9 +254,7 @@ function validateHygieneWorkflow(source) {
       "workflow hygiene must refuse a base branch that CI has not measured",
     ],
   ];
-  // Whole lines only: a command in a comment runs nothing.
-  const lines = new Set(source.split("\n").map((line) => line.trim()));
-  return checks.flatMap(([expected, finding]) => (lines.has(expected) ? [] : [finding]));
+  return missingWorkflowLines(source, checks);
 }
 
 export function validateExternalQualitySources(sources) {
