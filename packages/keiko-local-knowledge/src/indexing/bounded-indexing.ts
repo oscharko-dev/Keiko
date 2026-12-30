@@ -305,8 +305,9 @@ export interface BoundedEmbedDeps extends Pick<EmbedBatchOptions, "logSink" | "l
   readonly storedVector?: StoredVectorReader;
   /** A coarse check used only when no further embedding request is allowed. */
   readonly hasStoredVector?: (chunkId: ChunkId) => boolean;
-  // Called after each successfully embedded batch with the new embedded-chunk cursor and id, so the
-  // caller can advance the durable checkpoint between model calls.
+  // Report progress once per window with persisted or reused vectors. A partial failure can
+  // leave a gap before lastChunkId. Resume selects missing vectors from the start of the
+  // document, so neither the count nor this id is a safe lower bound for the next run.
   readonly onBatch?: (cursor: number, lastChunkId: ChunkId) => void;
 }
 
