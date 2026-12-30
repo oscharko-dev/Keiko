@@ -450,8 +450,11 @@ const SIGNALS: readonly ForwardedSignal[] = ["SIGINT", "SIGHUP", "SIGTERM"];
 const LOOPBACK_TOOLS: readonly string[] = ["/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip"];
 
 class LinuxGatewayLauncherError extends Error {
-  public constructor(public readonly errorKind: LinuxGatewayDiagnosticKind) {
-    super(errorKind);
+  public constructor(
+    public readonly errorKind: LinuxGatewayDiagnosticKind,
+    options?: ErrorOptions,
+  ) {
+    super(errorKind, options);
     this.name = "LinuxGatewayLauncherError";
   }
 }
@@ -832,25 +835,45 @@ async function captureLinuxGatewayRun(run: () => Promise<number>): Promise<Linux
   }
 }
 
-async function cleanupFailure(cleanup: () => Promise<void>): Promise<boolean> {
-  try {
-    await cleanup();
-    return false;
-  } catch {
-    return true;
-  }
+type CleanupStep = () => void | Promise<void>;
+
+// Relay closure has a dedicated diagnostic. Final process and IPC cleanup failures
+// retain their native errors for the caller when there is no earlier run failure.
+export function runWithLinuxGatewayCleanup(
+  run: () => Promise<number>,
+  ...steps: readonly CleanupStep[]
+): Promise<number> {
+  return runWithCleanup(run, steps, "cleanup-failed");
 }
 
-export async function runWithLinuxGatewayCleanup(
+async function runWithCleanup(
   run: () => Promise<number>,
-  close: () => Promise<void>,
-  remove: () => Promise<void>,
+  steps: readonly CleanupStep[],
+  cleanupKind?: "cleanup-failed",
 ): Promise<number> {
   const outcome = await captureLinuxGatewayRun(run);
-  const closeFailed = await cleanupFailure(close);
-  const removeFailed = await cleanupFailure(remove);
-  if (outcome.kind === "failed") throw outcome.error;
-  if (closeFailed || removeFailed) return fail("cleanup-failed");
+  let failure: ErrorOptions | undefined;
+  for (const cleanup of steps) {
+    try {
+      await cleanup();
+    } catch (cause: unknown) {
+      failure ??= { cause };
+    }
+  }
+  if (outcome.kind === "failed") {
+    if (
+      failure !== undefined &&
+      outcome.error instanceof LinuxGatewayLauncherError &&
+      outcome.error.cause === undefined
+    ) {
+      throw new LinuxGatewayLauncherError(outcome.error.errorKind, failure);
+    }
+    throw outcome.error;
+  }
+  if (failure !== undefined) {
+    if (cleanupKind === undefined) throw failure.cause;
+    throw new LinuxGatewayLauncherError(cleanupKind, failure);
+  }
   return outcome.status;
 }
 
@@ -1028,39 +1051,42 @@ async function runNamespace(config: CommonConfig): Promise<number> {
     },
     config.gatewayPort,
   );
-  try {
-    return await runWithLinuxGatewayCleanup(
-      async () => {
-        await listen(relay.server, { host: config.gatewayHost, port: config.gatewayPort });
-        const refusal = await announceNamespaceReady().then(
-          () => undefined,
-          (error: unknown) => ({ error }),
-        );
-        // The host can have ended the run while the namespace was starting, even before this launcher
-        // could hear the stop message; then the channel is already closed.
-        if (childReference.stopped === true || isClosedChannel(refusal?.error)) return 1;
-        if (refusal !== undefined || childReference.failure !== undefined)
-          return fail("namespace-relay-failed");
-        const child = spawn(config.command, config.args, {
-          cwd: config.cwd,
-          env: targetEnvironment(),
-          stdio: targetStdio(),
-        });
-        childReference.current = child;
-        const stopForwarding = forwardSignals(child);
-        try {
-          return await waitForChildOrRelayFailure(child, childReference);
-        } finally {
-          stopForwarding();
-        }
+  let stopForwarding: (() => void) | undefined;
+  return runWithCleanup(
+    () =>
+      runWithLinuxGatewayCleanup(
+        async () => {
+          await listen(relay.server, { host: config.gatewayHost, port: config.gatewayPort });
+          const refusal = await announceNamespaceReady().then(
+            () => undefined,
+            (error: unknown) => ({ error }),
+          );
+          // The host can have ended the run while the namespace was starting, even before this launcher
+          // could hear the stop message; then the channel is already closed.
+          if (childReference.stopped === true || isClosedChannel(refusal?.error)) return 1;
+          if (refusal !== undefined || childReference.failure !== undefined)
+            return fail("namespace-relay-failed");
+          const child = spawn(config.command, config.args, {
+            cwd: config.cwd,
+            env: targetEnvironment(),
+            stdio: targetStdio(),
+          });
+          childReference.current = child;
+          stopForwarding = forwardSignals(child);
+          return waitForChildOrRelayFailure(child, childReference);
+        },
+        () => {
+          stopForwarding?.();
+        },
+        () => closeRelay(relay),
+      ),
+    [
+      endNamespaceProcesses,
+      (): void => {
+        if (process.connected && process.disconnect !== undefined) process.disconnect();
       },
-      () => closeRelay(relay),
-      () => Promise.resolve(),
-    );
-  } finally {
-    endNamespaceProcesses();
-    if (process.connected && process.disconnect !== undefined) process.disconnect();
-  }
+    ],
+  );
 }
 
 async function runHost(config: CommonConfig): Promise<number> {
@@ -1085,15 +1111,18 @@ async function runHost(config: CommonConfig): Promise<number> {
     childReference.stopped = true;
     closeNamespaceChannel(child);
   });
-  try {
-    return await waitForChildOrRelayFailure(child, childReference);
-  } finally {
-    stopForwarding();
-    closeNamespaceChannel(child);
-    bridge.destroyConnections();
-    bridge.dispose();
-    await service?.close();
-  }
+  return runWithCleanup(
+    () => waitForChildOrRelayFailure(child, childReference),
+    [
+      stopForwarding,
+      (): void => {
+        closeNamespaceChannel(child);
+      },
+      bridge.destroyConnections,
+      bridge.dispose,
+      (): Promise<void> | undefined => service?.close(),
+    ],
+  );
 }
 
 function isMainModule(): boolean {
