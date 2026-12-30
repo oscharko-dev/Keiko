@@ -40,6 +40,8 @@ on:
       - Nightly performance evidence
       - Mutation security
       - OSV dependency scan
+      # A new attempt selects the newest eligible coverage again. Process control alerts on red.
+      - Sonar dev analysis
     types:
       - completed
   # A portable build that still lacks a macOS runner is taken up again here: a stable tag build beyond
