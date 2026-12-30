@@ -63,7 +63,11 @@
           </p>
         </div>
         <div class="wf-stage">
-          <fieldset class="wf-switch" aria-label="Specimen state">
+          <fieldset
+            class="wf-switch"
+            aria-label="Specimen state"
+            data-de-label="Zustand des Beispiels"
+          >
             <button type="button" data-state="running" aria-pressed="true">
               <span data-de="Läuft">Running</span>
             </button>
@@ -1913,7 +1917,11 @@ Please also check empty values.</textarea>
           </p>
         </div>
         <div class="wf-stage wf-stage-c">
-          <fieldset class="wf-switch" aria-label="Project column state">
+          <fieldset
+            class="wf-switch"
+            aria-label="Project column state"
+            data-de-label="Zustand der Projektspalte"
+          >
             <button type="button" data-state="closed" aria-pressed="false">
               <span data-de="Zu, mit Hinweis">Closed, with a hint</span>
             </button>
@@ -5356,11 +5364,13 @@ received &quot;1.0 s&quot;</pre>
             n.lang = "de";
           });
           document
-            .querySelectorAll(".wf-win [data-de-label], .wf-approval [data-de-label]")
+            .querySelectorAll(
+              ".wf-win [data-de-label], .wf-approval [data-de-label], .wf-switch[data-de-label]",
+            )
             .forEach(function (n) {
               n.setAttribute("aria-label", n.dataset.deLabel);
             });
-          document.querySelectorAll(".wf-win").forEach(function (n) {
+          document.querySelectorAll(".wf-win, .wf-switch").forEach(function (n) {
             n.setAttribute("lang", "de");
           });
           document.querySelectorAll(".wf-approval").forEach(function (specimen) {
