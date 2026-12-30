@@ -227,6 +227,9 @@
   font-size: var(--text-body-sm);
   color: var(--fg-muted);
 }
+.cmpStatus .cmpManage {
+  font-size: inherit;
+}
 /* Without text the live line takes no place in the section, but stays in the accessibility tree. */
 .cmpStatusIdle {
   position: absolute;
