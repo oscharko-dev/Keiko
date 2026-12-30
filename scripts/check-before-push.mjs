@@ -16,7 +16,7 @@
 // added there runs here as well when its command has one of the forms in CHECKS. LEFT_OUT names the
 // ones that are too long or need something a checkout does not have. OTHER_STEPS names every `run`
 // step in which this check finds no npm or node command. This is not
-// the pull request's CI: lint, browsers and the tests under tests/ outside its guard folders run only
+// the pull request's CI: keiko-ui's lint, browsers and the tests under tests/ outside its guard folders run only
 // in `npm run ci:local` and on GitHub, and the result names them as not run.
 
 import { Buffer } from "node:buffer";
@@ -36,6 +36,7 @@ import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
 import { releaseRepository, releaseTagProblem } from "./lib/release-tags.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
+import { LINT_BUDGET_PERCENT, lintHeadroomGate, sonarGate } from "./lib/push-gates.mjs";
 import { secretScan } from "./lib/secret-scan.mjs";
 import { codeqlChecks, workflowChecks } from "./lib/push-analysis.mjs";
 import { workflowScan } from "./lib/workflow-scan.mjs";
@@ -140,7 +141,7 @@ export const OTHER_STEPS = Object.freeze({
   "not run here: it only fails on what an earlier step of its own job found": [
     "build-scan-sbom-smoke/Fail on drifted updater UI evidence",
   ],
-  "not run here: it needs Docker; npm run gates:sonar runs it": [
+  "run here: the analyzer over every changed file, where Docker runs": [
     "sonar-early/Report Sonar findings on new lines",
   ],
   "GitHub only: it sends the analysis to SonarCloud": [
@@ -473,6 +474,35 @@ function runWorkflowScan(workflows, { cwd }) {
   return { failed: result.code === 0 ? [] : [WORKFLOW_SCAN] };
 }
 
+const ANALYZER_GATE = "SonarSource's analyzer on every changed file (npm run gates:sonar)";
+const LINT_GATE = `the repository lint below ${String(LINT_BUDGET_PERCENT)} % of its memory budget`;
+
+/** The paths the branch adds or changes; deleted ones have nothing left to judge. */
+function changedFiles(git, base) {
+  const names = git("diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", base, "HEAD");
+  if (names === undefined) throw new Error("Cannot determine the changed files");
+  return names.split("\0").filter(Boolean);
+}
+
+/** Runs both, alone: each needs most of the machine. A red one is added to `failed`. */
+function runPushGates(base, git, { cwd }, failed) {
+  const files = changedFiles(git, base);
+  const unavailable = [];
+  for (const [command, gate] of [
+    [ANALYZER_GATE, () => sonarGate({ cwd, base, files })],
+    [LINT_GATE, () => lintHeadroomGate({ cwd, files })],
+  ]) {
+    const result = gate();
+    if (result === undefined) continue;
+    if (result.unavailable !== undefined) unavailable.push(`${command}: ${result.unavailable}`);
+    else {
+      report({ ...result, command });
+      if (result.code !== 0) failed.push(command);
+    }
+  }
+  return { unavailable };
+}
+
 /** The complete set of workflows, including those with no PR trigger, can affect the scan. */
 export function extraAnalysis(cwd, base, git, group = "analysis") {
   const paths = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD");
@@ -510,7 +540,9 @@ function printSteps(steps = []) {
 }
 
 function printPlan({ run, leftOut, steps }, { reading, others, marked }, { suites, untested }) {
-  for (const own of [REVIEW_RECORD, SECRET_SCAN, WORKFLOW_SCAN]) console.log(`run       ${own}`);
+  for (const own of [REVIEW_RECORD, SECRET_SCAN, WORKFLOW_SCAN, ANALYZER_GATE, LINT_GATE]) {
+    console.log(`run       ${own}`);
+  }
   for (const command of [...PREPARATION, ...run]) console.log(`run       ${command}`);
   const count = `${String(reading.length + marked.length)} test files that only read the repository`;
   const windows = process.platform === "win32";
@@ -598,9 +630,7 @@ function notRun({ leftOut, affected, untested }) {
         "which do not depend on what changed and were not seen to read it"
       : undefined,
     "the test configurations that keiko-editor and keiko-sandbox hold themselves",
-    "the browser journeys and lint",
-    "SonarSource's analyzer (npm run gates:sonar, needs Docker): check:sonar-rules holds only a " +
-      "part of its rules",
+    "the browser journeys, keiko-ui's lint and the lint parts the change does not grow",
     `${String(leftOut.length)} other commands of the Linux jobs (--list)`,
     "the run steps in which no npm or node command was found, except the secret scan, each with its reason " +
       "(--list); steps that use an action are not listed, and neither are the steps of jobs without " +
@@ -619,7 +649,7 @@ function couldNotCheck({ leftOut, unchecked, expected, untested, elsewhere, unav
       ? `the tests that only read the repository (${unchecked})`
       : undefined,
     elsewhere ? undefined : untested,
-    unavailable,
+    ...unavailable,
     ...partly.map(({ command, reason }) => `${command}, in full (${reason})`),
   ].filter(Boolean);
 }
@@ -831,6 +861,7 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
       ...(await runSuites(suites, bare)),
     );
   }
+  const gates = runPushGates(base, git, context, failed);
   if (uncommitted(git)) failed.push("files were stale and are regenerated: review and commit them");
   // The review record and the secret scan judged the commits of the start only.
   if (git("rev-parse", "HEAD") !== head)
@@ -838,7 +869,7 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   const unchecked = readingTestsUnchecked(tests.reading.length + tests.marked.length);
   const expected = [tests.reading, tests.marked, tests.others].some((files) => files.length > 0);
   const { leftOut } = planned;
-  const { unavailable } = scanned;
+  const unavailable = [scanned.unavailable, ...gates.unavailable].filter(Boolean);
   const result = { leftOut, unchecked, expected, affected, untested, elsewhere, unavailable };
   return conclude(failed, result);
 }

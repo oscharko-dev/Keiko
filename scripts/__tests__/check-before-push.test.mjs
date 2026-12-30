@@ -36,6 +36,7 @@ import {
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
 import { judgeReview } from "../lib/review-record/check.mjs";
+import { lintHeadroomGate, sonarGate } from "../lib/push-gates.mjs";
 import { secretScan } from "../lib/secret-scan.mjs";
 import { workflowScan } from "../lib/workflow-scan.mjs";
 import { checkProperty } from "../../tests/support/property-testing.ts";
@@ -73,6 +74,13 @@ vi.mock("../lib/host-npm-invocation.mjs", async (load) => {
 vi.mock("../lib/secret-scan.mjs", () => ({ secretScan: vi.fn(() => undefined) }));
 // The same for the workflow scan, which workflow-scan.test.mjs covers.
 vi.mock("../lib/workflow-scan.mjs", () => ({ workflowScan: vi.fn(() => undefined) }));
+
+// Both start programs of their own; push-gates.test.mjs covers them. Nothing to judge by default.
+vi.mock("../lib/push-gates.mjs", () => ({
+  LINT_BUDGET_PERCENT: 95,
+  sonarGate: vi.fn(() => undefined),
+  lintHeadroomGate: vi.fn(() => undefined),
+}));
 
 // These synthetic workflows have no hygiene or CodeQL jobs. push-analysis.test.mjs exercises both.
 function main(args, cwd, options) {
@@ -348,8 +356,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed).toContain("✔ npm run check:a");
     expect(printed).toContain("NOT RUN here:");
     expect(printed).toContain("1 other commands of the Linux jobs");
-    // It is no workflow command, so no list of those would name it.
-    expect(printed).toContain("SonarSource's analyzer (npm run gates:sonar, needs Docker)");
+    // Neither is a workflow command, so no list of those would name it.
+    expect(printed).toContain("the browser journeys, keiko-ui's lint and the lint parts");
   }, 30_000);
 
   it("lists each other step once, with its reason or as unlisted, and says so under NOT RUN", async () => {
@@ -1033,6 +1041,26 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(await main([], root)).toBe(3);
     expect(printed).toContain("the pull request's workflow scan (zizmor): install uv");
   }, 60_000);
+
+  it.each([
+    ["SonarSource's analyzer on every changed file", sonarGate, "css:S4666 on an old line"],
+    ["the repository lint below 95 % of its memory budget", lintHeadroomGate, "above 95 %"],
+  ])(
+    "is red when %s is, and not green when it cannot run",
+    async (name, gate, output) => {
+      checkout();
+      vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+      gate.mockReturnValueOnce({ code: 1, output, ms: 0 });
+      expect(await main([], root)).toBe(1);
+      expect(printed).toContain(output);
+      expect(printed).toMatch(new RegExp(`RED:\\n {2}${name}`, "u"));
+      printed = "";
+      gate.mockReturnValueOnce({ unavailable: "no Docker daemon answers" });
+      expect(await main([], root)).toBe(3);
+      expect(printed).toContain("no Docker daemon answers");
+    },
+    60_000,
+  );
 
   it("says on a red run too that no reading test was found", async () => {
     checkout({ "check:a": 'node -e "process.exit(1)"' });
