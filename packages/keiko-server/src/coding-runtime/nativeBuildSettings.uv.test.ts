@@ -46,7 +46,7 @@ it.each(["linux", "win32"] as const)(
     const file = readFileSync(path, "utf8");
     const configured = /^url = "([^"]+)"$/mu.exec(file)?.[1];
     expect(new URL(configured ?? "about:blank").origin).toBe(origin);
-    expect(file.includes("default = true")).toBe(true);
+    expect(file).toContain("default = true");
     if (platform === "win32") {
       const roaming = join(root, "home", "AppData", "Roaming", "uv", "uv.toml");
       expect(readFileSync(roaming, "utf8") === file).toBe(true);
@@ -61,7 +61,7 @@ it("uses the closed default when the configured source is refused", () => {
   expect(result.env.UV_CONFIG_FILE).toBeDefined();
   const file = readFileSync(result.env.UV_CONFIG_FILE ?? "", "utf8");
   expect(file.includes("/unbound-index/")).toBe(true);
-  expect(file.includes("default = true")).toBe(true);
+  expect(file).toContain("default = true");
 });
 
 it("leaves uv discovery alone for an unconfigured index or a run without a relay", () => {
