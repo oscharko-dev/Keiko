@@ -50,7 +50,7 @@
   </tr>
   <tr>
     <td align="center"><a href="https://github.com/oscharko-dev/Keiko/releases/latest"><strong>Download Latest</strong></a></td>
-    <td align="center"><!-- next-release --><a href="https://github.com/oscharko-dev/Keiko/releases/tag/v1.14.0"><strong>Download Next</strong></a><!-- /next-release --></td>
+    <td align="center"><!-- next-release --><a href="https://github.com/oscharko-dev/Keiko/releases/tag/v1.15.0"><strong>Download Next</strong></a><!-- /next-release --></td>
   </tr>
 </table>
 
