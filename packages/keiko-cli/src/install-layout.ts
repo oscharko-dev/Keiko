@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import {
@@ -286,6 +286,18 @@ export function absoluteExistingPath(value: unknown): string | undefined {
   return typeof value === "string" && isAbsolute(value) && existsSync(value) ? value : undefined;
 }
 
+function isPathCommand(candidate: string, platform: NodeJS.Platform): boolean {
+  if (platform === "win32") return existsSync(candidate);
+  try {
+    if (!statSync(candidate, { throwIfNoEntry: false })?.isFile()) return false;
+    accessSync(candidate, constants.X_OK);
+    return true;
+  } catch {
+    // A shell skips inaccessible candidates and continues searching PATH.
+    return false;
+  }
+}
+
 function resolveKeikoBinaryFromPath(
   platform: NodeJS.Platform,
   pathValue: unknown,
@@ -296,5 +308,5 @@ function resolveKeikoBinaryFromPath(
   return pathValue
     .split(delimiter)
     .flatMap((directory) => names.map((name) => join(directory, name)))
-    .find((candidate) => existsSync(candidate));
+    .find((candidate) => isPathCommand(candidate, platform));
 }
