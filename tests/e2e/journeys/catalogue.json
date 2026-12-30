@@ -24,24 +24,39 @@
       "id": "J02",
       "goal": "A fresh install shows friendly first-run hints, never red errors",
       "surface": "start",
-      "status": "gap",
-      "cases": [],
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "model-lifetime-4905.spec.ts",
+          "title": "connect, activate, stop and send again, and stay active after a restart @smoke"
+        }
+      ],
       "userFindings": []
     },
     {
       "id": "J03",
       "goal": "Connect a model gateway and activate a model in the interface",
       "surface": "model",
-      "status": "gap",
-      "cases": [],
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "model-lifetime-4905.spec.ts",
+          "title": "connect, activate, stop and send again, and stay active after a restart @smoke"
+        }
+      ],
       "userFindings": []
     },
     {
       "id": "J04",
       "goal": "An activated model is restored after a restart; Deactivate discards it",
       "surface": "model",
-      "status": "gap",
-      "cases": [],
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "model-lifetime-4905.spec.ts",
+          "title": "connect, activate, stop and send again, and stay active after a restart @smoke"
+        }
+      ],
       "userFindings": []
     },
     {
@@ -61,8 +76,13 @@
       "id": "J06",
       "goal": "Stop a running answer and send again",
       "surface": "chat",
-      "status": "gap",
-      "cases": [],
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "model-lifetime-4905.spec.ts",
+          "title": "connect, activate, stop and send again, and stay active after a restart @smoke"
+        }
+      ],
       "userFindings": []
     },
     {

@@ -26,13 +26,17 @@ npm run lab:release -- --out /tmp/lab --grep uf-4757      # another output folde
 `scripts/testing/release-lab/prepare-artifact.mjs` installs the package into
 `<out>/artifact/install` with `npm install --ignore-scripts` (optional dependencies included, no
 install script, as the owner decisions for the folder packages require), and writes
-`<out>/artifact/artifact.json`. Of the 39 catalogued journeys, 23 have a Tier 1 (`@smoke`) case,
-8 are covered only by other lanes (nightly or per-issue suites) and report `not-run`, and 8 have no
+`<out>/artifact/artifact.json`. Of the 39 catalogued journeys, 27 have a Tier 1 (`@smoke`) case,
+8 are covered only by other lanes (nightly or per-issue suites) and report `not-run`, and 4 have no
 case yet and report `gap`. With `KEIKO_E2E_ARTIFACT` naming that record,
 `tests/e2e/config/playwright.config.ts` starts the installed `keiko ui` instead of the development
 runner, with the same isolated state directory, fixture configuration, hermetic outbound traffic and
 test pairing secret, and no `NODE_ENV` or development switch. Without the variable every lane runs
 exactly as before.
+
+J02, J03, J04 and J06 share the Chromium model lifetime case. Its private instance starts twice
+against the same data directory. Each start checks the served shell against the installed package.
+The loopback model serves a paced reply so the case can cancel it and send another message.
 
 For J39, start on a supported host with neither Docker nor Podman on the search path.
 Prepare the checkout with `npm ci` and `npm run build:packages` so the journey can read the
