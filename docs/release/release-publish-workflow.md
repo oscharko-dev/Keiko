@@ -316,13 +316,33 @@ currently verified patch for 1.13.0. Verify an exact install from each customer 
 
 #### Owner promotion of the existing bytes
 
-Stop concurrent releases. Review the tester's receipts, rerun the reads above and compare
-the exact version's `dist.integrity`, provenance, release id, tag commit, asset digests and required
-checks with the release run. The two Latest surfaces must agree on the same older version.
-Refuse a downgrade or an incomplete handoff. Record the owner decision in the release record.
-Only an authorized package maintainer acting on that decision, using their own interactive npm
-session and completing npm's second factor, may change the tag. Use the public registry,
-never a customer's proxy. The owner performs the GitHub step. Both steps reuse the published bytes.
+Stop concurrent releases. Review the tester's receipts, rerun the reads above and record the owner
+decision in the release record. Then an allowlisted owner runs the promotion workflow on `dev`, once
+per promotion, with the version that is on npm `next`:
+
+```sh
+gh workflow run promote-latest.yml --repo oscharko-dev/Keiko --ref dev -f version=1.14.0
+```
+
+The job refuses before its first write unless the version is npm `next`, neither Latest would move
+backwards, the GitHub release is public with its downloads, and the registry's provenance names those
+package bytes, `release.yml`, the tag and the tagged commit. It then moves npm `latest`, makes the
+release GitHub Latest, removes "(Next)" from its title and reads both back. It publishes nothing and
+holds no secret. A second run does only what is left. Run it before the next publication: a release
+on `next` while `latest` still trails two versions turns the release run's alignment check red.
+
+npm must trust the workflow for dist-tags, set once on npmjs.com (package settings, Trusted
+Publisher, a second configuration): GitHub Actions, `oscharko-dev` / `Keiko`, workflow filename
+`promote-latest.yml`, environment `release-tagging`, allowed action **Allow npm dist-tag** only. The
+publishing configuration for `release.yml` stays as it is.
+
+**Fallback by hand**, only when the workflow cannot run. Compare the exact version's
+`dist.integrity`, provenance, release id, tag commit, asset digests and required checks with the
+release run. The two Latest surfaces must agree on the same older version. Refuse a downgrade or an
+incomplete handoff. Only an authorized package maintainer acting on the owner decision, using their
+own interactive npm session and completing npm's second factor, may change the tag. Use the public
+registry, never a customer's proxy. The owner performs the GitHub step. Both steps reuse the
+published bytes.
 
 ```sh
 npm whoami --registry=https://registry.npmjs.org/
@@ -1226,7 +1246,8 @@ The `publish` job authenticates to the npm registry with [npm Trusted Publishing
 - **No `NPM_TOKEN` Actions secret exists any more** (retired 2026-08-28, ADR-0130 D4): nothing in CI
   can publish with a classic token. The governed local publish reads its token from the operator's
   own environment or a local `.env`; no workflow should reintroduce that credential.
-- **Scope limitation**: trusted publishing authorizes `npm publish` only, not `npm dist-tag add`.
+- **Scope limitation**: the publishing configuration for `release.yml` authorizes `npm publish`
+  only. Moving a dist-tag needs its own configuration, `promote-latest.yml` (ADR-0130 D6).
   A fresh publish is unaffected, because `npm publish --tag <tag>` sets the dist-tag atomically as
   part of that same authenticated call; `ensurePackageDistTag` in `scripts/release-publish.mjs`
   verifies the version-specific registry endpoint and then the dist-tag with the same attempt/delay
