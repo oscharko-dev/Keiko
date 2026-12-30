@@ -27,6 +27,8 @@ const SHAPES: readonly (readonly [string, Shape])[] = [
     "nonbreaking spaces before an inner line break",
     (size): string => `SEARCH:${"\u00a0".repeat(size)}x\ry`,
   ],
+  ["whitespace before a missing colon", (size): string => `SEARCH${" ".repeat(size)}x`],
+  ["whitespace before a colon", (size): string => `SEARCH${" ".repeat(size)}: words`],
   ["backtick runs on both sides", (size): string => `${"`".repeat(size)}a${"`".repeat(size)}b`],
 ];
 
@@ -68,5 +70,15 @@ describe("follow-up search line boundaries", () => {
     const reply = `SEARCH:${space.repeat(4096)}notice period`;
     expect(isFollowUpSearchShaped(reply)).toBe(true);
     expect(parseFollowUpSearchRequest(reply)).toBe("notice period");
+  });
+});
+
+describe("spacing around a follow-up search colon", () => {
+  it.each(["\u00a0", "\u3000"])("recognises padded search words after %j", (padding) => {
+    const prefix = `SEARCH${" \t".repeat(8192)}`;
+    const request = `${prefix}:${padding}notice period`;
+    expect(isFollowUpSearchShaped(request)).toBe(true);
+    expect(parseFollowUpSearchRequest(request)).toBe("notice period");
+    expect(parseFollowUpSearchRequest(`${prefix}:${padding}`)).toBeUndefined();
   });
 });
