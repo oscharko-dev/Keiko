@@ -1137,7 +1137,7 @@ describe("useEditorVerificationRun", () => {
     expect(result.current.statusBarRun?.label).toBe("Verification: cancelled");
   });
 
-  it("keeps an acknowledged cancellation visible when the terminal SSE was dismissed before DELETE returns", async () => {
+  it.each([false, true])("scopes a late DELETE to its run (restart: %s)", async (restart) => {
     vi.useFakeTimers();
     let resolveDelete: ((value: Response) => void) | undefined;
     const pendingDelete = new Promise<Response>((resolve) => {
@@ -1191,13 +1191,21 @@ describe("useEditorVerificationRun", () => {
       });
       expect(result.current.statusBarRun).toBeNull();
 
+      if (restart) {
+        fetchMock.mockImplementationOnce(() => deferredResponse().promise);
+        act(() => result.current.runWorkspaceVerification("build"));
+        await tick();
+        expect(result.current.statusBarRun?.label).toBe("Verification: starting…");
+      }
       await act(async () => {
         resolveDelete?.(response({ ok: true }));
         await Promise.resolve();
         await Promise.resolve();
       });
-      expect(result.current.verificationRunning).toBe(false);
-      expect(result.current.statusBarRun?.label).toBe("Verification: cancelled");
+      expect(result.current.verificationRunning).toBe(restart);
+      expect(result.current.statusBarRun?.label).toBe(
+        restart ? "Verification: starting…" : "Verification: cancelled",
+      );
     } finally {
       vi.useRealTimers();
     }

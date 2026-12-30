@@ -811,7 +811,7 @@ function isDeleteAcknowledgement(value: unknown): value is { readonly ok: true }
 
 function acknowledgeCancel(root: string, entry: ProjectRunState, runId: string): void {
   if (entry.activeRunId !== null && entry.activeRunId !== runId) return;
-  if (entry.startToken !== null && entry.cancelInFlightRunId !== runId) return;
+  if (entry.startToken !== null) return;
   if (entry.activeRunId === runId) {
     entry.activeRunId = null;
     projectIdByRunId.delete(runId);
@@ -829,6 +829,7 @@ function acknowledgeCancel(root: string, entry: ProjectRunState, runId: string):
 async function requestCancel(root: string, runId: string): Promise<void> {
   const entry = projectStates.get(root);
   if (entry === undefined || entry.cancelInFlightRunId === runId) return;
+  const sequence = entry.startSequence;
   entry.cancelInFlightRunId = runId;
   try {
     const response = await fetch(`${RUNS_URL}/${encodeURIComponent(runId)}`, {
@@ -838,7 +839,7 @@ async function requestCancel(root: string, runId: string): Promise<void> {
     if (!response.ok) throw new Error("verification cancel rejected");
     const payload: unknown = await response.json();
     if (!isDeleteAcknowledgement(payload)) throw new Error("malformed cancel response");
-    acknowledgeCancel(root, entry, runId);
+    if (entry.startSequence === sequence) acknowledgeCancel(root, entry, runId);
   } catch {
     if (entry.activeRunId === runId) {
       const text: StatusText = (t) => t("editorVerification.cancelFailed");
