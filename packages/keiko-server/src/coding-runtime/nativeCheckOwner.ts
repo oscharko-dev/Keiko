@@ -8,12 +8,12 @@ import {
   decodeFrame,
   processQuery,
   type UnguardedProcessEntry,
-} from "./coding-runtime/windowsProcessTable.js";
-import { hasUnlinkedProcess } from "./coding-runtime/windowsForeignProcessEvidence.js";
+} from "./windowsProcessTable.js";
+import { hasUnlinkedProcess } from "./windowsForeignProcessEvidence.js";
 import {
   reportRuntimeCleanupFailure,
   type RuntimeCleanupContext,
-} from "./coding-runtime/codingRuntimeReapEvidence.js";
+} from "./codingRuntimeReapEvidence.js";
 
 export interface VerificationOwner {
   readonly pid: number;

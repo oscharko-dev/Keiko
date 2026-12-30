@@ -1,6 +1,6 @@
 import { onTestFinished, vi } from "vitest";
 import type { NativeVerificationStore } from "../coding-runtime/codingRuntimeSnapshotStore.js";
-import * as host from "../nativeCheckOwner.js";
+import * as host from "../coding-runtime/nativeCheckOwner.js";
 
 // The old receipt tests inject their process backend. Give that backend a live kernel instance
 // as well. A real reopen must retain this reader until its matching release or tree receipt.

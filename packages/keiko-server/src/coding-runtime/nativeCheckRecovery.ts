@@ -5,7 +5,7 @@ import {
   verificationProcesses,
   type VerificationOwner,
   type OwnerState,
-} from "../nativeCheckOwner.js";
+} from "./nativeCheckOwner.js";
 
 type Row = Record<string, SQLOutputValue>;
 function readOwner(row: Row): VerificationOwner | undefined {
