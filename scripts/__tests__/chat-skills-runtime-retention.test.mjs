@@ -54,13 +54,13 @@ beforeEach(async () => {
       exitCode: null,
       signalCode: null,
     });
-    child.kill = () => {
+    child.kill = vi.fn(() => {
       globalThis.queueMicrotask(() => {
         child.exitCode = 0;
         child.emit("exit", 0, null);
       });
       return true;
-    };
+    });
     globalThis.queueMicrotask(() => child.emit("message", { kind: "ready", port: 1 }));
     return child;
   });
@@ -128,15 +128,19 @@ describe("caller-owned physical observations survive construction", () => {
     },
   );
 
-  it("closes the runtime when the chat model cannot be activated", async () => {
+  it.each([
+    ["unavailable", vi.fn().mockResolvedValue({ status: 503 }), "model-activation-failed-503"],
+    ["request rejected", vi.fn().mockRejectedValue(new Error("request-failed")), "request-failed"],
+  ])("closes the runtime on activation failure (%s)", async (_case, request, message) => {
     ports.session.mockImplementation(async (_url, env) => {
       const config = JSON.parse(readFileSync(env.KEIKO_CONFIG_FILE, "utf8"));
       proxyUrl = `${config.providers[0].baseUrl}/chat/completions`;
-      return { request: vi.fn().mockResolvedValue({ status: 503 }) };
+      return { request };
     });
-    await expect(startRuntime(directory, { physicalRecorder: [] })).rejects.toThrow(
-      "model-activation-failed-503",
-    );
+    await expect(startRuntime(directory, { physicalRecorder: [] })).rejects.toThrow(message);
+    const child = ports.fork.mock.results[0].value;
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGTERM");
+    expect(child.exitCode).toBe(0);
     await expect(globalThis.fetch(proxyUrl)).rejects.toThrow();
   });
 
