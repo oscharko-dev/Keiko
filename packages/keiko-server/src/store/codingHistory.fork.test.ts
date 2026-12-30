@@ -7,6 +7,7 @@ import {
   CODING_HISTORY_MESSAGE_MAX_CHARS,
   codingHistoryChunkEnd,
   codingHistoryChunkSourceId,
+  forkMessageBatches,
 } from "./codingHistory.js";
 import { createInMemoryUiStore, type UiStore } from "./index.js";
 
@@ -85,6 +86,23 @@ function contents(messages: readonly ChatMessage[]): readonly string[] {
 }
 
 describe("forking a Coding History task", () => {
+  it("reads a long inherited turn in bounded batches without restarting its offsets", () => {
+    const source = sourceTask();
+    const first = source.messages[0];
+    if (first === undefined) throw new Error("Missing fork source");
+    const chunks = Array.from({ length: 64 }, (_, index) => String(index));
+    const batches = forkMessageBatches(
+      { findMessageById: (id) => ({ ...first, id, content: "x" }) },
+      source.id,
+      [{ id: first.id, role: "user", chunks }],
+    );
+    expect(batches.next().value).toHaveLength(64);
+    expect(batches.next().value).toMatchObject([
+      { sourceId: codingHistoryChunkSourceId("inherited-0", 64) },
+    ]);
+    expect(batches.next().done).toBe(true);
+  });
+
   it("copies the whole conversation of the source into a new task of the same workspace", () => {
     const source = sourceTask();
     const before = shown(source.id);
