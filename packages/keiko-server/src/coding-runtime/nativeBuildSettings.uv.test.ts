@@ -49,7 +49,7 @@ it.each(["linux", "win32"] as const)(
     expect(file).toContain("default = true");
     if (platform === "win32") {
       const roaming = join(root, "home", "AppData", "Roaming", "uv", "uv.toml");
-      expect(readFileSync(roaming, "utf8") === file).toBe(true);
+      expect(readFileSync(roaming, "utf8")).toBe(file);
     }
     expect(result.env.UV_NO_CONFIG).toBeUndefined();
     expect(result.env.PIP_CONFIG_FILE).toBe(join(root, "config", "pip", "pip.conf"));
