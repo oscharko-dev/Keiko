@@ -1096,6 +1096,12 @@ describe("central embedding-model migration routes (#4821)", () => {
       changed,
     );
     expect(stale.status).toBe(409);
+    for (const correlation of ["corr-poll-first", "corr-poll-second"]) {
+      const status = statusOf(await handleGetEmbeddingMigration(ctx("GET", {}, correlation), changed));
+      expect(status.running).toBe(false);
+      expect(status.pods[0]?.state).toBe("pending");
+    }
+    expect(sink.events.some((event) => event.op === "embedding-migration.pod-settled")).toBe(false);
     const pending = inStore(tmp, (store) => listEmbeddingMigrationPods(store));
     expect(pending[0]?.state).toBe("pending");
     recoverEmbeddingMigrationAtStartup(changed, "corr-boot");
