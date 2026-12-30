@@ -809,6 +809,20 @@ function createRegistryState(deps: SessionRegistryDeps): RegistryState {
   };
 }
 
+function inspectOperationCount(
+  state: RegistryState,
+  cookieToken: Parameters<SessionRegistry["inspectOperationCount"]>[0],
+  observation: Parameters<SessionRegistry["inspectOperationCount"]>[1],
+): number | undefined {
+  const session = verifySession(state, cookieToken, false, {
+    ...observation,
+    purpose: observation?.purpose ?? "inspection",
+  });
+  return session === undefined
+    ? undefined
+    : state.sessions.get(session.sessionId)?.operations.count;
+}
+
 export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRegistry {
   const state = createRegistryState(deps);
   return {
@@ -824,15 +838,8 @@ export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRe
       }),
     inspectSession: (sessionId: string): AppSession | undefined =>
       inspectOwnedSession(state, sessionId),
-    inspectOperationCount: (cookieToken, observation): number | undefined => {
-      const session = verifySession(state, cookieToken, false, {
-        ...observation,
-        purpose: observation?.purpose ?? "inspection",
-      });
-      return session === undefined
-        ? undefined
-        : state.sessions.get(session.sessionId)?.operations.count;
-    },
+    inspectOperationCount: (cookieToken, observation): number | undefined =>
+      inspectOperationCount(state, cookieToken, observation),
     verifyForCookieRepair: (cookieToken, observation): number | undefined =>
       verifyForCookieRepair(state, cookieToken, observation),
     beginOperation: (cookieToken, observation): (() => void) | undefined =>

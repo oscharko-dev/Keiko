@@ -80,6 +80,19 @@ function concurrentLaunch(): {
   };
 }
 
+function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return {
+    promise,
+    resolve: (): void => {
+      resolve();
+    },
+  };
+}
+
 describe("lifecycle commands during a cold start", () => {
   it.each(["start", "stop", "replaced"] as const)(
     "shows progress and serializes %s",
@@ -87,8 +100,8 @@ describe("lifecycle commands during a cold start", () => {
       const { io, deps, spawnFn, out, alive, listen } = concurrentLaunch();
       const action = command === "start" ? "start" : "stop";
       // Pause the first command after PID publication until the second command has observed it.
-      const entered = Promise.withResolvers<void>();
-      const resume = Promise.withResolvers<void>();
+      const entered = deferred();
+      const resume = deferred();
       const first = runLifecycleCli(
         "start",
         ["--no-open"],

@@ -1851,6 +1851,41 @@ function prepareUiStateForSpawn(context: OwnedUiStartContext): boolean {
 
 // A progress file is a hint, never permission to signal. Verify the same published child
 // before requesting cleanup. The stop owner checks identity again before sending a signal.
+function silentStartOutcome(
+  context: OwnedUiStartContext,
+  pid: number,
+  owner: Parameters<typeof trackedUiIsVerified>[1],
+  record: PidRecord,
+  started: StartWait,
+): StartOutcome {
+  const { options, deps, launchId } = context;
+  const sign = (deps.readStartupSign ?? readUiStartupSign)(options.stateDir, launchId);
+  if (sign?.token !== started.lastToken) return "still-starting";
+  if (!trackedUiIsVerified(options, owner, record))
+    return deps.isProcessAlive(pid) ? "still-starting" : "process-exited";
+  return "health-timeout";
+}
+
+async function expiredStartOutcome(
+  context: OwnedUiStartContext,
+  pid: number,
+  record: PidRecord,
+  started: StartWait,
+): Promise<StartOutcome> {
+  const { options, deps, launchId } = context;
+  const owner = await withLaunchWitness(deps, record);
+  // Readiness can arrive in the last sleep or during the Windows identity query.
+  // Matching health admits the child even if we lack permission to signal it.
+  const health = await deps.healthProbe(healthUrl(options));
+  if (!deps.isProcessAlive(pid)) return "process-exited";
+  if (!sameTrackedUiRecord(readPidRecord(pidFile(options), true), record)) return "still-starting";
+  if (health.reachable && health.launchId === launchId && health.version === SDK_VERSION)
+    return "healthy";
+  return health.reachable
+    ? "still-starting"
+    : silentStartOutcome(context, pid, owner, record, started);
+}
+
 async function directStartOutcome(
   context: OwnedUiStartContext,
   pid: number,
@@ -1862,19 +1897,7 @@ async function directStartOutcome(
   if (!deps.isProcessAlive(pid)) return "process-exited";
   if (record?.pid !== pid || record.launchId !== launchId || record.nativeAppRuntime === true)
     return "still-starting";
-  const owner = await withLaunchWitness(deps, record);
-  // Readiness can arrive in the last sleep or during the Windows identity query.
-  // Matching health admits the child even if we lack permission to signal it.
-  const health = await deps.healthProbe(healthUrl(options));
-  if (!deps.isProcessAlive(pid)) return "process-exited";
-  if (!sameTrackedUiRecord(readPidRecord(pidFile(options), true), record)) return "still-starting";
-  if (health.reachable && health.launchId === launchId && health.version === SDK_VERSION)
-    return "healthy";
-  const sign = (deps.readStartupSign ?? readUiStartupSign)(options.stateDir, launchId);
-  if (health.reachable || sign?.token !== started.lastToken) return "still-starting";
-  if (!trackedUiIsVerified(options, owner, record))
-    return deps.isProcessAlive(pid) ? "still-starting" : "process-exited";
-  return "health-timeout";
+  return expiredStartOutcome(context, pid, record, started);
 }
 
 async function startDirectUi(context: OwnedUiStartContext): Promise<number> {
@@ -2282,7 +2305,30 @@ async function cmdStatus(
   const current = runningPidRecord(requested, deps.isProcessAlive, deps.securityLogSink);
   if (current === undefined) return stoppedStatus(io);
   const sameLaunch = statusStillTracksLaunch(current, record, deps.isProcessAlive);
-  return presentStatus(io, deps, record, endpoint, health, sameLaunch, endpoint !== requested);
+  return presentStatus(io, deps, record, endpoint, health, {
+    sameLaunch,
+    fromTrackedProcess: endpoint !== requested,
+  });
+}
+
+function hasStartupSign(endpoint: LifecycleOptions, record: PidRecord): boolean {
+  return (
+    record.launchId !== undefined &&
+    readUiStartupSign(endpoint.stateDir, record.launchId) !== undefined
+  );
+}
+
+function statusHeadline(
+  record: PidRecord,
+  endpoint: LifecycleOptions,
+  loading: boolean,
+  addressKnown: boolean,
+): string {
+  const pid = String(record.pid);
+  if (loading)
+    return `Keiko may still be starting (tracked pid ${pid}). Readiness is unconfirmed.\n`;
+  if (addressKnown) return `Keiko UI is running on ${lifecycleBaseUrl(endpoint)} (pid ${pid}).\n`;
+  return `Keiko UI address could not be confirmed for tracked pid ${pid}.\n`;
 }
 
 function presentStatus(
@@ -2291,26 +2337,17 @@ function presentStatus(
   record: PidRecord,
   endpoint: LifecycleOptions,
   health: HealthProbeResult,
-  sameLaunch: boolean,
-  fromTrackedProcess: boolean,
-  duringLaunch = false,
+  status: {
+    readonly sameLaunch: boolean;
+    readonly fromTrackedProcess: boolean;
+    readonly duringLaunch?: boolean;
+  },
 ): number {
+  const { sameLaunch, fromTrackedProcess, duringLaunch = false } = status;
   const observed = describeTrackedStatus(record, health, sameLaunch, fromTrackedProcess);
   const loading =
-    sameLaunch &&
-    !health.reachable &&
-    (duringLaunch ||
-      (record.launchId !== undefined &&
-        readUiStartupSign(endpoint.stateDir, record.launchId) !== undefined));
-  if (loading) {
-    io.out(
-      `Keiko may still be starting (tracked pid ${String(record.pid)}). Readiness is unconfirmed.\n`,
-    );
-  } else if (observed.addressKnown) {
-    io.out(`Keiko UI is running on ${lifecycleBaseUrl(endpoint)} (pid ${String(record.pid)}).\n`);
-  } else {
-    io.out(`Keiko UI address could not be confirmed for tracked pid ${String(record.pid)}.\n`);
-  }
+    sameLaunch && !health.reachable && (duringLaunch || hasStartupSign(endpoint, record));
+  io.out(statusHeadline(record, endpoint, loading, observed.addressKnown));
   io.out(
     observed.outcome === "identity-unverified" && health.reachable
       ? "Diagnostic evidence: unknown (the health answer did not come from the tracked Keiko).\n"
@@ -2675,7 +2712,11 @@ async function statusDuringLaunch(context: GuardedCommand, record: PidRecord): P
   const health = await deps.healthProbe(healthUrl(endpoint));
   const current = readPidRecord(pidFile(options), true);
   const sameLaunch = sameTrackedUiRecord(current, record) && deps.isProcessAlive(record.pid);
-  return presentStatus(io, deps, record, endpoint, health, sameLaunch, endpoint !== options, true);
+  return presentStatus(io, deps, record, endpoint, health, {
+    sameLaunch,
+    fromTrackedProcess: endpoint !== options,
+    duringLaunch: true,
+  });
 }
 
 async function underLifecycleGuard(
@@ -2707,6 +2748,22 @@ async function underLifecycleGuard(
 // A second command can observe a published launch, but only the lifecycle owner may mutate
 // it. Queue ordinary starts and stops for this generation, rechecking it under the guard. A
 // fenced stop still has to pass its order check. Never queue a restart or a package switch.
+async function pollLifecycleOwner(
+  context: GuardedCommand,
+  record: PidRecord,
+  path: string,
+): Promise<LifecycleResult | undefined> {
+  const { options, deps } = context;
+  const deadline = performance.now() + Math.max(START_CEILING_MS, options.startTimeoutMs);
+  while (performance.now() < deadline) {
+    await deps.sleep(500);
+    const result = await underLifecycleGuard(context, record);
+    if (result !== undefined) return result;
+    if (!sameTrackedUiRecord(readPidRecord(path, true), record)) break;
+  }
+  return undefined;
+}
+
 async function waitForLifecycleOwner(
   context: GuardedCommand,
 ): Promise<LifecycleResult | undefined> {
@@ -2719,14 +2776,7 @@ async function waitForLifecycleOwner(
   if (command === "status") return statusDuringLaunch(context, record);
   emitNativeUiOwnership(deps.securityLogSink, "reservation", "held");
   reportPendingLaunch(io, record);
-  const deadline = performance.now() + Math.max(START_CEILING_MS, options.startTimeoutMs);
-  while (performance.now() < deadline) {
-    await deps.sleep(500);
-    const result = await underLifecycleGuard(context, record);
-    if (result !== undefined) return result;
-    if (!sameTrackedUiRecord(readPidRecord(path, true), record)) break;
-  }
-  return undefined;
+  return pollLifecycleOwner(context, record, path);
 }
 
 async function guardedLifecycleInvocation(

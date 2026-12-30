@@ -664,16 +664,16 @@ function revokeApproval(
   return removed || endedWindow || revokedSessions > 0 || forgottenRequests > 0;
 }
 
-export function createBrowserApprovalService(deps: {
+function createApprovalState(deps: {
   readonly registry: SessionRegistry;
   readonly store: BrowserApprovalStore;
   readonly now?: () => number;
   /** Whether anything in this process is working; open windows do not go quiet meanwhile. */
   readonly isWorking?: () => boolean;
   readonly activityLog?: ServerLogSink | undefined;
-}): BrowserApprovalService {
+}): ApprovalState {
   const now = deps.now ?? Date.now;
-  const state: ApprovalState = {
+  return {
     registry: deps.registry,
     store: deps.store,
     now,
@@ -690,6 +690,17 @@ export function createBrowserApprovalService(deps: {
     requests: new Map(),
     challenges: new Map(),
   };
+}
+
+export function createBrowserApprovalService(deps: {
+  readonly registry: SessionRegistry;
+  readonly store: BrowserApprovalStore;
+  readonly now?: () => number;
+  /** Whether anything in this process is working; open windows do not go quiet meanwhile. */
+  readonly isWorking?: () => boolean;
+  readonly activityLog?: ServerLogSink | undefined;
+}): BrowserApprovalService {
+  const state = createApprovalState(deps);
   return {
     dispose: (): void => {
       state.disposed = true;

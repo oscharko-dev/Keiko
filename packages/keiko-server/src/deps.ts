@@ -8153,10 +8153,7 @@ async function disposeUiHandler(
   services.codingAppSessionChannel.browserApproval?.dispose();
   const counts = runtimeShutdownStartState(services, args.bundle.readShutdownActiveRunCount);
   markServerShuttingDown();
-  logRuntimeShutdown(activityLog, correlationId, {
-    state: "started",
-    ...counts,
-  });
+  logRuntimeShutdown(activityLog, correlationId, { state: "started", ...counts });
   // What the teardown achieved for the live run, not merely "the call did not throw". A refused
   // shutdown resolves normally with `{ok: false}` (a run in `recovery-required`, for one), and
   // recording that as a clean stop told the one artifact a customer site has the opposite of what
