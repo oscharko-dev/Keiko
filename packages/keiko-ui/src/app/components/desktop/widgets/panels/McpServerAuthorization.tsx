@@ -109,13 +109,13 @@ interface Attempt {
   readonly pending: Pending;
   cancelled: boolean;
 }
-const STARTING = Symbol("starting");
-type AttemptState = Attempt | typeof STARTING;
+const CHANGING = Symbol("changing");
+type AttemptState = Attempt | typeof CHANGING;
 const openAttempts = new Map<string, AttemptState>();
-type AttemptEnd = boolean | "start-failed";
+type AttemptEnd = boolean | "request-failed";
 type Listener = (path: string, outcome: AttemptEnd | undefined) => void;
 const listeners = new Set<Listener>();
-/** An outcome is set when Start fails or a running attempt ends. */
+/** Report completion to whichever panels still show this server. */
 function announce(path: string, success?: AttemptEnd): void {
   for (const listener of listeners) listener(path, success);
 }
@@ -149,7 +149,7 @@ async function follow(path: string, attempt: Attempt): Promise<void> {
 }
 async function startSignIn(path: string): Promise<void> {
   if (openAttempts.has(path)) return;
-  openAttempts.set(path, STARTING);
+  openAttempts.set(path, CHANGING);
   announce(path);
   try {
     const pending = await request(path, "start", undefined);
@@ -157,24 +157,30 @@ async function startSignIn(path: string): Promise<void> {
     void follow(path, { pending, cancelled: false });
   } catch (error) {
     diagnostic("failed", error);
-    forgetAttempt(path, STARTING, "start-failed");
+    forgetAttempt(path, CHANGING, "request-failed");
   }
 }
 
-async function changeSignIn(
-  path: string,
-  action: "cancel" | "revoke",
-  attempt: Attempt | undefined,
-): Promise<void> {
-  if (action === "cancel" && attempt !== undefined) {
-    attempt.cancelled = true;
-    announce(path);
-  }
+async function signOut(path: string): Promise<void> {
+  openAttempts.set(path, CHANGING);
+  announce(path);
   try {
-    await request(path, action, attempt?.pending);
+    await request(path, "revoke", undefined);
+    forgetAttempt(path, CHANGING, true);
+  } catch (error) {
+    diagnostic("failed", error);
+    forgetAttempt(path, CHANGING, "request-failed");
+  }
+}
+
+async function cancelSignIn(path: string, attempt: Attempt): Promise<void> {
+  attempt.cancelled = true;
+  announce(path);
+  try {
+    await request(path, "cancel", attempt.pending);
     forgetAttempt(path, attempt);
   } catch (error) {
-    if (attempt !== undefined && openAttempts.get(path) === attempt) {
+    if (openAttempts.get(path) === attempt) {
       attempt.cancelled = false;
       announce(path);
     }
@@ -207,11 +213,11 @@ function useAttempt(
     (changed) => subscribe(changed),
     () => {
       const attempt = openAttempts.get(path);
-      return attempt === STARTING || attempt?.cancelled === true;
+      return attempt === CHANGING || attempt?.cancelled === true;
     },
     () => false,
   );
-  return { pending: state === STARTING ? undefined : state?.pending, busy };
+  return { pending: state === CHANGING ? undefined : state?.pending, busy };
 }
 function useAuthorization(props: Props): {
   readonly pending: Pending | undefined;
@@ -225,17 +231,19 @@ function useAuthorization(props: Props): {
   const lock = useRef(false);
   const active = useAttempt(path, (outcome) => {
     setFailed(outcome !== true);
-    if (outcome !== "start-failed") props.onChange();
+    if (outcome !== "request-failed") props.onChange();
   });
   const perform = async (action: Action): Promise<void> => {
     const attempt = openAttempts.get(path);
-    if (lock.current || attempt === STARTING || attempt?.cancelled === true) return;
+    if (lock.current || attempt === CHANGING || attempt?.cancelled === true) return;
     setFailed(false);
     if (action === "start") return startSignIn(path);
+    if (action === "revoke") return signOut(path);
+    if (attempt === undefined) return;
     lock.current = true;
     setBusy(true);
     try {
-      await changeSignIn(path, action, attempt);
+      await cancelSignIn(path, attempt);
       props.onChange();
     } catch (error) {
       diagnostic("failed", error);
