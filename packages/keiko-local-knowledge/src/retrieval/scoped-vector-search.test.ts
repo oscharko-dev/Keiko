@@ -4018,16 +4018,25 @@ describe("searchVectorsForScope — one central embedding model (#4821)", () => 
   it("does not name re-indexing for a refused pod an empty chunk scope leaves out", async () => {
     const { store } = getFixture();
     await seedPair(store);
+    const requests: string[] = [];
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome => {
+        requests.push(request.input);
+        return { ok: false, kind: "timeout" };
+      },
+    });
 
     const outcome = await searchVectorsForScope(
       store,
-      scriptedAdapter(),
+      adapter,
       {
         capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId],
       },
       "zebra rollout owner",
       { topK: 5, centralEmbeddingModel: CENTRAL, chunkFilter: [] },
     );
+    expect(requests).toEqual([]);
+    expect(outcome.diagnostics.queryVariantCount).toBe(0);
 
     expect(outcome.references).toEqual([]);
     expect(outcome.noEvidenceReason).not.toBe("incompatible-embedding-identity");

@@ -2674,6 +2674,15 @@ function retrievalDiagnostics(
   };
 }
 
+function capsulesForChunkScope(
+  store: KnowledgeStore,
+  scope: RetrievalScopeInput,
+  options: SearchOptions,
+): readonly KnowledgeCapsule[] {
+  if (options.chunkFilter?.length === 0) return [];
+  return scope.capsules ?? loadCapsules(store, scope.capsuleIds);
+}
+
 // eslint-disable-next-line max-lines-per-function
 export async function searchVectorsForScope(
   store: KnowledgeStore,
@@ -2682,7 +2691,7 @@ export async function searchVectorsForScope(
   query: string,
   options: SearchOptions,
 ): Promise<SearchOutcome> {
-  const scopeCapsules = scope.capsules ?? loadCapsules(store, scope.capsuleIds);
+  const scopeCapsules = capsulesForChunkScope(store, scope, options);
   if (scopeCapsules.length === 0) {
     const profile = profileQuery(query, options.strategy);
     const budgets = candidateBudgets(options.topK, profile);
