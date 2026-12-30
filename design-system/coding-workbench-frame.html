@@ -26,6 +26,7 @@
     <link rel="stylesheet" href="keiko-inputs.css" />
     <link rel="stylesheet" href="reference-controls.css" />
     <link rel="stylesheet" href="workbench-frame.css" />
+    <link rel="stylesheet" href="reference-tooltip.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -149,7 +150,7 @@
                   >
                 </div>
                 <details class="wf-plan" open>
-                  <summary class="hd">
+                  <summary class="hd c-disclosure">
                     <span data-de="Plan">Plan</span
                     ><span data-only="running"
                       ><span data-de="Schritt 3 von 4">Step 3 of 4</span></span
@@ -5463,7 +5464,7 @@ received &quot;1.0 s&quot;</pre>
           });
         }
         document.querySelectorAll(".wf-head .ttl").forEach(function (n) {
-          n.title = n.textContent.trim() + " · " + n.dataset.branch;
+          n.dataset.referenceTip = n.textContent.trim() + " · " + n.dataset.branch;
         });
         function apply(root, state) {
           root.dataset.state = state;
@@ -5512,5 +5513,6 @@ received &quot;1.0 s&quot;</pre>
         }
       })();
     </script>
+    <script src="reference-tooltip.js"></script>
   </body>
 </html>
