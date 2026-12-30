@@ -1050,12 +1050,13 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       const path = canonicalProjectPathKey(projectPath);
       return limit === undefined ? sqlListChats(db, path) : sqlListChatsLimited(db, path, limit);
     },
-    listChatHistory: (projectPath, limit, cursor) =>
+    listChatHistory: (projectPath, limit, cursor, visibleProjects) =>
       sqlListChatHistory(
         db,
         projectPath === undefined ? undefined : canonicalProjectPathKey(projectPath),
         limit,
         cursor,
+        visibleProjects,
       ),
     findChatById: (id: string): Chat | undefined => sqlFindChatById(db, id),
     replayChatCreation: (intent): Chat | undefined => {
