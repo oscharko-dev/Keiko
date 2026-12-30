@@ -22,6 +22,14 @@ function portableAssetsManifestExample() {
 }
 
 describe("portable runtime release documentation", () => {
+  it("supplies the patched step runtime for the Windows host build", () => {
+    const example = workflow.split("For a later Windows package")[1]?.split("```\n")[0];
+    expect(example).toContain("`node.exe`");
+    expect(example).toMatch(
+      /^node scripts\/build-coding-runtime-npm-package\.mjs windows-x64 \S+ \S+ --prebuilt-native-dir \S+$/mu,
+    );
+  });
+
   it("documents the required Windows setup companion operator fields", () => {
     const example = portableAssetsManifestExample();
     const windows = example.artifacts.find((artifact) => artifact.platformTarget === "windows-x64");
