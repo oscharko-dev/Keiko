@@ -16,6 +16,7 @@ vi.mock("@/lib/api", () => ({
     }
   },
   setupGateway: vi.fn(),
+  fetchModels: vi.fn().mockResolvedValue({ models: [] }),
 }));
 
 const SUCCESS: GatewaySetupResponse = {
