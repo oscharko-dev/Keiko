@@ -30,13 +30,6 @@ const receipt: VerifiedCommitResult = {
 };
 
 describe("closed verified commit receipt", () => {
-  it.each(["verification-running", "verification-unconfirmed"])(
-    "allows %s only on a blocked attempt",
-    (reason) => {
-      expect(isVerifiedCommitResult({ ...receipt, status: "blocked", reason })).toBe(true);
-      expect(isVerifiedCommitResult({ ...receipt, status: "failed", reason })).toBe(false);
-    },
-  );
   it("accepts exact body-free receipts and binds successful results to the approved tree", () => {
     expect(isVerifiedCommitResult(receipt)).toBe(true);
     const success = {

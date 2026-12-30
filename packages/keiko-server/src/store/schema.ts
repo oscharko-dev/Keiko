@@ -32,7 +32,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 120;
+export const SCHEMA_VERSION = 119;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -4114,13 +4114,6 @@ export const MIGRATIONS: readonly Migration[] = [
       boot_digest TEXT CHECK (boot_digest IS NULL OR length(boot_digest) = 64),
       PRIMARY KEY (checkout_digest, reservation)
     ) STRICT, WITHOUT ROWID;`,
-  },
-  {
-    version: 120,
-    // Existing checks have no trusted process instance. Preserve their original recovery rules.
-    sql: `ALTER TABLE coding_native_checks ADD COLUMN owner_pid INTEGER;
-      ALTER TABLE coding_native_checks ADD COLUMN owner_started TEXT;
-      ALTER TABLE coding_native_checks ADD COLUMN owner_unique TEXT;`,
   },
 ];
 

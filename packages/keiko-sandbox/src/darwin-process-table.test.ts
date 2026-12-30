@@ -3,31 +3,11 @@ import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
-import {
-  darwinVerificationProcesses,
-  darwinProcessTableReader,
-  parseProcessTable,
-} from "./darwin-process-table.js";
+import { darwinProcessTableReader, parseProcessTable } from "./darwin-process-table.js";
 
 const readDarwinProcessTable = darwinProcessTableReader(promisify(execFile));
 
 describe("the host's process table with kernel identities (#3899 AC2, #3901 AC3)", () => {
-  it("keeps microsecond precision and rejects partial owner tables", () => {
-    const first = "mark 120\n1712345678 9 10 3 100 1\n";
-    expect(darwinVerificationProcesses(() => first).starts.get(10)).toBe("1712345678000009");
-    for (const damaged of [
-      "mark 10\n",
-      first + "12 gone\n",
-      first + "12 unidentified\n",
-      first + "1712345678 1000000 12 3 101 1\n",
-      first + "1712345678 90 12 3 121 1\n",
-      first + "1712345678 90 10 3 101 1\n",
-      first + "12 3 102 1\n",
-    ]) {
-      expect(() => darwinVerificationProcesses(() => damaged)).toThrow();
-    }
-  });
-
   it("bounds the table read in time and ends a stalled reader", async () => {
     const seen: { timeout?: number; killSignal?: string }[] = [];
     const reader = darwinProcessTableReader((_file, _args, options) => {

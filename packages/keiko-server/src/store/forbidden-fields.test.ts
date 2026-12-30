@@ -290,7 +290,6 @@ const EXPECTED_TABLES = new Set([
   "coding_history_tasks",
   "coding_history_runs",
   "coding_history_message_bindings",
-  "coding_native_checks",
   "coding_patch_cleanup",
   "coding_patch_cleanup_intents",
   "coding_runtime_snapshots",
@@ -839,19 +838,6 @@ describe("forbidden-fields — coding history identity tables", () => {
       ["run_id", "chat_id", "sequence", "active_native_turn_ref", "active_user_message_id"],
     ],
     ["coding_history_message_bindings", ["run_id", "source_id", "message_id"]],
-    [
-      "coding_native_checks",
-      [
-        "checkout_digest",
-        "reservation",
-        "run_id",
-        "host_uptime",
-        "boot_digest",
-        "owner_pid",
-        "owner_started",
-        "owner_unique",
-      ],
-    ],
   ] as const)("keeps %s free of conversation bodies and credentials", (table, expected) => {
     const inspector = openMigratedSchema(join(tmpDir, "coding-history-inventory.db"));
     try {

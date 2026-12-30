@@ -83,8 +83,6 @@ export function isNativeRuntimeResourceLimitReason(
 }
 
 export interface RuntimeProcessTree {
-  /** Direct child owned by the backend. Never sourced from tool output or runtime history. */
-  readonly verificationPid?: number | undefined;
   readonly treeId: string;
   readonly stdout: Readable;
   readonly stderr: Readable;

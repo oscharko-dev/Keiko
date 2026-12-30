@@ -72,7 +72,7 @@ const TABLE_SCRIPT = [
   String.raw`my $size = 4 * 65536; my $buf = "\0" x $size;`,
   // proc_info(LISTPIDS = 1, PROC_ALL_PIDS = 1): the size of the PID array in bytes.
   "my $n = syscall(336, 1, 1, 0, 0, $buf, $size);",
-  String.raw`die "listpids\n" unless $n > 0 && $n < $size && $n % 4 == 0;`,
+  String.raw`die "listpids\n" if $n < 0;`,
   'for my $pid (grep { $_ > 0 } unpack("l*", substr($buf, 0, $n))) {',
   String.raw`  my $info = "\0" x 192;`,
   // proc_info(PIDINFO = 2, pid, PROC_PIDT_BSDINFOWITHUNIQID = 18, arg 1 = zombies too).
@@ -80,8 +80,6 @@ const TABLE_SCRIPT = [
   "  if ($read == 192) {",
   '    my ($status) = unpack("x4 L", $info);',
   '    my ($uniq, $puniq) = unpack("Q Q", substr($info, 152, 16));',
-  // The synchronous recovery reader also needs the kernel start time (proc_bsdinfo).
-  '    if (@ARGV) { my ($sec, $usec) = unpack("x120 Q Q", $info); print "$sec $usec "; }',
   String.raw`    print "$pid $status $uniq $puniq\n";`,
   String.raw`  } elsif ($errno == 3) { print "$pid gone\n"; }`,
   // EPERM: PROC_PIDT_SHORTBSDINFO (13, 64 bytes) names the effective uid at offset 36.
@@ -147,39 +145,6 @@ export function parseProcessTable(output: string): ProcessTable {
     unidentifiedCount: unread.unidentified,
     lateCount: records.filter((row) => BigInt(row.uniqueId) > mark).length,
   };
-}
-
-/** One bounded snapshot for synchronous restart reconciliation of durable verification owners. */
-export function darwinVerificationProcesses(
-  exec: (file: string, args: readonly string[], options: Parameters<ProcessTableExec>[2]) => string,
-): { readonly table: ProcessTable; readonly starts: ReadonlyMap<number, string> } {
-  const output = exec(PERL_PATH, ["-e", TABLE_SCRIPT, "timestamps"], {
-    encoding: "utf8",
-    env: {},
-    maxBuffer: TABLE_MAX_BUFFER_BYTES,
-    timeout: 3000,
-    killSignal: "SIGKILL",
-  });
-  const starts = new Map<number, string>();
-  const records = output.replace(
-    /^(\d+) (\d+) (\d+) (\d+ \d+ \d+)$/gmu,
-    (_line: string, seconds: string, micros: string, pid: string, info: string) => {
-      if (starts.has(Number(pid)) || Number(micros) >= 1_000_000)
-        throw new TypeError("invalid-start");
-      starts.set(Number(pid), seconds + micros.padStart(6, "0"));
-      return pid + " " + info;
-    },
-  );
-  const table = parseProcessTable(records);
-  if (
-    !table.records.length ||
-    table.records.length !== starts.size ||
-    table.unidentifiedCount ||
-    table.lateCount ||
-    table.goneCount
-  )
-    throw new TypeError("incomplete-verification-table");
-  return { table, starts };
 }
 
 /** Reads this host's process table outside every sandbox, through the given `execFile`. */

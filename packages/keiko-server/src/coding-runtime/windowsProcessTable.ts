@@ -163,7 +163,7 @@ function parseRows(body: string, separator: "\n" | "|", readTime: ReadTime): Sna
   return [...entries.values()];
 }
 
-export function decodeFrame(bytes: Buffer, sequence: number, reader: number | undefined): Snapshot {
+function decodeFrame(bytes: Buffer, sequence: number, reader: number | undefined): Snapshot {
   const text = bytes.toString("latin1");
   const start = text.indexOf("|");
   const end = text.lastIndexOf("|");

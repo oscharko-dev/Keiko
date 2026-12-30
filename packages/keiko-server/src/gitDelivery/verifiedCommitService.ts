@@ -104,8 +104,6 @@ const VERIFIED_COMMIT_RESULT_REASONS = [
   "approval-invalid",
   "authority-denied",
   "checkout-busy",
-  "verification-running",
-  "verification-unconfirmed",
   "verification-missing",
   "candidate-not-staged",
   "buffers-dirty",
@@ -882,11 +880,10 @@ class VerifiedCommitController implements VerifiedCommitService {
     return owner === undefined ? "busy" : ledger.acquire(key, owner);
   }
 
-  private checkoutBlock(key: string): VerifiedCommitReason | undefined {
-    if (this.openFailures.busy(key)) return "checkout-busy";
-    const ledger = this.options.snapshots.nativeVerification;
-    if (ledger?.blockReason) return ledger.blockReason(key);
-    return ledger?.busy(key) ? "checkout-busy" : undefined;
+  private checkoutBusy(key: string): boolean {
+    return (
+      this.openFailures.busy(key) || this.options.snapshots.nativeVerification?.busy(key) === true
+    );
   }
 
   // Direct users hold the check by ticket. The runtime holds its own lease across the entire
@@ -1535,7 +1532,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     const proposal = this.review(proposalId);
     if (proposal === undefined) return undefined;
     const checkout = gateKey(proposal.context.workspace.root);
-    if (this.checkoutBlock(checkout) !== undefined) return undefined;
+    if (this.checkoutBusy(checkout)) return undefined;
     return this.redeemApproval(proposal, approval);
   }
 
@@ -1671,10 +1668,9 @@ class VerifiedCommitController implements VerifiedCommitService {
     const reserve = this.options.reserveCheckoutMutation;
     return withReservedCodingCheckout(context.workspace.root, reserve, async (admitted, root) => {
       const key = gateKey(root);
-      const block = admitted ? this.checkoutBlock(key) : "checkout-busy";
-      const release = block === undefined ? this.openFailures.admitCommit(key) : undefined;
-      if (release === undefined)
-        return this.record(context, binding, "blocked", block ?? "checkout-busy");
+      const release =
+        admitted && !this.checkoutBusy(key) ? this.openFailures.admitCommit(key) : undefined;
+      if (release === undefined) return this.record(context, binding, "blocked", "checkout-busy");
       try {
         return await execute({
           context: { ...context, workspace: { ...context.workspace, root } },

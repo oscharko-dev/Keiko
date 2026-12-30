@@ -778,7 +778,6 @@ function ownTree(
   recordError: (error: unknown) => void,
 ): DevLaneTree {
   const tree: DevLaneTree = {
-    verificationPid: child.pid,
     treeId,
     child,
     stdout: child.stdout,

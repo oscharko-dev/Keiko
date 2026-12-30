@@ -1,4 +1,3 @@
-import { bindVerificationFixture } from "../test-support/nativeVerificationRuntime.js";
 import { createPairingHold, type PairingHold } from "../coding-app-session/pairingHold.js";
 import * as nativeBackend from "./nativeRuntimeProcessBackend.js";
 import * as unguardedRuntime from "./windowsUnguardedRuntime.js";
@@ -1681,7 +1680,6 @@ describe("CodingRuntimeOrchestrator", () => {
       const answer = deferred<WindowsAnswer>();
       const restarted = await restartedAfterInterruption(db, () => answer.promise);
       const ledger = createCodingRuntimeRunStore(db).nativeVerification;
-      bindVerificationFixture(ledger, "run-1");
       ledger?.acquire("checkout", "run-1");
       restarted.actor.startupReconcileNow();
       expect(restarted.pairingHold.held()).toBe(true);

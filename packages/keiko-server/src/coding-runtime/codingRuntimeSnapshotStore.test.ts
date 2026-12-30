@@ -1,4 +1,3 @@
-import { bindVerificationFixture } from "../test-support/nativeVerificationRuntime.js";
 import * as hostBoot from "./nativeCheckBoot.js";
 import { privateWorkspaceId, type PrivateWorkspaceId } from "./runtimeIdentifiers.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -61,11 +60,8 @@ it("keeps live native readers across server restart until each owner proves exit
     const first = createCodingRuntimeRunStore(db);
     const hold = first.nativeVerification;
     if (!hold) throw new Error("Missing durable checkout gate");
-    bindVerificationFixture(hold, "run-1", "run-2");
     const releaseOne = hold.acquire("checkout", "run-1");
     const releaseTwo = hold.acquire("checkout", "run-2");
-    assertReader(releaseOne);
-    assertReader(releaseTwo);
     const reopened = createCodingRuntimeRunStore(db).forWorkbench(2);
     expect(reopened.nativeVerification?.busy("checkout")).toBe(true);
     expect(reopened.nativeVerification?.busy("other")).toBe(false);
@@ -90,9 +86,7 @@ it("persists an unconfirmed native reader through an actual database close and r
     {
       using db = new DatabaseSync(file);
       runMigrations(db);
-      const ledger = createCodingRuntimeRunStore(db).nativeVerification;
-      bindVerificationFixture(ledger, "lost-owner");
-      ledger?.acquire("target", "lost-owner");
+      createCodingRuntimeRunStore(db).nativeVerification?.acquire("target", "lost-owner");
     }
     {
       using db = new DatabaseSync(file);
@@ -114,7 +108,6 @@ it("recovers a check from an earlier kernel without expiring a live checkout by 
   try {
     const hold = createCodingRuntimeRunStore(db).nativeVerification;
     if (!hold) throw new Error("Missing durable checkout gate");
-    bindVerificationFixture(hold, "old-run", "current-run");
     hold.acquire("old", "old-run");
     hold.acquire("current", "current-run");
     db.exec("UPDATE coding_native_checks SET host_uptime = 0");
@@ -130,10 +123,6 @@ it("recovers a check from an earlier kernel without expiring a live checkout by 
     db.close();
   }
 });
-
-function assertReader(reader: (() => void) | "busy"): asserts reader is () => void {
-  if (reader === "busy") throw new Error("Missing check reader");
-}
 
 function storeForCheckout(db: DatabaseSync, root: string): boolean | undefined {
   return createCodingRuntimeRunStore(db).nativeVerification?.busy(root);
