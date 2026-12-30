@@ -30,13 +30,13 @@ described in the [release policy](docs/release/release-policy.md).
 - Knowledge Pods: You can work on two Pods at once and see which one is still busy or needs attention. #5044
 - Knowledge Pods: Keiko asks before counting the files of a top-level folder and says clearly when the whole folder is selected. #5044
 - Knowledge Pods: Before a search model change, Keiko asks you to review your choices if a Pod can no longer be processed as you chose. #5044
-- Knowledge Pods: Connected Pods explain why Sync cannot generate extra context for search. #5042
+- Knowledge Pods: Connected Pods explain why Sync cannot generate extra context for search. #5047
 - Knowledge Pods: Short notices in Pod and connector forms now look and read the same way. #4963
 - Git: The Workbench changes panel says which Git read failed. #5012
 - Git: Controls in the Git window respond when you point at or press them, and staging labels stay together. #4967
 - Updates and installation: Keiko follows startup progress on slow computers and reports readiness only after its own server answers. #5048
 - Updates and installation: While one start or stop waits, keiko status shows how far the launch has come. #5048
-- Coding Workbench: Keiko prepares the Java parser in the background so slow computers can reuse it across files. #4212
+- Coding Workbench: Keiko prepares the Java parser in the background so slow computers can reuse it across files. #5049
 - Activity Log: Support can match a refused tool call to the recorded permission decision without seeing the command. #4271
 - Desktop: In high contrast, the keyboard focus ring stays inside the pane dividers. #5044
 
@@ -44,7 +44,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Coding Workbench: Undo leaves files that may contain your own edits alone unless you select them in the confirmation. #4974
 - Coding Workbench: Check results now stay with the working folder that produced them. #4974
-- Coding Workbench: Review keeps your notes for another try if the draft cannot take them. #5042
+- Coding Workbench: Review keeps your notes for another try if the draft cannot take them. #5047
 - Coding Workbench: If you cancel closing a task that still holds an answer, Keiko says the answer is kept and waits for you. #5002
 - Coding Workbench: Keiko can use private package settings profiles linked beside their original settings file on macOS and Linux. #5049
 - Coding Workbench: Python builds use the approved uv indexes even when the project names a different default. #4885
@@ -56,14 +56,14 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: When a further search finds the same passage twice, the citation keeps the best match. #5049
 - Chat: Keiko now explains when an approval ends before a Git push starts. #5049
 - Jira and Confluence: If Confluence accepts a page or comment but confirms it incompletely, Keiko asks you to check the page before trying again. #2953
-- Knowledge Pods: A Pod keeps its previous search index if a model change cannot cover the indexed passages. #5042
+- Knowledge Pods: A Pod keeps its previous search index if a model change cannot cover the indexed passages. #5047
 - Knowledge Pods: If Keiko stops during a search model change, it recovers the Pod at the next start. #4887
 - Knowledge Pods: After reindexing, citations for repeated headings point to the right occurrence. #5044
 - Knowledge Pods: After a partly failed indexing step, Keiko asks again only for the missing parts. #5049
 - Knowledge Pods: A job stopped while passages were still incomplete shows as cancelled. #5049
-- Editor: Replace across files keeps emoji and other special characters intact. #5042
-- Editor: Replace honors Match whole word in both the preview and the saved file. #5042
-- Editor: When you return to a folder, Replace asks for a fresh preview. #5042
+- Editor: Replace across files keeps emoji and other special characters intact. #5047
+- Editor: Replace honors Match whole word in both the preview and the saved file. #5047
+- Editor: When you return to a folder, Replace asks for a fresh preview. #5047
 - Editor: When a file operation fails, Keiko tells a failed connection apart from a failed write. #4931
 - Git: If reading the repository fails after a sync, you can retry and still see the result of the sync. #5002
 - Git: A summary that cannot be read is no longer shown as a merge conflict. #5002
