@@ -194,7 +194,11 @@ export async function runCli({ argv, repoRoot, stdin, stdout, stderr }) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   process.exitCode = await runCli({
     argv: process.argv.slice(2),
-    repoRoot: resolve(dirname(fileURLToPath(import.meta.url)), ".."),
+    // The nightly workflow runs its planner from runner temp against the measured checkout.
+    repoRoot:
+      process.argv[2] === "--full"
+        ? process.cwd()
+        : resolve(dirname(fileURLToPath(import.meta.url)), ".."),
     stdin: () => readFileSync(0, "utf8"),
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(`${text}\n`),

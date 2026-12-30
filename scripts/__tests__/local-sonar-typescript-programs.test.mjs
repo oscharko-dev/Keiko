@@ -135,7 +135,10 @@ describe("nightly TypeScript roots", () => {
 
   it("uses the complete plan on dev without any changed-file inclusions", () => {
     const workflow = readFileSync(join(root, ".github/workflows/sonar-dev-analysis.yml"), "utf8");
-    expect(workflow).toContain("node scripts/local-sonar-typescript-programs.mjs --full");
+    expect(workflow).toContain(
+      'git show "$GITHUB_SHA:scripts/local-sonar-typescript-programs.mjs"',
+    );
+    expect(workflow).toContain('node "$RUNNER_TEMP/sonar-programs.mjs" --full');
     expect(workflow).toContain('-Dsonar.typescript.tsconfigPaths="${programs}"');
     expect(workflow).not.toMatch(/-Dsonar\.(?:test\.)?inclusions=/u);
   });
