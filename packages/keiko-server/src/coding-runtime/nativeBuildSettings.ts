@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -36,6 +36,7 @@ import { OPENCODE_NATIVE_NPM_RELAY_ENV } from "./opencodeNativePolicyPlugin.js";
 import { mergedNpmConfig } from "../repository-relay/npmPackageSource.js";
 import {
   packageSourceFileReader,
+  readPackageSettings,
   readNpmConfigFiles,
   REFUSED_PACKAGE_SOURCE_FILE,
   readPythonConfigFiles,
@@ -53,9 +54,6 @@ import {
 // allow-listed network-routing settings and drops everything that can carry a credential. The
 // real files stay unreadable to the run (`.npmrc` is a kernel credential deny), nothing is
 // written back, and the admission is recorded body-free on the Activity Log.
-
-/** Largest settings file read; a larger one is refused rather than truncated. */
-const SETTINGS_BYTES_MAX = 262_144;
 
 export const NATIVE_BUILD_MODES = [
   "governed-assist",
@@ -446,18 +444,20 @@ export interface NativeBuildSettingsResult {
 type Source =
   { readonly state: "absent" | "refused" } | { readonly state: "read"; readonly text: string };
 
-function readSettingsFile(path: string, runId: string): Source {
-  try {
-    const stat = lstatSync(path);
-    if (!stat.isFile() || stat.size > SETTINGS_BYTES_MAX) return { state: "refused" };
-    return { state: "read", text: readFileSync(path, "utf8") };
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      return { state: "absent" };
-    }
-    emitSettingsReadFailure(runId, error);
-    return { state: "refused" };
-  }
+function readSettingsFile(
+  path: string,
+  runId: string,
+  purpose: "settings" | "master" = "settings",
+): Source {
+  const source = readPackageSettings(
+    path,
+    (error) => {
+      emitSettingsReadFailure(runId, error);
+    },
+    purpose,
+  );
+  if (source === undefined) return { state: "absent" };
+  return typeof source === "string" ? { state: "read", text: source } : { state: "refused" };
 }
 
 /** An unreadable settings source is refused, never copied; the failure is reported with the run's id. */
@@ -610,7 +610,11 @@ function boundRelays(
   const securitySource =
     mavenSettings === undefined
       ? undefined
-      : readSettingsFile(join(input.realHome, ".m2", "settings-security.xml"), input.runId);
+      : readSettingsFile(
+          join(input.realHome, ".m2", "settings-security.xml"),
+          input.runId,
+          "master",
+        );
   return bindRepositoryRelays(relay, {
     runId: input.runId,
     mavenSettings,

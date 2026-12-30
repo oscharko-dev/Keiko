@@ -16347,6 +16347,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      callIdSha256: {
+        type: "string",
+        dataClass: "digest",
+        required: false,
+        maxLength: 64,
+      },
       resourceDigest: {
         type: "string",
         dataClass: "digest",
@@ -16706,6 +16712,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "execute",
           "other",
         ],
+      },
+      reason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["permission-rejected", "approval-declined", "approval-expired"],
       },
       occurrenceCount: {
         type: "integer",

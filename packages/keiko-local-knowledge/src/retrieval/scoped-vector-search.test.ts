@@ -3190,14 +3190,15 @@ describe("searchVectorsForScope — citation fields", () => {
   // CodeRabbit on #4831: an identifier past the keyword group limit was found by the exact-term
   // reader but measured against the limited groups, so it counted as no coverage and fusion dropped
   // the verified match.
-  it("credits a verified identifier match past the keyword group limit", async () => {
+  it.each([13, 25, 64])("credits a verified identifier match at position %i", async (position) => {
+    const code = "ABC" + String(position).padStart(3, "0");
     const { store } = getFixture();
     const identifier = await seedCapsuleWithVectors(store, {
       capsuleId: "cap-many-ids",
       sourceId: "src-many-ids",
       documentId: "doc-abc013",
       safeDisplayName: "abc013.md",
-      text: "Ticket ABC013 tracks the migration.",
+      text: `Ticket ${code} tracks the migration.`,
       chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
     });
     const leader = await seedCapsuleWithVectors(store, {
@@ -3229,7 +3230,7 @@ describe("searchVectorsForScope — citation fields", () => {
         fixedQueryVectorOutcome(req, new Float32Array(vectorBlob(1, 0).buffer)),
     });
     const ids = Array.from(
-      { length: 13 },
+      { length: position },
       (_, index) => `ABC${String(index + 1).padStart(3, "0")}`,
     );
 
@@ -4018,16 +4019,25 @@ describe("searchVectorsForScope — one central embedding model (#4821)", () => 
   it("does not name re-indexing for a refused pod an empty chunk scope leaves out", async () => {
     const { store } = getFixture();
     await seedPair(store);
+    const requests: string[] = [];
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome => {
+        requests.push(request.input);
+        return { ok: false, kind: "timeout" };
+      },
+    });
 
     const outcome = await searchVectorsForScope(
       store,
-      scriptedAdapter(),
+      adapter,
       {
         capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId],
       },
       "zebra rollout owner",
       { topK: 5, centralEmbeddingModel: CENTRAL, chunkFilter: [] },
     );
+    expect(requests).toEqual([]);
+    expect(outcome.diagnostics.queryVariantCount).toBe(0);
 
     expect(outcome.references).toEqual([]);
     expect(outcome.noEvidenceReason).not.toBe("incompatible-embedding-identity");

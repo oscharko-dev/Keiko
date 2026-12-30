@@ -1379,11 +1379,13 @@ describe("a large document whose first index a model interrupts", () => {
       3,
       4,
       "CONTEXTUAL_RETRIEVAL_FAILED",
+      1,
     ],
-    ["when the embedding batch limit is reached", 1, 1, 1, "RESOURCE_POLICY_EXCEEDED"],
+    ["when the embedding batch limit is reached", 1, 1, 1, "RESOURCE_POLICY_EXCEEDED", 1],
+    ["when only two of four warm slots fit", 3, 3, 3, "RESOURCE_POLICY_EXCEEDED", 4],
   ] as const)(
     "keeps the passages it has %s",
-    async (_case, maxEmbeddingBatchCount, vectors, calls, code) => {
+    async (_case, maxEmbeddingBatchCount, vectors, calls, code, concurrency) => {
       let asked = 0;
       const failingContext: IndexingOptions["contextualRetrieval"] = {
         enabled: true,
@@ -1415,6 +1417,7 @@ describe("a large document whose first index a model interrupts", () => {
         runIndexingJob(
           options(CONTENT, {
             ...SINGLE,
+            concurrency,
             contextualRetrieval: failingContext,
             largeDocumentPolicy: { ...policy(), maxEmbeddingBatchCount },
           }),

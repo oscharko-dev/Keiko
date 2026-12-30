@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
@@ -58,11 +59,12 @@ describe("mutation measurement diagnostics", () => {
     const pid = process.pid;
     const otherParent = pid + 1;
     const ps = [
-      `${otherParent} 0 65536`,
-      `${pid} ${otherParent} 1024`,
-      `${pid + 2} ${pid} 2048`,
-      `${pid + 3} ${pid + 2} 4096`,
-      `${pid + 4} ${otherParent} 7168`,
+      `${otherParent} 0 65536 99.0`,
+      `${pid} ${otherParent} 1024 5.2`,
+      `${pid + 2} ${pid} 2048 100.0`,
+      `${pid + 3} ${pid + 2} 4096 81.7`,
+      `${pid + 4} ${otherParent} 7168 100.0`,
+      "read error",
     ];
     const spawn = vi
       .fn()
@@ -80,7 +82,10 @@ describe("mutation measurement diagnostics", () => {
         JSON.parse(line.slice("mutation-part-load: ".length)),
       );
       expect(samples).toEqual([
-        expect.objectContaining({ stage: "start", processTree: { processes: 3, rssMiB: 7 } }),
+        expect.objectContaining({
+          stage: "start",
+          processTree: { processes: 3, rssMiB: 7, cpuPercent: 187 },
+        }),
         { stage: "plan", mutants: 2, staticMutants: 1, estimatedTestMs: 3 },
         expect.objectContaining({ stage: "finish", processTree: null }),
       ]);
@@ -119,6 +124,19 @@ describe("the parts of the security mutation scope", () => {
         );
       }
     }
+  });
+
+  it("lists no source that only passes on another module", () => {
+    // Stryker writes no mutants for a file of imports and re-exports, and a part whose report
+    // misses a listed file counts as not measured.
+    const passesOn = (path) =>
+      ts
+        .createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest)
+        .statements.every((node) => ts.isImportDeclaration(node) || ts.isExportDeclaration(node));
+    const listed = [GENERAL_CONFIG, DEBUG_LAUNCH_CONFIG]
+      .flatMap((path) => config(path).mutate)
+      .map((pattern) => sliceOf(pattern).path);
+    expect(listed.filter(passesOn)).toEqual([]);
   });
 
   it("leaves out only the tests named here and those that see no mutated source", () => {
@@ -175,6 +193,20 @@ describe("the parts of the security mutation scope", () => {
     expect(jsonReporter).toEqual({ fileName: partReport(id) });
     expect(mutate.length).toBeGreaterThan(0);
     expect(testFiles.length).toBeGreaterThan(0);
+  });
+
+  it("bounds the hosted debug workers and keeps every debug source whole on one machine", () => {
+    const strict = MUTATION_PARTS.filter((part) => part.config === DEBUG_LAUNCH_CONFIG);
+    const configs = strict.map((part) => partConfig(part));
+    const original = config(DEBUG_LAUNCH_CONFIG);
+    expect(configs.flatMap(({ mutate }) => mutate).toSorted()).toEqual(original.mutate.toSorted());
+    for (const settings of configs) {
+      expect(settings.concurrency).toBe("50%");
+      expect(settings.testFiles).toEqual(original.testFiles);
+      const weight = (files) =>
+        files.reduce((total, file) => total + readFileSync(file, "utf8").length, 0);
+      expect(weight(settings.mutate) * 4).toBeLessThan(weight(original.mutate));
+    }
   });
 
   it("deals the sources of an area to its machines by size", () => {
@@ -341,6 +373,25 @@ describe("security mutation suite runner", () => {
     writeReport("stores-1", reportOf([]));
     expect(run("--verdict")).toBe(NOT_MEASURED);
   });
+
+  it.each(["missing file", "empty mutant list", "wrong part"])(
+    "blocks both ratchets on incomplete debug evidence (%s)",
+    (gap) => {
+      expect(run()).toBe(0);
+      spawn.mockClear();
+      const id = "debug-launch-3";
+      const report = config(join(root, partReport(id)));
+      const sources = Object.keys(report.files);
+      expect(sources.length).toBeGreaterThan(1);
+      if (gap === "missing file")
+        report.files = Object.fromEntries(Object.entries(report.files).slice(1));
+      if (gap === "empty mutant list") report.files[sources[0]].mutants = [];
+      if (gap === "wrong part") writeReport("debug-launch-2", report);
+      writeReport(id, report);
+      expect(run("--verdict")).toBe(NOT_MEASURED);
+      expect(ratchets()).toEqual([]);
+    },
+  );
 
   it("calls a part green that measured, whatever it found", () => {
     expect(run("--part", "authority")).toBe(0);

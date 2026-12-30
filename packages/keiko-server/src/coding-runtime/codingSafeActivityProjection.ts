@@ -1,7 +1,6 @@
 import type { CodingAppSessionModelProgress } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { CODING_RUN_PAUSE_CREDIT_MAX_MS } from "./codingRunActiveClock.js";
 import type { ModelProgressStep } from "../chat-model-progress.js";
-import { createHash } from "node:crypto";
 import type {
   CodingSafeActivityFeed,
   CodingSafeActivityMessageAttachment,
@@ -14,6 +13,7 @@ import type {
   VerificationKind,
 } from "@oscharko-dev/keiko-contracts";
 import {
+  callIdDigest,
   countFailedCall,
   createToolFailureLedger,
   EXIT_CODE_CLASSES,
@@ -284,7 +284,7 @@ const NATIVE_TOOL_DENIED_TOOL_SET: ReadonlySet<string> = new Set(NATIVE_TOOL_DEN
  * OpenCode settled a native tool call with its closed `permission.rejected` error type. That token
  * is shared by every permission rejection: a configured rule (such as the mode-independent
  * `external_directory` deny), Keiko's policy hook replying `reject`, and a person pressing Deny. It
- * does not name the origin, so no field here claims one. A matching
+ * does not name the origin. Only a recorded approval outcome can refine the reason. A matching
  * `coding-runtime.native-policy.decided` line exists only when Keiko's policy hook made or relayed
  * the decision. Body-free: the closed tool class and a per-run count, never a path, command or the
  * upstream message.
@@ -302,6 +302,12 @@ const CODING_RUNTIME_NATIVE_TOOL_DENIED_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: true,
       values: [...NATIVE_TOOL_DENIED_TOOLS, "other"],
+    },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["permission-rejected", "approval-declined", "approval-expired"],
     },
     occurrenceCount: { type: "integer", dataClass: "count", required: true },
     callIdSha256: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
@@ -1430,6 +1436,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
         { correlationId: correlationIdOrUnknown(runId) },
         {
           tool: denial.tool,
+          reason: denial.reason,
           occurrenceCount: this.nativeToolDenialCount,
           callIdSha256: denial.callIdSha256,
         },
@@ -1884,6 +1891,7 @@ function appendReasoning(
 }
 
 interface NativeToolDenial {
+  readonly reason: "permission-rejected" | "approval-declined" | "approval-expired";
   readonly tool: string;
   readonly callIdSha256: string;
 }
@@ -1901,6 +1909,15 @@ function isOpenCodeDenial(
   return signal.kind === "tool" && signal.state === "denied" && !keikoSignal(signal);
 }
 
+// A settled approval outcome on the held call names the cause; anything else is the permission check.
+function nativeDenialReason(held: CodingSafeActivityTool | undefined): NativeToolDenial["reason"] {
+  if (held?.state !== "denied" && held?.state !== "cancelled") return "permission-rejected";
+  const cause = held.presentation?.refusalCause;
+  return cause === "approval-declined" || cause === "approval-expired"
+    ? cause
+    : "permission-rejected";
+}
+
 // An update from OpenCode itself (it names a message and carries no verdict of Keiko's) that
 // settles a call as denied reports a permission rejection, whatever its origin.
 function newNativeToolDenial(
@@ -1913,6 +1930,7 @@ function newNativeToolDenial(
   );
   const tool = signal.tool ?? existing?.tool ?? "";
   return {
+    reason: nativeDenialReason(existing),
     tool: NATIVE_TOOL_DENIED_TOOL_SET.has(tool) ? tool : "other",
     callIdSha256: callIdDigest(signal.callId),
   };
@@ -2305,10 +2323,6 @@ function knownToolName(
     ({ callId }) => callId === signal.callId,
   );
   return call?.tool ?? "";
-}
-
-function callIdDigest(callId: string): string {
-  return createHash("sha256").update("keiko.safe-activity.call.v1\0").update(callId).digest("hex");
 }
 
 function supersededRestatement(

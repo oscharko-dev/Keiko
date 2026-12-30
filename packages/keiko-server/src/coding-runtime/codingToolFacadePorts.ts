@@ -540,11 +540,13 @@ export interface CodingToolNativeVerificationHooks {
    * Opens the staged candidate's commit proof when a check line is admitted, as the governed
    * verifier opens it before its run (#3907 AC3); absent when the run has no verified commit.
    */
-  readonly commitProof?: (() => CodingToolNativeCommitProof | undefined) | undefined;
+  readonly commitProof?: (() => CodingToolNativeCommitProof | "busy" | undefined) | undefined;
 }
 
 /** A commit proof a native check line opened at admission, settled once by its outcome. */
 export interface CodingToolNativeCommitProof {
+  /** A terminal event with no attributable check result, or the end of the owned runtime. */
+  readonly discard?: () => void;
   /** The line ran and reported its own status: the checks it proved, or the one that failed. */
   readonly settle: (outcome: CodingToolNativeCommitProofOutcome) => void;
 }
@@ -580,8 +582,14 @@ export interface CodingToolNativeSettlementFacet {
    * `resources` are its admitted command line, from which a pass also credits the other checks it ran.
    */
   readonly verificationAdmitted?:
-    | ((call: CodingToolNativeCall, kind: VerificationKind, resources?: readonly string[]) => void)
+    | ((
+        call: CodingToolNativeCall,
+        kind: VerificationKind,
+        resources?: readonly string[],
+      ) => "busy" | undefined)
     | undefined;
+  /** Retire calls left without a terminal event only after the runtime has been reaped. */
+  readonly verificationStopped?: () => void;
   /** A human refused a native verification command: no later pass of an older one clears it. */
   readonly verificationDenied?: (() => void) | undefined;
   /**

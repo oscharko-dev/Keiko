@@ -1,4 +1,13 @@
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -11,6 +20,7 @@ import {
   packageSourceFileReader,
   pipConfigPaths,
   readNpmConfigFiles,
+  readPackageSettings,
   readPackageSourceFile,
   readPythonConfigFiles,
   REFUSED_PACKAGE_SOURCE_FILE,
@@ -153,6 +163,61 @@ describe("package source file locations", () => {
 });
 
 describe("readPackageSourceFile", () => {
+  it.skipIf(process.platform === "win32")(
+    "reads a private sibling profile and refuses escapes, chains and dangling links",
+    () => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-source-link-")));
+      try {
+        const file = join(dir, ".npmrc");
+        const profile = join(dir, ".npmrc.office");
+        const text = "registry=https://office.example.test/\n";
+        writeFileSync(profile, text, { mode: 0o600 });
+        symlinkSync(".npmrc.office", file);
+        expect(readPackageSourceFile(file)).toBe(text);
+        expect(readPackageSettings(file, () => undefined, "master")).toBe(
+          REFUSED_PACKAGE_SOURCE_FILE,
+        );
+        const user = readNpmConfigFiles(
+          { ...linux({}), realHome: dir },
+          () => undefined,
+          readPackageSourceFile,
+        );
+        expect(user.user).toBe(text);
+        chmodSync(profile, 0o660);
+        expect(readPackageSourceFile(file)).toBe(REFUSED_PACKAGE_SOURCE_FILE);
+        chmodSync(profile, 0o600);
+        const duplicate = join(dir, "duplicate");
+        linkSync(profile, duplicate);
+        expect(readPackageSourceFile(file)).toBe(REFUSED_PACKAGE_SOURCE_FILE);
+        rmSync(duplicate);
+        const alias = join(dir, "alias");
+        symlinkSync(dir, alias, "dir");
+        expect(readPackageSourceFile(join(alias, ".npmrc"))).toBe(REFUSED_PACKAGE_SOURCE_FILE);
+        rmSync(profile);
+        writeFileSync(join(dir, ".npmrc.office.v2"), text);
+        symlinkSync(".npmrc.office.v2", profile);
+        expect(readPackageSourceFile(file)).toBe(REFUSED_PACKAGE_SOURCE_FILE);
+        rmSync(profile);
+        expect(readPackageSourceFile(file)).toBe(REFUSED_PACKAGE_SOURCE_FILE);
+        writeFileSync(profile, "x".repeat(PACKAGE_SOURCE_FILE_MAX_BYTES + 1), { mode: 0o600 });
+        expect(readPackageSourceFile(file)).toBe(REFUSED_PACKAGE_SOURCE_FILE);
+        rmSync(file);
+        rmSync(profile);
+        mkdirSync(join(dir, "project"));
+        writeFileSync(join(dir, "project", ".npmrc.office"), text);
+        symlinkSync(join("project", ".npmrc.office"), file);
+        expect(readPackageSourceFile(file)).toBe(REFUSED_PACKAGE_SOURCE_FILE);
+        rmSync(file);
+        writeFileSync(profile, text, { mode: 0o600 });
+        symlinkSync(profile, file);
+        mkdirSync(join(dir, ".git"));
+        expect(readPackageSourceFile(file)).toBe(REFUSED_PACKAGE_SOURCE_FILE);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("reads a regular file, leaves an absent one out and refuses oversized, linked and folder entries", () => {
     const dir = mkdtempSync(join(tmpdir(), "keiko-package-source-"));
     try {

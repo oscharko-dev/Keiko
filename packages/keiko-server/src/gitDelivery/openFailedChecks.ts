@@ -139,6 +139,34 @@ function afterPass(failure: OpenFailure, state: CheckState): OpenFailure | undef
 // Keep the server-wide limit on detailed records. Only a checkout which actually lost
 // detail retains an overflow marker. No workspace paths appear in evidence.
 export class OpenFailedChecks {
+  // Shared by runs on this checkout. Only verification and commit exclude each other.
+  private readonly checks = new Map<string, Set<object>>();
+  private readonly committing = new Map<string, object>();
+
+  public busy(checkout: string): boolean {
+    return this.checks.has(checkout) || this.committing.has(checkout);
+  }
+
+  public admitCheck(checkout: string): (() => void) | undefined {
+    if (this.committing.has(checkout)) return undefined;
+    const checks = this.checks.get(checkout) ?? new Set<object>();
+    this.checks.set(checkout, checks);
+    const token = {};
+    checks.add(token);
+    return (): void => {
+      if (checks.delete(token) && checks.size === 0) this.checks.delete(checkout);
+    };
+  }
+
+  public admitCommit(checkout: string): (() => void) | undefined {
+    if (this.busy(checkout)) return undefined;
+    const token = {};
+    this.committing.set(checkout, token);
+    return (): void => {
+      if (this.committing.get(checkout) === token) this.committing.delete(checkout);
+    };
+  }
+
   private failures: readonly OpenFailure[] = [];
   private readonly dropped = new Map<string, Set<VerificationKind>>();
 

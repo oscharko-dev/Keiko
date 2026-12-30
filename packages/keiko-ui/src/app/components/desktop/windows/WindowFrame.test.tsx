@@ -1943,6 +1943,30 @@ describe("WindowFrame content zoom controls", () => {
     expect(confirmConnect).not.toHaveBeenCalled();
   });
 
+  it.each(["editor", "chatHistory", "chat"] as const)(
+    "keeps %s mounted in a compact workspace smaller than its preferred size",
+    (type) => {
+      const { container } = render(
+        <WindowFrame
+          win={{ ...appWindow({ type, w: 248, h: 164 }), compactFrame: true }}
+          top
+          connState={null}
+          linkRevision={0}
+          api={api()}
+          wsRef={createRef<HTMLElement>()}
+        />,
+      );
+      expect(container.querySelector(".win-body")).not.toHaveAttribute("data-mode", "tiny");
+      expect(container.querySelector(".win-frame-clip")).toHaveStyle({ overflow: "auto" });
+      // The content takes the frame's own width, so nothing runs out of a 320 px screen. Only the
+      // height keeps the type's minimum and scrolls.
+      const content = container.querySelector<HTMLElement>(".win-content-zoom");
+      expect(content).toHaveStyle({ transform: "scale(1)", minWidth: "0px" });
+      expect(Number.parseFloat(content?.style.width ?? "")).toBeLessThanOrEqual(248);
+      expect(Number.parseFloat(content?.style.minHeight ?? "")).toBeGreaterThan(164);
+    },
+  );
+
   it("renders the compact too-small state instead of mounting unusable content", () => {
     render(
       <WindowFrame

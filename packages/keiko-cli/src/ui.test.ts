@@ -2,7 +2,8 @@ import { observedFailureQuery } from "../../../tests/support/observed-failure-qu
 import { ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
+import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 // The memory-vault path guard refuses any ancestor symlink, so macOS `os.tmpdir()`
 // (which sits under `/var/folders/...` → `/private/var/...`) must be resolved once
@@ -1340,6 +1341,38 @@ describe("runUiCli", () => {
       captured[0]?.store.close();
       captured[0]?.memoryVault?.close();
     } finally {
+      await removeFolder(cwd);
+      await removeFolder(stateDir);
+    }
+  });
+
+  it("refuses a custom UI data root inside the launch project outside .keiko", async () => {
+    const { io, err } = captureIo();
+    const cwd = await mkdtemp(join(REAL_TMPDIR, "keiko-ui-cli-data-root-"));
+    const stateDir = await mkdtemp(join(REAL_TMPDIR, "keiko-ui-cli-external-state-"));
+    const dataDir = join(cwd, "custom-ui");
+    const captured: UiHandlerDeps[] = [];
+    const deps: UiCliDeps = {
+      staticRoot,
+      hashesFile: join(staticRoot, "csp-hashes.json"),
+      cwd,
+      createServer: ({ handlerDeps }) => {
+        captured.push(handlerDeps);
+        return fakeServer({});
+      },
+    };
+    // The injected server resolves its defaults from the named node:os export.
+    const home = vi.spyOn(os, "homedir").mockReturnValue(stateDir);
+    syncBuiltinESMExports();
+    try {
+      const env = { KEIKO_STATE_DIR: stateDir, KEIKO_UI_DATA_DIR: dataDir };
+      expect(await runUiCli([], io, env, deps)).toBe(2);
+      expect(err.join("")).toContain("UI database path must not be inside a selected project");
+      expect(captured).toHaveLength(0);
+    } finally {
+      home.mockRestore();
+      syncBuiltinESMExports();
+      closeHandlerDeps(captured[0]);
       await removeFolder(cwd);
       await removeFolder(stateDir);
     }

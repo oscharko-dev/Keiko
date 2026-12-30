@@ -150,6 +150,7 @@ const GOVERNED_VERIFICATION_REASON_CODES = [
   "verification-authority-revoked",
   "verification-verifier-unsupported",
   "verification-plan-changed",
+  "checkout-busy",
   "VERIFICATION_FAILED",
   "VERIFICATION_TIMED_OUT",
   "VERIFICATION_RESOURCE_EXCEEDED",
@@ -613,6 +614,7 @@ const VERIFICATION_OUTCOME_BY_REASON: ReadonlyMap<string, CodingSafeActivityVeri
     ["PROJECT_NOT_FOUND", "runner-refused"],
     ["verification-verifier-unsupported", "runner-refused"],
     ["verification-plan-changed", "runner-refused"],
+    ["checkout-busy", "runner-refused"],
     ["VERIFICATION_FAILED", "failed-check"],
   ]);
 
@@ -1493,6 +1495,8 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
   verification: {
     // ADR-0124 D6: the person approved the command lines the card showed; the project planned
     // something else when the call ran, so nothing ran.
+    "checkout-busy":
+      "A commit is in progress in this checkout. Wait for it to finish, then retry verification.",
     "verification-plan-changed":
       "The project changed after the person approved this verification, so the commands it would run are no longer the ones they saw, and nothing ran. Call the same verifier again so the person can approve the current commands; do not work around it or run the check another way.",
     WORKSPACE_TRUST_REQUIRED:

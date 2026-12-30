@@ -2874,6 +2874,7 @@ function finalizeComposedRun(
   run: PreparedRun,
   settlement?: OpenCodeLifecycleSettlement,
 ): void {
+  input.toolFacade.nativeSettlement?.verificationStopped?.();
   releaseNativeToolWrites(run);
   keepMcpCredentials(input, run);
   retainOnDispose(input, run, settlement);
@@ -6318,6 +6319,22 @@ function admittedNativeOutcome(outcome: OpenCodeNativePolicyOutcome): boolean {
   return outcome === "allowed" || outcome === "approved";
 }
 
+function prepareNativeEffect(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  deps: ToolBridgeExecutionDeps,
+  classification: OpenCodeNativeActionClassification,
+  proof: CodingGitHubReviewProof | undefined,
+): NativePolicySettlement | undefined {
+  const verification: { check: NativeWriteAdmission } = { check: "admitted" };
+  const write = admitNativeWorkspaceWrite(run, request, classification, () => {
+    if (!prepareNativeMcpMutation(run, request, deps, proof)) return false;
+    verification.check = noteAdmittedVerification(run, deps, request);
+    return verification.check === "admitted";
+  });
+  return nativeWriteRefusal(verification.check === "admitted" ? write : verification.check);
+}
+
 async function settleNativePolicyOutcome(
   run: PreparedRun,
   decision: OpenCodeNativePolicyDecision,
@@ -6353,17 +6370,19 @@ async function settleNativePolicyOutcome(
       authority: { reason: admission.reason },
       ...carried,
     };
-  const write = admitNativeWorkspaceWrite(run, request, decision.classification, () =>
-    prepareNativeMcpMutation(run, request, deps, decided.githubReviewProof),
+  const refused = prepareNativeEffect(
+    run,
+    request,
+    deps,
+    decision.classification,
+    decided.githubReviewProof,
   );
-  const refused = nativeWriteRefusal(write);
   if (refused !== undefined) return { ...refused, ...carried };
   noteAdmittedEditTargets(run, request);
   noteAdmittedEditEvidence(run, request, decision.classification, {
     deps,
     sessionRelation,
   });
-  noteAdmittedVerification(run, deps, request);
   return { outcome, authority: { charge: admission.charge }, ...carried };
 }
 
@@ -6745,19 +6764,22 @@ function noteAdmittedVerification(
   run: PreparedRun,
   deps: ToolBridgeExecutionDeps,
   request: OpenCodeNativePolicyRequest,
-): void {
+): NativeWriteAdmission {
   const kind = nativeVerificationKind(run, request);
-  if (kind === undefined || request.source === undefined) return;
+  if (kind === undefined) return "admitted";
+  if (request.source === undefined) return "authority-refused";
+  const check = deps.facade.nativeSettlement?.verificationAdmitted?.(
+    { messageId: request.source.messageID, callId: request.source.id },
+    kind,
+    request.resources,
+  );
+  if (check === "busy") return "workspace-busy";
   run.verificationCalls ??= new Set();
   rememberKey(
     run.verificationCalls,
     openCodeNativeCallKey(request.source.messageID, request.source.id),
   );
-  deps.facade.nativeSettlement?.verificationAdmitted?.(
-    { messageId: request.source.messageID, callId: request.source.id },
-    kind,
-    request.resources,
-  );
+  return "admitted";
 }
 
 /** The most admitted plan-note edits a run remembers until the runtime reports them settled. */

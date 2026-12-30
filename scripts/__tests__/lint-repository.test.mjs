@@ -21,6 +21,7 @@ import {
   FIRST_LEG_PARTITIONS,
   PEAK_RSS_BUDGET_BYTES,
   SPLIT_PACKAGE_DIRECTORIES,
+  SPLIT_ROOT_DIRECTORIES,
   forwardedArgs,
   globalIgnores,
   legPartitions,
@@ -59,7 +60,7 @@ describe("lint partitions", () => {
   });
 
   it("gives every package its own partition and lints the rest of the repository once", () => {
-    const partitions = lintPartitions(["keiko-tools", "keiko-contracts"], []);
+    const partitions = lintPartitions(["keiko-tools", "keiko-contracts"], [], []);
 
     expect(partitions).toStrictEqual([
       { label: "packages/keiko-contracts", args: ["packages/keiko-contracts"] },
@@ -78,7 +79,7 @@ describe("lint partitions", () => {
   });
 
   it("skips a package the root config ignores as a whole and does not exclude it a second time", () => {
-    const partitions = lintPartitions(["keiko-ui", "keiko-server"], ["packages/keiko-ui/**"]);
+    const partitions = lintPartitions(["keiko-ui", "keiko-server"], ["packages/keiko-ui/**"], []);
 
     expect(partitions.map((partition) => partition.label)).toStrictEqual([
       "packages/keiko-server/src/coding-runtime",
@@ -110,6 +111,38 @@ describe("lint partitions", () => {
     ]);
   });
 
+  // a8afea41: the root partition peaked at 12,886,700,032 bytes, above its budget. The end-to-end
+  // servers load a type program of their own size, so they are linted apart. Whatever is not carved,
+  // a folder added later included, stays in the root partition.
+  it("carves directories out of the root partition and leaves everything else in it", () => {
+    const partitions = lintPartitions(["keiko-tools"], [], ["tests/e2e/servers"]);
+
+    expect(partitions.slice(1)).toStrictEqual([
+      { label: "tests/e2e/servers", args: ["tests/e2e/servers"] },
+      {
+        label: "repository root",
+        args: [
+          ".",
+          "--ignore-pattern",
+          "packages/keiko-tools/**",
+          "--ignore-pattern",
+          "tests/e2e/servers/**",
+        ],
+      },
+    ]);
+  });
+
+  it("lints the end-to-end servers of this repository apart from the root partition", () => {
+    const partitions = lintPartitions(workspacePackages(process.cwd()), globalIgnores(config));
+
+    expect(SPLIT_ROOT_DIRECTORIES).toStrictEqual(["tests/e2e/servers"]);
+    for (const dir of SPLIT_ROOT_DIRECTORIES) {
+      expect(existsSync(join(process.cwd(), dir))).toBe(true);
+      expect(partitions.map(({ label }) => label)).toContain(dir);
+      expect(partitions.at(-1)?.args).toContain(`${dir}/**`);
+    }
+  });
+
   it("carves only directories that exist, so a rename cannot silently drop a split", () => {
     for (const [dir, carved] of Object.entries(SPLIT_PACKAGE_DIRECTORIES))
       for (const sub of carved) expect(existsSync(join(process.cwd(), dir, sub))).toBe(true);
@@ -133,14 +166,15 @@ describe("lint partitions", () => {
     expect(labels).toContain("packages/keiko-server (remainder)");
     expect(labels).not.toContain("packages/keiko-server");
     expect(labels).not.toContain("packages/keiko-ui");
-    const extraPartitions = Object.values(SPLIT_PACKAGE_DIRECTORIES).flat().length;
+    const extraPartitions =
+      Object.values(SPLIT_PACKAGE_DIRECTORIES).flat().length + SPLIT_ROOT_DIRECTORIES.length;
     expect(labels).toHaveLength(names.length + extraPartitions);
     expect(new Set(labels).size).toBe(labels.length);
   });
 
   it("runs every partition and names each one that failed", () => {
     const seen = [];
-    const failed = runPartitions(lintPartitions(["a", "b"], []), (args) => {
+    const failed = runPartitions(lintPartitions(["a", "b"], [], []), (args) => {
       seen.push(args[0]);
       return args[0] === "packages/a" ? 1 : 0;
     });

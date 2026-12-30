@@ -18,6 +18,7 @@ import type {
   RuntimeGitService,
 } from "../gitDelivery/runtimeGitService.js";
 import type {
+  VerificationAttemptLease,
   VerificationTicketOutcome,
   VerifiedCommitService,
 } from "../gitDelivery/verifiedCommitTypes.js";
@@ -2334,6 +2335,22 @@ type VerificationAttemptScope = VerificationCheckScope & {
   readonly checkTargets: ProjectCheckTargets;
 };
 
+function reserveCheck(
+  input: ProductionManagedWorktreeToolInput,
+): VerificationAttemptLease | "busy" | undefined {
+  return input.verifiedCommitService?.reserveVerification?.(input.workspaceRoot);
+}
+
+function revokedAttempt(
+  input: ProductionManagedWorktreeToolInput,
+  condition: VerificationLivenessRefusal,
+): RefusedAttempt {
+  return {
+    outcome: "refused",
+    result: verificationPortRefusal(input, "verification-authority-revoked", condition),
+  };
+}
+
 /**
  * One whole attempt at the verification effect, extracted so it can be made a second time after an
  * operator's package-script trust decision. Extracting it rather than retrying `runToReport` alone
@@ -2356,12 +2373,13 @@ async function runVerificationAttempt(
   // Built on demand, never in advance: `verificationPortRefusal` EMITS the refusal diagnostic as a
   // side effect, so materialising it up front would report a revoked authority on every attempt
   // that then succeeded.
-  const revoked = (condition: VerificationLivenessRefusal): RefusedAttempt => ({
-    outcome: "refused",
-    result: verificationPortRefusal(input, "verification-authority-revoked", condition),
-  });
+  const revoked = (condition: VerificationLivenessRefusal): RefusedAttempt =>
+    revokedAttempt(input, condition);
+  const lease = reserveCheck(input);
+  if (lease === "busy") return verificationBusy(input);
   try {
-    const begun = await beginCandidateVerification(input);
+    const begun = await beginCandidateVerification(input, lease);
+    if (begun?.kind === "busy") return verificationBusy(input);
     const beforeRun = verificationLivenessRefusal(input, guard, signal);
     if (beforeRun !== undefined) return revoked(beforeRun);
     const runInput = verificationRunInput(
@@ -2389,6 +2407,8 @@ async function runVerificationAttempt(
   } catch (error) {
     const refusal = verificationLivenessRefusal(input, guard, signal);
     return refusal === undefined ? failedVerificationAttempt(input, error) : revoked(refusal);
+  } finally {
+    lease?.release();
   }
 }
 
@@ -3031,10 +3051,17 @@ type CandidateVerificationStart =
   | VerificationTicketOutcome
   | { readonly kind: "proof-unavailable"; readonly cause: CommitProofUnavailableCause };
 
+function verificationBusy(input: ProductionManagedWorktreeToolInput): RefusedAttempt {
+  emitVerificationDiagnostic(input, "checkout-busy", "verification-refused");
+  return { outcome: "refused", result: { status: "failed", reasonCode: "checkout-busy" } };
+}
+
 async function beginCandidateVerification(
   input: ProductionManagedWorktreeToolInput,
+  lease?: VerificationAttemptLease,
 ): Promise<CandidateVerificationStart | undefined> {
   try {
+    if (lease !== undefined) return await lease.begin();
     return await input.verifiedCommitService?.beginVerification();
   } catch (error) {
     return { kind: "proof-unavailable", cause: recordCommitProofFailure(input, "begin", error) };
@@ -3498,7 +3525,7 @@ function nativeVerificationHooks(
           : undefined,
         input.windowsMappedShell,
       ),
-    commitProof: (): CodingToolNativeCommitProof | undefined =>
+    commitProof: (): CodingToolNativeCommitProof | "busy" | undefined =>
       nativeCommitProof(input, checkTargets),
   };
 }
@@ -3514,13 +3541,18 @@ function nativeVerificationHooks(
 function nativeCommitProof(
   input: ProductionManagedWorktreeToolInput,
   checkTargets: ProjectCheckTargets,
-): CodingToolNativeCommitProof | undefined {
+): CodingToolNativeCommitProof | "busy" | undefined {
   if (input.verifiedCommitService === undefined) return undefined;
   const editRevision = input.verificationRevision?.();
   // Taken before the ticket's Git read: the shell line does not wait for it.
   const admittedAtMs = checkOrderNowMs();
-  const opened = openNativeCommitProof(input);
+  const lease = reserveCheck(input);
+  if (lease === "busy") return "busy";
+  const opened = openNativeCommitProof(input, lease);
   return {
+    discard: (): void => {
+      lease?.release();
+    },
     settle: (outcome): void => {
       const { checkScopeDigest } = outcome;
       void settleNativeCommitProof(input, opened, outcome, {
@@ -3528,15 +3560,20 @@ function nativeCommitProof(
         editRevision,
         admittedAtMs,
         arrivedAtMs: () => outcome.arrivedAtMs,
-      });
+      })
+        .catch((error: unknown) => {
+          recordCommitProofFailure(input, "complete", error);
+        })
+        .finally(() => lease?.release());
     },
   };
 }
 
 async function openNativeCommitProof(
   input: ProductionManagedWorktreeToolInput,
+  lease: VerificationAttemptLease | undefined,
 ): Promise<{ readonly begun: CandidateVerificationStart | undefined; readonly atMs: number }> {
-  const begun = await beginCandidateVerification(input);
+  const begun = await beginCandidateVerification(input, lease);
   return { begun, atMs: Date.now() };
 }
 

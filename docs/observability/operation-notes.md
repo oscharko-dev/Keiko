@@ -1265,6 +1265,11 @@ scan still fails the search (`scope-denied`). The projection reads, redacts and 
 once, however many hits it holds and however the ranked hits of several files interleave, and holds
 one file at a time.
 
+The `startupMs` on `security.java-parser.worker-started` includes grammar loading and the first
+parse and tree projection of a fixed class. The worker reports readiness before it accepts caller
+text. A probe failure is a `start-failed` retirement. The probe is excluded from `parseCount`,
+which counts submitted inputs, including the last attempt on a deadline.
+
 `coding-runtime.tool.failed` records one line per tool call that failed, under the run's id, also
 for a call the bounded feed had no room for; a call an explicit Stop or takeover cancelled is not a
 failure and writes no line (the `interrupted` event above counts those). The line carries the closed `failureOrigin` (`keiko-refused`, `command-failed`, `tool-error`, `timed-out`,
@@ -1281,6 +1286,15 @@ id never reach the log; the Workbench row shows them, after the credential floor
 told apart by a digest held in memory only. A verification or Git step keeps its own outcome
 operations and has no failure origin. `keiko support analyze` therefore shows a run's pattern, for
 example twelve command failures and no Keiko refusal.
+
+`coding-runtime.native-tool.denied` records one native permission rejection per call.
+The closed `reason` is `approval-declined` or `approval-expired` when the call already carries
+that decision. Otherwise `permission-rejected` identifies the runtime's permission check.
+Use the run correlation and `callIdSha256` to find every `coding-runtime.native-policy.decided`
+for that call, including an external directory check before a shell check. Read the denying
+decision's `outcome` and any `authorityReason` there. A decision without a tool source has no
+call digest. If the denial has no matching decision, the originating rule is unproven.
+The digest covers only the tool call id. Neither event includes the command or the runtime message.
 
 `coding-runtime.native-policy.decided` records each native policy decision under the run's id. Besides
 the `permission` class the runtime asked about (an `edit` permission covers edit, write and patch;

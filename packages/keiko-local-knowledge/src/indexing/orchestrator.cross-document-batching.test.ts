@@ -19,6 +19,7 @@ import type { KnowledgeLogEvent, KnowledgeLogSink } from "../knowledge-log.js";
 import { createDefaultParserRegistry } from "../parsers/index.js";
 import { addSourceToCapsule } from "../source-lifecycle.js";
 import { deterministicVector } from "./_support.js";
+import { BATCH_TOKEN_CAP } from "./embedding-batcher.js";
 import { selectJobById } from "./job-persist.js";
 import { EMBEDDING_GATEWAY_UNAVAILABLE_CODE, runIndexingJob } from "./orchestrator.js";
 import type { IndexingEvent, IndexingOptions } from "./types.js";
@@ -415,6 +416,34 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(startedLines(run.logs).some((line) => line.extra?.isolationRetry === true)).toBe(false);
   });
 
+  it("honours cancellation between a partly stored transient flush and settlement", async () => {
+    const controller = new AbortController();
+    const recorded = recordingAdapter((inputs) =>
+      inputs.some((input) => input.includes("LOST")) ? { ok: false, kind: "timeout" } : undefined,
+    );
+    const run = await indexFiles(
+      { ...shortFiles(4), "x.txt": "LOST.", "y.txt": "LOST too." },
+      recorded.adapter,
+      {
+        batchSize: 2,
+        concurrency: 2,
+        signal: controller.signal,
+        logSink: {
+          write: (line) => {
+            if (line.op === "embedding.batch.completed" && recorded.calls.length === 3)
+              controller.abort();
+          },
+        },
+      },
+    );
+    expect(controller.signal.aborted).toBe(true);
+    expect(recorded.calls).toEqual([2, 2, 2]);
+    expect(run.events.at(-1)?.kind).toBe("job-cancelled");
+    expect(run.failedInJobRow).toBe(0);
+    expect(run.vectorsOf("doc-002.txt")).toBe(1);
+    expect(run.vectorsOf("x.txt")).toBe(0);
+  });
+
   it("embeds nothing more once the run is cancelled with documents still waiting", async () => {
     const controller = new AbortController();
     const recorded = recordingAdapter();
@@ -472,6 +501,41 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
 
   // CodeRabbit on #4831: a shared call the gateway answered with a deterministic rejection left the
   // inherited outage streak standing, so one timed-out retry alone tripped the breaker.
+  it("resets the breaker when a retry alone answers midway through the group", async () => {
+    const recorded = recordingAdapter((inputs) => {
+      if (inputs.length > 1) return { ok: false, kind: "invalid-response" };
+      return inputs[0]?.includes("ANSWER") ? undefined : { ok: false, kind: "timeout" };
+    });
+    const files = {
+      ...shortFiles(4),
+      "x-answer.txt": "ANSWER midway.",
+      "y-slow.txt": "Another timeout.",
+      "z-slow.txt": "Last timeout.",
+    };
+    const run = await indexFiles(files, recorded.adapter, { batchSize: 8 });
+    expect(recorded.calls).toEqual([7, 1, 1, 1, 1, 1, 1, 1]);
+    expect(run.vectorsOf("x-answer.txt")).toBe(1);
+    expect(run.failedInJobRow).toBe(6);
+  });
+
+  it("stops the remaining isolation calls when a retry is cancelled", async () => {
+    const controller = new AbortController();
+    const recorded = recordingAdapter((inputs) => {
+      if (inputs.length > 1) return { ok: false, kind: "invalid-response" };
+      if (inputs[0]?.includes("STOP")) controller.abort();
+      return undefined;
+    });
+    const run = await indexFiles(
+      { "a.txt": "First.", "b.txt": "STOP here.", "c.txt": "Never sent alone." },
+      recorded.adapter,
+      { batchSize: 4, signal: controller.signal },
+    );
+    expect(recorded.calls).toEqual([3, 1, 1]);
+    expect(run.vectorsOf("a.txt")).toBe(1);
+    expect(run.vectorsOf("c.txt")).toBe(0);
+    expect(run.events.at(-1)?.kind).toBe("job-cancelled");
+  });
+
   it("resets the inherited outage streak when the gateway answers a shared call", async () => {
     const recorded = recordingAdapter((inputs) => {
       if (inputs.some((input) => input.includes(POISON)))
@@ -505,17 +569,19 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
       if (inputs.length === 1) return { ok: false, kind: "timeout" };
       return undefined;
     });
-    // One flush of 64 single-chunk documents near the chunk limit exceeds one request's token
-    // budget, so it takes two requests: the first carries the poisoned document, the second answers.
-    const body = (index: number): string =>
-      `Document ${String(index)}: ${Array.from({ length: 330 }, () => "alpha").join(" ")}`;
+    // The estimator charges one token per Han character. With the document labels, the
+    // last two or more documents need a second shared request, below the character cap.
+    const size = 64;
+    const padding = "文".repeat(Math.ceil(BATCH_TOKEN_CAP / (size - 2)));
+    const body = (index: number): string => `Document ${String(index)}: ${padding}`;
     const files: Record<string, string> = { "a-00-poison.txt": `${POISON} ${body(0)}` };
-    for (let index = 1; index < 64; index += 1)
+    for (let index = 1; index < size; index += 1)
       files[`a-${String(index).padStart(2, "0")}.txt`] = body(index);
-    const run = await indexFiles(files, recorded.adapter, { batchSize: 64 });
+    const run = await indexFiles(files, recorded.adapter, { batchSize: size });
     const [first, second] = recorded.calls;
     expect(first).toBeGreaterThan(1);
-    expect((first ?? 0) + (second ?? 0)).toBe(64);
+    expect(second).toBeGreaterThan(1);
+    expect((first ?? 0) + (second ?? 0)).toBe(size);
     expect(run.vectorsOf("a-63.txt")).toBe(1);
     const terminal = run.events.at(-1);
     expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
@@ -546,6 +612,31 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
         .filter((line) => line.op === "indexing.document.failed")
         .map((line) => line.extra?.consecutiveTransientEmbedFailures);
     }
+
+    it("retries only the missing passages of a partly answered shared flush", async () => {
+      const retried: string[] = [];
+      const recorded = recordingAdapter((inputs) => {
+        if (inputs.length === 1) retried.push(...inputs);
+        if (inputs.length > 1 && inputs.some((input) => input.includes("LOST"))) {
+          return { ok: false, kind: "invalid-response" };
+        }
+        return undefined;
+      });
+      const run = await indexFiles(
+        {
+          "0-warm-up.txt": passages("warm-up", ["KEPT", "KEPT"]),
+          "a.txt": passages("long", ["KEPT", "KEPT", "LOST"]),
+          "b.txt": passages("short", ["LOST"]),
+        },
+        recorded.adapter,
+        slots,
+      );
+      expect(recorded.calls).toEqual([2, 2, 2, 1, 1]);
+      expect(retried.filter((input) => input.includes("LOST"))).toHaveLength(2);
+      expect(run.vectorsOf("a.txt")).toBe(3);
+      expect(run.vectorsOf("b.txt")).toBe(1);
+      expect(run.failedInJobRow).toBe(0);
+    });
 
     it.each([
       // [a1 a2] answered, [a3 b1] lost: the partly answered document settles first.

@@ -291,10 +291,14 @@ interface ResolvedRetry {
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
+function retryOption(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+}
+
 function resolveRetry(retry: EmbedBatchOptions["retry"]): ResolvedRetry {
   return {
-    maxRetries: retry?.maxRetries ?? DEFAULT_EMBED_MAX_RETRIES,
-    baseDelayMs: retry?.baseDelayMs ?? DEFAULT_EMBED_BASE_DELAY_MS,
+    maxRetries: retryOption(retry?.maxRetries, DEFAULT_EMBED_MAX_RETRIES),
+    baseDelayMs: retryOption(retry?.baseDelayMs, DEFAULT_EMBED_BASE_DELAY_MS),
     sleep: retry?.sleep ?? defaultSleep,
   };
 }
@@ -374,7 +378,7 @@ async function embedChunkWithRetry(
 const BATCH_ITEM_CAP = 96;
 const BATCH_CHAR_CAP = 120_000;
 const QWEN3_EMBEDDING_INPUT_TOKEN_CAP = 32_000;
-const BATCH_TOKEN_CAP = 30_000;
+export const BATCH_TOKEN_CAP = 30_000;
 
 function requestItemCap(maxItemsPerRequest: number | undefined): number {
   if (maxItemsPerRequest === undefined) return BATCH_ITEM_CAP;

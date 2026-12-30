@@ -108,6 +108,20 @@ describe("lexicalGroupCoverage properties", () => {
           identifying: lexicalGroupWeight(1, 50),
           absent: 0,
         };
+        // Missing weights use the unit weight. Surplus entries have no corresponding term.
+        const shortened = weights.groups.slice(0, -1);
+        const padded = { ...weights, groups: [...shortened, 1] };
+        const expected = lexicalGroupMatch(passage, groups, padded);
+        expect(lexicalGroupMatch(passage, groups, { ...weights, groups: shortened })).toEqual(
+          expected,
+        );
+        const surplus = { ...weights, groups: [...padded.groups, 100] };
+        expect(lexicalGroupMatch(passage, groups, surplus)).toEqual(expected);
+        expect(expected.coverage).toBeGreaterThanOrEqual(expected.share);
+        expect(expected.coverage).toBeLessThanOrEqual(1);
+        expect(
+          lexicalGroupCoverage(`${passage} ${addition}`, groups, padded),
+        ).toBeGreaterThanOrEqual(expected.coverage);
         const match = lexicalGroupMatch(passage, groups, weights);
         const grown = lexicalGroupMatch(`${passage} ${addition}`, groups, weights);
         expect(match.coverage).toBe(lexicalGroupCoverage(passage, groups, weights));
@@ -117,6 +131,9 @@ describe("lexicalGroupCoverage properties", () => {
         expect(lexicalGroupMatch(question, groups, weights).heldShare).toBeCloseTo(1, 12);
         // Without weights every group counts alike, and all three numbers are that one share.
         const plain = lexicalGroupMatch(passage, groups);
+        const plainGrown = lexicalGroupMatch(`${passage} ${addition}`, groups);
+        expect(plainGrown.heldShare).toBeGreaterThanOrEqual(plain.heldShare);
+        expect(plainGrown.coverage).toBeLessThanOrEqual(1);
         expect(plain).toEqual({
           coverage: match.share,
           heldShare: match.share,
@@ -130,6 +147,13 @@ describe("lexicalGroupCoverage properties", () => {
           Math.max(match.share, match.heldShare),
         );
         expect(inexpressible.heldShare).toBe(match.heldShare);
+        const withAbsent = lexicalGroupMatch(`${passage} ${addition}`, groups, {
+          ...weights,
+          absent: total / 2,
+        });
+        expect(withAbsent.coverage).toBeGreaterThanOrEqual(inexpressible.coverage);
+        expect(withAbsent.heldShare).toBeGreaterThanOrEqual(inexpressible.heldShare);
+        expect(withAbsent.heldShare).toBeLessThanOrEqual(withAbsent.coverage);
         if (match.coverage === 1 && match.heldShare < 1) saturatedApart += 1;
       },
     });

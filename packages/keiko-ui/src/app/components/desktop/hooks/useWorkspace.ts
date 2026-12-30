@@ -102,6 +102,7 @@ import {
   type WorkspaceCamera,
 } from "./useWorkspaceArrangement";
 import {
+  fitsFrontWindow,
   LARGEST_CANVAS_FACTOR,
   MIN_WORKSPACE_ZOOM,
   topZ,
@@ -2380,6 +2381,17 @@ function runArrowChordKey(
   handleArrowKey(setWins, r, { key: e.key, shift: e.shiftKey }, size, targetId);
 }
 
+// Geometry chords need an unlocked layout, an arrow key and room for more than the front window.
+function geometryChordApplies(
+  e: KeyboardEvent,
+  isLayoutLocked: UseKeyboardArgs["isLayoutLocked"],
+  rect: UseKeyboardArgs["rect"],
+): boolean {
+  if (isLayoutLocked() || !e.key.startsWith("Arrow")) return false;
+  const bounds = rect();
+  return bounds === null || !fitsFrontWindow({ w: bounds.width, h: bounds.height });
+}
+
 function useKeyboardCtrls({
   setWins,
   rect,
@@ -2422,7 +2434,7 @@ function useKeyboardCtrls({
         runContentZoomChord(e, setWins, zoomKey, targetId);
         return;
       }
-      if (isLayoutLocked() || !e.key.startsWith("Arrow")) return;
+      if (!geometryChordApplies(e, isLayoutLocked, rect)) return;
       // GEN-UI-KEYBOARD-009 — Cmd/Ctrl+Alt+Arrow snaps the focused window to a
       // half/maximized region (the keyboard equivalent of an edge/quadrant drag
       // snap). Checked before the move/resize branch below because it shares the

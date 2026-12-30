@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   LEXICAL_ANALYZER_KEY,
   analyzeLexicalText,
+  ftsPhrase,
   lexicalExactTerms,
   lexicalExactText,
   lexicalGroupCoverage,
@@ -156,6 +157,29 @@ describe("lexicalGroupCoverage", () => {
 
   // CodeRabbit on #4831: the keyword index folds Greek final sigma, so `μαιοσ` matched `ΜΑΙΟΣ`
   // there while coverage compared `μαιοσ` with JavaScript's `μαιος` and counted nothing.
+  it.each([
+    ["ΜΑΙΟΣ network", "μαιοσ cost"],
+    ["Straße 23", "Strasse Berlin"],
+    ["Toleranz 5 µm", "μm tolerance"],
+    ["rollout.config", "config missing"],
+  ])("credits the groups FTS holds in %j for %j", (passage, question) => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(
+        "CREATE VIRTUAL TABLE passages USING fts5(t, tokenize='unicode61 remove_diacritics 0')",
+      );
+      db.prepare("INSERT INTO passages(t) VALUES (?)").run(lexicalIndexedText(passage));
+      const match = db.prepare("SELECT rowid FROM passages WHERE passages MATCH ?");
+      const groups = lexicalQueryTermGroups(lexicalTextTokens(question));
+      const held = groups.filter((group) => match.get(group.terms.map(ftsPhrase).join(" OR ")));
+      expect(held.length).toBeGreaterThan(0);
+      expect(held.length).toBeLessThan(groups.length);
+      expect(lexicalGroupCoverage(passage, groups)).toBe(held.length / groups.length);
+    } finally {
+      db.close();
+    }
+  });
+
   it("counts a word the keyword index matched across Greek final sigma", () => {
     for (const spelling of ["μαιος", "μαιοσ", "ΜΑΙΟΣ"]) {
       const groups = lexicalQueryTermGroups(lexicalTextTokens(spelling));

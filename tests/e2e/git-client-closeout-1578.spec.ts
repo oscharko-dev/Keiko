@@ -1,3 +1,5 @@
+import type { GitRepositoryStatusResponse } from "@oscharko-dev/keiko-contracts";
+import { gitStatus } from "./support/git-status.js";
 import {
   assertBlockedPullRequestPolicy,
   assertPendingMergeChecks,
@@ -173,54 +175,36 @@ function projectBody(): Record<string, unknown> {
   };
 }
 
-function statusBody(): unknown {
-  return {
-    schemaVersion: "1",
-    // Without the draft owner the Git window keeps the commit fields locked.
-    commitDraftOwner: "a".repeat(64),
-    root: EVIDENCE_PROJECT_PATH,
-    repositoryRoot: EVIDENCE_PROJECT_PATH,
-    state: "available",
-    available: true,
-    branch: "main",
-    detached: false,
-    clean: false,
-    stagedCount: 1,
-    unstagedCount: 1,
-    untrackedCount: 1,
-    conflictedCount: 0,
-    changes: [
-      {
-        path: "src/app.ts",
-        indexStatus: " ",
-        worktreeStatus: "M",
-        staged: false,
-        unstaged: true,
-        untracked: false,
-        conflicted: false,
-      },
-      {
-        path: "src/new-feature.ts",
-        indexStatus: "A",
-        worktreeStatus: " ",
-        staged: true,
-        unstaged: false,
-        untracked: false,
-        conflicted: false,
-      },
-      {
-        path: "notes.txt",
-        indexStatus: "?",
-        worktreeStatus: "?",
-        staged: false,
-        unstaged: false,
-        untracked: true,
-        conflicted: false,
-      },
-    ],
-    truncated: false,
-    maxChanges: 500,
-  };
+function statusBody(): GitRepositoryStatusResponse {
+  return gitStatus(EVIDENCE_PROJECT_PATH, "main", [
+    {
+      path: "src/app.ts",
+      indexStatus: " ",
+      worktreeStatus: "M",
+      staged: false,
+      unstaged: true,
+      untracked: false,
+      conflicted: false,
+    },
+    {
+      path: "src/new-feature.ts",
+      indexStatus: "A",
+      worktreeStatus: " ",
+      staged: true,
+      unstaged: false,
+      untracked: false,
+      conflicted: false,
+    },
+    {
+      path: "notes.txt",
+      indexStatus: "?",
+      worktreeStatus: "?",
+      staged: false,
+      unstaged: false,
+      untracked: true,
+      conflicted: false,
+    },
+  ]);
 }
 
 function branchBody(fixture: GitFixture): unknown {

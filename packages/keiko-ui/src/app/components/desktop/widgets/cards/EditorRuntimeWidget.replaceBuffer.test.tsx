@@ -131,7 +131,9 @@ function ReplaceBufferProbe(): null {
   return null;
 }
 
-async function renderOpenBuffer(content = BASE_TEXT): Promise<void> {
+async function renderOpenBuffer(
+  content = BASE_TEXT,
+): Promise<EditorSurfaceProps["onContentChange"]> {
   const sizeBytes = new TextEncoder().encode(content).byteLength;
   const version = { ...BASE_VERSION, sizeBytes, contentHash: sha256Hex(content) };
   vi.mocked(fetchFilesContent).mockResolvedValueOnce(
@@ -143,8 +145,11 @@ async function renderOpenBuffer(content = BASE_TEXT): Promise<void> {
       <EditorRuntimeWidget windowId="replace-buffer-test" root="/repo" file="src/app.ts" />
     </WorkspaceReplaceBufferProvider>,
   );
-  await waitFor(() => {
+  // The text is visible at commit. The surface publishes its handler in a passive effect.
+  return waitFor(() => {
     expect(screen.getByTestId("editor-surface").textContent).toBe(content);
+    if (surface.change === undefined) throw new Error("editor content change was not registered");
+    return surface.change;
   });
 }
 
@@ -246,11 +251,9 @@ describe("EditorRuntimeWidget — open-buffer replace apply (issue #2110)", () =
   it("refuses a reviewed insertion after the open buffer changes", async () => {
     const diagnostic = vi.fn();
     setClientDiagnosticWriter(diagnostic);
-    await renderOpenBuffer();
+    const change = await renderOpenBuffer();
     const reviewed = insertEdit(BASE_TEXT, "// reviewed\n");
     const changed = "// typed after review\n" + BASE_TEXT;
-    const change = surface.change;
-    if (change === undefined) throw new Error("editor content change was not registered");
     act(() => {
       change({ text: changed, sizeBytes: changed.length }, "human");
     });

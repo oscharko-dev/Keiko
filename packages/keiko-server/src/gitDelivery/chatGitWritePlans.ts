@@ -1175,6 +1175,13 @@ function runPush(
   return async (approval): Promise<ChatGitWriteResult> => {
     const claim = approval.approvals[0];
     if (claim === undefined) return { outcome: "blocked", reason: "authority-denied" };
+    // Only the dispatch guard can prove that authority stopped the push. Tracking runs
+    // after a successful write and has its own check.
+    const dispatch = { denied: false };
+    const beforeRemoteDispatch = (): boolean => {
+      dispatch.denied ||= !approval.current();
+      return !dispatch.denied;
+    };
     const published = await executeGovernedPublish(
       command,
       claim,
@@ -1182,13 +1189,14 @@ function runPush(
       context.deps,
       {
         activityLog: context.deps.activityLog,
-        beforeRemoteDispatch: approval.current,
+        beforeRemoteDispatch,
         beforeUpstreamTracking: approval.current,
         reviewedPushUrls: destinations,
         authoritySource: "accepted-run",
       },
       context.correlationId,
     );
+    if (dispatch.denied) return { outcome: "blocked", reason: "authority-denied" };
     return publishResult(published);
   };
 }

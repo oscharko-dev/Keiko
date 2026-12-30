@@ -28,6 +28,12 @@ request or a response that breaks its rules: a path outside the repository layou
 answer, a response that contains the credential, a repository that rejects the credential, or an
 exhausted budget.
 
+On macOS and Linux a settings link can select a profile beside it, for example `.npmrc` pointing
+to `.npmrc.office`. Keep the original file name with a suffix. The directory, link and regular file
+must belong to the same operator or administrator. Use a canonical directory outside a checkout,
+protected from other writers, and a private file (mode `0600`) with a single name. Windows and Maven master password
+settings require regular files.
+
 One limit applies on macOS. A credential written as `${env.NAME}` (Maven) or `${NAME}` (npm) is read
 from Keiko's own environment. If you exported that variable in the shell that starts Keiko, the
 value is part of Keiko's process arguments and environment, and the operating system lets any

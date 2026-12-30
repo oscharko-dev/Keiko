@@ -24,13 +24,39 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/oscharko-dev/Keiko/releases/latest"><strong>Download</strong></a>
-  ·
   <a href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/README.md">Trust overview</a>
   ·
   <a href="#feedback-and-help">Feedback and help</a>
   ·
   <a href="https://www.oscharko.dev">Product page</a>
+</p>
+
+<table>
+  <tr>
+    <th width="50%">Latest</th>
+    <th width="50%">Next</th>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="https://www.npmjs.com/package/@oscharko-dev/keiko"><img alt="Latest version on npm" src="https://img.shields.io/npm/v/%40oscharko-dev%2Fkeiko/latest?label=latest&amp;color=4EBA87"></a>
+    </td>
+    <td align="center">
+      <a href="https://www.npmjs.com/package/@oscharko-dev/keiko?activeTab=versions"><img alt="Next version on npm" src="https://img.shields.io/npm/v/%40oscharko-dev%2Fkeiko/next?label=next&amp;color=3B82C4"></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">Recommended for everyday work. Gets fixes until a proven Next version takes its place.</td>
+    <td align="center">New functions first. Read <em>Before you update</em> before you switch.</td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/oscharko-dev/Keiko/releases/latest"><strong>Download Latest</strong></a></td>
+    <td align="center"><!-- next-release --><a href="https://github.com/oscharko-dev/Keiko/releases/tag/v1.15.0"><strong>Download Next</strong></a><!-- /next-release --></td>
+  </tr>
+</table>
+
+<p align="center">
+  With Node.js: <code>npm install -g @oscharko-dev/keiko</code> for Latest,<br />
+  add <code>@next</code> to the package name for Next.
 </p>
 
 ---

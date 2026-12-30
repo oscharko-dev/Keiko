@@ -88,11 +88,21 @@ export function runMutationPart(part, input = {}) {
 }
 
 /** Whether a part's report is about the sources as they are now; Stryker writes them into it. */
-function isCurrent(root, id) {
+function isCurrent(root, part) {
+  const { id } = part;
   const path = resolve(root, partReport(id));
   if (!existsSync(path)) return false;
   const files = Object.entries(readJson(root)(partReport(id)).files);
-  return files.length > 0 && files.every(([file, { source }]) => source === readText(root)(file));
+  const read = readText(root);
+  const expected = new Set(partConfig(part, read).mutate.map((pattern) => pattern.split(":")[0]));
+  return (
+    files.length > 0 &&
+    files.length === expected.size &&
+    files.every(
+      ([file, { source, mutants }]) =>
+        expected.has(file) && Array.isArray(mutants) && mutants.length > 0 && source === read(file),
+    )
+  );
 }
 
 /** The files of several reports; the slices of one file become one again. */
@@ -129,7 +139,7 @@ function runRatchets({ spawn, log, error, root }) {
 /** Judges all parts, or names the ones that measured nothing. */
 export function judgeMutationParts(input = {}) {
   const deps = { ...defaults(), ...input };
-  const absent = deps.parts.filter(({ id }) => !isCurrent(deps.root, id));
+  const absent = deps.parts.filter((part) => !isCurrent(deps.root, part));
   if (absent.length > 0) {
     deps.error(
       `mutation-security: NOT MEASURED - no current report from ${absent.map(({ id }) => id).join(", ")}`,

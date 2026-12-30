@@ -103,7 +103,7 @@ const WINDOW_TRAFFIC_GROUP_STYLE: CSSProperties = {
 
 interface WindowFrameProps {
   readonly layoutLocked?: boolean;
-  readonly win: AppWindow;
+  readonly win: AppWindow & { readonly compactFrame?: boolean };
   readonly top: boolean;
   readonly connState: ConnState;
   readonly api: WorkspaceApi;
@@ -1086,6 +1086,18 @@ function focusMovedSince(origin: Element | null): boolean {
   return current !== null && current !== document.body && current !== origin && current.isConnected;
 }
 
+const NO_CONTENT_FLOOR = { w: 0, h: 0 } as const;
+
+// A compact frame keeps its body mounted as if it had the window type's smallest size. Only the
+// height is also laid out at that size: the width follows the frame, so content reflows at 320 px
+// instead of running out of the screen (WCAG 1.4.10).
+function contentFloor(
+  compact: boolean,
+  tiny: { readonly w: number; readonly h: number },
+): { readonly w: number; readonly h: number } {
+  return compact ? tiny : NO_CONTENT_FLOOR;
+}
+
 // `linkRevision` only feeds the React.memo comparison and the linked-context
 // useMemo dependency below — it carries the "some other window's connection or
 // cfg changed" signal so this window refreshes its derived cross-window context
@@ -1096,12 +1108,14 @@ function WindowFrameImpl({
   connState,
   api,
   wsRef,
-  layoutLocked = false,
+  layoutLocked: locked = false,
   selected = false,
   selectedWindowCount = 0,
   linkRevision,
 }: WindowFrameProps): ReactNode {
   const t = useTranslate();
+  const compact = win.compactFrame === true;
+  const layoutLocked = locked || compact;
   const def = WIN_TYPES[win.type];
   const canStartConnection = hasConnectablePeer(win.type);
   const Icon = Icons[def.icon];
@@ -1130,8 +1144,15 @@ function WindowFrameImpl({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- linkRevision is the cross-window invalidation signal
     [api, win.type, win.id, linkRevision],
   );
-  const ew = Math.round((Math.max(0, win.w - WINDOW_FRAME_BORDER_PX) / zoom) * 1000) / 1000;
-  const eh = Math.round((Math.max(0, win.h - WINDOW_FRAME_BORDER_PX) / zoom) * 1000) / 1000;
+  const contentWidth =
+    Math.round((Math.max(0, win.w - WINDOW_FRAME_BORDER_PX) / zoom) * 1000) / 1000;
+  const contentHeight =
+    Math.round((Math.max(0, win.h - WINDOW_FRAME_BORDER_PX) / zoom) * 1000) / 1000;
+  // At high page zoom the viewport itself can be smaller than the recovery threshold.
+  // Keep the live body mounted and let the frame scroll down to the rest of its controls.
+  const floor = contentFloor(compact, def.tiny);
+  const ew = Math.max(contentWidth, floor.w);
+  const eh = Math.max(contentHeight, floor.h);
   // Read the live cfg through a ref so `updateCfg` keeps a STABLE identity across cfg changes
   // (GEN-PERF-WIDGET-001): consumers that pass updateCfg into an effect's dep array (e.g. the PDF
   // citation preview's document-load effect) no longer see a new identity on every view-only cfg
@@ -1606,17 +1627,17 @@ function WindowFrameImpl({
   );
   const contentZoomStyle = useMemo<CSSProperties>(
     () => ({
-      width: viewWidth,
+      width: compact ? contentWidth : viewWidth,
       height: viewHeight,
       minWidth: 0,
-      minHeight: 0,
+      minHeight: floor.h,
       maxWidth: contentMaxWidthForZoom(viewZoom),
       maxHeight: `calc(100% / ${String(viewZoom)})`,
       overflow: "clip",
       transform: `scale(${String(viewZoom)})`,
       transformOrigin: "0 0",
     }),
-    [viewWidth, viewHeight, viewZoom],
+    [compact, contentWidth, viewWidth, viewHeight, viewZoom, floor.h],
   );
   // The selected-state ring is rendered by Workspace.tsx as a z-indexed overlay
   // on this window's stacking layer (see WorkspaceSelection.module.css
@@ -1668,7 +1689,7 @@ function WindowFrameImpl({
         }
       }}
     >
-      <div className="win-frame-clip">
+      <div className="win-frame-clip" style={compact ? { overflow: "auto" } : undefined}>
         <div className="win-content-zoom" style={contentZoomStyle}>
           <WindowContentZoomProvider value={zoom}>
             {/* Header is a drag surface; keyboard equivalent is ⌘+Arrows handled by useKeyboardCtrls. */}
@@ -1682,7 +1703,7 @@ function WindowFrameImpl({
               data-zoomed={zoom === 1 ? undefined : "true"}
               onPointerDown={onHeaderPointerDown}
               onDoubleClick={(e) => {
-                if (!layoutLocked && shouldMaximizeFromHeaderDoubleClick(e)) api.maximize(win.id);
+                if (!locked && shouldMaximizeFromHeaderDoubleClick(e)) api.maximize(win.id);
               }}
             >
               <span
@@ -1775,7 +1796,7 @@ function WindowFrameImpl({
                 <button
                   type="button"
                   className="win-traffic-btn win-traffic-maximize ui-tip"
-                  disabled={layoutLocked}
+                  disabled={locked}
                   data-tip={t(win.max ? "window.tip.restore" : "window.tip.fullscreen")}
                   aria-label={
                     win.max

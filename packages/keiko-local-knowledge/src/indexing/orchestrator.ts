@@ -1752,7 +1752,8 @@ async function embedChunkBatches(
   let lastChunkId: ChunkId | null = null;
   let evidence: GatewayEvidence | undefined;
   // Each window is sized when it starts, so a document fills every slot once the gateway answers.
-  for (let offset = 0; offset < chunks.length;) {
+  let offset = 0;
+  while (offset < chunks.length) {
     if (cancellationRequested(state)) break;
     const batch = chunks.slice(offset, offset + embeddingWindow(state));
     offset += batch.length;
@@ -1903,19 +1904,28 @@ function nextFlushGroup(
   return pending.slice(0, size);
 }
 
+type VectorsByDocument = ReadonlyMap<DocumentId, EmbedBatchResult["vectors"]>;
+
+function groupVectorsByDocument(batch: EmbedBatchResult): VectorsByDocument {
+  const groups = new Map<DocumentId, EmbedBatchResult["vectors"][number][]>();
+  for (const vector of batch.vectors) {
+    const group = groups.get(vector.documentId);
+    if (group === undefined) groups.set(vector.documentId, [vector]);
+    else group.push(vector);
+  }
+  return groups;
+}
+
 function documentResultFrom(
-  vectors: EmbedBatchResult["vectors"],
+  vectors: VectorsByDocument,
   documentId: DocumentId,
 ): EmbedDocumentResult {
-  const own = vectors.filter((vector) => vector.documentId === documentId);
+  const own = vectors.get(documentId) ?? [];
   return { vectorCount: own.length, errors: [], lastChunkId: lastChunkIdOfBatch(own) };
 }
 
-function hasEveryVector(
-  vectors: EmbedBatchResult["vectors"],
-  entry: PendingEmbeddingDocument,
-): boolean {
-  return documentResultFrom(vectors, entry.documentId).vectorCount === entry.chunks.length;
+function hasEveryVector(vectors: VectorsByDocument, entry: PendingEmbeddingDocument): boolean {
+  return (vectors.get(entry.documentId)?.length ?? 0) === entry.chunks.length;
 }
 
 function isBatchWideError(error: IndexingJobError): boolean {
@@ -1925,13 +1935,16 @@ function isBatchWideError(error: IndexingJobError): boolean {
 // A shared flush that failed only transiently (gateway down, rate limit) fails each incomplete
 // document with those errors; the outage breaker counts the call, not the documents. A deterministic
 // failure may belong to one input only: each incomplete document is then embedded alone.
+// Cancellation and identity failures affect the whole batch. Either one during an isolated
+// retry also stops further calls for the remaining documents (see isBatchWideError).
 async function settleFailedFlush(
   state: RunState,
   group: readonly PendingEmbeddingDocument[],
   batch: EmbedBatchResult,
   flush: EmbeddingFlushInfo,
 ): Promise<readonly EmbedDocumentResult[]> {
-  countSharedCall(state, group, batch);
+  const vectors = groupVectorsByDocument(batch);
+  countSharedCall(state, group, batch, vectors);
   const transientOnly = batch.errors.every((error) => error.transient === true);
   const results: EmbedDocumentResult[] = [];
   let fatal: readonly IndexingJobError[] = [];
@@ -1940,14 +1953,16 @@ async function settleFailedFlush(
     errors: [],
   };
   for (const entry of group) {
-    const own = documentResultFrom(batch.vectors, entry.documentId);
-    if (hasEveryVector(batch.vectors, entry)) {
+    const own = documentResultFrom(vectors, entry.documentId);
+    if (own.vectorCount === entry.chunks.length) {
       results.push({ ...own, evidence: NO_GATEWAY_EVIDENCE });
-    } else if (fatal.length > 0 || transientOnly || cancellationRequested(state)) {
+    } else if (cancellationRequested(state) && fatal.length === 0) {
+      results.push({ ...own, errors: [cancellationError()], evidence: NO_GATEWAY_EVIDENCE });
+    } else if (fatal.length > 0 || transientOnly) {
       const errors = fatal.length > 0 ? fatal : batch.errors;
       results.push({ ...own, errors, evidence: NO_GATEWAY_EVIDENCE });
     } else {
-      const result = await retryAlone(state, entry, flush, outage); // NOSONAR typescript:S9382 -- a batch-wide error of one document stops the calls for the rest
+      const result = await retryAlone(state, entry, flush, outage, vectors); // NOSONAR typescript:S9382 -- a batch-wide error of one document stops the calls for the rest
       results.push(result);
       fatal = result.errors.filter(isBatchWideError);
     }
@@ -1964,10 +1979,11 @@ function countSharedCall(
   state: RunState,
   group: readonly PendingEmbeddingDocument[],
   batch: EmbedBatchResult,
+  vectors: VectorsByDocument,
 ): void {
   const chunkCount = group.reduce((sum, entry) => sum + entry.chunks.length, 0);
   const call = gatewayEvidenceOf(chunkCount, batch.vectors.length, batch.errors);
-  const answered = call.answered || group.some((entry) => hasEveryVector(batch.vectors, entry));
+  const answered = call.answered || group.some((entry) => hasEveryVector(vectors, entry));
   countGatewayEvidence(state, { ...call, answered });
 }
 
@@ -1979,14 +1995,28 @@ async function retryAlone(
   entry: PendingEmbeddingDocument,
   flush: EmbeddingFlushInfo,
   outage: RetryOutage,
+  vectors: VectorsByDocument,
 ): Promise<EmbedDocumentResult> {
+  const stored = vectors.get(entry.documentId) ?? [];
   if (breakerReachedDuringRetries(outage)) {
-    return { ...NO_CHUNKS_EMBEDDED, errors: outage.errors, evidence: NO_GATEWAY_EVIDENCE };
+    return {
+      ...documentResultFrom(vectors, entry.documentId),
+      errors: outage.errors,
+      evidence: NO_GATEWAY_EVIDENCE,
+    };
   }
   const alone = { ...flush, isolationRetry: true };
-  const result = await embedDocumentChunks(state, entry.documentId, entry.chunks, alone);
+  const answered = new Set(stored.map((vector) => vector.chunkId));
+  const missing = entry.chunks.filter((chunk) => !answered.has(chunk.id));
+  const result = await embedDocumentChunks(state, entry.documentId, missing, alone);
+  // Only the isolated request is new evidence for the breaker. The shared one was counted already.
   noteRetryOutcome(outage, result);
-  return result;
+  const vectorCount = stored.length + result.vectorCount;
+  const lastChunkId =
+    vectorCount === entry.chunks.length
+      ? (entry.chunks.at(-1)?.id ?? null)
+      : (result.lastChunkId ?? lastChunkIdOfBatch(stored));
+  return { ...result, vectorCount, lastChunkId };
 }
 
 // The retries alone of one group, counted here so the breaker stops them before they settle
@@ -2029,7 +2059,8 @@ async function embedFlushGroup(
     return group.map(() => ({ ...NO_CHUNKS_EMBEDDED, errors: batchWide }));
   }
   if (batch.errors.length > 0) return settleFailedFlush(state, group, batch, flush);
-  return group.map((entry) => documentResultFrom(batch.vectors, entry.documentId));
+  const vectors = groupVectorsByDocument(batch);
+  return group.map((entry) => documentResultFrom(vectors, entry.documentId));
 }
 
 function* finalizeEmbeddedDocument(
@@ -2167,11 +2198,9 @@ async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingE
   // Whatever ends this flush early (cancellation, a stop after a yielded event, a thrown error)
   // returns every document not yet settled to its pre-run state.
   try {
-    for (
-      let group = nextFlushGroup(unsettled, embeddingWindow(state));
-      group.length > 0;
-      group = nextFlushGroup(unsettled, embeddingWindow(state))
-    ) {
+    while (unsettled.length > 0) {
+      const group = nextFlushGroup(unsettled, embeddingWindow(state));
+      if (group.length === 0) return;
       if (cancellationRequested(state) || embeddingStopped(state) !== undefined) return;
       const events = await settleFlushGroup(state, group).catch(settlementFailed);
       if (events === undefined) return;

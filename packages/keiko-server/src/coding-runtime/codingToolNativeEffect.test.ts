@@ -618,6 +618,44 @@ describe("native edits and checks reach the run's verification ledger (#3901)", 
     exitStatusCheck: "test",
   } as const;
 
+  it("retains the original red result across a refused replay and retires only orphan calls", () => {
+    const discard = vi.fn();
+    const settle = vi.fn();
+    const facet = createCodingToolNativeSettlementFacet(undefined, {
+      verification: {
+        commitProof: () => ({ discard, settle }),
+        publish: vi.fn(),
+      },
+    });
+    const check = call("original");
+    facet.verificationAdmitted?.(check, "test");
+    expect(facet.verificationAdmitted?.(check, "test")).toBe("busy");
+    facet.refused(check);
+    facet.settled({ ...check, ...passedCheck, state: "failed", exitCode: 1 });
+    expect(settle).toHaveBeenCalledWith(expect.objectContaining({ passed: false }));
+    expect(facet.verificationAdmitted?.(check, "test")).toBe("busy");
+    facet.verificationAdmitted?.(call("detached"), "test");
+    facet.settled({ ...call("detached"), tool: "shell", state: "succeeded" });
+    expect(discard).toHaveBeenCalledOnce();
+    facet.verificationAdmitted?.(call("unfinished"), "test");
+    facet.verificationStopped?.();
+    facet.verificationStopped?.();
+    expect(discard).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses overflow without evicting any active check", () => {
+    const discard = vi.fn();
+    const facet = createCodingToolNativeSettlementFacet(undefined, {
+      verification: { commitProof: () => ({ discard, settle: vi.fn() }), publish: vi.fn() },
+    });
+    for (let i = 0; i < NATIVE_SETTLEMENT_MEMORY_MAX; i += 1)
+      facet.verificationAdmitted?.(call(String(i)), "test");
+    expect(facet.verificationAdmitted?.(call("overflow"), "test")).toBe("busy");
+    expect(discard).not.toHaveBeenCalled();
+    facet.verificationStopped?.();
+    expect(discard).toHaveBeenCalledTimes(NATIVE_SETTLEMENT_MEMORY_MAX);
+  });
+
   it("measures a check's duration while the wall clock is behind the order of the results", () => {
     const wall = vi.spyOn(Date, "now").mockReturnValue(1_900_000_000_000);
     const elapsed = vi.spyOn(performance, "now").mockReturnValue(1_000);

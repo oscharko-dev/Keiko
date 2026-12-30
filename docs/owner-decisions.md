@@ -422,10 +422,10 @@ risk. A blocked step is not an error. A setup, configuration or usage state (no 
 model that cannot use tools, no folder chosen, an entry Keiko cannot use) is a calm hint that says
 why something does not work yet and what to do; it is never red and never a coloured block. Only the
 error level tints its card; warning, hint, info and success are neutral cards whose icon carries the
-level. One mapping decides the level of every state, kept in the design system's
-[`messages.html`](../design-system/messages.html#mapping) and the severity map of
-`design-system/components.css`; the product follows it with one module that turns a state into a
-level, and no component picks a colour on its own. There are two named exceptions. The model speed
+level. The design system's [`messages.html`](../design-system/messages.html#mapping) and the
+severity map in `design-system/components.css` define the shared state-to-level guidance. Product
+surfaces should follow that guidance; centralizing the state-to-level implementation across every
+surface remains tracked in #4867. No component picks a colour on its own. There are two named exceptions. The model speed
 gauge in the composer (see the slow-gateways decision) is a reading on a scale, where red means slow.
 A removed line in a diff is a quiet red, as people know it from every diff, and always carries its
 minus sign.

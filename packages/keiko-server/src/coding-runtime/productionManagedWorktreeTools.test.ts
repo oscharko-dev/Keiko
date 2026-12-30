@@ -1,3 +1,4 @@
+import type { VerificationAttemptLease } from "../gitDelivery/verifiedCommitTypes.js";
 import {
   answerUnguardedChoice,
   openUnguardedCheckReason,
@@ -7237,6 +7238,42 @@ describe("a native check line proves the staged commit candidate (#3907 AC3)", (
   }
   const call = { messageId: "message-proof-1", callId: "tool-proof-1" };
 
+  it("keeps the native check until a delayed red proof settles", async () => {
+    const { service, begin, complete } = proofService();
+    const release = vi.fn<() => void>();
+    const gate = deferred<boolean>();
+    complete.mockReturnValueOnce(gate.promise);
+    const { settlement } = nativeProofFacade({
+      ...service,
+      reserveVerification: () => ({ begin, release }),
+    });
+    settlement.verificationAdmitted?.(call, "test");
+    expect(begin).toHaveBeenCalledOnce();
+    settlement.settled({
+      ...call,
+      tool: "shell",
+      state: "failed",
+      exitCode: 1,
+      exitStatusCheck: "test",
+    });
+    await vi.waitFor(() => {
+      expect(complete).toHaveBeenCalledOnce();
+    });
+    settlement.verificationStopped?.();
+    expect(release).not.toHaveBeenCalled();
+    gate.resolve(false);
+    await vi.waitFor(() => {
+      expect(release).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("refuses native verification synchronously while a peer moves HEAD", () => {
+    const { service, begin } = proofService();
+    const { settlement } = nativeProofFacade({ ...service, reserveVerification: () => "busy" });
+    expect(settlement.verificationAdmitted?.(call, "test")).toBe("busy");
+    expect(begin).not.toHaveBeenCalled();
+  });
+
   it("opens the ticket at admission and completes it with the line's passing report", async () => {
     const { service, begin, complete } = proofService();
     const log: ServerLogEvent[] = [];
@@ -7365,6 +7402,64 @@ describe("verification waiting on the operator's package-script trust decision",
       }),
     };
   }
+
+  it("reports a red check before release when opening the proof failed", async () => {
+    const order: string[] = [];
+    const service = verificationService();
+    const facade = verificationFacade({
+      records: [],
+      runToReport: () => Promise.resolve(failedVerificationReport()),
+      verifiedCommitService: {
+        ...service,
+        reserveVerification: (): VerificationAttemptLease => ({
+          begin: (): Promise<never> => Promise.reject(new Error("proof read failed")),
+          release: (): void => {
+            order.push("released");
+          },
+        }),
+        observeVerification: () => {
+          order.push("reported");
+        },
+      },
+    });
+    await facade.execute(verificationCall("proof-read-failure"));
+    expect(order).toEqual(["reported", "released"]);
+  });
+
+  it("releases the check when the governed runner throws", async () => {
+    const release = vi.fn<() => void>();
+    const facade = verificationFacade({
+      records: [],
+      runToReport: () => Promise.reject(new Error("runner failed")),
+      verifiedCommitService: {
+        ...verificationService(),
+        reserveVerification: (): VerificationAttemptLease => ({
+          begin: (): Promise<{ readonly kind: "unavailable" }> =>
+            Promise.resolve({ kind: "unavailable" }),
+          release,
+        }),
+      },
+    });
+    await facade.execute(verificationCall("runner-failed"));
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a governed check before proof or dispatch during commit", async () => {
+    const runToReport = vi.fn(() => Promise.resolve(verificationReport("passed")));
+    const service = verificationService();
+    const begin = vi.spyOn(service, "beginVerification");
+    const facade = verificationFacade({
+      records: [],
+      runToReport,
+      verifiedCommitService: { ...service, reserveVerification: () => "busy" },
+    });
+
+    await expect(facade.execute(verificationCall("during-commit"))).resolves.toMatchObject({
+      reasonCode: "checkout-busy",
+    });
+    expect(begin).not.toHaveBeenCalled();
+    expect(runToReport).not.toHaveBeenCalled();
+  });
 
   it.each([
     ["test", "package.json"],

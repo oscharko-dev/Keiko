@@ -104,6 +104,7 @@ async function run(
   store: KnowledgeStore,
   jobId: string,
   logEvents: KnowledgeLogEvent[] = [],
+  force = false,
 ): Promise<readonly IndexingEvent[]> {
   const out: IndexingEvent[] = [];
   for await (const event of runIndexingJob({
@@ -113,6 +114,7 @@ async function run(
     workspaceFs: memoryFs(ROOT, [{ relativePath: "info.leaflet", content: TEXT }]),
     embeddingAdapter: happyAdapter(),
     idSource: () => jobId,
+    force,
     logSink: {
       write: (event): void => {
         logEvents.push(event);
@@ -132,6 +134,33 @@ function sectionCount(store: KnowledgeStore): number {
 }
 
 describe("runIndexingJob — job closure", () => {
+  it("keeps a legacy section path on unchanged input and renews it on a full rebuild", async () => {
+    const { store, cleanup } = fixture();
+    try {
+      await run(store, "job-legacy");
+      const { db, contentCipher } = store._internal;
+      const last = db.prepare(
+        "SELECT section_path_json AS path FROM parsed_units WHERE kind = 'section' " +
+          "ORDER BY character_start DESC LIMIT 1",
+      );
+      const lastPath = (): string => contentCipher.openText(String(last.get()?.path));
+      // Legacy readers kept the first heading on both passage records.
+      db.exec(
+        "UPDATE parsed_units SET section_path_json = (SELECT section_path_json FROM sections " +
+          "ORDER BY character_start LIMIT 1) WHERE kind = 'section'",
+      );
+      expect(lastPath()).toBe(JSON.stringify([HEADING]));
+      const unchanged = await run(store, "job-unchanged");
+      expect(unchanged.some((event) => event.kind === "document-skipped")).toBe(true);
+      expect(lastPath()).toBe(JSON.stringify([HEADING]));
+      const rebuilt = await run(store, "job-rebuilt", [], true);
+      expect(rebuilt.at(-1)?.kind).toBe("job-completed");
+      expect(lastPath()).toBe(JSON.stringify([`${HEADING} (2)`]));
+    } finally {
+      cleanup();
+    }
+  });
+
   it("indexes a document whose sections repeat one heading path", async () => {
     const { store, cleanup } = fixture();
     try {
@@ -264,6 +293,27 @@ describe("runIndexingJob — one broken document", () => {
       .get({ p: path }) as { readonly status: string } | undefined;
     return row?.status;
   }
+
+  it("rejects a mismatched vector update inside an indexing job", async () => {
+    const { store, cleanup } = fixture();
+    try {
+      // Exercise the real identity guard inside the job's write transaction.
+      store._internal.db.exec(`
+        CREATE TRIGGER change_model AFTER INSERT ON vectors BEGIN
+          UPDATE vectors SET embedding_model_id = 'replacement' WHERE rowid = NEW.rowid;
+        END;
+      `);
+      const events = await indexThree(store, batchAdapter(), "v1");
+      expect(events.at(-1)).toMatchObject({
+        kind: "job-failed",
+        error: { code: DOCUMENT_INTERNAL_ERROR_CODE },
+        result: { processedDocuments: 0 },
+      });
+      expect(vectorsOf(store, "a.txt")).toBe(0);
+    } finally {
+      cleanup();
+    }
+  });
 
   it.each([
     ["extraction", "parsed_units", happyAdapter],

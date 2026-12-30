@@ -26,6 +26,7 @@
     <link rel="stylesheet" href="keiko-inputs.css" />
     <link rel="stylesheet" href="reference-controls.css" />
     <link rel="stylesheet" href="workbench-frame.css" />
+    <link rel="stylesheet" href="reference-tooltip.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -63,7 +64,11 @@
           </p>
         </div>
         <div class="wf-stage">
-          <fieldset class="wf-switch" aria-label="Specimen state">
+          <fieldset
+            class="wf-switch"
+            aria-label="Specimen state"
+            data-de-label="Zustand des Beispiels"
+          >
             <button type="button" data-state="running" aria-pressed="true">
               <span data-de="Läuft">Running</span>
             </button>
@@ -75,6 +80,13 @@
             </button>
           </fieldset>
 
+          <div class="wf-approval wf-spec-card" id="wf-history" popover>
+            <h3 data-de="Verlauf">History</h3>
+            <p data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen">
+              Show durations under 10 s with one decimal
+            </p>
+            <p data-de="Leere Einstellungen korrekt laden">Load empty settings correctly</p>
+          </div>
           <figure
             class="wf-win"
             id="wf-mock"
@@ -83,7 +95,10 @@
           >
             <div class="wf-head">
               <span data-mark="workbench" data-size="16"></span>
-              <span class="ttl" data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
+              <span
+                class="ttl"
+                data-branch="fix/duration-format"
+                data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
                 >Show durations under 10 s with one decimal</span
               >
               <span class="st" data-only="running"
@@ -98,9 +113,9 @@
                   ><span class="ico" data-licon="compare" data-size="14" aria-hidden="true"></span
                   ><span class="wf-lb" data-de="Änderungen">Changes</span>
                   <span class="wf-add">+6</span> <span class="wf-del">-2</span></span
-                ><span class="wf-btn ghost"
-                  ><span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
-                  ><span class="wf-lb" data-de="Verlauf">History</span></span
+                ><button class="wf-btn ghost" type="button" popovertarget="wf-history">
+                  <span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
+                  ><span class="wf-lb" data-de="Verlauf">History</span></button
                 ><span class="wf-btn"
                   ><span
                     class="ico"
@@ -134,8 +149,8 @@
                     crash.</span
                   >
                 </div>
-                <div class="wf-plan">
-                  <div class="hd">
+                <details class="wf-plan" open>
+                  <summary class="hd c-disclosure">
                     <span data-de="Plan">Plan</span
                     ><span data-only="running"
                       ><span data-de="Schritt 3 von 4">Step 3 of 4</span></span
@@ -144,15 +159,15 @@
                     ><span class="wf-hidden" data-only="done"
                       ><span data-de="4 von 4 erledigt">4 of 4 done</span></span
                     >
-                  </div>
+                  </summary>
                   <div class="s done">
-                    <span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span>
+                    <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span>
                     <span data-de="Formatierer und Aufrufer lesen"
                       >Read the formatter and its callers</span
                     >
                   </div>
                   <div class="s done">
-                    <span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span>
+                    <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span>
                     <span data-de="Regel in formatDuration ändern"
                       >Change the rule in formatDuration</span
                     >
@@ -164,7 +179,7 @@
                     >
                   </div>
                   <div class="s done wf-hidden" data-only="done">
-                    <span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span>
+                    <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span>
                     <span data-de="Tests ausführen und Erwartung prüfen"
                       >Run the tests and check the expectation</span
                     >
@@ -174,10 +189,10 @@
                     <span data-de="Zusammenfassen">Summarize</span>
                   </div>
                   <div class="s done wf-hidden" data-only="done">
-                    <span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span>
+                    <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span>
                     <span data-de="Zusammenfassen">Summarize</span>
                   </div>
-                </div>
+                </details>
                 <div class="wf-think">
                   <b data-de="Überlegung">Thought</b>
                   <i data-de="Der Formatierer liegt in src/format/duration.ts …"
@@ -703,8 +718,9 @@
             <tr>
               <td>Height below 520 px</td>
               <td>
-                The pinned request folds to one line; below 600 px the composer folds to its input
-                line while a decision waits
+                The frame has a minimum height of 418 px. The pinned request folds to one line and a
+                finished plan folds to its count. Expand it to read the steps. Below 600 px the
+                composer folds to its input line while a decision waits
               </td>
               <td>The answers of a decision and the primary button in view</td>
             </tr>
@@ -857,8 +873,10 @@
               This task, last group of the overview
             </h3>
             <div class="wf-spec-card wf-spec-popup">
-              <h4 data-de="Leere Einstellungen korrekt laden">Load empty settings correctly</h4>
+              <h4 data-de="Aufgabeninformationen">Task information</h4>
               <dl class="wf-spec-facts">
+                <dt data-de="Aufgabentitel">Task title</dt>
+                <dd data-de="Leere Einstellungen korrekt laden">Load empty settings correctly</dd>
                 <dt data-de="Aufgabe">Task</dt>
                 <dd><code>47af209b</code></dd>
                 <dt data-de="Repository">Repository</dt>
@@ -1861,6 +1879,37 @@ Please also check empty values.</textarea>
             <button type="button" class="wf-spec-btn" data-de="Schließen">Close</button>
           </div>
         </div>
+        <h3 data-de="Bestätigung vor dem Zurücksetzen">Confirm before reverting</h3>
+        <p data-de="In beiden Dialogen hat Abbrechen zuerst den Fokus.">
+          Both dialogs open with Cancel focused.
+        </p>
+        <div class="wf-approval wf-spec-columns">
+          <div class="wf-spec-card wf-spec-stack">
+            <h4 data-de="Letzte Anfrage rückgängig machen?">Undo last request?</h4>
+            <p
+              data-de="2 Dateien erhalten den Stand vor deiner letzten Anfrage. Bis zu deiner nächsten Anfrage kannst du die Änderungen wiederherstellen, längstens 30 Minuten nach Laufende."
+            >
+              Two files will return to their state before your last request. You can restore the
+              changes until your next request, for up to 30 minutes after the run ends.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn" data-de="Abbrechen">Cancel</button>
+              <button type="button" class="wf-spec-btn" data-de="Rückgängig machen">Undo</button>
+            </div>
+          </div>
+          <div class="wf-spec-card wf-spec-stack">
+            <h4 data-de="settings.ts zurücksetzen?">Revert settings.ts?</h4>
+            <p data-de="Die Änderungen dieses Schritts an settings.ts gehen verloren.">
+              This turn’s changes to settings.ts will be lost.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn" data-de="Abbrechen">Cancel</button>
+              <button type="button" class="wf-spec-btn" data-de="Datei zurücksetzen">
+                Revert file
+              </button>
+            </div>
+          </div>
+        </div>
         <div class="wf-rules">
           <div class="card">
             <h3>Review shows</h3>
@@ -1906,7 +1955,11 @@ Please also check empty values.</textarea>
           </p>
         </div>
         <div class="wf-stage wf-stage-c">
-          <fieldset class="wf-switch" aria-label="Project column state">
+          <fieldset
+            class="wf-switch"
+            aria-label="Project column state"
+            data-de-label="Zustand der Projektspalte"
+          >
             <button type="button" data-state="closed" aria-pressed="false">
               <span data-de="Zu, mit Hinweis">Closed, with a hint</span>
             </button>
@@ -1928,7 +1981,10 @@ Please also check empty values.</textarea>
           >
             <div class="wf-head">
               <span data-mark="workbench" data-size="16"></span
-              ><span class="ttl" data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
+              ><span
+                class="ttl"
+                data-branch="fix/duration-format"
+                data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
                 >Show durations under 10 s with one decimal</span
               >
               <span class="act"
@@ -1937,10 +1993,10 @@ Please also check empty values.</textarea>
                   ><span class="wf-lb" data-de="Änderungen">Changes</span>
                   <span class="wf-add">+6</span> <span class="wf-del">−2</span></span
                 >
-                <span class="wf-btn ghost"
-                  ><span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
-                  ><span class="wf-lb" data-de="Verlauf">History</span></span
-                >
+                <button class="wf-btn ghost" type="button" popovertarget="wf-history">
+                  <span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
+                  ><span class="wf-lb" data-de="Verlauf">History</span>
+                </button>
                 <span class="wf-btn" data-show="closed"
                   ><span
                     class="ico"
@@ -4219,6 +4275,51 @@ received &quot;1.0 s&quot;</pre>
               <span class="ico" data-licon="close" data-size="16" aria-hidden="true"></span>
             </button>
           </div>
+          <div class="wf-spec-card wf-spec-stack">
+            <h3 data-de="Erster Start">First open</h3>
+            <p data-de="Was soll Keiko in diesem Projekt tun?">
+              What should Keiko do in this project?
+            </p>
+            <div class="wf-you">
+              <small data-de="Neue Aufgabe">New task</small>
+              <span data-de="Aufgabe beschreiben …">Describe a task…</span>
+            </div>
+          </div>
+          <div class="wf-spec-card wf-spec-stack">
+            <h3 data-de="Deine Nachricht wartet">Your message is queued</h3>
+            <p data-de="Prüfe auch negative Werte.">Check negative values too.</p>
+            <div class="wf-spec-actions">
+              <span data-de="Nach diesem Lauf">After this run</span>
+              <button type="button" class="wf-spec-btn" data-de="Zurücknehmen">Take back</button>
+            </div>
+          </div>
+          <div class="wf-spec-card wf-spec-stack">
+            <h3 data-de="Nach 1 Min. 21 s angehalten">Stopped after 1 min 21 s</h3>
+            <p data-de="Eine Datei geändert. Die Tests stehen noch aus.">
+              One file changed. Tests are still pending.
+            </p>
+            <code>src/format/duration.ts</code>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn" data-de="Änderungen ansehen">
+                Review changes
+              </button>
+            </div>
+          </div>
+          <div class="wf-spec-card wf-spec-stack">
+            <h3 data-de="Aus dem Verlauf geöffnet">Reopened from History</h3>
+            <p data-de="Leere Einstellungen korrekt laden">Load empty settings correctly</p>
+            <p data-de="Die Aufgabe lief im lokalen Ordner. Wo soll der nächste Lauf arbeiten?">
+              This task ran in the local folder. Where should the next run work?
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn" data-de="Lokal arbeiten">
+                Work in Local
+              </button>
+              <button type="button" class="wf-spec-btn" data-de="Neuer Worktree">
+                New worktree
+              </button>
+            </div>
+          </div>
           <div class="wf-spec-card wf-spec-stack wf-spec-failure">
             <h3 class="wf-spec-item">
               <span class="ico" data-licon="error" data-size="14" aria-hidden="true"></span
@@ -5159,9 +5260,8 @@ received &quot;1.0 s&quot;</pre>
           <div class="num">11 — BENCHMARKS</div>
           <h2>Guardrails from the tools developers compare Keiko with</h2>
           <p>
-            Read from public documentation and changelogs in December 2026 (per vendor
-            documentation). Keiko takes the patterns, not the look: its own tokens, its calm colour
-            rule and its governance rows stay.
+            Reference links checked on <time datetime="2026-12-30">30 December 2026</time>. The
+            original comparison dates from December 2026.
           </p>
         </div>
         <table class="wf-tbl">
@@ -5233,12 +5333,18 @@ received &quot;1.0 s&quot;</pre>
           </tbody>
         </table>
         <p style="color: var(--fg-muted); max-width: 72ch; margin-top: 12px">
-          Sources: Claude Code desktop documentation (code.claude.com/docs/en/desktop) and the
-          desktop redesign article (claude.com); Codex code review documentation
-          (learn.chatgpt.com/docs/code-review); Grok Build changelog
-          (grok.com/product/build/changelog); Augment "How we built Tasklist"
-          (augmentcode.com/blog); Google Developers Blog "Making the terminal beautiful one pixel at
-          a time" (Gemini CLI).
+          <a href="https://code.claude.com/docs/en/desktop">Claude Code desktop</a> ·
+          <a href="https://claude.com/resources/articles/claude-code-desktop-redesign"
+            >Claude Code desktop redesign</a
+          >
+          · <a href="https://developers.openai.com/codex/app/review">Codex review pane</a> ·
+          <a href="https://cursor.com/docs/agent/overview">Cursor checkpoints</a> ·
+          <a href="https://grok.com/product/build/changelog">Grok Build changelog</a> ·
+          <a href="https://www.augmentcode.com/blog/how-we-built-tasklist">Augment Tasklist</a> ·
+          <a
+            href="https://developers.googleblog.com/en/making-the-terminal-beautiful-one-pixel-at-a-time/"
+            >Gemini CLI sticky headers</a
+          >
         </p>
       </section>
       <!-- 12 DATA -->
@@ -5344,19 +5450,26 @@ received &quot;1.0 s&quot;</pre>
             n.lang = "de";
           });
           document
-            .querySelectorAll(".wf-win [data-de-label], .wf-approval [data-de-label]")
+            .querySelectorAll(
+              ".wf-win [data-de-label], .wf-approval [data-de-label], .wf-switch[data-de-label]",
+            )
             .forEach(function (n) {
               n.setAttribute("aria-label", n.dataset.deLabel);
             });
-          document.querySelectorAll(".wf-win").forEach(function (n) {
+          document.querySelectorAll(".wf-win, .wf-switch").forEach(function (n) {
             n.setAttribute("lang", "de");
           });
           document.querySelectorAll(".wf-approval").forEach(function (specimen) {
             specimen.setAttribute("lang", "de");
           });
         }
+        document.querySelectorAll(".wf-head .ttl").forEach(function (n) {
+          n.dataset.referenceTip = n.textContent.trim() + " · " + n.dataset.branch;
+        });
         function apply(root, state) {
           root.dataset.state = state;
+          var plan = root.querySelector(".wf-plan");
+          if (plan) plan.open = state !== "done" || root.clientHeight > 520;
           root.querySelectorAll("[data-only], [data-only-not], [data-show]").forEach(function (n) {
             var alone = n.dataset.only ? n.dataset.only === state : n.dataset.onlyNot !== state;
             var shown = n.dataset.show ? n.dataset.show.split(" ").includes(state) : alone;
@@ -5400,5 +5513,6 @@ received &quot;1.0 s&quot;</pre>
         }
       })();
     </script>
+    <script src="reference-tooltip.js"></script>
   </body>
 </html>

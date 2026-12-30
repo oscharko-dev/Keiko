@@ -17623,6 +17623,12 @@
               "required": false
             },
             {
+              "name": "callIdSha256",
+              "type": "string",
+              "dataClass": "digest",
+              "required": false
+            },
+            {
               "name": "editRefusal",
               "type": "string",
               "dataClass": "closed-enum",
@@ -17832,6 +17838,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "tool",

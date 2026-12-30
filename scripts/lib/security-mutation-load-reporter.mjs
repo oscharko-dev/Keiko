@@ -10,7 +10,7 @@ function processTreeFootprint(output, root) {
     .trim()
     .split("\n")
     .map((line) => line.trim().split(/\s+/u).map(Number))
-    .filter((fields) => fields.length === 3 && fields.every(Number.isFinite));
+    .filter((fields) => fields.length === 4 && fields.every(Number.isFinite));
   const descendants = new Set([root]);
   const childrenByParent = Map.groupBy(processes, ([, parent]) => parent);
   for (const parent of descendants) {
@@ -19,12 +19,19 @@ function processTreeFootprint(output, root) {
   const live = processes.filter(([pid]) => descendants.has(pid));
   if (live.length === 0) return null;
   const rss = live.reduce((sum, [, , kib]) => sum + kib, 0);
-  return { processes: live.length, rssMiB: Math.round(rss / KIB_PER_MIB) };
+  // ps reports the lifetime average for each live process. One busy core contributes 100%.
+  const cpu = live.reduce((sum, [, , , percent]) => sum + percent, 0);
+  return {
+    processes: live.length,
+    rssMiB: Math.round(rss / KIB_PER_MIB),
+    cpuPercent: Math.round(cpu),
+  };
 }
 
 function sample(spawn) {
-  const ps = spawn("/bin/ps", ["-axo", "pid=,ppid=,rss="], {
+  const ps = spawn("/bin/ps", ["-axo", "pid=,ppid=,rss=,pcpu="], {
     encoding: "utf8",
+    env: { LC_ALL: "C" },
     timeout: 1_000,
   });
   return {

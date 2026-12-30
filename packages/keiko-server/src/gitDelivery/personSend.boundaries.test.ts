@@ -394,6 +394,18 @@ describe("Chat while the administrator switched sending off", () => {
       {},
     );
 
+  it("reports a withdrawn Chat approval at push dispatch and leaves the remote alone", async () => {
+    useRealServer();
+    fixture.commit("Change");
+    const planned = await plan();
+    if (isChatGitWriteRefusal(planned)) throw new Error(planned.reason);
+    const current = vi.fn(() => false);
+    const result = await planned.run({ approvals: [{ required: false }], current });
+    expect(current).toHaveBeenCalled();
+    expect(result).toEqual({ outcome: "blocked", reason: "authority-denied" });
+    expect(fixture.git(["-C", fixture.bare, "for-each-ref", `refs/heads/${BRANCH}`])).toBe("");
+  });
+
   it("names the switch before anyone is asked", async () => {
     fixture.commit("Change");
     expect(isChatGitWriteRefusal(await plan())).toBe(false);

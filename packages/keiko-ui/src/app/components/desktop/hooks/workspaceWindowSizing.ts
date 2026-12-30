@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { WIN_TYPES } from "../windows/WindowsRegistry";
 import type { AppWindow, SnapPrev } from "../windows/types";
 import type { ViewportWorld } from "./useWorkspace.types";
-import { viewportOf } from "./workspaceArrangement";
+import { fitsFrontWindow, viewportOf } from "./workspaceArrangement";
 import { clampWorkspaceWindowOrigin } from "../windowRecovery";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 
@@ -227,8 +227,15 @@ export function useDisplayFittedWindows(
       ),
     );
   }, [windows]);
-  return useMemo(
-    () => (windows === null ? null : applyDisplayFits(windows, fits)),
-    [windows, fits],
-  );
+  return useMemo(() => {
+    if (windows === null) return null;
+    if (!fitsFrontWindow(size)) return applyDisplayFits(windows, fits);
+    // Keep the frame local to the display. Switching windows or widening the workspace restores it.
+    // Adding zero keeps an unmoved view at 0 and never at -0.
+    const { x, y, w, h } = viewportOf(size, view);
+    const viewport = { x: x + 0, y: y + 0, w, h };
+    return windows.map((win) =>
+      win.minimized === true ? win : { ...win, ...viewport, compactFrame: true },
+    );
+  }, [windows, fits, size, view]);
 }

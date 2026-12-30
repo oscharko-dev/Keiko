@@ -406,6 +406,19 @@ describe("useWorkspace keyboard and connection workflow hardening", () => {
     expect(readConns()).toEqual([{ id: "files-1~chat-1", a: "files-1", b: "chat-1" }]);
   });
 
+  it("keeps the stored layout when geometry chords reach a compact frame", async () => {
+    persistWorkspace([appWindow({ id: "chat-1", type: "chat", z: 10 })]);
+    render(<Harness />);
+    const workspace = screen.getByTestId("workspace");
+    vi.spyOn(workspace, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 320, 320));
+    await waitFor(() => expect(readWins()).toHaveLength(1));
+    const placed = readWins();
+    screen.getByRole("button", { name: "focus inside chat" }).focus();
+    for (const modifiers of [{ metaKey: true }, { altKey: true }, { metaKey: true, altKey: true }])
+      fireEvent.keyDown(window, { key: "ArrowRight", code: "ArrowRight", ...modifiers });
+    expect(readWins()).toEqual(placed);
+  });
+
   it("moves and resizes the focused window with keyboard chords", async () => {
     // GEN-UI-KEYBOARD-006 — the move/resize chords act on the window that holds
     // focus. Focus inside chat-1 (also the frontmost window here) so the chord

@@ -1156,7 +1156,10 @@ function coverageForScope(scope: LexicalScope, profile: QueryProfile): CoverageO
   const weigh = (): LexicalCoverageWeights => {
     const rows = scope.count();
     let absent = 0;
-    const weighed = groups.map((group) => {
+    // Spend at most one extra recall lane on scope counts. Overflow groups retain unit
+    // weight so verified exact hits still count toward coverage at every position.
+    const measured = groups.slice(0, profile.lexicalRecallTerms.length + LEXICAL_RECALL_MAX_TERMS);
+    const weighed = measured.map((group) => {
       const query = ftsGroupQuery(group);
       if (query.length === 0) return 1;
       const held = scope.count(query);
@@ -1169,7 +1172,7 @@ function coverageForScope(scope: LexicalScope, profile: QueryProfile): CoverageO
   return (text, heldExactTerms = []): LexicalGroupMatch => {
     if (weights === undefined) {
       weights = weigh();
-      scope.activity.weightedGroups += groups.length;
+      scope.activity.weightedGroups += weights.groups.length;
     }
     const verified = new Set(heldExactTerms.flatMap((term) => exactGroups.get(term) ?? []));
     const match = lexicalGroupMatch(text, groups, weights, verified);
@@ -2674,6 +2677,15 @@ function retrievalDiagnostics(
   };
 }
 
+function capsulesForChunkScope(
+  store: KnowledgeStore,
+  scope: RetrievalScopeInput,
+  options: SearchOptions,
+): readonly KnowledgeCapsule[] {
+  if (options.chunkFilter?.length === 0) return [];
+  return scope.capsules ?? loadCapsules(store, scope.capsuleIds);
+}
+
 // eslint-disable-next-line max-lines-per-function
 export async function searchVectorsForScope(
   store: KnowledgeStore,
@@ -2682,7 +2694,7 @@ export async function searchVectorsForScope(
   query: string,
   options: SearchOptions,
 ): Promise<SearchOutcome> {
-  const scopeCapsules = scope.capsules ?? loadCapsules(store, scope.capsuleIds);
+  const scopeCapsules = capsulesForChunkScope(store, scope, options);
   if (scopeCapsules.length === 0) {
     const profile = profileQuery(query, options.strategy);
     const budgets = candidateBudgets(options.topK, profile);

@@ -1,3 +1,5 @@
+import type { GitRepositoryStatusResponse } from "@oscharko-dev/keiko-contracts";
+import { gitStatus } from "./support/git-status.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -61,37 +63,21 @@ async function seedFilesWindow(page: Page, root: string): Promise<void> {
   );
 }
 
-function changedGitStatus(root: string, path: string): Readonly<Record<string, unknown>> {
-  return {
-    schemaVersion: "1",
-    root,
-    repositoryRoot: root,
-    state: "available",
-    available: true,
-    branch: "main",
-    detached: false,
-    clean: false,
-    stagedCount: 0,
-    unstagedCount: 1,
-    untrackedCount: 0,
-    conflictedCount: 0,
-    changes: [
-      {
-        path,
-        indexStatus: " ",
-        worktreeStatus: "M",
-        staged: false,
-        unstaged: true,
-        untracked: false,
-        conflicted: false,
-      },
-    ],
-    truncated: false,
-    maxChanges: 500,
-  };
+function changedGitStatus(root: string, path: string): GitRepositoryStatusResponse {
+  return gitStatus(root, "main", [
+    {
+      path,
+      indexStatus: " ",
+      worktreeStatus: "M",
+      staged: false,
+      unstaged: true,
+      untracked: false,
+      conflicted: false,
+    },
+  ]);
 }
 
-function unavailableGitStatus(root: string): Readonly<Record<string, unknown>> {
+function unavailableGitStatus(root: string): GitRepositoryStatusResponse {
   return {
     schemaVersion: "1",
     root,

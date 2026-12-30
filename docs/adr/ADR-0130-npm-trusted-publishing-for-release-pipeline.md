@@ -164,6 +164,25 @@ retirement follow-up cannot be quietly reversed. The npm-side half stays unreada
 rename must still be paired with the npmjs.com edit by hand; what the gate removes is the ability to
 land that rename unnoticed.
 
+### D6 — Promotion moves dist-tags through its own trusted publisher (2026-12-30)
+
+npm added dist-tag changes to trusted publishing as a separate, opt-in permission of a configuration
+("Allow npm dist-tag"), available since npm CLI 11.21.0. This replaces the second premise in Context
+for the owner promotion of a `next` version to `latest`; it changes nothing about publishing.
+
+- `.github/workflows/promote-latest.yml` is dispatched by an allowlisted owner on `dev`. It has a
+  trusted publisher configuration of its own, bound to that file and the `release-tagging`
+  environment, with dist-tag permission only. `release.yml` keeps its configuration.
+- The governed Node 26.13.1 bundles npm 11.20.0, and D2 forbids replacing npm in a job with
+  publish authority. `scripts/promote-latest.mjs` therefore makes the token exchange and the
+  dist-tag write itself, the two registry calls npm 11.21 makes. No token is stored.
+- It moves pointers only: the version must be npm `next`, not older than either Latest, with a
+  public and complete GitHub release and provenance that names these bytes, `release.yml`, the tag
+  and the tagged commit. The registry verifies the provenance signature at publication; the job does
+  not verify it again.
+- Anyone who can change this workflow on `dev` can move `latest` to a published version, which is
+  why the environment admits `dev` only and the change needs the ordinary review.
+
 ## Consequences
 
 ### Positive
@@ -271,3 +290,4 @@ and record it below.
 | 1.3     | 2026-09-16 | Tokenless publish verification moved to the version-specific registry endpoint, the Actions retry budget expanded to 30 minutes, and the dead workflow-token recovery hint was removed. |
 | 1.4     | 2026-09-17 | Registry probes classify bounded transient transport/server failures, pre-publish uncertainty fails closed, and recovery must rerun the governed verifier before deployment success. |
 | 1.5     | 2026-12-05 | The publish jobs run the bundled npm of the verified Node archive and never reinstall it (D2); the reinstall step and its two `adhoc-packages` acceptances are removed; the workflow test refuses every known way to replace npm in a job with publish authority and limits the actions such a job may use. |
+| 1.6     | 2026-12-30 | Owner promotion of `next` to `latest` through its own dist-tag-only trusted publisher (D6). |

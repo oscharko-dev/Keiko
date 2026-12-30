@@ -904,20 +904,37 @@ const TYPED_REGISTRY_PATHS = {
   "@oscharko-dev/keiko-model-gateway": ["packages/keiko-model-gateway/src/index.ts"],
 };
 
-function typedRegistryProgram(repoRoot) {
+// TypeScript keeps every resolved signature (including unrelated generic calls) on the
+// checker until its Program dies. Reuse the same parsed files and module graph across batches,
+// but keep only the canonical call nodes. Never filter by spelling: aliases can hide either API.
+function typedRegistryScan(repoRoot) {
   const rootNames = sourceFilesForRegistry(repoRoot);
-  return ts.createProgram({
-    rootNames,
-    options: {
-      baseUrl: repoRoot,
-      paths: TYPED_REGISTRY_PATHS,
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.NodeNext,
-      moduleResolution: ts.ModuleResolutionKind.NodeNext,
-      skipLibCheck: true,
-      strict: true,
-    },
-  });
+  const options = {
+    baseUrl: repoRoot,
+    paths: TYPED_REGISTRY_PATHS,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    skipLibCheck: true,
+    strict: true,
+  };
+  const host = ts.createCompilerHost(options);
+  const readSource = host.getSourceFile;
+  const snapshots = new Map();
+  host.getSourceFile = (name, ...args) => {
+    if (!snapshots.has(name)) snapshots.set(name, readSource(name, ...args));
+    return snapshots.get(name);
+  };
+  let program = ts.createProgram({ rootNames, options, host });
+  const files = program.getSourceFiles();
+  const sites = { registrations: [], emissions: [] };
+  const sources = files.filter((file) => isTypedRegistrySourceFile(repoRoot, file));
+  const batchSize = 512;
+  for (let start = 0; start < sources.length; start += batchSize) {
+    if (start > 0) program = ts.createProgram({ rootNames, options, host, oldProgram: program });
+    collectTypedSites(program.getTypeChecker(), sources.slice(start, start + batchSize), sites);
+  }
+  return { program, sites };
 }
 
 export function isTypedRegistrySourceFile(repoRoot, sourceFile) {
@@ -1158,7 +1175,6 @@ function rejectReservedEnvelopeField(context, site, fields) {
 }
 
 function collectTypedRegistration(context, sourceFile, node) {
-  if (typedCallKind(context.checker, node) !== "activity-log-operation") return;
   const site = registrySite(context.repoRoot, sourceFile, node);
   const value = registrationLiteral(context, node, site);
   if (value === undefined) return;
@@ -1187,7 +1203,6 @@ function collectTypedRegistration(context, sourceFile, node) {
 }
 
 function collectTypedEmission(context, sourceFile, node) {
-  if (typedCallKind(context.checker, node) !== "activity-log-event") return;
   const site = registrySite(context.repoRoot, sourceFile, node);
   const argument = node.arguments[0];
   const symbol =
@@ -1206,9 +1221,13 @@ function collectTypedEmission(context, sourceFile, node) {
   operation.emitterSites.push(site);
 }
 
-function collectTypedSites(context, sourceFiles, collector) {
+function collectTypedSites(checker, sourceFiles, sites) {
   for (const sourceFile of sourceFiles) {
-    visitSource(sourceFile, (node) => collector(context, sourceFile, node));
+    visitSource(sourceFile, (node) => {
+      const kind = typedCallKind(checker, node);
+      if (kind === "activity-log-operation") sites.registrations.push(node);
+      if (kind === "activity-log-event") sites.emissions.push(node);
+    });
   }
 }
 
@@ -1723,17 +1742,15 @@ export function generateTypedActivityLogRegistry(
   repoRoot = REPO_ROOT,
   failureClassContracts = ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS,
 ) {
-  const program = typedRegistryProgram(repoRoot);
+  const { program, sites } = typedRegistryScan(repoRoot);
   const checker = program.getTypeChecker();
   const operations = [];
   const bySymbol = new Map();
   const violations = typedRegistryDiagnostics(program, repoRoot);
-  const sourceFiles = program
-    .getSourceFiles()
-    .filter((sourceFile) => isTypedRegistrySourceFile(repoRoot, sourceFile));
   const context = { repoRoot, checker, operations, bySymbol, violations };
-  collectTypedSites(context, sourceFiles, collectTypedRegistration);
-  collectTypedSites(context, sourceFiles, collectTypedEmission);
+  for (const node of sites.registrations)
+    collectTypedRegistration(context, node.getSourceFile(), node);
+  for (const node of sites.emissions) collectTypedEmission(context, node.getSourceFile(), node);
   addDuplicateRegistrationViolations(context);
   addMissingEmitterViolations(context);
   addOwnerBypassViolations(context);

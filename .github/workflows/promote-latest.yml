@@ -1,0 +1,50 @@
+name: Promote next to Latest
+
+# The second release button (ADR-0130 D6): an owner names the version that is on npm `next`, and this
+# workflow points npm `latest` and GitHub Latest at those same bytes. It publishes nothing.
+#
+# The npm Trusted Publisher for this file and the release-tagging environment, which only dev may
+# use, allows `npm dist-tag` only. It holds no secret.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version on npm next, for example 1.14.0
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: promote-latest
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Point npm latest and GitHub Latest at this version
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      && github.ref == 'refs/heads/dev'
+      && !endsWith(github.triggering_actor, '[bot]')
+      && contains(fromJSON(vars.KEIKO_RELEASE_OWNER_GITHUB_LOGINS), github.triggering_actor)
+    runs-on: ubuntu-latest
+    environment: { name: release-tagging, deployment: false }
+    permissions:
+      contents: write
+      id-token: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Check and promote
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROMOTE_VERSION: ${{ inputs.version }}
+        run: node scripts/promote-latest.mjs

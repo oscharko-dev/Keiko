@@ -450,3 +450,63 @@ it("requires a native audit even if npm accepted the bytes but the publisher fai
     npm.mockImplementation(old);
   }
 });
+
+// GitHub touches a run again when its retention ends, 90 days after it ran (seen on the run of
+// v1.1.13). That touch is no publication.
+describe("published Mac monitor and late run updates", () => {
+  const now = Date.parse("2026-12-30T12:00:00Z");
+  const night = {
+    id: 14,
+    event: "schedule",
+    status: "completed",
+    created_at: "2026-12-30T00:00:00Z",
+  };
+  const matrix = ["macos-arm64", "macos-x64"].map((target, index) => ({
+    id: index + 1,
+    name: "Audit the published npm runtime on " + target,
+    conclusion: "success",
+    started_at: night.created_at,
+    completed_at: night.created_at,
+  }));
+  const release = {
+    id: 36663422771,
+    event: "workflow_dispatch",
+    head_branch: "v1.1.13",
+    conclusion: "success",
+    run_attempt: 1,
+    created_at: "2026-09-30T03:13:24Z",
+    run_started_at: "2026-09-30T03:13:24Z",
+    updated_at: "2026-12-29T03:30:58Z",
+  };
+  // The request for a release runs on the branch and is touched just as late.
+  const request = { ...release, id: 36660423789, head_branch: "dev" };
+  const api = (args) => {
+    const url = args.at(-1);
+    if (url.includes("jobs?")) return JSON.stringify({ total_count: 2, jobs: matrix });
+    if (url.includes("/release.yml/runs"))
+      return JSON.stringify({ total_count: 2, workflow_runs: [release, request] });
+    const runs = url.includes("event=schedule") ? [night] : [];
+    return JSON.stringify({ total_count: runs.length, workflow_runs: runs });
+  };
+
+  it("does not demand a control again for a release published long ago", () => {
+    const asked = [];
+    const publishedAt = (version) => {
+      asked.push(version);
+      return "2026-09-30T03:30:40.000Z";
+    };
+    expect(inspectPublishedControls("org/project", api, now, publishedAt)).toStrictEqual([]);
+    expect(asked).toStrictEqual(["1.1.13"]);
+  });
+
+  it("still demands the control when the publication itself is recent", () => {
+    const audit = () =>
+      inspectPublishedControls("org/project", api, now, () => "2026-12-29T03:00:00.000Z");
+    expect(audit).toThrow("post-publication Mac control for v1.1.13");
+  });
+
+  it("refuses to guess when the registry names no publication time", () => {
+    const audit = () => inspectPublishedControls("org/project", api, now, () => undefined);
+    expect(audit).toThrow("publication time");
+  });
+});

@@ -1,3 +1,4 @@
+import { gitStatus } from "./support/git-status.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { evidenceArtifactPath } from "./support/evidence.js";
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -134,86 +135,69 @@ function buildGitFixture(): string {
 
 // The six change states as a deterministic /api/git/status fixture.  indexStatus / worktreeStatus
 // follow git's XY short-format codes: index=X, worktree=Y (space = unchanged side).
-const FIXTURE_REPO_PATH = "/tmp/keiko-e2e-git-changes-1575-fixture";
-const STATUS_FIXTURE = {
-  schemaVersion: "1",
-  root: FIXTURE_REPO_PATH,
-  repositoryRoot: FIXTURE_REPO_PATH,
-  state: "available",
-  available: true,
-  branch: "main",
-  detached: false,
-  clean: false,
-  stagedCount: 3, // new-feature.ts (A), legacy.ts (D), README→OVERVIEW.md (R) are staged
-  unstagedCount: 1, // app.ts modified in worktree
-  untrackedCount: 1, // notes.txt
-  conflictedCount: 1,
-  changes: [
-    // MODIFIED — tracked file edited in worktree, not staged
-    {
-      path: "src/app.ts",
-      indexStatus: " ",
-      worktreeStatus: "M",
-      staged: false,
-      unstaged: true,
-      untracked: false,
-      conflicted: false,
-    },
-    // ADDED — new file staged (index=A, worktree=clean)
-    {
-      path: "src/new-feature.ts",
-      indexStatus: "A",
-      worktreeStatus: " ",
-      staged: true,
-      unstaged: false,
-      untracked: false,
-      conflicted: false,
-    },
-    // DELETED — staged removal (index=D, worktree=clean)
-    {
-      path: "src/legacy.ts",
-      indexStatus: "D",
-      worktreeStatus: " ",
-      staged: true,
-      unstaged: false,
-      untracked: false,
-      conflicted: false,
-    },
-    // RENAMED — staged rename (index=R)
-    {
-      path: "docs/OVERVIEW.md",
-      oldPath: "docs/README.md",
-      indexStatus: "R",
-      worktreeStatus: " ",
-      staged: true,
-      unstaged: false,
-      untracked: false,
-      conflicted: false,
-    },
-    // UNTRACKED — file written but never added
-    {
-      path: "notes.txt",
-      indexStatus: "?",
-      worktreeStatus: "?",
-      staged: false,
-      unstaged: false,
-      untracked: true,
-      conflicted: false,
-    },
-    // CONFLICTED — unresolved merge conflict
-    {
-      path: "src/shared.ts",
-      indexStatus: "U",
-      worktreeStatus: "U",
-      staged: false,
-      unstaged: false,
-      untracked: false,
-      conflicted: true,
-    },
-  ],
-  truncated: false,
-  maxChanges: 500,
-} as const;
+const STATUS_CHANGES = [
+  // MODIFIED — tracked file edited in worktree, not staged
+  {
+    path: "src/app.ts",
+    indexStatus: " ",
+    worktreeStatus: "M",
+    staged: false,
+    unstaged: true,
+    untracked: false,
+    conflicted: false,
+  },
+  // ADDED — new file staged (index=A, worktree=clean)
+  {
+    path: "src/new-feature.ts",
+    indexStatus: "A",
+    worktreeStatus: " ",
+    staged: true,
+    unstaged: false,
+    untracked: false,
+    conflicted: false,
+  },
+  // DELETED — staged removal (index=D, worktree=clean)
+  {
+    path: "src/legacy.ts",
+    indexStatus: "D",
+    worktreeStatus: " ",
+    staged: true,
+    unstaged: false,
+    untracked: false,
+    conflicted: false,
+  },
+  // RENAMED — staged rename (index=R)
+  {
+    path: "docs/OVERVIEW.md",
+    oldPath: "docs/README.md",
+    indexStatus: "R",
+    worktreeStatus: " ",
+    staged: true,
+    unstaged: false,
+    untracked: false,
+    conflicted: false,
+  },
+  // UNTRACKED — file written but never added
+  {
+    path: "notes.txt",
+    indexStatus: "?",
+    worktreeStatus: "?",
+    staged: false,
+    unstaged: false,
+    untracked: true,
+    conflicted: false,
+  },
+  // CONFLICTED — unresolved merge conflict
+  {
+    path: "src/shared.ts",
+    indexStatus: "U",
+    worktreeStatus: "U",
+    staged: false,
+    unstaged: false,
+    untracked: false,
+    conflicted: true,
+  },
+] as const;
 
 // #2485: the shipped diff pane requests /api/git/diff/structured and validates the response
 // against the keiko-contracts GitEditorDiffResponse shape (unknown fields fail closed), so the
@@ -273,16 +257,12 @@ function jsonBody(body: unknown): { status: number; contentType: string; body: s
 }
 
 async function interceptStatusRoute(page: Page, withConflict: boolean): Promise<void> {
-  const fixture = withConflict
-    ? STATUS_FIXTURE
-    : {
-        ...STATUS_FIXTURE,
-        conflictedCount: 0,
-        changes: STATUS_FIXTURE.changes.filter((change) => !change.conflicted),
-      };
+  const changes = withConflict
+    ? STATUS_CHANGES
+    : STATUS_CHANGES.filter((change) => !change.conflicted);
   await page.route("**/api/git/status**", async (route) => {
     const rootParam = new URL(route.request().url()).searchParams.get("root") ?? "";
-    await route.fulfill(jsonBody({ ...fixture, root: rootParam, repositoryRoot: rootParam }));
+    await route.fulfill(jsonBody(gitStatus(rootParam, "main", changes)));
   });
 }
 

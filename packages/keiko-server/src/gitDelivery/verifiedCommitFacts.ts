@@ -9,6 +9,9 @@ import {
   sameGitHeadState,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
+import { statSync } from "node:fs";
+import { resolve } from "node:path";
+import { gateKey } from "../coding-runtime/nativeWriteGate.js";
 import { readVerifiedRepositoryIdentity } from "./verifiedRepositoryIdentity.js";
 import { gitDeliveryTerminationHandler, type GitDeliveryExecutionSeams } from "./execution.js";
 import {
@@ -22,6 +25,16 @@ import {
   type VerifiedCommitFacts,
   type VerifiedCommitRunContext,
 } from "./verifiedCommitTypes.js";
+
+/**
+ * A write key can conservatively order two different checkouts together. Only the same folder
+ * may answer a red result. Preserve the spelling when the filesystem offers no identity.
+ */
+export function verificationCheckout(root: string): string {
+  const folder = statSync(root, { bigint: true, throwIfNoEntry: false });
+  if (folder === undefined || folder.ino === 0n) return sha256Hex(resolve(root));
+  return sha256Hex(`${gateKey(root)}\0${String(folder.dev)}:${String(folder.ino)}`);
+}
 
 /** An initial commit has no parent. Every other governed commit must have exactly the recorded parent. */
 export function hasVerifiedCommitParent(parents: readonly string[], expected: string): boolean {
@@ -142,7 +155,7 @@ export async function readVerifiedCommitRead(
   return {
     raw,
     facts: {
-      checkout: sha256Hex(context.workspace.root),
+      checkout: verificationCheckout(context.workspace.root),
       head: raw.head,
       base,
       stagedTreeDigest: raw.stagedTreeDigest,

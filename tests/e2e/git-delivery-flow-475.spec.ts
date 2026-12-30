@@ -1,3 +1,4 @@
+import { gitStatus } from "./support/git-status.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { existsSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
@@ -138,25 +139,7 @@ function rootOf(route: Route): string {
 async function interceptReadRoutes(page: Page): Promise<void> {
   await page.route("**/api/git/status**", async (route) => {
     const root = rootOf(route);
-    await route.fulfill(
-      jsonBody({
-        schemaVersion: "1",
-        root,
-        repositoryRoot: root,
-        state: "available",
-        available: true,
-        branch: "feat/governed-commit",
-        detached: false,
-        clean: false,
-        stagedCount: 2,
-        unstagedCount: 0,
-        untrackedCount: 0,
-        conflictedCount: 0,
-        changes: STATUS_CHANGES,
-        truncated: false,
-        maxChanges: 500,
-      }),
-    );
+    await route.fulfill(jsonBody(gitStatus(root, "feat/governed-commit", STATUS_CHANGES)));
   });
   await page.route("**/api/git/summary**", async (route) => {
     const root = rootOf(route);

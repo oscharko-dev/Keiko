@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ACTIVITY_LOG_LOSS_REASONS,
+  type ActivityLogLossReason,
   activityLogLossCounters,
   recordActivityLogLoss,
   resetActivityLogLossCountersForTests,
@@ -135,9 +136,27 @@ describe("Activity Log loss summary", () => {
   });
 
   it("persists a distinct count for every reason in the same line", () => {
-    ACTIVITY_LOG_LOSS_REASONS.forEach((reason, index) => {
-      recordActivityLogLoss(reason, index + 1);
-    });
+    const counts = {
+      "logger-write-failed": 1,
+      "logger-unavailable": 2,
+      "schema-rejected": 3,
+      "persistence-failed": 4,
+      "diagnostic-sink-failed": 5,
+      "port-sink-failed": 6,
+      "port-unwired": 7,
+      "client-rejected": 8,
+      "client-rate-suppressed": 9,
+      "client-buffer-evicted": 10,
+      "client-post-throttled": 11,
+      "client-post-failed": 12,
+      "client-rejection-suppressed": 13,
+      "client-error-suppressed": 14,
+      "collector-dropped": 15,
+      "summary-write-failed": 16,
+    } satisfies Record<ActivityLogLossReason, number>;
+    for (const reason of ACTIVITY_LOG_LOSS_REASONS) {
+      recordActivityLogLoss(reason, counts[reason]);
+    }
     expect(persistActivityLogLossSummary("exit")).toBe("persisted");
     const line = expectActivityLogProof("activity-log.loss.exit-summary", lossLines()[0] ?? "");
     expect(line).toMatchObject({

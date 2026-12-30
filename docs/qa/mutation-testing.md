@@ -42,7 +42,7 @@ only repository-relative safe paths, and distinguishes the dedicated debug-launc
 runs can select the strict DAP configuration without widening an unrelated mutation run.
 
 The scope is measured in parts: `gateway-1` and `-2`, `stores-1` and `-2`, `authority` and
-`debug-launch-1` to `-3`
+`debug-launch-1` to `-5`
 ([`security-mutation-parts.mjs`](../../scripts/lib/security-mutation-parts.mjs)). In the workflow
 every part has a machine of its own and ends before the time at which one run of everything lost its
 machine every night (#4814). A part of the general scope runs the tests of its area. Those of
@@ -65,6 +65,11 @@ because a result for some of the sources must not look like one for all of them.
 carries these lines, so the first missing result is visible the same night; the [process
 control](process-control.md) reports it as well.
 
+Each heartbeat reports the runner's free memory, planned and completed mutants, timeouts and the
+Stryker process tree. On Linux, `cpuPercent` sums the lifetime CPU averages of live descendants
+and their parent (100 per busy core). RSS can count shared pages more than once. Compare both
+figures with the progress between samples when a runner disconnects.
+
 ## How to run
 
 ```sh
@@ -78,10 +83,12 @@ part. The third is the focused 100-percent debug-launch proof for local repair l
 
 The general parts write an HTML report to `reports/mutation/security/index.html`, so the last one
 stays; the JSON reports are in `reports/mutation/parts/`. Temporary worktrees and reports are
-ignored by Git and ESLint. Both configurations start test runners for 75 percent of the cores, three
-on a hosted machine: a runner and its test process were measured at 1.6 GB together, and a fixed
-number of 16 needed more memory than that machine has. The focused Stryker test matrix keeps the
-hermetic `keiko-sandbox` unit tests but intentionally excludes
+ignored by Git and ESLint. On a four-core machine the general configuration starts three runners
+(75 percent) and debug-launch starts two (50 percent). Each runner and its test process used 1.6 GB
+in an earlier measurement. Five parts distribute the same whole debug-launch sources across ten
+worker slots. The verdict requires each planned source in its assigned report with mutants and
+matching source text. The focused Stryker test matrix keeps the hermetic `keiko-sandbox` unit tests
+but intentionally excludes
 `packages/keiko-sandbox/src/egress.test.ts`: that file is a live host-network proof for the regular
 sandbox CI job, and its nested isolation backend can fail closed before printing the expected
 `BLOCKED`/`TIMEOUT` marker inside Stryker worker sandboxes. Excluding it from mutation testing does
