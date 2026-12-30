@@ -399,7 +399,11 @@ function nextVerification(
   const last = listedPull(list.rows.at(-1) ?? {});
   const kept = keepAnchor(anchors, page, last);
   const following = { page: page + 1, anchors: kept };
-  if (resume === undefined) return following;
+  // Past the verified prefix the tie's boundary travels on, so a later call can tell it continues.
+  if (resume === undefined)
+    return current.overlapSince === undefined
+      ? following
+      : { ...following, overlapSince: current.overlapSince };
   const since = current.overlapSince ?? overlapStart(list, resume.anchors);
   if (since === undefined) return following;
 
@@ -412,6 +416,7 @@ function nextVerification(
   return {
     page: Math.max(page + 1, resume.page),
     anchors: [...kept, ...resume.anchors.slice(page)],
+    overlapSince: since,
   };
 }
 
