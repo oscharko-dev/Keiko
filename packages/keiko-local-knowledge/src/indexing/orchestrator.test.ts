@@ -58,7 +58,6 @@ import { LEXICAL_ANALYZER_KEY } from "../retrieval/lexical-normalization.js";
 import {
   CONSECUTIVE_TRANSIENT_FAILURE_LIMIT,
   EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
-  INDEXING_INTERNAL_ERROR_CODE,
   runIndexingJob,
 } from "./orchestrator.js";
 import {
@@ -1617,32 +1616,35 @@ describe("runIndexingJob — embedding capability preflight", () => {
     }
   });
 
-  it("keeps chunks and vectors when the pod moved to another model before chunking", async () => {
-    await drain(runIndexingJob(buildOptions(fixture)));
-    const db = fixture.store._internal.db;
-    const capsule = String(fixture.capsuleId);
-    const vectors = countVectorsForCapsule(db, fixture.capsuleId);
-    const chunkIds = (): readonly unknown[] =>
-      db.prepare("SELECT id FROM chunks WHERE capsule_id = :c ORDER BY id").all({ c: capsule });
-    const before = chunkIds();
-    expect(vectors).toBeGreaterThan(0);
+  it.each(["embedding_model_id", "embedding_model_revision", "embedding_space_fingerprint"])(
+    "keeps chunks and vectors when %s changes before chunking",
+    async (column) => {
+      await drain(runIndexingJob(buildOptions(fixture)));
+      const db = fixture.store._internal.db;
+      const capsule = String(fixture.capsuleId);
+      const vectors = countVectorsForCapsule(db, fixture.capsuleId);
+      const chunkIds = (): readonly unknown[] =>
+        db.prepare("SELECT id FROM chunks WHERE capsule_id = :c ORDER BY id").all({ c: capsule });
+      const before = chunkIds();
+      expect(vectors).toBeGreaterThan(0);
 
-    let moved = false;
-    const run = runIndexingJob(
-      buildOptions(fixture, { force: true, chunkingOptions: { maxTokens: 40 } }),
-    );
-    for await (const event of run) {
-      if (event.kind !== "document-discovered" || moved) continue;
-      moved = true;
-      db.prepare("UPDATE capsules SET embedding_model_id = 'moved-model' WHERE id = :c").run({
-        c: capsule,
-      });
-    }
+      let moved = false;
+      const run = runIndexingJob(
+        buildOptions(fixture, { force: true, chunkingOptions: { maxTokens: 40 } }),
+      );
+      for await (const event of run) {
+        if (event.kind !== "document-discovered" || moved) continue;
+        moved = true;
+        db.prepare(`UPDATE capsules SET ${column} = 'moved-model' WHERE id = :c`).run({
+          c: capsule,
+        });
+      }
 
-    expect(moved).toBe(true);
-    expect(chunkIds()).toEqual(before);
-    expect(countVectorsForCapsule(db, fixture.capsuleId)).toBe(vectors);
-  });
+      expect(moved).toBe(true);
+      expect(chunkIds()).toEqual(before);
+      expect(countVectorsForCapsule(db, fixture.capsuleId)).toBe(vectors);
+    },
+  );
 
   it("keeps the vectors a model change wrote during the run when the run restores its snapshot", async () => {
     await drain(runIndexingJob(buildOptions(fixture)));
@@ -2863,7 +2865,7 @@ describe("runIndexingJob — document snapshot restore atomicity", () => {
       expect(events.at(-1)?.kind).toBe("job-failed");
       const row = selectJobById(db, "job-restore-failure");
       expect(row?.status).toBe("failed");
-      expect(row?.last_error_code).toBe(INDEXING_INTERNAL_ERROR_CODE);
+      expect(row?.last_error_code).toBe("PERSISTENCE_FAILED");
       expect(beforeRestore).toBeDefined();
       expect(persistenceState()).toStrictEqual(beforeRestore);
       expect(heldText).toBe(true);

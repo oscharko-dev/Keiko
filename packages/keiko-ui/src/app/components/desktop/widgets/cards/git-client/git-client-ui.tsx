@@ -66,10 +66,12 @@ export function GitReadRetry({
   readonly className?: string | undefined;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const action =
+    read === "gitRemotes" ? t("gitClientWindow.remotes.read") : t(`chat.processing.${read}`);
   return (
     <GitRetryButton
       label={t("gitDelivery.action.retry")}
-      name={t("gitClientWindow.read.retryNamed", { read: t(`chat.processing.${read}`) })}
+      name={t("gitClientWindow.read.retryNamed", { read: action })}
       busy={busy}
       onRetry={onRetry}
       className={className}

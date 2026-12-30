@@ -1,6 +1,5 @@
 .detailPage {
   gap: 14px;
-  max-width: 920px;
   padding-block: 18px 24px;
 }
 
@@ -316,10 +315,6 @@ details[open] > summary .cmpOptionsChevron {
 }
 
 @media (max-width: 760px) {
-  .detailPage {
-    padding-inline: 18px;
-  }
-
   .sourceSetup {
     padding: 14px;
   }
@@ -335,4 +330,18 @@ details[open] > summary .cmpOptionsChevron {
   .cmpDisclosureHint {
     display: none;
   }
+}
+
+.cmpDiagnosticText,
+.cmpDiagnosticCode {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cmpDiagnosticText {
+  flex: 1;
+}
+.cmpDiagnosticCode {
+  max-width: 36%;
+  font-size: 11px;
+  color: var(--text-secondary);
 }

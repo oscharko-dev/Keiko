@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   coverageSelection,
+  isTestCode,
   selectPackages,
   skippedTestPaths,
   workspaceGraph,
@@ -55,6 +56,19 @@ describe("CI test selection", () => {
       { path: "packages/keiko-security/src/app.test.ts", source: () => statement },
     ]);
     expect(graph.get("keiko-editor")).toContain("keiko-security");
+  });
+
+  it.each([
+    ["vitest.config.ts", 'const target = new URL("../keiko-editor/src/range.ts", import.meta.url);'],
+    ["vitest.coverage.config.mts", 'const target = resolve(here, "..", "keiko-editor", "src");'],
+  ])("includes a Vitest-only consumer through %s even with an unrelated alias", (file, target) => {
+    const path = `packages/keiko-security/${file}`;
+    const graph = workspaceGraph(workspaces, [
+      { path, source: () => `${target} export default { resolve: { alias: { ranges: target } } };` },
+      { path: "packages/keiko-security/src/key.test.ts", source: () => 'import "ranges";' },
+    ]);
+    expect(selectPackages(graph, ["packages/keiko-editor/src/range.ts"])).toContain("keiko-security");
+    expect(isTestCode(path)).toBe(true);
   });
 
   it("follows cross-workspace test helpers through cycles and ignores unrelated names", () => {

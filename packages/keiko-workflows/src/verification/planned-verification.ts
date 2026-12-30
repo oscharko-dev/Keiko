@@ -74,6 +74,7 @@ export function resolvePlannedVerification(
 // so an installed Docker that is not running yields Seatbelt or Bubblewrap (ADR-0043 D22).
 export type VerificationStepScopeDeps = Pick<
   VerificationDeps,
+  | "onDescendantsSwept"
   | "windowsStepSupervisor"
   | "sandboxAvailability"
   | "stepWorkspace"
@@ -94,6 +95,7 @@ export interface VerificationRunHost {
   readonly deps: {
     readonly spawn?: SpawnFn | undefined;
     readonly processEnv?: NodeJS.ProcessEnv | undefined;
+    readonly onContainerEnginePassedOver?: VerificationDeps["onContainerEnginePassedOver"];
     readonly verificationNetworkEnforcement?: NetworkEnforcementMode | undefined;
     readonly verificationEnforcedNetworkAvailable?: boolean | undefined;
     readonly verificationStepScope?: VerificationStepScope | undefined;
@@ -180,6 +182,7 @@ function runPlanned(
     // exactly how a governed run injects its spawn, so the egress boundary was disabled on the one
     // path that executes model-authored code.
     networkEnforcement: deps.verificationNetworkEnforcement,
+    onContainerEnginePassedOver: deps.onContainerEnginePassedOver,
     ...(deps.verificationEnforcedNetworkAvailable === undefined
       ? {}
       : { enforcedNetworkAvailable: deps.verificationEnforcedNetworkAvailable }),

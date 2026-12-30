@@ -44,6 +44,8 @@ export const ERROR_TEXT_DE_MESSAGES: Readonly<Record<OwnErrorTextKey, string>> =
     "Der an diesen Chat gebundene Jira Pod ist nicht mehr verfügbar. Wähle erneut einen Jira Pod.",
   "chat.error.jiraPodUnavailable.remediation":
     "Öffne das Menü Konnektoren über der Unterhaltung, schalte einen Jira Pod ein und sende deine Nachricht erneut.",
+  "chat.error.jiraSignInCheck.title": "Keiko konnte deine Jira-Anmeldung nicht bestätigen",
+  "chat.error.jiraSignInCheck.message": "Öffne Knowledge Pods und prüfe die Jira-Verbindung.",
   "chat.error.jiraPodVerification.title": "Jira Pod muss geprüft werden",
   "chat.error.jiraPodVerification.message":
     "Der Jira Pod muss erneut geprüft werden, bevor dieser Chat ihn nutzen kann. Prüfe ihn im Fenster Knowledge Pods.",

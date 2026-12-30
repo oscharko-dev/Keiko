@@ -643,6 +643,115 @@ it("never re-runs what somebody dispatched, on any lane", () => {
   }
 });
 
+describe("release pull requests without a Mac runner", () => {
+  const run = {
+    ...ciRunnerNotAcquired.run,
+    path: ".github/workflows/portable-assets.yml",
+    head_repository: { full_name: "o/r" },
+    repository: { full_name: "o/r" },
+    head_sha: "a".repeat(40),
+    head_branch: "release/cut",
+    run_number: 7,
+    pull_requests: [{ number: 7, base: { ref: "dev" } }],
+  };
+  const jobs = ciRunnerNotAcquired.jobs.map((job) => {
+    if (job.name === "ci")
+      return {
+        ...job,
+        name: "Report release PR packages",
+        steps: [{ name: "Check both Mac package uploads in this attempt", conclusion: "failure" }],
+      };
+    if (isFailedJob(job)) return { ...job, name: "Stage and smoke portable asset (macos-arm64)" };
+    return job;
+  });
+  const pr = { ...ciRunnerNotAcquired, run, jobs };
+
+  it("checks the live PR number, repository, dev base and newest head before retrying", () => {
+    const current = {
+      number: 7,
+      state: "open",
+      base: { ref: "dev" },
+      head: {
+        sha: run.head_sha,
+        ref: run.head_branch,
+        repo: run.repository,
+      },
+    };
+    function observe(pull, runs = [run]) {
+      const request = (path) => {
+        if (path.includes("/annotations?")) return pr.annotations[path.split("/").at(-2)] ?? [];
+        if (path.includes("/jobs?")) return { total_count: jobs.length, jobs };
+        if (path.includes("/pulls?")) return [pull];
+        if (path.includes("/runs?")) return { workflow_runs: runs };
+        return run;
+      };
+      return classifyRun(collectObservation(run.id, { repository: "o/r", request })).decision;
+    }
+    expect(observe(current)).toBe("rerun");
+    for (const change of [
+      { state: "closed" },
+      { number: 8 },
+      { head: { ...current.head, ref: "elsewhere" } },
+      { head: { ...current.head, repo: { full_name: "fork/r" } } },
+      { base: { ref: "other" } },
+      { head: { ...current.head, sha: "b".repeat(40) } },
+    ])
+      expect(observe({ ...current, ...change })).toBe("no-action");
+    expect(observe(current, [run, { ...run, id: run.id + 1, run_number: 8 }])).toBe("no-action");
+  });
+
+  it("requests a whole new attempt for either missing Mac", () => {
+    for (const target of ["macos-arm64", "macos-x64"]) {
+      const legs = jobs.map((job) => ({ ...job, name: job.name.replace("macos-arm64", target) }));
+      const request = vi.fn();
+      const { acted } = runObserver(
+        { mode: "enforce", runId: run.id },
+        { repository: "o/r", collect: () => ({ ...pr, jobs: legs }), request },
+      );
+      expect(acted).toBe(true);
+      expect(request).toHaveBeenCalledExactlyOnceWith(
+        "repos/o/r/actions/runs/" + String(run.id) + "/rerun",
+        "POST",
+      );
+    }
+  });
+
+  it("leaves forks, stale heads, partial inventories, cancellations and exhausted attempts alone", () => {
+    for (const change of [
+      { head_repository: { full_name: "fork/r" } },
+      { conclusion: "cancelled" },
+      { pull_requests: [] },
+      { pull_requests: [null] },
+      { pull_requests: [...run.pull_requests, ...run.pull_requests] },
+      { run_attempt: 3 },
+      { event: "schedule" },
+    ])
+      expect(classifyRun(withRun(pr, change)).decision).toBe("no-action");
+    expect(classifyRun({ ...pr, isCurrent: false }).decision).toBe("no-action");
+    expect(classifyRun({ ...pr, jobsTotal: 4 }).decision).toBe("no-action");
+  });
+
+  it("requires a pinned zero-step Mac failure and no genuine failure", () => {
+    for (const change of [
+      { name: "Stage and smoke portable asset (windows-x64)" },
+      { steps: [{ conclusion: "failure" }] },
+    ]) {
+      const changed = jobs.map((job) => (job.name.includes("macos") ? { ...job, ...change } : job));
+      expect(classifyRun({ ...pr, jobs: changed }).decision).toBe("no-action");
+    }
+    const reportError = jobs.map((job) =>
+      job.name.startsWith("Report")
+        ? { ...job, steps: [{ name: "Checkout", conclusion: "failure" }] }
+        : job,
+    );
+    expect(classifyRun({ ...pr, jobs: reportError }).decision).toBe("no-action");
+    expect(classifyRun({ ...pr, annotations: {} }).decision).toBe("no-action");
+    expect(
+      classifyRun({ ...pr, jobs: [...jobs, failedJobOf(genuineRun).job], jobsTotal: 4 }).decision,
+    ).toBe("no-action");
+  });
+});
+
 describe("the stable tag build", () => {
   const path = ".github/workflows/portable-assets.yml";
   const tagBuild = {

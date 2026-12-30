@@ -1,3 +1,4 @@
+import { makeTempDirectory } from "@oscharko-dev/keiko-security";
 // Production assembly of the assured pre-filter (Issue #1202 wave-2; ADR-0043).
 //
 // Wires the disposable-execution composition to real effects: a throwaway copy of the target project,
@@ -11,16 +12,7 @@
 // The command/coverage-key builders are pure and unit-tested; the filesystem copy and sandboxed spawn
 // are thin node effects exercised when the feature is enabled on a host with a sandbox backend.
 
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type {
   CommandRule,
@@ -408,7 +400,7 @@ function removeDisposableRootAfterFailure(root: string, correlationId: string | 
 }
 
 async function makeDisposableRoot(args: AssuredPreFilterArgs): Promise<string> {
-  const root = mkdtempSync(join(tmpdir(), "keiko-assured-"));
+  const root = makeTempDirectory("keiko-assured-");
   try {
     await copyIntoDisposableRoot(args.realRoot, root, args.correlationId, args.signal);
     writeMutationConfig(root, args.request.target);

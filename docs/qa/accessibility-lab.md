@@ -185,11 +185,11 @@ the finding keys of two runs and exits 2 when they differ or when the earlier ru
   level, or that a script gives another class there, is not checked for loss.
 - For a control that showed at 100 %, the zoom probe intersects its box with the viewport and
   overflow clipping edges inside ancestor borders. It tries the permitted scroll placements before
-  judging the visible part. A visible, uncovered sliver needs review: in either dimension, less than
-  24 CSS pixels of the control is visible, or less than all of it if the control is smaller than that
-  at this zoom level. The 24-pixel reference comes from minimum pointer target size. A centre hit and a
-  rectangular area cannot establish whether the remaining label or hit region is usable, or whether
-  another target can serve the same purpose. [WCAG 2.2, Target Size (Minimum)](https://www.w3.org/TR/WCAG22/#target-size-minimum).
+  judging the visible part. A control needs review if only the middle of the visible fragment
+  is clear, or either visible dimension falls below three quarters of its full size or below
+  24 CSS pixels (the whole dimension for a smaller control). The fraction is a review heuristic.
+  The 24-pixel reference comes from minimum pointer target size. A person checks whether the label
+  can be read and the control operated. [WCAG 2.2, Target Size (Minimum)](https://www.w3.org/TR/WCAG22/#target-size-minimum).
 - The Tab walk puts every scroll position back: focus also scrolls boxes a person cannot scroll.
 - The bench measures chromium only.
 - Entries of a list, such as the command palette's commands, are choices, not openers: discovery

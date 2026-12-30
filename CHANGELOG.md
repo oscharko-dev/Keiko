@@ -5,6 +5,12 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.16.0
+
+### Before you update
+
+- Stop Keiko and copy your data folder before updating: the first start upgrades the database, which Keiko 1.14.x and 1.15.x cannot open afterwards, so restore your copy to go back.
+
 ## 1.15.0
 
 ### Before you update

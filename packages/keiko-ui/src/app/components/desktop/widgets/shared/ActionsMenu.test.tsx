@@ -82,7 +82,9 @@ describe("ActionsMenu", () => {
     const measured = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: HTMLElement) {
-        return new DOMRect(this.getAttribute("role") === "menu" ? left : 0, 0, 200, 100);
+        if (this.classList.contains("window")) return new DOMRect(0, 0, 400, 200);
+        if (this.getAttribute("role") === "menu") return new DOMRect(left, 0, 200, 100);
+        return new DOMRect(left + 170, 0, 30, 30);
       });
     render(
       <div className="window">
@@ -92,6 +94,27 @@ describe("ActionsMenu", () => {
     fireEvent.click(screen.getByRole("button", { name: "More" }));
     expect(screen.getByRole("menu")).toHaveAttribute("data-side", side);
     measured.mockRestore();
+  });
+
+  it("keeps a wide task menu inside a 302px workbench when neither edge fits", () => {
+    const measured = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("window")) return new DOMRect(100, 0, 302, 450);
+        if (this.getAttribute("role") === "menu") return new DOMRect(94, 40, 296, 120);
+        return new DOMRect(358, 0, 32, 32);
+      });
+    try {
+      render(
+        <div className="window">
+          <ActionsMenu label="Task actions" items={items(vi.fn())} disabled={false} />
+        </div>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+      expect(screen.getByRole("menu")).toHaveStyle({ translate: "6px" });
+    } finally {
+      measured.mockRestore();
+    }
   });
 
   it("uses a shared Button for an opted-in visible trigger and restores keyboard focus", async () => {
@@ -136,6 +159,35 @@ describe("ActionsMenu", () => {
     fireEvent.keyDown(menu, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     expect(trigger).toHaveFocus();
+  });
+
+  it.each([
+    ["ArrowDown", "Run a deep check"],
+    ["ArrowUp", "Deactivate"],
+  ])("opens from %s on both kinds of trigger", (key, name) => {
+    for (const trigger of [undefined, "More"]) {
+      const view = render(
+        <ActionsMenu label="More" items={items(vi.fn())} disabled={false} trigger={trigger} />,
+      );
+      const button = screen.getByRole("button", { name: "More" });
+      button.focus();
+      expect(fireEvent.keyDown(button, { key })).toBe(false);
+      expect(screen.getByRole("menuitem", { name })).toHaveFocus();
+      fireEvent.keyDown(document.activeElement ?? button, { key: "Escape" });
+      expect(button).toHaveFocus();
+      view.unmount();
+    }
+  });
+
+  it("ignores arrow keys while the action is working or disabled", () => {
+    for (const disabled of [true, false]) {
+      const view = render(
+        <ActionsMenu label="More" items={items(vi.fn())} disabled={disabled} working={!disabled} />,
+      );
+      fireEvent.keyDown(screen.getByRole("button", { name: "More" }), { key: "ArrowUp" });
+      expect(screen.queryByRole("menu")).toBeNull();
+      view.unmount();
+    }
   });
 
   it("closes on Tab and on a press outside, and stays shut while disabled", () => {

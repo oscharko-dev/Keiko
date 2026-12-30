@@ -411,6 +411,9 @@ function prepareRerankInput<T>(
   admission: SilentRerankerAdmission | null,
 ): MaterializedRerankInput {
   try {
+    // A scope can expire before preparation starts. Keep the second check too, since
+    // reading the entire pool can outlive the evidence it was selected from.
+    input.assertEvidenceCurrent?.();
     const request: MaterializedRerankInput = {
       deps: input.deps,
       query: input.query,

@@ -2,7 +2,7 @@
 // Missing markers are not treated as "no evidence", but the server must not claim that every
 // prompt reference was cited after the fact.
 import { transcriptReportsToolAction } from "./chat-tool-turn.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import {
@@ -49,6 +49,7 @@ import {
   CallerAttemptAdmissionError,
   CancelledError,
   ConfigInvalidError,
+  EMBEDDING_NORMALIZATION,
   TransportError,
   type NormalizedResponse,
   ContextOverflowError,
@@ -546,7 +547,8 @@ afterEach(() => {
 });
 
 describe("local-knowledge answer-only memory boundary", () => {
-  it.each([undefined, "alpha"])(
+  const broadQuestion = "compare and summarize alpha across all of the available sources";
+  it.each([undefined, "alpha", broadQuestion])(
     "keeps memory out of retrieval and consumes the resolved query %s",
     async (retrievalContent) => {
       const embeddingModelId = "text-embedding-3-small";
@@ -633,6 +635,7 @@ describe("local-knowledge answer-only memory boundary", () => {
       expect(result.status, JSON.stringify(result.body)).toBe(200);
       expect(embeddingInputs.join("\n")).not.toContain(memoryMarker);
       if (retrievalContent !== undefined) expect(embeddingInputs).toContain(retrievalContent);
+      if (retrievalContent === broadQuestion) expect(embeddingInputs).toContain("alpha");
       const answerPrompts = modelPrompts.filter((prompt) =>
         prompt.includes("Indexed knowledge scope:"),
       );
@@ -4390,29 +4393,33 @@ async function seedFailClosedChat(slug: string): Promise<FailClosedChat> {
   });
 }
 
-async function askFailClosedChat(
-  chat: FailClosedChat,
-  assistantAnswer: string,
-  requestId: string,
-): Promise<LocalKnowledgeAnswer> {
+function failClosedDeps(model: ModelPort, chatModels = ["chat-model"]): UiHandlerDeps {
   const embeddingModelId = "text-embedding-3-small";
   const adapter = scriptedAdapter();
-  const deps: UiHandlerDeps = {
+  return {
     config: {
-      providers: [testProvider("chat-model"), testProvider(embeddingModelId)],
+      providers: [...chatModels.map(testProvider), testProvider(embeddingModelId)],
       circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
-      capabilities: [chatCapability("chat-model"), embeddingCapability(embeddingModelId)],
+      capabilities: [...chatModels.map(chatCapability), embeddingCapability(embeddingModelId)],
     },
     configPresent: true,
     evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
     env: {},
     redactor: (value: unknown): unknown => value,
     registry: createRunRegistry(),
-    modelPortFactory: () => answerModel(assistantAnswer, requestId),
+    modelPortFactory: () => model,
     store: rescueStore,
     uiDbPath: join(rescueTmp, "keiko-ui.db"),
     localKnowledgeEmbeddingRequest: adapter.request,
   };
+}
+
+async function askFailClosedChat(
+  chat: FailClosedChat,
+  assistantAnswer: string,
+  requestId: string,
+): Promise<LocalKnowledgeAnswer> {
+  const deps = failClosedDeps(answerModel(assistantAnswer, requestId));
   const result = await handleLocalKnowledgeGroundedAsk(
     chat,
     { chatId: chat.id, content: "alpha beta", modelId: "chat-model" },
@@ -4422,6 +4429,98 @@ async function askFailClosedChat(
   expect(result.status, JSON.stringify(result.body)).toBe(200);
   return result.body as LocalKnowledgeAnswer;
 }
+
+describe("broad query rewrite", () => {
+  async function ask(
+    chat: FailClosedChat,
+    deps: UiHandlerDeps,
+    id: string,
+    modelId = "chat-model",
+  ): Promise<void> {
+    const result = await handleLocalKnowledgeGroundedAsk(
+      chat,
+      {
+        chatId: chat.id,
+        content: "compare and summarize alpha across all of the available sources",
+        modelId,
+      },
+      deps,
+      new AbortController().signal,
+      undefined,
+      id,
+    );
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    resetServerLogger();
+  });
+
+  it("searches directly after a rewrite deadline and retries after a minute", async () => {
+    const chat = await seedFailClosedChat("rewrite");
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const deadline = new AbortController();
+    const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      ms === 750 && !deadline.signal.aborted ? deadline.signal : nativeTimeout(ms),
+    );
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const answer = answerModel("Alpha beta grounded evidence [1].", "rewrite-answer");
+    const fast = answerModel('{"queries":["grounded evidence"]}', "rewrite-fast");
+    let attempts = 0;
+    const deps = failClosedDeps(
+      {
+        call: (request, signal) => {
+          if (!request.messages[0]?.content.includes("Rewrite broad")) {
+            return answer.call(request, signal);
+          }
+          attempts += 1;
+          if (attempts > 1) return fast.call(request, signal);
+          deadline.abort(new DOMException("deadline", "TimeoutError"));
+          return Promise.reject(new CancelledError("rewrite deadline"));
+        },
+      },
+      ["chat-model", "fast-model"],
+    );
+    await ask(chat, deps, "rewrite-deadline");
+    expect(attempts).toBe(1);
+    await ask(chat, deps, "rewrite-cooldown");
+    expect(attempts).toBe(1);
+    await ask(chat, deps, "rewrite-isolated", "fast-model");
+    expect(attempts).toBe(2);
+    vi.advanceTimersByTime(60_000);
+    await ask(chat, deps, "rewrite-retry");
+    await ask(chat, deps, "rewrite-restored");
+    expect(attempts).toBe(4);
+    const ranked = sink.events.filter((event) => event.op === "search.knowledge-pod.ranked");
+    expect(ranked.map((event) => event.extra?.queryVariantCount)).toEqual([1, 1, 2, 2, 2]);
+    expect(ranked[1]?.correlationId).toBe("rewrite-cooldown");
+    expect(JSON.stringify(ranked)).not.toContain("alpha");
+  });
+
+  it("tries again immediately after a failure before the deadline", async () => {
+    const chat = await seedFailClosedChat("rewrite-error");
+    const fast = answerModel('{"queries":["grounded evidence"]}', "rewrite-fast");
+    const answer = answerModel("Alpha beta grounded evidence [1].", "rewrite-answer");
+    let attempts = 0;
+    const deps = failClosedDeps({
+      call: (request, signal) => {
+        if (!request.messages[0]?.content.includes("Rewrite broad")) {
+          return answer.call(request, signal);
+        }
+        attempts += 1;
+        if (attempts === 1) return Promise.reject(new CancelledError("cancelled"));
+        return fast.call(request, signal);
+      },
+    });
+    await ask(chat, deps, "rewrite-cancelled");
+    await ask(chat, deps, "rewrite-immediate");
+    expect(attempts).toBe(2);
+  });
+});
 
 async function seedCentralGuardChat(
   displayName: string,
@@ -4439,6 +4538,7 @@ async function seedCentralGuardChat(
       identity: {
         provider: "openai",
         modelId: "retired-embedding",
+        normalization: EMBEDDING_NORMALIZATION,
         vectorDimensions: 8,
         vectorMetric: "cosine",
       },
@@ -4454,6 +4554,7 @@ async function seedCentralGuardChat(
     const current = await seedCapsuleWithVectors(store, {
       capsuleId: "current-model-pod",
       sourceId: "current-model-source",
+      documentId: "current-model-document",
       displayName: "Current Pod",
       text: "Alpha beta current evidence",
     });

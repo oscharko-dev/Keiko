@@ -1,4 +1,5 @@
 import dynamic from "next/dynamic";
+import { SearchModelSettingsContext } from "../../../local-knowledge/search-model-settings-context";
 import { clientOnlyComponent } from "@/lib/client-only-component";
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import type { ReactNode } from "react";
@@ -157,14 +158,18 @@ registerWindowRender("workspaceTrust", () => <WorkspaceTrustPanel />);
 registerWindowRender("updates", () => <UpdateWindow />);
 // The window's configuration owns the open pod page, so a reload brings back the same view.
 registerWindowRender("localKnowledge", (cfg, ctx) => (
-  <ConnectorGraph
-    showBackToWorkspace={false}
-    openPod={{
-      id: (str(cfg, "openPodId") ?? null) as KnowledgeCapsuleId | null,
-      onChange: (id) => ctx.updateCfg({ openPodId: id ?? undefined }),
-    }}
-    onOpenModelSettings={() => ctx.openWindow("settings", { initialTab: "models" })}
-  />
+  <SearchModelSettingsContext.Provider
+    value={() => ctx.openWindow("settings", { initialTab: "models" })}
+  >
+    <ConnectorGraph
+      showBackToWorkspace={false}
+      openPod={{
+        id: (str(cfg, "openPodId") ?? null) as KnowledgeCapsuleId | null,
+        onChange: (id) => ctx.updateCfg({ openPodId: id ?? undefined }),
+      }}
+      onOpenModelSettings={() => ctx.openWindow("settings", { initialTab: "models" })}
+    />
+  </SearchModelSettingsContext.Provider>
 ));
 // Issue #2213 (Epic #2092, ADR-0126) — workspace Problems panel; jump-to-line via ctx.openEditorFile.
 registerWindowRender("problems", (cfg, ctx) => (

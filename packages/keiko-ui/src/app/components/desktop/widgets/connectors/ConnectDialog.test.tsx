@@ -7,6 +7,24 @@ afterEach(() => {
 });
 
 describe("ConnectDialog initial focus", () => {
+  it("moves focus from the opener into the first field on open", () => {
+    const view = render(<button type="button">Connect</button>);
+    const opener = screen.getByRole("button", { name: "Connect" });
+    opener.focus();
+    expect(opener).toHaveFocus();
+    view.rerender(
+      <>
+        <button type="button">Connect</button>
+        <ConnectDialog mark={null} title="Connect" onClose={() => undefined}>
+          <input aria-label="Name" />
+          <input aria-label="Address" />
+        </ConnectDialog>
+      </>,
+    );
+    expect(opener).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toHaveFocus();
+  });
+
   it("starts the keyboard in the first field", () => {
     render(
       <ConnectDialog mark={null} title="Connect" onClose={() => undefined}>

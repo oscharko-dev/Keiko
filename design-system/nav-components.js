@@ -121,6 +121,9 @@
       open(event.key === "ArrowUp" ? items.length - 1 : 0);
     });
     items.forEach((item, index) => {
+      item.addEventListener("focus", () => {
+        for (const entry of items) entry.tabIndex = entry === item ? 0 : -1;
+      });
       item.addEventListener("click", () => {
         status.textContent = results[index];
         close(true);

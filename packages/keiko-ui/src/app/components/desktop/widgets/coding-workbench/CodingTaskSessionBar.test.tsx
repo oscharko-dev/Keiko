@@ -986,6 +986,19 @@ describe("keyboard focus after Complete task and New task", () => {
     });
   });
 
+  it.each([false, true])("keeps a later History focus choice when failure is %s", async (fails) => {
+    render(<Harness fails={fails} />);
+    const start = screen.getByRole("button", { name: "New task" });
+    start.focus();
+    fireEvent.click(start);
+    const history = screen.getByRole("button", { name: "Coding History" });
+    history.focus();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(history).toHaveFocus();
+  });
+
   it("does not steal focus for a later pending change after an action that returned early", async () => {
     function EarlyReturn(): ReactNode {
       const [pending, setPending] = useState(false);

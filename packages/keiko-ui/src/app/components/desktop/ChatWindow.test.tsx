@@ -399,10 +399,10 @@ function knowledgePodSummary(
     readiness: "ready",
     counts: {
       capsuleCount: kind === "pod" ? 1 : 0,
-      sourceCount: 0,
-      documentCount: 0,
-      chunkCount: 0,
-      vectorCount: 0,
+      sourceCount: 1,
+      documentCount: 1,
+      chunkCount: 1,
+      vectorCount: 1,
     },
     sourceKinds: [],
     retrieval: {
@@ -1428,6 +1428,38 @@ describe("ChatWindow memory disclosure", () => {
         ? screen.getByText("Checked profile facts omitted by the limit (2)")
         : null,
     );
+  });
+
+  it.each([
+    ["common-only", "Those words are too common to narrow the search. Add a more specific detail."],
+    ["no-topic", "Try naming a topic, project or person to help find a memory."],
+    [undefined, "No memories retrieved for this question."],
+  ] as const)("explains an empty memory search with %s evidence", async (queryWordGap, message) => {
+    const user = userEvent.setup();
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        latestMemory: {
+          context: {
+            enabled: true,
+            text: "",
+            memories: [],
+            budget: { tokens: 1200, used: 0 },
+            belowFloorCount: 4,
+            lexicalEvidence: {
+              poolSize: 4,
+              commonQueryWords: queryWordGap === "no-topic" ? 0 : 1,
+              floorDrops: 4,
+              ...(queryWordGap === undefined ? {} : { queryWordGap }),
+            },
+          },
+          actions: [],
+        },
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "No memories included" }));
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.getByText("Memories below the relevance threshold (4)")).toBeInTheDocument();
   });
 
   it("preserves what the last answer selected after a live vault deletion", async () => {
@@ -3548,7 +3580,7 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
           </I18nProvider>,
         );
 
-        expect(await screen.findByText(notice)).toHaveAttribute("role", "alert");
+        expect(await screen.findByRole("alert", { name: notice })).toBeVisible();
         const send = screen.getByRole("button", { name: sendLabel });
         expect(send).toHaveAttribute("aria-disabled", "true");
         expect(send).toHaveAttribute("aria-describedby", "cmp-no-model-alert");
@@ -3632,10 +3664,10 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
       }),
     );
     expect(
-      await screen.findByText(
-        "No conversation model is currently available. Check gateway and model status in Settings.",
-      ),
-    ).toHaveAttribute("role", "alert");
+      await screen.findByRole("alert", {
+        name: "No conversation model is currently available. Check gateway and model status in Settings.",
+      }),
+    ).toBeVisible();
   });
 
   it("offers the way to the model settings beside a failed check and an unchecked model", async () => {

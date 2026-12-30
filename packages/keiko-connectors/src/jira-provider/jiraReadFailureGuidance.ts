@@ -135,6 +135,15 @@ function bounded(build: (withList: boolean) => string): string {
 export function jiraReadFailureGuidance(
   facts: JiraReadFailureFacts,
 ): JiraReadFailureGuidance | undefined {
+  // An inconclusive identity check says nothing about token expiry.
+  if (facts.reason === "auth-unverified") {
+    return {
+      class: "unauthenticated",
+      text:
+        "Keiko could not confirm the Jira sign-in. Do not retry this call. Tell the user in " +
+        "plain language: Open Knowledge Pods and verify the Jira connection.",
+    };
+  }
   const base = CLASSES[facts.reason];
   if (base === undefined) return undefined;
   const failureClass = base === "permission" && facts.administration ? "administration" : base;

@@ -5,15 +5,16 @@
    windows draws its outline in the full accent tone. The tool buttons further down stay plain
    icons. */
 
-/* --space-4 between the pair keeps the lower badge (17px at -6px, plus its 2px ring) clear of the
+/* --space-5 between the pair keeps the lower badge (17px at -6px, plus its 2px ring) clear of the
    upper launcher, so the two badges never touch at any count up to the limit. */
 .cmpCappedGroup {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-5);
 }
 
+/* Match the global .rail-new:hover specificity so the module controls both states. */
 .cmpOutline.cmpOutline {
   background: transparent;
 }
@@ -33,13 +34,13 @@
 }
 
 .cmpUnlimited {
-  margin-top: var(--space-5);
+  margin-top: var(--space-6);
 }
 
 .cmpBadge {
   position: absolute;
   top: -6px;
-  right: -6px;
+  right: -1px;
   min-width: 17px;
   height: 17px;
   padding: 0 var(--space-2);
@@ -93,6 +94,10 @@
 }
 
 @media (forced-colors: active) {
+  .cmpOutline[data-open="true"] {
+    border-style: dashed;
+  }
+
   .cmpBadge {
     forced-color-adjust: none;
     background: Canvas;

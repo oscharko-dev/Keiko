@@ -8,6 +8,7 @@ import {
   truncateSync,
   writeFileSync,
 } from "node:fs";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1374,6 +1375,40 @@ describe("local-knowledge handlers", () => {
     expect(JSON.stringify(result.body)).toContain("denied");
   });
 
+  it("judges each source once for both list views and again on the next read", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId } = seedStore(tmp);
+    const root = join(tmp, "manuals");
+    mkdirSync(root);
+    addSourceToCapsule(store, capId, {
+      id: "src-manuals" as KnowledgeSourceId,
+      displayName: "Manuals",
+      tags: [],
+      scope: { kind: "files", rootPath: root, files: ["manual.md"] },
+    });
+    updateCapsuleState(store, capId, "ready");
+    store.close();
+    const read = vi.spyOn(nodeWorkspaceFs, "realPath");
+    try {
+      await handleListLocalKnowledgeCapsules(knowledgePodsCtx(tmp, "GET"), depsFor(tmp));
+      expect(read.mock.calls.filter(([path]) => path === root)).toHaveLength(1);
+      announceKeikoDataFolders([root]);
+      const next = await handleListLocalKnowledgeCapsules(
+        knowledgePodsCtx(tmp, "GET"),
+        depsFor(tmp),
+      );
+      expect(next.body).toMatchObject({
+        capsules: [{ lifecycleState: "stale" }],
+        knowledgePods: [{ readiness: "stale" }],
+      });
+      expect(read.mock.calls.filter(([path]) => path === root)).toHaveLength(2);
+    } finally {
+      read.mockRestore();
+      announceKeikoDataFolders([]);
+    }
+  });
+
   it("stops offering and searching a pod once one of its sources is refused", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);
@@ -1392,17 +1427,35 @@ describe("local-knowledge handlers", () => {
     const selected = { capsules: [capsule] } as unknown as Parameters<typeof scopeStateFailure>[1];
     expect(scopeStateFailure(seeded.store, selected)).toBeUndefined();
 
+    const events: ServerLogEvent[] = [];
+    setServerLogger(
+      createServerLogger({ sink: { write: (event) => events.push(event) }, level: "info" }),
+    );
     announceKeikoDataFolders([root]);
     const failure = scopeStateFailure(seeded.store, selected);
     seeded.store.close();
+    events.length = 0;
+    await handleGetLocalKnowledgeCapsule(
+      {
+        ...baseCtx(tmp, "GET"),
+        params: { capsuleId: seeded.capId },
+        correlationId: "pod-detail-143",
+      },
+      depsFor(tmp),
+    );
     const listed = await handleListLocalKnowledgeCapsules(
-      knowledgePodsCtx(tmp, "GET"),
+      { ...knowledgePodsCtx(tmp, "GET"), correlationId: "pod-list-143" },
       depsFor(tmp),
     );
     announceKeikoDataFolders([]);
     const again = await handleListLocalKnowledgeCapsules(baseCtx(tmp, "GET"), depsFor(tmp));
 
     expect(failure?.reason).toBe("stale-capsule");
+    expect(
+      events
+        .filter((event) => event.op === "workspace.root.denied")
+        .map((event) => event.correlationId),
+    ).toEqual(["pod-detail-143", "pod-list-143"]);
     expect(listed.body).toMatchObject({
       capsules: [{ lifecycleState: "stale" }],
       knowledgePods: [{ readiness: "stale" }],

@@ -293,3 +293,13 @@ export {
 } from "./windows-shortcuts.js";
 
 export * from "./errors/index.js";
+export {
+  startTempRecovery,
+  tempHandoffFailures,
+  makeGitSocketDirectory,
+  sweepNpmCopies,
+  makeTempDirectory,
+  prepareTempDirectory,
+  lendTempDirectories,
+  forgetTempDirectory,
+} from "./temp-ownership.js";

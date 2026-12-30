@@ -173,6 +173,30 @@ describe("readRedactedCitationExcerpt", () => {
     );
   });
 
+  it("applies the selected content policy with the label before the passage", () => {
+    const value = "customer-owned-example";
+    const text = `password: "${value}"\nAfterwards the service restarts.`;
+    insertText(text);
+    expect(redacted(text.indexOf(value), text.length)).not.toContain(value);
+    expect(redacted(text.indexOf(value), text.length)).toContain("the service restarts.");
+    expect(
+      readRedactedCitationExcerpt(
+        getFixture().store,
+        getFixture().seeded.capsuleId,
+        citation({ characterStart: text.indexOf(value), characterEnd: text.length }),
+        (body) => body,
+      ),
+    ).toContain(value);
+  });
+
+  it("does not mistake the same public word for the masked occurrence at the citation", () => {
+    const value = "customer-owned-example";
+    const line = `${value}\npassword: "${value}"`;
+    insertText(line);
+    expect(redacted(0, value.length)).toBe(value);
+    expect(redacted(line.lastIndexOf(value), line.length - 1)).not.toContain(value);
+  });
+
   it("masks a configured secret that the passage edge would split", () => {
     const secret = "configured-value-Zq7Lm2";
     const sentence = `The relay signs with ${secret} at night.`;

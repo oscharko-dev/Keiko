@@ -5,7 +5,7 @@
 // Negative control: before #4878 the Coding run's package-script command was refused on such a host,
 // so the command case is expected to be red on that build (not yet run against it).
 
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -16,10 +16,14 @@ import {
 } from "@oscharko-dev/keiko-verification";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { probeBackends } from "@oscharko-dev/keiko-sandbox";
+import { generateUnitTests } from "@oscharko-dev/keiko-workflows";
 import { detectWorkspace } from "@oscharko-dev/keiko-workspace";
 import { createCommandRunnerManager } from "../command-runner.js";
 import { createInMemoryUiStore } from "../store/index.js";
-import { executeVerificationEnforced } from "./verificationExecution.js";
+import {
+  executeVerificationEnforced,
+  workflowVerificationStepScope,
+} from "./verificationExecution.js";
 
 const LAB = process.platform === "win32" && process.env.KEIKO_WINDOWS_STEP_LAB === "1";
 
@@ -38,7 +42,12 @@ describe.runIf(LAB)("governed checks on Windows without a container runtime (#48
       JSON.stringify({
         name: "windows-lab",
         private: true,
-        scripts: { typecheck: "node pass.js", test: "node pass.js", lint: "node fail.js" },
+        scripts: {
+          build: "node build.js",
+          typecheck: "node pass.js",
+          test: "node pass.js",
+          lint: "node fail.js",
+        },
       }),
       "utf8",
     );
@@ -74,7 +83,56 @@ describe.runIf(LAB)("governed checks on Windows without a container runtime (#48
     expect(statuses).toEqual({ typecheck: "passed", test: "passed", lint: "failed" });
   }, 600_000);
 
-  it("runs a Coding run's package-script command in the step backend", async () => {
+  it("runs the workflow verify stage on its private copy of the reviewed patch", async () => {
+    const project = realpathSync(mkdtempSync(join(tmpdir(), "keiko-workflow-lab-")));
+    try {
+      mkdirSync(join(project, "src"));
+      mkdirSync(join(project, "tests"));
+      writeFileSync(
+        join(project, "package.json"),
+        JSON.stringify({
+          name: "workflow-lab",
+          private: true,
+          type: "module",
+          scripts: { test: "node --test" },
+        }),
+      );
+      writeFileSync(join(project, "src", "add.js"), "export const add = (a, b) => a + b;\n");
+      const diff = [
+        "--- /dev/null",
+        "+++ b/tests/add.test.js",
+        "@@ -0,0 +1,5 @@",
+        "+import { test } from 'node:test';",
+        "+import { strictEqual } from 'node:assert';",
+        "+import { writeFileSync } from 'node:fs';",
+        "+import { add } from '../src/add.js';",
+        "+test('adds', () => { strictEqual(add(1, 2), 3); writeFileSync('test-ran', 'yes'); });",
+        "",
+      ].join("\n");
+      const report = await generateUnitTests(
+        {
+          workspaceRoot: project,
+          target: { kind: "file", filePath: "src/add.js" },
+          apply: true,
+          reviewedPatch: { diff },
+          modelId: "windows-lab",
+        },
+        {
+          model: { call: () => Promise.reject(new Error("a reviewed patch needs no model")) },
+          verificationStepScope: workflowVerificationStepScope("windows-lab-workflow"),
+          verificationNetworkEnforcement: "enforce-or-fail-closed",
+        },
+      );
+      expect(report.status).toBe("completed");
+      expect(report.verificationSummary?.overallStatus).toBe("passed");
+      expect(existsSync(join(project, "tests", "add.test.js"))).toBe(true);
+      expect(existsSync(join(project, "test-ran"))).toBe(false);
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+  }, 600_000);
+
+  it("runs the command runner build and test in a private copy", async () => {
     const store = createInMemoryUiStore();
     try {
       store.createProject(root, "windows-lab");
@@ -83,12 +141,21 @@ describe.runIf(LAB)("governed checks on Windows without a container runtime (#48
         evidenceStore: createInMemoryEvidenceStore(),
         isWorkspaceTrustedForPackageScripts: () => true,
       });
+      writeFileSync(join(root, "build.js"), "require('node:fs').writeFileSync('built', 'yes');");
+      const build = await manager.execute({
+        projectId: root,
+        taskId: "npm-script:build",
+        correlationId: "windows-lab-build",
+      });
+      expect(build).toMatchObject({ exitCode: 0, failureReason: "none", ranInPrivateCopy: true });
+      expect(existsSync(join(root, "built"))).toBe(false);
       const result = await manager.execute({
         projectId: root,
         taskId: "npm-script:test",
         correlationId: "windows-lab-command",
       });
-      expect({ exitCode: result.exitCode, failureReason: result.failureReason }).toEqual({
+      expect(result).toMatchObject({
+        ranInPrivateCopy: true,
         exitCode: 0,
         failureReason: "none",
       });

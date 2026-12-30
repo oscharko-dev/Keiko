@@ -7,6 +7,7 @@
 import { writeProductDesignTokens } from "./design-tokens.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+import { uiInputDigest } from "../../scripts/lib/ui-output-freshness.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../..");
@@ -15,6 +16,8 @@ writeProductDesignTokens(repoRoot);
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "export",
+  // Next embeds this in inline scripts, so it also determines the packaged CSP hashes.
+  generateBuildId: () => uiInputDigest(repoRoot),
   productionBrowserSourceMaps: false,
   images: { unoptimized: true },
   reactStrictMode: true,

@@ -15,6 +15,7 @@ import {
   resetModelRequestCache,
   runGatewayReadiness,
 } from "@/lib/api";
+import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { ApiError } from "@/lib/api-shared-primitives";
 import { LOCALE_LABELS, useLocale, useSetLocale } from "@/lib/i18n";
 import { isNetworkFailureMessage } from "@/lib/network-failure";
@@ -182,11 +183,26 @@ function invalidateServerReadinessObservations(
 
 // A refusal states its reason ("the check is still running"), and that is what the person acts on.
 // Anything else, a lost answer for one, leaves open whether the model was deactivated.
+function deactivationRefused(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+}
+
+async function confirmedInactive(modelId: string): Promise<boolean> {
+  try {
+    // A read already in flight could predate the change. Give reconciliation its own request.
+    const { models } = await fetchModels(newClientCorrelationId());
+    return models.some((model) => model.id === modelId && model.conversationReady !== true);
+  } catch {
+    // Keep the unconfirmed notice and retry action when the read also fails.
+    return false;
+  }
+}
+
 function deactivationFailure(
   error: unknown,
   t: I18nTranslate,
 ): { readonly message: string; readonly deactivationFailed: { readonly title: string } } {
-  const refused = error instanceof ApiError && error.status >= 400 && error.status < 500;
+  const refused = deactivationRefused(error);
   const title = refused
     ? t("settings.models.deactivateRefused")
     : t("settings.models.deactivateUnconfirmed");
@@ -883,17 +899,23 @@ export function SettingsPanel({
       // A refused record update (500 RECORD_FAILED) still deactivated the model in the process, so
       // the picker and the rows refresh, and Deactivate stays available to retry the record.
       const recordFailed = isRecordFailure(error);
-      setReadinessLedger((ledger) =>
-        recordReadinessRun(ledger, generation, modelId, {
-          status: "error",
-          ...(recordFailed
-            ? { message: readinessErrorMessage(error, t), deactivationPending: true as const }
-            : {
-                ...deactivationFailure(error, t),
-              }),
-        }),
-      );
+      const failure: ReadinessRunState = {
+        status: "error",
+        ...(recordFailed
+          ? { message: readinessErrorMessage(error, t), deactivationPending: true }
+          : deactivationFailure(error, t)),
+      };
+      setReadinessLedger((ledger) => recordReadinessRun(ledger, generation, modelId, failure));
       if (recordFailed) notifyGatewayModelReadinessUpdated();
+      else if (!deactivationRefused(error) && (await confirmedInactive(modelId))) {
+        if (generation !== configGenerationRef.current) return;
+        setReadinessLedger((ledger) =>
+          ledger.runs[modelId] === failure
+            ? clearReadinessRun(ledger, generation, modelId)
+            : ledger,
+        );
+        notifyGatewayModelReadinessUpdated();
+      }
       return;
     }
     setReadinessLedger((ledger) => clearReadinessRun(ledger, generation, modelId));

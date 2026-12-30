@@ -24,6 +24,7 @@ import {
 export interface LexicalActivity {
   countQueries: number;
   weightedGroups: number;
+  excessiveGroupCounts: number;
   weighedPassages: number;
   /** Weighings in which rare words lifted a passage's coverage above the plain share of the question. */
   weightRaisedPassages: number;
@@ -36,10 +37,15 @@ export interface LexicalActivity {
   failureKind?: string;
 }
 
+// One search shares this allowance across pods and rewrites. A different subset per passage
+// must not turn a bounded candidate pool into hundreds of full-text counts.
+export const MAX_JOINT_COUNTS = 12;
+
 export interface LexicalScope {
   readonly passages: ExactScanScope;
   /** The passages of the scope, or those that match one keyword-index query. */
   readonly count: (matchQuery?: string) => number;
+  readonly countJoint: (query: string) => number | undefined;
   readonly isRare: (exactTerm: string) => boolean;
   readonly activity: LexicalActivity;
 }
@@ -87,6 +93,7 @@ export function lexicalScope(
   const activity: LexicalActivity = {
     countQueries: 0,
     weightedGroups: 0,
+    excessiveGroupCounts: 0,
     weighedPassages: 0,
     weightRaisedPassages: 0,
     exactTermPassages: 0,
@@ -98,10 +105,19 @@ export function lexicalScope(
     activity.countQueries += 1;
     return countPassages(passages, matchQuery);
   });
+  const intersections = new Map<string, number>();
+  const countJoint = (query: string): number | undefined => {
+    const known = intersections.get(query);
+    if (known !== undefined) return known;
+    if (intersections.size >= MAX_JOINT_COUNTS) return undefined;
+    const rows = count(query);
+    intersections.set(query, rows);
+    return rows;
+  };
   const isRare = once((term: string) => {
     const rare = isRareExactTerm(passages, term);
     if (rare) activity.rareExactTerms += 1;
     return rare;
   });
-  return { passages, count: (matchQuery) => count(matchQuery), isRare, activity };
+  return { passages, count: (matchQuery) => count(matchQuery), countJoint, isRare, activity };
 }

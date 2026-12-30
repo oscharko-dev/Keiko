@@ -1,6 +1,7 @@
 "use client";
 
 import { notifyGitRepositoryStateInvalidated } from "../cards/git-repository-state-events";
+import { WorkbenchPickers } from "./workbenchSetupStep";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import {
   createContext,
@@ -245,6 +246,10 @@ function selectedRegistrationPath(catalog: CatalogState, root: string | null): s
   return repositoryRegistration(catalog.repositories, root)?.path ?? root;
 }
 
+function useRepositoryPicker(): Exclude<KeikoSelectProps["openRef"], undefined> {
+  return useContext(WorkbenchPickers)?.repository ?? null;
+}
+
 function RepositoryMenu({
   root,
   locked,
@@ -254,6 +259,7 @@ function RepositoryMenu({
   t,
   placement,
 }: RepositoryChipProps): ReactNode {
+  const repository = useRepositoryPicker();
   const picked = selectedRegistrationPath(catalog, root);
   const registration =
     picked === null ? undefined : repositoryRegistration(catalog.repositories, picked);
@@ -265,6 +271,7 @@ function RepositoryMenu({
     t(catalog.loading ? "codingWorkbench.repository.loading" : "codingWorkbench.repository.none");
   return (
     <WorkspaceContextSelect
+      openRef={repository}
       value={picked ?? ""}
       sections={[
         { options },

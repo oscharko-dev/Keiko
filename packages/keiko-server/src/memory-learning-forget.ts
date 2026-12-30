@@ -171,7 +171,10 @@ export function erasedByLaterForget(
   deps: UiHandlerDeps,
   input: LaterErasureInput,
 ): (record: MemoryRecord) => boolean {
-  // Read again for every fact, so a Forget written meanwhile counts; each row is parsed once.
+  // Recheck the revision at every write boundary, including after an asynchronous embedding.
+  // Read the bounded page again only after a change. Never keep it past this turn.
+  let revision: string | undefined;
+  let rows: readonly PendingLearningErasure[] = [];
   const parsed = new Map<string, readonly NamedForgetTarget[]>();
   const targetsOf = (
     vault: MemoryVaultStore,
@@ -188,11 +191,16 @@ export function erasedByLaterForget(
     const store = deps.store.memoryLearning;
     const vault = deps.memoryVault;
     if (store === undefined || vault === undefined) return false;
-    const rows = store.listPendingErasures(
-      input.context.conversationId,
-      input.position,
-      MAX_PENDING_ERASURES + 1,
-    );
+    const current = store.learningRevision();
+    if (revision !== current) {
+      rows = store.listPendingErasures(
+        input.context.conversationId,
+        input.position,
+        MAX_PENDING_ERASURES + 1,
+      );
+      parsed.clear();
+      revision = current;
+    }
     if (rows.length > MAX_PENDING_ERASURES) return true;
     return rows.some((row) =>
       targetsOf(vault, row).some(({ target }) => forgetTargetNamesRecord(target, record)),

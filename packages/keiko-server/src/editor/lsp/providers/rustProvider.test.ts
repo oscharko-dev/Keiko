@@ -10,7 +10,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import * as fs from "node:fs";
+vi.mock("node:fs", async (original) => ({ ...(await original<typeof import("node:fs")>()) }));
+import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { ManagedLspRustConfiguration, WorkspaceInfo } from "@oscharko-dev/keiko-contracts";
 import type { BackendAvailability } from "@oscharko-dev/keiko-sandbox";
@@ -349,3 +351,20 @@ function prepareForTest(): ReturnType<typeof prepareRustSpawn> {
     { availability: NATIVE, platform: "linux", resolveExecutable: () => "/usr/bin/bwrap" },
   );
 }
+
+it("rolls back the Rust runtime if its first permission change fails", () => {
+  const parent = mkdtempSync(join(tmpdir(), "rust-fault-"));
+  vi.stubEnv("TMPDIR", parent);
+  vi.stubEnv("TEMP", parent);
+  const fault = vi.spyOn(fs, "chmodSync").mockImplementationOnce(() => {
+    throw new Error("chmod refused");
+  });
+  try {
+    expect(prepareForTest).toThrow("chmod refused");
+    expect(fs.readdirSync(parent)).toEqual([]);
+  } finally {
+    fault.mockRestore();
+    vi.unstubAllEnvs();
+    rmSync(parent, { recursive: true, force: true });
+  }
+});

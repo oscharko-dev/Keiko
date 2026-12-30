@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { deferred } from "@/app/memoriaviva/components/__tests__/test-support";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider, I18N_STORAGE_KEY } from "@/lib/i18n";
@@ -8,6 +9,7 @@ import type {
   McpSettingsSnapshot,
   McpSettingsUpdate,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import { useMcpServerChoices } from "../../useMcpServerChoices";
 import { McpSettingsPanel } from "./McpSettingsPanel";
 
 vi.mock("@/lib/client-diagnostics", async (original) => ({
@@ -180,6 +182,30 @@ describe("MCP Settings", () => {
     expect(container.textContent).not.toContain("synthetic-private-ui-token");
     expect(await axe(container)).toHaveNoViolations();
   });
+  it("leaves the saved catalog readable during a slow connection test", async () => {
+    const probe = deferred<ReturnType<typeof connectedSnapshot>>();
+    api
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce(saved)
+      .mockReturnValueOnce(probe.promise);
+    panel();
+    await remoteForm();
+    fireEvent.click(screen.getByRole("button", { name: "Save and connect" }));
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(saved)
+      .mockResolvedValue(connectedSnapshot(2).snapshot);
+    const { result } = renderHook(() => useMcpServerChoices(read));
+    try {
+      await waitFor(() => expect(result.current.catalogStatus).toBe("confirmed"));
+      expect(result.current.servers[0]?.state).toBe("idle");
+    } finally {
+      await act(async () => probe.resolve(connectedSnapshot(2)));
+    }
+    await waitFor(() => expect(result.current.servers[0]?.state).toBe("connected"));
+  });
+
   it("keeps a saved server unverified when connection fails, without replaying the mutation", async () => {
     api
       .mockResolvedValueOnce(empty)

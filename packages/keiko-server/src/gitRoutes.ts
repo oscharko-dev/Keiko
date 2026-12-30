@@ -1,18 +1,8 @@
+import { makeTempDirectory, lendTempDirectories } from "@oscharko-dev/keiko-security";
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, existsSync, type BigIntStats } from "node:fs";
-import {
-  chmod,
-  lstat,
-  mkdir,
-  mkdtemp,
-  open,
-  realpath,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, lstat, mkdir, open, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type {
   GitChangedFile,
@@ -1517,13 +1507,14 @@ async function runSnapshotDiff(
   snapshot: UntrackedFileSnapshot,
   maxBytes: number,
 ): Promise<GitProcessResult> {
-  const snapshotRoot = await mkdtemp(join(tmpdir(), "keiko-git-diff-"));
+  const snapshotRoot = makeTempDirectory("keiko-git-diff-");
   try {
     const snapshotPath = resolve(snapshotRoot, ...path.split("/"));
     if (!containsPath(snapshotRoot, snapshotPath)) throw staleUntrackedPath();
     await mkdir(dirname(snapshotPath), { recursive: true, mode: 0o700 });
     await writeFile(snapshotPath, snapshot.bytes, { flag: "wx", mode: 0o600 });
     await chmod(snapshotPath, snapshot.mode);
+    lendTempDirectories([snapshotRoot]);
     const result = await options.runner(
       [
         ...GIT_BASE_ARGS,
@@ -1984,7 +1975,7 @@ export async function readGitDiff(
         GIT_DIFF_CANCELLED,
       );
       if (cancelledAfterRead !== undefined) return cancelledAfterRead;
-      if (runs.some(gitReadTimedOut)) return gitReadTimeout(ctx);
+      if (runs.some(gitReadTimedOut)) return rawDiffFailure(ctx, deps, "GIT_READ_TIMEOUT");
       const failed = runs.find((result) => result.exitCode !== 0);
       if (failed !== undefined) {
         const reason = unavailableDiffReason(failed);
@@ -2004,18 +1995,7 @@ export async function readGitDiff(
           };
           return { status: 200, body: redacted(deps, body) };
         }
-        return {
-          status: 500,
-          body: gitReadErrorBody(
-            ctx,
-            deps,
-            new GitRouteReadError("GIT_DIFF_FAILED"),
-            "GIT_DIFF_FAILED",
-            "Git diff is unavailable for this folder.",
-            "The bounded diff read was unavailable.",
-            GIT_DIFF_ROUTE_TEMPLATE,
-          ),
-        };
+        return rawDiffFailure(ctx, deps, "GIT_DIFF_FAILED");
       }
       const body: GitRepositoryDiffResponse = {
         schemaVersion: GIT_REPOSITORY_SCHEMA_VERSION,
@@ -2085,6 +2065,30 @@ function correlatedGitError(
   return {
     status: 500,
     body: errorBody(code, message, ctx.correlationId ?? randomUUID()),
+  };
+}
+
+const GIT_READ_TIMEOUT_MESSAGE = "The Git read timed out.";
+
+// A combined view runs two Git processes. Keep their individual failure lines and report
+// one body-free diagnostic for the read the person requested, including a deadline failure.
+function rawDiffFailure(
+  ctx: Pick<RouteContext, "correlationId">,
+  deps: UiHandlerDeps,
+  code: "GIT_READ_TIMEOUT" | "GIT_DIFF_FAILED",
+): RouteResult {
+  const timeout = code === "GIT_READ_TIMEOUT";
+  return {
+    status: timeout ? 504 : 500,
+    body: gitReadErrorBody(
+      ctx,
+      deps,
+      new GitRouteReadError(timeout ? "ETIMEDOUT" : code),
+      code,
+      timeout ? GIT_READ_TIMEOUT_MESSAGE : "Git diff is unavailable for this folder.",
+      "The bounded diff read was unavailable.",
+      GIT_DIFF_ROUTE_TEMPLATE,
+    ),
   };
 }
 
@@ -2225,7 +2229,7 @@ function gitReadTimeout(ctx: Pick<RouteContext, "correlationId">): RouteResult {
     status: 504,
     body: errorBody(
       "GIT_READ_TIMEOUT",
-      "The Git read timed out.",
+      GIT_READ_TIMEOUT_MESSAGE,
       ctx.correlationId ?? randomUUID(),
     ),
   };

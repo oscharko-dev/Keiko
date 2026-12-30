@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type ReactNode, type RefObject } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { modelSetupStep, type SetupCondition, type SetupStep } from "@/lib/setup-condition";
@@ -44,16 +44,17 @@ function stepAction(
   if (step === "choose-repository") {
     if (input.onChooseRepository === undefined) return null;
     const label = t("codingWorkbench.setupHint.action.choose-repository");
-    return { label, onSelect: input.onChooseRepository, primary };
+    return { step, label, onSelect: input.onChooseRepository, primary };
   }
   if (step === "choose-another-model") {
     if (input.onChooseModel === undefined) return null;
     const label = t("codingWorkbench.setupHint.action.choose-another-model");
-    return { label, onSelect: input.onChooseModel, primary };
+    return { step, label, onSelect: input.onChooseModel, primary };
   }
   const model = inPlaceModel(input, step);
   if (model !== null) {
     return {
+      step,
       label: t("codingWorkbench.modelActivation.action", { model }),
       onSelect: (): void => input.activation.activate(model),
       primary,
@@ -62,7 +63,7 @@ function stepAction(
   }
   const open = input.onOpenSettings;
   if (open === undefined) return null;
-  return { label: t(`codingWorkbench.setupHint.action.${step}`), onSelect: open, primary };
+  return { step, label: t(`codingWorkbench.setupHint.action.${step}`), onSelect: open, primary };
 }
 
 function hintActions(
@@ -75,28 +76,38 @@ function hintActions(
     .filter((action): action is SetupHintAction => action !== null);
 }
 
-/** Focuses and opens one of the window's own pickers, found by its accessible name. */
-export function openWorkbenchPicker(scope: RefObject<HTMLElement | null>, name: string): void {
-  const label = JSON.stringify(name);
-  const picker = scope.current?.querySelector<HTMLElement>(`[aria-label=${label}]`);
-  picker?.focus();
-  picker?.click();
+// A window can remount while the same setup step remains visible. Only retain
+// its closed step names for this page session. No window key goes into evidence.
+const lastHints = new Map<string, string>();
+
+function recordHint(windowKey: string | undefined, steps: string): void {
+  if (windowKey !== undefined) {
+    if (steps === "") {
+      lastHints.delete(windowKey);
+      return;
+    }
+    if (lastHints.get(windowKey) === steps) return;
+    lastHints.set(windowKey, steps);
+  }
+  if (steps !== "") reportClientDiagnostic(`[keiko] coding workbench setup hint: ${steps}`);
 }
 
 export function CodingWorkbenchSetupHint({
+  windowKey,
   setup,
   ...input
-}: HintInput & { readonly setup: SetupCondition }): ReactNode {
+}: HintInput & {
+  readonly setup: SetupCondition;
+  readonly windowKey: string | undefined;
+}): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const step = modelSetupStep(setup);
   const running = input.activation.state.status === "running";
   const steps = setup.kind === "setup-needed" ? setup.steps : [];
   const shownSteps = step === null || running ? "" : steps.join("+");
   useEffect(() => {
-    // Body-free: the closed step names only, never a model or repository.
-    if (shownSteps !== "")
-      reportClientDiagnostic(`[keiko] coding workbench setup hint: ${shownSteps}`);
-  }, [shownSteps]);
+    recordHint(windowKey, shownSteps);
+  }, [windowKey, shownSteps]);
   if (step === null || running) return null;
   const model = inPlaceModel(input, step);
   return (

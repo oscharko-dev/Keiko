@@ -38,6 +38,7 @@ import {
   OmittedDocumentsNote,
 } from "./AttachmentStrip";
 import * as api from "@/lib/api";
+import { waitForReadySession } from "@/test-utils/wait-for-ready-session";
 import type { Chat, ModelCapability } from "@/lib/types";
 
 // ─── Fixtures ──────────────────────────────────────────────────────────────────
@@ -690,10 +691,8 @@ describe("AC #3 — pending attachment removal", () => {
     });
 
     const view = renderHook(() => useChatSession());
-    await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
-      expect(view.result.current.activeChat).toBeDefined();
-    });
+    await waitForReadySession(view.result);
+    expect(view.result.current.activeChat).toBeDefined();
 
     // Queue a document attachment (document kind avoids the object-URL preview path).
     const file = new File(["report"], "report.txt", { type: "text/plain" });

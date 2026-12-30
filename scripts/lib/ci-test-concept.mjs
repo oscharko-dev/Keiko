@@ -450,6 +450,7 @@ const workflows = {
     assemble: "T",
     "stage-npm-root": "B",
     "attest-npm-root": "B",
+    "release-packages": "B",
   },
   "process-control": { measure: "N", permit: "N" },
   "promote-latest": { promote: "T" },

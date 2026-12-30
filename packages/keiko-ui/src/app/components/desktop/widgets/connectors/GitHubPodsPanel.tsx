@@ -66,7 +66,7 @@ export function GitHubPodsPanel({
       />
       <GitHubPodsFeedback
         catalog={catalog}
-        silentWhenEmpty={editing === "new" || (hub && !lists.spoke)}
+        silentWhenEmpty={editing === "new" || (hub && (onPodCount !== undefined || !lists.spoke))}
         lists={lists}
         focusPanel={() => panel.current?.focus()}
         onRetry={state.retry}
@@ -138,12 +138,23 @@ function useGitHubPodsPanel(
   createRequest: number | undefined,
   onPodCount: ((count: PodCount) => void) | undefined,
 ): GitHubPodsPanelState {
-  const catalog = useGitHubPodsCatalog(true);
-  const connections = useGitHubConnections();
+  const catalog = useGitHubPodsCatalog(true, undefined, true, "retry-button");
   const [editing, setEditing] = useState<GitHubPodEditing>();
+  // An open editor needs to discover connections made elsewhere. In the list a failure
+  // already offers Retry, so refocusing the window should leave that alert in place.
+  const connections = useGitHubConnections(
+    undefined,
+    (failed) => editing !== undefined || (!failed && !catalog.failed),
+  );
+  // A failure is actionable as soon as either read fails. Only an explicit retry
+  // keeps the focused button inert until both replacement reads have settled.
+  const [retrying, setRetrying] = useState(false);
+  const pending = catalog.loading || connections.reading;
+  const failed = catalog.failed || connections.failed;
+  if (retrying && !pending) setRetrying(false);
   const lists = useUnreadList({
-    loading: catalog.loading || connections.reading,
-    failed: catalog.failed || connections.failed,
+    loading: pending && (retrying || !failed),
+    failed,
   });
   useReportedPodCount({
     shown: catalog.pods.length,
@@ -159,6 +170,7 @@ function useGitHubPodsPanel(
     connections,
     lists,
     retry: (): void => {
+      setRetrying(true);
       catalog.reload();
       connections.reload();
     },
@@ -338,7 +350,7 @@ function GitHubPodsFeedback({
       />
     );
   if (catalog.pods.length > 0) return null;
-  // Not known yet: the first read, or a failed one that waits for the connections to be read too.
+  // The first read has yet to answer.
   // Once a failure was answered with "no Pod", that line stays while the list is read again.
   if (catalog.failed || (catalog.loading && !lists.spoke))
     return <output>{t("githubPods.loading")}</output>;

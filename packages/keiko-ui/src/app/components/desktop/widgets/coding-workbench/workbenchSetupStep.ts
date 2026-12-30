@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, type RefObject } from "react";
 
 import type { ModelSetupStep } from "@/lib/setup-condition";
 
@@ -10,3 +10,8 @@ export const WorkbenchModelSetupStepContext = createContext<ModelSetupStep | nul
 export function useWorkbenchModelSetupStep(): ModelSetupStep | null {
   return useContext(WorkbenchModelSetupStepContext);
 }
+
+export const WorkbenchPickers = createContext<{
+  readonly repository: RefObject<(() => void) | null>;
+  readonly model: RefObject<(() => void) | null>;
+} | null>(null);

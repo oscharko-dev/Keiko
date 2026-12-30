@@ -13,6 +13,10 @@ The canvas study omits multi-session limits, restore, zoom, clipboard and unavai
 - Workspace switcher, gates and restoration
 - Lazy windows and selection
 
+When a Workbench needs a decision, the window count in the footer shows a bell. Open the list
+and select the Workbench marked with the attention message to restore it or bring it forward.
+Each waiting window has its own message. The rail button still opens a new Workbench.
+
 ## Migration package 1
 
 - [AppShell.module.css](../../packages/keiko-ui/src/app/components/desktop/AppShell.module.css)

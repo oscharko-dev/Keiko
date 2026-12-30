@@ -2941,6 +2941,49 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     }
   });
 
+  it("retains usable models without publishing a missing credential or replacing the file", async () => {
+    const diagnostics: ServerDiagnosticRecord[] = [];
+    const dir = tmp("config-partial-");
+    const configPath = join(dir, "keiko.config.json");
+    const providers = ["ready-chat", "incomplete-chat"].map((modelId) => ({
+      modelId,
+      baseUrl: "https://fixture.invalid/v1",
+    }));
+    const input = JSON.stringify({ providers });
+    writeFileSync(configPath, input);
+    const deps = buildUiHandlerDeps({
+      configPath,
+      diagnostics: { record: (record) => diagnostics.push(record) },
+      evidenceDir: tmp("config-partial-evidence-"),
+      env: isolatedMemoryEnv({
+        KEIKO_MODEL_READY_CHAT_API_KEY: "fixture-only",
+        KEIKO_OS_KEYCHAIN: "off",
+      }),
+      uiDbPath: join(tmp("config-partial-ui-"), "keiko-ui.db"),
+    });
+    try {
+      const current = deps.gatewayConfig?.current();
+      expect(current?.providers.map((provider) => provider.modelId)).toEqual(["ready-chat"]);
+      expect(current?.modelsMissingCredentials).toEqual(["incomplete-chat"]);
+      expect(deps.gatewayConfig?.storedConfigurationRevision?.()).toBeNull();
+      expect(readFileSync(configPath, "utf8")).toBe(input);
+      const records = diagnostics.filter((record) => record.operation === "gateway.config.load");
+      expect(records).toHaveLength(1);
+      expect(typeof records[0]?.correlationId).toBe("string");
+      expect(records[0]).toMatchObject({
+        source: "server.deps.resolveConfig",
+        diagnosticOutcome: "source-skipped",
+        errorClass: "ConfigInvalidError",
+        code: "GATEWAY_CONFIG_INVALID",
+      });
+      expect(JSON.stringify(records)).not.toMatch(
+        /incomplete-chat|ready-chat|fixture-only|fixture.invalid/u,
+      );
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
   // #4492 finding 7: an unreadable KEIKO_CONFIG_FILE became "no gateway configured" without a
   // line, and the person only saw the setup screen.
   it("records a configuration file it cannot load, without its path or contents", async () => {

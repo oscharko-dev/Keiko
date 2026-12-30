@@ -914,8 +914,8 @@ server error, a redirect, non-JSON data, an inactive identity, a caller cancella
 observation (the credential changed meanwhile) and any exception thrown out of the probe port. An
 inconclusive 401 is returned as `authentication: "unconfirmed"`, the request is refused with the
 closed write-failure reason `auth-unverified`, the credential is kept and the Hub still shows its
-verified state. The person reads that Jira could not be verified right now and to try again; it
-never claims an expired token and carries no host or identity. A probe exception is reported once
+verified state. The next step depends on the operation. The message carries no host or identity
+and makes no claim about token expiry. A probe exception is reported once
 through the diagnostic port with its class and frames. A positive identity read is reused for the
 same credential generation and verification revision for a fixed ten seconds
 (`JIRA_IDENTITY_PROBE_WINDOW_MS`), which bounds a tool loop of permission 401s to one identity read
@@ -977,6 +977,12 @@ given up. A waiter's `probe-shared` line carries the cause the shared read ended
 parent correlation to the caller that started it. In the Confluence comment lane an unconfirmed
 401 stops the run like the item path; a confirmed one is a missing permission and degrades to a
 page without comments, exactly like a 403.
+
+For a Jira read with `auth-unverified`, Chat and Coding Workbench ask the person to verify the Jira
+connection in Knowledge Pods. The model receives the same next step. The warning makes no inference
+about whether the call was sent or whether a token expired. The existing `atlassian.connection.checked`
+line carries the probe outcome. Only the closed failure reason drives the notice. Incomplete reports
+retain their progress, and the Workbench keeps the original message in Technical details.
 
 The decision reaches every read, not only the write executor. The single status-to-reason owner for
 reads (`failureReasonForResponse`, used by the live search, the sync adapters and the report read)

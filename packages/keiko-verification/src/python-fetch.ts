@@ -1,3 +1,4 @@
+import { prepareTempDirectory } from "@oscharko-dev/keiko-security";
 // The host fetch before a Python test step (#4931): the step's sandbox has no network, so the
 // packages are fetched first, the way npm's bootstrap installs before a check. Only wheels and only
 // registry requirements (python.ts), so no code of the project or of a package runs on the host.
@@ -7,8 +8,7 @@
 // folder outside the project and writes there, so nothing the project holds can be a file it reads,
 // and the result is then copied into the project's run folder, which is replaced, never followed.
 
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { redact } from "@oscharko-dev/keiko-security";
 import {
@@ -236,7 +236,7 @@ export async function fetchPythonPackages(
   const admitted = readRequirements(deps);
   if (admitted.kind === "refused") return fetchOutcome("refused", null, 0, admitted.detail);
   if (admitted.requirements.length === 0) return fetchOutcome("none", null, 0);
-  const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-python-fetch-")));
+  const scratch = prepareTempDirectory("keiko-python-fetch-", (path) => realpathSync.native(path));
   try {
     return await install(admitted.requirements, deps, scratch);
   } catch (error) {

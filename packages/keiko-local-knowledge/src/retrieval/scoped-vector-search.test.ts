@@ -36,7 +36,7 @@ import {
 import { updateCapsuleDetails } from "../capsule-lifecycle.js";
 import type { ComposedRetrievalScope } from "../composition.js";
 import type { KnowledgeLogEvent } from "../knowledge-log.js";
-import { DEFAULT_EMBEDDING, freshStore, sampleSourceInput } from "../_support.js";
+import { DEFAULT_EMBEDDING, freshStore, sampleSourceInput, secondConnection } from "../_support.js";
 import { addSourceToCapsule } from "../source-lifecycle.js";
 import {
   toScopeInput,
@@ -3589,6 +3589,53 @@ describe("searchVectorsForScope — citation fields", () => {
       new Set(["doc-a", "doc-b"]),
     );
   });
+
+  it.each([null, "l2", "none", "unknown"])(
+    "ranks non-unit v37 cosine vectors after reopen with normalization %s",
+    async (normalization) => {
+      const { store } = getFixture();
+      const id = "release-pod" as KnowledgeCapsuleId;
+      await seedPod(store, id, [
+        { id: "closer", text: "First document" },
+        { id: "larger", text: "Second document" },
+      ]);
+      const { db } = store._internal;
+      db.prepare("UPDATE capsules SET embedding_normalization = ? WHERE id = ?").run(
+        normalization,
+        id,
+      );
+      // A release writer could leave a missing Pod label beside an L2-labelled row.
+      const update = db.prepare(
+        "UPDATE vectors SET embedding = ?, embedding_normalization = ? WHERE document_id = ?",
+      );
+      update.run(vectorBlob(3, 4), normalization ?? "l2", "closer");
+      update.run(vectorBlob(5, 12), normalization ?? "l2", "larger");
+      const reopened = secondConnection(store);
+      try {
+        const outcome = await searchVectorsForScope(
+          reopened,
+          questionAdapter("up"),
+          { capsuleIds: [id] },
+          normalization === "l2" ? "unrelated query" : "First document",
+          { topK: 2 },
+        );
+        if (normalization !== "l2") {
+          expect(outcome.diagnostics.denseCandidateCount).toBe(0);
+          expect(outcome.diagnostics.mode).toBe("lexical-degraded");
+          expect(outcome.references[0]?.citation.documentId).toBe("closer");
+          return;
+        }
+        // Cosine prefers 3/5 over 5/13 even though the second dot product is larger.
+        expect(outcome.diagnostics.denseCandidateCount).toBe(2);
+        expect(outcome.references.map((ref) => ref.citation.documentId)).toEqual([
+          "closer",
+          "larger",
+        ]);
+      } finally {
+        reopened.close();
+      }
+    },
+  );
 
   it("computes cosine scores bit-identically to the reference single-pass formula", async () => {
     // Locks the cosine fast path (precomputed row norms, `denseRowScore`) to the same ordering

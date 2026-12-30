@@ -3,6 +3,7 @@ import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useEffect, useState, type ReactNode } from "react";
 import type { CodingWorkbenchRuntimeStateName } from "@oscharko-dev/keiko-contracts";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
+import { Icons } from "../../Icons";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { runCanAwaitDecision } from "./codingWorkbenchRunFacts";
 import styles from "./CodingWorkbenchProgress.module.css";
@@ -60,18 +61,58 @@ function useDecisionInViewport(
   return active && visible === id;
 }
 
+const RefreshIcon = Icons.regenerate;
+
+function RefreshRun({
+  refresh,
+  status,
+}: {
+  readonly refresh: () => Promise<void>;
+  readonly status: CodingProgressState;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const [reading, setReading] = useState(false);
+  const label = t("codingWorkbench.progress.refresh");
+  async function read(): Promise<void> {
+    if (reading) return;
+    setReading(true);
+    try {
+      // Capture the state the person checked even when it stays the same after the read.
+      reportCodingWorkbenchInteraction({ interaction: "progress-state", progressState: status });
+      await refresh();
+    } finally {
+      setReading(false);
+    }
+  }
+  return (
+    <button
+      type="button"
+      className={`${styles.cmpAction} ${styles.cmpRefresh}`}
+      title={label}
+      aria-label={label}
+      aria-busy={reading}
+      aria-disabled={reading}
+      onClick={() => void read()}
+    >
+      <RefreshIcon size={16} />
+    </button>
+  );
+}
+
 export function CodingWorkbenchProgress({
   state,
   review,
   questions,
   starting,
   decisionKey,
+  refresh,
 }: {
   readonly state: CodingWorkbenchRuntimeStateName | undefined;
   readonly review: boolean;
   readonly questions: number;
   readonly starting: boolean;
   readonly decisionKey?: string;
+  readonly refresh?: (() => Promise<void>) | undefined;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const wid = useWorkbenchDomId();
@@ -83,21 +124,23 @@ export function CodingWorkbenchProgress({
   useEffect(() => {
     reportCodingWorkbenchInteraction({ interaction: "progress-state", progressState: status });
   }, [status]);
-  // #4586: the run status line above states the run's state, the decision included, and carries
-  // the one working indicator; this adds only the way to an open decision further up the stream.
-  if (!pending || visible) return null;
   return (
-    <button
-      type="button"
-      className={styles.cmpAction}
-      data-status={status}
-      onClick={() => focusDecision(decisionId)}
-    >
-      {t(
-        status === "question"
-          ? "codingWorkbench.progress.answer"
-          : "codingWorkbench.progress.review",
-      )}
-    </button>
+    <>
+      {pending && !visible ? (
+        <button
+          type="button"
+          className={styles.cmpAction}
+          data-status={status}
+          onClick={() => focusDecision(decisionId)}
+        >
+          {t(
+            status === "question"
+              ? "codingWorkbench.progress.answer"
+              : "codingWorkbench.progress.review",
+          )}
+        </button>
+      ) : null}
+      {refresh === undefined ? null : <RefreshRun refresh={refresh} status={status} />}
+    </>
   );
 }

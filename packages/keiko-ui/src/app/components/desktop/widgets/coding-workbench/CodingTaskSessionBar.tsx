@@ -88,12 +88,11 @@ function finishActions(
 // dropped the keyboard focus to the page. The composer is where the person types next.
 const COMPOSER_ID = "coding-workbench-task-intent";
 
-// The person (or another control) already placed the focus on a live, enabled element outside the
-// session bar: it stays. The bar's own buttons are the ones the action just used.
-function focusSettledElsewhere(bar: HTMLElement | null): boolean {
+// Keep any later focus choice, including another button in this session bar.
+function focusSettledElsewhere(origin: Element | null): boolean {
   const current = document.activeElement;
   if (!(current instanceof HTMLElement) || current === document.body) return false;
-  if (bar?.contains(current) === true) return false;
+  if (current === origin) return false;
   return current.isConnected && !current.matches(":disabled");
 }
 
@@ -105,8 +104,8 @@ function focusSettledElsewhere(bar: HTMLElement | null): boolean {
 function useFocusAfterAction(
   session: CodingTaskSession,
   retryRef: RefObject<HTMLButtonElement | null>,
-  barRef: RefObject<HTMLElement | null>,
 ): (action: () => Promise<void>) => Promise<void> {
+  const origin = useRef<Element | null>(null);
   const phase = useRef<"idle" | "armed" | "waiting">("idle");
   // This Workbench's composer: several Workbenches render one each (#4681).
   const composerId = useWorkbenchDomId()(COMPOSER_ID);
@@ -118,15 +117,16 @@ function useFocusAfterAction(
     }
     if (phase.current !== "waiting" || pending) return;
     phase.current = "idle";
+    if (focusSettledElsewhere(origin.current)) return;
     if (error) {
       retryRef.current?.focus();
       return;
     }
-    if (focusSettledElsewhere(barRef.current)) return;
     const composer = document.getElementById(composerId);
     if (composer instanceof HTMLElement && !composer.hasAttribute("disabled")) composer.focus();
   });
   return (action) => {
+    origin.current = document.activeElement;
     phase.current = "armed";
     return action().finally(() => {
       if (phase.current === "armed") phase.current = "idle";
@@ -279,14 +279,13 @@ export function CodingTaskSessionBar(props: SessionBarProps): ReactNode {
   const { session } = props;
   const t = useCodingWorkbenchTranslate();
   const retryRef = useRef<HTMLButtonElement | null>(null);
-  const barRef = useRef<HTMLDivElement | null>(null);
-  const awaitFocus = useFocusAfterAction(session, retryRef, barRef);
+  const awaitFocus = useFocusAfterAction(session, retryRef);
   // #3880: an unpaired window cannot read its task; the run status sentence says why.
   const errorHeld = useHeldNotice("task-session", session.error);
   const error = session.error && !errorHeld;
   const marked = withFocusHandover(session, awaitFocus);
   return (
-    <div ref={barRef} className={styles.cmpSessionBar}>
+    <div className={styles.cmpSessionBar}>
       {session.detail !== null ? (
         <span className={styles.cmpSessionIdentity} title={session.detail.task.title}>
           {session.detail.task.title}

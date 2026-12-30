@@ -119,10 +119,11 @@ The text files are a snapshot. A path starts a group. Numbers are one-based sour
 Open [Start here](index.html) locally. Follow the guide to the affected entry, change appearance, try compact density and use Tab through the relevant example. Run the following with the repository dependencies and Playwright Chromium installed.
 
 ```sh
-node --test design-system/reference.test.js design-system/workbench-frame-localization.test.js
+node --test design-system/reference.test.js
+npx playwright test --config tests/e2e/config/playwright.config.ts --project=chromium tests/e2e/workbench-frame-4876.spec.ts --grep "the frame prototype"
 ```
 
-The tests check inventory membership, published token coverage, light and dark themes, and the Workbench frame's German product copy. The [migration plan](MIGRATION.md) covers product validation and inventory refresh.
+The reference tests check inventory membership, published token coverage and both themes. The Playwright case checks the Workbench frame's German state selector. The [migration plan](MIGRATION.md) covers product validation and inventory refresh.
 
 CI runs the reference tests through `node design-system/run-tests.js chromium` in the Chromium release smoke and `node design-system/run-tests.js webkit` in the WebKit one. Run `node design-system/run-tests.js` to check the reference in both engines locally. This includes nested suites and the rendered control, paint, input, layout and tooltip guards. Tests for one engine use its test wrapper from [test-engines.js](test-engines.js). Tests that loop over the selected `engines` register each case with `node:test`.
 

@@ -135,7 +135,12 @@ describe("AtlassianConnectorsPanel", () => {
       });
       render(<AtlassianConnectorsPanel client={client} jiraLive={jiraLive} />);
       expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
-      expect(diagnostic).toHaveBeenCalled();
+      expect(diagnostic).toHaveBeenCalledWith(sentence, expect.objectContaining({ kind: "other" }));
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(client.listConnectors).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("alert")).toHaveTextContent(sentence);
       await userEvent.click(screen.getByRole("button", { name: "Retry" }));
       await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
       expect(client.listConnectors).toHaveBeenCalledTimes(2);
@@ -314,33 +319,48 @@ describe("AtlassianConnectorsPanel", () => {
   });
 });
 
+const LIVE: AtlassianConnectorMetadata = {
+  ...DOCS,
+  provider: "jira",
+  deployment: "data-center",
+  authScheme: "bearer-pat",
+  generation: 1,
+  displayName: "Live Jira",
+  livePod: {
+    kind: "jira-live",
+    podId: "pod-one",
+    authenticationGeneration: 1,
+    verificationRevision: 1,
+    verificationStatus: "ok",
+    verificationInProgress: false,
+    capabilities: ["live-read"],
+  },
+};
+
+it("keeps the Jira overview heading and list out of the standalone connector stack", async () => {
+  render(
+    <AtlassianConnectorsPanel
+      client={makeClient({ listConnectors: vi.fn(async () => [LIVE]) })}
+      jiraLive
+      createRequest={0}
+    />,
+  );
+  const row = await screen.findByTestId("acx-connector");
+  const heading = screen.getByRole("heading", { name: "Jira" });
+  expect(heading.nextElementSibling).toBe(row.parentElement);
+  expect(heading.parentElement).not.toHaveClass("acx-section");
+});
+
 it("shows only owned Live Pods in the Hub without sync or legacy approvals", async () => {
   const user = userEvent.setup();
-  const live: AtlassianConnectorMetadata = {
-    ...DOCS,
-    provider: "jira",
-    deployment: "data-center",
-    authScheme: "bearer-pat",
-    generation: 1,
-    displayName: "Live Jira",
-    livePod: {
-      kind: "jira-live",
-      podId: "pod-one",
-      authenticationGeneration: 1,
-      verificationRevision: 1,
-      verificationStatus: "ok",
-      verificationInProgress: false,
-      capabilities: ["live-read"],
-    },
-  };
-  const client = makeClient({ listConnectors: vi.fn(async () => [DOCS, live]) });
+  const client = makeClient({ listConnectors: vi.fn(async () => [DOCS, LIVE]) });
   const { container } = render(<AtlassianConnectorsPanel client={client} jiraLive />);
   const card = await screen.findByTestId("acx-connector");
   expect(card).toHaveTextContent("Live Jira");
   // A verified Live Pod is "Connected": it is read live, never "Ready" after an indexing run.
   expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent("Connected");
   expect(card).not.toHaveTextContent("Ready");
-  expect(card).not.toHaveTextContent(live.baseUrl);
+  expect(card).not.toHaveTextContent(LIVE.baseUrl);
   // One quiet next step on the row; placing on the canvas moved into the menu.
   const useInChat = within(card).getByRole("button", { name: "Use in chat: Live Jira" });
   expect(useInChat).toBeVisible();
@@ -408,6 +428,7 @@ it("renders the live Jira Pods as one Knowledge Pods page section", async () => 
   const create = screen.getByRole("button", { name: "Create Jira Pod" });
   expect(heading).toBeVisible();
   expect(heading).toHaveClass("lk-title");
+  expect(heading.closest("section")).toHaveClass("acx-section");
   expect(create).toHaveAttribute("data-variant", "primary");
   expect(create).toHaveAttribute("data-size", "md");
   expect(create.parentElement).toBe(heading.parentElement);

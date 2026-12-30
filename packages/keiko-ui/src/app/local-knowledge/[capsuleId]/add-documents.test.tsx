@@ -201,6 +201,24 @@ describe("AddDocuments — Windows and Linux: Folder… and Files…", () => {
     );
   });
 
+  it("counts the individual files kept when a later folder fails", async () => {
+    const user = userEvent.setup();
+    mockPick.mockResolvedValueOnce({
+      kind: "picked",
+      paths: ["/fixtures/left/a.pdf", "/fixtures/left/b.pdf", "/fixtures/right/c.pdf"],
+    });
+    const { connectImpl, onAdded } = renderAdd();
+    connectImpl.mockResolvedValueOnce({ capsule: { id: POD } } as unknown as CapsuleDetailResponse);
+    connectImpl.mockRejectedValueOnce(new Error("Pick failed"));
+    await user.click(await addButton());
+    await user.click(screen.getByRole("menuitem", { name: t("localKnowledge.add.files") }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("2 of 3 items added.");
+    expect(alert).toHaveTextContent("Pick failed");
+    expect(connectImpl).toHaveBeenCalledTimes(2);
+    expect(onAdded).toHaveBeenCalledOnce();
+  });
+
   it("keeps the valid subset of a mixed pick and says how many were skipped (#2906)", async () => {
     const user = userEvent.setup();
     mockPick.mockResolvedValueOnce({

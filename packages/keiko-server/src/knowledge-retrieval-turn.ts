@@ -19,6 +19,8 @@ export interface KnowledgeRetrievalTurn {
   /** Searches admitted and still running; they count against the budget until they settle. */
   inFlight: number;
   emptyStreak: number;
+  /** Chat queries without fresh passages since the last successful discovery, stored as digests. */
+  readonly emptyQueries: Set<string>;
   /** A Coding run's message, which can be a task of hours; false for a Chat turn. */
   readonly longTask: boolean;
   /** The window of the model that reads the passages, where the turn's owner knows it. */
@@ -74,6 +76,7 @@ export function createKnowledgeRetrievalTurn(
     searches: 0,
     inFlight: 0,
     emptyStreak: 0,
+    emptyQueries: new Set(),
     longTask: owner === "run",
     modelWindowTokens: undefined,
     embeddingEpoch: undefined,

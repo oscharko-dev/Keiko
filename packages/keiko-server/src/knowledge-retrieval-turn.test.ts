@@ -153,6 +153,31 @@ describe("citableReferencesFor", () => {
     expect(citable[2]?.chunkId).toBe("s2");
   });
 
+  it("keeps both citation views aligned across a withheld middle passage", () => {
+    const turn = createKnowledgeRetrievalTurn();
+    const readout = knowledgeCitationReadout(turn);
+    const sent = [reference("prompt")];
+    readout.open(sent.length, sent);
+    for (const passageId of ["first", "withheld", "last"]) {
+      citationNumberFor(turn, { passageId, reference: reference(passageId) });
+    }
+    recordDeliveredPassages(turn, [
+      { passageId: "first", text: "first excerpt" },
+      { passageId: "last", text: "last excerpt" },
+    ]);
+
+    const references = citableReferencesFor(sent, readout);
+    const citations = followUpCitations(sent.length, readout);
+    expect(citations).toMatchObject([
+      { marker: 2, reference: reference("first") },
+      { marker: 4, reference: reference("last") },
+    ]);
+    expect(references[2]).toBeUndefined();
+    for (const citation of citations) {
+      expect(references[citation.marker - 1]).toEqual(citation.reference);
+    }
+  });
+
   it("attaches no passage when a prompt numbered past the passages' base", () => {
     const sent = [reference("p1"), reference("p2"), reference("p3")];
     expect(citableReferencesFor(sent, openedTurn(2, ["s1"]))).toBe(sent);

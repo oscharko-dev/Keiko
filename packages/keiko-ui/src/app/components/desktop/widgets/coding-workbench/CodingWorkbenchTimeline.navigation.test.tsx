@@ -310,6 +310,33 @@ describe("the wait for the model's first step", () => {
   });
 
   // #4698 review: a paused run's next model call is held by Keiko, so its wait is not the model's.
+  it("keeps the wait of an admitted provider call across Pause but resets for a new step", () => {
+    vi.useFakeTimers();
+    const waiting = feedOf([], [userMessage("msg-1")]);
+    const frame = (step: number, held: boolean): ReactNode => (
+      <TimelineOf
+        feed={waiting}
+        active
+        modelHeld={held}
+        modelProgress={{ kind: "model-progress", runId: "run-1", turnId: "turn-1", step, chars: 0 }}
+      />
+    );
+    const { rerender } = render(frame(1, false));
+    act(() => {
+      vi.advanceTimersByTime(12_000);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("slow to answer");
+    rerender(frame(1, true));
+    expect(screen.queryByText(/slow to answer/u)).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    rerender(frame(1, false));
+    expect(screen.getByRole("status")).toHaveTextContent(/slow to answer\.1:12$/u);
+    rerender(frame(2, false));
+    expect(screen.getByRole("status")).toHaveTextContent(/first step/u);
+  });
+
   it("pauses the first-step clock while the run is paused and starts it afresh on Resume", () => {
     vi.useFakeTimers();
     const waiting = feedOf([], [userMessage("msg-1")]);

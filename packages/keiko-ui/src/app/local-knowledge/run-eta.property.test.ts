@@ -10,12 +10,10 @@ import {
   ETA_MIN_FRACTION,
   ETA_MIN_OBSERVED_MS,
   ETA_MIN_READING_GAP_MS,
-  ETA_RECENT_WINDOW_MS,
   recordReading,
   remainingMs,
   roundRemaining,
   type RunMeasure,
-  type RunReading,
 } from "./run-eta";
 
 interface Series {
@@ -35,40 +33,25 @@ function measureOf(series: Series): RunMeasure | undefined {
   return measure;
 }
 
-function rate(from: RunReading, to: RunReading): number {
-  return (to.done - from.done) / (to.at - from.at);
-}
-
-// Restates the rule from its published constants only, so a change to the module's arithmetic
-// that lets an estimate through outside the rule turns this red. Rates are read between the
-// readings at which the count rose, starting at the first rise.
-function expectAllowed(measure: RunMeasure): void {
-  const first = measure.readings[0];
-  const last = measure.readings.at(-1);
-  if (first === undefined || last === undefined) throw new Error("estimate without readings");
-  expect(last.at - first.at).toBeGreaterThanOrEqual(ETA_MIN_OBSERVED_MS);
-  expect(last.done).toBeGreaterThanOrEqual(measure.total * ETA_MIN_FRACTION);
-  expect(last.done).toBeLessThan(measure.total);
-  const rises = measure.readings.filter((reading, index) => {
-    const before = measure.readings.slice(0, index).reduce((top, r) => Math.max(top, r.done), -1);
-    return index > 0 && reading.done > before;
+// A change of counting unit preserves both visibility and time. A shift of the
+// clock origin must also leave every estimate unchanged.
+function expectSameEstimate(series: Series, ms: number | undefined): void {
+  const doubled = measureOf({
+    total: 2 * series.total,
+    steps: series.steps.map(({ gap, add }) => ({ gap, add: 2 * add })),
   });
-  expect(rises.length).toBeGreaterThanOrEqual(2);
-  const from = rises[0];
-  const lastRise = rises.at(-1);
-  if (from === undefined || lastRise === undefined) throw new Error("estimate without a rate");
-  const recent = rises.findLast((r) => r.at <= lastRise.at - ETA_RECENT_WINDOW_MS) ?? from;
-  const steady = rate(from, lastRise);
-  expect(Math.abs(rate(recent, lastRise) - steady)).toBeLessThanOrEqual(
-    steady * ETA_MAX_RATE_DEVIATION + 1e-12,
-  );
-  const meanGap = (lastRise.at - from.at) / (rises.length - 1);
-  expect(last.at - lastRise.at).toBeLessThanOrEqual(
-    meanGap * (1 + ETA_MAX_RATE_DEVIATION) + ETA_MIN_READING_GAP_MS + 1e-9,
-  );
+  expect(remainingMs(doubled)).toBe(ms);
+  const shifted = measureOf({
+    ...series,
+    steps: series.steps.map(({ gap, add }, index) => ({
+      gap: index === 0 ? gap + 90_000 : gap,
+      add,
+    })),
+  });
+  expect(remainingMs(shifted)).toBe(ms);
 }
 
-it("shows an estimate only after two minutes, five percent and a steady rate", async () => {
+it("doubling all counts or shifting the clock preserves the estimate or its absence", async () => {
   const name = "run estimate only under the long-run rules";
   const { runs } = propertySettings({ name });
   let shown = 0;
@@ -90,13 +73,20 @@ it("shows an estimate only after two minutes, five percent and a steady rate", a
     property: (series) => {
       const measure = measureOf(series);
       const ms = measure === undefined ? undefined : remainingMs(measure);
+      expectSameEstimate(series, ms);
       if (ms === undefined || measure === undefined) {
         hidden += 1;
         return;
       }
       shown += 1;
       expect(ms).toBeGreaterThan(0);
-      expectAllowed(measure);
+      expect(Number.isFinite(ms)).toBe(true);
+      const last = measure.readings.at(-1);
+      expect(last?.done).toBeLessThan(measure.total);
+      expect(last?.done).toBeGreaterThanOrEqual(measure.total * ETA_MIN_FRACTION);
+      expect((last?.at ?? 0) - (measure.readings[0]?.at ?? 0)).toBeGreaterThanOrEqual(
+        ETA_MIN_OBSERVED_MS,
+      );
     },
   });
   assertFrequencyFloor({
@@ -113,6 +103,16 @@ it("shows an estimate only after two minutes, five percent and a steady rate", a
     share: 0.2,
     validatedRuns: 200,
   });
+});
+
+it("withdraws a steady estimate after a stall or a sustained slowdown", () => {
+  const steady = Array.from({ length: 70 }, () => ({ gap: 2_000, add: 10 }));
+  const total = 4_000;
+  expect(remainingMs(measureOf({ total, steps: steady }))).toBeDefined();
+  for (const add of [0, 1, 30]) {
+    const changed = Array.from({ length: 30 }, () => ({ gap: 2_000, add }));
+    expect(remainingMs(measureOf({ total, steps: [...steady, ...changed] }))).toBeUndefined();
+  }
 });
 
 it("rounds every span to minutes, quarter hours or hours, never seconds, and never shrinks", async () => {
@@ -171,7 +171,7 @@ it("shows the estimate of a steady run whose count advances in batches", async (
         const ms = remainingMs(measure);
         const truth = (total - done) / (batch / every);
         if (ms === undefined || !(Math.abs(ms - truth) <= truth * ETA_MAX_RATE_DEVIATION)) {
-          expect({ at, done, total, ms, truth }).toBeUndefined();
+          expect.fail(`Unreliable estimate: ${JSON.stringify({ at, done, total, ms, truth })}`);
         }
       }
     },

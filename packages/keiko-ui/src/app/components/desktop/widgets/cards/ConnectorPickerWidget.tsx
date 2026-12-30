@@ -256,6 +256,22 @@ function SelectedBadge({
 
 // Nothing is selectable, yet a selection that is listed (a pod that is indexing again, say) is still
 // named with its state, above the way to create or manage pods.
+function WithheldPods({ capsules }: { readonly capsules: readonly CapsuleListEntry[] }): ReactNode {
+  const t = useLocalKnowledgeTranslate();
+  const names = capsules.flatMap((pod) => {
+    const state = withheldStateLabel(pod, t);
+    return state === null
+      ? []
+      : [t("localKnowledge.picker.selectedWithState", { name: pod.displayName, state })];
+  });
+  if (names.length === 0) return null;
+  return (
+    <output className="connector-picker-notice" style={NATIVE_BLOCK_STYLE}>
+      {t("localKnowledge.picker.notReady", { names: names.join(", ") })}
+    </output>
+  );
+}
+
 function EmptyPicker({
   capsules,
   capsuleSets,
@@ -263,8 +279,11 @@ function EmptyPicker({
   selectedId,
   onManageConnectors,
 }: SelectedBadgeProps & { readonly onManageConnectors: () => void }): ReactNode {
-  const listed = selectedEntry(capsules, capsuleSets, selectedKind, selectedId) !== null;
-  if (!listed) return <EmptyState onManageConnectors={onManageConnectors} />;
+  if (
+    capsules.length === 0 &&
+    selectedEntry(capsules, capsuleSets, selectedKind, selectedId) === null
+  )
+    return <EmptyState onManageConnectors={onManageConnectors} />;
   return (
     <div className={`connector-picker ${styles.lazyWidgetScope}`}>
       <SelectedBadge
@@ -273,6 +292,7 @@ function EmptyPicker({
         selectedKind={selectedKind}
         selectedId={selectedId}
       />
+      <WithheldPods capsules={capsules} />
       <EmptyState onManageConnectors={onManageConnectors} />
     </div>
   );
@@ -672,6 +692,7 @@ export function ConnectorPickerWidget({
         </output>
       ) : null}
 
+      <WithheldPods capsules={listedCapsules} />
       {withheldSetCount > 0 ? (
         <output className="connector-picker-notice" style={NATIVE_BLOCK_STYLE}>
           {t("connectorPicker.sets.notReadyNotice", { count: String(withheldSetCount) })}

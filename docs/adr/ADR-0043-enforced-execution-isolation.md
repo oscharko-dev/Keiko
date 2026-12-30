@@ -1372,6 +1372,11 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   that no tree existed, so the start reports the refusal and not `runtime-reap-unproven`; every
   refusal after the job exists, including `gateway-admit`, keeps its tree under the normal reap
   proof.
+  A direct Windows launch also settles with `runtime-supervisor-refused` when the operating
+  system refuses creation of the runtime itself. The typed creation error identifies the step.
+  The Workbench asks the person to have IT check whether OpenCode may start. The
+  `runtime.confinement.failed` line carries the closed `windowsRuntimeSpawn` outcome. A refused
+  helper alone cannot establish that the runtime was refused.
 - **Evidence.** `runtime.confinement.spawned` records `backend: windows-wfp`,
   `childExecutablePolicy: appcontainer-inherited`, the number of tree grants and whether a worktree
   capability applied. It never records a path or a capability name.

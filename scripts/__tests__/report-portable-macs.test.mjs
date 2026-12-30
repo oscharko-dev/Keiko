@@ -39,6 +39,90 @@ function report(...jobs) {
 const arm = completed("macos-arm64");
 const intel = completed("macos-x64");
 
+function withUpload(leg) {
+  const upload = job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
+  return { ...leg, steps: [...leg.steps, { name: upload.name, conclusion: "success" }] };
+}
+const uploadedArm = withUpload(arm);
+const uploadedIntel = withUpload(intel);
+
+describe("release PR package visibility", () => {
+  const reportJob = source.jobs["release-packages"];
+  it("reports both uploads on Linux only for release PRs, even after a failed matrix", () => {
+    expect(reportJob["runs-on"]).toBe("ubuntu-latest");
+    expect(reportJob.permissions).toEqual({ actions: "read", contents: "read" });
+    expect(reportJob.needs).toEqual([
+      "release-files",
+      "stage",
+      "attest-release-files",
+      "attest-npm-root",
+    ]);
+    const selected = (event_name, build) =>
+      evaluateCondition(
+        reportJob.if,
+        expressionScope(
+          {
+            github: { event_name },
+            needs: { "release-files": { outputs: { build } }, stage: { result: "failure" } },
+          },
+          { cancelled: () => false, success: () => false },
+        ),
+      );
+    expect(selected("pull_request", "true")).toBe(true);
+    expect(selected("pull_request", "false")).toBe(false);
+    expect(selected("push", "true")).toBe(false);
+    const step = reportJob.steps.at(-1);
+    expect(step.name).toBe("Check both Mac package uploads in this attempt");
+    expect(reportJob.name).toBe("Report release PR packages");
+    expect(reportJob.steps.at(-2).run).toContain("/attempts/$GITHUB_RUN_ATTEMPT/jobs");
+    expect(step.run).toContain("node scripts/report-portable-macs.mjs");
+    expect(step.run).toContain("GITHUB_STEP_SUMMARY");
+  });
+
+  it("refuses a partial retry before staging and replaces fixed upload names on a full retry", () => {
+    for (const id of [
+      "stage",
+      "stage-npm-root",
+      "attest-release-files",
+      "attest-npm-root",
+      "release-packages",
+    ]) {
+      const first = source.jobs[id].steps[0];
+      expect(first.run, id).toContain("Re-run all jobs");
+      const key = id === "attest-npm-root" ? "stage-npm-root" : "release-files";
+      const partial = (event_name, plan) =>
+        evaluateCondition(
+          first.if,
+          expressionScope(
+            {
+              github: { event_name, run_attempt: "2" },
+              needs: { [key]: { outputs: { "build-attempt": plan } } },
+            },
+            { success: () => true },
+          ),
+        );
+      expect(partial("pull_request", "1")).toBe(true);
+      expect(partial("pull_request", "")).toBe(true);
+      expect(partial("pull_request", "2")).toBe(false);
+      expect(partial("push", "1")).toBe(false);
+    }
+    for (const id of ["stage", "attest-release-files"]) {
+      const upload = source.jobs[id].steps.find((step) =>
+        step.uses?.startsWith("actions/upload-artifact@"),
+      );
+      expect(upload.with.overwrite).toContain("github.event_name == 'pull_request'");
+    }
+  });
+
+  it("fails on a missing upload even after a successful smoke", () => {
+    const lines = portableMacReport(
+      { ...attempt, event: "pull_request" },
+      { total_count: 2, jobs: [uploadedArm, intel] },
+    );
+    expect(lines).toEqual(["macos-arm64: passed", "macos-x64: not measured"]);
+  });
+});
+
 describe("nightly portable results", () => {
   it("reports the unassigned runner in 52353587468 attempt 2 even if Intel completed", () => {
     const rows = report({ ...arm, runner_id: 0, conclusion: "cancelled", steps: [] }, intel);
@@ -91,20 +175,31 @@ describe("nightly portable results", () => {
 
   it.each([
     { jobs: [intel], code: 1, armResult: "not measured" },
+    { jobs: [uploadedIntel], code: 1, armResult: "not measured", release: true },
+    { jobs: [uploadedArm, uploadedIntel], code: 0, armResult: "passed", release: true },
     { jobs: [arm, intel], code: 0, armResult: "passed" },
   ])(
     "exits with $code and writes each architecture to the summary",
-    ({ jobs, code, armResult }) => {
+    ({ jobs, code, armResult, release }) => {
       const dir = mkdtempSync(join(tmpdir(), "portable-measurement-"));
       try {
         const file = join(dir, "completed.json");
-        writeFileSync(file, JSON.stringify({ workflow_run: attempt }));
+        const event = release
+          ? { pull_request: { head: { sha: attempt.head_sha } } }
+          : { workflow_run: attempt };
+        writeFileSync(file, JSON.stringify(event));
         const result = spawnSync(process.execPath, ["scripts/report-portable-macs.mjs"], {
           encoding: "utf8",
-          env: { ...process.env, GITHUB_EVENT_PATH: file },
+          env: {
+            ...process.env,
+            GITHUB_EVENT_PATH: file,
+            GITHUB_RUN_ID: String(attempt.id),
+            GITHUB_RUN_ATTEMPT: String(attempt.run_attempt),
+          },
           input: JSON.stringify({ total_count: jobs.length, jobs }),
         });
         expect(result.status).toBe(code);
+        expect(result.stdout.includes("Re-run all jobs")).toBe(Boolean(release && code));
         expect(result.stdout).toContain("macos-arm64: " + armResult);
         expect(result.stdout).toContain("macos-x64: passed");
         if (code) expect(result.stderr).toContain("::error::macos-arm64: not measured");

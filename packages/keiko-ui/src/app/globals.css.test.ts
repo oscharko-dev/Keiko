@@ -1498,6 +1498,17 @@ describe("uiux-fix A11Y — pointer vs keyboard focus modality", () => {
     expect(css).toContain("@container (max-width: 360px)");
   });
 
+  it("gives the single-line pod name field the keyboard accent", () => {
+    const source = readFileSync(resolve(here, "local-knowledge/pod-row.module.css"), "utf8");
+    const keyboard = cssBlockFrom(
+      source,
+      ':root[data-input-modality="keyboard"] .cmpDialogInput:focus:not([aria-invalid="true"])',
+    );
+    expect(keyboard).toContain("border-color: var(--accent)");
+    expect(keyboard).toContain("box-shadow: 0 0 0 2px var(--accent-glow)");
+    expect(cssBlockFrom(source, ".cmpDialogInput:focus-visible")).toContain("var(--focus-ring)");
+  });
+
   it("keeps modal dialog fields keyboard-only and pointer-neutral", () => {
     const keyboardBlock = cssBlock(
       ':root[data-input-modality="keyboard"] .mc-dialog-textarea:focus',
@@ -3268,7 +3279,6 @@ describe("Issue #1294 — reusable controls + component primitives token migrati
           "bw-input",
           "gw-input",
           "gw-textarea",
-          "mc-dialog-input",
           "mc-dialog-textarea",
           "mc-dialog-select",
           "figma-snapshot-input",

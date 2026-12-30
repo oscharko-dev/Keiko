@@ -341,6 +341,12 @@ describe("Coding Workbench translations", () => {
     expect(translateCodingWorkbench("de", key)).toContain("auf diesem Windows-Computer");
   });
 
+  it("gives a standard Windows user a next step without diagnosing policy", () => {
+    const key = "codingWorkbench.event.failure.runtime-supervisor-refused";
+    expect(translateCodingWorkbench("en", key)).toContain("Ask your IT team to check whether");
+    expect(translateCodingWorkbench("de", key)).toContain("Bitte dein IT-Team zu prüfen, ob");
+  });
+
   it("describes a refused Windows lookup on either process backend", () => {
     const key = "codingWorkbench.event.failure.runtime-path-lookup-denied";
     expect(translateCodingWorkbench("en", key)).not.toContain("protected coding environment");

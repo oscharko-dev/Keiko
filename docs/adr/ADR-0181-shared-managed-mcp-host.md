@@ -518,6 +518,12 @@ document while a run rebuilds it, so over a changed list it reports `searchCompl
 new passages. A view that does not state what it claims over a changed list is refused.
 `knowledge.documents.operation` records `listingChanged`.
 
+For `retrieve`, the passage reader pins a WAL snapshot before ranking (FU-1223-04.32).
+At delivery Keiko compares only the returned readings with their live text proofs, including
+same-hash re-extractions. A changed reading gets one fresh search after rechecking the source and its admission.
+The retry keeps the original selection, permissions and embedding epoch. Only a delivered attempt
+counts and publishes citation markers. Another change refuses the page as `source-changed`.
+
 Known source/cursor refusals from the versioned document and review tools retain their rejection
 while Chat presents a localized explanation and recovery from the current document inventory
 (#4405). The view derives from the canonical producer, failed result state and closed reason;

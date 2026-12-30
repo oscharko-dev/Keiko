@@ -16,7 +16,7 @@ import {
   connectionProblem,
   type ConnectionProblem,
 } from "./McpConnectionFeedback";
-import { isDeniedError } from "@/lib/http";
+import { bffFetchJson, isDeniedError } from "@/lib/http";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
@@ -25,7 +25,11 @@ import {
   useCodingAppSessionRedemptions,
 } from "@/lib/coding-app-session-client";
 import { reportConnectorListFailure } from "../../connectorListFailure";
-import { readMcpServers, withMcpSettingsChange, writeMcpSettings } from "../../useMcpServerChoices";
+import {
+  readMcpServers,
+  notifyMcpCatalogChanged,
+  writeMcpSettings,
+} from "../../useMcpServerChoices";
 
 export const MCP_SETTINGS_PATH = "/api/mcp/servers";
 export const EMPTY_MCP_FORM = {
@@ -345,12 +349,17 @@ async function save(
 export async function connect(model: Model, name: string): Promise<void> {
   model.readEpoch.current += 1;
   model.patch({ statusStale: true });
-  const result = await writeMcpSettings<{ snapshot: McpSettingsSnapshot; toolCount: number }>(
-    `${MCP_SETTINGS_PATH}/${encodeURIComponent(name)}/connect`,
-    { method: "POST" },
-  );
-  model.readEpoch.current += 1;
-  model.patch({ snapshot: result.snapshot, statusStale: false });
+  // The committed definition is already readable. A probe changes health only.
+  try {
+    const result = await bffFetchJson<{ snapshot: McpSettingsSnapshot; toolCount: number }>(
+      `${MCP_SETTINGS_PATH}/${encodeURIComponent(name)}/connect`,
+      { method: "POST" },
+    );
+    model.readEpoch.current += 1;
+    model.patch({ snapshot: result.snapshot, statusStale: false });
+  } finally {
+    notifyMcpCatalogChanged();
+  }
 }
 export function clearForm(model: Model): void {
   model.patch({
@@ -468,13 +477,11 @@ export async function submit(model: Model): Promise<void> {
     model.patch({ formProblem: "invalid" });
     return;
   }
-  await withMcpSettingsChange(async () => {
-    const committed = await save(model, update.servers, update.secrets, update.environmentFiles);
-    clearForm(model);
-    const saved = committed.servers.find((server) => server.name === form.name);
-    if (saved?.enabled === true && (form.kind === "local" || !form.oauth))
-      await checkSavedConnection(model, form.name);
-  });
+  const committed = await save(model, update.servers, update.secrets, update.environmentFiles);
+  clearForm(model);
+  const saved = committed.servers.find((server) => server.name === form.name);
+  if (saved?.enabled === true && (form.kind === "local" || !form.oauth))
+    await checkSavedConnection(model, form.name);
 }
 
 export function edit(model: Model, server: McpServerDefinition): void {

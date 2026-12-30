@@ -58,6 +58,7 @@ import { deferred } from "./_support.js";
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import {
   awaitEmbeddingMigrationRun,
+  embeddingMigrationStatus,
   handleCancelEmbeddingMigration,
   handleGetEmbeddingMigration,
   handleStartEmbeddingMigration,
@@ -577,6 +578,31 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(podModel(tmp, otherId)).toBe(OLD_MODEL);
   });
 
+  it("reads migration counts in a bounded number of queries across pods", async () => {
+    const tmp = tempWorkspace();
+    const deps = depsFor(tmp, OLD_MODEL);
+    await indexedPod(deps, tmp, "alpha");
+    await indexedPod(deps, tmp, "beta");
+    inStore(tmp, (store) => {
+      const statements = vi.spyOn(store._internal.db, "prepare");
+      try {
+        const { pods } = embeddingMigrationStatus(deps, store, dbPathOf(tmp));
+        expect(pods).toHaveLength(2);
+        for (const pod of pods) {
+          expect(pod.documentCount).toBe(1);
+          expect(pod.chunkCount).toBeGreaterThan(0);
+        }
+        const counts = statements.mock.calls.filter(([sql]) =>
+          /COUNT\(\*\) AS n FROM (?:documents|chunks|vectors_shadow)/iu.test(sql),
+        );
+        expect(counts.length).toBeGreaterThan(0);
+        expect(counts.length).toBeLessThanOrEqual(3);
+      } finally {
+        statements.mockRestore();
+      }
+    });
+  });
+
   it("reports the configured model without adopting it on an empty store", async () => {
     const tmp = tempWorkspace();
     expect(inStore(tmp, readActiveCentralEmbedding)).toBeUndefined();
@@ -944,10 +970,18 @@ describe("central embedding-model migration routes (#4821)", () => {
     const timeline = analyzeLogText(persisted).timelines.find(
       (entry) => entry.correlationId === "corr-migration",
     );
+    expect(timeline?.embeddingMigration).toContainEqual(
+      expect.objectContaining({ phase: "round", fields: { round: 1, reopenedPodCount: 0 } }),
+    );
+    expectActivityLogProof(
+      "embedding-migration.round.line",
+      formatActivityLogProofLine(lineFor(sink, "embedding-migration.round")),
+    );
     const migration = timeline?.lines.map((line) => line.op) ?? [];
     expect(migration.filter((op) => op.startsWith("embedding-migration."))).toEqual([
       "embedding-migration.started",
       "embedding-migration.pod-settled",
+      "embedding-migration.round",
       "embedding-migration.cut-over",
     ]);
   });
@@ -1024,6 +1058,78 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(after).toMatchObject({ active: { modelId: NEW_MODEL }, needed: false, pods: [] });
     // No open change: there is no work a new start could keep or drop.
     expect(after).not.toHaveProperty("keepsWork");
+  });
+
+  it.each(["open", "close", "run and close"] as const)(
+    "reports a detached store %s failure under the start id and settles the wait",
+    async (stage) => {
+      const tmp = tempWorkspace();
+      const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
+      const changed = depsFor(tmp, NEW_MODEL, { failBatch: stage === "run and close" });
+      const body = { ...(await confirmedTarget(tmp)), pods: [{ capsuleId, choice: "reindex" }] };
+      const sink = capture();
+      const handlers = await import("./local-knowledge-handlers.js");
+      const open = handlers.openStoreForDeps;
+      // The route opens its own handle before the detached run opens a second one.
+      const probe = vi.spyOn(handlers, "openStoreForDeps").mockImplementationOnce(open);
+      probe.mockImplementationOnce((deps) => {
+        if (stage === "open") throw new RangeError("fixture-open");
+        const env = open(deps);
+        return {
+          ...env,
+          close(): void {
+            env.close();
+            throw new RangeError("fixture-close");
+          },
+        };
+      });
+      try {
+        const result = await handleStartEmbeddingMigration(
+          ctx("POST", body, "corr-store"),
+          changed,
+        );
+        expect(result.status).toBe(202);
+        await expect(awaitEmbeddingMigrationRun(dbPathOf(tmp))).resolves.toBeUndefined();
+      } finally {
+        probe.mockRestore();
+      }
+      const failures = sink.events.filter((event) => event.op === "embedding-migration.run-failed");
+      expect(failures).toMatchObject([
+        ...(stage === "run and close"
+          ? [{ correlationId: "corr-store", extra: { failureKind: "TypeError" } }]
+          : []),
+        { correlationId: "corr-store", extra: { failureKind: "RangeError" } },
+      ]);
+      expect(podModel(tmp, capsuleId)).toBe(stage === "close" ? NEW_MODEL : OLD_MODEL);
+    },
+  );
+
+  it("keeps untrusted adapter error codes out of migration evidence", async () => {
+    const tmp = tempWorkspace();
+    const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
+    const sink = capture();
+    const knowledge = await import("@oscharko-dev/keiko-local-knowledge");
+    const embed = knowledge.reembedPodIntoShadow;
+    const spy = vi
+      .spyOn(knowledge, "reembedPodIntoShadow")
+      .mockImplementationOnce(async (...args) => {
+        const settled = await embed(...args);
+        return settled === undefined
+          ? undefined
+          : { ...settled, state: "failed", errorCode: "untrusted-adapter-label" };
+      });
+    try {
+      await handleStartEmbeddingMigration(
+        ctx("POST", { ...(await confirmedTarget(tmp)), pods: [{ capsuleId, choice: "reindex" }] }),
+        depsFor(tmp, NEW_MODEL),
+      );
+      await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+      expect(lineFor(sink, "embedding-migration.pod-settled").extra).toMatchObject({
+        podErrorKind: "unknown",
+      });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("keeps the old model active and records the failure when the run throws", async () => {
@@ -1512,6 +1618,15 @@ describe("central embedding-model migration routes (#4821)", () => {
     );
     await awaitEmbeddingMigrationRun(dbPathOf(tmp));
 
+    const rounds = sink.events.filter((event) => event.op === "embedding-migration.round");
+    expect(rounds.map((event) => event.extra)).toMatchObject([
+      { round: 1, reopenedPodCount: 1 },
+      { round: 2, reopenedPodCount: 1 },
+      { round: 3, reopenedPodCount: 0 },
+    ]);
+    expect(rounds.every((event) => event.correlationId === "corr-migration-kept-changing")).toBe(
+      true,
+    );
     const settled = sink.events.filter((event) => event.op === "embedding-migration.pod-settled");
     expect(settled.map((event) => event.extra?.podState)).toEqual([
       "ready",
@@ -2050,6 +2165,28 @@ describe("central embedding-model migration routes (#4821)", () => {
     });
     const status = statusOf(await handleGetEmbeddingMigration(ctx("GET"), moved));
     expect(status).toMatchObject({ activeConfigured: false, needed: true });
+  });
+
+  it("keeps the active model when stopped after one pod is prepared before cutover", async () => {
+    const tmp = tempWorkspace();
+    const [first, second] = await podPair(tmp);
+    const changed = depsFor(tmp, NEW_MODEL);
+    const release = holdPodForIndexing(second as KnowledgeCapsuleId);
+    try {
+      const started = await startBoth(tmp, [first, second], changed);
+      expect(started.status).toBe(202);
+      await vi.waitFor(() => {
+        expect(recordedPod(tmp, first)).toMatchObject({ state: "ready" });
+      });
+      const runId = await openRunId(changed);
+      const stopped = await handleCancelEmbeddingMigration(ctx("POST", { runId }), changed);
+      expect(stopped.status).toBe(200);
+      expect(inStore(tmp, readEmbeddingMigrationTarget)).toBeUndefined();
+      expect(podModel(tmp, first)).toBe(OLD_MODEL);
+      expect(podModel(tmp, second)).toBe(OLD_MODEL);
+    } finally {
+      release();
+    }
   });
 
   it("stops a change that waits for a pod being processed", async () => {

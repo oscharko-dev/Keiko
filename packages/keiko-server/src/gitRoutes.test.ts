@@ -1968,6 +1968,41 @@ describe("GET /api/git/diff", () => {
     ...overrides,
   });
 
+  it("correlates a bounded diff timeout with the process failure and one route diagnostic", async () => {
+    const activity = captureActivityLog();
+    const diagnostics: ServerDiagnosticRecord[] = [];
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValue(cutRun({ timedOut: true, stderr: "private/repository" }));
+    const base = deps(runner);
+    const result = await handleGitDiff(
+      ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=all`, "diff-timeout"),
+      {
+        ...base,
+        gitRouteOptions: { ...base.gitRouteOptions, activityLog: activity.sink },
+        diagnostics: { record: (record): void => void diagnostics.push(record) },
+      },
+    );
+
+    expect(result).toMatchObject({
+      status: 504,
+      body: { error: { code: "GIT_READ_TIMEOUT", correlationId: "diff-timeout" } },
+    });
+    expect(activity.withOp("git.process.failed")).toHaveLength(2);
+    expect(diagnostics).toMatchObject([
+      {
+        correlationId: "diff-timeout",
+        operation: "GET /api/git/diff",
+        source: "git-routes",
+        code: "ETIMEDOUT",
+        message: "The bounded diff read was unavailable.",
+      },
+    ]);
+    expect(JSON.stringify(diagnostics)).not.toContain("private/repository");
+    expect(JSON.stringify(diagnostics)).not.toContain(root);
+  });
+
   // Git's own notices are not error output. On Windows nearly every diff of a file with LF line
   // endings carried the line-ending warning, and a large one was read as a failed diff.
   it("keeps a cut diff a bounded view when git only printed warnings", async () => {

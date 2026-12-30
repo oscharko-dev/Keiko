@@ -41,7 +41,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
   background: var(--surface-inset);
 }
@@ -49,7 +49,7 @@
 .cmpModelItem + .cmpModelItem,
 .cmpModelRows,
 .cmpModelGroup + .cmpModelGroup {
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-strong);
 }
 
 .cmpModelRows {
@@ -74,6 +74,10 @@
   gap: var(--space-3);
   min-height: 3.5rem;
   padding: var(--space-2) var(--space-4);
+}
+
+.cmpModelRow:where(:not(:has(> .cmpModelActions))) {
+  grid-template-columns: var(--space-7) minmax(0, 1fr) 11rem;
 }
 
 .cmpRoleRow {
@@ -249,24 +253,56 @@
 /* The layout follows the Settings window, not the screen: a narrow window (its default size) keeps
    the name readable and moves status and action onto a second line of the same row. */
 @container model-settings (max-width: 40rem) {
+  .cmpModelDetails,
+  .cmpModelRowNote,
+  .cmpModelNotice {
+    margin-inline-start: var(--space-4);
+  }
+
+  .cmpModelChecks {
+    grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
+  }
+
   .cmpModelRow {
     grid-template-columns: var(--space-7) minmax(0, 1fr) auto;
     row-gap: var(--space-2);
   }
 
-  .cmpModelRow > :nth-child(2) {
+  .cmpModelText {
     grid-column: 2 / -1;
   }
 
-  .cmpModelRow > :nth-child(3) {
+  .cmpModelRow > .cmpModelStatus {
     grid-column: 2;
+  }
+
+  .cmpModelRow:not(:has(> .cmpModelActions)) > .cmpModelStatus {
+    grid-column: 2 / -1;
   }
 
   .cmpRoleRow {
     grid-template-columns: var(--space-7) minmax(0, 1fr);
   }
 
-  .cmpRoleRow > :nth-child(3) {
+  .cmpRoleValue,
+  .cmpRoleControl > button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .cmpRoleControl,
+  .cmpRoleControl > button {
+    max-width: 100%;
+  }
+
+  .cmpRoleControl > button {
+    min-height: var(--control-height-sm);
+    height: auto;
+    padding-block: var(--space-2);
+  }
+
+  .cmpRoleValue,
+  .cmpRoleControl {
     grid-column: 2;
     text-align: left;
   }

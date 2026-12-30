@@ -56,7 +56,9 @@
 
 <p align="center">
   With Node.js: <code>npm install -g @oscharko-dev/keiko</code> for Latest,<br />
-  add <code>@next</code> to the package name for Next.
+  add <code>@next</code> to the package name for Next.<br />
+  Start Keiko with <code>keiko start</code>. Always start it from the same folder so it finds your data.<br />
+  See <a href="docs/install-with-npm.md">Install with npm</a> for details.
 </p>
 
 ---

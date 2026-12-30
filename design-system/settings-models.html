@@ -1441,7 +1441,7 @@
                     </button>
                   </div>
                 </div>
-                <div class="sm-group" data-copy="grp.emb">Embedding</div>
+                <div class="sm-group" data-copy="grp.emb">Search (embedding)</div>
                 <div class="sm-row">
                   <span class="sm-ico"
                     ><span class="ico" data-licon="embedding" data-size="16"></span
@@ -1494,7 +1494,13 @@
           <h2>One row shape, four columns</h2>
           <p>
             Glyph, name with one meta line, status, actions. The columns have fixed widths so status
-            and buttons line up from the first row to the last, whatever the model is called.
+            and buttons line up from the first row to the last, whatever the model is called. Rows
+            without actions give that space to the name. In narrow panes, let role values wrap and
+            align the check details with the outer edge of the row. Mark the model row busy during a
+            check and clear the busy state as soon as the check settles. In a role dialog, show a
+            compact message beside the choice. Announce failed reads, checks and saves immediately.
+            Announce a required change of settings politely. In the check details, show the local
+            time for today and include the date for any other day.
           </p>
         </div>
         <div class="card">
@@ -1565,10 +1571,12 @@
           <h2>What the check found, one click away</h2>
           <p>
             Selecting a row opens its details below it: every check with its result, when it ran,
-            and the context Keiko tested. The row menu holds the rarer actions, in this order: Run a
-            deep check, Copy check report, Deactivate. Deactivate says on a second line what stops
-            working. The names Chat, Embedding and Other are headings over their own lists, never
-            rows of one list. The Reranker button is named by its role and the model it shows.
+            and the context Keiko tested. Down Arrow on the row menu button opens the first item. Up
+            Arrow opens the last. Escape returns focus to the button. The row menu holds the rarer
+            actions, in this order: Run a deep check, Copy check report, Deactivate. Deactivate says
+            on a second line what stops working. The names Chat, Search (embedding) and Other are
+            headings over their own lists, never rows of one list. The Reranker button is named by
+            its role and the model it shows.
           </p>
           <p>
             A failed Deactivate keeps the model Active and says so in a calm note on its row: it is
@@ -1614,7 +1622,12 @@
               <div class="c-menu sm-menu" role="menu">
                 <button class="c-menu-item" role="menuitem">
                   <span class="ico" data-licon="activity" data-size="15"></span
-                  ><span data-copy="menu.deep">Check thoroughly (takes longer)</span></button
+                  ><span
+                    ><span data-copy="menu.deep">Check thoroughly (takes longer)</span
+                    ><small data-copy="menu.deep.d"
+                      >Sends a long prompt to check how much context the model can use.</small
+                    ></span
+                  ></button
                 ><button class="c-menu-item" role="menuitem">
                   <span class="ico" data-licon="copy" data-size="15"></span
                   ><span data-copy="menu.copy">Copy check report</span>
@@ -1959,6 +1972,12 @@
             be empty promises. While models load, the list keeps its place with “Loading models…”. A
             failed load is an error with Try again, because a request failed.
           </p>
+          <p>
+            If a stored API key is missing, show one persistent
+            <a href="messages.html#hints">model setup hint</a> above the connection. Name every affected
+            model, explain where to restore the key and ask the person to restart Keiko before saving.
+            Other models stay usable. The repair happens outside Keiko, so the hint has no button.
+          </p>
         </div>
         <figure class="sm mock" id="mock-empty" lang="en">
           <div class="sm-body">
@@ -2117,7 +2136,7 @@
             "sec.models.d":
               "Aktiviere ein Chat-Modell einmal. Keiko prüft es, merkt es sich und fragt erst nach einem Update oder einer geänderten Verbindung wieder.",
             "grp.chat": "Chat",
-            "grp.emb": "Embedding",
+            "grp.emb": "Suche (Embedding)",
             "grp.other": "Weitere",
             "m1.meta": "Nutzt Tools · Strukturierte Ausgabe · 131k Kontext",
             "m2.meta": "Nutzt Tools · Strukturierte Ausgabe · 131k Kontext",
@@ -2140,6 +2159,8 @@
             model2: "Weitere Aktionen für llama-3.3-70b-instruct",
             overview: "Einstellungen, Registerkarte Modelle",
             "menu.deep": "Gründlich prüfen (dauert länger)",
+            "menu.deep.d":
+              "Sendet eine lange Eingabe, um zu prüfen, wie viel Kontext das Modell nutzen kann.",
             "menu.copy": "Prüfbericht kopieren",
             "menu.deact": "Deaktivieren",
             "menu.deact.d": "Chat und Coding-Läufe nutzen es nicht, bis du es wieder aktivierst.",

@@ -2087,11 +2087,13 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
 
   async function reviewedEdit(
     settlement:
+      | "cancelled"
       | "rejected"
       | "rollback-incomplete"
       | { readonly refused: "EDIT_WRITE_NOT_APPLIED"; readonly windowsSharingPath: string }
       | { readonly refused: "TIMED_OUT"; readonly reviewExpired: true },
     reasonCode:
+      | "CANCELLED"
       | "CHANGE_REJECTED"
       | "CHANGE_REVIEW_EXPIRED"
       | "EDIT_ROLLBACK_INCOMPLETE"
@@ -2174,6 +2176,24 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
       "CHANGE_REVIEW_EXPIRED",
     );
     expect(events.at(-1)?.extra).toMatchObject({ reasonCode: "TIMED_OUT" });
+  });
+
+  it("keeps a cancelled edit and its refusal on the same run as cancellation", async () => {
+    const events = await reviewedEdit("cancelled", "CANCELLED");
+    expect(events).toMatchObject([
+      {
+        op: "coding-runtime.editor-mutation.settled",
+        correlationId: admittedBinding.runId,
+        errorKind: "cancelled",
+        extra: { state: "cancelled", actionKind: "edit" },
+      },
+      {
+        op: "coding-runtime.edit.refused",
+        correlationId: admittedBinding.runId,
+        errorKind: "cancelled",
+        extra: { reasonCode: "CANCELLED" },
+      },
+    ]);
   });
 
   it("reports incomplete rollback after a queued review", async () => {

@@ -4,7 +4,7 @@ import { type ReactNode } from "react";
 import { formatWaitDuration } from "@/lib/model-speed";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { ModelSpeedView } from "./useModelSpeed";
-import styles from "./ModelSpeed.module.css";
+import styles from "./ModelWait.module.css";
 
 /** After this long without the first answer text, the wait notice says the model is slow. */
 const SLOW_MODEL_WAIT_MS = 10_000;

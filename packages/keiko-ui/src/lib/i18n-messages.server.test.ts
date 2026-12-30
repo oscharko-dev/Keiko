@@ -110,6 +110,32 @@ describe("germanServerMessage", () => {
     expect(germanServerMessage("CLARIFICATION_NEEDED", question)).toBe(question);
   });
 
+  it.each([
+    [
+      "MIGRATION_POD_UNKNOWN",
+      "A chosen Knowledge Pod no longer exists. Check the choices and start again.",
+      "Prüfe deine Auswahl",
+    ],
+    [
+      "search-model-changed",
+      "The search model changed while the capsule was being processed. Process it again.",
+      "Lies den Knowledge Pod erneut ein",
+    ],
+    [
+      "LOCAL_KNOWLEDGE_CONFLICT",
+      "A sync is running for this capsule.",
+      "wird gerade synchronisiert",
+    ],
+    ["LOCAL_KNOWLEDGE_CONFLICT", "Confirm removal of this source.", "diese Quelle entfernen"],
+    [
+      "LOCAL_KNOWLEDGE_CONFLICT",
+      "Confirm removal of these documents.",
+      "diese Dokumente entfernen",
+    ],
+  ])("localizes a specific Pod refusal: %s (%s)", (code, message, action) => {
+    expect(germanServerMessage(code, message)).toContain(action);
+  });
+
   it("asks for a search model when none is set up for this pod", () => {
     for (const step of ["indexing", "refreshing"]) {
       expect(

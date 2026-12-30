@@ -48,7 +48,9 @@ afterEach(() => {
 describe("HtmlManualPodRefresh", () => {
   it("shows the refresh button and has no accessibility violations", async () => {
     const { container } = render(<HtmlManualPodRefresh capsuleId={CAP} sourceId="src-1" />);
-    expect(screen.getByRole("button", { name: /refresh manual/i })).toBeInTheDocument();
+    const trigger = screen.getByRole("button", { name: /refresh manual/i });
+    expect(trigger).toBeInTheDocument();
+    expect(trigger).toHaveAttribute("data-variant", "ghost");
     expect(await axe(container)).toHaveNoViolations();
   });
 

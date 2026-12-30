@@ -192,6 +192,13 @@ stays bound by its digest (`scripts/lib/portable-stage-attempt.mjs`). The macOS 
 secure-read harness themselves, one macOS job less. A dev rehearsal is still re-run whole, because it
 decides again whether it owns a build.
 
+**Amendment — Mac capacity on release pull requests.** Portable assets may retry a release
+pull request in the same repository when its only failed measurements are Mac staging jobs
+with zero executed steps and a pinned infrastructure annotation. The Linux package report
+joins those results. Confirm the open PR, its current head, dev base and newest run again.
+Use the normal three-attempt bound, always re-running the entire workflow so the files and
+attestations belong to one attempt (ADR-0178 D10). No scheduled PR sweep.
+
 **D5 — Every decision is a redacted record, and dry-run is the default.** The observer writes counts,
 the run id, the workflow file path, the matched signature ids and a fixed reason phrase to its job
 summary — never annotation text, log bodies, branch, commit, actor or title (AGENTS.md §7). The

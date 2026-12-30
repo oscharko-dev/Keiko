@@ -10,6 +10,7 @@ import { releasePlan } from "../lib/mac-proof/release-plan.mjs";
 import {
   releaseDefinition,
   requireReleaseProofs,
+  requireReleaseContent,
   RELEASE_MAC_CHECKS,
 } from "../lib/mac-proof/release.mjs";
 import { signedReleaseFixture } from "./support/release-mac-fixture.mjs";
@@ -29,6 +30,32 @@ describe("Mac release plans", () => {
   it("binds the signed check list to the three reviewed purposes", () => {
     expect(releaseChecks.map((entry) => entry.id)).toStrictEqual(RELEASE_MAC_CHECKS);
   });
+  it("names the stale receipt and recovery action for changed npm bytes before signing", () => {
+    const tree = "a".repeat(40);
+    const proofs = Object.fromEntries(
+      releaseChecks.map((check) => [
+        check.id,
+        {
+          text: JSON.stringify({
+            tree,
+            definition: releaseDefinition(check, read),
+            productSha256: sha,
+          }),
+        },
+      ]),
+    );
+    const input = {
+      tree,
+      proofs,
+      read,
+      register: { releaseChecks },
+      productSha256: "b".repeat(64),
+    };
+    expect(() => requireReleaseContent(input)).toThrow(
+      /staged npm package digest differs.*Repeat Mac qualification.*current archive/u,
+    );
+  });
+
   it("uses the immutable id from the newest staged attempt even when carried into a rerun", () => {
     const api = (args) =>
       JSON.stringify(

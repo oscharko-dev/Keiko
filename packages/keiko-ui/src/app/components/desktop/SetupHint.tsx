@@ -4,6 +4,7 @@ import { useEffect, type ReactNode } from "react";
 
 import { useOptionalAnnouncer } from "./context/AnnouncerContext";
 import { Icons } from "./Icons";
+import { Button } from "./widgets/shared/Button";
 import styles from "./SetupHint.module.css";
 
 // Issue #4848: the one calm hint for a first-run setup step, shared by Chat and the Coding Workbench.
@@ -12,6 +13,8 @@ import styles from "./SetupHint.module.css";
 // together with its text is not announced by every screen reader. A real failure keeps the surface's own alert (`lib/setup-condition.ts`).
 
 export interface SetupHintAction {
+  /** Stable step name for hints offering several actions, independent of the current language. */
+  readonly step?: string;
   readonly label: string;
   readonly onSelect: () => void;
   readonly primary?: boolean;
@@ -67,17 +70,17 @@ export function SetupHint({
       {actions.length > 0 ? (
         <div className={styles.cmpSetupHintActions}>
           {actions.map((action) => (
-            <button
-              key={action.label}
-              type="button"
-              className={`${styles.cmpSetupHintButton ?? ""} ${
-                action.primary === true ? (styles.cmpSetupHintButtonPrimary ?? "") : ""
-              }`}
+            <Button
+              key={
+                action.step ?? action.testId ?? (action.primary === true ? "primary" : "secondary")
+              }
+              variant={action.primary === true ? "primary" : "default"}
+              className={styles.cmpSetupHintButton}
               data-testid={action.testId}
               onClick={action.onSelect}
             >
               {action.label}
-            </button>
+            </Button>
           ))}
         </div>
       ) : null}

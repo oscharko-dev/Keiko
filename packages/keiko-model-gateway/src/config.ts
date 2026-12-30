@@ -179,6 +179,11 @@ export interface ParseGatewayConfigOptions {
   readonly egressOverride?: Pick<OutboundHttpEgressConfig, "allowLinkLocalAndMetadata"> | undefined;
 }
 
+interface ProviderParseOptions extends ParseGatewayConfigOptions {
+  /** Server startup only. Setup, validation and provisioning stay strict. */
+  readonly isolateMissingProviderKeys?: true | undefined;
+}
+
 export interface SafeProviderConfig {
   readonly modelId: string;
   readonly credentialHeaderName: string;
@@ -1781,13 +1786,19 @@ export function parseCapabilityList(value: unknown, path: string): readonly Mode
   return value.map((entry, index) => parseModelCapability(entry, `${path}[${String(index)}]`));
 }
 
+function missingProviderKey(path: string): ConfigInvalidError {
+  return new ConfigInvalidError(
+    `${path}.apiKey must be set via config, secret reference, or environment`,
+  );
+}
+
 function resolveProviderConnection(
   raw: Record<string, unknown>,
   path: string,
   modelId: string,
   env: EnvSource,
   egress: OutboundHttpEgressConfig | undefined,
-  options: ParseGatewayConfigOptions,
+  options: ProviderParseOptions,
 ): ProviderConnection {
   const fileBaseUrl = typeof raw.baseUrl === "string" ? raw.baseUrl : "";
   const fileApiKey = typeof raw.apiKey === "string" ? raw.apiKey : "";
@@ -1796,11 +1807,8 @@ function resolveProviderConnection(
   if (baseUrl.length === 0) {
     throw new ConfigInvalidError(`${path}.baseUrl must be set via config or environment`);
   }
-  if (apiKey.length === 0) {
-    throw new ConfigInvalidError(
-      `${path}.apiKey must be set via config, secret reference, or environment`,
-    );
-  }
+  if (apiKey.length === 0 && options.isolateMissingProviderKeys !== true)
+    throw missingProviderKey(path);
   validateBaseUrl(baseUrl, path, egress);
   return { baseUrl, apiKey };
 }
@@ -1899,7 +1907,7 @@ function parseProviderConfig(
   modelId: string,
   env: EnvSource,
   egress: OutboundHttpEgressConfig | undefined,
-  options: ParseGatewayConfigOptions,
+  options: ProviderParseOptions,
 ): ModelProviderConfig {
   const { baseUrl, apiKey } = resolveProviderConnection(raw, path, modelId, env, egress, options);
   const voiceProfiles = parseVoiceProfiles(raw.voiceProfiles, `${path}.voiceProfiles`);
@@ -1987,7 +1995,7 @@ function parseProvider(
   index: number,
   env: EnvSource,
   egress: OutboundHttpEgressConfig | undefined,
-  options: ParseGatewayConfigOptions,
+  options: ProviderParseOptions,
 ): ParsedProvider {
   const path = `providers[${String(index)}]`;
   if (!isRecord(raw)) {
@@ -2495,7 +2503,7 @@ function buildGatewayConfig(
   providersRaw: readonly unknown[],
   env: EnvSource,
   egress: OutboundHttpEgressConfig | undefined,
-  options: ParseGatewayConfigOptions,
+  options: ProviderParseOptions,
 ): GatewayConfig {
   const gatewayCertificates = optionalHostCertificates(
     raw.gatewayCertificates,
@@ -2559,7 +2567,7 @@ function parseLinkedProvider(
   sources: ReadonlyMap<string, ParsedProvider>,
   env: EnvSource,
   egress: OutboundHttpEgressConfig | undefined,
-  options: ParseGatewayConfigOptions,
+  options: ProviderParseOptions,
 ): ParsedProvider {
   const sourceId = requireNonEmptyString(
     raw.apiKeySourceModelId,
@@ -2583,7 +2591,7 @@ function parseProviders(
   providersRaw: readonly unknown[],
   env: EnvSource,
   egress: OutboundHttpEgressConfig | undefined,
-  options: ParseGatewayConfigOptions,
+  options: ProviderParseOptions,
 ): readonly ParsedProvider[] {
   const independent = new Map<number, ParsedProvider>();
   for (const [index, raw] of providersRaw.entries()) {
@@ -2602,11 +2610,55 @@ function parseProviders(
   });
 }
 
+// Do this only after validating the complete document, including duplicate ids, source
+// connections and inline capabilities. Never create a credential or resolve one a second time.
+function availableGateway(config: GatewayConfig): GatewayConfig {
+  const missing = new Set(
+    config.providers
+      .filter((provider) => provider.apiKey.length === 0)
+      .map((provider) => provider.modelId),
+  );
+  if (missing.size === 0) return config;
+
+  // A linked provider can have an environment override. Its declared source must still exist.
+  const unavailable = new Set<string>();
+  for (const { modelId, apiKeySourceModelId } of config.providers) {
+    if (
+      missing.has(modelId) ||
+      (apiKeySourceModelId !== undefined && missing.has(apiKeySourceModelId))
+    ) {
+      unavailable.add(modelId);
+    }
+  }
+  const providers = config.providers.filter((provider) => !unavailable.has(provider.modelId));
+  if (providers.length === 0) {
+    const index = config.providers.findIndex(
+      (provider) => provider.apiKeySourceModelId === undefined,
+    );
+    throw missingProviderKey(`providers[${String(index)}]`);
+  }
+
+  return {
+    ...config,
+    providers,
+    modelsMissingCredentials: [...unavailable],
+    ...(config.capabilities === undefined
+      ? {}
+      : {
+          capabilities: config.capabilities.filter((capability) => !unavailable.has(capability.id)),
+        }),
+  };
+}
+
 export function parseGatewayConfig(
   raw: unknown,
   env: EnvSource = {},
   options: ParseGatewayConfigOptions = {},
 ): GatewayConfig {
+  return parseConfig(raw, env, { ...options, isolateMissingProviderKeys: undefined });
+}
+
+function parseConfig(raw: unknown, env: EnvSource, options: ProviderParseOptions): GatewayConfig {
   if (!isRecord(raw)) {
     throw new ConfigInvalidError("config root must be a JSON object");
   }
@@ -2619,7 +2671,8 @@ export function parseGatewayConfig(
   if (!Array.isArray(providersRaw) || providersRaw.length === 0) {
     throw new ConfigInvalidError("providers must be a non-empty array");
   }
-  return buildGatewayConfig(raw, providersRaw, env, egress, options);
+  const config = buildGatewayConfig(raw, providersRaw, env, egress, options);
+  return options.isolateMissingProviderKeys === true ? availableGateway(config) : config;
 }
 
 function readGatewayConfigFile(path: string): unknown {
@@ -2641,12 +2694,12 @@ function readGatewayConfigFile(path: string): unknown {
 export function loadConfigFromFile(
   path: string,
   env: EnvSource = {},
-  options: ParseGatewayConfigOptions = {},
+  options: ProviderParseOptions = {},
 ): GatewayConfig {
   // PR-review follow-up (Codex thread 3770357725): migration for pre-KEIKO-0520 persisted
   // configs runs HERE at the file-load boundary — not inside parseGatewayConfig — so a
   // fresh setup wizard save with contextWindow:0 still gets the strict rejection.
-  return parseGatewayConfig(
+  return parseConfig(
     markAssumedPlaceholderContextWindows(
       migrateLegacyChatContextWindows(readGatewayConfigFile(path)),
     ),

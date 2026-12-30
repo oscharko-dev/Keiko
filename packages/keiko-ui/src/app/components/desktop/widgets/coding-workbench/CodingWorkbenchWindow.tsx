@@ -397,8 +397,12 @@ import {
   type ChosenCodingModel,
   type ChosenCodingModelInput,
 } from "./chosenCodingModel";
-import { CodingWorkbenchSetupHint, openWorkbenchPicker } from "./CodingWorkbenchSetupHint";
-import { WorkbenchModelSetupStepContext, useWorkbenchModelSetupStep } from "./workbenchSetupStep";
+import { CodingWorkbenchSetupHint } from "./CodingWorkbenchSetupHint";
+import {
+  WorkbenchPickers,
+  WorkbenchModelSetupStepContext,
+  useWorkbenchModelSetupStep,
+} from "./workbenchSetupStep";
 import { modelSetupStep, type SetupCondition } from "@/lib/setup-condition";
 import type { ModelActivation } from "@/lib/useModelActivation";
 import { agentSelectionLocked, reportAgentSelection } from "./codingWorkbenchAgent";
@@ -2138,6 +2142,7 @@ export function CodingWorkbenchWindow({
           <WorkbenchContent
             askHuman={recovery}
             shell={shell}
+            draftKey={draftKey}
             history={history}
             onOpenHistory={onOpenHistory}
             onOpenWorkbench={onOpenWorkbench}
@@ -2803,6 +2808,7 @@ function NewWorkbenchButton({ onOpen }: { readonly onOpen: (() => void) | undefi
 interface WorkbenchContentProps {
   readonly askHuman: ComponentProps<typeof AskHumanWindow>;
   readonly shell: RefObject<HTMLElement | null>;
+  readonly draftKey: string | undefined;
   readonly history: CodingTaskSession;
   readonly onOpenHistory: () => void;
   readonly onOpenWorkbench: (() => void) | undefined;
@@ -3450,36 +3456,45 @@ function WorkbenchContent(props: WorkbenchContentProps): ReactNode {
   const frame = useWorkbenchFrameActions(scope, repositoryRoot !== null);
   const reviewChanges = (): void => frame.open("review");
   const setupStep = modelSetupStep(columns.setup);
+  const repository = useRef<(() => void) | null>(null);
+  const model = useRef<(() => void) | null>(null);
+  const pickers = useMemo(() => ({ repository, model }), []);
   return (
-    <WorkbenchModelSetupStepContext.Provider value={setupStep}>
-      {/* Shortcuts bubble from controls inside this named Workbench region. */}
-      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
-      <section
-        ref={shell}
-        tabIndex={-1}
-        className={styles.shell}
-        aria-label={workbenchLabel}
-        data-state={state.run.value?.state ?? "idle"}
-        onKeyDown={frame.onKeyDown}
-      >
-        <h2 className="sr-only">{workbenchLabel}</h2>
-        <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
-          <WorkbenchHeadNotices>
-            <WorkbenchFrameHeader columns={columns} frame={frame} onReviewChanges={reviewChanges} />
-            <WorkbenchFrameBody
-              frame={frame}
-              columns={columns}
-              alert={alert}
-              earlierDraftRecovery={
-                history.preview === undefined ? earlierDraftRecovery : undefined
-              }
-              notices={<WorkbenchNotices columns={columns} />}
-              onReviewChanges={reviewChanges}
-            />
-          </WorkbenchHeadNotices>
-        </CodingWorkbenchPairingHold>
-      </section>
-    </WorkbenchModelSetupStepContext.Provider>
+    <WorkbenchPickers.Provider value={pickers}>
+      <WorkbenchModelSetupStepContext.Provider value={setupStep}>
+        {/* Shortcuts bubble from controls inside this named Workbench region. */}
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
+        <section
+          ref={shell}
+          tabIndex={-1}
+          className={styles.shell}
+          aria-label={workbenchLabel}
+          data-state={state.run.value?.state ?? "idle"}
+          onKeyDown={frame.onKeyDown}
+        >
+          <h2 className="sr-only">{workbenchLabel}</h2>
+          <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
+            <WorkbenchHeadNotices>
+              <WorkbenchFrameHeader
+                columns={columns}
+                frame={frame}
+                onReviewChanges={reviewChanges}
+              />
+              <WorkbenchFrameBody
+                frame={frame}
+                columns={columns}
+                alert={alert}
+                earlierDraftRecovery={
+                  history.preview === undefined ? earlierDraftRecovery : undefined
+                }
+                notices={<WorkbenchNotices columns={columns} />}
+                onReviewChanges={reviewChanges}
+              />
+            </WorkbenchHeadNotices>
+          </CodingWorkbenchPairingHold>
+        </section>
+      </WorkbenchModelSetupStepContext.Provider>
+    </WorkbenchPickers.Provider>
   );
 }
 
@@ -3587,22 +3602,19 @@ function hostsRecoveryButton({ state, askHuman }: WorkbenchColumnsInput): boolea
 function WorkbenchNotices({ columns }: { readonly columns: WorkbenchColumnsInput }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const setupStep = useWorkbenchModelSetupStep();
-  const { shell, state } = columns;
-  // A window that holds another task's draft has its pickers locked, also after a restart without
-  // the repository of that task.
-  const pick = (label: Parameters<typeof t>[0]): (() => void) | undefined =>
-    columns.history.draftHeld === true
-      ? undefined
-      : (): void => openWorkbenchPicker(shell, t(label));
+  const pickers = useContext(WorkbenchPickers);
+  const { state } = columns;
+  const locked = columns.history.draftHeld === true;
   return (
     <>
       <CodingWorkbenchSetupHint
         setup={columns.setup}
+        windowKey={columns.draftKey}
         readiness={columns.modelReadiness}
         activation={columns.modelActivation}
         onOpenSettings={columns.onOpenSettings}
-        onChooseRepository={pick("codingWorkbench.repository.choose")}
-        onChooseModel={pick("codingWorkbench.composer.model.label")}
+        onChooseRepository={locked ? undefined : (): void => pickers?.repository.current?.()}
+        onChooseModel={locked ? undefined : (): void => pickers?.model.current?.()}
         modelContextTooSmall={
           state.source.value?.unavailableReason === "model-context-window-insufficient"
         }
@@ -4971,11 +4983,21 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       showReadiness={false}
       action={
         <CodingWorkbenchProgress
+          key={runId}
           state={state.run.value?.state}
           review={pendingReview !== null}
           questions={questionCount}
           starting={pendingMutation === "start"}
           decisionKey={decisionKey}
+          refresh={
+            runIsActive && alertRefreshTarget(state) !== "run"
+              ? (): Promise<void> => {
+                  // A delayed question can become visible without a new snapshot revision.
+                  if (questions.status !== "submitting") questions.retry();
+                  return actions.refreshRun();
+                }
+              : undefined
+          }
         />
       }
       answeredWithoutTools={answeredWithoutTools(state)}

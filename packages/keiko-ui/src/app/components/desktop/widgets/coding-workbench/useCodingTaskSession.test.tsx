@@ -184,6 +184,31 @@ describe("confirmed task branch refresh", () => {
     expect(result.current.error).toBe(false);
   });
 
+  it.each(["initial", "refresh"])(
+    "keeps a completed task closed when a branch update overtakes its %s read",
+    async (stage) => {
+      const delayed = deferred<CodingHistoryDetail>();
+      if (stage === "initial") read.mockReturnValueOnce(delayed.promise);
+      const { result } = renderTask();
+      if (stage === "refresh") {
+        await waitFor(() => expect(result.current.detail?.task.id).toBe(detail.task.id));
+        read.mockReturnValueOnce(delayed.promise);
+        act(branchUpdatedInAnotherWindow);
+      }
+      const previousReads = read.mock.calls.length;
+      read.mockResolvedValueOnce({ ...detail, task: { ...detail.task, status: "completed" } });
+      act(branchUpdatedInAnotherWindow);
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(previousReads + 1));
+      await act(async () => {
+        delayed.resolve(detail);
+        await delayed.promise;
+      });
+      expect(result.current.pending).toBe(false);
+      expect(result.current.detail).toBeNull();
+      expect(result.current.conversationId).toBeUndefined();
+    },
+  );
+
   it("clears a followed task that a reload finds completed", async () => {
     const { result } = renderTask();
     await waitFor(() => expect(result.current.detail?.task.id).toBe(detail.task.id));
@@ -1782,8 +1807,19 @@ describe("leaving the shown task for another existing one", () => {
       rerender({ selection: undefined, root: "/other" });
       await waitFor(() => expect(onDraftReset).toHaveBeenCalledOnce());
 
+      const reading = deferred<CodingHistoryDetail>();
+      read.mockReturnValueOnce(reading.promise);
       rerender({ selection: "chat-two", root: "/other" });
       await waitFor(() => expect(read).toHaveBeenLastCalledWith("chat-two", expect.anything()));
+      expect(result.current.pending).toBe(true);
+      await act(async () => {
+        reading.resolve({
+          ...detail,
+          task: { ...detail.task, id: "chat-two", projectPath: "/other" },
+        });
+        await reading.promise;
+      });
+      await waitFor(() => expect(result.current.conversationId).toBe("chat-two"));
       await waitFor(() => expect(result.current.pending).toBe(false));
       expect(onDraftReset).toHaveBeenCalledOnce();
       expect(onDraftHeld).not.toHaveBeenCalled();

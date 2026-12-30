@@ -59,6 +59,11 @@ export async function withMcpSettingsChange<T>(change: () => Promise<T>): Promis
   }
 }
 
+/** Refresh snapshots after connection health settles without holding the write barrier. */
+export function notifyMcpCatalogChanged(): void {
+  changePending(0);
+}
+
 export function writeMcpSettings<T>(path: string, init: RequestInit): Promise<T> {
   return withMcpSettingsChange(() => bffFetchJson<T>(path, init));
 }

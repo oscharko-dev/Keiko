@@ -1,6 +1,6 @@
-import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, join, resolve as resolvePath } from "node:path";
+import { makeTempDirectory } from "@oscharko-dev/keiko-security";
+import { accessSync, constants, existsSync, realpathSync, rmSync } from "node:fs";
+import { delimiter, resolve as resolvePath } from "node:path";
 import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import {
   buildSandboxEnv,
@@ -139,7 +139,7 @@ export function resolveExecutableOutsideWorkspace(
 }
 
 export function createIsolatedProcessDirectory(prefix: string): IsolatedProcessDirectory {
-  const path = mkdtempSync(join(tmpdir(), prefix));
+  const path = makeTempDirectory(prefix);
   return {
     path,
     cleanup: (): void => {

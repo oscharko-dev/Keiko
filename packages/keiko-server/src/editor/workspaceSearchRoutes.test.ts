@@ -1480,6 +1480,42 @@ describe("applying replace previews with long replacements and many matches", ()
   });
 
   const LONGEST = "x".repeat(WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES);
+  it("bounds the encoded preview across files and omits the entire next file", async () => {
+    // Each file grows to less than 2 MiB on disk, but its escaped edits cost over 11 MiB on the wire.
+    await bulkFiles(3, "needle".repeat(30));
+    const replacement = "\u0001".repeat(WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES);
+    const sink = createBufferedServerLogSink();
+    const result = await handleEditorWorkspaceReplacePreview(
+      {
+        ...postContext(replaceBody({ ...GLOBS, query: "needle", replacement }), PREVIEW_PATH),
+        correlationId: "replace-preview-budget",
+      },
+      deps({ activityLog: sink }),
+    );
+    expect(result.status).toBe(200);
+    const preview = result.body as PreviewBody;
+    expect(preview).toMatchObject({
+      fileCount: 2,
+      editCount: 60,
+      truncated: true,
+      omittedFileCount: 1,
+    });
+    expect(preview.files.map((file) => file.edits.length)).toEqual([30, 30]);
+    expect(Buffer.byteLength(JSON.stringify(preview))).toBeLessThanOrEqual(32 * 1024 * 1024);
+    expect(sink.events).toMatchObject([
+      {
+        correlationId: "replace-preview-budget",
+        extra: {
+          phase: "preview",
+          fileCount: 2,
+          editCount: 60,
+          omittedFileCount: 1,
+          oversizedFileCount: 0,
+        },
+      },
+    ]);
+  });
+
   // Every character of this one is a line break: the most changed lines a replacement can make.
   const LINES = "\n".repeat(WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES);
 

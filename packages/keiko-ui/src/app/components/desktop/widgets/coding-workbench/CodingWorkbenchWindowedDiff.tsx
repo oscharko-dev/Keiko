@@ -89,7 +89,12 @@ export function CodingWorkbenchDiffFiles({
   const contextualTargets = useDiffTargets(surface);
   const targets = readOnly ? NO_DIFF_TARGETS : contextualTargets;
   return (
-    <DiffLineKeyboardScope>
+    <DiffLineKeyboardScope
+      enabled={
+        targets.commentLine !== undefined &&
+        files.some((file) => !unnamed?.has(file) && file.addedLines + file.removedLines > 0)
+      }
+    >
       {windowed ? (
         <WindowedDiff
           surface={surface}

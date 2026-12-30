@@ -218,9 +218,9 @@ namespace KeikoNativeFileDialog {
   [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
   internal class FileOpenDialogRcw { }
 
-  // Sample only the enabled popup of our own invisible owner, on the modal UI thread.
+  // Sample only the enabled popup of our own invisible owner, independently of the modal message queue.
   // Never infer visibility from Show returning or from the owner itself.
-  public static class DialogTiming {
+  public sealed class DialogTiming : IDisposable {
     [DllImport("user32.dll")]
     private static extern IntPtr GetWindow(IntPtr owner, uint command);
     [DllImport("user32.dll")]
@@ -229,19 +229,41 @@ namespace KeikoNativeFileDialog {
     public static long ShowAt;
     public static long VisibleAt;
 
-    public static System.Windows.Forms.Timer Observe(IntPtr owner) {
-      var timer = new System.Windows.Forms.Timer();
-      timer.Interval = 16;
-      timer.Tick += delegate {
+    private readonly object gate = new object();
+    private readonly System.Threading.Timer timer;
+    private readonly IntPtr owner;
+    private bool closed;
+
+    public static DialogTiming Observe(IntPtr owner) {
+      return new DialogTiming(owner);
+    }
+
+    private DialogTiming(IntPtr owner) {
+      this.owner = owner;
+      timer = new System.Threading.Timer(Sample);
+      ShowAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+      timer.Change(16, System.Threading.Timeout.Infinite);
+    }
+
+    // A Forms timer depends on low-priority WM_TIMER dispatch. Explorer can already be
+    // visible while its UI thread is busy. Read only window state from the worker.
+    private void Sample(object state) {
+      lock (gate) {
+        if (closed || VisibleAt != 0) return;
         IntPtr popup = GetWindow(owner, 6); // GW_ENABLEDPOPUP
         if (popup != IntPtr.Zero && popup != owner && IsWindowVisible(popup)) {
           VisibleAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-          timer.Stop();
+          return;
         }
-      };
-      timer.Start();
-      ShowAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-      return timer;
+        timer.Change(16, System.Threading.Timeout.Infinite);
+      }
+    }
+
+    public void Dispose() {
+      lock (gate) {
+        closed = true;
+        timer.Dispose();
+      }
     }
   }
 

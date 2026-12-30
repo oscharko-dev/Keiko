@@ -841,7 +841,7 @@ function KnowledgePodReindexNotice({ answer }: { readonly answer: GroundedAnswer
   const omittedCount = answer.retrievalActivity?.summary.omittedReindexRequiredCount ?? 0;
   const notice = groundedReindexNotice(locale, names);
   return (
-    <div role="note" className={`grounded-meta ${activityBadgeStyles.cmpReindexNotice}`}>
+    <div role="note" className={activityBadgeStyles.cmpReindexNotice}>
       <p>
         {omittedCount > 0 ? `${notice} ${groundedReindexOverflow(locale, omittedCount)}` : notice}
       </p>

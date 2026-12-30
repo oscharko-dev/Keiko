@@ -86,7 +86,7 @@ export interface GitReadRetryReport {
   readonly superseded: () => void;
 }
 
-function retryFailure(
+function readFailure(
   error: unknown,
 ): Pick<GitClientOperationDiagnosticOptions, "errorKind" | "errorEvidence"> {
   if (error === undefined) return { errorKind: "unavailable" };
@@ -98,6 +98,19 @@ function retryFailure(
 function closedReason(reason: string | undefined): GitWireUnavailableReason | undefined {
   if (reason === "timeout") return "git-error";
   return isGitWireUnavailableReason(reason) ? reason : undefined;
+}
+
+/** Automatic reads have no retry lifecycle. Report only the failed request, with no repository data. */
+export function reportAutomaticReadFailure(
+  operation: ClientGitRetryOperation,
+  correlationId: string | undefined,
+  error?: unknown,
+): void {
+  reportClientDiagnostic(`git-client: automatic ${operation} failed`, {
+    kind: "other",
+    correlationId,
+    ...readFailure(error),
+  });
 }
 
 /** Records a manual retry as it starts and hands back how to record its one end. */
@@ -118,7 +131,7 @@ export function beginGitReadRetry(operation: ClientGitRetryOperation): GitReadRe
       { operation, outcome, ...(reason === undefined ? {} : { reason }) },
       {
         correlationId,
-        ...(outcome === "retry-failed" ? retryFailure(error) : {}),
+        ...(outcome === "retry-failed" ? readFailure(error) : {}),
       },
     );
   };

@@ -294,8 +294,8 @@ describe("ChatWindow no-eligible-models error (AC #1)", () => {
     renderWindow(
       makeSession({ noEligibleModels: true, selectedModel: undefined, activeChat: makeChat() }),
     );
-    const alert = screen.getByText(/No conversation model is currently available/i, {
-      selector: '[role="alert"]',
+    const alert = screen.getByRole("alert", {
+      name: /No conversation model is currently available/i,
     });
     expect(alert).toHaveAttribute("role", "alert");
     expect(alert).toBeInTheDocument();

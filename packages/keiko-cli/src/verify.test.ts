@@ -340,7 +340,11 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
       stepScope: (correlationId) =>
         Promise.resolve(async (workspace, run) => {
           entered.push(`${correlationId.length > 0 ? "correlated" : "bare"}:${workspace.root}`);
-          return run({ sandboxAvailability: NO_BACKEND, enforcedNetworkAvailable: false });
+          return run({
+            onDescendantsSwept: vi.fn(),
+            sandboxAvailability: NO_BACKEND,
+            enforcedNetworkAvailable: false,
+          });
         }),
     };
   }
@@ -450,6 +454,7 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
       stepScope: () =>
         Promise.resolve(async (_workspace, run) =>
           run({
+            onDescendantsSwept: vi.fn(),
             enforcedNetworkAvailable: false,
             sandboxAvailability: NO_BACKEND,
             containerEngineStopped: true,
@@ -481,6 +486,7 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
       scopeThat(
         (_workspace, run) =>
           run({
+            onDescendantsSwept: vi.fn(),
             enforcedNetworkAvailable: true,
             sandboxAvailability: NO_BACKEND,
             containerEngineStopped: true,
@@ -526,7 +532,9 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     writePackage({ test: 'node -e "process.exit(0)"' });
     await reportOf(status);
     const c = makeIo();
-    const scope = scopeThat((workspace, run) => run({ stepWorkspace: () => workspace }));
+    const scope = scopeThat((workspace, run) =>
+      run({ onDescendantsSwept: vi.fn(), stepWorkspace: () => workspace }),
+    );
     await runVerifyCli(["--dir", dir], c.io, scope);
     expect(c.err().includes("private copy")).toBe(named);
   });
@@ -538,7 +546,7 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     await runVerifyCli(
       ["--dir", dir],
       c.io,
-      scopeThat((_workspace, run) => run({})),
+      scopeThat((_workspace, run) => run({ onDescendantsSwept: vi.fn() })),
     );
     expect(c.err()).toBe("");
   });
@@ -662,6 +670,7 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
       c.io,
       scopeThat((_workspace, run) =>
         run({
+          onDescendantsSwept: vi.fn(),
           ...stopped,
           passedOverEngines: ["docker"],
           enforcedNetworkAvailable: false,
@@ -743,7 +752,11 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
       c.io,
       scopeThat((_workspace, run) => {
         process.emit("SIGINT");
-        return run({ enforcedNetworkAvailable: false, sandboxAvailability: NO_BACKEND });
+        return run({
+          onDescendantsSwept: vi.fn(),
+          enforcedNetworkAvailable: false,
+          sandboxAvailability: NO_BACKEND,
+        });
       }),
     );
     expect(code).toBe(3);

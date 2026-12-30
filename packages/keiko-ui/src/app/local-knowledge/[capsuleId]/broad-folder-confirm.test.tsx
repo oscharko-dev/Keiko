@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import type { SourceIndexStats } from "@/lib/local-knowledge-api";
+import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
 import { AddDocuments } from "./add-documents";
 import { BroadFolderConfirm } from "./broad-folder-confirm";
 import { SourceRebindControl } from "./source-rebind-control";
@@ -297,6 +298,30 @@ describe("the broad-folder question", () => {
       expect(within(question).getByRole("button", { name: cancel })).toHaveFocus();
     },
   );
+  it.each([
+    ["de", "12.345"],
+    ["en", "12,345"],
+  ] as const)("groups a large folder count in %s", async (locale, grouped) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    try {
+      render(
+        <I18nProvider>
+          <BroadFolderConfirm
+            folderPath="/fixtures/Records"
+            confirmation={{ reason: "file-count", fileCount: 12345, capped: false }}
+            busy={false}
+            onCancel={vi.fn()}
+            onConfirm={vi.fn()}
+            returnFocus={() => null}
+            t={(key, values) => translateLocalKnowledge(locale, key, values)}
+          />
+        </I18nProvider>,
+      );
+      await waitFor(() => expect(screen.getByRole("region")).toHaveTextContent(grouped));
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
   it("leaves the window where it is when the question already shows", async () => {
     vi.restoreAllMocks();
     const place = { top: 80, bottom: 112 };

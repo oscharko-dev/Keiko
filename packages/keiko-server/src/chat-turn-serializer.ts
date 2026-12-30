@@ -242,8 +242,8 @@ export async function runSerializedChatTurn<T>(
   chatId: string,
   signal: AbortSignal,
   operation: () => T | Promise<T>,
-  generation?: AbortController,
-  correlationId?: string,
+  generation: AbortController | undefined,
+  correlationId: string | undefined,
 ): Promise<T | typeof CHAT_TURN_WAIT_CANCELLED> {
   const release = beginChatForeground(deps.store);
   const turn = { started: false };

@@ -1,9 +1,9 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import type { Server } from "node:http";
+import { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchCodexSubscriptionProfile } from "@oscharko-dev/keiko-contracts";
 
 import {
@@ -57,21 +57,16 @@ async function startServer(deps: UiHandlerDeps): Promise<RunningServer> {
   const staticRoot = await mkdtemp(join(tmpdir(), "keiko-codex-profile-"));
   await writeFile(join(staticRoot, "index.html"), "<html></html>", "utf8");
   const csp = buildCspHeader([]);
-  const reservation = createUiServer({
+  const options = {
     staticRoot,
     csp,
     port: 0,
     handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
-  });
-  const port = await listen(reservation);
-  await close(reservation);
-  const server = createUiServer({
-    staticRoot,
-    csp,
-    port,
-    handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
-  });
-  await new Promise<void>((resolve) => server.listen(port, UI_HOST, resolve));
+  };
+  const server = createUiServer(options);
+  // The BFF checks the configured authority on each request. Keep the listener bound.
+  const port = await listen(server);
+  options.port = port;
   return {
     baseUrl: `http://${UI_HOST}:${String(port)}`,
     close: async (): Promise<void> => {
@@ -147,6 +142,17 @@ function profileProjection(
 }
 
 describe("Codex profile BFF responsiveness", () => {
+  it("serves the paired browser on the first ephemeral listener", async ({ onTestFinished }) => {
+    const listenSpy = vi.spyOn(Server.prototype, "listen");
+    onTestFinished(() => {
+      listenSpy.mockRestore();
+    });
+    const fixture = await startServer(handlerDeps());
+    onTestFinished(fixture.close);
+    expect(listenSpy).toHaveBeenCalledExactlyOnceWith(0, UI_HOST, expect.any(Function));
+    expect((await measuredGet(`${fixture.baseUrl}/api/health`)).status).toBe(200);
+  });
+
   it("coalesces twenty deferred profiles while one hundred health requests stay responsive", async () => {
     let probes = 0;
     const server = await startServer(

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
+  CapsuleSetId,
   KnowledgeCapsuleId,
   KnowledgePodSummary,
   KnowledgeSourceId,
@@ -11,9 +12,11 @@ import type {
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import {
   addSourceToCapsule,
+  buildKnowledgePodSetSummary,
   createCapsule,
   openKnowledgeStore,
   resolveKnowledgeStorePath,
+  updateCapsuleState,
 } from "@oscharko-dev/keiko-local-knowledge";
 
 import { announceKeikoDataFolders } from "./keiko-data-folders.js";
@@ -112,6 +115,22 @@ describe("withRefusedPods", () => {
       tags: [],
       scope: { kind: "folder", rootPath: own, recursive: true },
     });
+    const mixed = {
+      id: "set-mixed" as CapsuleSetId,
+      displayName: "Mixed set",
+      tags: [],
+      capsuleIds: ["missing" as KnowledgeCapsuleId, id],
+      composedAt: 1,
+    };
+    const listedSet = (): KnowledgePodSummary | undefined => {
+      const summary = buildKnowledgePodSetSummary(store, mixed);
+      expect(summary.setReadiness?.missingCount).toBe(1);
+      return withRefusedPods(store, [summary])[0];
+    };
+    expect(listedSet()?.readiness).toBe("stale");
+    updateCapsuleState(store, id, "ready");
+    expect(listedSet()?.readiness).toBe("stale");
+
     const summary = {
       readiness: "indexing",
       answersWhileIndexing: true,

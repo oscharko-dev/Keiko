@@ -1316,6 +1316,57 @@ describe("a Windows run whose supervisor is blocked", () => {
     ).toMatchObject({ outcome: "unproven", killedDescendantCount: 0 });
   });
 
+  it("delays the final table and reap receipt until a sibling signal settles after a refusal", async () => {
+    const os = fakeHost([
+      { pid: 100, parentPid: 1, createdAt: "100" },
+      { pid: 300, parentPid: 100, createdAt: "300" },
+      { pid: 400, parentPid: 100, createdAt: "400" },
+    ]);
+    const entered = deferred<undefined>();
+    const release = deferred<undefined>();
+    const reading = deferred<undefined>();
+    const finish = deferred<undefined>();
+    const order: string[] = [];
+    const setup = windowsSetup("spawn-refused", {
+      ...os.host,
+      killProcess: async (pid): Promise<void> => {
+        if (pid === 300) throw new Error("denied");
+        entered.resolve(undefined);
+        await release.promise;
+        await os.host.killProcess(pid);
+        order.push("settled");
+      },
+      listProcesses: async (final) => {
+        if (final) {
+          order.push("final");
+          reading.resolve(undefined);
+          await finish.promise;
+        }
+        return os.host.listProcesses(final);
+      },
+    });
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!result?.ok) throw new Error("expected fallback");
+    const proof = setup.backend.reconcileTreeExit(result.tree);
+    await entered.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const receipts = (): number =>
+      setup.activityLog.events.filter(({ op }) => op === "runtime.process-guard.unguarded-reap")
+        .length;
+    expect(receipts()).toBe(0);
+    release.resolve(undefined);
+    await reading.promise;
+    expect(receipts()).toBe(0);
+    finish.resolve(undefined);
+    expect(await proof).toBe(false);
+    expect(receipts()).toBe(1);
+    expect(order).toEqual(["settled", "final"]);
+    const event = proofOf(setup, "runtime.process-guard.unguarded-reap");
+    expect(
+      expectActivityLogProof("runtime.process-guard.unguarded-reap.emitted-line", event.line),
+    ).toMatchObject({ outcome: "unproven", killedDescendantCount: 1 });
+  });
+
   it("still sweeps siblings and checks for survivors after a synchronous refusal", async () => {
     const os = fakeHost([
       { pid: 100, parentPid: 1, createdAt: "100" },
@@ -3098,21 +3149,21 @@ describe("the helper launch probe", () => {
   );
 
   it.each([
-    ["UNKNOWN", "unknown"],
-    ["EACCES", "access-denied"],
-    ["ENOENT", "missing"],
-    ["ENOMEM", "resources-exhausted"],
-    ["EAGAIN", "resources-exhausted"],
-    ["private-creation-error", "other"],
+    ["UNKNOWN", "unknown", "runtime-supervisor-refused"],
+    ["EACCES", "access-denied", "runtime-supervisor-refused"],
+    ["ENOENT", "missing", "runtime-supervisor-refused"],
+    ["ENOMEM", "resources-exhausted", "spawn-failed"],
+    ["EAGAIN", "resources-exhausted", "spawn-failed"],
+    ["private-creation-error", "other", "runtime-supervisor-refused"],
   ] as const)(
     "separates a refused OpenCode start from the missing helper (%s)",
-    async (code, reason) => {
+    async (code, reason, failureCode) => {
       createProcess.mockImplementationOnce(() => {
         throw Object.assign(new Error("private runtime path"), { code, syscall: "spawn" });
       });
       const setup = windowsSetup("spawn-refused", windowsUnguardedProcessHost());
       const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
-      expect(result?.ok).toBe(false);
+      expect(result).toEqual({ ok: false, failureCode });
       expect(createProcess).toHaveBeenCalledOnce();
       expect(proofOf(setup, "runtime.process-guard.unavailable").line).toContain("spawn-refused");
       const failure = setup.activityLog.events.find(
@@ -3128,6 +3179,27 @@ describe("the helper launch probe", () => {
       expect(line).toContain(reason);
     },
   );
+
+  it("names the Windows start failure when the direct launch never acquired a pid", async () => {
+    const child = new EventEmitter();
+    createProcess.mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        child.emit("error", Object.assign(new Error("private"), { code: "EPERM" }));
+      });
+      return child;
+    });
+    const setup = windowsSetup(
+      "started",
+      windowsUnguardedProcessHost(),
+      false,
+      "chosen-standalone",
+    );
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    expect(result).toEqual({ ok: false, failureCode: "runtime-supervisor-refused" });
+    expect(createProcess).toHaveBeenCalledOnce();
+    expect(setup.spawnHelper).not.toHaveBeenCalled();
+    expect(proofOf(setup, "runtime.confinement.failed").line).toContain("access-denied");
+  });
 
   it("consumes a pending creation error when the runtime itself has no pid or pipes", async () => {
     const failure = Object.assign(new Error("out of files"), { code: "EMFILE" });

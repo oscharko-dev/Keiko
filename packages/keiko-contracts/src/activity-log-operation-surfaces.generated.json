@@ -349,6 +349,7 @@
   "embedding-migration.cut-over": "memory-knowledge",
   "embedding-migration.pod-settled": "memory-knowledge",
   "embedding-migration.refused": "memory-knowledge",
+  "embedding-migration.round": "memory-knowledge",
   "embedding-migration.run-failed": "memory-knowledge",
   "embedding-migration.started": "memory-knowledge",
   "embedding-migration.waiting": "memory-knowledge",

@@ -471,6 +471,26 @@ describe("which sources can be asked", () => {
   });
 });
 
+it("withholds a ready pod whose current summary reports no documents", () => {
+  const pod = wireCapsule("empty", "Empty folder", "ready");
+  expect(isReadyCapsule({ ...pod, sourceCount: 0 })).toBe(false);
+  const counts = {
+    capsuleCount: 1,
+    sourceCount: 1,
+    documentCount: 0,
+    chunkCount: 0,
+    vectorCount: 0,
+  };
+  const entry = { ...pod, knowledgePod: { ...REPROCESSED, readiness: "ready" as const, counts } };
+  expect(isReadyCapsule(entry)).toBe(false);
+  expect(
+    isReadyCapsule({
+      ...entry,
+      knowledgePod: { ...entry.knowledgePod, counts: { ...counts, documentCount: 1 } },
+    }),
+  ).toBe(true);
+});
+
 describe("a pod left on an earlier search model", () => {
   const leftBehind = (state: WireCapsule["lifecycleState"]): CapsuleListEntry => ({
     ...wireCapsule("cap-left", "Left", state),

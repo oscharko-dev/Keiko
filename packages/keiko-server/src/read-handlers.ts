@@ -59,6 +59,7 @@ import {
   pendingConversationReadiness,
 } from "./gateway-readiness.js";
 import {
+  currentAuditRedactString,
   currentConversationReadinessPresentation,
   currentGatewayConfig,
   currentGateway,
@@ -72,10 +73,17 @@ import { validateProjectPath } from "./store/validation.js";
 // surface caps without a separate API call.
 export function handleConfig(_ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   const config = currentGatewayConfig(deps);
+  const missing = config?.modelsMissingCredentials?.map(currentAuditRedactString(deps));
   return {
     status: 200,
     body: {
-      config: config === undefined ? null : toSafeObject(config),
+      config:
+        config === undefined
+          ? null
+          : {
+              ...toSafeObject(config),
+              ...(missing === undefined ? {} : { modelsMissingCredentials: missing }),
+            },
       configPresent: currentGatewayConfigPresent(deps),
       effectiveGroundingLimits: currentGroundingLimits(deps),
     },

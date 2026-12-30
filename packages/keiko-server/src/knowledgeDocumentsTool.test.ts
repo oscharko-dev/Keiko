@@ -63,10 +63,15 @@ import { GATEWAY_BUFFERED_BUDGET_FLOOR_MS } from "@oscharko-dev/keiko-model-gate
 import { REVIEW_WINDOW_CHARS, parseSemanticReview } from "./knowledge-semantic-review.js";
 import {
   executeKnowledgeTool,
+  KNOWLEDGE_RETRIEVE_PAYLOAD_BYTES_MAX,
   KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX,
 } from "./knowledge-tool-execution.js";
 import { buildRedactor } from "./deps.js";
-import { inventoryNextStep, KNOWLEDGE_RESULT_SCHEMA } from "./knowledgeDocumentsTool.js";
+import {
+  createKnowledgeDocumentsTool,
+  inventoryNextStep,
+  KNOWLEDGE_RESULT_SCHEMA,
+} from "./knowledgeDocumentsTool.js";
 import {
   createKnowledgeRetrievalTurn,
   knowledgeCitationReadout,
@@ -135,6 +140,28 @@ function itemText(page: CatalogJsonObject): string {
   if (typeof text !== "string") throw new Error("Expected source text.");
   return text;
 }
+it.each(["chat", "coding-run"] as const)(
+  "leads the %s document description with a valid retrieval call before listing other views",
+  async (audience) => {
+    const f = await fixture();
+    const tool = createKnowledgeDocumentsTool(f.deps, audience);
+    const { description, inputSchema } = tool.descriptor;
+    expect(description).toMatch(
+      /^Call knowledge\.documents with view=retrieve and query=<your question in your own words>\./u,
+    );
+    expect(description).toContain("Retrieve ignores documentScope, revisionDigest and cursor");
+    expect(
+      describeCatalogSchemaMismatch(inputSchema, { view: "retrieve", query: "release date" }),
+    ).toBeUndefined();
+  },
+);
+
+it("keeps unavailable passage guidance in the Coding description when steps are stripped", async () => {
+  const f = await fixture();
+  const tool = createKnowledgeDocumentsTool(f.deps, "coding-run");
+  expect(tool.descriptor.description).toContain("Never cite an unavailable passage");
+});
+
 it("advertises the available requirement analysis tools in a Chat", async () => {
   const f = await fixture();
   const tools = createKnowledgeRequirementsProvider(f.deps).tools();
@@ -1981,7 +2008,7 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
     expect(found.nextStep).toMatch(/name their documents/u);
   });
 
-  it("ends the follow-ups after two searches that add nothing new", async () => {
+  it("stops repeated searches after two misses and allows a different Chat query", async () => {
     const f = await fixture();
     const turn = createKnowledgeRetrievalTurn();
     const query = "Schadenmeldungen telefonisch erfasst";
@@ -1989,11 +2016,16 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
     await retrieve(f, query, turn);
     const repeat = await retrieve(f, query, turn);
     await retrieve(f, query, turn);
-    const refused = await retrieve(f, "Thema verfügbar", turn);
+    const refused = await retrieve(f, query, turn);
+    const variant = await retrieve(f, " SCHADENMELDUNGEN   telefonisch erfasst ", turn);
+    const reformulated = await retrieve(f, "Thema verfügbar", turn);
 
     expect(repeat.newPassageCount).toBe(0);
     expect(repeat.nextStep).toMatch(/No passage you had not seen/u);
     expect(refused).toMatchObject({ outcome: "failed", reason: "no-new-evidence" });
+    expect(variant).toMatchObject({ outcome: "failed", reason: "no-new-evidence" });
+    expect(reformulated).toMatchObject({ outcome: "succeeded", view: "retrieve" });
+    expect(turn.searches).toBe(4);
   });
 
   it("counts a search and its passages only once the result reached the model", async () => {
@@ -2387,6 +2419,34 @@ describe("a follow-up search reads the Pods as the first answer does (#4885)", (
     expect(second.length).toBeGreaterThan(0);
     expect(second.every((item) => !seen.has(item.passageId))).toBe(true);
     expect(second.every((item) => item.isNew === true)).toBe(true);
+  });
+
+  it("fits eight multibyte passages and their citations in the small-window payload", async () => {
+    const paragraphs = Array.from(
+      { length: 16 },
+      (_, index) => `### ${String(index)}\n\nMinuten ${"漢字".repeat(900)}`,
+    );
+    const f = await ranked(paragraphs.join("\n\n"), { maxPromptReferences: 20 }, 2_000);
+    const turn = createKnowledgeRetrievalTurn();
+    turn.modelWindowTokens = 4_000;
+    turn.citationBase = 0;
+    const page = await call(
+      f,
+      "knowledge.documents",
+      { view: "retrieve", query: "Minuten" },
+      { knowledgeRetrievalTurn: turn },
+    );
+
+    const passages = items(page);
+    expect(passages).toHaveLength(8);
+    for (const [index, passage] of passages.entries()) {
+      expect(passage.cite).toBe(`[${String(index + 1)}]`);
+      if (typeof passage.text !== "string") throw new Error("Missing retrieved passage.");
+      expect(Buffer.byteLength(passage.text, "utf8")).toBeGreaterThan(3_000);
+    }
+    expect(Buffer.byteLength(JSON.stringify(page), "utf8")).toBeLessThanOrEqual(
+      KNOWLEDGE_RETRIEVE_PAYLOAD_BYTES_MAX,
+    );
   });
 
   it("goes on below a page that its size cut short", async () => {

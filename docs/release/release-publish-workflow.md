@@ -1439,6 +1439,17 @@ deadline. During a portable outage require the same registry version and bytes,
 complete target list and draft ID on every retry. The private download set remains
 subject to attestation and signing even if a companion build is re-run. The post-release Mac audit and the nightly native alarm operate independently.
 
+## Before merging a release pull request
+
+Read **Report release PR packages** in Portable assets on the reviewed head. Both
+`macos-arm64` and `macos-x64` must show a successful upload. A missing runner leaves
+the architecture visible in the Linux job summary. The infrastructure observer can request
+two complete retries for a confirmed runner shortage. For manual recovery use **Re-run all
+jobs** on that PR run and check the new summary and both attestations before merging.
+A partial retry invalidates the combined evidence. Once a tag has already selected a root,
+compare the actual staged SHA-256 with that of the qualified root. A different digest needs
+fresh qualification and all applicable signatures before publication.
+
 ## Mac operator procedure for a stable npm root
 
 Use a clean checkout of trusted current `dev` on the operator's Mac. Set `PR` to the release

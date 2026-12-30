@@ -27,7 +27,11 @@
 // only — the chunker runs with force=false so it reuses the already-correct chunk rows.
 
 import { randomUUID } from "node:crypto";
-import { recognitionRefusal, type RecognitionRefusal } from "../parsers/ocr/ocr-pipeline-parser.js";
+import {
+  hasRecognisableExtension,
+  recognitionRefusal,
+  type RecognitionRefusal,
+} from "../parsers/ocr/ocr-pipeline-parser.js";
 import type { DatabaseSync } from "node:sqlite";
 
 import type {
@@ -75,6 +79,7 @@ import {
 } from "../chunking/index.js";
 import {
   getCapsule,
+  readCapsuleEmbeddingIdentity,
   updateCapsuleEmbeddingModelIdentity,
   writeCapsuleState,
 } from "../capsule-lifecycle.js";
@@ -99,6 +104,7 @@ import {
   MAX_DISCOVERY_DEPTH_CEILING,
   MAX_DISCOVERY_FILES_CEILING,
   documentIdFor,
+  extensionOf,
   type DiscoveryOptions,
 } from "../discovery/index.js";
 import {
@@ -220,6 +226,7 @@ import {
   DEFAULT_INDEXING_BATCH_SIZE,
   DEFAULT_INDEXING_CONCURRENCY,
   IndexingError,
+  isIndexingErrorCode,
   type ChunkToEmbed,
   type EmbedBatchResult,
   type IndexingEvent,
@@ -939,48 +946,26 @@ interface ParkedVersion {
   readonly reused: readonly RawTableRow[];
 }
 
+function podIsMoved(state: RunState): boolean {
+  const current = readCapsuleEmbeddingIdentity(state.options.store, state.capsule.id);
+  return (
+    current === undefined || embeddingIdentityChanged(state.capsule.embeddingModelIdentity, current)
+  );
+}
+
 // The snapshot's vectors that belong to the pod's current embedding model. A run that
 // moved the pod to another model may meet a snapshot whose vectors are still of the old one; the
 // schema refuses those (#4821), and the restored document is left without vectors for the next
 // re-index instead of mixing two embedding spaces in one pod.
-interface PodModelRow {
-  readonly p: string;
-  readonly m: string;
-  readonly d: number;
-}
-
-function readPodModel(db: DatabaseSync, capsuleId: KnowledgeCapsuleId): PodModelRow | undefined {
-  return db
-    .prepare(
-      "SELECT embedding_model_provider AS p, embedding_model_id AS m, vector_dimensions AS d FROM capsules WHERE id = :c",
-    )
-    .get({ c: String(capsuleId) }) as PodModelRow | undefined;
-}
-
-// True when an embedding-model change moved the pod onto another model while this run was going.
-// The run's snapshot then belongs to a model the pod no longer uses, and the document's current rows
-// (written by the change) are newer than anything the run could restore.
-function podMovedSinceRunStart(state: RunState, pod: PodModelRow | undefined): boolean {
-  if (pod === undefined) return true;
-  const pinned = state.capsule.embeddingModelIdentity;
-  return pod.p !== pinned.provider || pod.m !== pinned.modelId || pod.d !== pinned.vectorDimensions;
-}
-
-function podIsMoved(state: RunState): boolean {
-  const { db } = state.options.store._internal;
-  return podMovedSinceRunStart(state, readPodModel(db, state.capsule.id));
-}
-
 function* vectorsOfCurrentModel(
-  pod: PodModelRow | undefined,
+  pod: EmbeddingModelIdentity,
   vectors: Iterable<RawTableRow>,
 ): Generator<RawTableRow> {
-  if (pod === undefined) return;
   for (const row of vectors) {
     if (
-      row.embedding_model_provider === pod.p &&
-      row.embedding_model_id === pod.m &&
-      Number(row.vector_dimensions) === pod.d
+      row.embedding_model_provider === pod.provider &&
+      row.embedding_model_id === pod.modelId &&
+      Number(row.vector_dimensions) === pod.vectorDimensions
     ) {
       yield row;
     }
@@ -1017,11 +1002,10 @@ function writeRestoredRows(
   reason: RestoreReason,
 ): number | undefined {
   const db = state.options.store._internal.db;
-  const pod = readPodModel(db, state.capsule.id);
   // Checked before the DELETE, whose cascade would otherwise remove the vectors the change wrote.
-  if (podMovedSinceRunStart(state, pod)) return undefined;
+  if (podIsMoved(state)) return undefined;
   const vectorCount = writeDocumentVersion(db, state.capsule.id, documentId, snapshot, {
-    vectors: vectorsOfCurrentModel(pod, snapshot.vectors),
+    vectors: vectorsOfCurrentModel(state.capsule.embeddingModelIdentity, snapshot.vectors),
     ...(reason === "failed" ? { status: "failed" } : {}),
   });
   invalidateVectorIndexStateForCapsules(db, [state.capsule.id]);
@@ -1699,6 +1683,7 @@ async function embedOneChunkBatch(
   state: RunState,
   documentId: DocumentId | undefined,
   batch: readonly ChunkToEmbed[],
+  calls?: GatewayEvidence[],
 ): Promise<EmbedBatchResult> {
   const result = await embedChunkBatch(batch, {
     adapter: state.options.embeddingAdapter,
@@ -1706,6 +1691,11 @@ async function embedOneChunkBatch(
     pinnedIdentity: state.capsule.embeddingModelIdentity,
     concurrency: state.concurrency,
     maxItemsPerRequest: state.batchSize,
+    ...(calls !== undefined && {
+      onRequestSettled(count, vectors, errors): void {
+        calls.push(gatewayEvidenceOf(count, vectors, errors));
+      },
+    }),
     ...(state.options.signal !== undefined ? { signal: state.options.signal } : {}),
     ...(state.options.embedRetry !== undefined ? { retry: state.options.embedRetry } : {}),
     now: state.now,
@@ -1924,17 +1914,15 @@ function documentResultFrom(
   return { vectorCount: own.length, errors: [], lastChunkId: lastChunkIdOfBatch(own) };
 }
 
-function hasEveryVector(vectors: VectorsByDocument, entry: PendingEmbeddingDocument): boolean {
-  return (vectors.get(entry.documentId)?.length ?? 0) === entry.chunks.length;
-}
-
 function isBatchWideError(error: IndexingJobError): boolean {
   return error.code === "INCOMPATIBLE_EMBEDDING_IDENTITY" || error.code === "CANCELLED";
 }
 
 // A shared flush that failed only transiently (gateway down, rate limit) fails each incomplete
 // document with those errors; the outage breaker counts the call, not the documents. A deterministic
-// failure may belong to one input only: each incomplete document is then embedded alone.
+// failure may belong to one input. Split a wholly refused request, falling back to individual
+// missing chunks for partial results and small groups. Three documents already cost three calls
+// when the rejected input is in the second half, so splitting starts at four.
 // Cancellation and identity failures affect the whole batch. Either one during an isolated
 // retry also stops further calls for the remaining documents (see isBatchWideError).
 async function settleFailedFlush(
@@ -1943,14 +1931,13 @@ async function settleFailedFlush(
   batch: EmbedBatchResult,
   flush: EmbeddingFlushInfo,
 ): Promise<readonly EmbedDocumentResult[]> {
-  const vectors = groupVectorsByDocument(batch);
-  countSharedCall(state, group, batch, vectors);
   const transientOnly = batch.errors.every((error) => error.transient === true);
+  const vectors = groupVectorsByDocument(batch);
   const results: EmbedDocumentResult[] = [];
   let fatal: readonly IndexingJobError[] = [];
   const outage: RetryOutage = {
     streak: state.consecutiveTransientEmbedFailures,
-    errors: [],
+    errors: batch.errors.filter((error) => error.transient === true && error.code !== "CANCELLED"),
   };
   for (const entry of group) {
     const own = documentResultFrom(vectors, entry.documentId);
@@ -1968,23 +1955,6 @@ async function settleFailedFlush(
     }
   }
   return results;
-}
-
-// Counts a failed shared call for the outage breaker: once, by all the chunks it carried. One
-// document's share proves nothing, because a short document can lose everything in a call that was
-// mostly answered (FU-1219-06.1). A document answered in full is an answer too and ends the streak
-// first. The call is counted before any retry alone, so the retries count on from it, and its
-// documents carry no evidence of their own, so settling them never erases a retry's failure (#4831).
-function countSharedCall(
-  state: RunState,
-  group: readonly PendingEmbeddingDocument[],
-  batch: EmbedBatchResult,
-  vectors: VectorsByDocument,
-): void {
-  const chunkCount = group.reduce((sum, entry) => sum + entry.chunks.length, 0);
-  const call = gatewayEvidenceOf(chunkCount, batch.vectors.length, batch.errors);
-  const answered = call.answered || group.some((entry) => hasEveryVector(vectors, entry));
-  countGatewayEvidence(state, { ...call, answered });
 }
 
 // One document's own call after a failed shared one, unless the breaker's limit of failed calls
@@ -2025,7 +1995,7 @@ async function retryAlone(
 interface RetryOutage {
   /** The breaker's count before this group, carried on through its retries. */
   streak: number;
-  /** The errors of the last retry the gateway left unanswered; empty before the first one. */
+  /** Transient errors from the shared window or its last unanswered retry. */
   errors: readonly IndexingJobError[];
 }
 
@@ -2041,26 +2011,70 @@ function breakerReachedDuringRetries(outage: RetryOutage): boolean {
   return outage.errors.length > 0 && outage.streak >= CONSECUTIVE_TRANSIENT_FAILURE_LIMIT;
 }
 
+// Only a rejected half needs further isolation. Count its calls before deciding whether to
+// submit its sibling. Settlement must not replay that evidence after later requests.
+async function bisectRefusedFlush(
+  state: RunState,
+  group: readonly PendingEmbeddingDocument[],
+): Promise<readonly EmbedDocumentResult[]> {
+  const middle = Math.floor(group.length / 2);
+  const left = await embedFlushGroupContained(state, group.slice(0, middle), true);
+  for (const result of left) trackGatewayEvidence(state, result);
+  const settled = left.map((result) => ({ ...result, evidence: NO_GATEWAY_EVIDENCE }));
+  const remaining = group.slice(middle);
+  const fatal = left.flatMap((result) => result.errors.filter(isBatchWideError));
+  const stop = breakerTripError(state);
+  if (fatal.length > 0 || cancellationRequested(state) || stop !== undefined) {
+    const errors = fatal.length > 0 ? fatal : [stop ?? cancellationError()];
+    return [
+      ...settled,
+      ...remaining.map(() => ({ ...NO_CHUNKS_EMBEDDED, errors, evidence: NO_GATEWAY_EVIDENCE })),
+    ];
+  }
+  return [...settled, ...(await embedFlushGroupContained(state, remaining, true))];
+}
+
+function worthBisecting(
+  state: RunState,
+  group: readonly PendingEmbeddingDocument[],
+  batch: EmbedBatchResult,
+): boolean {
+  return (
+    group.length >= 4 &&
+    batch.vectors.length === 0 &&
+    batch.errors.some((error) => error.transient !== true) &&
+    !cancellationRequested(state)
+  );
+}
+
 async function embedFlushGroup(
   state: RunState,
   group: readonly PendingEmbeddingDocument[],
+  isolationRetry = false,
 ): Promise<readonly EmbedDocumentResult[]> {
   const [only] = group;
   if (group.length === 1 && only !== undefined) {
     return [await embedDocumentChunks(state, only.documentId, only.chunks)];
   }
   const chunks = group.flatMap((entry) => entry.chunks);
-  const flush = { documentCount: group.length, chunkCount: chunks.length, isolationRetry: false };
+  const flush = { documentCount: group.length, chunkCount: chunks.length, isolationRetry };
   for (const entry of group)
     logEmbeddingStarted(state, entry.documentId, entry.chunks.length, 1, flush);
-  const batch = await embedOneChunkBatch(state, undefined, chunks);
+  const calls: GatewayEvidence[] = [];
+  const batch = await embedOneChunkBatch(state, undefined, chunks, calls);
   const batchWide = batch.errors.filter(isBatchWideError);
   if (batchWide.length > 0) {
     return group.map(() => ({ ...NO_CHUNKS_EMBEDDED, errors: batchWide }));
   }
+  // Count each request in submission order before retries. Settling documents must not replay it.
+  for (const call of calls) countGatewayEvidence(state, call);
+  if (worthBisecting(state, group, batch)) return bisectRefusedFlush(state, group);
   if (batch.errors.length > 0) return settleFailedFlush(state, group, batch, flush);
   const vectors = groupVectorsByDocument(batch);
-  return group.map((entry) => documentResultFrom(vectors, entry.documentId));
+  return group.map((entry) => ({
+    ...documentResultFrom(vectors, entry.documentId),
+    evidence: NO_GATEWAY_EVIDENCE,
+  }));
 }
 
 function* finalizeEmbeddedDocument(
@@ -2112,9 +2126,10 @@ function returnUnsettledDocuments(state: RunState): void {
 async function embedFlushGroupContained(
   state: RunState,
   group: readonly PendingEmbeddingDocument[],
+  isolationRetry = false,
 ): Promise<readonly EmbedDocumentResult[]> {
   try {
-    return await embedFlushGroup(state, group);
+    return await embedFlushGroup(state, group, isolationRetry);
   } catch (cause) {
     if (endsTheRun(cause)) throw cause;
     const [only] = group;
@@ -2900,7 +2915,7 @@ function evidenceOfResult(result: EmbedDocumentResult): GatewayEvidence {
 // Gateway-outage evidence for the circuit breaker (2026-08 field review, adversarially
 // re-verified). What counts as an answer is decided in one place, gatewayEvidenceOf. Both embed
 // paths (standard flushes and bounded large documents) route through applyEmbedResult, which counts
-// here; a failed shared call is counted before that, by countSharedCall.
+// here; a failed shared call is counted before that, in embedFlushGroup.
 function trackGatewayEvidence(state: RunState, embedResult: EmbedDocumentResult): void {
   countGatewayEvidence(state, evidenceOfResult(embedResult));
 }
@@ -4163,6 +4178,17 @@ async function* streamDiscoveryEvent(
   source: KnowledgeSource,
   evt: ExtractionEvent,
 ): AsyncGenerator<IndexingEvent, boolean> {
+  // Discovery waits here before reading the file. Settle the preceding batch before PDF
+  // parsing or image recognition can keep its restore snapshots open for a long time.
+  if (
+    evt.kind === "file-discovered" &&
+    state.pendingEmbedding.length > 0 &&
+    hasRecognisableExtension(extensionOf(evt.relativePath))
+  ) {
+    yield* flushPendingEmbedding(state);
+    if (embeddingStopped(state) !== undefined) return true;
+    if (cancellationRequested(state)) return false;
+  }
   let stop = false;
   for await (const event of handleDiscoveryEvent(state, source, evt)) {
     persistJobProgress(state);
@@ -5311,13 +5337,18 @@ function unexpectedErrorClass(error: unknown): string {
   return "unclassified";
 }
 
-// What a throw that ended the run is recorded as. A run stopped because its pod was moved says so;
-// everything else is unexpected and stays an internal error.
+// Keep closed codes, but only the locally constructed pod-move message is safe to persist.
 function thrownJobFailure(error: unknown): IndexingJobError {
   // A withdrawal that found the pod moved carries that reason as its cause.
   const stopped = error instanceof ExtractionWithdrawalWriteError ? error.cause : error;
   if (stopped instanceof PodMovedError) {
     return withFailureCause({ code: stopped.code, message: stopped.message }, error);
+  }
+  if (stopped instanceof IndexingError && isIndexingErrorCode(stopped.code)) {
+    return withFailureCause(
+      { code: stopped.code, message: `Indexing stopped (${stopped.code}).` },
+      error,
+    );
   }
   return withFailureCause(
     {

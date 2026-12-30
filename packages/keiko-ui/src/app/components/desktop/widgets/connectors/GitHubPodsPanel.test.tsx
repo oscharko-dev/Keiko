@@ -1406,10 +1406,13 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     vi.mocked(listGitHubConnections).mockReturnValueOnce(settleConnections.promise);
     const calls = vi.mocked(listGitHubPods).mock.calls.length;
     const retry = screen.getByRole("button", { name: labels.retry });
+    const live = screen.getByRole("status");
+    expect(live).toBeEmptyDOMElement();
     retry.focus();
     const user = userEvent.setup();
     await user.keyboard("[Enter]");
     const expectWaiting = (): void => {
+      expect(screen.getByRole("status")).toBe(live);
       expect(retry).toHaveFocus();
       expect(retry).toHaveAttribute("aria-disabled", "true");
       expect(screen.getByRole("status")).toHaveTextContent(
@@ -1432,6 +1435,45 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(screen.getByRole("region", { name: "GitHub" })).toHaveFocus();
   });
 
+  it.each(["pods", "connections", "both"])(
+    "leaves a failed read for Retry when focus returns (%s)",
+    async (failed) => {
+      const failure = new Error("Synthetic listing failure");
+      vi.mocked(listGitHubPods).mockResolvedValue([]);
+      vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [] });
+      if (failed !== "connections") vi.mocked(listGitHubPods).mockRejectedValue(failure);
+      if (failed !== "pods") vi.mocked(listGitHubConnections).mockRejectedValue(failure);
+      render(
+        <I18nProvider>
+          <GitHubPodsPanel />
+        </I18nProvider>,
+      );
+      const alert = await screen.findByRole("alert");
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      if (failed !== "connections") expect(listGitHubPods).toHaveBeenCalledTimes(1);
+      expect(listGitHubConnections).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("alert")).toBe(alert);
+    },
+  );
+
+  it("reports a refused connection list before the pending Pod read settles", async () => {
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const pods = deferred<readonly GitHubPodView[]>();
+    vi.mocked(listGitHubPods).mockReturnValue(pods.promise);
+    vi.mocked(listGitHubConnections).mockRejectedValue(new Error("offline"));
+    render(
+      <I18nProvider>
+        <GitHubPodsPanel createRequest={0} />
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.connectionsFailed);
+    await act(async () => pods.resolve([]));
+    expect(screen.getByRole("alert")).toHaveTextContent(labels.connectionsFailed);
+  });
+
   it("never calls a list empty that failed while the connections are still being read", async () => {
     await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
     localStorage.setItem(I18N_STORAGE_KEY, locale);
@@ -1444,11 +1486,28 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
       </I18nProvider>,
     );
     await act(async () => undefined);
-    const loading = locale === "de" ? "Wird geladen …" : "Loading…";
-    expect(screen.getByRole("status")).toHaveTextContent(loading);
+    expect(screen.getByRole("alert")).toHaveTextContent(labels.loadFailed);
     expect(document.querySelector(".acx-empty")).toBeNull();
     await act(async () => connections.resolve({ connections: [] }));
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.loadFailed);
+  });
+
+  it("leaves the empty message to the owning overview after a successful Retry", async () => {
+    vi.mocked(listGitHubPods).mockRejectedValueOnce(new Error("offline")).mockResolvedValue([]);
+    vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [] });
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const count = vi.fn();
+    render(
+      <I18nProvider>
+        <GitHubPodsPanel createRequest={0} onPodCount={count} />
+      </I18nProvider>,
+    );
+    await userEvent.setup().click(await screen.findByRole("button", { name: labels.retry }));
+    await waitFor(() => expect(count).toHaveBeenLastCalledWith(0));
+    const group = screen.getByRole("region", { name: "GitHub" });
+    expect(group).toHaveFocus();
+    expect(group).not.toHaveTextContent(/No GitHub Pods yet|Noch keine GitHub-Pods/u);
   });
 
   it("answers a Retry that finds no Pods in the overview and keeps the focus there", async () => {

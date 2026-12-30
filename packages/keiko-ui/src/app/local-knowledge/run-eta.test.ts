@@ -88,6 +88,17 @@ describe("recordReading", () => {
     );
   });
 
+  it("relearns the rate after the clock moves back", () => {
+    const before = steady(1000, 1 / 1000, 3 * MIN);
+    const restarted = recordReading(before, before.key, before.total, { at: 0, done: 181 });
+    expect(remainingMs(restarted)).toBeUndefined();
+    const next = recordReading(restarted, before.key, before.total, { at: 2_000, done: 183 });
+    expect(next.readings).toEqual([
+      { at: 0, done: 181 },
+      { at: 2_000, done: 183 },
+    ]);
+  });
+
   it("ignores a reading closer than two seconds to the last one", () => {
     const measure = recordReading(undefined, "k", 10, { at: 0, done: 0 });
     expect(recordReading(measure, "k", 10, { at: 1_999, done: 1 })).toBe(measure);

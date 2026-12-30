@@ -2943,6 +2943,8 @@ const MODEL_ANSWER_FAILURES: ReadonlySet<CodingWorkbenchTurnFailureCode> = new S
   "output-exhausted",
   "empty-answer",
   "invalid-tool-call",
+  // The runtime compacts a rejected context and retries. The failed-turn line retains the cause.
+  "context-overflow",
 ]);
 
 function isModelAnswerFailure(error: unknown): boolean {

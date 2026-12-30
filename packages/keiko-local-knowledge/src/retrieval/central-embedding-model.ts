@@ -46,6 +46,11 @@ export function embeddingIdentityMatchesCentralModel(
   );
 }
 
+// Publication and shadow reuse require exact identity, including a newly added fingerprint.
+export function sameModelRef(left: CentralEmbeddingModel, right: CentralEmbeddingModel): boolean {
+  return left.modelId === right.modelId && left.provider === right.provider;
+}
+
 // Whether two recorded models are one and the same as far as the store can tell. Either side can be a
 // record from before the endpoint fingerprint existed, which names no endpoint to compare.
 export function isSameCentralModel(

@@ -16,6 +16,99 @@ const pages = readdirSync(here)
   .filter((name) => name.endsWith(".html"))
   .map((name) => name.slice(0, -5));
 
+// Y from the Oklab inverse transform. Compare the actual theme values without layout.
+/**
+ * @param {string} token
+ * @param {boolean} light
+ */
+function tokenColour(token, light) {
+  const tokens = read("keiko-tokens.css");
+  const source = light ? tokens.split('[data-theme="light"] {')[1] : tokens;
+  const value = source.split("--" + token + ":")[1]?.split(";")[0];
+  const components = value?.match(/oklch\(\s*([0-9.]+) ([0-9.]+) ([0-9.]+)/u);
+  assert.ok(components, token);
+  return components.slice(1).map(Number);
+}
+
+/** @param {string} token */
+function luminance(token, light = false, hover = 0) {
+  const [level, saturation, hue] = tokenColour(token, token === "accent" ? false : light);
+  const [endLevel, endSaturation, endHue] = tokenColour("fg", light);
+  assert.equal(hue, endHue);
+  const l = level + (endLevel - level) * hover;
+  const chroma = saturation + (endSaturation - saturation) * hover;
+  const a = chroma * Math.cos((hue * Math.PI) / 180);
+  const b = chroma * Math.sin((hue * Math.PI) / 180);
+  return (
+    -0.0405757452 * (l + 0.3963377774 * a + 0.2158037573 * b) ** 3 +
+    1.1122868294 * (l - 0.1055613458 * a - 0.0638541728 * b) ** 3 -
+    0.0717110667 * (l - 0.0894841775 * a - 1.291485548 * b) ** 3
+  );
+}
+
+/**
+ * @param {string} foreground
+ * @param {string} background
+ */
+function tokenContrast(foreground, background, light = false) {
+  const ink = luminance(foreground, light);
+  const fill = luminance(background, light);
+  return (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05);
+}
+
+test("primary buttons retain label contrast through light and dark hover transitions", () => {
+  const aliases = read("keiko-semantic-tokens.css");
+  assert.match(aliases, /--button-primary-text: var\(--ink-inverse\)/u);
+  const hover = aliases.match(
+    /--button-primary-surface-hover:\s*color-mix\(in oklch, var\(--accent\) (\d+)%, var\(--fg\)\)/u,
+  );
+  assert.ok(hover, "The hover surface must follow the same foreground as the resting fill");
+  const weight = 1 - Number(hover[1]) / 100;
+  for (const light of [false, true]) {
+    const ink = luminance("ink-inverse", light);
+    for (let step = 0; step <= 20; step += 1) {
+      const fill = luminance("accent", light, (weight * step) / 20);
+      assert.ok((fill + 0.05) / (ink + 0.05) >= 4.5);
+    }
+  }
+});
+
+test("model cards separate rows while preserving readable notes", () => {
+  const css = read(
+    "../packages/keiko-ui/src/app/components/desktop/widgets/panels/ModelSettings.module.css",
+  );
+  assert.match(css, /\.cmpModelList\s*\{[^}]*--border-strong[^}]*--surface-inset/u);
+  assert.match(css, /\.cmpModelGroup \+ \.cmpModelGroup\s*\{[^}]*--border-strong/u);
+  assert.match(css, /\.cmpModelRowNote\s*\{[^}]*--text-secondary/u);
+  for (const light of [false, true]) {
+    assert.ok(tokenContrast("fg-muted", "inset", light) >= 4.5);
+    assert.ok(
+      tokenContrast("line-strong", "inset", light) > tokenContrast("line-soft", "inset", light),
+    );
+  }
+});
+
+test("reference pages inherit the index content column", () => {
+  for (const name of ["guide", "controls", "workspace", "tokens", "index"]) {
+    assert.match(read(name + ".html"), /<main class="main"/u);
+    assert.match(read(name + ".html"), /class="phero"/u);
+  }
+  assert.doesNotMatch(read("reference.css"), /\.book \.main\s*\{[^}]*max-(?:inline-size|width)/u);
+});
+
+test("speed gauge examples use the Lift glyph stroke", () => {
+  const stroke = read("lift-glyphs.js").match(/stroke-width="([0-9.]+)"/u)?.[1];
+  assert.ok(stroke);
+  const width = read("components.css").match(
+    /\.c-speed svg\s*\{[^}]*stroke-width: ([0-9.]+);/u,
+  )?.[1];
+  assert.equal(width, stroke);
+});
+
+test("speed gauge track uses readable secondary ink", () => {
+  assert.match(read("components.css"), /\.c-speed \.dial\s*\{\s*stroke: var\(--text-secondary\)/u);
+});
+
 test("the normal audit colours follow canonical tokens even under OS high contrast", async () => {
   assert.equal(
     read("audit-palette.generated.css"),
@@ -34,12 +127,14 @@ async function dangerHoverContrast(button) {
   await button.hover();
   return button.evaluate((element) => {
     const style = getComputedStyle(element);
+    const theme = document.documentElement.dataset.theme;
+    if (theme === undefined) throw new Error("Missing theme for danger hover measurement");
     return window.KeikoA11y.measure({
       fg: style.color,
       bg: style.backgroundColor,
       base: "var(--surface-primary)",
       min: 4.5,
-    }).ratios[document.documentElement.dataset.theme];
+    }).ratios[theme];
   });
 }
 
@@ -58,7 +153,7 @@ test("the hovered danger button stays readable on its confirmation card", async 
         here + "/../packages/keiko-ui/src/app/components/desktop/widgets/shared/Button.module.css",
     });
     await button.evaluate((element) => {
-      element.className = "cmpButton cmpButton_danger";
+      element.setAttribute("class", "cmpButton cmpButton_danger");
     });
     const product = await dangerHoverContrast(page.locator("#buttons .cmpButton_danger"));
     assert.ok(product >= 4.5, theme + " product danger hover ratio: " + product);
@@ -125,6 +220,7 @@ test("surface inventory includes every window and presentation file exactly once
   const union = registry.split("export type WindowType =")[1].split(";\n")[0];
   for (const match of union.matchAll(/\| "([a-zA-Z]+)"/gu))
     assert.ok(read("AUDIT.md").includes("`" + match[1] + "`"), match[1]);
+  const unlisted = [];
   for (const pkg of ["keiko-ui", "keiko-editor"]) {
     const root = "packages/" + pkg + "/src/";
     for (const name of readdirSync(here + "/../" + root, { recursive: true, encoding: "utf8" })) {
@@ -134,9 +230,14 @@ test("surface inventory includes every window and presentation file exactly once
         /\.test\.|TestSupport|test-harness|test-utils\//u.test(path)
       )
         continue;
-      assert.equal(sources.split(root + path + ")").length, 2, path);
+      if (!paths.includes(root + path)) unlisted.push(root + path);
     }
   }
+  assert.deepEqual(
+    unlisted.sort(),
+    [],
+    "Update the surface guides for these paths: " + unlisted.join(", "),
+  );
 });
 
 /** @param {import("@playwright/test").Browser} browser
@@ -775,7 +876,10 @@ async function guideNavigation(page) {
   assert.ok(await link.isVisible(), "Back should restore the open guide");
   await page.goto(new globalThis.URL("guide.html#runtime", import.meta.url).href);
   await page.locator("#runtime[open]").waitFor();
-  assert.equal(await page.locator("details[open]").count(), 2);
+  assert.deepEqual(
+    await page.locator("details[open]").evaluateAll((nodes) => nodes.map((node) => node.id).sort()),
+    ["foundation", "pods", "runtime"],
+  );
 }
 
 /** @param {import("@playwright/test").Page} page */
@@ -2109,7 +2213,10 @@ test("navigation changes the associated content without losing keyboard focus", 
     assert.equal(await pager.locator("[aria-current=page]").innerText(), "2");
     const trigger = page.locator('[aria-controls="ctxmenu"]');
     const menu = page.locator("#ctxmenu");
+    const activeItem = menu.locator('[role="menuitem"][tabindex="0"]');
     await trigger.press("ArrowUp");
+    assert.equal(await activeItem.count(), 1);
+    assert.ok(await activeItem.evaluate((item) => item.matches(":focus")));
     assert.ok(
       await menu
         .getByRole("menuitem")
@@ -2117,6 +2224,8 @@ test("navigation changes the associated content without losing keyboard focus", 
         .evaluate((el) => el.matches(":focus")),
     );
     await page.keyboard.press("Home");
+    assert.equal(await activeItem.count(), 1);
+    assert.ok(await activeItem.evaluate((item) => item.matches(":focus")));
     await menu.getByRole("menuitem").last().hover();
     assert.ok(
       await menu

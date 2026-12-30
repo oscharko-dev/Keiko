@@ -23,13 +23,18 @@ export interface GitHubConnections extends ConnectionsState {
   readonly reload: () => void;
 }
 
-export function useGitHubConnections(list = listGitHubConnections): GitHubConnections {
-  const [state, setState] = useState<ConnectionsState>({
-    entries: [],
-    loading: true,
-    failed: false,
-    reading: true,
-  });
+const initialConnections: ConnectionsState = {
+  entries: [],
+  loading: true,
+  failed: false,
+  reading: true,
+};
+
+export function useGitHubConnections(
+  list = listGitHubConnections,
+  refreshOnFocus: (failed: boolean) => boolean = () => true,
+): GitHubConnections {
+  const [state, setState] = useState<ConnectionsState>(initialConnections);
   const [revision, setRevision] = useState(0);
   const reload = useCallback((): void => {
     setState((current) => ({ ...current, reading: true }));
@@ -38,12 +43,15 @@ export function useGitHubConnections(list = listGitHubConnections): GitHubConnec
   // Only a new revision reads again. The reader is an effect event, so a reader that is a new
   // function on every render, as a production bundle may make of the default, never loops.
   const read = useEffectEvent((signal: AbortSignal) => list(signal));
+  const refresh = useEffectEvent(() => {
+    if (refreshOnFocus(state.failed)) reload();
+  });
   useEffect(() => {
     window.addEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, reload);
-    window.addEventListener("focus", reload);
+    window.addEventListener("focus", refresh);
     return (): void => {
       window.removeEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, reload);
-      window.removeEventListener("focus", reload);
+      window.removeEventListener("focus", refresh);
     };
   }, [reload]);
   useEffect(() => {

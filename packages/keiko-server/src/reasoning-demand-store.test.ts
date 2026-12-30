@@ -140,6 +140,24 @@ describe("reasoning demand store", () => {
     expect(stored(state)).toEqual([OTHER]);
   });
 
+  it("refreshes the cache without publishing when a peer already saved the change", () => {
+    const state = directory();
+    const first = createReasoningDemandStore(state);
+    const second = createReasoningDemandStore(state);
+    expect(first.has(OTHER)).toBe(false);
+    second.add(OTHER);
+    second.add(DEPLOYMENT);
+    const publish = vi.mocked(atomicPublishRename);
+    const writes = publish.mock.calls.length;
+
+    first.add(DEPLOYMENT);
+    expect(publish).toHaveBeenCalledTimes(writes);
+    expect(first.has(OTHER)).toBe(true);
+    second.delete(DEPLOYMENT);
+    first.delete(OTHER);
+    expect(stored(state)).toEqual([]);
+  });
+
   it("saves what a failed write left behind with the next change, and leaves no other file", () => {
     const state = directory();
     const { records, sink } = recorder();

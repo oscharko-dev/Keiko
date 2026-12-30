@@ -652,7 +652,7 @@ export interface RequirementsToolContext extends ManagedMcpInvocationContext {
   readonly knowledgeReviewModelId?: () => string | undefined;
   /** Confirms only the exact fully observed, parsed result produced by this turn's model. */
   readonly confirmModelOperation?: (response: NormalizedResponse) => void;
-  /** Follow-up search state of this turn or run (#4799); absent, each search stands alone. */
+  /** Follow-up search state of this turn or run (#4799); otherwise shared for the lifetime of this context. */
   readonly knowledgeRetrievalTurn?: KnowledgeRetrievalTurn;
 }
 

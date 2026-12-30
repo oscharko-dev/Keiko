@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { useWorkspaceConnectorWindows } from "./connector-windows-context";
 import { makeMutations } from "./hooks/workspaceActions";
@@ -39,6 +39,25 @@ function podsWindowAfter(showOverview: boolean | undefined): AppWindow | undefin
 describe("the Knowledge Pods window opened from another surface (FU-1219-66.20)", () => {
   it("shows the overview when asked for it, even before the window's view has loaded", () => {
     expect(podsWindowAfter(true)?.cfg).toEqual({});
+  });
+
+  it("hands the keyboard to the raised Pods frame while the view is loading", async () => {
+    const trigger = document.createElement("button");
+    const frame = document.createElement("div");
+    frame.className = "window";
+    frame.tabIndex = 0;
+    frame.dataset.windowId = "pods";
+    frame.dataset.top = "true";
+    document.body.append(trigger, frame);
+    try {
+      trigger.focus();
+      const { result } = renderHook(() => useWorkspaceConnectorWindows(() => "pods"));
+      act(() => result.current?.managePods(true));
+      await waitFor(() => expect(frame).toHaveFocus());
+    } finally {
+      trigger.remove();
+      frame.remove();
+    }
   });
 
   it("keeps the pod page when no view is asked for", () => {

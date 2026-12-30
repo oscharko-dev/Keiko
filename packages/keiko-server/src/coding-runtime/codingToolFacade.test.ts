@@ -3420,6 +3420,34 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
     });
   }
 
+  it.each([
+    { toolProfile: "direct" },
+    { toolProfile: "code-mode" },
+    { toolProfile: "native", toolIsolation: "sandbox" },
+    {},
+  ] as const)(
+    "withholds shell recovery from a shell-free profile %j despite host-shell metadata",
+    async (options) => {
+      const ports = facade();
+      ports.delegate.execute = vi.fn(() =>
+        Promise.resolve({
+          ...dependencyFailure("refused", "host-shell", "unapproved-source"),
+          shellDependencies: "installed",
+        }),
+      );
+      const result = await createCodingToolFacade(ports, options).execute({
+        body: requestBody({ action: "verification", verifierId: "test" }),
+        capability,
+      });
+
+      expect(result).toMatchObject({ status: "failed", reasonCode: "VERIFICATION_FAILED" });
+      expect(result).not.toHaveProperty("guidance");
+      expect(codingToolVerificationPresentation(result)).toEqual({
+        verificationOutcome: "dependencies-unavailable",
+      });
+    },
+  );
+
   function expectEvidenceBasedReport(guidance: unknown): void {
     expect(guidance).not.toMatch(/the change is applied/iu);
     expect(guidance).toContain("Report only edits confirmed by tool results");

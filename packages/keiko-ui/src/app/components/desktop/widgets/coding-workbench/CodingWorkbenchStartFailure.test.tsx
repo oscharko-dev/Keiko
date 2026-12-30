@@ -5,16 +5,22 @@
 // stack (useCodingWorkbenchRuntime → mutation queue → reducer → visibleAlert) against a stubbed
 // fetch, exactly the layer the silent failure lived in.
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { resetSupportReportOutcomesForTests } from "../../SupportReportButton";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
-import { isCodingWorkbenchModel } from "@oscharko-dev/keiko-contracts/runtime/gateway";
+import {
+  isCodingWorkbenchModel,
+  TOOL_CALLING_VERIFICATION_MAX_AGE_MS,
+} from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import type { ChatSessionCatalog } from "../../context/ChatSessionContext";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import type { UseCodingWorkbenchSafeActivityResult } from "@/lib/useCodingWorkbenchSafeActivity";
+import { GATEWAY_CONFIG_UPDATED_EVENT } from "../shared/gatewaySetupBus";
+import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
+import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { CodingWorkbenchWindow } from "./CodingWorkbenchWindow";
 
 const reportApi = vi.hoisted(() => {
@@ -106,7 +112,7 @@ const AT = "2026-07-13T12:00:00.000Z";
 const AXE_OPTIONS = { rules: { region: { enabled: false } } } as const;
 const CORRELATION_ID = "ui-f09a-correlation";
 
-function codingModel(): ModelCapability {
+function codingModel(checkedAt = new Date().toISOString()): ModelCapability {
   return {
     id: "gpt-5.4",
     kind: "chat",
@@ -116,7 +122,7 @@ function codingModel(): ModelCapability {
     toolCalling: true,
     toolCallingVerification: {
       status: "verified",
-      checkedAt: new Date().toISOString(),
+      checkedAt,
       probe: "gateway-tool-calling-v1",
       configurationFingerprint: "f09a-test-configuration",
     },
@@ -634,6 +640,151 @@ describe("CodingWorkbenchWindow start failure surfacing (F-09a)", (): void => {
     render(<CodingWorkbenchWindow />);
 
     expect(await screen.findByText("Run could not be refreshed.")).toBeInTheDocument();
+  });
+
+  function mountPair(): readonly [ReturnType<typeof within>, ReturnType<typeof within>] {
+    function mount(slot: number): ReturnType<typeof within> {
+      const view = render(
+        <WorkbenchSlotProvider slot={slot}>
+          <CodingWorkbenchWindow />
+        </WorkbenchSlotProvider>,
+      );
+      return within(view.container);
+    }
+    return [mount(0), mount(1)];
+  }
+
+  function delayReadiness(): (() => void)[] {
+    const pending: (() => void)[] = [];
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.includes("/api/coding-workbench/runtime/readiness")) return routeFetch(input, init);
+      return new Promise<Response>((resolve) => {
+        pending.push(() =>
+          resolve(jsonResponse(500, { error: { code: "INTERNAL", message: "Late" } })),
+        );
+      });
+    });
+    return pending;
+  }
+
+  it("holds both model choices and drafts across pairing retry, stale reads and proof expiry", async () => {
+    const now = Date.now();
+    const model = codingModel(
+      new Date(now - TOOL_CALLING_VERIFICATION_MAX_AGE_MS + 3000).toISOString(),
+    );
+    const catalog = readyCatalog();
+    catalogHookMock.mockReturnValue({
+      ...catalog,
+      models: [model, { ...codingModel(), id: "alternative" }],
+      configuredModelIds: [model.id, "alternative"],
+    });
+    vi.useFakeTimers({ now });
+    try {
+      let discoveries = 0;
+      vi.mocked(fetch).mockImplementation((input, init) => {
+        if (String(input).endsWith("/api/workspaces") && ++discoveries <= 2)
+          return Promise.reject(new Error("Discovery unavailable"));
+        return routeFetch(input, init);
+      });
+      const windows = mountPair();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      for (const [slot, view] of windows.entries()) {
+        fireEvent.change(view.getByLabelText("Task instructions"), {
+          target: { value: `Keep ${String(slot)}` },
+        });
+      }
+      expect(discoveries).toBe(2);
+      for (const view of windows)
+        expect(view.getByTestId("coding-runtime-status")).toHaveAttribute("data-ready", "false");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(discoveries).toBe(4);
+      for (const view of windows)
+        expect(view.getByTestId("coding-runtime-status")).toHaveAttribute("data-ready", "true");
+      const pending = delayReadiness();
+      act(() => {
+        window.dispatchEvent(new Event(GATEWAY_CONFIG_UPDATED_EVENT));
+      });
+      expect(pending).toHaveLength(2);
+      const fresh = vi.fn(routeFetch);
+      vi.mocked(fetch).mockImplementation(fresh);
+      await act(async () => {
+        window.dispatchEvent(new Event(GATEWAY_CONFIG_UPDATED_EVENT));
+      });
+      expect(
+        fresh.mock.calls.filter(([url]) => String(url).includes("/runtime/readiness")),
+      ).toHaveLength(2);
+      await act(async () => {
+        for (const release of pending.reverse()) release();
+      });
+      for (const view of windows)
+        expect(view.getByTestId("coding-runtime-status")).toHaveAttribute("data-ready", "true");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1001);
+      });
+      for (const [slot, view] of windows.entries()) {
+        expect(view.getByLabelText("Task instructions")).toHaveValue(`Keep ${String(slot)}`);
+        expect(view.getByRole("combobox", { name: "Coding model: gpt-5.4" })).toBeVisible();
+        expect(view.getByRole("button", { name: "Check tool calling" })).toBeVisible();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  function holdStatusRetries(): readonly [() => void, () => void] {
+    const reads: [number, number] = [0, 0];
+    const release: [() => void, () => void] = [vi.fn(), vi.fn()];
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.includes("/api/coding-workbench/runtime/status")) return routeFetch(input, init);
+      const slot = new Headers(init?.headers).get(WORKBENCH_SLOT_HEADER) === "1" ? 1 : 0;
+      reads[slot] += 1;
+      if (reads[slot] === 1) {
+        return Promise.resolve(
+          jsonResponse(500, { error: { code: "INTERNAL", message: "Unavailable" } }),
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        release[slot] = (): void => resolve(jsonResponse(200, idleSnapshot()));
+      });
+    });
+    return release;
+  }
+
+  it("recovers two Workbenches with overlapping retries and a late status response", async () => {
+    const user = userEvent.setup();
+    const release = holdStatusRetries();
+    const windows = mountPair();
+    for (const [slot, view] of windows.entries()) {
+      await view.findByText("Run could not be refreshed.");
+      await user.type(view.getByLabelText("Task instructions"), `Draft ${String(slot)}`);
+      await user.click(view.getByRole("button", { name: "Retry status check" }));
+    }
+    expect(statusReads()).toBe(4);
+    const second = windows[1].getByLabelText("Task instructions");
+    second.focus();
+    await act(release[1]);
+    expect(second).toHaveFocus();
+    expect(second).toHaveValue("Draft 1");
+    expect(windows[1].getByTestId("coding-runtime-status")).toHaveAttribute("data-ready", "true");
+    expect(windows[0].getByTestId("coding-runtime-status")).toHaveAttribute("data-ready", "false");
+    expect(windows[0].getByLabelText("Task instructions")).toHaveValue("Draft 0");
+    await act(release[0]);
+    expect(second).toHaveFocus();
+    for (const [slot, view] of windows.entries()) {
+      expect(view.getByLabelText("Task instructions")).toHaveValue(`Draft ${String(slot)}`);
+      expect(view.getByTestId("coding-runtime-status")).toHaveAttribute("data-ready", "true");
+      expect(view.queryByText("Run could not be refreshed.")).toBeNull();
+      expect(view.queryByRole("button", { name: "Stop run" })).toBeNull();
+    }
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(
+      0,
+    );
   });
 
   it("recovers a failed status read in place without resubmitting the draft", async () => {

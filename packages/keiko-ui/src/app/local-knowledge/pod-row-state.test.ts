@@ -33,6 +33,26 @@ function capsule(overrides: Partial<CapsuleListEntry> = {}): CapsuleListEntry {
 describe("capsuleRowState", () => {
   it.each([
     [{ lifecycleState: "indexing" }, "processing", "run", "pause"],
+    [
+      {
+        lifecycleState: "ready",
+        knowledgePod: {
+          readiness: "degraded",
+          queryEmbeddingAllowed: false,
+          reindexRecommended: false,
+          counts: {
+            capsuleCount: 1,
+            sourceCount: 1,
+            documentCount: 0,
+            chunkCount: 0,
+            vectorCount: 0,
+          },
+        },
+      },
+      "needs-processing",
+      "warn",
+      "process-now",
+    ],
     [{ lifecycleState: "ready" }, "ready", "ok", "use-in-chat"],
     [{ lifecycleState: "draft" }, "needs-processing", "warn", "process-now"],
     [{ lifecycleState: "stale" }, "needs-processing", "warn", "process-now"],

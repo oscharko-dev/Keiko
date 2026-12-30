@@ -20,6 +20,17 @@ const RELOAD = "Lade die Seite neu und versuche es noch einmal.";
 const SENTENCES: ReadonlyMap<string, string> = new Map([
   // Knowledge Pods
   [
+    "A chosen Knowledge Pod no longer exists. Check the choices and start again.",
+    "Ein ausgewählter Knowledge Pod existiert nicht mehr. Prüfe deine Auswahl und starte erneut.",
+  ],
+  [
+    "The search model changed while the capsule was being processed. Process it again.",
+    "Das Suchmodell hat sich beim Einlesen geändert. Lies den Knowledge Pod erneut ein.",
+  ],
+  ["A sync is running for this capsule.", "Dieser Knowledge Pod wird gerade synchronisiert."],
+  ["Confirm removal of this source.", "Bestätige, dass du diese Quelle entfernen möchtest."],
+  ["Confirm removal of these documents.", "Bestätige, dass du diese Dokumente entfernen möchtest."],
+  [
     "Local knowledge storage is unavailable. Check the local runtime state and try again.",
     "Der Speicher der Knowledge Pods ist gerade nicht erreichbar. Versuche es noch einmal.",
   ],

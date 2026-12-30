@@ -89,7 +89,15 @@ function facts() {
         head_repository: { full_name: REPOSITORY },
       },
     ],
-    jobs: PREBUILD_JOB_NAMES.map((name) => ({ name, conclusion: "success" })),
+    jobs: PREBUILD_JOB_NAMES.map((name) => ({
+      name,
+      run_id: RUN_ID,
+      run_attempt: 1,
+      started_at: STARTED,
+      head_sha: HEAD,
+      status: "completed",
+      conclusion: "success",
+    })),
     artifacts: ARTIFACTS.map(artifact),
   };
 }
@@ -232,6 +240,32 @@ describe("resolving the release pull request's build", () => {
     expect(resolveWith((data) => addForeignRuns(data, 98))).toMatchObject({ found: true });
   });
 
+  it("refuses a green partial retry with fresh uploads and a previous Mac job", () => {
+    const result = resolveWith((data) => {
+      data.runs[0].run_attempt = 2;
+      data.artifacts[3].name = "npm-root-release-2";
+      for (const job of data.jobs) job.run_attempt = 2;
+      data.jobs[1].run_attempt = 1;
+    });
+    expect(result).toMatchObject({
+      found: false,
+      reason: expect.stringContaining("Re-run all jobs"),
+    });
+  });
+
+  it("rejects a job copied into a newer attempt with its original start time", () => {
+    const result = resolveWith((data) => {
+      data.runs[0].run_attempt = 2;
+      data.artifacts[3].name = "npm-root-release-2";
+      for (const job of data.jobs) job.run_attempt = 2;
+      data.jobs[1].started_at = "2026-12-23T09:00:00Z";
+    });
+    expect(result).toMatchObject({
+      found: false,
+      reason: expect.stringContaining("Re-run all jobs"),
+    });
+  });
+
   it("reads the current attempt of a fully re-run build", () => {
     const rerun = (data) => {
       const earlier = data.artifacts.map((entry) => ({
@@ -241,6 +275,7 @@ describe("resolving the release pull request's build", () => {
       }));
       data.artifacts.push(...earlier);
       data.runs[0].run_attempt = 2;
+      for (const job of data.jobs) job.run_attempt = 2;
       data.artifacts[3].name = "npm-root-release-2";
     };
     expect(resolveWith(rerun)).toMatchObject({ found: true, runAttempt: 2, npmArtifactId: 4 });
@@ -757,6 +792,7 @@ describe("portable-independent root authority", () => {
         name,
         run_id: run.id,
         run_attempt: run.run_attempt,
+        started_at: STARTED,
         status: "completed",
         conclusion: "success",
         head_sha: HEAD,
@@ -848,6 +884,9 @@ describe("portable-independent root authority", () => {
     },
     (data) => {
       data.jobs[1].run_attempt = 2;
+    },
+    (data) => {
+      data.jobs[1].started_at = "2026-12-23T09:00:00Z";
     },
     (data) => {
       data.jobs[1].head_sha = TREE;

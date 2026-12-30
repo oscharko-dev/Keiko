@@ -91,6 +91,41 @@ describe("embedChunkBatch — happy path", () => {
     fixture.cleanup();
   });
 
+  it.each([undefined, "l2", "none", "unknown"] as const)(
+    "stores the provider coordinates under the pod normalization policy %s",
+    async (normalization) => {
+      const { store, seeded, chunks } = fixture;
+      const { normalization: defaultMode, ...base } = DEFAULT_EMBEDDING;
+      const pinnedIdentity = normalization === undefined ? base : { ...base, normalization };
+      usePodIdentity(fixture, pinnedIdentity);
+      const vector = new Float32Array(base.vectorDimensions);
+      vector.set([3, 4]);
+      const adapter = scriptedAdapter({
+        responder: () => ({ ok: true, value: { vector, modelId: base.modelId } }),
+      });
+      const result = await embedChunkBatch(chunks.slice(0, 1), {
+        adapter,
+        store,
+        pinnedIdentity,
+        concurrency: 1,
+        now: fixedClock(),
+        idSource: fixedIds("policy"),
+      });
+      expect(result.errors).toEqual([]);
+      const { db, contentCipher } = store._internal;
+      const row = db
+        .prepare("SELECT embedding, embedding_normalization FROM vectors WHERE capsule_id = ?")
+        .get(seeded.capsuleId);
+      expect(row?.embedding_normalization).toBe(normalization ?? defaultMode);
+      if (!(row?.embedding instanceof Uint8Array)) throw new Error("Missing stored vector");
+      const bytes = contentCipher.openVector(row.embedding, vector.byteLength);
+      const stored = new Float32Array(new Uint8Array(bytes).buffer);
+      const l2 = normalization === undefined || normalization === "l2";
+      expect(stored[0]).toBeCloseTo(l2 ? 0.6 : 3);
+      expect(stored[1]).toBeCloseTo(l2 ? 0.8 : 4);
+    },
+  );
+
   it("persists one vector per chunk and returns matching records", async () => {
     const result = await embedChunkBatch(fixture.chunks, {
       adapter: happyAdapter(),

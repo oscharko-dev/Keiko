@@ -56,8 +56,12 @@ export function isScopableWorkspace(directory) {
   return SCOPABLE_SOURCES.has(directory);
 }
 
+const VITEST_CONFIG = /^packages\/[^/]+\/vitest(?:\.[\w-]+)*\.config\.[cm]?[jt]s$/u;
+
 // Tests, their folders, and helper files named for test support or test fixtures.
 const TEST_CODE = [
+  VITEST_CONFIG,
+  /\/vitest\.setup\.[cm]?[jt]sx?$/u,
   /\.test\.|\/(?:tests?|__tests__|test-support|testing)\//u,
   /(?:\/|[.-])test-(?:support|fixtures|helpers?)\.|\/(?:_support|testing)\./u,
 ];
@@ -80,11 +84,20 @@ function importedWorkspace(path, specifier, names) {
   return names.get(specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]);
 }
 
+// A Vitest alias may use a path constant instead of an import. Read the config as
+// data so dependency discovery never executes plugins.
+function addAliasConsumers(consumers, reader, code) {
+  for (const [target] of code.matchAll(/\bkeiko-[a-z][a-z0-9-]*\b/gu)) {
+    if (target !== reader) consumers.get(target)?.add(reader);
+  }
+}
+
 function addTestConsumers(consumers, names, files) {
   for (const { path, source } of files) {
     const reader = path.split("/")[1];
     if (!consumers.has(reader) || !isTestCode(path)) continue;
     const code = source();
+    if (VITEST_CONFIG.test(path)) addAliasConsumers(consumers, reader, code);
     for (const [, specifier] of code.matchAll(TEST_IMPORT)) {
       const dependency = importedWorkspace(path, specifier, names);
       if (dependency !== reader) consumers.get(dependency)?.add(reader);
