@@ -2041,6 +2041,35 @@ describe("a draft item's identity binds its relation scope", () => {
     },
   );
 
+  it("recovers separately approved historical issues after restoring missing description evidence", async () => {
+    const empty = draft([item("empty", { fields: { summary: "Milestone" } })]);
+    const described = draft([milestone("red", "Topic red")]);
+    const shared = empty.items[0]?.identity;
+    if (shared === undefined) throw new Error("expected historical label");
+    expect(shared).toBe(described.items[0]?.previousIdentity);
+    const existing = [null, undefined].map((description, index) => ({
+      key: `SYN-${String(index + 1)}`,
+      id: String(10001 + index),
+      fields: { summary: "Milestone", description, labels: [shared] },
+    }));
+    const jira = syntheticJira({ labels: true, description: true, existing });
+    expect(await runItem(jira, empty, 0)).toMatchObject({ ok: false, reason: "conflict" });
+    expect(writes(jira)).toBe(0);
+    // A Jira administrator restores the original description from the issue history.
+    const issue = jira.issues[1];
+    if (issue === undefined) throw new Error("missing historical issue");
+    issue.fields.description = "Topic red";
+    expect(await runItem(jira, empty, 0)).toMatchObject({
+      ok: true,
+      receipt: { issueKey: "SYN-1" },
+    });
+    expect(await runItem(jira, described, 0)).toMatchObject({
+      ok: true,
+      receipt: { issueKey: "SYN-2" },
+    });
+    expect(writes(jira)).toBe(0);
+  });
+
   it("leaves a label that an earlier writer can find on described work", async () => {
     const jira = syntheticJira({ labels: true, description: true });
     const parsed = draft([milestone("red", "Topic red")]);
