@@ -374,7 +374,9 @@ function QuestionRequestForm({
 }: QuestionRequestFormProps): ReactNode {
   const [selections, setSelections] = useState<string[][]>(() => request.questions.map(() => []));
   const [customValues, setCustomValues] = useState<string[]>(() => request.questions.map(() => ""));
-  const { form, closeHeld } = usePendingAnswers(customValues);
+  const [closeHeld, setCloseHeld] = useState(false);
+  const explainClose = useCallback(() => setCloseHeld(true), []);
+  const form = usePendingAnswers(customValues, explainClose);
   const translate = useTranslate();
   const latestCustomValues = useRef(customValues);
   const [validationVisible, setValidationVisible] = useState(false);
@@ -427,6 +429,7 @@ function QuestionRequestForm({
             setCustomValue={(value): void => {
               const next = replaceAt(latestCustomValues.current, index, value);
               latestCustomValues.current = next;
+              setCloseHeld(false);
               setCustomValues(next);
             }}
             choose={direct === undefined ? undefined : choose}

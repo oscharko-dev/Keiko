@@ -80,18 +80,17 @@ interface AnswerScope {
 }
 const PendingAnswers = createContext<AnswerScope | null>(null);
 
-export function usePendingAnswers(values: readonly string[]): {
-  readonly form: RefObject<HTMLFormElement | null>;
-  readonly closeHeld: boolean;
-} {
-  const [held, setHeld] = useState(false);
+export function usePendingAnswers(
+  values: readonly string[],
+  onCancelledClose: () => void,
+): RefObject<HTMLFormElement | null> {
   const form = useRef<HTMLFormElement>(null);
   const index = values.findIndex((value) => value.length > 0);
   const edits = useContext(PendingAnswers)?.edits;
   useLayoutEffect(() => {
     if (edits === undefined || index < 0) return undefined;
     const focus = (): void => {
-      setHeld(true);
+      onCancelledClose();
       const field = form.current?.querySelector<HTMLInputElement>(
         `[data-question-index="${String(index)}"] input:not([type])`,
       );
@@ -104,8 +103,8 @@ export function usePendingAnswers(values: readonly string[]): {
     return (): void => {
       edits.delete(focus);
     };
-  }, [edits, index, values]);
-  return { form, closeHeld: held && index >= 0 };
+  }, [edits, index, onCancelledClose, values]);
+  return form;
 }
 
 interface AnswerClose {

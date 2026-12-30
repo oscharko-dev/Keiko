@@ -422,6 +422,8 @@ describe("closing a Workbench during an answer", () => {
     expect(notice).not.toBeInTheDocument();
     await expect(close?.prepare?.()).resolves.toBe(false);
     expect(save).toHaveBeenCalledOnce();
+    fireEvent.change(field, { target: { value: "A new answer" } });
+    expect(screen.queryByText(/before closing this window/u)).toBeNull();
   });
 
   it("keeps the answer hold in its own window and releases it on unmount", async () => {
