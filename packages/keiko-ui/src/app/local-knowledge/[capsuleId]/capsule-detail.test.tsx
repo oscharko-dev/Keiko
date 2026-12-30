@@ -1010,13 +1010,15 @@ describe("CapsuleDetail — contextual retrieval section", () => {
       await openAdvanced(user, t);
       await openTechRow(user, "context");
       const row = await screen.findByTestId("pod-tech-context");
-      expect(row).toHaveTextContent(t("localKnowledge.detail.context.connector"));
-      expect(row).toHaveTextContent(t("localKnowledge.detail.context.status.unavailable"));
+      await waitFor(() => {
+        expect(row).toHaveTextContent(t("localKnowledge.detail.context.connector"));
+        expect(row).toHaveTextContent(t("localKnowledge.detail.context.status.unavailable"));
+        expect(row).not.toHaveTextContent(t("localKnowledge.detail.context.description"));
+      });
       expect(within(row).queryByRole("checkbox")).toBeNull();
       expect(
         within(row).queryByRole("button", { name: t("localKnowledge.detail.context.save") }),
       ).toBeNull();
-      expect(row).not.toHaveTextContent(t("localKnowledge.detail.context.description"));
     },
   );
 

@@ -30,10 +30,7 @@ import { VIEWER_SCROLL_REGION, ViewerDialog } from "../../modals/ViewerDialog";
 import { ViewerFileJump } from "../../modals/ViewerFileJump";
 import { InlineMessage } from "../shared/InlineMessage";
 import { GitReadNotice } from "../cards/git-client/git-client-ui";
-import {
-  CodingWorkbenchLineCommentProvider,
-  type AddLineReference,
-} from "./codingWorkbenchLineComment";
+import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
 import {
   WorkbenchReviewHandoff,
   type AcceptLineReference,
