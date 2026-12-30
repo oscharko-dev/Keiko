@@ -9,6 +9,7 @@ import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 
 const processors = ["macos-arm64", "macos-x64"];
+const releaseTag = /^v\d+\.\d+\.\d+$/u;
 const hour = 3600000;
 const begun = (run) => Date.parse(run.created_at);
 const matches = (item, event) => item.event === event && Number.isSafeInteger(item.id);
@@ -26,7 +27,7 @@ function publicationsOf(releases) {
   return releases.filter(
     (entry) =>
       matches(entry, "workflow_dispatch") &&
-      /^v\d+\.\d+\.\d+$/u.test(entry.head_branch) &&
+      releaseTag.test(entry.head_branch) &&
       (entry.conclusion === "success" || entry.registryPublished === true),
   );
 }
@@ -168,7 +169,7 @@ function publisherDelivered(job, run, served) {
   return served(run);
 }
 
-function registryVersion(tag) {
+function registryView(suffix, field) {
   const name = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).name;
   const npm = hostNpmInvocation(resolveHostExecutable("npm"));
   const result = spawnSync(
@@ -176,8 +177,8 @@ function registryVersion(tag) {
     [
       ...npm.args,
       "view",
-      name + "@" + tag,
-      "version",
+      name + suffix,
+      field,
       "--json",
       "--prefer-online",
       "--registry=https://registry.npmjs.org/",
@@ -189,6 +190,25 @@ function registryVersion(tag) {
     throw new Error("could not check a partially published registry version");
   }
   return JSON.parse(result.stdout);
+}
+
+const registryVersion = (tag) => registryView("@" + tag, "version");
+const registryPublicationTime = (version) => registryView("", "time")?.[version];
+
+// GitHub writes to a run again long after it ran, for example when its retention ends, so
+// `updated_at` alone does not date a publication. A run updated that late is dated by the registry,
+// and never earlier than its own start, which a real rerun moves.
+const inspected = 48 * hour;
+
+function publicationSeen(run, publishedAt) {
+  const started = Date.parse(run.run_started_at ?? run.updated_at);
+  const late = Date.parse(run.updated_at) - started > inspected;
+  // A request run on a branch publishes nothing and names no version.
+  if (!late || !releaseTag.test(run.head_branch)) return run.updated_at;
+  const published = Date.parse(publishedAt(run.head_branch.slice(1)));
+  if (!Number.isFinite(published))
+    throw new Error("the registry names no publication time for " + run.head_branch);
+  return new Date(Math.max(published, started)).toISOString();
 }
 
 function servedVersion(run) {
@@ -209,12 +229,17 @@ function publishedAttempt(base, run, gh) {
   return (
     run.event === "workflow_dispatch" &&
     run.status === "completed" &&
-    /^v\d+\.\d+\.\d+$/u.test(run.head_branch) &&
+    releaseTag.test(run.head_branch) &&
     admissionAfterFailure(base, run, gh)
   );
 }
 
-export function inspectPublishedControls(repo, gh, now = Date.now()) {
+export function inspectPublishedControls(
+  repo,
+  gh,
+  now = Date.now(),
+  publishedAt = registryPublicationTime,
+) {
   const base = "repos/" + repo + "/actions/";
   const workflow = base + "workflows/coding-workbench-customer-shape.yml/runs?event=";
   const nights = publicRuns(
@@ -228,9 +253,14 @@ export function inspectPublishedControls(repo, gh, now = Date.now()) {
   )
     .filter(
       (entry) =>
-        now - Date.parse(entry.updated_at) <= 48 * hour && publishedAttempt(base, entry, gh),
+        now - Date.parse(entry.updated_at) <= inspected && publishedAttempt(base, entry, gh),
     )
-    .map((entry) => ({ ...entry, registryPublished: true }));
+    .map((entry) => ({
+      ...entry,
+      updated_at: publicationSeen(entry, publishedAt),
+      registryPublished: true,
+    }))
+    .filter((entry) => now - Date.parse(entry.updated_at) <= inspected);
   const after = publicRuns(
     gh,
     workflow + "workflow_run&created=>=" + new Date(now - 48 * hour).toISOString(),
