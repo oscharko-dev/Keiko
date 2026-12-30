@@ -5,6 +5,7 @@
 // the same bounded-output behaviour.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { isIPv6 } from "node:net";
 import { join } from "node:path";
 import { Buffer } from "node:buffer";
 import { StringDecoder } from "node:string_decoder";
@@ -799,10 +800,17 @@ function curlNoProxyEntries(
   const kept: string[] = [];
   for (const entry of entries) {
     const rule = portRule(entry);
-    if (rule === undefined) kept.push(entry.replace(/^\[([^\]]+)\]$/u, "$1"));
+    if (rule === undefined) kept.push(curlHost(entry.replace(/^\[([^\]]+)\]$/u, "$1")));
     else if (rule.host === goal?.host && rule.port === goal.port) kept.push(rule.host);
   }
   return [...new Set(kept)];
+}
+
+// Some Git builds compare portless IPv6 rules as text. Use the same spelling as the
+// parsed remote URL. Leave host names, CIDR ranges and scoped addresses alone.
+function curlHost(host: string): string {
+  if (!isIPv6(host) || host.includes("%")) return host;
+  return new URL(`http://[${host}]/`).hostname.slice(1, -1);
 }
 
 interface HostPort {
