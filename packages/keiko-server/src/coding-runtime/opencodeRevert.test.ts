@@ -654,6 +654,23 @@ describe("undo of the newest turn", () => {
       await run.turnImage;
     }
 
+    it("keeps both outside saves when a command turn restores one proven edit", async () => {
+      const made = begun({ "one.txt": "before\n", "two.txt": "before\n", "three.txt": "before\n" });
+      savedOutsideDuringTurn(made, "one.txt");
+      await edit(made, "two.txt", "keiko's edit\n");
+      savedOutsideDuringTurn(made, "three.txt");
+      await settle(made.run);
+      await expect(made.port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({
+        ok: true,
+        fileCount: 1,
+      });
+      expect(made.run.revert?.files).toEqual(["two.txt"]);
+      for (const name of ["one.txt", "three.txt"]) {
+        expect(readFileSync(join(made.root, name), "utf8")).toBe("saved in another editor\n");
+      }
+      expect(readFileSync(join(made.root, "two.txt"), "utf8")).toBe("before\n");
+    });
+
     it("keeps an outside save unless its file is explicitly selected", async () => {
       const made = begun({ "keiko.txt": "before\n", "mine.txt": "before\n" });
       await edit(made, "keiko.txt", "keiko's edit\n");
