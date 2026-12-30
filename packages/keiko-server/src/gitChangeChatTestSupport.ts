@@ -12,6 +12,10 @@ import type { UiHandlerDeps } from "./deps.js";
 import { githubComOrigin, githubOriginDigest } from "./github/repositoryOrigin.js";
 import type { ChatGitChangeScope } from "./store/index.js";
 
+// Both Chat entry points initialise a real repository, then capture and recheck its snapshot
+// in separate Git processes. Use the same allowance as the delivery fixtures under CI load.
+export const GIT_DESCRIPTION_FIXTURE_TIMEOUT_MS = 30_000;
+
 const FIXTURE_NOW = Date.parse("2026-09-05T12:00:00.000Z");
 const GIT_EXECUTABLE = testGitExecutable();
 
