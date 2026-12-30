@@ -55,7 +55,7 @@ export const FOLLOW_UP_SEARCH_SPENT_UNCITED_INSTRUCTION =
 const EMPHASIS = new Set(["*", "_", "`"]);
 const WRAPPING_QUOTES = new Set(['"', "'", "`", "„", "“", "”", "«", "»"]);
 
-const SEARCH_SHAPED = /^search\s*:/iu;
+const SEARCH_SHAPED = /^search\s*:[*_]*/iu;
 // Every ECMAScript line terminator: a request is one line, so a reply holding one is no request.
 const LINE_TERMINATOR = /[\n\r\u2028\u2029]/u;
 
@@ -78,27 +78,26 @@ function searchLine(text: string): string {
 
 /** A reply that is one line asking for a search, whatever its words: it is never an answer. */
 export function isFollowUpSearchShaped(text: string): boolean {
-  return requestedLine(text) !== undefined;
+  return requestedSuffix(text) !== undefined;
 }
 
-function requestedLine(text: string): string | undefined {
+function requestedSuffix(text: string): string | undefined {
   const line = searchLine(text);
-  return !LINE_TERMINATOR.test(line) && SEARCH_SHAPED.test(line) ? line : undefined;
+  if (LINE_TERMINATOR.test(line)) return undefined;
+  const prefix = SEARCH_SHAPED.exec(line);
+  return prefix === null ? undefined : line.slice(prefix[0].length);
 }
 
 /** The search words of a reply that is exactly one `SEARCH:` line, or undefined. */
 export function parseFollowUpSearchRequest(text: string): string | undefined {
-  const line = requestedLine(text);
+  const line = requestedSuffix(text);
   return line === undefined ? undefined : searchWords(line);
 }
 
-function searchWords(line: string): string | undefined {
-  const unmarked = line.replace(/^(search\s*:)[*_]+/iu, "$1");
-  const prefix = SEARCH_SHAPED.exec(unmarked)?.[0];
-  if (prefix === undefined) return undefined;
+function searchWords(suffix: string): string | undefined {
   // The words after the prefix, sliced rather than captured: a capture after `\s*` would let the
   // regex engine split a long whitespace run every way before it fails.
-  const words = trimMarks(unmarked.slice(prefix.length).trimStart(), WRAPPING_QUOTES).trim();
+  const words = trimMarks(suffix.trimStart(), WRAPPING_QUOTES).trim();
   if (words.length < 2) return undefined;
   return words.length > FOLLOW_UP_SEARCH_QUERY_MAX_CHARS ? undefined : words;
 }
@@ -367,7 +366,7 @@ async function nextStep(
   text: string,
 ): Promise<SearchStep | undefined> {
   if (ports.aborted()) return undefined;
-  const line = requestedLine(text);
+  const line = requestedSuffix(text);
   if (line === undefined) return undefined;
   const words = searchWords(line);
   if (words === undefined) return { stopped: "search-rejected", progress };
