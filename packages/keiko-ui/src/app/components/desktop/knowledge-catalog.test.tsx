@@ -1073,6 +1073,18 @@ describe("useKnowledgeCatalog seeds from an aged cache", () => {
 
 // #4371: a new session or a new server process must not be offered the previous server's pods.
 describe("useKnowledgeCatalog across a lost or replaced session", () => {
+  it("forgets cached rows even when the last chat closed before pairing", async () => {
+    fetchCapsulesMock.mockResolvedValueOnce(readyPodResponse);
+    await loadKnowledgeCatalog();
+    notifyCodingAppSessionChanged();
+
+    const unbound: readonly ChatLocalKnowledgeScope[] = [];
+    const { result } = renderHook(() => useKnowledgeCatalog(unbound));
+    expect(result.current.capsules).toEqual([]);
+    await flush();
+    expect(fetchCapsulesMock).toHaveBeenCalledTimes(2);
+  });
+
   it("drops the previous server's pods and reads the list again", async () => {
     vi.useFakeTimers();
     fetchCapsulesMock.mockResolvedValueOnce({ capsules: [wireCapsule("cap-old", "old", "ready")] });
