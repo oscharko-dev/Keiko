@@ -1086,6 +1086,16 @@ function focusMovedSince(origin: Element | null): boolean {
   return current !== null && current !== document.body && current !== origin && current.isConnected;
 }
 
+const NO_CONTENT_FLOOR = { w: 0, h: 0 } as const;
+
+// A compact frame keeps its content at the window type's smallest size and scrolls to it.
+function contentFloor(
+  compact: boolean,
+  tiny: { readonly w: number; readonly h: number },
+): { readonly w: number; readonly h: number } {
+  return compact ? tiny : NO_CONTENT_FLOOR;
+}
+
 // `linkRevision` only feeds the React.memo comparison and the linked-context
 // useMemo dependency below — it carries the "some other window's connection or
 // cfg changed" signal so this window refreshes its derived cross-window context
@@ -1138,8 +1148,9 @@ function WindowFrameImpl({
     Math.round((Math.max(0, win.h - WINDOW_FRAME_BORDER_PX) / zoom) * 1000) / 1000;
   // At high page zoom the viewport itself can be smaller than the recovery threshold.
   // Keep the live body mounted and let the frame scroll to the rest of its controls.
-  const ew = compact ? Math.max(contentWidth, def.tiny.w) : contentWidth;
-  const eh = compact ? Math.max(contentHeight, def.tiny.h) : contentHeight;
+  const floor = contentFloor(compact, def.tiny);
+  const ew = Math.max(contentWidth, floor.w);
+  const eh = Math.max(contentHeight, floor.h);
   // Read the live cfg through a ref so `updateCfg` keeps a STABLE identity across cfg changes
   // (GEN-PERF-WIDGET-001): consumers that pass updateCfg into an effect's dep array (e.g. the PDF
   // citation preview's document-load effect) no longer see a new identity on every view-only cfg
@@ -1616,15 +1627,15 @@ function WindowFrameImpl({
     () => ({
       width: viewWidth,
       height: viewHeight,
-      minWidth: compact ? def.tiny.w : 0,
-      minHeight: compact ? def.tiny.h : 0,
+      minWidth: floor.w,
+      minHeight: floor.h,
       maxWidth: contentMaxWidthForZoom(viewZoom),
       maxHeight: `calc(100% / ${String(viewZoom)})`,
       overflow: "clip",
       transform: `scale(${String(viewZoom)})`,
       transformOrigin: "0 0",
     }),
-    [viewWidth, viewHeight, viewZoom, compact, def.tiny],
+    [viewWidth, viewHeight, viewZoom, floor.w, floor.h],
   );
   // The selected-state ring is rendered by Workspace.tsx as a z-indexed overlay
   // on this window's stacking layer (see WorkspaceSelection.module.css

@@ -231,7 +231,9 @@ export function useDisplayFittedWindows(
     if (windows === null) return null;
     if (!fitsFrontWindow(size)) return applyDisplayFits(windows, fits);
     // Keep the frame local to the display. Switching windows or widening the workspace restores it.
-    const viewport = viewportOf(size, view);
+    // Adding zero keeps an unmoved view at 0 and never at -0.
+    const { x, y, w, h } = viewportOf(size, view);
+    const viewport = { x: x + 0, y: y + 0, w, h };
     return windows.map((win) =>
       win.minimized === true ? win : { ...win, ...viewport, compactFrame: true },
     );
