@@ -3323,6 +3323,24 @@ accessory policy was refused, activation still requested) or `failed` (the AppKi
 returned or failed. `unknown` means no report (Windows). A complaint that the picker "selects nothing" is read from
 this line first (#4596).
 
+For slow opens (#5051), read the following optional integer durations on the same line. The clock
+starts when the open route begins. The helper returns its samples on pick or cancel. The log stores
+only differences in milliseconds. Neither the title nor a path, window handle or timestamp is evidence.
+
+- `dialogBeforeSpawnMs` covers the route through helper preparation, including any default location check.
+- `dialogHostMs` covers runner entry to the first helper mark (including the fixed module import on Windows).
+- Windows splits the next interval into `dialogConfigMs` (stdin and decoding), `dialogFormsMs`
+  (load Forms), `dialogCompileMs` (compile C#) and `dialogSetupMs` (owner and picker preparation).
+- `dialogShowCallMs` totals the time from route entry to the blocking native call on either platform.
+- Windows `dialogVisibleMs` totals the time from route entry to the first timer tick that sees a
+  visible enabled popup belonging to the owner. Subtract `dialogShowCallMs` for the wait inside the
+  modal call. The modal message loop can delay sampling. A missing field means no observation.
+  Check foreground placement separately. A window can be visible behind another window.
+
+The correlated HTTP duration includes time spent choosing and validating the selection. Compare the
+click-to-request interval separately when the reported delay exceeds the server samples. Missing
+or inconsistent clock samples leave durations absent.
+
 ## Pairing denials
 
 `coding-app-session.pairing.denied` summarizes the refused `POST /pair` requests of one minute, like

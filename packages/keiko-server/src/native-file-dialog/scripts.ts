@@ -61,17 +61,19 @@ function legacyActivation(app) {
   }
 }
 
-function cancelledResult(activationRequest, legacyActivationResult) {
+function cancelledResult(activationRequest, legacyActivationResult, timing) {
   return JSON.stringify({
     cancelled: true,
     paths: [],
     activeAtClose: activeAtClose(),
     activationRequest: activationRequest,
     legacyActivation: legacyActivationResult,
+    timing: timing,
   });
 }
 
 function run() {
+  const started = Date.now();
   ObjC.import("Foundation");
   ObjC.import("AppKit");
   const app = Application.currentApplication();
@@ -97,6 +99,7 @@ function run() {
   // selection itself; it is reported with the result.
   const activationRequest = requestActivation();
   const legacyActivationResult = legacyActivation(app);
+  const timing = [started, Date.now()];
   try {
     let picked;
     if (config.mode === "open-directory") {
@@ -117,11 +120,12 @@ function run() {
       activeAtClose: activeAtClose(),
       activationRequest: activationRequest,
       legacyActivation: legacyActivationResult,
+      timing: timing,
     });
   } catch (error) {
     // -128 is the AppleScript "User canceled" error: a normal outcome, not a failure.
     if (error && error.errorNumber === -128) {
-      return cancelledResult(activationRequest, legacyActivationResult);
+      return cancelledResult(activationRequest, legacyActivationResult, timing);
     }
     throw error;
   }
@@ -144,6 +148,7 @@ function run() {
 export const WINDOWS_NATIVE_FILE_DIALOG_SCRIPT = `
 ${NO_POWERSHELL_MODULE_SEARCH}
 ${windowsModuleImport("Microsoft.PowerShell.Utility")}
+$started = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -152,9 +157,11 @@ $rawStdin = [Console]::In.ReadToEnd()
 $configJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($rawStdin.Trim()))
 $config = $configJson | ConvertFrom-Json
 
+$configured = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 Add-Type -AssemblyName System.Windows.Forms
+$loaded = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 
-Add-Type -TypeDefinition @'
+Add-Type -ReferencedAssemblies 'System.dll', 'System.Windows.Forms.dll' -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 
@@ -211,6 +218,33 @@ namespace KeikoNativeFileDialog {
   [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
   internal class FileOpenDialogRcw { }
 
+  // Sample only the enabled popup of our own invisible owner, on the modal UI thread.
+  // Never infer visibility from Show returning or from the owner itself.
+  public static class DialogTiming {
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr owner, uint command);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr window);
+
+    public static long ShowAt;
+    public static long VisibleAt;
+
+    public static System.Windows.Forms.Timer Observe(IntPtr owner) {
+      var timer = new System.Windows.Forms.Timer();
+      timer.Interval = 16;
+      timer.Tick += delegate {
+        IntPtr popup = GetWindow(owner, 6); // GW_ENABLEDPOPUP
+        if (popup != IntPtr.Zero && popup != owner && IsWindowVisible(popup)) {
+          VisibleAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+          timer.Stop();
+        }
+      };
+      timer.Start();
+      ShowAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+      return timer;
+    }
+  }
+
   public static class FolderPicker {
     public static string[] Show(string title, string defaultPath, IntPtr owner) {
       IFileOpenDialog dialog = (IFileOpenDialog)new FileOpenDialogRcw();
@@ -234,7 +268,10 @@ namespace KeikoNativeFileDialog {
       // Owner the modal to the caller-supplied top-most window so it opens in the foreground,
       // in front of the browser, instead of behind it (issue #2151). IntPtr.Zero here would make
       // the dialog ownerless and, from this background helper process, land it behind the browser.
-      int hr = dialog.Show(owner);
+      int hr;
+      using (DialogTiming.Observe(owner)) {
+        hr = dialog.Show(owner);
+      }
       if (hr == NativeConstants.ERROR_CANCELLED) {
         return null;
       }
@@ -261,6 +298,7 @@ namespace KeikoNativeFileDialog {
   }
 }
 '@
+$compiled = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 
 function New-DialogOwner {
   # Invisible top-most owner form so the dialog opens in the foreground instead of behind the
@@ -301,7 +339,12 @@ function Show-KeikoFileDialog {
   $dialog.Filter = ($filterParts -join '|')
   $owner = New-DialogOwner
   try {
-    $result = $dialog.ShowDialog($owner)
+    $timer = [KeikoNativeFileDialog.DialogTiming]::Observe($owner.Handle)
+    try {
+      $result = $dialog.ShowDialog($owner)
+    } finally {
+      $timer.Dispose()
+    }
   } finally {
     $owner.Dispose()
   }
@@ -347,9 +390,10 @@ if ($mode -eq 'open-directory') {
   throw 'unsupported native dialog mode'
 }
 
+$timing = @($started, $configured, $loaded, $compiled, [KeikoNativeFileDialog.DialogTiming]::ShowAt, [KeikoNativeFileDialog.DialogTiming]::VisibleAt)
 if ($null -eq $paths) {
-  Write-Output (@{ cancelled = $true; paths = @() } | ConvertTo-Json -Compress)
+  Write-Output (@{ timing = $timing; cancelled = $true; paths = @() } | ConvertTo-Json -Compress)
 } else {
-  Write-Output (@{ cancelled = $false; paths = @($paths) } | ConvertTo-Json -Compress)
+  Write-Output (@{ timing = $timing; cancelled = $false; paths = @($paths) } | ConvertTo-Json -Compress)
 }
 `;

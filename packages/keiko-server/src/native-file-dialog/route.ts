@@ -43,6 +43,7 @@ import {
   NativeFileDialogAdapterError,
   nativeFileDialogModes,
   nativeFileDialogSupported,
+  type DialogTiming,
   type NativeFileDialogAdapter,
   type NativeDialogActivationRequest,
   type NativeDialogLegacyActivation,
@@ -65,6 +66,14 @@ const NATIVE_FILE_DIALOG_SELECTION_PROJECTED_OPERATION = defineActivityLogOperat
       required: true,
       values: ["complete", "partial"],
     },
+    dialogBeforeSpawnMs: { type: "integer", dataClass: "duration", required: false },
+    dialogHostMs: { type: "integer", dataClass: "duration", required: false },
+    dialogConfigMs: { type: "integer", dataClass: "duration", required: false },
+    dialogFormsMs: { type: "integer", dataClass: "duration", required: false },
+    dialogCompileMs: { type: "integer", dataClass: "duration", required: false },
+    dialogSetupMs: { type: "integer", dataClass: "duration", required: false },
+    dialogShowCallMs: { type: "integer", dataClass: "duration", required: false },
+    dialogVisibleMs: { type: "integer", dataClass: "duration", required: false },
     rejectedSelectionCount: { type: "integer", dataClass: "count", required: true },
     selectionCount: { type: "integer", dataClass: "count", required: true },
     // How many of the accepted selections are folders; the rest are files. Only the combined
@@ -276,6 +285,7 @@ async function validateSelection(
 // (a rejected path never reaches the wire, so the client cannot even infer it from a count
 // mismatch against what the user selected). `rejectedSelectionCount`/`partial` close that gap.
 interface HelperEvidence {
+  readonly timing?: DialogTiming | undefined;
   readonly helperActiveAtClose: "active" | "inactive" | "unknown";
   readonly helperActivationRequest: NativeDialogActivationRequest | "unknown";
   readonly helperLegacyActivation: NativeDialogLegacyActivation | "unknown";
@@ -290,6 +300,7 @@ function sampledActivity(
 
 function helperEvidenceOf(adapterResult: NativeFileDialogAdapterResult): HelperEvidence {
   return {
+    timing: adapterResult.timing,
     helperActiveAtClose: sampledActivity(adapterResult.activeAtClose),
     helperActivationRequest: adapterResult.activationRequest ?? "unknown",
     helperLegacyActivation: adapterResult.legacyActivation ?? "unknown",
@@ -337,6 +348,7 @@ function emitSelectionProjected(
         rejectedSelectionCount: settlement.rejectedSelectionCount,
         dialogResult: settlement.result,
         dialogMode: settlement.mode,
+        ...helper.timing,
         helperActiveAtClose: helper.helperActiveAtClose,
         helperActivationRequest: helper.helperActivationRequest,
         helperLegacyActivation: helper.helperLegacyActivation,
@@ -502,6 +514,7 @@ async function openAndProject(
   deps: UiHandlerDeps & { readonly activityLog?: ServerLogSink | undefined },
   request: NativeFileDialogRequest,
   adapter: NativeFileDialogAdapter,
+  routeStart: number,
   isDisconnected: () => boolean,
 ): Promise<RouteResult> {
   const defaultPath = await normalizeDefaultPath(request.defaultPath);
@@ -520,7 +533,7 @@ async function openAndProject(
   // platform dialog process at all for a client that is already gone, in both windows.
   if (isDisconnected()) return { status: 200, body: CANCELLED_RESPONSE };
   try {
-    const adapterResult = await adapter.open(adapterRequest);
+    const adapterResult = await adapter.open(adapterRequest, routeStart);
     if (adapterResult.cancelled) {
       emitSelectionProjected(
         deps.activityLog ?? processServerLogSink(),
@@ -611,6 +624,7 @@ export async function handleNativeFileDialogOpen(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
+  const routeStart = Date.now();
   // KEIKO-0599 / #2906: registered BEFORE any body consumption, and on both the request's
   // 'aborted' and the response's own 'close' -- 'aborted' fires only for a premature BODY
   // termination (so a listener attached after readJsonObject has already consumed the body can
@@ -652,7 +666,14 @@ export async function handleNativeFileDialogOpen(
     // the gate for the full 10-minute interaction timeout, AND the orphaned dialog process is
     // actually torn down instead of merely being forgotten about.
     try {
-      return await openAndProject(ctx, deps, parsed.value, gate.adapter, () => disconnected);
+      return await openAndProject(
+        ctx,
+        deps,
+        parsed.value,
+        gate.adapter,
+        routeStart,
+        () => disconnected,
+      );
     } finally {
       gate.state.active = false;
     }

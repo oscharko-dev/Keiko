@@ -53493,6 +53493,46 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: ["complete", "partial"],
       },
+      dialogBeforeSpawnMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogHostMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogConfigMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogFormsMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogCompileMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogSetupMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogShowCallMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogVisibleMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
       rejectedSelectionCount: {
         type: "integer",
         dataClass: "count",

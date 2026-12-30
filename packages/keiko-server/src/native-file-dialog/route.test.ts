@@ -17,6 +17,7 @@ import { buildRedactor, createInMemoryUiStore } from "../index.js";
 import type { ServerLogEvent } from "../observability/index.js";
 import type { RouteContext } from "../routes.js";
 import {
+  createWindowsNativeFileDialogAdapter,
   NativeFileDialogAdapterError,
   type NativeFileDialogAdapter,
   type NativeFileDialogAdapterResult,
@@ -91,6 +92,66 @@ function errorOf(body: unknown): { code: string; message: string; correlationId?
 }
 
 describe("native file dialog route", () => {
+  it("persists Windows first visibility independently of time spent choosing (#5051)", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    try {
+      const adapter = createWindowsNativeFileDialogAdapter(
+        () => {
+          now.mockReturnValue(150_000);
+          return Promise.resolve({
+            exitCode: 0,
+            stdout: JSON.stringify({
+              cancelled: true,
+              paths: [],
+              timing: [100300, 100340, 100400, 100510, 100560, 104500],
+            }),
+            stderr: "",
+            timedOut: false,
+            outputExceeded: false,
+            windowsTreeKill: "not-attempted",
+          });
+        },
+        {
+          processEnv: { SystemRoot: "C:\\Windows" },
+          identityCheck: () => true,
+          existsAsFile: () => true,
+        },
+      );
+      const { deps, activity } = buildDeps({ adapter });
+      const result = await handleNativeFileDialogOpen(
+        openContext({ mode: "open-directory", title: "private-title" }),
+        deps,
+      );
+      expect(result.status).toBe(200);
+      expect(result.body).toEqual({
+        cancelled: true,
+        selections: [],
+        rejectedSelectionCount: 0,
+        partial: false,
+      });
+      const event = activity.find((entry) => entry.op === "native-file-dialog.selection.projected");
+      if (event === undefined) throw new Error("expected a selection-projected event");
+      const line = formatActivityLogProofLine(event);
+      expect(line).not.toContain("private-title");
+      expect(
+        expectActivityLogProof("native-file-dialog.selection.projected.counts", line),
+      ).toMatchObject({
+        correlationId: CORRELATION_ID,
+        dialogResult: "cancelled",
+        dialogBeforeSpawnMs: 0,
+        dialogHostMs: 300,
+        dialogConfigMs: 40,
+        dialogFormsMs: 60,
+        dialogCompileMs: 110,
+        dialogSetupMs: 50,
+        dialogShowCallMs: 560,
+        dialogVisibleMs: 4500,
+      });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   const tempDirs: string[] = [];
 
   async function tempDir(prefix: string): Promise<string> {
