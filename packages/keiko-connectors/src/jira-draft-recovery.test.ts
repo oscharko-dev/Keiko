@@ -17,6 +17,21 @@ function reviewedItem(extra: Record<string, unknown> = {}): JiraDraftItem {
   return item;
 }
 
+function currentMarker(item: JiraDraftItem): string {
+  return item.identity.replace("keiko-draft-", "keiko-draft-v2-");
+}
+
+function revision(index: number): string {
+  return [
+    "----",
+    "Keiko traceability",
+    "Requirement: REQ-1 · Title",
+    "Reference: 0123abcd:REQ-1",
+    `Requirement digest: ${String(index).padStart(12, "0")}`,
+    "End of Keiko traceability",
+  ].join("\n");
+}
+
 function recover(item: JiraDraftItem, candidates: readonly Record<string, unknown>[]) {
   const metadata = parseJiraFieldMetadata([LABEL_FIELD]);
   if (!metadata.ok) throw new Error("Missing labels field");
@@ -46,4 +61,23 @@ it("allows differently described work with no identity markers", async () => {
   expect(await recover(reviewedItem(), [{ labels: [], description: "Independent work" }])).toEqual({
     kind: "absent",
   });
+});
+
+it("refuses an over-budget revision set even if its first position matches", async () => {
+  const item = reviewedItem();
+  const candidates = Array.from({ length: 10 }, (_, index) => {
+    const description = revision(index);
+    const approved = reviewedItem({ fields: { summary, description } });
+    return { labels: [currentMarker(approved)], description, issuelinks: [] };
+  });
+  const result = await recover(item, candidates);
+  expect(result).toMatchObject({ kind: "refused", attempt: { reason: "conflict" } });
+});
+
+it("recovers a matching position from an earlier revision", async () => {
+  const item = reviewedItem();
+  const description = revision(1);
+  const old = reviewedItem({ fields: { summary, description } });
+  const hit = { labels: [currentMarker(old)], description, issuelinks: [] };
+  expect(await recover(item, [hit])).toMatchObject({ kind: "existing" });
 });

@@ -1266,9 +1266,11 @@ function occurrenceMatches(
 ): readonly Candidate[] | "reserved" | undefined {
   const positions = positionGroups(eligible, generationLabels(generation));
   const reserved = siblingSlots(item, generation);
-  const signatures = submittedTexts(item, eligible, generation).map((text) =>
-    identitySignature(item, relations, text),
-  );
+  // Allow one distinct approval text per search page across the entire search.
+  // Keep the full position range for each, or refuse before any partial match can win.
+  const texts = submittedTexts(item, eligible, generation);
+  if (texts.length > JIRA_DRAFT_SEARCH_PAGES_MAX) return undefined;
+  const signatures = texts.map((text) => identitySignature(item, relations, text));
   let rank = 0;
   for (const label of positionLabels(signatures)) {
     const group = positions.get(label);
