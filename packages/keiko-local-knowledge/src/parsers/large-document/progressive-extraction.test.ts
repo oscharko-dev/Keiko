@@ -1,6 +1,6 @@
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import type { DocumentId, LargeDocumentResourcePolicy } from "@oscharko-dev/keiko-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   runProgressiveExtraction,
@@ -241,6 +241,65 @@ describe("runProgressiveExtraction", () => {
     expect(summary.coverage).toBe("complete");
     expect(summary.pageCount).toBe(6);
   });
+
+  it.each(["timeout", "cancelled"])(
+    "settles a pending read even if the reader ignores its signal (%s)",
+    async (reason) => {
+      vi.useFakeTimers();
+      const config = { totalPages: 2, pageChars: 4, pagesPerWindow: 1 };
+      const inner = syntheticProgressiveExtractor(config);
+      const controller = new AbortController();
+      const sink = collectingSink();
+      let resume: (() => void) | undefined;
+      const stalled = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      let reader: AbortSignal | undefined;
+      const extractor = {
+        ...inner,
+        async *extractWindows(
+          source: Parameters<typeof inner.extractWindows>[0],
+          opts: ProgressiveExtractionOptions,
+        ): AsyncGenerator<ProgressiveExtractionWindow> {
+          reader = opts.windowSignal;
+          for await (const window of inner.extractWindows(source, opts)) {
+            yield window;
+            await stalled;
+            throw new Error("late reader failure");
+          }
+        },
+      };
+      try {
+        const result = runProgressiveExtraction(
+          extractor,
+          syntheticStreamingSource(config),
+          options(
+            { signal: controller.signal },
+            { ...DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY, maxWallClockMs: 100 },
+          ),
+          sink,
+        );
+        const done = vi.fn();
+        void result.then(done);
+        await vi.advanceTimersByTimeAsync(99);
+        expect(sink.windows).toHaveLength(1);
+        expect(done).not.toHaveBeenCalled();
+        if (reason === "cancelled") controller.abort();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(done).toHaveBeenCalledWith(
+          expect.objectContaining({ stopReason: reason, coverage: "partial", pageCount: 1 }),
+        );
+        expect(reader?.aborted).toBe(true);
+        expect(controller.signal.aborted).toBe(reason === "cancelled");
+        expect(vi.getTimerCount()).toBe(0);
+        const summary = await result;
+        expect(summary.diagnostics).toHaveLength(reason === "timeout" ? 1 : 0);
+      } finally {
+        resume?.();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("still stops a window that makes no progress within the wall-clock bound", async () => {
     const config = { totalPages: 6, pageChars: 5, pagesPerWindow: 1 };

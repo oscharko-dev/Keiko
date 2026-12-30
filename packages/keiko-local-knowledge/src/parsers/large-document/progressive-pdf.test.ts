@@ -1,6 +1,6 @@
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import type { DocumentId, LargeDocumentResourcePolicy } from "@oscharko-dev/keiko-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { KnowledgeLogEvent } from "../../knowledge-log.js";
 import { buildParserOptions } from "../registry.js";
@@ -144,6 +144,49 @@ describe("createProgressivePdfExtractor", () => {
     expect(summary.stopReason).toBe("completed");
     expect(summary.coverage).toBe("complete");
     expect(sink.text()).toBe(pages.join("\n\n"));
+  });
+
+  it("drops a delayed page before OCR when its read deadline has passed", async () => {
+    vi.useFakeTimers();
+    let release: (() => void) | undefined;
+    const doc = fakePdf([""]);
+    const recognize = vi.fn((): Promise<OcrPageResult> =>
+      Promise.resolve({ ok: false, reason: "timeout" }),
+    );
+    const extractor = createProgressivePdfExtractor({
+      loadDocument: () =>
+        Promise.resolve({
+          ...doc,
+          getPage: async (pageNumber) => {
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+            return doc.getPage(pageNumber);
+          },
+        }),
+      ocr: { status: "available", ocrPage: recognize },
+    });
+    try {
+      const sink = collectingSink();
+      const run = runProgressiveExtraction(
+        extractor,
+        SOURCE,
+        options(1, {
+          signal: new AbortController().signal,
+          policy: { ...policy(1), maxWallClockMs: 100 },
+        }),
+        sink,
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      expect(release).toBeDefined();
+      release?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await run).stopReason).toBe("timeout");
+      expect(recognize).not.toHaveBeenCalled();
+      expect(sink.windows).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("indexes a no-text-layer page through an injected OCR capability with page provenance", async () => {
