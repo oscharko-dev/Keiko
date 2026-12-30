@@ -451,7 +451,9 @@ function readSettingsFile(
 ): Source {
   const source = readPackageSettings(
     path,
-    (error) => emitSettingsReadFailure(runId, error),
+    (error) => {
+      emitSettingsReadFailure(runId, error);
+    },
     purpose,
   );
   if (source === undefined) return { state: "absent" };

@@ -586,7 +586,7 @@ export interface CodingToolNativeSettlementFacet {
         call: CodingToolNativeCall,
         kind: VerificationKind,
         resources?: readonly string[],
-      ) => "busy" | void)
+      ) => "busy" | undefined)
     | undefined;
   /** Retire calls left without a terminal event only after the runtime has been reaped. */
   readonly verificationStopped?: () => void;

@@ -6326,13 +6326,13 @@ function prepareNativeEffect(
   classification: OpenCodeNativeActionClassification,
   proof: CodingGitHubReviewProof | undefined,
 ): NativePolicySettlement | undefined {
-  let check: NativeWriteAdmission = "admitted";
+  const verification: { check: NativeWriteAdmission } = { check: "admitted" };
   const write = admitNativeWorkspaceWrite(run, request, classification, () => {
     if (!prepareNativeMcpMutation(run, request, deps, proof)) return false;
-    check = noteAdmittedVerification(run, deps, request);
-    return check === "admitted";
+    verification.check = noteAdmittedVerification(run, deps, request);
+    return verification.check === "admitted";
   });
-  return nativeWriteRefusal(check === "admitted" ? write : check);
+  return nativeWriteRefusal(verification.check === "admitted" ? write : verification.check);
 }
 
 async function settleNativePolicyOutcome(

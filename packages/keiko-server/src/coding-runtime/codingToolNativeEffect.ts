@@ -251,7 +251,7 @@ export function createCodingToolNativeSettlementFacet(
         observers.observeEditOutcome?.({ kind: "applied", changedPaths: input.changedPaths });
       return "counted";
     },
-    verificationAdmitted: (call, kind, resources): "busy" | void => {
+    verificationAdmitted: (call, kind, resources): "busy" | undefined => {
       const key = nativeCallKey(call);
       if (settled.has(key) || refused.has(key)) return "busy";
       return verification.admitted(key, kind, resources);
@@ -290,13 +290,31 @@ interface NativeVerificationTracker {
     key: string,
     kind: VerificationKind,
     resources?: readonly string[],
-  ) => "busy" | void;
+  ) => "busy" | undefined;
   readonly stopped: () => void;
   readonly settled: (
     key: string,
     input: CodingToolNativeSettlementInput,
     refusedByPolicy: boolean,
   ) => void;
+}
+
+function pendingVerification(
+  hooks: CodingToolNativeVerificationHooks,
+  kind: VerificationKind,
+  resources: readonly string[],
+  commitProof: CodingToolNativeCommitProof | undefined,
+): PendingNativeVerification {
+  return {
+    kind,
+    resources,
+    credited: hooks.credited?.(resources, true) ?? [],
+    editRevision: hooks.revision?.(),
+    executed: hooks.admitted?.(),
+    admittedAtMs: checkOrderNowMs(),
+    startedAt: performance.now(),
+    commitProof,
+  };
 }
 
 function scopeOfCheck(digest: string | undefined): { readonly checkScopeDigest?: string } {
@@ -316,27 +334,19 @@ function nativeVerificationTracker(
   const pending = new Map<string, PendingNativeVerification>();
   return {
     owns: (key): boolean => pending.has(key),
-    admitted: (key, kind, resources = []): "busy" | void => {
-      if (hooks === undefined) return;
+    admitted: (key, kind, resources = []): "busy" | undefined => {
+      if (hooks === undefined) return undefined;
       // Never evict an active command to make room for a new check.
       if (pending.size >= NATIVE_SETTLEMENT_MEMORY_MAX || pending.has(key)) return "busy";
       const proof = hooks.commitProof?.();
       if (proof === "busy") return "busy";
       try {
-        pending.set(key, {
-          kind,
-          resources,
-          credited: hooks.credited?.(resources, true) ?? [],
-          editRevision: hooks.revision?.(),
-          executed: hooks.admitted?.(),
-          admittedAtMs: checkOrderNowMs(),
-          startedAt: performance.now(),
-          commitProof: proof,
-        });
+        pending.set(key, pendingVerification(hooks, kind, resources, proof));
       } catch (error) {
         proof?.discard?.();
         throw error;
       }
+      return undefined;
     },
     stopped: (): void => {
       for (const entry of pending.values()) entry.commitProof?.discard?.();

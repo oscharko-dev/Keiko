@@ -1177,10 +1177,10 @@ function runPush(
     if (claim === undefined) return { outcome: "blocked", reason: "authority-denied" };
     // Only the dispatch guard can prove that authority stopped the push. Tracking runs
     // after a successful write and has its own check.
-    let denied = false;
+    const dispatch = { denied: false };
     const beforeRemoteDispatch = (): boolean => {
-      denied ||= !approval.current();
-      return !denied;
+      dispatch.denied ||= !approval.current();
+      return !dispatch.denied;
     };
     const published = await executeGovernedPublish(
       command,
@@ -1196,7 +1196,7 @@ function runPush(
       },
       context.correlationId,
     );
-    if (denied) return { outcome: "blocked", reason: "authority-denied" };
+    if (dispatch.denied) return { outcome: "blocked", reason: "authority-denied" };
     return publishResult(published);
   };
 }

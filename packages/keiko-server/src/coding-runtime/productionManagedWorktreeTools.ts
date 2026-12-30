@@ -2341,6 +2341,16 @@ function reserveCheck(
   return input.verifiedCommitService?.reserveVerification?.(input.workspaceRoot);
 }
 
+function revokedAttempt(
+  input: ProductionManagedWorktreeToolInput,
+  condition: VerificationLivenessRefusal,
+): RefusedAttempt {
+  return {
+    outcome: "refused",
+    result: verificationPortRefusal(input, "verification-authority-revoked", condition),
+  };
+}
+
 /**
  * One whole attempt at the verification effect, extracted so it can be made a second time after an
  * operator's package-script trust decision. Extracting it rather than retrying `runToReport` alone
@@ -2363,10 +2373,8 @@ async function runVerificationAttempt(
   // Built on demand, never in advance: `verificationPortRefusal` EMITS the refusal diagnostic as a
   // side effect, so materialising it up front would report a revoked authority on every attempt
   // that then succeeded.
-  const revoked = (condition: VerificationLivenessRefusal): RefusedAttempt => ({
-    outcome: "refused",
-    result: verificationPortRefusal(input, "verification-authority-revoked", condition),
-  });
+  const revoked = (condition: VerificationLivenessRefusal): RefusedAttempt =>
+    revokedAttempt(input, condition);
   const lease = reserveCheck(input);
   if (lease === "busy") return verificationBusy(input);
   try {
@@ -2387,7 +2395,14 @@ async function runVerificationAttempt(
     const afterRun = verificationLivenessRefusal(input, guard, signal);
     const refused = afterRun === undefined ? withheldAttempt(ranToEnd) : revoked(afterRun);
     if (refused !== undefined) return refusedAfterRun(input, begun, report, ran, refused);
-    const commitProof = await completeCandidateVerification(input, begun, report, guard, signal, ran);
+    const commitProof = await completeCandidateVerification(
+      input,
+      begun,
+      report,
+      guard,
+      signal,
+      ran,
+    );
     return { outcome: "completed", report, admittedAtMs, failureOutput, commitProof };
   } catch (error) {
     const refusal = verificationLivenessRefusal(input, guard, signal);

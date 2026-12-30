@@ -1,3 +1,4 @@
+import type { VerificationAttemptLease } from "../gitDelivery/verifiedCommitTypes.js";
 import {
   answerUnguardedChoice,
   openUnguardedCheckReason,
@@ -7240,7 +7241,7 @@ describe("a native check line proves the staged commit candidate (#3907 AC3)", (
   it("keeps the native check until a delayed red proof settles", async () => {
     const { service, begin, complete } = proofService();
     const release = vi.fn<() => void>();
-    const gate = Promise.withResolvers<boolean>();
+    const gate = deferred<boolean>();
     complete.mockReturnValueOnce(gate.promise);
     const { settlement } = nativeProofFacade({
       ...service,
@@ -7410,9 +7411,9 @@ describe("verification waiting on the operator's package-script trust decision",
       runToReport: () => Promise.resolve(failedVerificationReport()),
       verifiedCommitService: {
         ...service,
-        reserveVerification: () => ({
-          begin: () => Promise.reject(new Error("proof read failed")),
-          release: () => {
+        reserveVerification: (): VerificationAttemptLease => ({
+          begin: (): Promise<never> => Promise.reject(new Error("proof read failed")),
+          release: (): void => {
             order.push("released");
           },
         }),
@@ -7432,8 +7433,9 @@ describe("verification waiting on the operator's package-script trust decision",
       runToReport: () => Promise.reject(new Error("runner failed")),
       verifiedCommitService: {
         ...verificationService(),
-        reserveVerification: () => ({
-          begin: () => Promise.resolve({ kind: "unavailable" as const }),
+        reserveVerification: (): VerificationAttemptLease => ({
+          begin: (): Promise<{ readonly kind: "unavailable" }> =>
+            Promise.resolve({ kind: "unavailable" }),
           release,
         }),
       },
@@ -7445,6 +7447,7 @@ describe("verification waiting on the operator's package-script trust decision",
   it("refuses a governed check before proof or dispatch during commit", async () => {
     const runToReport = vi.fn(() => Promise.resolve(verificationReport("passed")));
     const service = verificationService();
+    const begin = vi.spyOn(service, "beginVerification");
     const facade = verificationFacade({
       records: [],
       runToReport,
@@ -7454,7 +7457,7 @@ describe("verification waiting on the operator's package-script trust decision",
     await expect(facade.execute(verificationCall("during-commit"))).resolves.toMatchObject({
       reasonCode: "checkout-busy",
     });
-    expect(service.beginVerification).not.toHaveBeenCalled();
+    expect(begin).not.toHaveBeenCalled();
     expect(runToReport).not.toHaveBeenCalled();
   });
 

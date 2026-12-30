@@ -33,7 +33,7 @@ import {
 export function verificationCheckout(root: string): string {
   const folder = statSync(root, { bigint: true, throwIfNoEntry: false });
   if (folder === undefined || folder.ino === 0n) return sha256Hex(resolve(root));
-  return sha256Hex(`${gateKey(root)}\0${folder.dev}:${folder.ino}`);
+  return sha256Hex(`${gateKey(root)}\0${String(folder.dev)}:${String(folder.ino)}`);
 }
 
 /** An initial commit has no parent. Every other governed commit must have exactly the recorded parent. */

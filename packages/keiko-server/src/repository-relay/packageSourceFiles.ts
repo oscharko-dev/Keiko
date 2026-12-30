@@ -155,7 +155,7 @@ function readAdmittedSource(path: string, entry: BigIntStats): string | RefusedP
 /** Only an absent initial entry enables a tool default. A failed target stays refused. */
 export function readPackageSettings(
   path: string,
-  report: (error: unknown) => void,
+  reportFailure: (error: unknown) => void,
   purpose: "discovery" | "settings" | "master" = "discovery",
 ): ReturnType<PackageSourceFileReader> {
   let entry: BigIntStats;
@@ -164,21 +164,23 @@ export function readPackageSettings(
   } catch (error) {
     const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
     if (code === "ENOENT" || (purpose === "discovery" && code === "ENOTDIR")) return undefined;
-    report(error);
+    reportFailure(error);
     return REFUSED_PACKAGE_SOURCE_FILE;
   }
   try {
     if (entry.isSymbolicLink() && purpose === "master") return REFUSED_PACKAGE_SOURCE_FILE;
     return readAdmittedSource(path, entry);
   } catch (error) {
-    report(error);
+    reportFailure(error);
     return REFUSED_PACKAGE_SOURCE_FILE;
   }
 }
 
 export function packageSourceFileReader(correlationId?: string): PackageSourceFileReader {
   return (path) =>
-    readPackageSettings(path, (error) => emitPackageSourceReadFailure(correlationId, error));
+    readPackageSettings(path, (error) => {
+      emitPackageSourceReadFailure(correlationId, error);
+    });
 }
 
 function emitPackageSourceReadFailure(correlationId: string | undefined, error: unknown): void {

@@ -125,7 +125,9 @@ vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal
     await importOriginal<typeof import("@oscharko-dev/keiko-tools/internal/git-mutation")>();
   return {
     ...actual,
-    createNodeGitMutationAdapter: (deps: Parameters<typeof actual.createNodeGitMutationAdapter>[0]) =>
+    createNodeGitMutationAdapter: (
+      deps: Parameters<typeof actual.createNodeGitMutationAdapter>[0],
+    ): ReturnType<typeof actual.createNodeGitMutationAdapter> =>
       actual.createNodeGitMutationAdapter({
         ...deps,
         spawn: (command, args, settings) => {
@@ -140,7 +142,8 @@ vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal
           Object.assign(child, { stdin: pending });
           void enter().then(
             () => pending.pipe(stdin),
-            (error: Error) => pending.destroy(error),
+            (error: unknown) =>
+              pending.destroy(error instanceof Error ? error : new Error(String(error))),
           );
           return child;
         },
@@ -463,6 +466,12 @@ function sharedHeadReservation(): {
         ? undefined
         : admission.reserveBranchChange({ runId: owner.runId, workspaceRoot: root }),
   };
+}
+
+async function proposedId(service: {
+  readonly propose: (message: string) => Promise<{ readonly proposalId?: string } | undefined>;
+}): Promise<string> {
+  return (await service.propose("feat: x"))?.proposalId ?? "";
 }
 
 describe("verified commit ownership of a shared HEAD", () => {
@@ -1307,7 +1316,7 @@ describe("verified Code-task commit service", () => {
       const id = await verifiedProposal(alias);
       const approval = await claim(id);
       let attempted: ReturnType<typeof peer.beginVerification> | undefined;
-      refDispatch.enter = () => {
+      refDispatch.enter = (): ReturnType<NonNullable<typeof refDispatch.enter>> => {
         attempted = peer.beginVerification();
         return attempted;
       };
@@ -1406,12 +1415,12 @@ describe("verified Code-task commit service", () => {
         const tests = ticketOf(await peer.beginVerification());
         if (tests === undefined) throw new Error("peer ticket missing");
         await verify(lint());
-        const id = (await service.propose("feat: x"))?.proposalId ?? "";
+        const id = await proposedId(service);
         const approval = mode === "Ask" ? await claim(id) : undefined;
         const head = git(["rev-parse", "HEAD"]);
         // Publish at the actual update-ref spawn seam. The ref still has its expected old value.
         let failed: Promise<boolean> | undefined;
-        refDispatch.enter = () => {
+        refDispatch.enter = (): ReturnType<NonNullable<typeof refDispatch.enter>> => {
           failed = peer.completeVerification(tests, redReport({ kind: "test" }));
           return failed;
         };

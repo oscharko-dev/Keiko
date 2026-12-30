@@ -879,13 +879,15 @@ class VerifiedCommitController implements VerifiedCommitService {
 
   private async issueTicket(root: string): Promise<VerificationTicketOutcome> {
     const run = this.options.context();
-    if (run === undefined || verificationCheckout(run.workspace.root) !== verificationCheckout(root))
+    if (
+      run === undefined ||
+      verificationCheckout(run.workspace.root) !== verificationCheckout(root)
+    )
       return { kind: "unavailable" };
     // An unclean read always carries its paths; the empty set only types the impossible absence.
     this.invalidate();
     const context = this.context();
-    if (context === undefined || context.workspace.root !== run.workspace.root)
-      return { kind: "unavailable" };
+    if (context?.workspace.root !== run.workspace.root) return { kind: "unavailable" };
     const identity = {
       runId: context.runId,
       correlationId: context.correlationId,
@@ -1638,9 +1640,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     const { context, binding } = proposal;
     const reserve = this.options.reserveCheckoutMutation;
     return withReservedCodingCheckout(context.workspace.root, reserve, async (admitted, root) => {
-      const release = admitted
-        ? this.openFailures.admitCommit(gateKey(root))
-        : undefined;
+      const release = admitted ? this.openFailures.admitCommit(gateKey(root)) : undefined;
       if (release === undefined) return this.record(context, binding, "blocked", "checkout-busy");
       try {
         return await execute({
