@@ -1236,6 +1236,48 @@ describe("memory learning passes", () => {
     expect(learned(deps, chat)).toHaveLength(9);
   });
 
+  it.each(["deleted", "disabled", "re-enabled"] as const)(
+    "rechecks the source between turns of one answer when %s",
+    async (change) => {
+      const learner = promptLearner();
+      const deps = makeDeps({ modelPortFactory: () => learner.port });
+      const chat = makeChat(deps);
+      writeTurn(deps, chat, "I use Vim.");
+      writeTurn(deps, chat, "I live in Berlin.");
+      const store = deps.store.memoryLearning;
+      if (store === undefined) throw new Error("learning store missing");
+      const advance = store.advance.bind(store);
+      vi.spyOn(store, "advance").mockImplementationOnce((id, position) => {
+        advance(id, position);
+        if (change === "deleted") deps.store.deleteChat(id);
+        else {
+          deps.store.writeMemoryPersonSetting(false);
+          if (change === "re-enabled") deps.store.writeMemoryPersonSetting(true);
+        }
+      });
+      await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+      expect(windowTurns(learner.prompts[0] ?? "")).toHaveLength(2);
+      expect(bodies(deps, chat)).toEqual(["I use Vim."]);
+      if (change === "deleted") expect(store.readPosition(chat.chatId)).toBeUndefined();
+      else expect(store.listChatsWithPending(1)).toEqual([]);
+    },
+  );
+
+  it("discards the open answer when its Chat disappears during the learner call", async () => {
+    const learner = promptLearner((prompt) => {
+      deps.store.deleteChat(chat.chatId);
+      return salienceAnswer(prompt);
+    });
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I use Vim.");
+    writeTurn(deps, chat, "I live in Berlin.");
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(learner.prompts).toHaveLength(1);
+    expect(bodies(deps, chat)).toEqual([]);
+    expect(deps.store.memoryLearning?.readPosition(chat.chatId)).toBeUndefined();
+  });
+
   it("never sends a memory-off turn or one the secret floor keeps back in a window", async () => {
     const learner = promptLearner();
     const deps = makeDeps({ modelPortFactory: () => learner.port });

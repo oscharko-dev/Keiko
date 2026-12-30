@@ -664,6 +664,7 @@ interface LearningTrace {
   readonly seen: ReadonlyMap<MemoryId, SeenFact>;
   // A pending turn only: whether a Forget written after it in the same Chat names the fact.
   readonly erasedLater?: ((record: MemoryRecord) => boolean) | undefined;
+  readonly sourceAvailable?: (() => boolean) | undefined;
 }
 
 function recordLearningConfirmation(
@@ -1272,7 +1273,12 @@ async function persistSalienceActions(
   // One outcome after the other: a supersession must see what the previous outcome stored.
   const persistFrom = async (index: number): Promise<void> => {
     const outcome = outcomes[index];
-    if (outcome === undefined || !memoryEffectivelyEnabled(deps)) return;
+    if (
+      outcome === undefined ||
+      !memoryEffectivelyEnabled(deps) ||
+      trace.sourceAvailable?.() === false
+    )
+      return;
     const persisted = await settleCandidate(deps, outcome, vault, trace);
     if (persisted.action !== null) actions.push(persisted.action);
     tallyDisposition(summary, persisted.disposition);
@@ -1328,6 +1334,7 @@ interface SalienceCaptureInputs extends TurnSalienceInputs {
   readonly sourceSurface?: CaptureContext["sourceSurface"];
   readonly surface: SalienceCaptureSurface;
   readonly erasedLater?: ((record: MemoryRecord) => boolean) | undefined;
+  readonly sourceAvailable?: (() => boolean) | undefined;
 }
 
 type SalienceCaptureRun =
@@ -1357,7 +1364,9 @@ async function runSalienceCapture(
     inputs,
   );
   inputs.signal.throwIfAborted();
-  if (!memoryTurnEnabled(deps, request.memory)) return { kind: "captured", actions: [] };
+
+  if (!memoryTurnEnabled(deps, request.memory) || inputs.sourceAvailable?.() === false)
+    return { kind: "captured", actions: [] };
   if (extraction.kind === "unavailable") return { kind: "unavailable" };
   if (extraction.kind === "refused") {
     recordTurnCaptureRefusal(deps, decisionTrace, context, captureContext.nowMs, extraction.reason);
@@ -1367,20 +1376,27 @@ async function runSalienceCapture(
   for (const reason of refusals) {
     recordTurnCaptureRefusal(deps, decisionTrace, context, captureContext.nowMs, reason);
   }
-  const { actions, summary } = await persistSalienceActions(deps, vault, outcomes, {
-    surface,
-    mode,
-    correlationId,
-    sourceMessageCount: request.sourceMessageId === undefined ? 0 : 1,
-    sourceMessageId: request.sourceMessageId,
-    sourcePosition: inputs.sourcePosition,
-    conversationId: context.conversationId,
-    scopes: conversationMemoryScopes(context),
-    signal: inputs.signal,
-    statement: request.content,
-    seen,
-    erasedLater: inputs.erasedLater,
-  });
+  const { actions, summary } = await persistSalienceActions(
+    deps,
+    vault,
+    outcomes,
+    {
+      surface,
+      mode,
+      correlationId,
+      sourceMessageCount: request.sourceMessageId === undefined ? 0 : 1,
+      sourceMessageId: request.sourceMessageId,
+      sourcePosition: inputs.sourcePosition,
+      sourceAvailable: inputs.sourceAvailable,
+      conversationId: context.conversationId,
+      scopes: conversationMemoryScopes(context),
+      signal: inputs.signal,
+      statement: request.content,
+      seen,
+      erasedLater: (record) =>
+        inputs.sourceAvailable?.() === false || inputs.erasedLater?.(record) === true,
+    },
+  );
   if (outcomes.length > 0) logSettlement(deps, mode, summary, request, correlationId);
   return { kind: "captured", actions };
 }
@@ -1420,6 +1436,7 @@ export interface StoredLearningTurn {
   readonly sourcePosition?: MemoryLearningPosition | undefined;
   /** Whether a Forget the person wrote later in the same Chat, still waiting, names a fact. */
   readonly erasedLater?: ((record: MemoryRecord) => boolean) | undefined;
+  readonly sourceAvailable?: (() => boolean) | undefined;
 }
 
 /**
@@ -1495,6 +1512,7 @@ export async function learnStoredTurn(
       parentCorrelationId: turn.parentCorrelationId,
       sourcePosition: turn.sourcePosition,
       erasedLater: turn.erasedLater,
+      sourceAvailable: turn.sourceAvailable,
       signal,
       window,
     });

@@ -269,6 +269,7 @@ function mayJoinWindow(
   return (
     turn.user.mark !== undefined &&
     turn.user.learningSuppressed !== true &&
+    deps.store.memoryLearning?.mayStillLearn(turn.user.id) === true &&
     mayLearnInWindow(deps, stored)
   );
 }
@@ -833,8 +834,10 @@ export class MemoryLearningRuntime {
     const [turn, ...rest] = turns;
     if (turn === undefined) return "done";
     if (scope.signal.aborted) return "cancelled";
+    if (this.deps.store.findChatById(chat.id) === undefined) return "done";
     const outcome = await this.learnTurn(turn, rest, chat.selectedModel, scope, windows);
     if (outcome !== "done") return outcome;
+    if (this.deps.store.findChatById(chat.id) === undefined) return "done";
     store.advance(chat.id, turn.end);
     return this.learnTurns(store, chat, rest, scope, windows);
   }
@@ -861,6 +864,7 @@ export class MemoryLearningRuntime {
       correlationId: turn.correlationId,
       parentCorrelationId: passId,
       sourcePosition: turn.user.position,
+      sourceAvailable: () => this.deps.store.memoryLearning?.mayStillLearn(turn.user.id) === true,
     };
   }
 
@@ -941,6 +945,9 @@ export class MemoryLearningRuntime {
       tally,
     );
     if (forget !== undefined) return forget;
+    // A buffered mark may have been suppressed by an off/on cycle. Erasures still run above.
+    if (!this.deps.store.memoryLearning?.mayStillLearn(turn.user.id))
+      return countMemoryOffTurn(tally);
     const switchedOff = memorySwitchOutcome(this.deps, turn, tally);
     if (switchedOff !== undefined) return switchedOff;
     const stored = {
@@ -950,6 +957,8 @@ export class MemoryLearningRuntime {
     const window = await this.windowFor(turn, stored, following, scope, windows);
     if (window === "failed") return this.settleFailedTurn(turn, tally);
     if (typeof window === "string") return window;
+    if (!this.deps.store.memoryLearning.mayStillLearn(turn.user.id))
+      return countMemoryOffTurn(tally);
     const learning = await learnStoredTurn(this.deps, stored, signal, window);
     return this.settleTurn(turn, learning, tally);
   }
