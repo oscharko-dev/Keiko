@@ -37,6 +37,12 @@ The first release under this policy is 1.6.0, whatever its content; derivation a
 The release-cut pull request sets the version with `npm run set-version -- <version>`; after it
 merges, the release tag is assigned automatically, and nobody tags by hand.
 
+The README shows Latest and Next side by side. Both versions come from npm, and "Download Latest"
+follows GitHub. After a `next` publication, run `node scripts/update-readme-next-link.mjs` and take
+the change into the next pull request: it moves "Download Next" only to a release that is public and
+has its downloads. Give that GitHub Release the title `Keiko <version> (Next)`, and remove the suffix
+from the release it replaces.
+
 ## Release train
 
 - A release train leaves at most once a week from `dev`, when `dev` holds finished, reviewed work
