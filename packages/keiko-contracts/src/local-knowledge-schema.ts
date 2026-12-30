@@ -8,7 +8,7 @@
 // --------------------
 //   * `LOCAL_KNOWLEDGE_SCHEMA_VERSION` (string `"1"`, from `local-knowledge.ts`) pins the
 //     *in-memory* type-contract surface. A breaking type change adds a new literal member.
-//   * `LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION` (integer `38`, here) pins the *on-disk* DDL and is
+//   * `LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION` (integer `37`, here) pins the *on-disk* DDL and is
 //     stored via `PRAGMA user_version`. The two evolve independently — a new column with a
 //     non-breaking JS-side mapping bumps only the DB version; a contract-breaking type
 //     addition bumps only the string version.
@@ -46,7 +46,7 @@
 //   migration below v33) keeps running exactly as before: batched with its neighbors in the
 //   shared migration transaction, foreign keys enforced throughout.
 
-export const LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION = 38 as const;
+export const LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION = 37 as const;
 
 // ─── DDL statements (applied in declared order) ──────────────────────────────────
 // node:sqlite from Node 22 ships SQLite ≥ 3.45 which supports `STRICT`. Each statement is
@@ -764,22 +764,6 @@ END;
 // mix two embedding spaces in one pod. The cutover writes the pod's new identity before it moves
 // the shadow rows in, so its own inserts pass. A vector of no existing pod is left to the lineage
 // foreign keys, which refuse it.
-const VECTOR_IDENTITY_MISMATCH_V35 = `
-  WHEN EXISTS (
-    SELECT 1 FROM capsules AS c
-    WHERE c.id = new.capsule_id
-      AND (
-        c.embedding_model_provider <> new.embedding_model_provider
-        OR c.embedding_model_id <> new.embedding_model_id
-        OR c.vector_dimensions <> new.vector_dimensions
-      )
-  )
-  BEGIN
-    SELECT RAISE(ABORT, 'vector embedding identity differs from its pod');
-  END;
-`.trim();
-
-// SQLite IS NOT distinguishes absent optional components from populated ones.
 const VECTOR_IDENTITY_MISMATCH = `
   WHEN EXISTS (
     SELECT 1 FROM capsules AS c
@@ -788,12 +772,6 @@ const VECTOR_IDENTITY_MISMATCH = `
         c.embedding_model_provider <> new.embedding_model_provider
         OR c.embedding_model_id <> new.embedding_model_id
         OR c.vector_dimensions <> new.vector_dimensions
-        OR c.embedding_model_revision IS NOT new.embedding_model_revision
-        OR c.embedding_normalization IS NOT new.embedding_normalization
-        OR c.embedding_instruction_version IS NOT new.embedding_instruction_version
-        OR c.embedding_space_fingerprint IS NOT new.embedding_space_fingerprint
-        OR c.embedding_dimensions_param IS NOT new.embedding_dimensions_param
-        OR c.vector_metric IS NOT new.vector_metric
       )
   )
   BEGIN
@@ -801,7 +779,6 @@ const VECTOR_IDENTITY_MISMATCH = `
   END;
 `.trim();
 
-const CREATE_VECTORS_IDENTITY_INSERT_GUARD_V35 = `CREATE TRIGGER vectors_identity_bi BEFORE INSERT ON vectors\n${VECTOR_IDENTITY_MISMATCH_V35}`;
 const CREATE_VECTORS_IDENTITY_INSERT_GUARD = `CREATE TRIGGER vectors_identity_bi BEFORE INSERT ON vectors\n${VECTOR_IDENTITY_MISMATCH}`;
 
 // A chunk whose indexed text is rewritten in place (its contextual prefix) makes any shadow vector
@@ -814,7 +791,6 @@ CREATE TRIGGER chunks_text_stales_shadow AFTER UPDATE OF augmented_text, context
   END;
 `.trim();
 
-const CREATE_VECTORS_IDENTITY_UPDATE_GUARD_V35 = `CREATE TRIGGER vectors_identity_bu BEFORE UPDATE ON vectors\n${VECTOR_IDENTITY_MISMATCH_V35}`;
 const CREATE_VECTORS_IDENTITY_UPDATE_GUARD = `CREATE TRIGGER vectors_identity_bu BEFORE UPDATE ON vectors\n${VECTOR_IDENTITY_MISMATCH}`;
 
 const CREATE_PARSER_DIAGNOSTICS = `
@@ -1791,8 +1767,8 @@ export const KNOWLEDGE_CAPSULE_MIGRATIONS: readonly KnowledgeCapsuleMigration[] 
       "live vector whose embedding identity differs from its pod's is refused by trigger, so a " +
       "job or restore racing the cutover can never mix two embedding spaces in one pod.",
     up: [
-      CREATE_VECTORS_IDENTITY_INSERT_GUARD_V35,
-      CREATE_VECTORS_IDENTITY_UPDATE_GUARD_V35,
+      CREATE_VECTORS_IDENTITY_INSERT_GUARD,
+      CREATE_VECTORS_IDENTITY_UPDATE_GUARD,
       CREATE_VECTORS_SHADOW,
       CREATE_VECTORS_SHADOW_CAPSULE_DOCUMENT_INDEX,
       CREATE_VECTORS_SHADOW_CHUNK_INDEX,
@@ -1814,16 +1790,6 @@ export const KNOWLEDGE_CAPSULE_MIGRATIONS: readonly KnowledgeCapsuleMigration[] 
     version: 37,
     reason: "Look up a parsed unit's chunks directly when replacing or removing a document.",
     up: [CREATE_CHUNKS_CAPSULE_PARSED_UNIT_INDEX],
-  },
-  {
-    version: 38,
-    reason: "Enforce all embedding identity components on live vector inserts and updates.",
-    up: [
-      "DROP TRIGGER vectors_identity_bi;",
-      "DROP TRIGGER vectors_identity_bu;",
-      CREATE_VECTORS_IDENTITY_INSERT_GUARD,
-      CREATE_VECTORS_IDENTITY_UPDATE_GUARD,
-    ],
   },
 ] as const;
 

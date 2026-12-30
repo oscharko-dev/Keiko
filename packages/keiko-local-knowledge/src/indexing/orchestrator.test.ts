@@ -1932,8 +1932,6 @@ describe("runIndexingJob — embedding capability preflight", () => {
     // The last vector of the first space leaves: the pod follows the vectors it still has.
     expect(await index("moved", "beta.txt")).not.toBe(first);
     // A vector without a fingerprint names no space, so it moves nothing.
-    // Reproduce pre-guard data under the schema that permitted it.
-    fixture.store._internal.db.exec("DROP TRIGGER vectors_identity_bu");
     fixture.store._internal.db.exec("UPDATE vectors SET embedding_space_fingerprint = NULL");
     expect(
       settleEmbeddingSpacePin(fixture.store, fixture.capsuleId, { jobId: "settle" }),

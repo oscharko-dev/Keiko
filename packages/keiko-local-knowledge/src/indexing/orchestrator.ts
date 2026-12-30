@@ -161,10 +161,6 @@ import {
   replacePodIndexModel,
   SEARCH_MODEL_CHANGED_CODE,
   storedVectorOf,
-  hasMatchingVector,
-  sameTarget,
-  VECTOR_MODEL_MISMATCH_SQL,
-  vectorModelBindings,
   type PodIndexReplacement,
 } from "../embedding-migration.js";
 import { holdPodForIndexing, isPodBeingIndexed, waitUntilPodIsIdle } from "./active-runs.js";
@@ -593,21 +589,24 @@ function storeInWork(state: RunState, documentId: DocumentId): KnowledgeStore {
   return state.stagedVersions.get(String(documentId))?.store ?? state.options.store;
 }
 
-// A fingerprint refresh stages new vectors beside the previous space until publication.
 // Legacy stores may still carry vectors from an earlier model. The in-place repair path filters
 // them on restore; an incompatible index cannot be the version kept live during replacement.
 function liveVectorsMatchModel(state: RunState, documentId: DocumentId): boolean {
   const { db } = state.options.store._internal;
+  const { provider, modelId, vectorDimensions } = state.capsule.embeddingModelIdentity;
   return (
     db
       .prepare(
         `SELECT 1 FROM vectors WHERE capsule_id = :capsule AND document_id = :document
-     AND (${VECTOR_MODEL_MISMATCH_SQL}) LIMIT 1`,
+       AND (embedding_model_provider <> :provider OR embedding_model_id <> :model
+         OR vector_dimensions <> :dimensions) LIMIT 1`,
       )
       .get({
         capsule: String(state.capsule.id),
         document: String(documentId),
-        ...vectorModelBindings(state.capsule.embeddingModelIdentity),
+        provider,
+        model: modelId,
+        dimensions: vectorDimensions,
       }) === undefined
   );
 }
@@ -944,35 +943,47 @@ interface ParkedVersion {
 // moved the pod to another model may meet a snapshot whose vectors are still of the old one; the
 // schema refuses those (#4821), and the restored document is left without vectors for the next
 // re-index instead of mixing two embedding spaces in one pod.
-function podIsMoved(state: RunState): boolean {
-  const pod = getCapsule(state.options.store, state.capsule.id);
-  return (
-    pod === undefined ||
-    !sameTarget(state.capsule.embeddingModelIdentity, pod.embeddingModelIdentity)
-  );
+interface PodModelRow {
+  readonly p: string;
+  readonly m: string;
+  readonly d: number;
 }
 
-function matchesVectorIdentity(row: RawTableRow, identity: EmbeddingModelIdentity): boolean {
-  const values = vectorModelBindings(identity);
-  return (
-    row.embedding_model_provider === values.provider &&
-    row.embedding_model_id === values.model &&
-    Number(row.vector_dimensions) === values.dimensions &&
-    row.vector_metric === values.vectorMetric &&
-    row.embedding_model_revision === values.modelRevision &&
-    row.embedding_normalization === values.normalization &&
-    row.embedding_instruction_version === values.instructionVersion &&
-    row.embedding_space_fingerprint === (identity.embeddingSpaceFingerprint ?? null) &&
-    row.embedding_dimensions_param === values.dimensionsParam
-  );
+function readPodModel(db: DatabaseSync, capsuleId: KnowledgeCapsuleId): PodModelRow | undefined {
+  return db
+    .prepare(
+      "SELECT embedding_model_provider AS p, embedding_model_id AS m, vector_dimensions AS d FROM capsules WHERE id = :c",
+    )
+    .get({ c: String(capsuleId) }) as PodModelRow | undefined;
+}
+
+// True when an embedding-model change moved the pod onto another model while this run was going.
+// The run's snapshot then belongs to a model the pod no longer uses, and the document's current rows
+// (written by the change) are newer than anything the run could restore.
+function podMovedSinceRunStart(state: RunState, pod: PodModelRow | undefined): boolean {
+  if (pod === undefined) return true;
+  const pinned = state.capsule.embeddingModelIdentity;
+  return pod.p !== pinned.provider || pod.m !== pinned.modelId || pod.d !== pinned.vectorDimensions;
+}
+
+function podIsMoved(state: RunState): boolean {
+  const { db } = state.options.store._internal;
+  return podMovedSinceRunStart(state, readPodModel(db, state.capsule.id));
 }
 
 function* vectorsOfCurrentModel(
-  identity: EmbeddingModelIdentity,
+  pod: PodModelRow | undefined,
   vectors: Iterable<RawTableRow>,
 ): Generator<RawTableRow> {
+  if (pod === undefined) return;
   for (const row of vectors) {
-    if (matchesVectorIdentity(row, identity)) yield row;
+    if (
+      row.embedding_model_provider === pod.p &&
+      row.embedding_model_id === pod.m &&
+      Number(row.vector_dimensions) === pod.d
+    ) {
+      yield row;
+    }
   }
 }
 
@@ -1006,10 +1017,11 @@ function writeRestoredRows(
   reason: RestoreReason,
 ): number | undefined {
   const db = state.options.store._internal.db;
+  const pod = readPodModel(db, state.capsule.id);
   // Checked before the DELETE, whose cascade would otherwise remove the vectors the change wrote.
-  if (podIsMoved(state)) return undefined;
+  if (podMovedSinceRunStart(state, pod)) return undefined;
   const vectorCount = writeDocumentVersion(db, state.capsule.id, documentId, snapshot, {
-    vectors: vectorsOfCurrentModel(state.capsule.embeddingModelIdentity, snapshot.vectors),
+    vectors: vectorsOfCurrentModel(pod, snapshot.vectors),
     ...(reason === "failed" ? { status: "failed" } : {}),
   });
   invalidateVectorIndexStateForCapsules(db, [state.capsule.id]);
@@ -1229,7 +1241,13 @@ function storedVectorReader(
   const { id } = state.capsule;
   return {
     storedVector: (chunk) => storedVectorOf(store, chunk, identity),
-    hasStoredVector: (chunkId): boolean => hasMatchingVector(store, id, chunkId, identity),
+    hasStoredVector: (chunkId): boolean =>
+      store._internal.db
+        .prepare(
+          "SELECT 1 FROM vectors WHERE capsule_id = ? AND chunk_id = ? " +
+            "AND embedding_space_fingerprint IS ?",
+        )
+        .get(id, chunkId, identity.embeddingSpaceFingerprint ?? null) !== undefined,
   };
 }
 
@@ -4836,7 +4854,7 @@ function embeddingPreflightSuccess(
     logPreflightIdentityRejected(state, result.identity);
     return { code: "INCOMPATIBLE_EMBEDDING_IDENTITY", message: compatibility.safeMessage };
   }
-  if (!sameTarget(state.capsule.embeddingModelIdentity, compatibility.identity)) {
+  if (embeddingIdentityChanged(state.capsule.embeddingModelIdentity, compatibility.identity)) {
     adoptPreflightIdentity(state, compatibility.identity, "embedding.preflight.identity-refreshed");
   }
   return undefined;
@@ -4856,6 +4874,23 @@ function embeddingPreflightFailure(
         : "EMBEDDING_ADAPTER_FAILED",
     message: result.safeMessage,
   };
+}
+
+function embeddingIdentityChanged(
+  stored: EmbeddingModelIdentity,
+  current: EmbeddingModelIdentity,
+): boolean {
+  return (
+    stored.provider !== current.provider ||
+    stored.modelId !== current.modelId ||
+    stored.modelRevision !== current.modelRevision ||
+    stored.vectorDimensions !== current.vectorDimensions ||
+    stored.vectorMetric !== current.vectorMetric ||
+    stored.normalization !== current.normalization ||
+    stored.instructionVersion !== current.instructionVersion ||
+    stored.embeddingSpaceFingerprint !== current.embeddingSpaceFingerprint ||
+    stored.dimensionsParam !== current.dimensionsParam
+  );
 }
 
 // A THROWN preflight is the worst case for an operator: the adapter did not answer with a

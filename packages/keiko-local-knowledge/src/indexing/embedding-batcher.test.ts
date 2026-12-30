@@ -874,7 +874,6 @@ describe("embedChunkBatch — array-batch port (#189 GRD-004)", () => {
       dimensionsParam: DEFAULT_EMBEDDING.vectorDimensions,
       normalization: "none",
     };
-    writeCapsuleEmbeddingIdentity(store._internal.db, seeded.capsuleId, pinnedIdentity, 1);
     const requests: Parameters<NonNullable<OpenAIEmbeddingAdapter["requestBatch"]>>[0][] = [];
     const adapter: OpenAIEmbeddingAdapter = {
       endpoint: "https://example.test/v1",
