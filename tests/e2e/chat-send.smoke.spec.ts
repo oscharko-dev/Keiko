@@ -1,3 +1,4 @@
+import { cleanChatProjects } from "./support/chat-project-cleanup.js";
 import { directStreamSlotNames } from "../../packages/keiko-ui/src/lib/browser-stream-slots.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
@@ -114,17 +115,17 @@ async function seedChatWindow(page: Page, chat: ChatResponse["chat"]): Promise<v
 // This server outlives the browser context. Retire the registered project before removing
 // its directory so the next New Chat cannot open a missing workspace.
 test.afterEach(async ({ request }): Promise<void> => {
-  for (const root of tempProjects.splice(0)) {
-    try {
+  await cleanChatProjects(
+    tempProjects.splice(0),
+    async (root) => {
       const removed = await request.delete("/api/projects", {
         params: { path: root },
         headers: { ...MUTATION_HEADERS, "Content-Type": "application/json" },
       });
       expect(removed.status(), await removed.text()).toBe(204);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
+    },
+    (root) => rmSync(root, { recursive: true, force: true }),
+  );
 });
 
 async function connectedReadMetadataChat(request: APIRequestContext): Promise<{
