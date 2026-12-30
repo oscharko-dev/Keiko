@@ -177,6 +177,20 @@ describe("the parts of the security mutation scope", () => {
     expect(testFiles.length).toBeGreaterThan(0);
   });
 
+  it("bounds the hosted debug workers and keeps every debug source whole on one machine", () => {
+    const strict = MUTATION_PARTS.filter((part) => part.config === DEBUG_LAUNCH_CONFIG);
+    const configs = strict.map((part) => partConfig(part));
+    const original = config(DEBUG_LAUNCH_CONFIG);
+    expect(configs.flatMap(({ mutate }) => mutate).toSorted()).toEqual(original.mutate.toSorted());
+    for (const settings of configs) {
+      expect(settings.concurrency).toBe("50%");
+      expect(settings.testFiles).toEqual(original.testFiles);
+      const weight = (files) =>
+        files.reduce((total, file) => total + readFileSync(file, "utf8").length, 0);
+      expect(weight(settings.mutate) * 4).toBeLessThan(weight(original.mutate));
+    }
+  });
+
   it("deals the sources of an area to its machines by size", () => {
     const bytes = { a: 1, b: 9, c: 5, d: 5, e: 2 };
     const settings = JSON.stringify({ mutate: Object.keys(bytes), testFiles: [] });
@@ -341,6 +355,25 @@ describe("security mutation suite runner", () => {
     writeReport("stores-1", reportOf([]));
     expect(run("--verdict")).toBe(NOT_MEASURED);
   });
+
+  it.each(["missing file", "empty mutant list", "wrong part"])(
+    "blocks both ratchets on incomplete debug evidence (%s)",
+    (gap) => {
+      expect(run()).toBe(0);
+      spawn.mockClear();
+      const id = "debug-launch-3";
+      const report = config(join(root, partReport(id)));
+      const sources = Object.keys(report.files);
+      expect(sources.length).toBeGreaterThan(1);
+      if (gap === "missing file")
+        report.files = Object.fromEntries(Object.entries(report.files).slice(1));
+      if (gap === "empty mutant list") report.files[sources[0]].mutants = [];
+      if (gap === "wrong part") writeReport("debug-launch-2", report);
+      writeReport(id, report);
+      expect(run("--verdict")).toBe(NOT_MEASURED);
+      expect(ratchets()).toEqual([]);
+    },
+  );
 
   it("calls a part green that measured, whatever it found", () => {
     expect(run("--part", "authority")).toBe(0);
