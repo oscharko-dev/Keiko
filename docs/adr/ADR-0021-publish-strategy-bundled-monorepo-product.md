@@ -106,7 +106,7 @@ lockfile owner, retaining required or optional reachability; a required origin w
 exception contains the five Java parser ancestors, not the complete third-party runtime closure.
 The three Sigstore TUF ancestors (`@sigstore/tuf`, `tuf-js`, `@tufjs/models`) of the reviewed
 `minimatch` pin left it on 2026-12-10 (#4668): `@tufjs/models` 5.0.3 declares `minimatch ^11.0.9`
-itself, which the lockfile's 11.0.10 satisfies, so no override rewrites that edge and the chain is
+itself, which the lockfile's 11.0.25 satisfies, so no override rewrites that edge and the chain is
 an unchanged registry dependency again. A consumer resolves the newest 11.x for it; only a tree that
 already holds 11.0.9 could reuse it, the same residual as for every other registry dependency. The planner accepts only exact pins
 selected by the reviewed lockfile: a flat `name` key, or a `name@range` key whose range covers every version the original
