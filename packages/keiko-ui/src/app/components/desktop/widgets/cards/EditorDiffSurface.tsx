@@ -31,6 +31,7 @@ import {
   ensureMonacoLanguages,
   ensureMonacoRuntime,
 } from "./editorMonacoRuntime";
+import { useTranslate } from "@/lib/i18n";
 import { clientErrorSummary } from "@/lib/client-error-summary";
 
 // F29: a code-owned runtime notice. The activity log admits exactly this shape, so it names how many
@@ -107,6 +108,14 @@ export function resolveLoadState(
 }
 
 export default function EditorDiffSurface(props: EditorDiffSurfaceProps): ReactElement {
+  const t = useTranslate();
+  const paneLabels = useMemo(
+    (): { original: string; modified: string } => ({
+      original: t("editor.diff.original"),
+      modified: t("editor.diff.modified"),
+    }),
+    [t],
+  );
   const runtime = ensureMonacoRuntime();
   const onRuntimeError = props.onRuntimeError;
   const languages = useMemo(
@@ -139,12 +148,12 @@ export default function EditorDiffSurface(props: EditorDiffSurfaceProps): ReactE
           setLanguagesReady(true);
         }
       });
-    return () => {
+    return (): void => {
       cancelled = true;
     };
   }, [languageKey, languages, onRuntimeError, runtime.supported]);
 
   const loadState = resolveLoadState(runtime, languagesReady, props.loadState);
 
-  return <KeikoDiffEditor {...props} loadState={loadState} />;
+  return <KeikoDiffEditor {...props} paneLabels={paneLabels} loadState={loadState} />;
 }

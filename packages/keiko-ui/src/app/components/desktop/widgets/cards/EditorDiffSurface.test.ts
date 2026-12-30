@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { render } from "@testing-library/react";
+import { type I18nTranslate, loadLocaleMessages, translate } from "@/lib/i18n";
 import { describe, expect, it, vi } from "vitest";
 import type { PatchPreviewSource } from "@oscharko-dev/keiko-editor";
 import type {
@@ -6,7 +9,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 
 import type { EditorRuntimeStatus, KeikoEditorLoadState } from "@oscharko-dev/keiko-editor";
-import {
+import EditorDiffSurface, {
+  type EditorDiffSurfaceProps,
   buildWorkspaceReplacePatchModel,
   diffLanguageLoadNotice,
   resolveLoadState,
@@ -17,10 +21,38 @@ import {
 // dynamic import — never usable under jsdom). Only the default-exported component uses it; the pure
 // `buildWorkspaceReplacePatchModel` under test does not. Mock it out so the module loads without it.
 vi.mock("./editorMonacoRuntime", () => ({
-  areMonacoLanguagesReady: () => true,
-  ensureMonacoLanguages: () => Promise.resolve(),
-  ensureMonacoRuntime: () => ({ supported: false, message: "unsupported in tests" }),
+  areMonacoLanguagesReady: (): boolean => true,
+  ensureMonacoLanguages: (): Promise<void> => Promise.resolve(),
+  ensureMonacoRuntime: (): EditorRuntimeStatus => ({
+    supported: false,
+    reason: "web-workers-unavailable",
+    message: "unsupported in tests",
+  }),
 }));
+
+const host = vi.hoisted(() => ({
+  locale: "en" as "de" | "en",
+  render: vi.fn<(props: EditorDiffSurfaceProps) => null>(() => null),
+}));
+vi.mock("@/lib/i18n", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/i18n")>()),
+  useTranslate: (): I18nTranslate => translate.bind(null, host.locale),
+}));
+vi.mock("@oscharko-dev/keiko-editor", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@oscharko-dev/keiko-editor")>()),
+  KeikoDiffEditor: host.render,
+}));
+
+it.each([
+  ["en", "Original", "Modified"],
+  ["de", "Originalfassung", "Geänderte Fassung"],
+] as const)("names both diff panes in %s", async (locale, original, modified) => {
+  host.locale = locale;
+  await loadLocaleMessages(locale);
+  const model = buildWorkspaceReplacePatchModel(response({ files: [] }), {});
+  render(createElement(EditorDiffSurface, { model, loadState: { status: "loading" } }));
+  expect(host.render.mock.calls.at(-1)?.[0]).toMatchObject({ paneLabels: { original, modified } });
+});
 
 function source(relativePath: string, text: string): PatchPreviewSource {
   return {

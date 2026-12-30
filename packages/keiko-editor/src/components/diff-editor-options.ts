@@ -7,13 +7,14 @@
  * true diff. The `monaco-editor` import is type-only — no runtime is loaded here.
  */
 import type * as monaco from "monaco-editor";
+import type { KeikoDiffEditorProps } from "./diff-types.js";
 
 /** Stable monospace stack shared with the code editor; a dense diff needs a predictable code font. */
 const EDITOR_FONT_FAMILY =
   '"JetBrains Mono", "SFMono-Regular", "Menlo", "Consolas", "Liberation Mono", monospace';
 const EDITOR_FONT_SIZE = 13;
 
-export interface BuildDiffEditorOptionsArgs {
+export interface BuildDiffEditorOptionsArgs extends Pick<KeikoDiffEditorProps, "paneLabels"> {
   /** Accessible label for the diff editor, e.g. the reviewed file's display path. */
   readonly ariaLabel: string;
 }
@@ -43,8 +44,8 @@ export function buildDiffEditorOptions(
     scrollBeyondLastLine: false,
     diffWordWrap: "off",
     ariaLabel: args.ariaLabel,
-    originalAriaLabel: "Original — " + args.ariaLabel,
-    modifiedAriaLabel: "Modified — " + args.ariaLabel,
+    originalAriaLabel: (args.paneLabels?.original ?? "Original") + " — " + args.ariaLabel,
+    modifiedAriaLabel: (args.paneLabels?.modified ?? "Modified") + " — " + args.ariaLabel,
     accessibilitySupport: "auto",
   };
 }
