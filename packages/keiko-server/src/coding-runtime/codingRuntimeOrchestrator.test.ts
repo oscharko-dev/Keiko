@@ -1,3 +1,4 @@
+import { bindVerificationFixture } from "../test-support/nativeVerificationRuntime.js";
 import { createPairingHold, type PairingHold } from "../coding-app-session/pairingHold.js";
 import * as nativeBackend from "./nativeRuntimeProcessBackend.js";
 import * as unguardedRuntime from "./windowsUnguardedRuntime.js";
@@ -1679,13 +1680,18 @@ describe("CodingRuntimeOrchestrator", () => {
       using db = new DatabaseSync(":memory:");
       const answer = deferred<WindowsAnswer>();
       const restarted = await restartedAfterInterruption(db, () => answer.promise);
+      const ledger = createCodingRuntimeRunStore(db).nativeVerification;
+      bindVerificationFixture(ledger, "run-1");
+      ledger?.acquire("checkout", "run-1");
       restarted.actor.startupReconcileNow();
       expect(restarted.pairingHold.held()).toBe(true);
+      expect(ledger?.busy("checkout")).toBe(true);
       expect(restarted.releases()).toEqual([]);
       answer.resolve(answered);
       await vi.waitFor(() => {
         expect(restarted.pairingHold.held()).toBe(false);
       });
+      expect(ledger?.busy("checkout")).toBe(reason !== "proven-ended");
       expect(restarted.releases()).toEqual([
         expect.objectContaining({ correlationId: UNKNOWN_CORRELATION_ID, runId: "run-1", reason }),
       ]);

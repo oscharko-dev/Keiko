@@ -158,6 +158,7 @@ import type {
   CodingToolNativeInvocationRefusal,
   CodingToolNativeEffectAdmission,
   CodingToolNativeSettlementInput,
+  NativeShellEvent,
 } from "./codingToolFacadePorts.js";
 import {
   codingToolEditPresentation,
@@ -2821,6 +2822,22 @@ function releaseRunRelays(input: OpenCodeRuntimeCompositionInput, runId: string)
   input.repositoryRelay?.relay.releaseRun(runId);
 }
 
+function retireNativeChecks(
+  input: OpenCodeRuntimeCompositionInput,
+  settlement?: OpenCodeLifecycleSettlement,
+): void {
+  if (settlement && !settlement.rootOnly)
+    input.toolFacade.nativeSettlement?.verificationStopped?.();
+}
+
+function beginRunDisposal(run: PreparedRun | undefined): void {
+  if (!run) return;
+  run.ready = false;
+  run.revertReady = false;
+  run.turnStartStop?.abort();
+  run.mcpAuthorizationLifetime.abort();
+}
+
 async function disposeRun(
   input: OpenCodeRuntimeCompositionInput,
   bridge: ToolBridgeController,
@@ -2830,18 +2847,15 @@ async function disposeRun(
   settlement?: OpenCodeLifecycleSettlement,
 ): Promise<boolean> {
   const run = runs.get(runId);
-  if (run !== undefined) {
-    run.ready = false;
-    run.revertReady = false;
-    run.turnStartStop?.abort();
-    run.mcpAuthorizationLifetime.abort();
-  }
+  beginRunDisposal(run);
   try {
     const drained = bridge.close(signal);
     input.safeActivity?.clear();
     input.gatewayReadiness.clear(runId);
     releaseRunRelays(input, runId);
     if (!(await drained)) return false;
+    // The adapter and question cleanup can fail after reap. Neither owns the shell tree.
+    retireNativeChecks(input, settlement);
     if (run === undefined) return true;
     if (!(await closeDisposingRun(input, runs, run, signal, settlement))) return false;
     if (!currentDisposal(runs, run, signal)) return false;
@@ -2874,7 +2888,6 @@ function finalizeComposedRun(
   run: PreparedRun,
   settlement?: OpenCodeLifecycleSettlement,
 ): void {
-  input.toolFacade.nativeSettlement?.verificationStopped?.();
   releaseNativeToolWrites(run);
   keepMcpCredentials(input, run);
   retainOnDispose(input, run, settlement);
@@ -4391,6 +4404,10 @@ function readinessV2Ports(
       return merged;
     },
   });
+  const shells = new Map<string, NativeShellEvent>();
+  const shellOwner = historyOwnsCall(input.toolProfile, run, "shell")
+    ? input.toolFacade.nativeSettlement
+    : undefined;
   const staged = new Map<
     string,
     import("./codingSafeActivityProjection.js").CodingSafeActivitySignal
@@ -4513,10 +4530,13 @@ function readinessV2Ports(
         );
         observeNativeStepChanges(input, run, ownMessages);
         staged.clear();
+        shells.clear();
         for (const event of events) {
+          const key = `${event.aggregateId}\u0000${String(event.sequence)}`;
+          const shell = history.shellLifecycle(event);
+          if (shell !== undefined) shells.set(key, shell);
           const safe = history.takeSignal(event);
-          if (safe !== undefined)
-            staged.set(`${event.aggregateId}\u0000${String(event.sequence)}`, safe);
+          if (safe !== undefined) staged.set(key, safe);
         }
         return events;
       } catch (error) {
@@ -4535,7 +4555,13 @@ function readinessV2Ports(
       staged.delete(identityKey);
       return safe;
     },
+    commitShell: (identityKey): void => {
+      const shell = shells.get(identityKey);
+      shells.delete(identityKey);
+      if (shell !== undefined) shellOwner?.verificationShell?.(shell);
+    },
     clearSafeActivity: (): void => {
+      shells.clear();
       staged.clear();
       history.clearSignals();
     },

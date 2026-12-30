@@ -32,7 +32,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 118;
+export const SCHEMA_VERSION = 120;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -4103,6 +4103,25 @@ export const MIGRATIONS: readonly Migration[] = [
     ) STRICT;`,
   },
   { version: 118, sql: ASK_HUMAN_SCHEMA_SQL },
+  {
+    version: 119,
+    // These outlive history deletion. A lost session cannot certify process termination.
+    sql: `CREATE TABLE coding_native_checks (
+      checkout_digest TEXT NOT NULL CHECK (length(checkout_digest) = 64),
+      reservation TEXT NOT NULL CHECK (length(reservation) = 36),
+      run_id TEXT NOT NULL CHECK (length(run_id) BETWEEN 1 AND 256),
+      host_uptime INTEGER NOT NULL CHECK (host_uptime >= 0),
+      boot_digest TEXT CHECK (boot_digest IS NULL OR length(boot_digest) = 64),
+      PRIMARY KEY (checkout_digest, reservation)
+    ) STRICT, WITHOUT ROWID;`,
+  },
+  {
+    version: 120,
+    // Existing checks have no trusted process instance. Preserve their original recovery rules.
+    sql: `ALTER TABLE coding_native_checks ADD COLUMN owner_pid INTEGER;
+      ALTER TABLE coding_native_checks ADD COLUMN owner_started TEXT;
+      ALTER TABLE coding_native_checks ADD COLUMN owner_unique TEXT;`,
+  },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {

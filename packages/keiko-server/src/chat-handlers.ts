@@ -1679,6 +1679,7 @@ async function retrieveChatMemory(
       // #4228: only memories the question is about. A profile fact the question names is
       // retrieved too and then leaves the profile for this answer (standingProfileWithout).
       strictRelevanceFloor: true,
+      wordBackground: deps.store.messageWordCounts(),
       maxIncluded: CHAT_MAX_RETRIEVED_MEMORIES,
       ...(profile.entries.length > 0
         ? { standingProfileIds: new Set(profile.entries.map((entry) => entry.id)) }

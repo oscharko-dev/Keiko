@@ -2977,6 +2977,25 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   A pass on another candidate of the same revision lifts a red check for that candidate only. Past
   its bound the server counts the kinds it had to drop as red until a restart. A release before
   1.8.1 cannot read a stored `earlier-check-failed` receipt; Keiko offers no downgrade (ADR-0121).
+  Native verification holds a checkout reader before the shell is authorized. The runtime can
+  finish its tool at the timeout while the process continues. A committed handoff binds that call to
+  one shell job through later prompts. Only the producer's terminal report with an exit status or
+  confirmed runtime-tree cleanup retires a background reader. It supplies no verification evidence.
+  Cancellation, a missing history entry and a root-only Windows receipt cannot release it. Each
+  native reservation also has a token in the private runtime ledger (schema 119), checked at
+  approval redemption and execution across server restarts. A lost server can leave a survivor.
+  Release requires its own reservation, a qualified process-end receipt for that run, or evidence
+  of a kernel restart. Schema 120 also binds a new reservation to the server's direct runtime
+  child or supervisor before dispatch. Store its PID and exact kernel start time plus the Darwin
+  fork identity. If the OS cannot identify this direct child, admission returns busy before the
+  shell can start. At startup and on a blocked retry, a matching live owner explains the wait. Two
+  complete host observations must exclude the original instance and any possible surviving branch
+  before the reservation alone is removed. PID reuse grants no right to signal the new holder.
+  A timeout or a durable supervisor receipt alone cannot cover a crash before the receipt is
+  written. Legacy rows and inconclusive observations retain the prior recovery rules. Releasing
+  this reader produces no passing evidence. An uncertain tree keeps verified commits busy on that checkout. Other
+  checkouts and ordinary run admission follow their existing rules (#4965, #4966).
+
   The governed verifications of one run execute one at a time (#3907 AC3, lab lane T6 on the
   task-branch build): every candidate ticket voids the tickets issued before it, so Gemma's
   parallel typecheck, lint and test calls refused one another as `candidate-not-staged` on a fully

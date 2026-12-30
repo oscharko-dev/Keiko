@@ -3688,7 +3688,10 @@ function composePersistence(
     }),
     store: createRelationshipStorePort({ db, redactString }),
   };
-  const runs = createCodingRuntimeRunStore(db, store.codingHistory);
+  const runs = createCodingRuntimeRunStore(db, store.codingHistory, {
+    diagnostics: runtime.diagnostics,
+    runId: runtime.bootstrapCorrelationId,
+  });
   return {
     store,
     dispose: idempotentDatabaseClose(db),

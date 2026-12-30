@@ -1,3 +1,4 @@
+import type { NativeShellEvent } from "./codingToolFacadePorts.js";
 import type { CodingHistoryMessage } from "./codingRuntimeHistory.js";
 import { createHash } from "node:crypto";
 
@@ -155,6 +156,9 @@ const HISTORY_PROJECTION_OPERATION = defineActivityLogOperation({
     // running in the background (it outlived its timeout, or the model started it so); the runtime
     // reports how it ended and runs the session again (#4546). A count, absent when none.
     backgroundJobHoldCount: OPTIONAL_COUNT_FIELD,
+    // Native shell handoffs and correlated terminal reports. Never include a shell or call id.
+    shellLaunchCount: OPTIONAL_COUNT_FIELD,
+    shellEndCount: OPTIONAL_COUNT_FIELD,
     // The native edits of this pass the runtime refused because the file is not UTF-8 text; the
     // file was left unchanged and its tool row says so (#4546). A count, absent when none.
     editRefusalCount: OPTIONAL_COUNT_FIELD,
@@ -254,6 +258,7 @@ interface HistoryActivity {
 }
 
 interface Candidate {
+  readonly shell?: NativeShellEvent | undefined;
   readonly key: string;
   readonly digest: string;
   readonly kind: OpenCodeReconciliationEvent["kind"];
@@ -280,12 +285,15 @@ interface PendingProjection {
   /** What the pass changed in the known candidates; adopted when its checkpoint is committed. */
   readonly knownUpdates: ReadonlyMap<string, KnownCandidate>;
   readonly events: readonly OpenCodeReconciliationEvent[];
+  readonly shells: ReadonlyMap<number, NativeShellEvent>;
   readonly signals: ReadonlyMap<string, CodingSafeActivitySignal>;
   readonly emptyTextCount: number;
   readonly nativeRetrySignalCount: number;
   readonly heldIdleCount: number;
   readonly silentReleaseCount: number;
   readonly backgroundJobHoldCount: number;
+  readonly shellLaunchCount: number;
+  readonly shellEndCount: number;
   readonly toolErrorCount: number;
   readonly toolArgumentErrorCount: number;
   /** The children launched and not reported by the end of the scanned messages. */
@@ -522,6 +530,7 @@ export interface OpenCodeV2HistoryProjection {
     checkpoint: number | undefined,
     window?: OpenCodeV2HistoryWindow,
   ): readonly OpenCodeReconciliationEvent[];
+  shellLifecycle(event: OpenCodeReconciliationEvent): NativeShellEvent | undefined;
   takeSignal(event: OpenCodeReconciliationEvent): CodingSafeActivitySignal | undefined;
   clearSignals(): void;
   /**
@@ -860,11 +869,18 @@ function shellOwnWorkdir(state: Readonly<Record<string, unknown>>): boolean {
   return trimmed.length > 0 && trimmed !== ".";
 }
 
-/** A completed shell call's own exit status; a job moved to the background reports none. */
+function numericExit(exit: unknown): number | undefined {
+  return typeof exit === "number" && Number.isSafeInteger(exit) ? exit : undefined;
+}
+
+/** A completed shell call's own exit status. A job moved to the background reports none. */
 function shellExitCode(state: Readonly<Record<string, unknown>>): number | undefined {
   if (state.status !== "completed") return undefined;
-  const exit = record(state.metadata)?.exit;
-  return typeof exit === "number" && Number.isInteger(exit) ? exit : undefined;
+  const metadata = record(state.metadata);
+  if (!metadata) return undefined;
+  if (metadata.status === "running" || metadata.timeout === true || metadata.background === true)
+    return undefined;
+  return numericExit(metadata.exit);
 }
 
 // A completed part is a succeeded tool unless its own metadata says the work failed. A subagent
@@ -1097,6 +1113,7 @@ function assistantPartCandidates(
         part,
         toolOrPlanSignal(part, messageId, signal),
       ),
+      shell: shellHandoff(part, messageId, signal.callId),
       ...toolErrorClass(part),
       ...(signal.state === "succeeded" ? { toolPart: part } : {}),
     },
@@ -1211,7 +1228,13 @@ function messageCandidates(
   if (message.type === "idle") return idleCandidates(id, message.outcome, children);
   const reports = subagentReportCandidates(message, id, children);
   if (reports.length > 0) return reports;
-  return [candidate(`${id}:other`, "observation", message.type)];
+  return [otherCandidate(message, id)];
+}
+
+function otherCandidate(message: Readonly<Record<string, unknown>>, id: string): Candidate {
+  const shell = endedShell(message);
+  const data = shell === undefined ? message.type : [message.type, shell];
+  return { ...candidate(`${id}:other`, "observation", data), shell };
 }
 
 // The images, PDFs and text files a user message carried, by the name and kind its chip shows; a
@@ -1453,6 +1476,25 @@ function backgroundShellReport(message: Readonly<Record<string, unknown>>): stri
   const metadata = record(message.metadata);
   if (message.type !== "synthetic" || metadata?.source !== "shell") return undefined;
   return backgroundShellId(metadata.shellID);
+}
+
+function shellHandoff(
+  part: unknown,
+  messageId: string,
+  callId: string,
+): NativeShellEvent | undefined {
+  const shellId = backgroundShellLaunch(part);
+  return shellId === undefined ? undefined : { state: "running", shellId, messageId, callId };
+}
+
+function endedShell(message: Readonly<Record<string, unknown>>): NativeShellEvent | undefined {
+  const shellId = backgroundShellReport(message);
+  if (shellId === undefined) return undefined;
+  const metadata = record(message.metadata);
+  const state = metadata?.state;
+  if (state !== "completed" && state !== "failed" && state !== "cancelled") return undefined;
+  if (!Number.isSafeInteger(metadata?.exit)) return undefined;
+  return { state: "ended", shellId };
 }
 
 function backgroundReport(message: Readonly<Record<string, unknown>>): string | undefined {
@@ -1758,6 +1800,7 @@ function makePending(
   // length on every sync, and the set is adopted into the owned map when the checkpoint commits.
   const knownUpdates = new Map<string, KnownCandidate>();
   const events: OpenCodeReconciliationEvent[] = [];
+  const shells = new Map<number, NativeShellEvent>();
   const signals = new Map<string, CodingSafeActivitySignal>();
   const counts = { ...NO_PASS_COUNTS };
   for (const item of candidates) {
@@ -1780,6 +1823,7 @@ function makePending(
       digest: item.digest,
       ...(text === undefined ? {} : { textLength: text.length }),
     });
+    if (item.shell !== undefined) shells.set(sequence, item.shell);
     countPassCandidate(counts, item);
     const signal = incrementalSignal(item, previous);
     if (signal !== undefined) signals.set(`${sessionId}\u0000${String(sequence)}`, signal);
@@ -1788,6 +1832,7 @@ function makePending(
   return {
     knownUpdates,
     events,
+    shells,
     signals,
     ...counts,
     capped: events.length === PASS_EVENT_CAP,
@@ -1801,6 +1846,8 @@ type PassCounts = Pick<
   | "heldIdleCount"
   | "silentReleaseCount"
   | "backgroundJobHoldCount"
+  | "shellLaunchCount"
+  | "shellEndCount"
   | "toolErrorCount"
   | "toolArgumentErrorCount"
 >;
@@ -1811,6 +1858,8 @@ const NO_PASS_COUNTS: PassCounts = {
   heldIdleCount: 0,
   silentReleaseCount: 0,
   backgroundJobHoldCount: 0,
+  shellLaunchCount: 0,
+  shellEndCount: 0,
   toolErrorCount: 0,
   toolArgumentErrorCount: 0,
 };
@@ -1824,6 +1873,8 @@ function countPassCandidate(
   counts.heldIdleCount += Number(item.heldIdle === true);
   counts.silentReleaseCount += Number(item.silentRelease === true);
   counts.backgroundJobHoldCount += Number(item.backgroundJobHold === true);
+  counts.shellLaunchCount += Number(item.shell?.state === "running");
+  counts.shellEndCount += Number(item.shell?.state === "ended");
   counts.toolErrorCount += Number(item.toolError !== undefined);
   counts.toolArgumentErrorCount += Number(item.toolError === "invalid-arguments");
 }
@@ -1833,6 +1884,8 @@ const NON_ZERO_PASS_COUNTS = [
   "heldIdleCount",
   "silentReleaseCount",
   "backgroundJobHoldCount",
+  "shellLaunchCount",
+  "shellEndCount",
   "toolErrorCount",
   "toolArgumentErrorCount",
 ] as const satisfies readonly (keyof PassCounts)[];
@@ -2239,6 +2292,10 @@ class HistoryProjection implements OpenCodeV2HistoryProjection {
       windowIds: new Set(messages.slice(anchorIndex).map((message) => messageId(message))),
       truncated,
     };
+  }
+
+  shellLifecycle(event: OpenCodeReconciliationEvent): NativeShellEvent | undefined {
+    return this.pending?.shells.get(event.sequence);
   }
 
   takeSignal(event: OpenCodeReconciliationEvent): CodingSafeActivitySignal | undefined {

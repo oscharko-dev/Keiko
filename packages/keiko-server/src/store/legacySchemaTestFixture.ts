@@ -38,6 +38,13 @@ interface VersionRollback {
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
   {
+    version: 120,
+    sql: `ALTER TABLE coding_native_checks DROP COLUMN owner_unique;
+      ALTER TABLE coding_native_checks DROP COLUMN owner_started;
+      ALTER TABLE coding_native_checks DROP COLUMN owner_pid;`,
+  },
+  { version: 119, sql: "DROP TABLE coding_native_checks;" },
+  {
     version: 118,
     sql: `DROP TABLE ask_human_workbench;
       DROP TABLE ask_human_restart;
