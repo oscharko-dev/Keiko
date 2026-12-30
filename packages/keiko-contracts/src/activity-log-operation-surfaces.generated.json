@@ -702,6 +702,7 @@
   "memory.learn.pass.started": "memory-knowledge",
   "memory.learn.relation": "memory-knowledge",
   "memory.learn.settled": "memory-knowledge",
+  "memory.learn.turn.abandoned": "memory-knowledge",
   "memory.maintenance.candidates.selected": "memory-knowledge",
   "memory.recall.left-out": "memory-knowledge",
   "memory.recall.withdrawn": "memory-knowledge",

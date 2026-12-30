@@ -57,6 +57,7 @@ import {
 import {
   emptyLearningPassTally,
   logLearningPassSettled,
+  logLearningTurnAbandoned,
   logLearningPassStarted,
   type LearningPassTally,
   type MemoryLearningPassOutcome,
@@ -956,19 +957,20 @@ export class MemoryLearningRuntime {
       erasedLater: erasedByLaterForget(this.deps, { context, position: turn.user.position }),
     };
     const window = await this.windowFor(turn, stored, following, scope, windows);
-    if (window === "failed") return this.settleFailedTurn(turn, tally);
+    if (window === "failed") return this.settleFailedTurn(turn, scope);
     if (typeof window === "string") return window;
     if (!this.deps.store.memoryLearning.mayStillLearn(turn.user.id))
       return countMemoryOffTurn(tally);
     const learning = await learnStoredTurn(this.deps, stored, signal, window);
-    return this.settleTurn(turn, learning, tally);
+    return this.settleTurn(turn, learning, scope);
   }
 
   private settleTurn(
     turn: LearningTurn,
     learning: StoredTurnLearning,
-    tally: LearningPassTally,
+    scope: TurnScope,
   ): ChatPassOutcome {
+    const { tally } = scope;
     switch (learning.outcome) {
       case "learned":
         tally.learnedTurnCount += 1;
@@ -983,12 +985,11 @@ export class MemoryLearningRuntime {
       case "unavailable":
         return "unavailable";
       case "failed":
-        return this.settleFailedTurn(turn, tally);
+        return this.settleFailedTurn(turn, scope);
     }
   }
 
-  // The turn reported its own failure where it failed; here it only counts toward giving up on it.
-  private settleFailedTurn(turn: LearningTurn, tally: LearningPassTally): ChatPassOutcome {
+  private settleFailedTurn(turn: LearningTurn, { tally, passId }: TurnScope): ChatPassOutcome {
     tally.failedTurnCount += 1;
     const attempts = (this.failedAttempts.get(turn.user.id) ?? 0) + 1;
     if (attempts < MAX_FAILED_ATTEMPTS) {
@@ -996,6 +997,7 @@ export class MemoryLearningRuntime {
       return "unavailable";
     }
     this.failedAttempts.delete(turn.user.id);
+    logLearningTurnAbandoned(turn.correlationId, passId, attempts);
     return "done";
   }
 }

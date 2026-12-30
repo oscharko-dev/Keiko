@@ -1093,6 +1093,10 @@ loader before it replaces anything. Never the path, a digest of the content or t
 so a macOS or Linux launch records its health, browser handoff, failure and adoption lines like a
 Windows one.
 
+When a turn exhausts its learning retries, `memory.learn.turn.abandoned` records the attempt
+count under the turn correlation, with the final learning pass as its parent. Only the opening
+turn of a failed window advances. Later turns keep their own retry history.
+
 `memory.learn.pass.settled` also records the backlog of one learning pass: `backlogTurnCount`, the
 user turns after each visited Chat’s learned position, including erasure replays, and `oldestBacklogAgeMs`, how long the
 oldest of them had waited. See [learning passes](../memory/memoria-viva-learning-passes.md).

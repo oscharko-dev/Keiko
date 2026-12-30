@@ -1410,10 +1410,12 @@ describe("memory learning passes", () => {
   });
 
   it("keeps a window's turns pending when the answer holds no item list, then lets go", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
     const learner = promptLearner(() => "I could not read that.");
     const deps = makeDeps({ modelPortFactory: () => learner.port });
     const chat = makeChat(deps);
-    writeTurn(deps, chat, "I write Atlas in Rust.");
+    const first = writeTurn(deps, chat, "I write Atlas in Rust.");
     writeTurn(deps, chat, "I use Vim.");
     const runtime = memoryLearningRuntime(deps);
     await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("unavailable");
@@ -1429,6 +1431,17 @@ describe("memory learning passes", () => {
       "I use Vim.",
     ]);
     expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([chat.chatId]);
+    const dropped = sink.events.filter((event) => event.op === "memory.learn.turn.abandoned");
+    expect(dropped).toHaveLength(1);
+    const line = dropped[0];
+    if (line === undefined) throw new Error("expected an exhausted turn");
+    const passes = sink.events.filter((event) => event.op === "memory.learn.pass.started");
+    expect(line.correlationId).toBe(first.assistantId);
+    expect(line.parentCorrelationId).toBe(passes.at(-1)?.correlationId);
+    expect(JSON.stringify(line)).not.toContain("Atlas");
+    expect(
+      expectActivityLogProof("memory.learn.turn.abandoned.line", formatActivityLogProofLine(line)),
+    ).toMatchObject({ attemptCount: 3 });
   });
 
   it("keeps a window's turns pending when no item of the answer names one of its turns", async () => {

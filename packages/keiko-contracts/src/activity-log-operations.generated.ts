@@ -53224,6 +53224,37 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "memory.learn.turn.abandoned",
+    category: "memory",
+    owner: "keiko-server",
+    emitter: "memory-learning-log.logLearningTurnAbandoned",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      attemptCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "parent-correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["memory-learning-pass"],
+    proofIds: ["memory.learn.turn.abandoned.line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "memory.maintenance.candidates.selected",
     category: "memory",
     owner: "keiko-server",
