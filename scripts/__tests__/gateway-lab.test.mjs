@@ -20,6 +20,8 @@ import {
 } from "../testing/gateway-lab/run.mjs";
 import { startGatewayTap } from "../testing/gateway-lab/tap.mjs";
 
+import { checkUpdatePair } from "../testing/gateway-lab/negative-control.mjs";
+
 const closers = [];
 afterEach(async () => {
   for (const close of closers.splice(0).reverse()) await close();
@@ -50,6 +52,39 @@ function get(url) {
 }
 
 describe("gateway lab instruments", () => {
+  it("accepts only a regressed update check and a clean positive control", () => {
+    const good = {
+      lab: "gateway-only",
+      labVersion: "same",
+      passed: true,
+      publicEgressAttempted: false,
+      egressAttempts: [],
+      cases: [{ id: "update-check", status: "passed", details: { latestVersion: "2.0.0" } }],
+    };
+    const bad = {
+      ...good,
+      passed: false,
+      publicEgressAttempted: false,
+      egressAttempts: [],
+      cases: [{ id: "update-check", status: "failed", reason: "update-host-blocked-before-proxy" }],
+    };
+    expect(() => checkUpdatePair(0, good, 1, bad)).not.toThrow();
+    for (const exit of [0, 2, null]) expect(() => checkUpdatePair(0, good, exit, bad)).toThrow();
+    expect(() => checkUpdatePair(0, good, 1, good)).toThrow();
+    expect(() => checkUpdatePair(0, good, 1, { ...bad, cases: [] })).toThrow();
+    expect(() =>
+      checkUpdatePair(0, good, 1, { ...bad, egressAttempts: ["other.invalid"] }),
+    ).toThrow();
+    expect(() => checkUpdatePair(0, good, 1, { ...bad, labVersion: "other" })).toThrow();
+    expect(() =>
+      checkUpdatePair(0, good, 1, {
+        ...bad,
+        cases: [{ ...bad.cases[0], reason: "module-missing" }],
+      }),
+    ).toThrow();
+    expect(() => checkUpdatePair(1, bad, 1, bad)).toThrow();
+  });
+
   it("the deny proxy refuses and records a CONNECT and a plain request", async () => {
     const proxy = await startDenyProxy();
     closers.push(() => proxy.close());

@@ -35,6 +35,7 @@
     ".github/workflows/coding-workbench-customer-shape.yml:repository-relay",
     ".github/workflows/e2e-extended.yml:code-task-e2e",
     ".github/workflows/e2e-extended.yml:extended-e2e",
+    ".github/workflows/gateway-negative-control.yml:gateway-negative-control",
     ".github/workflows/macos-native-boundary.yml:native-boundary",
     ".github/workflows/macos-native-boundary.yml:nightly-need",
     ".github/workflows/mutation-security.yml:mutation",
