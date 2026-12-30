@@ -1274,6 +1274,7 @@ function refreshedTextRedactor(
 function repoSemanticEmbeddingModel(
   config: ReturnType<typeof currentGatewayConfig>,
   options: ConfiguredRepoSemanticSearchOptions,
+  reportPodFailure: PodFailureReporter,
 ): {
   readonly provider: ModelProviderConfig | undefined;
   readonly central: CentralEmbeddingModel | undefined;
@@ -1288,6 +1289,7 @@ function repoSemanticEmbeddingModel(
   if (!podStore._internal.db.isOpen) {
     // A closed pod store is an unavailable pod, exactly as resolveRepositoryPod reports it. Any
     // other store failure propagates to the lease's own recorded failure path.
+    reportPodFailure("pod-unavailable", new Error("repository pod store is closed"));
     observePodDegradation(options, "pod-unavailable");
     return { provider: undefined, central: undefined };
   }
@@ -1310,12 +1312,12 @@ export function configuredRepoSemanticSearchProviderFor(
   options: ConfiguredRepoSemanticSearchOptions = {},
 ): SemanticSearchProvider | undefined {
   const config = currentGatewayConfig(deps);
-  const { provider, central } = repoSemanticEmbeddingModel(config, options);
+  const reportPodFailure = podFailureReporter(deps, options.correlationId);
+  const { provider, central } = repoSemanticEmbeddingModel(config, options, reportPodFailure);
   if (provider === undefined || central === undefined) {
     return undefined;
   }
   const fs = options.fs ?? nodeWorkspaceFs;
-  const reportPodFailure = podFailureReporter(deps, options.correlationId);
   const repositoryPod = observedPodIdentity(
     resolveRepositoryPod(options, fs, central, reportPodFailure),
     options.observePodIdentity,
