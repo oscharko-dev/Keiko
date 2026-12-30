@@ -3612,3 +3612,11 @@ upgrade. Fresh installs and subsequent opens at the current version have no upgr
 `gateway.readiness.compatibility-retry.skipped` carries a closed provider code and parameter
 for readable shape rejections. An unknown value becomes `other`. An unreadable reply keeps its
 existing read diagnostic. The line contains no provider text or request body.
+
+### Strict memory retrieval
+
+`chat.context.selected` records the size of the eligible memory pool (`lexicalPoolCount`), distinct
+query words classified as common in that pool or message background (`commonQueryWordCount`),
+and candidates rejected by the strict relevance rule (`lexicalFloorDropCount`). This last count
+precedes budget selection and includes profile facts that the profile later supplies separately.
+`belowFloorMemoryCount` excludes those supplied facts. No query words or memory bodies enter the log.

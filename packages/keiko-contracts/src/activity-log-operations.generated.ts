@@ -3111,6 +3111,21 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      lexicalFloorDropCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      commonQueryWordCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      lexicalPoolCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       semanticFloor: {
         type: "number",
         dataClass: "count",
@@ -4375,6 +4390,21 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       belowFloorMemoryCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      lexicalFloorDropCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      commonQueryWordCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      lexicalPoolCount: {
         type: "integer",
         dataClass: "count",
         required: false,

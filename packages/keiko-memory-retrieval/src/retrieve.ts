@@ -39,6 +39,7 @@ import {
   backgroundWordsOf,
   hasInformativeWord,
   poolWordsOf,
+  tokenize,
   sharedInformativeWordCountInText,
   type CommonWords,
   type PoolWords,
@@ -842,6 +843,22 @@ function sameFactById(
   };
 }
 
+function lexicalEvidence(
+  request: MemoryRetrievalRequest,
+  pool: { readonly candidates: readonly MemoryRecord[]; readonly commonWords: CommonWords },
+  thresholded: ThresholdStep,
+): Pick<MemoryRetrievalResult, "lexicalEvidence"> {
+  if (request.strictRelevanceFloor !== true) return {};
+  const common = tokenize(request.queryText ?? "").filter(pool.commonWords);
+  return {
+    lexicalEvidence: {
+      poolSize: pool.candidates.length,
+      commonQueryWords: new Set(common).size,
+      floorDrops: thresholded.omitted.length,
+    },
+  };
+}
+
 export function retrieveMemoryContext(
   request: MemoryRetrievalRequest,
   port: MemoryQueryPort,
@@ -888,6 +905,7 @@ export function retrieveMemoryContext(
   });
   return {
     ...assembled,
+    ...lexicalEvidence(request, pool, thresholded),
     omitted: [...filtered.omitted, ...thresholded.omitted, ...assembled.omitted],
     request,
   };

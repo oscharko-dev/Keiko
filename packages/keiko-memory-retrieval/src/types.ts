@@ -332,6 +332,12 @@ export interface MemoryBudget {
 }
 
 export interface MemoryRetrievalResult {
+  /** Body-free diagnostics measured before diversity and budget selection. */
+  readonly lexicalEvidence?: {
+    readonly poolSize: number;
+    readonly commonQueryWords: number;
+    readonly floorDrops: number;
+  };
   readonly contextBlock: MemoryContextBlock;
   readonly included: readonly IncludedMemory[];
   readonly omitted: readonly OmittedMemory[];
@@ -347,4 +353,4 @@ export interface MemoryRetrievalResult {
  * the function pure on its (ranked, memories, options) inputs is cleaner than threading
  * the request through a layer that does not read it.
  */
-export type AssembledContext = Omit<MemoryRetrievalResult, "request">;
+export type AssembledContext = Omit<MemoryRetrievalResult, "request" | "lexicalEvidence">;

@@ -6812,6 +6812,12 @@
               "required": false
             },
             {
+              "name": "commonQueryWordCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "compactedHistoryMessages",
               "type": "integer",
               "dataClass": "count",
@@ -6858,6 +6864,18 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "lexicalFloorDropCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalPoolCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "omittedSummaryCategories",
@@ -7101,7 +7119,25 @@
               "required": false
             },
             {
+              "name": "commonQueryWordCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "earlierValueCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalFloorDropCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalPoolCount",
               "type": "integer",
               "dataClass": "count",
               "required": false

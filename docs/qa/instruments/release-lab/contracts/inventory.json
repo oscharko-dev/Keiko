@@ -5907,7 +5907,7 @@
         "positive": {
           "path": "packages/keiko-server/src/chat-activity.test.ts",
           "title": "records the standing profile and retrieved memory as counts only (#4228)",
-          "proofSha256": "0426389db363b16d2203d4c65695cc78c360591ec5c06860651d4b0ca26ef0de"
+          "proofSha256": "325f5ee2b9ef32452ae1bc4a5742150b73898a8ac0bbdd3294abb42aa5104135"
         },
         "negative": {
           "path": "packages/keiko-server/src/chat-activity.test.ts",

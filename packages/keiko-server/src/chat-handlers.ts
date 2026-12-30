@@ -1544,6 +1544,9 @@ function toMemoryResult(
       ...(profileRetrievedCount > 0 ? { profileRetrievedCount } : {}),
       ...(semanticFloor !== undefined ? { semanticFloor } : {}),
       // A fact the profile supplies anyway was not held back from the answer.
+      ...(retrieval.lexicalEvidence === undefined
+        ? {}
+        : { lexicalEvidence: retrieval.lexicalEvidence }),
       belowFloorCount: retrieval.omitted.filter(
         (entry) =>
           entry.reason === "below-threshold" &&

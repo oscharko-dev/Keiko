@@ -359,6 +359,19 @@ describe("the lineage walk over a list read that leaves history out (#4223, audi
 
 // Review of #4205 L5: the common-word rule must never cost a question the topic it asks about.
 describe("the strict floor keeps the topic a question asks about", () => {
+  it("counts candidates, distinct common terms and lexical rejections separately from budget loss", () => {
+    const records = ["orchard cherry", "orchard fig", "orchard pear", "orchard kiwi"].map(
+      (text, index) => record(String(index), text),
+    );
+    const result = retrieveMemoryContext(
+      strict("orchard orchard kiwi fig", { maxIncluded: 1 }),
+      port(records),
+    );
+    expect(result.lexicalEvidence).toEqual({ poolSize: 4, commonQueryWords: 1, floorDrops: 2 });
+    expect(result.included).toHaveLength(1);
+    expect(JSON.stringify(result.lexicalEvidence)).not.toContain("orchard");
+  });
+
   it("retrieves both of two memories about the topic in a small store", () => {
     const records = [
       record("pg16", "Wir nutzen Postgres 16."),

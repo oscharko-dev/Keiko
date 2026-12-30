@@ -103,6 +103,7 @@ describe("chat-activity.ts Activity Log proofs (#3532)", () => {
           tokens: 9,
         },
         belowFloorCount: 3,
+        lexicalEvidence: { poolSize: 9, commonQueryWords: 2, floorDrops: 4 },
         profileRetrievedCount: 1,
       },
       actions: [],
@@ -115,6 +116,9 @@ describe("chat-activity.ts Activity Log proofs (#3532)", () => {
       profileRetrievedCount: 1,
       retrievedMemoryCount: 0,
       belowFloorMemoryCount: 3,
+      lexicalPoolCount: 9,
+      commonQueryWordCount: 2,
+      lexicalFloorDropCount: 4,
     });
     expect(line).not.toContain("Tabellen");
     expect(line).not.toContain("Kreditsachbearbeiterin");

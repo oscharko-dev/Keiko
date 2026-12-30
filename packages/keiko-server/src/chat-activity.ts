@@ -48,6 +48,9 @@ interface MemorySelectionLogFields {
   /** Earlier, superseded values the retrieved memories carried to the answer (#4223). */
   readonly earlierValueCount?: number;
   readonly belowFloorMemoryCount?: number;
+  readonly lexicalFloorDropCount?: number;
+  readonly commonQueryWordCount?: number;
+  readonly lexicalPoolCount?: number;
   readonly semanticFloor?: number;
 }
 
@@ -59,6 +62,9 @@ const MEMORY_SELECTION_LOG_FIELDS = {
   retrievedMemoryCount: { type: "integer", dataClass: "count", required: false },
   earlierValueCount: { type: "integer", dataClass: "count", required: false },
   belowFloorMemoryCount: { type: "integer", dataClass: "count", required: false },
+  lexicalFloorDropCount: { type: "integer", dataClass: "count", required: false },
+  commonQueryWordCount: { type: "integer", dataClass: "count", required: false },
+  lexicalPoolCount: { type: "integer", dataClass: "count", required: false },
   semanticFloor: { type: "number", dataClass: "count", required: false },
 } as const;
 
@@ -539,6 +545,13 @@ export function memorySelectionLogFields(
       0,
     ),
     belowFloorMemoryCount: memory.context.belowFloorCount ?? 0,
+    ...(memory.context.lexicalEvidence === undefined
+      ? {}
+      : {
+          lexicalPoolCount: memory.context.lexicalEvidence.poolSize,
+          commonQueryWordCount: memory.context.lexicalEvidence.commonQueryWords,
+          lexicalFloorDropCount: memory.context.lexicalEvidence.floorDrops,
+        }),
     ...(memory.context.semanticFloor === undefined
       ? {}
       : { semanticFloor: memory.context.semanticFloor }),
