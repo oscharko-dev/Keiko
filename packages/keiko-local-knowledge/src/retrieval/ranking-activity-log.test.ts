@@ -104,6 +104,22 @@ describe(OP, () => {
     expect(proof.lexicalCountQueryCount).toBeLessThanOrEqual(25);
   });
 
+  it("counts each keyword group once across a multi-pod scope", async () => {
+    await seedPod(store, "pod-left", [{ id: "doc-left", text: "ZX-9 rollout" }]);
+    await seedPod(store, "pod-right", [{ id: "doc-right", text: "Other rollout notes" }]);
+    await searchVectorsForScope(
+      store,
+      questionAdapter("up"),
+      { capsuleIds: ["pod-left", "pod-right"] as KnowledgeCapsuleId[] },
+      "ZX-9 rollout zebra",
+      { topK: 3, logContext: { correlationId: "ranked-question" } },
+    );
+    const { proof } = rankedLine();
+    expect(proof.admittedPodCount).toBe(2);
+    expect(proof.weightedTermGroupCount).toBeGreaterThan(0);
+    expect(proof.lexicalCountQueryCount).toBe(Number(proof.weightedTermGroupCount) + 1);
+  });
+
   it("counts a vector index superseded by a refresh even when the fallback finds evidence", async () => {
     await seedPod(store, "pod-private", [{ id: "doc-private", text: "ZX-9 rollout" }]);
     const outcome = await ask("ZX-9", "up", "pod-private", {
