@@ -290,7 +290,8 @@ describe("runLauncherCli install — happy paths", () => {
     const events: SecurityLogEvent[] = [];
     const deps = recordingDeps(h.deps, events);
 
-    await runLauncherCli(["install", flag, "--dry-run"], c.io, {}, deps);
+    expect(await runLauncherCli(["install", flag], c.io, {}, deps)).toBe(0);
+    expect(existsSync(h.targetPath)).toBe(false);
 
     expect(events.filter((event) => event.op === "cli.launcher.entry-selected")).toEqual([]);
   });
