@@ -128,6 +128,26 @@ describe("the verify stage's step scope (#4878)", () => {
     },
   );
 
+  it("propagates cancellation during scope cleanup without repeating the plan", async () => {
+    const controller = new AbortController();
+    const reason = new Error("cancelled during cleanup");
+    const scoped = host(async (_workspace, run) => {
+      await run(undefined);
+      controller.abort(reason);
+      throw reason;
+    });
+    recorded.deps = [];
+    await expect(
+      runPlannedVerification(
+        { ...scoped, signal: controller.signal },
+        workspace,
+        memFs(ROOT, {}),
+        { plan: { workspaceRoot: ROOT, steps: [] }, approvedScriptsDigest: undefined },
+      ),
+    ).rejects.toBe(reason);
+    expect(recorded.deps).toHaveLength(1);
+  });
+
   it("takes the scope's network availability over the host's own answer", async () => {
     recorded.deps = [];
     const scoped = host((_scoped, run) => run({ enforcedNetworkAvailable: true }));
