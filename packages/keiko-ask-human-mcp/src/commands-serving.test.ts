@@ -1,11 +1,11 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { expect, it } from "vitest";
-import { model, question, tempState } from "../src/_support.js";
-import { publishServingProcess } from "../src/capabilities.js";
-import { executeLocalCommand } from "../src/commands.js";
-import { createLocalRequests } from "../src/requests.js";
-import { openLocalState } from "../src/state.js";
+import { model, question, tempState } from "./_support.js";
+import { publishServingProcess } from "./capabilities.js";
+import { executeLocalCommand } from "./commands.js";
+import { createLocalRequests } from "./requests.js";
+import { openLocalState } from "./state.js";
 
 it("lists an open question without issuing a link to a listener that cannot prove its instance", async () => {
   const temp = tempState();

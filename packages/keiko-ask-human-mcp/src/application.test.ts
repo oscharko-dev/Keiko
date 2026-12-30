@@ -8,13 +8,13 @@ import {
   type AskHumanRequestInput,
 } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import { expect, it } from "vitest";
-import { mcpClient, question, requestId, tempState } from "../src/_support.js";
-import { serveStandalone, type StandaloneService } from "../src/application.js";
-import { runCli } from "../src/cli.js";
-import { executeLocalCommand } from "../src/commands.js";
-import type { Configuration } from "../src/config.js";
-import { httpSecret } from "../src/credentials.js";
-import { createLocalRequests } from "../src/requests.js";
+import { mcpClient, question, requestId, tempState } from "./_support.js";
+import { serveStandalone, type StandaloneService } from "./application.js";
+import { runCli } from "./cli.js";
+import { executeLocalCommand } from "./commands.js";
+import type { Configuration } from "./config.js";
+import { httpSecret } from "./credentials.js";
+import { createLocalRequests } from "./requests.js";
 
 async function terminalRefusal(id: string, configurationFile: string): Promise<void> {
   const modes = [

@@ -6,7 +6,7 @@ import {
   PROOF_HEADER,
   proveServing,
   verifyServing,
-} from "../src/serving-proof.js";
+} from "./serving-proof.js";
 
 it("verifies the serving instance directly even when global HTTP requests use a proxy", async () => {
   const instance = "serving-instance";
