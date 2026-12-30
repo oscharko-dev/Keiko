@@ -74,6 +74,87 @@ describe("origin-wide persistent stream capacity", () => {
     expect(active.size).toBe(0);
   });
 
+  it.each([5_000, 5_500])(
+    "expires only one pool lease when timers coalesce through %i ms",
+    async (wakeAt) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("navigator", { locks: createOriginLocksFixture() });
+      const direct = admitDirectBrowserStream(vi.fn());
+      const expired = vi.fn();
+      const pool = Array.from({ length: 3 }, () =>
+        acquirePersistentBrowserStreamCapacity(vi.fn(), expired),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      const granted = vi.fn();
+      const waiter = admitDirectBrowserStream(granted);
+      await vi.advanceTimersByTimeAsync(0);
+      // A throttled tab runs every due timer before the lock queries settle.
+      vi.advanceTimersByTime(wakeAt);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(granted).toHaveBeenCalledOnce();
+      expect(expired.mock.calls).toEqual([["expired"]]);
+      direct.release();
+      waiter.release();
+      pool.forEach((stop) => stop());
+    },
+  );
+
+  it("reports repeated failures of the final yield check once per lease", async () => {
+    vi.useFakeTimers();
+    const locks = createOriginLocksFixture();
+    vi.stubGlobal("navigator", { locks });
+    const direct = Array.from({ length: 3 }, () => admitDirectBrowserStream(vi.fn()));
+    const expired = vi.fn();
+    const stop = acquirePersistentBrowserStreamCapacity(vi.fn(), expired);
+    await vi.advanceTimersByTimeAsync(0);
+    const waiter = admitDirectBrowserStream(vi.fn());
+    await vi.advanceTimersByTimeAsync(0);
+    const writer = vi.fn();
+    setClientDiagnosticWriter(writer);
+    const query = locks.query;
+    vi.spyOn(locks, "query").mockImplementation(async () => {
+      const current = await query();
+      if (current.held?.some((lock) => lock.name === "keiko:persistent-stream:pool-yield")) {
+        throw new Error("unavailable");
+      }
+      return current;
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(expired).not.toHaveBeenCalled();
+    expect(
+      writer.mock.calls.filter(
+        ([message]) => message === "[keiko] persistent stream contention query unavailable",
+      ),
+    ).toHaveLength(1);
+    waiter.release();
+    direct.forEach((stream) => stream.release());
+    stop();
+  });
+
+  it("keeps all pool streams if the waiter leaves between the snapshot and the turn", async () => {
+    vi.useFakeTimers();
+    const locks = createOriginLocksFixture();
+    vi.stubGlobal("navigator", { locks });
+    const direct = admitDirectBrowserStream(vi.fn());
+    const expired = vi.fn();
+    const pool = Array.from({ length: 3 }, () =>
+      acquirePersistentBrowserStreamCapacity(vi.fn(), expired),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    const granted = vi.fn();
+    const waiter = admitDirectBrowserStream(granted);
+    await vi.advanceTimersByTimeAsync(0);
+    const stale = await locks.query();
+    waiter.release();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.spyOn(locks, "query").mockResolvedValueOnce(stale);
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(granted).not.toHaveBeenCalled();
+    expect(expired).not.toHaveBeenCalled();
+    direct.release();
+    pool.forEach((stop) => stop());
+  });
+
   it("cancels queued and held leases without opening stale consumers", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("navigator", { locks: createOriginLocksFixture() });
@@ -1115,6 +1196,26 @@ describe("a waiter in another document", () => {
     });
     return [first, second];
   }
+
+  it("serves one visible request once when throttling collapses all three offsets", async () => {
+    const [other, own] = await twoDocuments();
+    const released = vi.fn();
+    const direct = other.admitDirectBrowserStream(vi.fn(), { nonReplayable: true });
+    const pool = Array.from({ length: 3 }, () =>
+      other.acquirePersistentBrowserStreamCapacity(vi.fn(), released),
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    const admitted = vi.fn();
+    const waiter = own.admitDirectBrowserStream(admitted, { nonReplayable: true });
+    await vi.advanceTimersByTimeAsync(0);
+    vi.advanceTimersByTime(500);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(admitted).toHaveBeenCalledOnce();
+    expect(released.mock.calls).toEqual([["expired"]]);
+    direct.release();
+    waiter.release();
+    pool.forEach((stop) => stop());
+  });
 
   it("is served by a shared-pool stream within half a second, and only one gives way", async () => {
     const [other, own] = await twoDocuments();
