@@ -256,9 +256,13 @@ export async function fetchGitHubReleaseAsset(
   throw new PortableAssetRedirectError("limit");
 }
 
-const LEGACY_TARGETS: readonly UpdatePortableTarget[] = ["windows-x64", "macos-arm64", "macos-x64"];
+const CURRENT_TARGETS: readonly UpdatePortableTarget[] = [
+  "windows-x64",
+  "macos-arm64",
+  "macos-x64",
+];
 
-const CURRENT_TARGETS: readonly UpdatePortableTarget[] = ["linux-x64", ...LEGACY_TARGETS];
+const LEGACY_TARGETS: readonly UpdatePortableTarget[] = ["linux-x64", ...CURRENT_TARGETS];
 
 export function requiredAssetName(target: UpdatePortableTarget): string {
   return UPDATE_PORTABLE_TARGET_ASSET_NAMES[target];
@@ -270,7 +274,7 @@ export function firstClassArchiveSetComplete(assets: readonly GitHubAsset[]): bo
     .filter((name) => /^keiko-[a-z0-9-]+\.zip$/u.test(name));
   const actual = new Set(archiveNames);
   if (actual.size !== archiveNames.length) return false;
-  return [LEGACY_TARGETS, CURRENT_TARGETS].some((targets) => {
+  return [CURRENT_TARGETS, LEGACY_TARGETS].some((targets) => {
     const expected = new Set(targets.map(requiredAssetName));
     return actual.size === expected.size && archiveNames.every((name) => expected.has(name));
   });
