@@ -450,6 +450,7 @@ const workflows = {
     "attest-npm-root": "B",
   },
   "process-control": { measure: "N", permit: "N" },
+  "promote-latest": { promote: "T" },
   "release-advance": { advance: "T" },
   "release-alignment": { "mac-audit": "N", "confirm-draft": "T", alignment: "T" },
   "release-candidate": { plan: "T", tag: "T" },
