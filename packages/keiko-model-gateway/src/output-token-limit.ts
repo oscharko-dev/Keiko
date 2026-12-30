@@ -87,6 +87,19 @@ function namesParameter(param: unknown): boolean {
   return typeof param === "string" && param !== "" && param.toLowerCase() !== "none";
 }
 
+// A proxy can append unrelated request settings. Only trust a field at the refusal itself.
+function refusesNamedField(message: string, field: SamplingField): boolean {
+  const before =
+    /(?:unsupported|unknown|unrecognized) (?:parameters?|fields?|values?)|does not support(?: parameters?)?/u;
+  const after =
+    /(?:is )?(?:unsupported|not supported|not permitted|unrecognized|unknown)|does not support|extra inputs/u;
+  return (
+    new RegExp(String.raw`\b(?:${before.source})[:\s]*[\[{]?\s*['"]?${field}\b`, "u").test(
+      message,
+    ) || new RegExp(String.raw`\b${field}['"]?\s+(?:${after.source})\b`, "u").test(message)
+  );
+}
+
 /**
  * Whether a provider rejection names a sampling field a request sent AND says the deployment does
  * not support it: a GPT-5 class deployment answers `temperature: 0` with code "unsupported_value"
@@ -98,11 +111,9 @@ export function rejectsSamplingField(payload: unknown, field: SamplingField): bo
   if (!isRecord(error)) return false;
   const message = typeof error.message === "string" ? error.message.toLowerCase() : "";
   const code = typeof error.code === "string" ? error.code.toLowerCase() : "";
-  const names =
-    error.param === field ||
-    (!namesParameter(error.param) && new RegExp(String.raw`\b${field}\b`, "u").test(message));
+  if (!namesParameter(error.param)) return refusesNamedField(message, field);
   return (
-    names &&
+    error.param === field &&
     /unsupported|not supported|does not support|unrecognized|unknown|extra inputs|not permitted/.test(
       `${code} ${message}`,
     )

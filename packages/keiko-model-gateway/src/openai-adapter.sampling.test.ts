@@ -270,6 +270,22 @@ describe("sampling fields a deployment refuses", () => {
     expect(h.bodies).toHaveLength(1);
   });
 
+  it.each([
+    "Unsupported parameter: 'tools'. Request included temperature.",
+    "Unknown deployment for temperature tuning.",
+    "Unsupported value: 'top_p'. The request also set temperature.",
+  ])("keeps sampling when another setting was refused: %s", (message) => {
+    expect(rejectsSamplingField({ error: { message, param: null } }, "temperature")).toBe(false);
+  });
+
+  it.each([
+    "Unsupported parameter: 'temperature'.",
+    "Parameter temperature is not supported.",
+    "This model does not support parameters: ['temperature']",
+  ])("recognises a specific sampling refusal: %s", (message) => {
+    expect(rejectsSamplingField({ error: { message } }, "temperature")).toBe(true);
+  });
+
   it("reads LiteLLM's wrapped wording and never a malformed payload", () => {
     const message =
       "litellm.UnsupportedParamsError: azure does not support parameters: {'temperature': 0}";
