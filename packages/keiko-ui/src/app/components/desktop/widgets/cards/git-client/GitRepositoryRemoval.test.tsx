@@ -26,7 +26,9 @@ vi.mock("./useRepositoryCommitDraft", async (original) => {
   const actual = await original<typeof import("./useRepositoryCommitDraft")>();
   return {
     ...actual,
-    useRepositoryCommitDraft: (...args: Parameters<typeof actual.useRepositoryCommitDraft>) => ({
+    useRepositoryCommitDraft: (
+      ...args: Parameters<typeof actual.useRepositoryCommitDraft>
+    ): ReturnType<typeof actual.useRepositoryCommitDraft> => ({
       ...actual.useRepositoryCommitDraft(...args),
       leaveCheckout,
     }),

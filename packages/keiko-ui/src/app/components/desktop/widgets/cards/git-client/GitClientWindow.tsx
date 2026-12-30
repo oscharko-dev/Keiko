@@ -298,7 +298,7 @@ function useRightPaneFocus(
 ): void {
   useEffect(() => {
     if (rightPaneMode === "diff") return;
-    const frame = window.requestAnimationFrame(() => {
+    const frame = window.requestAnimationFrame((): void => {
       const heading = rightPaneRef.current?.querySelector("h2");
       if (heading instanceof HTMLElement) {
         heading.tabIndex = -1;
@@ -1632,6 +1632,21 @@ function pullRequestSteps(
     : steps;
 }
 
+function reviewPushStep(
+  projectId: string | null,
+  branch: string | undefined,
+  returnFocus: RefObject<HTMLElement | null>,
+  runSync: (request: SyncRequest) => void,
+): Pick<PersonSendSteps, "push"> {
+  if (projectId === null || branch === undefined) return {};
+  return {
+    push: (): void => {
+      returnFocus.current = document.activeElement as HTMLElement | null;
+      runSync(reviewOriginPush(projectId, branch));
+    },
+  };
+}
+
 function reviewOriginPush(projectId: string, branch: string): SyncRequest {
   return {
     kind: "review",
@@ -1827,7 +1842,7 @@ function useRepositoryClosing({
   };
   return {
     closeRepository:
-      lockedToActiveRoot || updateCfg === undefined ? undefined : () => depart(close),
+      lockedToActiveRoot || updateCfg === undefined ? undefined : (): void => depart(close),
     removal: { ...removal, confirm },
     startPageHeadingRef,
   };
@@ -2179,7 +2194,9 @@ export function GitClientWindow({
     historyRetryRef.current = null;
     // A failed read of this repository keeps saying so while it is read again.
     const rereading = historyFailedPathRef.current === selectedPath;
-    setHistory((current) => (rereading && isFailedHistory(current) ? current : null));
+    setHistory((current): GitHistoryResponse | null =>
+      rereading && isFailedHistory(current) ? current : null,
+    );
     if (!rereading) setHistoryProjectKey(null);
     setHistoryLoading(true);
     if (!rereading) setHistoryError(null);
@@ -2297,7 +2314,9 @@ export function GitClientWindow({
           setHistoryLimitReached(true);
           return;
         }
-        setHistory((current) => (current === null ? null : appendHistoryPage(current, page)));
+        setHistory((current): GitHistoryResponse | null =>
+          current === null ? null : appendHistoryPage(current, page),
+        );
         setHistoryNextSkip(skip + page.entries.length);
         setHistoryLoadingMore(false);
       },
@@ -3036,7 +3055,7 @@ export function GitClientWindow({
   const returnToDiff = useCallback((): void => {
     setRightPaneMode("diff");
     setRightPaneAnnouncement(optionalT("gitClientWindow.panel.diffOpened"));
-    window.requestAnimationFrame(() => {
+    window.requestAnimationFrame((): void => {
       const primaryRegion = diffPaneRef.current?.querySelector("section[aria-label]");
       if (primaryRegion instanceof HTMLElement) primaryRegion.focus();
     });
@@ -3141,14 +3160,7 @@ export function GitClientWindow({
     {
       createBranch: openNewBranchDialog,
       fetch: () => runSync({ kind: "fetch", remoteAlias: "origin" }),
-      ...(selectedPath === null || currentBranch === undefined
-        ? {}
-        : {
-            push: (): void => {
-              pushReturnFocusRef.current = document.activeElement as HTMLElement | null;
-              runSync(reviewOriginPush(selectedPath, currentBranch));
-            },
-          }),
+      ...reviewPushStep(selectedPath, currentBranch, pushReturnFocusRef, runSync),
     },
   );
   return (
