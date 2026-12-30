@@ -65,6 +65,11 @@ because a result for some of the sources must not look like one for all of them.
 carries these lines, so the first missing result is visible the same night; the [process
 control](process-control.md) reports it as well.
 
+Each heartbeat reports the runner's free memory, planned and completed mutants, timeouts and the
+Stryker process tree. On Linux, `cpuPercent` sums the lifetime CPU averages of live descendants
+and their parent (100 per busy core). RSS can count shared pages more than once. Compare both
+figures with the progress between samples when a runner disconnects.
+
 ## How to run
 
 ```sh

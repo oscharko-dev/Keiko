@@ -58,11 +58,12 @@ describe("mutation measurement diagnostics", () => {
     const pid = process.pid;
     const otherParent = pid + 1;
     const ps = [
-      `${otherParent} 0 65536`,
-      `${pid} ${otherParent} 1024`,
-      `${pid + 2} ${pid} 2048`,
-      `${pid + 3} ${pid + 2} 4096`,
-      `${pid + 4} ${otherParent} 7168`,
+      `${otherParent} 0 65536 99.0`,
+      `${pid} ${otherParent} 1024 5.2`,
+      `${pid + 2} ${pid} 2048 100.0`,
+      `${pid + 3} ${pid + 2} 4096 81.7`,
+      `${pid + 4} ${otherParent} 7168 100.0`,
+      "read error",
     ];
     const spawn = vi
       .fn()
@@ -80,7 +81,10 @@ describe("mutation measurement diagnostics", () => {
         JSON.parse(line.slice("mutation-part-load: ".length)),
       );
       expect(samples).toEqual([
-        expect.objectContaining({ stage: "start", processTree: { processes: 3, rssMiB: 7 } }),
+        expect.objectContaining({
+          stage: "start",
+          processTree: { processes: 3, rssMiB: 7, cpuPercent: 187 },
+        }),
         { stage: "plan", mutants: 2, staticMutants: 1, estimatedTestMs: 3 },
         expect.objectContaining({ stage: "finish", processTree: null }),
       ]);
