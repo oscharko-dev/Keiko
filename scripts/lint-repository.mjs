@@ -234,12 +234,6 @@ export function forwardedArgs(argv) {
   return [...new Set(argv)];
 }
 
-/**
- * Lints every partition and returns the exit code: 1 when a partition failed or its peak is not
- * shown to fit the budget. `root`, `argv`, `env`, `lint`, `log` and `error` are seams for the
- * in-process tests; the command line uses the working directory, its arguments, the process
- * environment, `lintPartition` and the console.
- */
 /** All of them, or only the ones the listed files grow. */
 function scopedPartitions(partitions, files) {
   return files === undefined ? partitions : touchedPartitions(partitions, files.split("\n"));
@@ -255,6 +249,12 @@ export function budgetPercent(value) {
   return percent;
 }
 
+/**
+ * Lints every partition and returns the exit code: 1 when a partition failed or its peak is not
+ * shown to fit the budget. `root`, `argv`, `env`, `lint`, `log` and `error` are seams for the
+ * in-process tests; the command line uses the working directory, its arguments, the process
+ * environment, `lintPartition` and the console.
+ */
 export async function main(deps = {}) {
   const { root, argv, env, lint, log, error } = {
     root: process.cwd(),
