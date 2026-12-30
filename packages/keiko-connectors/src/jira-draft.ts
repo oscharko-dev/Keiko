@@ -21,6 +21,7 @@ import {
   compareJiraTraceSources,
   descriptionWithoutFooter,
   declaredJiraTraceSource,
+  jiraDocumentScope,
   jiraTraceSource,
   matchesTracedDescription,
   type JiraTraceRequest,
@@ -362,14 +363,13 @@ function parseItems(input: readonly unknown[]): Checked<readonly ParsedJiraDraft
     : refuse("ref-duplicate");
 }
 
-const SCOPED_REFERENCE = /^[0-9a-f]{8,}:(.+)$/u;
-
 /** How one item spells each requirement it names: with its document, without it, or both ways. */
 function spellings(item: ParsedJiraDraftItem): ReadonlyMap<string, string> {
   const forms = new Map<string, Set<string>>();
   for (const written of item.requirementIds ?? []) {
     const id = written.trim();
-    const bare = SCOPED_REFERENCE.exec(id)?.[1];
+    const document = jiraDocumentScope(id);
+    const bare = document === undefined ? undefined : id.slice(document.length + 1);
     const name = bare ?? id;
     forms.set(name, (forms.get(name) ?? new Set()).add(bare === undefined ? "bare" : "scoped"));
   }

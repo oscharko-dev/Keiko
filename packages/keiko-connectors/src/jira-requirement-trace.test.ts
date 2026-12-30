@@ -321,6 +321,14 @@ describe("the source an item names before it is resolved", () => {
     [],
   );
 
+  it.each([7, 8, 9, 15, 16, 24, 31, 32, 33, 40])("reads a %i-digit document prefix", (width) => {
+    const prefix = "a".repeat(width);
+    const source = declaredJiraTraceSource([`${prefix}:R1/AC2`]);
+    const scoped = [8, 16, 24, 32].includes(width);
+    expect([...source.documents]).toEqual(scoped ? [`keiko-doc-${prefix}`] : []);
+    expect([...source.requirements]).toEqual([scoped ? "keiko-req-R1" : `keiko-req-${prefix}:R1`]);
+  });
+
   it.each([
     [["R/1/AC2"], "same"],
     [["0123abcd:R/1/AC2"], "same"],
