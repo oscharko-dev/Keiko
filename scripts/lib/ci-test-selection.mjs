@@ -44,6 +44,11 @@ const SCOPABLE_SOURCES = new Map([
   ],
 ]);
 
+// The same immutable-base plan decides which producers an undeclared edge could affect.
+export function isScopableWorkspace(directory) {
+  return SCOPABLE_SOURCES.has(directory);
+}
+
 // Tests, their folders, and helper files named for test support or test fixtures.
 const TEST_CODE = [
   /\.test\.|\/(?:tests?|__tests__|test-support|testing)\//u,
