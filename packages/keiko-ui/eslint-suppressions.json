@@ -66,9 +66,6 @@
     "@typescript-eslint/explicit-function-return-type": {
       "count": 3
     },
-    "complexity": {
-      "count": 1
-    },
     "max-lines-per-function": {
       "count": 4
     }
@@ -483,9 +480,6 @@
     }
   },
   "src/app/components/desktop/modals/GatewaySetupDialog.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    },
     "complexity": {
       "count": 4
     },
@@ -929,9 +923,6 @@
     }
   },
   "src/app/components/desktop/widgets/cards/git-client/GitClientWindow.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 2
-    },
     "complexity": {
       "count": 2
     },

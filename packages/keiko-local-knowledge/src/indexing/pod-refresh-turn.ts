@@ -81,7 +81,9 @@ export function whenNoRunWritesPod<T>(
   return new Promise<T>((resolve, reject) => {
     const fail = (error: unknown): void => {
       reject(
-        error instanceof Error ? error : new Error("Could not publish Pod refresh", { cause: error }),
+        error instanceof Error
+          ? error
+          : new Error("Could not publish Pod refresh", { cause: error }),
       );
     };
     const publishWhenIdle = (): void => {

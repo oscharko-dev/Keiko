@@ -40,7 +40,9 @@ export function runOverTurns<T>(work: SteppedWork<T>): Promise<T> {
         if (step.done === true) resolve(step.value);
         else setImmediate(advance);
       } catch (error) {
-        reject(error instanceof Error ? error : new Error("A parser step failed", { cause: error }));
+        reject(
+          error instanceof Error ? error : new Error("A parser step failed", { cause: error }),
+        );
       }
     };
     advance();

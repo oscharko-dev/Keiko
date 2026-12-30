@@ -324,7 +324,8 @@ export const DE_MESSAGES = {
   "window.minimize": "{label}-Fenster minimieren",
   "window.restore": "{label}-Fenster wiederherstellen",
   "window.fullscreen": "{label}-Fenster im Vollbild",
-  "window.answerRetained": "Deine Antwort ist noch da. Sende oder lösche sie, bevor du dieses Fenster schließt.",
+  "window.answerRetained":
+    "Deine Antwort ist noch da. Sende oder lösche sie, bevor du dieses Fenster schließt.",
   "window.close": "{label}-Fenster schließen",
   "workspace.connect.fallbackTitle": "Fenster",
   "workspace.connect.start":

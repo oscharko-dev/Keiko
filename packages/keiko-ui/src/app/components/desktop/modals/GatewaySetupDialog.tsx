@@ -1222,7 +1222,7 @@ function SetupRoles({ rerankerId }: { readonly rerankerId: string | undefined })
         if (!controller.signal.aborted) setCatalog(null);
       },
     );
-    return () => controller.abort();
+    return (): void => controller.abort();
   }, []);
   if (catalog === undefined) {
     return <span style={NATIVE_BLOCK_STYLE}>{t("gatewaySetup.roles.checking")}</span>;
@@ -3296,7 +3296,7 @@ export function GatewaySetupDialog({
     } else {
       baseUrlRef.current?.focus();
     }
-    return () => {
+    return (): void => {
       if (reloadTimerRef.current !== undefined) {
         window.clearTimeout(reloadTimerRef.current);
       }

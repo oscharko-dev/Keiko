@@ -170,7 +170,7 @@ describe("ConnectorScopePill", () => {
       throw new Error("Read did not start");
     };
     const late = new Promise<Response>((resolve) => {
-      finishRead = () => resolve(Response.json({ capsules: [pod] }));
+      finishRead = (): void => resolve(Response.json({ capsules: [pod] }));
     });
     const responses = [
       { capsules: [pod] },
