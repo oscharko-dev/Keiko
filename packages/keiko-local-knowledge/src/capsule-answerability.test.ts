@@ -12,6 +12,8 @@ import { writeRunningIndexRecord } from "./indexing/running-index-record.js";
 import { deleteVectorsForCapsule } from "./indexing/vector-persist.js";
 import { buildKnowledgePodSetSummary, buildKnowledgePodSummary } from "./knowledge-pods.js";
 import { seedCapsuleWithVectors } from "./retrieval/_support.js";
+import { validateSourceRoutingForCapsule } from "./source-routing-validation.js";
+import { listCapsuleSources } from "./source-lifecycle.js";
 import type { KnowledgeStore } from "./store.js";
 
 const cleanups: (() => void)[] = [];
@@ -50,6 +52,27 @@ async function processingPod(store: KnowledgeStore, name: string): Promise<Knowl
 }
 
 describe("capsuleCanAnswer", () => {
+  it("allows automatic routing during processing only with an answering index", async () => {
+    const store = openStore();
+    const id = await processingPod(store, "routing");
+    const capsule = { ...capsuleOf(store, id), alwaysQuery: true };
+    const sources = listCapsuleSources(store, id);
+    runWrites(id, () => true);
+    expect(() => {
+      validateSourceRoutingForCapsule(capsule, sources, store);
+    }).not.toThrow();
+    expect(() => {
+      validateSourceRoutingForCapsule(capsule, sources);
+    }).toThrow();
+    expect(() => {
+      validateSourceRoutingForCapsule(capsule, [], store);
+    }).toThrow();
+    deleteVectorsForCapsule(store._internal.db, id);
+    expect(() => {
+      validateSourceRoutingForCapsule(capsule, sources, store);
+    }).toThrow();
+  });
+
   it("lets a pod that is processed again answer from its last index", async () => {
     const store = openStore();
     const id = await processingPod(store, "again");
