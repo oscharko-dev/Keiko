@@ -7571,6 +7571,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "orphaned",
   "orphans",
   "os-credential-store",
+  "os-memory-pressure",
   "other",
   "other-audio",
   "other-cause",

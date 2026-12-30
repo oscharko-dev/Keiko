@@ -7827,14 +7827,14 @@
           "path": "scripts/testing/release-lab/workbench/modes.mjs",
           "entry": "operatingModes",
           "title": "assertSelection",
-          "sha256": "1b1f149486bd009bd0b9d4d28d4e0d25ade6831a7818af20631e510fd3814941",
+          "sha256": "c510f3767c8e74fa2e3b5d20b1f66fddb456dd569bbfbc427a3378f8c27d33f4",
           "labId": "LAB-0178"
         },
         "negative": {
           "path": "scripts/testing/release-lab/workbench/modes.mjs",
           "entry": "operatingModes",
           "title": "rejectWidening",
-          "sha256": "1b1f149486bd009bd0b9d4d28d4e0d25ade6831a7818af20631e510fd3814941",
+          "sha256": "c510f3767c8e74fa2e3b5d20b1f66fddb456dd569bbfbc427a3378f8c27d33f4",
           "labId": "LAB-0178"
         },
         "breaks": "Exercise all three modes from the default, then restart under both narrower server ceilings. A forged Full access result and a falsely unrestricted deployment must each invalidate the proof.",

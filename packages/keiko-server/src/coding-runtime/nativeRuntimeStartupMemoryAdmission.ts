@@ -16,7 +16,12 @@ const POLL_INTERVAL_MS = 1_000;
  * that itself calls its memory critical, as macOS can, holds a start for longer.
  */
 export const LONGEST_MEMORY_HOLD_MS = 60_000;
-const WAIT_REASONS = ["memory-pressure", "in-flight-starts", "observation-unavailable"] as const;
+const WAIT_REASONS = [
+  "memory-pressure",
+  "os-memory-pressure",
+  "in-flight-starts",
+  "observation-unavailable",
+] as const;
 type WaitReason = (typeof WAIT_REASONS)[number];
 type PressureReading = HostMemoryPressure | "unknown";
 
@@ -124,7 +129,8 @@ function singleStartWait(
   pressure: PressureReading,
 ): WaitReason | undefined {
   if (pressure === "normal") return undefined;
-  if (underPressure(pressure) || availableBytes < budget.reservationBytes) return "memory-pressure";
+  if (underPressure(pressure)) return "os-memory-pressure";
+  if (availableBytes < budget.reservationBytes) return "memory-pressure";
   return undefined;
 }
 
@@ -233,7 +239,7 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     if (this.starting === 0) return singleStartWait(availableBytes, budget, pressure());
     const requiredBytes = budget.headroomBytes + (this.starting + 1) * budget.reservationBytes;
     if (availableBytes < requiredBytes) return "in-flight-starts";
-    return underPressure(pressure()) ? "memory-pressure" : undefined;
+    return underPressure(pressure()) ? "os-memory-pressure" : undefined;
   }
 
   private holdEnded({ since }: StartupWaiter, pressure: () => PressureReading): boolean {

@@ -1081,7 +1081,8 @@ async function queuedParallelMemoryAdmission(log: BufferedServerLogSink): Promis
         ({ op, extra }) =>
           op === "coding-runtime.host-memory-admission" &&
           extra?.state === "queued" &&
-          extra.reason === "memory-pressure",
+          extra.reason ===
+            (process.platform === "darwin" ? "os-memory-pressure" : "memory-pressure"),
       );
       if (queued?.correlationId === undefined) throw new Error("Missing queued native start");
       return queued.correlationId;

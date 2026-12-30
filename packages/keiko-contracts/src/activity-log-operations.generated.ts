@@ -14605,7 +14605,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["memory-pressure", "in-flight-starts", "observation-unavailable"],
+        values: [
+          "memory-pressure",
+          "os-memory-pressure",
+          "in-flight-starts",
+          "observation-unavailable",
+        ],
       },
       pressure: {
         type: "string",

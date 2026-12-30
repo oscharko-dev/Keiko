@@ -1912,6 +1912,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.recovery-required": "Unterbrochen",
   "codingWorkbench.runStatus.memoryWait.memory-pressure":
     "Es ist wenig Arbeitsspeicher frei. Der Lauf startet, sobald genug da ist, spätestens nach einer Minute. Andere Apps zu schließen hilft, oder brich ab.",
+  "codingWorkbench.runStatus.memoryWait.os-memory-pressure":
+    "Das Betriebssystem meldet hohen Speicherdruck. Keiko prüft weiter. Es kann helfen, andere Apps zu schließen.",
   "codingWorkbench.runStatus.memoryWait.in-flight-starts":
     "Wartet, bis die anderen Läufe gestartet sind.",
   "codingWorkbench.runStatus.memoryWait.observation-unavailable":

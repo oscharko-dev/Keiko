@@ -1515,7 +1515,8 @@ records the platform policies and qualification cases.
 
 `coding-runtime.host-memory-admission` records a native start's `queued`, `admitted`, or
 `cancelled` state with its run correlation and the current pending and starting counts. A queued
-record includes the reason `memory-pressure`, `in-flight-starts`, or `observation-unavailable`.
+record includes the reason `memory-pressure` for low available bytes, `os-memory-pressure` for an explicit
+system warning or critical reading, `in-flight-starts`, or `observation-unavailable`.
 On macOS a queued or admitted record also names the system's own memory `pressure` when the host
 asked for it: `normal`, `pressured`, `critical`, or `unknown` when the level could not be read. An admission at
 `normal` can lie below the byte budget (ADR-0187). An admitted record carries `waitedMs`, and

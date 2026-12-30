@@ -344,8 +344,22 @@ describe("CodingWorkbenchRunStatus", () => {
       "Little memory is free. The run starts as soon as there is enough, after one minute at the latest.",
     );
 
-    view.rerender(<CodingWorkbenchRunStatus state={RUNNING} researchGrant={null} phase={null} />);
+    const pressure = runState(
+      snapshot("starting", { startupMemoryWait: "os-memory-pressure" }),
+      [],
+    );
+    view.rerender(
+      <CodingWorkbenchRunStatus
+        state={{ ...pressure, mutation }}
+        researchGrant={null}
+        phase={null}
+        starting
+      />,
+    );
+    expect(announcement).toHaveTextContent("The operating system reports memory pressure");
     expect(announcement).not.toHaveTextContent("Little memory is free");
+    view.rerender(<CodingWorkbenchRunStatus state={RUNNING} researchGrant={null} phase={null} />);
+    expect(announcement).not.toHaveTextContent("memory pressure");
   });
 
   it("records human readiness disclosure activation without publishing its facts", () => {
