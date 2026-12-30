@@ -185,6 +185,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.missedWhy.check-failed": "A check failed.",
   "codingWorkbench.turnSummary.missedWhy.conflicts": "Files still hold merge conflicts.",
   "codingWorkbench.turnSummary.missedWhy.failed": "Git reported an error.",
+  "codingWorkbench.turnSummary.missedWhy.verification-unconfirmed":
+    "Keiko could not confirm that all verification processes stopped after the restart. This checkout stays locked until Keiko can confirm they have finished. Retry the commit to check again.",
+  "codingWorkbench.turnSummary.missedWhy.verification-running":
+    "A verification process was still running after the restart. Wait for it to finish, then retry the commit.",
   "codingWorkbench.turnSummary.missedWhy.git-busy":
     "Another run or Git step was using this folder.",
   "codingWorkbench.turnSummary.missedWhy.git-refused":
@@ -1553,6 +1557,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The approval no longer matches this proposal. Request a fresh review.",
   "codingWorkbench.commitResult.reason.authority-denied":
     "Current authority does not permit this commit.",
+  "codingWorkbench.commitResult.reason.verification-unconfirmed":
+    "Keiko could not confirm that all verification processes stopped after the restart. This checkout stays locked until Keiko can confirm they have finished. Retry the commit to check again.",
+  "codingWorkbench.commitResult.reason.verification-running":
+    "A verification process from before the restart is still running in this checkout. Wait for it to finish, then retry the commit.",
   "codingWorkbench.commitResult.reason.checkout-busy":
     "Another Coding run or Git operation is using this checkout. Wait until it is finished, then try the same commit again.",
   "codingWorkbench.commitResult.reason.verification-missing":

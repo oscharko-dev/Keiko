@@ -218,6 +218,7 @@ export interface CodingRuntimeStartupObservation {
 }
 
 export interface CodingRuntimeLaunchRequest {
+  readonly onVerificationRoot?: ((pid: number) => () => void) | undefined;
   readonly onWindowsRoot?: RuntimeSpawnAdmission["onWindowsRoot"];
   readonly runId: string;
   /** Opaque backend-owned 128-bit process-tree recovery identity (32 lowercase hex chars). */
@@ -1572,7 +1573,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       return this.failUnconfirmedStartup(request, active, deadline);
     const startupPaths =
       launched.sandboxAttestation.platform === "win32" ? windowsStartupPaths(launch) : undefined;
-    this.attachRuntime(active, startupPaths);
+    this.attachRuntime(active, startupPaths, request.onVerificationRoot);
     if (!observeSandboxAttestation(this.deps, request, launched)) {
       return this.failCodexStart(request, active, "runtime-egress-unenforceable");
     }
@@ -1803,7 +1804,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
     const active = createActiveRuntime(request, launched.tree, this.deps, undefined, adapter);
     this.active = active;
-    this.attachRuntime(active);
+    this.attachRuntime(active, undefined, request.onVerificationRoot);
     if (!observeSandboxAttestation(this.deps, request, launched)) {
       return await this.failCodexStart(request, active, "runtime-egress-unenforceable");
     }
@@ -2041,11 +2042,18 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
   }
 
-  private attachRuntime(active: ActiveRuntime, startupPaths?: WindowsStartupPaths): void {
+  private attachRuntime(
+    active: ActiveRuntime,
+    startupPaths?: WindowsStartupPaths,
+    track?: CodingRuntimeLaunchRequest["onVerificationRoot"],
+  ): void {
+    const pid = active.tree.verificationPid;
+    const forget = pid === undefined ? undefined : track?.(pid);
     if (active.openCodeLifecycleAdapter !== undefined) {
       active.startupStderr = createCodingRuntimeStartupStderr(startupPaths);
     }
     active.tree.onTreeExit((code) => {
+      forget?.();
       this.handleExit(active, code);
     });
     if (active.codexLifecycleAdapter === undefined) {

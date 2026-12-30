@@ -47,7 +47,7 @@ function createUpgradeFixture(file: string, version: 116 | 117): void {
 
 function inspectUpgrade(file: string, version: 116 | 117): void {
   using db = openNodeUiDatabase(file);
-  expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 119 });
+  expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 120 });
   expect(db.prepare("SELECT text,revision FROM chat_drafts").all()).toEqual([
     { text: "Saved draft", revision: 3 },
   ]);

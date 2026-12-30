@@ -1,3 +1,4 @@
+import { bindVerificationFixture } from "../test-support/nativeVerificationRuntime.js";
 import { OpenFailedChecks } from "../gitDelivery/openFailedChecks.js";
 import { createVerifiedCommitService } from "../gitDelivery/verifiedCommitService.js";
 import { gateKey } from "./nativeWriteGate.js";
@@ -128,6 +129,7 @@ it("hands off the checkout to the store and accepts a later tree receipt", () =>
     openFailures,
     context: () => resolveVerifiedCommitContext(runtime, binding(owner)),
   });
+  bindVerificationFixture(runtime.snapshots.nativeVerification, owner);
   const reservation = service.reserveVerification?.(root, "native");
   if (!reservation || reservation === "busy") throw new Error("Missing native check");
   const ledger = runtime.snapshots.nativeVerification;

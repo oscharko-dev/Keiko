@@ -1481,6 +1481,11 @@ its last action are not sent again. A scheduled continuation of that task waits 
 until the person's next message has started a run, so nothing goes on by itself. `coding-runtime.history` with
 `noteClosed` and the `runId` records that a person closed the note of that run.
 
+At startup and on a retry, `coding-runtime.reap.stage` with `verification-recovery` records
+`running` for the same verification process, `reaped` after the owner and possible descendants
+have gone, or `unproven` when the reservation must stay. Only the run correlation and elapsed
+probe duration accompany the decision. Process identities stay in the private SQLite ledger.
+
 `coding-runtime.reap.stage` records each step by which the runtime manager ends a run's process
 tree under the run's correlation id. It includes the closed `stage` (`control-write-failed`,
 `graceful-timed-out`, `graceful-failed`,

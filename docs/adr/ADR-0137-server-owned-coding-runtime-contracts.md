@@ -2985,7 +2985,15 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   native reservation also has a token in the private runtime ledger (schema 119), checked at
   approval redemption and execution across server restarts. A lost server can leave a survivor.
   Release requires its own reservation, a qualified process-end receipt for that run, or evidence
-  of a kernel restart. An uncertain tree keeps verified commits busy on that checkout. Other
+  of a kernel restart. Schema 120 also binds a new reservation to the server's direct runtime
+  child or supervisor before dispatch. Store its PID and exact kernel start time plus the Darwin
+  fork identity. If the OS cannot identify this direct child, admission returns busy before the
+  shell can start. At startup and on a blocked retry, a matching live owner explains the wait. Two
+  complete host observations must exclude the original instance and any possible surviving branch
+  before the reservation alone is removed. PID reuse grants no right to signal the new holder.
+  A timeout or a durable supervisor receipt alone cannot cover a crash before the receipt is
+  written. Legacy rows and inconclusive observations retain the prior recovery rules. Releasing
+  this reader produces no passing evidence. An uncertain tree keeps verified commits busy on that checkout. Other
   checkouts and ordinary run admission follow their existing rules (#4965, #4966).
 
   The governed verifications of one run execute one at a time (#3907 AC3, lab lane T6 on the

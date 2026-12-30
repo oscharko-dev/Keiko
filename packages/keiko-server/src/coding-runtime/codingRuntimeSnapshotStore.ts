@@ -1,4 +1,9 @@
 import type { RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
+import {
+  recoverCheckOwners,
+  verificationRoots,
+  type RecoveryReason,
+} from "./nativeCheckRecovery.js";
 import { nativeCheckBootDigest } from "./nativeCheckBoot.js";
 import { randomUUID } from "node:crypto";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
@@ -300,7 +305,9 @@ export interface ClosedInterruptedRun {
 }
 
 export interface NativeVerificationStore {
-  readonly acquire: (checkout: string, runId: string) => () => void;
+  readonly track?: (runId: string, pid: number) => () => void;
+  readonly blockReason?: (checkout: string) => RecoveryReason | "checkout-busy" | undefined;
+  readonly acquire: (checkout: string, runId: string) => (() => void) | "busy";
   /** Only a supervisor or trusted restart reconciliation with complete end evidence. */
   readonly reaped: (runId: string) => void;
   readonly busy: (checkout: string) => boolean;
@@ -711,8 +718,10 @@ function nativeVerificationStore(
   db: DatabaseSync,
   context?: RuntimeCleanupContext,
 ): NativeVerificationStore {
+  const owners = verificationRoots(context);
   const marker = db.prepare(
-    "INSERT INTO coding_native_checks (checkout_digest, reservation, run_id, host_uptime, boot_digest) VALUES (?, ?, ?, ?, ?)",
+    `INSERT INTO coding_native_checks (checkout_digest, reservation, run_id, host_uptime, boot_digest,
+      owner_pid, owner_started, owner_unique) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const remove = db.prepare(
     "DELETE FROM coding_native_checks WHERE checkout_digest = ? AND reservation = ?",
@@ -720,19 +729,38 @@ function nativeVerificationStore(
   const held = db.prepare("SELECT 1 FROM coding_native_checks WHERE checkout_digest = ? LIMIT 1");
   const clear = db.prepare("DELETE FROM coding_native_checks WHERE run_id = ?");
   recoverNativeChecks(db, context);
+  const reconcile = recoverCheckOwners(db, context);
+  function blockReason(checkout: string): RecoveryReason | "checkout-busy" | undefined {
+    const digest = sha256Hex(checkout);
+    const reason = reconcile(digest);
+    return held.get(digest) === undefined ? undefined : (reason ?? "checkout-busy");
+  }
   return {
+    track: owners.track,
+    blockReason,
     reaped: (runId): void => {
       clear.run(runId);
     },
-    acquire: (checkout, runId) => {
+    acquire: (checkout, runId): (() => void) | "busy" => {
       const digest = sha256Hex(checkout);
       const token = randomUUID();
-      marker.run(digest, token, runId, process.hrtime.bigint(), nativeCheckBootDigest(context));
+      const owner = owners.lookup(runId);
+      if (owner === "busy") return "busy";
+      marker.run(
+        digest,
+        token,
+        runId,
+        process.hrtime.bigint(),
+        nativeCheckBootDigest(context),
+        owner?.pid ?? null,
+        owner?.started ?? null,
+        owner?.unique ?? null,
+      );
       return (): void => {
         remove.run(digest, token);
       };
     },
-    busy: (checkout): boolean => held.get(sha256Hex(checkout)) !== undefined,
+    busy: (checkout): boolean => blockReason(checkout) !== undefined,
   };
 }
 

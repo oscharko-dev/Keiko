@@ -7439,6 +7439,8 @@ export class CodingRuntimeOrchestrator {
         onProcessGuardUnavailable,
         holdFinishingWorkspace: () =>
           this.deps.holdFinishingWorkspace?.(runId, { ...active.instance }) ?? NOTHING_HELD,
+        onVerificationRoot: (pid) =>
+          this.deps.snapshots.nativeVerification?.track?.(runId, pid) ?? NOTHING_HELD,
         onWindowsRoot: (root) => {
           this.recordWindowsRoot(runId, root, launch.windowsSandboxDeclined);
         },
