@@ -199,7 +199,10 @@ function knowledgeReading(
   )
     return undefined;
   try {
-    const definitions = deps.knowledgeChatCatalog.toolDefinitions();
+    const definitions =
+      chat.selectedModel !== undefined && !chatModelSupportsTools(deps, chat.selectedModel)
+        ? []
+        : deps.knowledgeChatCatalog.toolDefinitions();
     return { connector: { kind: "knowledge", toolCount: definitions.length }, definitions };
   } catch (error) {
     reportUnavailable(deps, correlationId, error);
