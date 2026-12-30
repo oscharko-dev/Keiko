@@ -102,6 +102,7 @@ import {
   type WorkspaceCamera,
 } from "./useWorkspaceArrangement";
 import {
+  fitsFrontWindow,
   LARGEST_CANVAS_FACTOR,
   MIN_WORKSPACE_ZOOM,
   topZ,
@@ -2423,6 +2424,8 @@ function useKeyboardCtrls({
         return;
       }
       if (isLayoutLocked() || !e.key.startsWith("Arrow")) return;
+      const bounds = rect();
+      if (bounds !== null && fitsFrontWindow({ w: bounds.width, h: bounds.height })) return;
       // GEN-UI-KEYBOARD-009 — Cmd/Ctrl+Alt+Arrow snaps the focused window to a
       // half/maximized region (the keyboard equivalent of an edge/quadrant drag
       // snap). Checked before the move/resize branch below because it shares the

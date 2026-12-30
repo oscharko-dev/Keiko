@@ -203,6 +203,14 @@ describe("camera", () => {
   // A small screen that shows twice its size, because a window is at its minimum.
   const dense = { screen: { w: 600, h: 300 }, canvas: SMALL };
 
+  it("keeps the chosen zoom at a narrow workspace and restores the arrangement", () => {
+    const screen = { w: 320, h: 320 };
+    const canvas = canvasForScreen([chat({ type: "editor" }), chat()], screen);
+    const anchor = anchorCamera(HOME, large);
+    expect(cameraFor(anchor, { screen, canvas })).toEqual(HOME);
+    expect(cameraFor(anchor, large)).toEqual(HOME);
+  });
+
   it("keeps an unmoved camera unmoved", () => {
     expect(cameraFor(anchorCamera(HOME, large), small)).toEqual(HOME);
   });
