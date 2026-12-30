@@ -200,8 +200,8 @@ describe("whenNoRunWritesPod", () => {
     async (waiting) => {
       const release = waiting ? holdPodForIndexing(POD) : undefined;
       const cause = Symbol("publication");
-      const published = whenNoRunWritesPod({ capsuleId: POD }, undefined, (): never => {
-        throw cause;
+      const published = whenNoRunWritesPod({ capsuleId: POD }, undefined, (): void => {
+        AbortSignal.abort(cause).throwIfAborted();
       });
       release?.();
       await expect(published).rejects.toBeInstanceOf(Error);

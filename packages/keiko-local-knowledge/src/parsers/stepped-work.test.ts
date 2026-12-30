@@ -45,9 +45,9 @@ describe("runOverTurns", () => {
 
   it.each([1, WORK_PER_TURN])("keeps a non-Error cause after %i units", async (size) => {
     const cause = Symbol("parser");
-    function* failing(): SteppedWork<never> {
+    function* failing(): SteppedWork<void> {
       yield size;
-      throw cause;
+      AbortSignal.abort(cause).throwIfAborted();
     }
     const result = runOverTurns(failing());
     await expect(result).rejects.toBeInstanceOf(Error);

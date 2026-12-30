@@ -9,7 +9,7 @@
 // The size of a step is roughly the characters it read or wrote, not time: a parser has no clock but
 // the injected one, and the turns stay the same on every machine and in every test.
 
-import { setImmediate as yieldToEventLoop } from "node:timers/promises";
+import { setImmediate } from "node:timers";
 
 /** Work in small steps; each yielded number is the size of the step, roughly in characters. */
 export type SteppedWork<T> = Generator<number, T, void>;
@@ -32,16 +32,19 @@ function runWorkTurn<T>(work: SteppedWork<T>): IteratorResult<number, T> {
 }
 
 /** Runs the work over many turns of the event loop, so timers and other requests run in between. */
-export async function runOverTurns<T>(work: SteppedWork<T>): Promise<T> {
-  try {
-    for (;;) {
-      const step = runWorkTurn(work);
-      if (step.done === true) return step.value;
-      await yieldToEventLoop();
-    }
-  } catch (error) {
-    throw error instanceof Error ? error : new Error("A parser step failed", { cause: error });
-  }
+export function runOverTurns<T>(work: SteppedWork<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const advance = (): void => {
+      try {
+        const step = runWorkTurn(work);
+        if (step.done === true) resolve(step.value);
+        else setImmediate(advance);
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error("A parser step failed", { cause: error }));
+      }
+    };
+    advance();
+  });
 }
 
 /** Runs the work in one piece, for a synchronous caller whose input is small or bounded. */
