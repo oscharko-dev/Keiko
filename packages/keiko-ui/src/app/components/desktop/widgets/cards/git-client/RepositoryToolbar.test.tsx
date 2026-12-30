@@ -79,6 +79,25 @@ it("uses the density-aware shared button size for sync", () => {
   expect(sync).toHaveAttribute("data-size", "md");
 });
 
+it.each([
+  ["Pull succeeded", false, "status"],
+  ["Push failed", true, "alert"],
+] as const)("keeps %s visible beside a failed Git summary", (message, failed, role) => {
+  const summaryError = "Could not read the sync state.";
+  const props = baseProps();
+  render(
+    <RepositoryToolbar
+      {...props}
+      syncView={{ ...props.syncView, readFailed: true, description: summaryError }}
+      syncOutcome={{ message, failed }}
+      summaryError={summaryError}
+    />,
+  );
+  expect(screen.getByText(message)).toHaveAttribute("role", role);
+  expect(screen.getByText(summaryError)).toHaveAttribute("role", "alert");
+  expect(screen.getByRole("button", { name: /^Retry: /u })).toBeVisible();
+});
+
 describe("RepositoryToolbar — Connect to Chat", () => {
   it("renders no Connect to Chat button when the callback is not supplied", () => {
     render(<RepositoryToolbar {...baseProps()} />);

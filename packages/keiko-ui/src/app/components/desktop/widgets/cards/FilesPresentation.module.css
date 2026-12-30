@@ -135,3 +135,7 @@
   position: static;
   margin: 0;
 }
+
+.cmpGitStatus[data-state="error"] {
+  color: var(--feedback-danger);
+}

@@ -4178,7 +4178,8 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     const client = makeClient({ getSummary });
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
 
-    expect(await screen.findByText("Could not read the sync state.")).toBeInTheDocument();
+    const failure = await screen.findByText("Could not read the sync state.");
+    expect(failure).toHaveAttribute("role", "alert");
     const syncButton = screen.getByRole("button", { name: /Run sync/ });
     expect(syncButton).toBeDisabled();
 
@@ -4692,29 +4693,34 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     );
   });
 
-  it("keeps the Pull outcome beside a timed-out summary and retries the read only", async () => {
-    const user = userEvent.setup();
-    const client = makeClient({
-      getSummary: vi
-        .fn<GitClientSeam["getSummary"]>()
-        .mockResolvedValueOnce(makeSummary({ behind: 2 }))
-        .mockResolvedValueOnce(
-          makeSummary({ available: false, state: "unavailable", reason: "timeout" }),
-        )
-        .mockResolvedValue(makeSummary()),
-      syncPreview: vi.fn<GitClientSeam["syncPreview"]>(async (input) =>
-        makeSyncPreview(input.operation, { behind: 2 }),
-      ),
-    });
-    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
-    await user.click(await screen.findByRole("button", { name: "Run sync: Pull" }));
-    await user.click(screen.getByRole("button", { name: "Pull changes" }));
-    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
-    expect(screen.getByRole("status", { name: /Pull: succeeded/ })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^Retry/ }));
-    expect(client.getSummary).toHaveBeenCalledTimes(3);
-    expect(client.syncExecute).toHaveBeenCalledOnce();
-  });
+  it.each([
+    ["timeout", "Git took too long, so Keiko stopped.", "status"],
+    ["git-error", "Could not read the sync state.", "alert"],
+  ] as const)(
+    "keeps the Pull outcome beside a %s summary and retries the read only",
+    async (reason, message, role) => {
+      const user = userEvent.setup();
+      const client = makeClient({
+        getSummary: vi
+          .fn<GitClientSeam["getSummary"]>()
+          .mockResolvedValueOnce(makeSummary({ behind: 2 }))
+          .mockResolvedValueOnce(makeSummary({ available: false, state: "unavailable", reason }))
+          .mockResolvedValue(makeSummary()),
+        syncPreview: vi.fn<GitClientSeam["syncPreview"]>(async (input) =>
+          makeSyncPreview(input.operation, { behind: 2 }),
+        ),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+      await user.click(await screen.findByRole("button", { name: "Run sync: Pull" }));
+      await user.click(screen.getByRole("button", { name: "Pull changes" }));
+      expect(await screen.findByText(message)).toHaveRole(role);
+      expect(screen.getByRole("status", { name: /Pull: succeeded/ })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /^Retry/ }));
+      expect(client.getSummary).toHaveBeenCalledTimes(3);
+      expect(client.syncExecute).toHaveBeenCalledOnce();
+      await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+    },
+  );
 
   const remotesFailure = (reason: "timeout" | "git-error"): GitRemotesResponse => ({
     schemaVersion: "1",

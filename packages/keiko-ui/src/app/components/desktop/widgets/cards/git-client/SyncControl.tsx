@@ -24,6 +24,7 @@ export interface GitSyncView {
   readonly label: string;
   readonly description: string;
   readonly disabled: boolean;
+  readonly readFailed?: boolean;
   readonly diverged?: boolean | undefined;
   readonly remoteAlias?: string | undefined;
   readonly remoteBranchName?: string | undefined;
@@ -43,6 +44,23 @@ function englishSyncTranslate(
   const catalog: Readonly<Record<string, string>> = OPTIONAL_WIDGET_EN_MESSAGES;
   const template = catalog[key] ?? key;
   return template.replace(/\{(\w+)\}/gu, (_m, name: string) => String(values?.[name] ?? ""));
+}
+
+function unavailableSummary(
+  reason: GitRepositorySummary["reason"],
+  t: OptionalWidgetTranslate,
+): GitSyncView {
+  if (reason === "git-error")
+    return {
+      action: "blocked",
+      label: t("gitClientWindow.sync.result.gitError"),
+      description: t("gitClientWindow.sync.summaryUnavailable"),
+      disabled: true,
+      readFailed: true,
+    };
+  if (reason === "timeout")
+    return blockedView(t("gitClientWindow.sync.sync"), t("chat.git.reason.timedOut"));
+  return blockedView(t("gitClientWindow.sync.unavailable"), t("gitClientWindow.sync.openRepo"));
 }
 
 function blockedView(label: string, description: string): GitSyncView {
@@ -88,9 +106,7 @@ export function deriveSyncView(
   if (summary === null) {
     return blockedView(t("gitClientWindow.sync.sync"), t("gitClientWindow.sync.selectRepo"));
   }
-  if (!summary.available) {
-    return blockedView(t("gitClientWindow.sync.unavailable"), t("gitClientWindow.sync.openRepo"));
-  }
+  if (!summary.available) return unavailableSummary(summary.reason, t);
   if (summary.operationInProgress !== undefined)
     return operationSyncView(summary.operationInProgress, t);
   if (summary.detached) return detachedView(summary, t);
@@ -227,6 +243,25 @@ function syncMessage(
   return message;
 }
 
+// A refresh can fail just after an operation settled. Each keeps its own message and urgency.
+function SummaryReadNotice({
+  view,
+  error,
+  message,
+}: {
+  readonly view: GitSyncView;
+  readonly error: string | null;
+  readonly message: string;
+}): ReactNode {
+  if (error === null || error === message) return null;
+  if (view.readFailed !== true) return <output>{error}</output>;
+  return (
+    <span className={styles.cmpSyncStatus} role="alert">
+      {error}
+    </span>
+  );
+}
+
 export function SyncControl({
   view,
   busy,
@@ -257,7 +292,7 @@ export function SyncControl({
   const syncLabelId = useId();
   // A settled-but-failed outcome is a failure, not a status: it must not be announced with role=status
   // and must not be painted in the neutral colour just because the request itself did not throw.
-  const failed = error !== null || outcome?.failed === true;
+  const failed = error !== null || (outcome?.failed ?? view.readFailed ?? false);
   const message = syncMessage(view, outcome, error);
   return (
     <div className={styles.cmpSync}>
@@ -292,7 +327,7 @@ export function SyncControl({
       >
         {message}
       </span>
-      {summaryError !== null && summaryError !== message ? <output>{summaryError}</output> : null}
+      <SummaryReadNotice view={view} error={summaryError} message={message} />
       {summaryError !== null ? (
         <GitReadRetry read="gitSummary" busy={summaryBusy} onRetry={onRetrySummary} />
       ) : null}

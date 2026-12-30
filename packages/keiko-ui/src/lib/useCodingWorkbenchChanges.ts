@@ -33,7 +33,12 @@ import {
 } from "@/app/components/desktop/widgets/cards/git-client/git-client-operation-diagnostics";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { correlationIdOf } from "./client-error-summary";
-import { bffRequestErrorKind, isBrowserSessionRequired, isGitReadTimeout } from "./http";
+import {
+  bffRequestErrorKind,
+  isBrowserSessionRequired,
+  isFailedGitRead,
+  isGitReadTimeout,
+} from "./http";
 
 const CHANGE_SIGNAL_DEBOUNCE_MS = 400;
 
@@ -127,6 +132,7 @@ function unavailable(status: CodingWorkbenchChangesStatus): CodingWorkbenchChang
 function unreadableStatus(
   reason: GitRepositoryStatusResponse["reason"],
 ): CodingWorkbenchChangesStatus {
+  if (isFailedGitRead(reason)) return "error";
   return reason === "not-a-repository" ? "no-repository" : "unavailable";
 }
 
@@ -435,7 +441,7 @@ function useSelectedDiff(input: {
           return;
         }
         settleGitReadRetry(retried, response);
-        if (!response.available && response.reason !== "timeout")
+        if (!response.available && !isFailedGitRead(response.reason))
           setState(unavailable("unavailable"));
         else setState((current) => ({ ...current, ...diffState(response) }));
       },

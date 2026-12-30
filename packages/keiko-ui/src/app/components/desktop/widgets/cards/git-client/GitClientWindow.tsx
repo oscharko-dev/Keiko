@@ -28,7 +28,7 @@ import {
   type GitBranchListResponse,
 } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
-import { isGitReadTimeout, newClientCorrelationId } from "@/lib/http";
+import { isFailedGitRead, isGitReadTimeout, newClientCorrelationId } from "@/lib/http";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import type { GitPersonPushReview } from "@oscharko-dev/keiko-contracts/runtime/git-person-send";
 import type { ClientGitRetryOperation } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
@@ -839,18 +839,13 @@ function syncViewForDisplay(
   hasActiveConflicts: boolean,
 ): SyncView {
   if (summaryError === null || hasActiveConflicts) return syncView;
+  if (syncView.readFailed === true) return syncView;
   return {
     action: "blocked",
     label: t("gitClientWindow.sync.unavailable"),
     description: summaryError,
     disabled: true,
   };
-}
-
-// A timeout or process failure can recover on Retry. Structural refusals (including
-// an unknown session authority) are explained by the changes pane instead.
-function isFailedGitRead(reason: GitRepositoryStatusResponse["reason"]): boolean {
-  return reason === "git-error" || reason === "timeout";
 }
 
 function readFailureKey(

@@ -25,6 +25,24 @@ function summary(overrides: Partial<GitRepositorySummary> = {}): GitRepositorySu
 }
 
 describe("deriveSyncView (Issue #1576)", () => {
+  it("reports a failed Git process without sending the person to open a repository", () => {
+    const view = deriveSyncView(
+      summary({ available: false, state: "unavailable", reason: "git-error" }),
+      false,
+    );
+    expect(view).toMatchObject({
+      action: "blocked",
+      disabled: true,
+      readFailed: true,
+      description: "Could not read the sync state.",
+    });
+  });
+
+  it.each(["timeout", "not-a-repository"] as const)("keeps %s distinct", (reason) => {
+    const view = deriveSyncView(summary({ available: false, state: "unavailable", reason }), false);
+    expect(view.readFailed).not.toBe(true);
+  });
+
   it("resolves no-upstream branches with remotes to publish-upstream", () => {
     const view = deriveSyncView(summary({ upstream: undefined }), false);
     expect(view.action).toBe("publish-upstream");

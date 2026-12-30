@@ -659,7 +659,9 @@ describe("FilesWidget", () => {
 
     expect(retry).toHaveFocus();
     expect(retry).toHaveAttribute("aria-busy", "true");
-    expect(screen.getByText("Git unavailable")).toBeInTheDocument();
+    const failure = screen.getByText("Git could not read the status.").closest("output");
+    expect(failure).toHaveAttribute("data-state", "error");
+    expect(failure).toHaveRole("alert");
     expect(fetchGitStatus).toHaveBeenLastCalledWith(
       "/retry-repo",
       expect.objectContaining({ correlationId: expect.any(String) }),
@@ -830,13 +832,15 @@ describe("FilesWidget", () => {
         );
       render(<FilesWidget root="/diff-repo" />);
       const failed =
-        reason === "timeout" ? "Git took too long, so Keiko stopped." : "Git unavailable";
+        reason === "timeout"
+          ? "Git took too long, so Keiko stopped."
+          : "Git could not read the status.";
       expect(await screen.findByText(failed)).toBeInTheDocument();
 
       window.dispatchEvent(new Event("focus"));
 
       expect(await screen.findByText("Git status loading")).toBeInTheDocument();
-      expect(screen.queryByText("Git unavailable")).toBeNull();
+      expect(screen.queryByText(failed)).toBeNull();
       await act(async () => {
         answer(availableGitStatus([]));
         await Promise.resolve();
@@ -1610,6 +1614,25 @@ describe("FilesWidget", () => {
     render(<FilesWidget root="/diff-repo" />);
     await userEvent.click(await findDiffButton("first.ts"));
     expect(await screen.findByText("Git took too long, so Keiko stopped.")).toHaveRole("status");
+  });
+
+  it("reports a Git process failure in the file diff as an error with Retry", async () => {
+    mockDiffFiles();
+    vi.mocked(fetchGitDiff)
+      .mockResolvedValueOnce({
+        ...diffResponse("first.ts", ""),
+        available: false,
+        state: "unavailable",
+        reason: "git-error",
+      })
+      .mockResolvedValueOnce(diffResponse("first.ts", "+recovered"));
+    render(<FilesWidget root="/diff-repo" />);
+    await userEvent.click(await findDiffButton("first.ts"));
+    const viewer = within(screen.getByTestId("files-diff-viewer"));
+    expect(await viewer.findByRole("alert")).toHaveTextContent("Git could not read the changes.");
+    await userEvent.click(viewer.getByRole("button", { name: /^Retry: / }));
+    expect(await viewer.findByText("+recovered")).toBeInTheDocument();
+    expect(viewer.queryByRole("alert")).toBeNull();
   });
 
   it("names an unavailable or failed Files diff instead of showing an empty one", async () => {

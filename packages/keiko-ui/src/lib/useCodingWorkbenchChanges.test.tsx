@@ -448,6 +448,56 @@ describe("useCodingWorkbenchChanges", () => {
     expect(view.result.current.diff?.files[0]?.path).toBe("src/file-000.ts");
   });
 
+  it("keeps a structural diff refusal out of the process error path", async () => {
+    const stub = client();
+    stub.getDiff.mockResolvedValueOnce({
+      ...diffFixture(),
+      available: false,
+      state: "unavailable",
+      reason: "repository-root-outside-root",
+      diff: "",
+    });
+    const view = renderHook(() => useCodingWorkbenchChanges({ ...baseInput(), client: stub }));
+    await flush();
+    expect(view.result.current.status).toBe("unavailable");
+    expect(view.result.current.selectedPath).toBeNull();
+    expect(view.result.current.files).toHaveLength(0);
+  });
+
+  it("keeps the file list and retries only the diff when Git reports a process error", async () => {
+    const stub = client();
+    stub.getDiff.mockResolvedValueOnce({
+      ...diffFixture(),
+      available: false,
+      state: "unavailable",
+      reason: "git-error",
+      diff: "",
+    });
+    const view = renderHook(() => useCodingWorkbenchChanges({ ...baseInput(), client: stub }));
+    await flush();
+    expect(view.result.current.status).toBe("ready");
+    expect(view.result.current.diffStatus).toBe("error");
+    expect(view.result.current.diffTimedOut).toBe(false);
+    expect(view.result.current.selectedPath).toBe(changedFile().path);
+    act(() => view.result.current.retryDiff());
+    await flush();
+    expect(view.result.current.diffStatus).toBe("ready");
+    expect(stub.getStatus).toHaveBeenCalledOnce();
+    expect(stub.getDiff).toHaveBeenCalledTimes(2);
+  });
+
+  it("exposes a failed Git status read as a retryable error", async () => {
+    const stub = client();
+    stub.getStatus.mockResolvedValueOnce({ ...statusFixture([], false), reason: "git-error" });
+    const view = renderHook(() => useCodingWorkbenchChanges({ ...baseInput(), client: stub }));
+    await flush();
+    expect(view.result.current.status).toBe("error");
+    expect(view.result.current.timedOut).not.toBe(true);
+    act(() => view.result.current.retry());
+    await flush();
+    expect(view.result.current.status).toBe("ready");
+  });
+
   it("keeps a selected file retryable when the diff deadline expires during root resolution", async () => {
     const stub = client();
     stub.getDiff.mockResolvedValueOnce({
