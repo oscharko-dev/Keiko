@@ -29,6 +29,7 @@ import {
 import { isDenied } from "@oscharko-dev/keiko-workspace";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 
+import { callIdDigest } from "./codingSafeActivityToolFailures.js";
 import type { SidecarPermissionEvent } from "./codingSidecarEventParser.js";
 import type { CodingToolNativeCharge } from "./codingToolFacadePorts.js";
 import { OPENCODE_NATIVE_DELIVERY_REFUSAL_MESSAGE } from "./opencodeNativeDeliveryTools.js";
@@ -3366,6 +3367,7 @@ export const CODING_RUNTIME_NATIVE_POLICY_DECIDED_OPERATION = defineActivityLogO
       values: ["low", "medium", "high", "critical"],
     },
     resourceCount: { type: "integer", dataClass: "count", required: true },
+    callIdSha256: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     resourceDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     requestId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
     // Why the live authority refused an allowed effect (outcome `authority-refused`): the budget,
@@ -3548,6 +3550,7 @@ export function recordOpenCodeNativePolicyDecision(
         ...(input.sessionRelation === undefined ? {} : { sessionRelation: input.sessionRelation }),
         ...(risk === undefined ? {} : { risk }),
         resourceCount: request.resources.length,
+        ...(request.source === undefined ? {} : { callIdSha256: callIdDigest(request.source.id) }),
         resourceDigest: createHash("sha256")
           .update(JSON.stringify(request.resources), "utf8")
           .digest("hex"),

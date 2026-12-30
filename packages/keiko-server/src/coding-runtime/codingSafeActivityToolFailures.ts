@@ -2,6 +2,11 @@ import { createHash } from "node:crypto";
 
 import type { CodingSafeActivityToolFailureOrigin } from "@oscharko-dev/keiko-contracts";
 
+/** The same tool identity on a policy decision and its settlement. Never hash the command here. */
+export function callIdDigest(callId: string): string {
+  return createHash("sha256").update("keiko.safe-activity.call.v1\0").update(callId).digest("hex");
+}
+
 // One run's failed tool calls, for the row that says a command "fails for the 3rd time" and for the
 // body-free Activity Log line per failure. Commands are told apart by a digest held in memory only;
 // neither the command nor its digest is ever logged.

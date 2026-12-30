@@ -12,6 +12,10 @@ import {
 } from "./codingGitHubNativeCall.js";
 
 import {
+  decideOpenCodeNativePolicy,
+  parseOpenCodeNativePolicyRequest,
+} from "./opencodeNativePolicy.js";
+import {
   createGeneratedOpenCodeNativePolicyPlugin,
   OPENCODE_CODE_MODE_GOVERNED_TOOLS,
   OPENCODE_CODE_MODE_PROGRAM,
@@ -175,6 +179,50 @@ async function pluginHarness(
 function event(resources: unknown): PermissionEvent {
   return { sessionID: "ses_plugin", action: "edit", resources, effect: "allow" };
 }
+
+it.each(["win32", "darwin"] as const)(
+  "keeps the interrupt call and an earlier deny distinct in Full access on %s",
+  async (platform) => {
+    const mode = "autonomous-delivery";
+    const harness = await pluginHarness(
+      mode,
+      { effect: "allow" },
+      {},
+      createGeneratedOpenCodeNativePolicyPlugin(),
+      platform,
+    );
+    const input = { command: "npm run hold", timeout: 1_800_000 };
+    const call = {
+      sessionID: "ses_shell",
+      agent: "build",
+      messageID: "msg_shell",
+      id: "call_shell",
+    };
+    await harness.toolBefore({ ...call, tool: "shell", input });
+    const ask: PermissionEvent = {
+      sessionID: call.sessionID,
+      action: "shell",
+      resources: [input.command],
+      effect: "allow",
+      source: { type: "tool", messageID: call.messageID, id: call.id },
+    };
+    await harness.evaluate(ask);
+    const request = parseOpenCodeNativePolicyRequest(harness.requests.at(-1));
+    if (request === undefined) throw new Error("Missing native shell request");
+    const decision = decideOpenCodeNativePolicy({
+      mode,
+      workspaceRoot: resolve("."),
+      request,
+      nowMs: 1_721_323_200_000,
+    });
+    expect(decision.effect).toBe("allow");
+    expect(request.shellLines).toEqual(platform === "win32" ? [input.command] : undefined);
+    const blocked: PermissionEvent = { ...ask, effect: "deny" };
+    await harness.evaluate(blocked);
+    expect(blocked.effect).toBe("deny");
+    expect(harness.requests).toHaveLength(1);
+  },
+);
 
 it("sends the whole line and directory of a Windows shell call with its question", async () => {
   const harness = await pluginHarness(

@@ -14,6 +14,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { validateCodingWorkbenchPermissionRequest } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 
+import { callIdDigest } from "./codingSafeActivityToolFailures.js";
 import {
   openCodeNativeCheckDigest,
   decideOpenCodeNativePolicy,
@@ -665,19 +666,19 @@ describe("native policy evidence", () => {
     const [first, second, third, fourth] = captured.records;
     if (first === undefined || second === undefined || third === undefined || fourth === undefined)
       throw new Error("log");
+    const firstLine = formatActivityLogProofLine(first);
     expect(
-      expectActivityLogProof(
-        "coding-runtime.native-policy.decided.emitted-line",
-        formatActivityLogProofLine(first),
-      ),
+      expectActivityLogProof("coding-runtime.native-policy.decided.emitted-line", firstLine),
     ).toMatchObject({
       mode: "supervised-coding",
       permission: "shell",
       toolKind: "bash",
       effect: "deny",
       outcome: "delivery-reserved",
+      callIdSha256: callIdDigest("call_1"),
       resourceCount: 1,
     });
+    expect(firstLine).not.toContain("call_1");
     expect(first.level).toBe("warn");
     expect(
       expectActivityLogProof(

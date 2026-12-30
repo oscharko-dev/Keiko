@@ -1287,6 +1287,15 @@ told apart by a digest held in memory only. A verification or Git step keeps its
 operations and has no failure origin. `keiko support analyze` therefore shows a run's pattern, for
 example twelve command failures and no Keiko refusal.
 
+`coding-runtime.native-tool.denied` records one native permission rejection per call.
+The closed `reason` is `approval-declined` or `approval-expired` when the call already carries
+that decision. Otherwise `permission-rejected` identifies the runtime's permission check.
+Use the run correlation and `callIdSha256` to find every `coding-runtime.native-policy.decided`
+for that call, including an external directory check before a shell check. Read the denying
+decision's `outcome` and any `authorityReason` there. A decision without a tool source has no
+call digest. If the denial has no matching decision, the originating rule is unproven.
+The digest covers only the tool call id. Neither event includes the command or the runtime message.
+
 `coding-runtime.native-policy.decided` records each native policy decision under the run's id. Besides
 the `permission` class the runtime asked about (an `edit` permission covers edit, write and patch;
 `shell` is the command tool), the line carries the closed `toolKind` (O-13): `read`, `glob`, `grep`,
