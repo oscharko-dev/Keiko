@@ -136,6 +136,7 @@ export interface VerifiedCommitBlockingPaths {
 export const VERIFIED_COMMIT_BLOCKING_PATHS_MAX = 8;
 
 export type VerificationTicketOutcome =
+  | { readonly kind: "busy" }
   /** The server-held identity; it cannot be reconstructed from serialized values. */
   | { readonly kind: "ticket"; readonly ticket: object }
   | {
@@ -147,7 +148,15 @@ export type VerificationTicketOutcome =
   /** No live run context (authority revoked or run gone); the liveness check names it. */
   | { readonly kind: "unavailable" };
 
+/** Brackets the command even when its Git facts cannot become a ticket. */
+export interface VerificationAttemptLease {
+  readonly begin: () => Promise<VerificationTicketOutcome>;
+  readonly release: () => void;
+}
+
 export interface VerifiedCommitService {
+  /** Acquire before dispatch, release after reporting or proven termination. */
+  reserveVerification?(root: string): VerificationAttemptLease | "busy";
   beginVerification(): Promise<VerificationTicketOutcome>;
   completeVerification(
     ticket: object,

@@ -17,7 +17,8 @@ import {
   readGitRawChangesAtHead,
   readGitRawWorktreeSnapshotAtHead,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
-import { readVerifiedCommitFacts } from "./verifiedCommitFacts.js";
+import * as writeGate from "../coding-runtime/nativeWriteGate.js";
+import { readVerifiedCommitFacts, verificationCheckout } from "./verifiedCommitFacts.js";
 import { LINE_DIFF_MAX_EDIT_DISTANCE } from "./lineDiff.js";
 import { redactLogFields } from "@oscharko-dev/keiko-activity-log";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
@@ -25,7 +26,7 @@ import { GIT_STAGE_FILE_MAX_BYTES } from "@oscharko-dev/keiko-workspace/internal
 import { RuntimeGitService } from "./runtimeGitService.js";
 import { commitFacadeFixture } from "./verifiedCommitFacadeTestSupport.js";
 import type { VerificationTicketOutcome } from "./verifiedCommitTypes.js";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -43,6 +44,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -115,11 +117,34 @@ vi.mock("./execution.js", async (importOriginal) => {
 // Counted, never replaced: every test reads real Git through the originals, and the single-read pin
 // below can assert how many raw reads a refusal took. Both public entry points are counted, because
 // the snapshot reader performs its raw read inside keiko-tools where no mock can see it.
+const refDispatch = vi.hoisted(() => ({
+  enter: undefined as (() => Promise<unknown>) | undefined,
+}));
 vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@oscharko-dev/keiko-tools/internal/git-mutation")>();
   return {
     ...actual,
+    createNodeGitMutationAdapter: (deps: Parameters<typeof actual.createNodeGitMutationAdapter>[0]) =>
+      actual.createNodeGitMutationAdapter({
+        ...deps,
+        spawn: (command, args, settings) => {
+          const child = (deps.spawn ?? spawn)(command, [...args], settings);
+          const enter = refDispatch.enter;
+          if (!args.includes("update-ref") || !args.includes("--stdin") || enter === undefined)
+            return child;
+          // Hold the real child's transaction input until the competing check has settled.
+          const stdin = child.stdin;
+          if (stdin === null) throw new Error("ref transaction input missing");
+          const pending = new PassThrough();
+          Object.assign(child, { stdin: pending });
+          void enter().then(
+            () => pending.pipe(stdin),
+            (error: Error) => pending.destroy(error),
+          );
+          return child;
+        },
+      }),
     readGitRawChangesAtHead: vi.fn(actual.readGitRawChangesAtHead),
     readGitRawWorktreeSnapshotAtHead: vi.fn(actual.readGitRawWorktreeSnapshotAtHead),
     createGitStagedObjectIdPort: vi.fn(
@@ -1259,8 +1284,160 @@ describe("verified Code-task commit service", () => {
       expect(await verify(lint(), { editRevision: 1 })).toBe(false);
     });
 
+    it("keeps check evidence separate where the write gate folds two directory names", () => {
+      const folded = vi.spyOn(writeGate, "gateKey").mockReturnValue("same-write-key");
+      try {
+        expect(verificationCheckout(root)).not.toBe(verificationCheckout(signingRoot));
+      } finally {
+        folded.mockRestore();
+      }
+    });
+
+    it("holds the writer until the Git transaction settles, including a peer service", async () => {
+      const openFailures = new OpenFailedChecks();
+      const alias = join(signingRoot, "peer-alias");
+      symlinkSync(root, alias, process.platform === "win32" ? "junction" : "dir");
+      const run = context();
+      service = createVerifiedCommitService({
+        ...options,
+        openFailures,
+        context: () => ({ ...run, workspace: { ...run.workspace, root: alias } }),
+      });
+      const peer = createVerifiedCommitService({ ...options, openFailures });
+      const id = await verifiedProposal(alias);
+      const approval = await claim(id);
+      let attempted: ReturnType<typeof peer.beginVerification> | undefined;
+      refDispatch.enter = () => {
+        attempted = peer.beginVerification();
+        return attempted;
+      };
+      try {
+        expect((await service.execute(id, approval))?.status).toBe("succeeded");
+        expect(await attempted).toEqual({ kind: "busy" });
+        const next = ticketOf(await peer.beginVerification());
+        if (next === undefined) throw new Error("checkout stayed busy");
+        await peer.completeVerification(next, report());
+      } finally {
+        refDispatch.enter = undefined;
+      }
+    });
+
+    it("isolates checkouts and keeps overlapping readers until their own release", () => {
+      const ledger = new OpenFailedChecks();
+      const first = ledger.admitCheck("first");
+      const other = ledger.admitCheck("first");
+      expect(ledger.admitCommit("first")).toBeUndefined();
+      const release = ledger.admitCommit("second");
+      expect(ledger.admitCommit("second")).toBeUndefined();
+      expect(ledger.admitCheck("second")).toBeUndefined();
+      release?.();
+      first?.();
+      first?.();
+      expect(ledger.admitCommit("first")).toBeUndefined();
+      other?.();
+      expect(ledger.busy("first")).toBe(false);
+      expect(ledger.busy("second")).toBe(false);
+      const next = ledger.admitCommit("second");
+      release?.();
+      expect(ledger.busy("second")).toBe(true);
+      next?.();
+    });
+
+    it("blocks early redemption during proof reads and brackets proofless runs", async () => {
+      const openFailures = new OpenFailedChecks();
+      service = createVerifiedCommitService({ ...options, openFailures });
+      const id = await verifiedProposal();
+      const approval = await claim(id);
+      const peer = createVerifiedCommitService({ ...options, openFailures });
+      const pending = peer.beginVerification();
+      expect(service.consumeApproval(id, approval)).toBeUndefined();
+      const ticket = ticketOf(await pending);
+      if (ticket === undefined) throw new Error("missing peer check");
+      peer.recordRefusedRun?.(ticket, report());
+      const check = peer.reserveVerification?.(root);
+      if (check === undefined || check === "busy") throw new Error("reservation unavailable");
+      try {
+        expect(await service.execute(id, approval)).toMatchObject({ reason: "checkout-busy" });
+      } finally {
+        check.release();
+      }
+      expect((await service.execute(id, approval))?.status).toBe("succeeded");
+    });
+
+    it("readmits a peer check when the Git effect throws", async () => {
+      const openFailures = new OpenFailedChecks();
+      service = createVerifiedCommitService({ ...options, openFailures });
+      const peer = createVerifiedCommitService({ ...options, openFailures });
+      const id = await verifiedProposal();
+      const approval = await claim(id);
+      vi.mocked(executeGovernedMutation).mockRejectedValueOnce(new Error("effect failed"));
+      expect((await service.execute(id, approval))?.status).toBe("recovery-required");
+      const ticket = ticketOf(await peer.beginVerification());
+      if (ticket === undefined) throw new Error("writer leaked after exception");
+      await peer.completeVerification(ticket, report());
+    });
+
+    it("retains an execution lease while peer verification is unfinished", async () => {
+      const openFailures = new OpenFailedChecks();
+      service = createVerifiedCommitService({ ...options, openFailures });
+      const peer = createVerifiedCommitService({ ...options, openFailures });
+      const id = await verifiedProposal();
+      const lease = service.consumeApproval(id, await claim(id));
+      if (lease === undefined) throw new Error("lease missing");
+      const ticket = ticketOf(await peer.beginVerification());
+      if (ticket === undefined) throw new Error("peer ticket missing");
+      expect(await service.executeApproved(id, lease)).toMatchObject({ reason: "checkout-busy" });
+      peer.invalidate();
+      expect(await service.executeApproved(id, lease)).toMatchObject({ reason: "checkout-busy" });
+      await peer.completeVerification(ticket, report());
+      expect((await service.executeApproved(id, lease))?.status).toBe("succeeded");
+    });
+
     it.each(["Ask", "Full access"])(
-      "stops the ref update when a check turns red while the commit is written (%s)",
+      "keeps a peer check out of the ref transaction after final authorization (%s)",
+      async (mode) => {
+        const openFailures = new OpenFailedChecks();
+        options = { ...options, openFailures };
+        service = mode === "Ask" ? createVerifiedCommitService(options) : fullAccess();
+        const peer = createVerifiedCommitService({
+          ...options,
+          context: () => ({ ...context(), runId: "run-2" }),
+        });
+        const tests = ticketOf(await peer.beginVerification());
+        if (tests === undefined) throw new Error("peer ticket missing");
+        await verify(lint());
+        const id = (await service.propose("feat: x"))?.proposalId ?? "";
+        const approval = mode === "Ask" ? await claim(id) : undefined;
+        const head = git(["rev-parse", "HEAD"]);
+        // Publish at the actual update-ref spawn seam. The ref still has its expected old value.
+        let failed: Promise<boolean> | undefined;
+        refDispatch.enter = () => {
+          failed = peer.completeVerification(tests, redReport({ kind: "test" }));
+          return failed;
+        };
+        try {
+          const result = await service.execute(id, approval);
+          await failed;
+          expect(git(["rev-parse", "HEAD"])).toBe(head);
+          expect(result).toMatchObject({ status: "blocked", reason: "checkout-busy" });
+          expect(failed).toBeUndefined();
+          if (approval !== undefined) expect(service.matchesApproval(id, approval)).toBe(true);
+          await peer.completeVerification(tests, redReport({ kind: "test" }));
+          expect(await service.execute(id, approval)).toMatchObject({
+            reason: "earlier-check-failed",
+          });
+        } finally {
+          refDispatch.enter = undefined;
+        }
+        expect(await verify(passingTests())).toBe(true);
+        const retry = (await service.propose("feat: retested"))?.proposalId ?? "";
+        const grant = mode === "Ask" ? await claim(retry) : undefined;
+        expect((await service.execute(retry, grant))?.status).toBe("succeeded");
+      },
+    );
+
+    it.each(["Ask", "Full access"])(
+      "preserves approval before write-ahead and refuses the subsequent red result (%s)",
       async (mode) => {
         if (mode === "Full access") service = fullAccess();
         const tests = await open();
@@ -1268,13 +1445,13 @@ describe("verified Code-task commit service", () => {
         const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
         const approval = mode === "Ask" ? await claim(proposalId) : undefined;
         const head = git(["rev-parse", "HEAD"]);
-        const push = events.push.bind(events);
-        vi.spyOn(events, "push").mockImplementation((event) => {
-          if (event.extra?.phase === "write-ahead")
-            void service.completeVerification(tests, redReport({ kind: "test" }));
-          return push(event);
+        expect(await service.execute(proposalId, approval)).toMatchObject({
+          reason: "checkout-busy",
         });
-
+        expect(events.some((e) => e.extra?.phase === "write-ahead")).toBe(false);
+        if (approval !== undefined)
+          expect(service.matchesApproval(proposalId, approval)).toBe(true);
+        await service.completeVerification(tests, redReport({ kind: "test" }));
         const executed = await service.execute(proposalId, approval, { check: () => true });
 
         expect(executed).toMatchObject({

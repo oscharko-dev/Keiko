@@ -66,7 +66,9 @@ import {
   untrackedOutsideCandidate,
   verifiedCommitMessageDigest,
   sameVerifiedCheckout,
+  verificationCheckout,
 } from "./verifiedCommitFacts.js";
+import { gateKey } from "../coding-runtime/nativeWriteGate.js";
 import { reconcileVerifiedCommit } from "./verifiedCommitRecovery.js";
 import {
   commitVerificationReportFailed,
@@ -87,6 +89,7 @@ import {
 } from "./openFailedChecks.js";
 import type {
   VerificationTicketOutcome,
+  VerificationAttemptLease,
   VerifiedCommitFacts,
   VerifiedCommitProposal,
   VerifiedCommitRunContext,
@@ -814,6 +817,7 @@ class VerifiedCommitController implements VerifiedCommitService {
   private proof: VerificationProof | undefined;
   // Kept across invalidate(): the files are what was red.
   private readonly covered = new CoveredChecks();
+  private readonly checkReleases = new WeakMap<object, () => void>();
   private readonly openFailures: OpenFailedChecks;
   // The run's verification history for the pull request's check list (F57). Keyed by run so a new
   // run starts empty, and kept across invalidate(), which every new verification calls.
@@ -849,11 +853,39 @@ class VerifiedCommitController implements VerifiedCommitService {
     return readVerifiedCommitFacts(context, this.options.execution ?? {});
   }
 
+  public reserveVerification(root: string): VerificationAttemptLease | "busy" {
+    const release = this.openFailures.admitCheck(gateKey(root));
+    if (release === undefined) return "busy";
+    return { begin: () => this.issueTicket(root), release };
+  }
+
+  // Direct users hold the check by ticket. The runtime holds its own lease across the entire
+  // command, including an unavailable proof, so even an unstaged check has a settlement.
   public async beginVerification(): Promise<VerificationTicketOutcome> {
+    const run = this.options.context();
+    if (run === undefined) return { kind: "unavailable" };
+    const check = this.reserveVerification(run.workspace.root);
+    if (check === "busy") return { kind: "busy" };
+    try {
+      const outcome = await check.begin();
+      if (outcome.kind === "ticket") this.checkReleases.set(outcome.ticket, check.release);
+      else check.release();
+      return outcome;
+    } catch (error) {
+      check.release();
+      throw error;
+    }
+  }
+
+  private async issueTicket(root: string): Promise<VerificationTicketOutcome> {
+    const run = this.options.context();
+    if (run === undefined || verificationCheckout(run.workspace.root) !== verificationCheckout(root))
+      return { kind: "unavailable" };
     // An unclean read always carries its paths; the empty set only types the impossible absence.
     this.invalidate();
     const context = this.context();
-    if (context === undefined) return { kind: "unavailable" };
+    if (context === undefined || context.workspace.root !== run.workspace.root)
+      return { kind: "unavailable" };
     const identity = {
       runId: context.runId,
       correlationId: context.correlationId,
@@ -898,6 +930,21 @@ class VerifiedCommitController implements VerifiedCommitService {
   }
 
   public async completeVerification(
+    ticket: object,
+    report: VerificationReport,
+    guard?: { readonly check: () => boolean; readonly signal?: AbortSignal | undefined },
+    scope: VerificationCheckScope = {},
+  ): Promise<boolean> {
+    const release = this.checkReleases.get(ticket);
+    this.checkReleases.delete(ticket);
+    try {
+      return await this.finishTicket(ticket, report, guard, scope);
+    } finally {
+      release?.();
+    }
+  }
+
+  private async finishTicket(
     ticket: object,
     report: VerificationReport,
     guard?: { readonly check: () => boolean; readonly signal?: AbortSignal | undefined },
@@ -957,7 +1004,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     guard: { readonly check: () => boolean; readonly signal?: AbortSignal | undefined } | undefined,
   ): Promise<boolean> {
     if (context?.runId !== identity.runId || report.overallStatus !== "passed") return false;
-    if (sha256Hex(context.workspace.root) !== state.checkout) return false;
+    if (verificationCheckout(context.workspace.root) !== state.checkout) return false;
     try {
       const after = await this.factsAfterRun(context, guard);
       if (after === undefined) return false;
@@ -1074,6 +1121,20 @@ class VerifiedCommitController implements VerifiedCommitService {
     report: VerificationReport,
     scope: VerificationCheckScope = {},
   ): void {
+    const release = ticket === undefined ? undefined : this.checkReleases.get(ticket);
+    if (ticket !== undefined) this.checkReleases.delete(ticket);
+    try {
+      this.retainRefusal(ticket, report, scope);
+    } finally {
+      release?.();
+    }
+  }
+
+  private retainRefusal(
+    ticket: object | undefined,
+    report: VerificationReport,
+    scope: VerificationCheckScope = {},
+  ): void {
     const identity = ticket === undefined ? undefined : this.ticketIdentities.get(ticket);
     if (ticket !== undefined) {
       this.tickets.delete(ticket);
@@ -1082,7 +1143,10 @@ class VerifiedCommitController implements VerifiedCommitService {
     const observed = identity ?? this.options.context();
     if (observed === undefined) return;
     const state = {
-      checkout: "facts" in observed ? observed.facts.checkout : sha256Hex(observed.workspace.root),
+      checkout:
+        "facts" in observed
+          ? observed.facts.checkout
+          : verificationCheckout(observed.workspace.root),
       runId: observed.runId,
       candidate: identity?.facts,
       editRevision: scope.editRevision,
@@ -1128,7 +1192,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     const run = this.options.context();
     if (run === undefined) return;
     const state = {
-      checkout: sha256Hex(run.workspace.root),
+      checkout: verificationCheckout(run.workspace.root),
       runId: run.runId,
       candidate: undefined,
       editRevision: scope.editRevision,
@@ -1438,6 +1502,16 @@ class VerifiedCommitController implements VerifiedCommitService {
   ): object | undefined {
     const proposal = this.review(proposalId);
     if (proposal === undefined) return undefined;
+    const checkout = gateKey(proposal.context.workspace.root);
+    if (this.openFailures.busy(checkout)) return undefined;
+    return this.redeemApproval(proposal, approval);
+  }
+
+  private redeemApproval(
+    proposal: VerifiedCommitProposal,
+    approval: GitDeliveryApprovalClaim | undefined,
+  ): object | undefined {
+    const { proposalId } = proposal.binding;
     const store = this.options.execution?.approvalStore ?? DEFAULT_GIT_DELIVERY_APPROVAL_STORE;
     const claim =
       approval === undefined
@@ -1563,12 +1637,19 @@ class VerifiedCommitController implements VerifiedCommitService {
   ): Promise<VerifiedCommitResult> {
     const { context, binding } = proposal;
     const reserve = this.options.reserveCheckoutMutation;
-    return withReservedCodingCheckout(context.workspace.root, reserve, (admitted, root) => {
-      if (!admitted) return this.record(context, binding, "blocked", "checkout-busy");
-      return execute({
-        context: { ...context, workspace: { ...context.workspace, root } },
-        claimHeld: reserve !== undefined,
-      });
+    return withReservedCodingCheckout(context.workspace.root, reserve, async (admitted, root) => {
+      const release = admitted
+        ? this.openFailures.admitCommit(gateKey(root))
+        : undefined;
+      if (release === undefined) return this.record(context, binding, "blocked", "checkout-busy");
+      try {
+        return await execute({
+          context: { ...context, workspace: { ...context.workspace, root } },
+          claimHeld: reserve !== undefined,
+        });
+      } finally {
+        release();
+      }
     });
   }
 
@@ -1590,7 +1671,7 @@ class VerifiedCommitController implements VerifiedCommitService {
       });
       return this.executeConsumed(proposal, { required: false }, checkout);
     }
-    const lease = this.consumeApproval(binding.proposalId, approval);
+    const lease = this.redeemApproval(proposal, approval);
     const claim = lease === undefined ? undefined : this.executionLeases.get(lease)?.claim;
     if (lease !== undefined) this.executionLeases.delete(lease);
     if (claim === undefined) return this.record(context, binding, "blocked", "approval-invalid");

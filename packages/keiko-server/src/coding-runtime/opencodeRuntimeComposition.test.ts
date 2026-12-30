@@ -8307,6 +8307,11 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
         [{ messageId: "msg_1", callId: "call_test" }, "test", ["cd packages/app", "npm test"]],
         [{ messageId: "msg_1", callId: "call_typecheck" }, "typecheck", ["npm run typecheck"]],
       ]);
+      verificationAdmitted.mockReturnValueOnce("busy");
+      const busy = await handleAsk(fixture, shellAsk("call_busy", ["npm test"]));
+      expect(JSON.parse(busy.body)).toMatchObject({ effect: "deny" });
+      const retry = await handleAsk(fixture, shellAsk("call_retry", ["npm test"]));
+      expect(JSON.parse(retry.body)).toMatchObject({ effect: "allow" });
     } finally {
       await fixture.stop();
     }

@@ -71,7 +71,7 @@ const listeners = new Set<() => void>();
  * a case-sensitive volume under macOS that only orders two folders that differ by case, which is the
  * safe direction.
  */
-function gateKey(root: string): string {
+export function gateKey(root: string): string {
   const key = realpathOfExistingAncestor(resolve(root));
   return process.platform === "darwin" || process.platform === "win32" ? key.toLowerCase() : key;
 }

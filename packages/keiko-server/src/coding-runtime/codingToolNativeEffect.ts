@@ -229,7 +229,9 @@ export function createCodingToolNativeSettlementFacet(
   const verification = nativeVerificationTracker(observers.verification);
   return {
     refused: (call): void => {
-      refused.add(nativeCallKey(call));
+      const key = nativeCallKey(call);
+      // A refused replay must never mark the original, still-running check as denied.
+      if (!verification.owns(key)) refused.add(key);
     },
     settled: (input): CodingToolNativeSettlement => {
       // A Keiko tool is served by this facade, which settles its every request itself; counting
@@ -240,18 +242,21 @@ export function createCodingToolNativeSettlementFacet(
       settled.add(key);
       const action = nativeToolAction(input.tool);
       const refusedByPolicy = refused.take(key);
+      verification.settled(key, input, refusedByPolicy);
       onToolSettled?.(action, nativeToolStatus(input, refusedByPolicy));
       // A native edit the runtime applied is the run's edit like a governed one: it needs a check
       // at its own revision before the run can succeed (#3901). The plan agent's private notes are
       // planning and need none.
       if (action === "edit" && input.state === "succeeded" && input.workspaceEdit !== false)
         observers.observeEditOutcome?.({ kind: "applied", changedPaths: input.changedPaths });
-      verification.settled(key, input, refusedByPolicy);
       return "counted";
     },
-    verificationAdmitted: (call, kind, resources): void => {
-      verification.admitted(nativeCallKey(call), kind, resources);
+    verificationAdmitted: (call, kind, resources): "busy" | void => {
+      const key = nativeCallKey(call);
+      if (settled.has(key) || refused.has(key)) return "busy";
+      return verification.admitted(key, kind, resources);
     },
+    verificationStopped: verification.stopped,
     verificationDenied: (): void => {
       observers.verification?.blocked?.("verification-command-denied");
     },
@@ -280,7 +285,13 @@ interface PendingNativeVerification {
 }
 
 interface NativeVerificationTracker {
-  readonly admitted: (key: string, kind: VerificationKind, resources?: readonly string[]) => void;
+  readonly owns: (key: string) => boolean;
+  readonly admitted: (
+    key: string,
+    kind: VerificationKind,
+    resources?: readonly string[],
+  ) => "busy" | void;
+  readonly stopped: () => void;
   readonly settled: (
     key: string,
     input: CodingToolNativeSettlementInput,
@@ -304,47 +315,73 @@ function nativeVerificationTracker(
 ): NativeVerificationTracker {
   const pending = new Map<string, PendingNativeVerification>();
   return {
-    admitted: (key, kind, resources = []): void => {
+    owns: (key): boolean => pending.has(key),
+    admitted: (key, kind, resources = []): "busy" | void => {
       if (hooks === undefined) return;
-      if (pending.size >= NATIVE_SETTLEMENT_MEMORY_MAX)
-        pending.delete(pending.keys().next().value ?? "");
-      pending.set(key, {
-        kind,
-        resources,
-        credited: hooks.credited?.(resources, true) ?? [],
-        editRevision: hooks.revision?.(),
-        executed: hooks.admitted?.(),
-        admittedAtMs: checkOrderNowMs(),
-        startedAt: performance.now(),
-        commitProof: hooks.commitProof?.(),
-      });
+      // Never evict an active command to make room for a new check.
+      if (pending.size >= NATIVE_SETTLEMENT_MEMORY_MAX || pending.has(key)) return "busy";
+      const proof = hooks.commitProof?.();
+      if (proof === "busy") return "busy";
+      try {
+        pending.set(key, {
+          kind,
+          resources,
+          credited: hooks.credited?.(resources, true) ?? [],
+          editRevision: hooks.revision?.(),
+          executed: hooks.admitted?.(),
+          admittedAtMs: checkOrderNowMs(),
+          startedAt: performance.now(),
+          commitProof: proof,
+        });
+      } catch (error) {
+        proof?.discard?.();
+        throw error;
+      }
+    },
+    stopped: (): void => {
+      for (const entry of pending.values()) entry.commitProof?.discard?.();
+      pending.clear();
     },
     settled: (key, input, refusedByPolicy): void => {
       const entry = pending.get(key);
       if (entry === undefined || hooks === undefined) return;
       pending.delete(key);
-      if (refusedByPolicy || input.exitCode === undefined) return;
-      // The admission saw the line's commands; the finished line shows whether its status is the
-      // check's own. A line whose status another command decided proves nothing either way.
-      if (input.exitStatusCheck !== entry.kind) return;
-      const exitCode = input.exitCode;
-      const result = nativeResult(entry, exitCode, input);
-      const { passed, durationMs, arrivedAtMs, checkScopeDigest } = result;
-      hooks.publish({ ...result, kind: entry.kind, executed: entry.executed });
-      const credited = passed ? creditedKinds(hooks, entry, input.ownWorkdir === true) : [];
-      entry.commitProof?.settle({
-        passed,
-        ...scopeOfCheck(checkScopeDigest),
-        kinds: [entry.kind, ...credited],
-        exitCode,
-        durationMs,
-        arrivedAtMs,
-      });
-      for (const kind of credited) {
-        hooks.publish({ ...result, kind, executed: entry.executed, creditedBy: entry.kind });
+      if (refusedByPolicy || input.exitCode === undefined || input.exitStatusCheck !== entry.kind) {
+        entry.commitProof?.discard?.();
+        return;
       }
+      finishNativeCheck(hooks, entry, input, input.exitCode);
     },
   };
+}
+
+function finishNativeCheck(
+  hooks: CodingToolNativeVerificationHooks,
+  entry: PendingNativeVerification,
+  input: CodingToolNativeSettlementInput,
+  exitCode: number,
+): void {
+  let handedOff = false;
+  try {
+    const result = nativeResult(entry, exitCode, input);
+    const { passed, durationMs, arrivedAtMs, checkScopeDigest } = result;
+    const credited = passed ? creditedKinds(hooks, entry, input.ownWorkdir === true) : [];
+    entry.commitProof?.settle({
+      passed,
+      ...scopeOfCheck(checkScopeDigest),
+      kinds: [entry.kind, ...credited],
+      exitCode,
+      durationMs,
+      arrivedAtMs,
+    });
+    handedOff = true;
+    hooks.publish({ ...result, kind: entry.kind, executed: entry.executed });
+    for (const kind of credited) {
+      hooks.publish({ ...result, kind, executed: entry.executed, creditedBy: entry.kind });
+    }
+  } finally {
+    if (!handedOff) entry.commitProof?.discard?.();
+  }
 }
 
 // Stamped once: the display and the commit proof hold this red result from the same instant.
