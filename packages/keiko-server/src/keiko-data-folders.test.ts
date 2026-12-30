@@ -126,6 +126,20 @@ describe("Keiko's own data folders (#4847)", () => {
     expect(pathDenialCause(join(state, "ui"))).toBe("deny-list");
   });
 
+  it("recognizes the Windows runtime segment across backslashes and case", () => {
+    const { project } = layout();
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      const state = join(project, String.raw`nested\.KEIKO\state`);
+      expect(overlapsKeikoDataFolder(project, undefined, [state])).toBe(false);
+      expect(
+        overlapsKeikoDataFolder(project, undefined, [state.replace(".KEIKO", ".KEIKO-old")]),
+      ).toBe(true);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("refuses a project that holds runtime state under another name than `.keiko`", () => {
     const { project } = layout();
     const state = join(project, "keiko-state");
