@@ -33,6 +33,9 @@ describe("the MemoriaViva word-rule guard", () => {
     expect(files).toContain("packages/keiko-memory-retrieval/src/relevance.ts");
     expect(files).toContain("packages/keiko-server/src/memory-answer-use.ts");
     expect(files).toContain("packages/keiko-contracts/src/memory-text.ts");
+    expect(files).toContain("packages/keiko-cli/src/memory.ts");
+    expect(files).toContain("packages/keiko-ui/src/app/memoriaviva/components/MemoryList.tsx");
+    expect(files).toContain("packages/keiko-ui/src/lib/memory-api.ts");
     for (const file of WORD_RULE_ALLOWLIST.keys()) {
       expect(files).toContain(file);
       expect(existsSync(join(repoRoot, file)), file).toBe(true);
@@ -67,6 +70,14 @@ describe("the MemoriaViva word-rule guard", () => {
     ["an English negation regex", "const NEG = /\\b(?:not|never|no)\\b/iu;"],
     ["a split word string", 'const WORDS = "the and with for".split(" ");'],
     ["a split template", "const WORDS = `\n  mir mich mein\n`.trim().split(/\\s+/u);"],
+    ["a single-quoted list", "const WORDS = ['the', 'and'];"],
+    ["a single-quoted split", "const WORDS = 'with the'.split(' ');"],
+    ["a joined list", 'const WORDS = ["the"].concat(["and"]);'],
+    ["chained lists", 'const words = ["the"].concat([]).concat(["and"] as const);'],
+    ["a split string call", 'const words = "the ".concat("and").split(" ");'],
+    ["a split concatenation", 'const WORDS = ("the " + "and").trim().split(" ");'],
+    ["a map with numeric values", 'const MAP = new Map([["the", 1], ["and", 2]]);'],
+    ["a typed map", "const MAP = new Map<string, string>([['the', 'a-1'], ['and', 'a-2']]);"],
     ["a French list", 'const FR = ["le", "la", "les", "et"];'],
     ["a Spanish regex", "const ES = /^(?:el|los|las)\\s/u;"],
     ["a list with an apostrophe", `const EN = ["don't", "the", "and"];`],
@@ -82,6 +93,10 @@ describe("the MemoriaViva word-rule guard", () => {
     ["a closed vocabulary", 'const KINDS = ["new", "same", "update", "contradiction"];'],
     ["kebab-case reasons", 'const R = ["not-found", "evidence-not-verbatim", "for-review"];'],
     ["an error message", 'throw new Error("the vault could not open, and this was not retried");'],
+    ["a prompt stored in a map", 'const prompts = new Map([["summary", "the and"]]);'],
+    ["a string method in a prompt", 'const prompt = "the ".concat("and");'],
+    ["a joined prompt", 'const PROMPT = "the " + "and";'],
+    ["a quoted example", `const EXAMPLE = "const STOP = ['the', 'and'];";`],
     ["a prompt", "const PROMPT = `Return the facts for this message and the known facts.`;"],
     ["a commented list", '// const STOP = new Set(["der", "die", "das"]);\nconst x = 1;'],
     ["a structural regex", "const SPACE = /\\s+/u; const WORD = /[\\p{L}\\p{N}]+/gu;"],
