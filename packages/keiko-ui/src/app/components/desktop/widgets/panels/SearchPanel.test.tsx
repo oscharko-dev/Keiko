@@ -1,3 +1,4 @@
+import * as i18n from "@/lib/i18n";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -428,6 +429,36 @@ describe("SearchPanel", () => {
     });
     rafSpy.mockRestore();
   });
+
+  it.each([
+    [
+      "de",
+      "replacement too large",
+      "Der Ersatztext ist zu lang. Kürze ihn und versuche es erneut.",
+    ],
+    ["de", "query too long; replacement invalid", "Kürze den Suchbegriff. Prüfe den Ersatztext."],
+    ["de", "query too long; src/main.ts", "query too long; src/main.ts"],
+    ["en", "replacement too large", "The replacement is too long. Shorten it and try again."],
+  ] as const)(
+    "shows %s validation feedback for %s without moving focus",
+    async (language, reason, expected) => {
+      const locale = vi.spyOn(i18n, "useLocale").mockReturnValue(language);
+      try {
+        fetchWorkspaceReplacePreviewMock.mockRejectedValueOnce(new Error(reason));
+        renderPanel();
+        fireEvent.change(screen.getByRole("searchbox"), { target: { value: "needle" } });
+        const preview = await screen.findByRole("button", {
+          name: /Ersetzungsvorschau anzeigen|Preview replace/u,
+        });
+        preview.focus();
+        fireEvent.click(preview);
+        expect(await screen.findByText(expected)).toBeVisible();
+        expect(preview).toHaveFocus();
+      } finally {
+        locale.mockRestore();
+      }
+    },
+  );
 
   it("previews replace as a diff before explicit apply", async () => {
     renderPanel();
@@ -1067,6 +1098,35 @@ describe("SearchPanel", () => {
         "0 files applied. 1 files reported conflicts. Conflicts: src/app.ts (write-conflict).",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("localizes a multi-root apply failure in the folder and the main status", async () => {
+    const locale = vi.spyOn(i18n, "useLocale").mockReturnValue("de");
+    try {
+      applyWorkspaceReplaceMock.mockRejectedValueOnce(new Error("files too many"));
+      render(
+        <SearchPanel
+          root="/repo/a"
+          roots={[
+            { id: "a", root: "/repo/a", label: "Root A" },
+            { id: "b", root: "/repo/b", label: "Root B" },
+          ]}
+        />,
+      );
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "needle" } });
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Ersetzungsvorschau anzeigen|Preview replace/u }),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: /Geprüfte Ersetzung in Root B anwenden|Apply reviewed replace in Root B/u,
+        }),
+      );
+      expect(await screen.findByText("Wähle weniger Dateien aus.")).toBeVisible();
+      expect(screen.getByText("Root B: Wähle weniger Dateien aus.")).toBeVisible();
+    } finally {
+      locale.mockRestore();
+    }
   });
 
   it("surfaces replace apply route failures", async () => {

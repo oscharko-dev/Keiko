@@ -6,6 +6,8 @@
 
 .controls {
   display: flex;
+  min-height: 0;
+  overflow-y: auto;
   flex-direction: column;
   gap: 10px;
   padding: 10px;
@@ -88,6 +90,8 @@
 }
 
 .status {
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
   border-top: 1px solid var(--border-default);
   color: var(--fg-muted);
   font-size: 12px;
