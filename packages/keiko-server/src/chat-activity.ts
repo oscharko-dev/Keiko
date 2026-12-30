@@ -54,6 +54,15 @@ interface MemorySelectionLogFields {
   readonly semanticFloor?: number;
 }
 
+// What the recall filters saw and held back, apart from what reached the prompt.
+const MEMORY_RECALL_LOG_FIELDS = {
+  belowFloorMemoryCount: { type: "integer", dataClass: "count", required: false },
+  lexicalFloorDropCount: { type: "integer", dataClass: "count", required: false },
+  commonQueryWordCount: { type: "integer", dataClass: "count", required: false },
+  lexicalPoolCount: { type: "integer", dataClass: "count", required: false },
+  semanticFloor: { type: "number", dataClass: "count", required: false },
+} as const;
+
 const MEMORY_SELECTION_LOG_FIELDS = {
   profileEntryCount: { type: "integer", dataClass: "count", required: false },
   profileTokens: { type: "integer", dataClass: "count", required: false },
@@ -61,11 +70,7 @@ const MEMORY_SELECTION_LOG_FIELDS = {
   profileRetrievedCount: { type: "integer", dataClass: "count", required: false },
   retrievedMemoryCount: { type: "integer", dataClass: "count", required: false },
   earlierValueCount: { type: "integer", dataClass: "count", required: false },
-  belowFloorMemoryCount: { type: "integer", dataClass: "count", required: false },
-  lexicalFloorDropCount: { type: "integer", dataClass: "count", required: false },
-  commonQueryWordCount: { type: "integer", dataClass: "count", required: false },
-  lexicalPoolCount: { type: "integer", dataClass: "count", required: false },
-  semanticFloor: { type: "number", dataClass: "count", required: false },
+  ...MEMORY_RECALL_LOG_FIELDS,
 } as const;
 
 export interface ChatResponseMemoryActivity extends MemorySelectionLogFields {

@@ -816,6 +816,17 @@ function AddRepository({ target }: { readonly target: GitHubScopeAdd }): ReactNo
   );
 }
 
+function continuationText(
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+  { operation, parameters, reference }: GitHubReadContinuation,
+): string {
+  const prompt = t("githubResults.followUpPrompt", {
+    operation,
+    parameters: JSON.stringify(parameters),
+  });
+  return reference === undefined ? prompt : `${prompt} ${reference}`;
+}
+
 export function GitHubNextPage({
   continuation,
   maySend,
@@ -831,12 +842,7 @@ export function GitHubNextPage({
   const disabled = loading || state === "pending";
   const request = (): void => {
     if (disabled) return;
-    const prompt = t("githubResults.followUpPrompt", {
-      operation: continuation.operation,
-      parameters: JSON.stringify(continuation.parameters),
-    });
-    const text =
-      continuation.reference === undefined ? prompt : `${prompt} ${continuation.reference}`;
+    const text = continuationText(t, continuation);
     setState("pending");
     void actions.sendMessage({ text, reportOutcome: true }).then(
       (result) => setState(result.status === "completed" ? "available" : "failed"),

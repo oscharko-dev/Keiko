@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ea9ecd63778cdbe3f0376a3a2a15d7767a34f8c941f66dbcf04abd3a939bb768"
+    "catalogDigest": "51752e259a4b5256eca0275d2b9b87b12f1f5e1150fe62d7a54c9d8875982fc5"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 918,
-    "proofCount": 951,
-    "resolvedProofCount": 951,
-    "failureClassCount": 469,
+    "operationCount": 920,
+    "proofCount": 953,
+    "resolvedProofCount": 953,
+    "failureClassCount": 470,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -766,6 +766,7 @@
         "knowledge.requirement-trace.applied",
         "knowledge.requirements.read",
         "knowledge.store.encryption-rejected",
+        "knowledge.store.migrated",
         "knowledge.store.quarantined",
         "knowledge.store.search-model-record-repair",
         "local-knowledge.source.confirmation-required",
@@ -791,6 +792,7 @@
         "memory.learn.pass.started",
         "memory.learn.relation",
         "memory.learn.settled",
+        "memory.learn.turn.abandoned",
         "memory.maintenance.candidates.selected",
         "memory.recall.left-out",
         "memory.recall.withdrawn",
@@ -1119,6 +1121,7 @@
     }
   ],
   "failureClassScenarios": {
+    "knowledge-store-migration": ["memory-knowledge.dependency-failure"],
     "github-everyday-operation": ["bff.dependency-failure"],
     "standalone-connector": ["tools-workflows.dependency-failure"],
     "ask-human-request": ["tools-workflows.dependency-failure"],
@@ -1470,7 +1473,7 @@
     "memory-explicit-statement": ["memory-knowledge.dependency-failure"],
     "memory-capture-decision": ["memory-knowledge.dependency-failure"],
     "memory-learned-facts": ["memory-knowledge.loss"],
-    "memory-learning-pass": ["memory-knowledge.dependency-failure"],
+    "memory-learning-pass": ["memory-knowledge.crash"],
     "memory-embedding-invalidation": ["memory-knowledge.dependency-failure"],
     "memory-embedding-request": ["memory-knowledge.dependency-failure"],
     "memory-embedding-storage": ["memory-knowledge.rejection"],
@@ -3616,6 +3619,7 @@
     "knowledge.store.encryption-rejected.mode": [
       "packages/keiko-local-knowledge/src/store.log-sink-safety.test.ts"
     ],
+    "knowledge.store.migrated.upgrade": ["packages/keiko-local-knowledge/src/store.test.ts"],
     "knowledge.store.quarantined.recovery": [
       "packages/keiko-local-knowledge/src/store.log-sink-safety.test.ts"
     ],
@@ -3701,6 +3705,7 @@
     "memory.learn.pass.started.line": ["packages/keiko-server/src/memory-learning.test.ts"],
     "memory.learn.relation.line": ["packages/keiko-server/src/memory-learned-facts.test.ts"],
     "memory.learn.settled.line": ["packages/keiko-server/src/memory-learned-facts.test.ts"],
+    "memory.learn.turn.abandoned.line": ["packages/keiko-server/src/memory-learning.test.ts"],
     "memory.maintenance.candidates.selected.line": [
       "packages/keiko-server/src/memory-maintenance-handlers.test.ts"
     ],
