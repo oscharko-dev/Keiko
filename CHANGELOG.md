@@ -35,7 +35,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Git: The Workbench changes panel says which Git read failed. #5012
 - Git: Controls in the Git window respond when you point at or press them, and staging labels stay together. #4967
 - Updates and installation: Keiko follows startup progress on slow computers and reports readiness only after its own server answers. #5048
-- Updates and installation: While one start or stop waits, keiko status shows how far the launch has come. #5048
+- Updates and installation: While a start or stop is still running, keiko status now answers and says whether Keiko may still be starting. #5048
 - Coding Workbench: Keiko prepares the Java parser in the background so slow computers can reuse it across files. #5049
 - Activity Log: Support can match a refused tool call to the recorded permission decision without seeing the command. #4271
 - Desktop: In high contrast, the keyboard focus ring stays inside the pane dividers. #5044
