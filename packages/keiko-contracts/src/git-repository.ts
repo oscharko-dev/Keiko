@@ -141,6 +141,8 @@ function isGitStatusCode(value: unknown): value is GitStatusCode {
 export interface GitChangedFile {
   readonly path: string;
   readonly oldPath?: string | undefined;
+  /** A literal pathspec for this row would also select hidden descendants. */
+  readonly containsHiddenKeikoFiles?: boolean | undefined;
   readonly indexStatus: GitStatusCode;
   readonly worktreeStatus: GitStatusCode;
   readonly staged: boolean;
@@ -169,6 +171,8 @@ export interface GitRepositoryStatusResponse {
   readonly untrackedCount: number;
   readonly conflictedCount: number;
   readonly changes: readonly GitChangedFile[];
+  /** Git window only. Complete records excluded before maxChanges, a lower bound on byte cuts. */
+  readonly hiddenKeikoCount?: number | undefined;
   /** True when Git reports the selected directory itself as ignored. */
   readonly selectedRootIgnored?: boolean | undefined;
   /** Fully untracked directories, omitted when either source listing is incomplete. */
@@ -265,6 +269,19 @@ function validateChange(input: unknown, reasons: string[], index: number): void 
   for (const key of ["staged", "unstaged", "untracked", "conflicted"] as const) {
     if (!isBoolean(input[key])) reasons.push(`changes[${String(index)}].${key} must be a boolean`);
   }
+  validateChangeOptionals(input, reasons, index);
+}
+
+function validateChangeOptionals(
+  input: Readonly<Record<string, unknown>>,
+  reasons: string[],
+  index: number,
+): void {
+  if (input.containsHiddenKeikoFiles !== undefined && !isBoolean(input.containsHiddenKeikoFiles)) {
+    reasons.push(
+      `changes[${String(index)}].containsHiddenKeikoFiles must be a boolean when present`,
+    );
+  }
   if (input.oldPath !== undefined && !isString(input.oldPath)) {
     reasons.push(`changes[${String(index)}].oldPath must be a string when present`);
   }
@@ -312,6 +329,9 @@ function validateStatusCounters(input: Readonly<Record<string, unknown>>, reason
     if (!isNonNegativeInteger(input[key])) reasons.push(`${key} must be a non-negative integer`);
   }
   if (!isBoolean(input.truncated)) reasons.push("truncated must be a boolean");
+  if (input.hiddenKeikoCount !== undefined && !isNonNegativeInteger(input.hiddenKeikoCount)) {
+    reasons.push("hiddenKeikoCount must be a non-negative integer");
+  }
   validateHeadState(input, reasons);
 }
 

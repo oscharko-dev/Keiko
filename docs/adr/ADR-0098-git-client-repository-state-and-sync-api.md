@@ -156,6 +156,21 @@ The three routes are registered in `routes.ts` immediately after `/api/git/branc
 `handler: (ctx, deps) => handleX(ctx, deps, deps.gitRouteOptions)`, matching the existing reads'
 injection of `gitRouteOptions` so tests can supply a fake runner.
 
+#### Keiko files in the Git window (#5050)
+
+The window requests `hideKeikoFiles=true` on status reads, including refresh probes. The server
+counts unstaged changes and untracked files under the running composition's data roots and the
+installation layouts of ADR-0121 D9 before it fills the row budget. It returns `hiddenKeikoCount`
+separately. A byte cut still means an incomplete listing. Staged entries, renames and conflicts
+stay visible because commits take the entire index and conflicts block staging. A hidden-only
+checkout stays dirty. The unfiltered read, scoped reads and ignored-file metadata retain their
+existing semantics.
+
+Show Keiko files reads the ordinary listing. Stage all selects the listed unstaged and untracked
+paths in each complete view. If a folder replaces a tracked file, even Git's literal pathspec
+would add its hidden descendants. The window disables staging that row and Stage all until the
+person shows the files. Changing the view leaves Git's index and ignore rules alone.
+
 #### Repository-bound Chat (#4615)
 
 A Chat bound to a single registered project root reads through the typed Git read owners.

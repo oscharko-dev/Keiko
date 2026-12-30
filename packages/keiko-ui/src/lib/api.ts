@@ -2143,7 +2143,10 @@ interface GitReadRequestOptions {
 
 export async function fetchGitStatus(
   root: string,
-  options?: GitReadRequestOptions & { readonly includeIgnored?: boolean },
+  options?: GitReadRequestOptions & {
+    readonly includeIgnored?: boolean;
+    readonly hideKeikoFiles?: boolean;
+  },
 ): Promise<GitRepositoryStatusResponse> {
   const api = await loadGitWorkbenchApi("git-read", options?.correlationId);
   return api.fetchGitStatus(fetchJson, root, options);

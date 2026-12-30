@@ -791,7 +791,12 @@ a refused checkout or Pod binding, unavailable transport, a retryable provider r
 truncation and invalid JSON. Each read carries its caller's correlation ID. Repository
 identities and returned source content stay out of the log.
 
-`git.status.bounded` records a git read the byte cap ended or that stopped early, with counts and a closed `surface` only: `shownRecordCount`, `partialRecordDropped` and `maxBytes`. The `history` surface (the Git window History tab) writes a line only when a page ends early, either because the cap cut its last record (dropped, never counted short) or because a record could not be read; the optional `unreadableRecordCount` then holds the records left unread, and the page is reported `truncated` so the UI continuation stays exact. A whole, readable page writes nothing.
+The Git window also records `git.status.bounded` when its Changes list hides Keiko files.
+`hiddenKeikoCount` counts excluded complete records before the row limit. `shownRecordCount`
+counts visible rows. A separate byte-cut event marks an incomplete source listing. Both carry
+the status request's correlation ID and omit file names.
+
+`git.status.bounded` records a git read the byte cap ended or that stopped early, with counts and a closed `surface` only: `shownRecordCount`, `partialRecordDropped` and `maxBytes`. The `history` surface (the Git window History tab) writes a line only when a page ends early, either because the cap cut its last record (dropped, never counted short) or because a record could not be read; the optional `unreadableRecordCount` then holds the records left unread, and the page is reported `truncated` so the UI continuation stays exact. A complete, readable history page writes nothing.
 
 `git.path.containment-unverified` is written when a Git read is refused with 400 because Keiko cannot find out where the asked path leads, so it cannot rule out that a link takes it outside the selected root. `reason` is `access-denied` or `unresolvable`. Windows, for one, refuses to follow a folder link that an ordinary account made during a remote session. A path that is only missing is no such case, and the line never carries the path.
 

@@ -1817,6 +1817,16 @@ describe("files API helpers", () => {
     });
   });
 
+  it("limits the Keiko filter to explicit status requests (#5050)", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error("request recorded"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchGitStatus("/repo", { hideKeikoFiles: true })).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/git/status?root=%2Frepo&hideKeikoFiles=true",
+      expect.any(Object),
+    );
+  });
+
   it("encodes structured diff, blame, and optional ignored-status reads", async () => {
     const fetchMock = vi
       .fn()

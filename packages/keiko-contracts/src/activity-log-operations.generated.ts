@@ -39570,6 +39570,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      hiddenKeikoCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       unreadableRecordCount: {
         type: "integer",
         dataClass: "count",

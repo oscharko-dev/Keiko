@@ -60,6 +60,7 @@ import {
   optionsWithDefaults,
   DEFAULT_MAX_CHANGES,
   parseStatus,
+  keikoFileFilter,
   selectedRootPathspecArgs,
   type GitProcessRunner,
 } from "./gitRoutes.js";
@@ -499,6 +500,129 @@ describe.each([
 });
 
 describe("GET /api/git/status", () => {
+  it("counts Keiko files before the row bound without swallowing project paths (#5050)", async () => {
+    await runRealGit(["init", "-q"]);
+    const activity = captureActivityLog();
+    const payload = "node_modules/@oscharko-dev/keiko";
+    const rows = Array.from({ length: 500 }, (_, i) => `?? ${payload}/dist/${String(i)}.js`);
+    const project = [
+      "logs/server.log",
+      "evidence/run.json",
+      "node_modules/project/index.js",
+      "src/.keiko/logs/mine",
+      ".keiko-old/logs/a",
+      `${payload}-extra/logs/b`,
+      "src/app.ts",
+    ];
+    const stdout = [
+      "## main",
+      ...rows,
+      " M .keiko/logs/private.log",
+      "?? .keiko/evidence/run.json",
+      ...project.map((name) => `?? ${name}`),
+      "A  .keiko/staged",
+      "UU .keiko/conflict",
+      "",
+    ].join("\0");
+    const runner = vi.fn<GitProcessRunner>((args) =>
+      Promise.resolve(ok(args.includes("status") ? stdout : `${root}\n`)),
+    );
+    const base = deps(runner);
+    vi.stubEnv("KEIKO_STATE_DIR", join(root, ".keiko"));
+    try {
+      const read = async (option: string): Promise<unknown> =>
+        (
+          await handleGitStatus(
+            ctx(`/api/git/status?root=${encodeURIComponent(root)}${option}`, "filter-5050"),
+            { ...base, gitRouteOptions: { ...base.gitRouteOptions, activityLog: activity.sink } },
+          )
+        ).body;
+      expect(await read("&hideKeikoFiles=true")).toMatchObject({
+        hiddenKeikoCount: 502,
+        totalChanges: 9,
+        truncated: false,
+        clean: false,
+        untrackedCount: 7,
+        stagedCount: 2,
+        conflictedCount: 1,
+        changes: [...project, ".keiko/staged", ".keiko/conflict"].map((path) => ({ path })),
+      });
+      expect(await read("")).toMatchObject({ totalChanges: 511, truncated: true });
+      const line = activity.withOp("git.status.bounded")[0];
+      expect(line).toMatchObject({
+        correlationId: "filter-5050",
+        extra: { hiddenKeikoCount: 502, shownRecordCount: 9 },
+      });
+      expect(JSON.stringify(line)).not.toContain("private.log");
+      expect(
+        expectActivityLogProof(
+          "git.status.bounded.emitted-line",
+          formatActivityLogProofLine(line ?? {}),
+        ),
+      ).toMatchObject({ hiddenKeikoCount: 502, shownRecordCount: 9 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("matches the selected checkout, including Windows case, without guessing by basename", () => {
+    const state = join(root, "nested", ".keiko");
+    const owns = keikoFileFilter(root, [state, join(root, "..", "sibling", ".keiko")]);
+    const raw = [
+      "## main",
+      "?? sub/nested/.keiko/logs/x",
+      "?? sub/nested/.keiko/node_modules/a",
+      "?? sub/nested/.keiko/evidence/x",
+      "?? sub/nested/.keiko-old/logs/x",
+      "?? sub/logs/x",
+      "",
+    ].join("\0");
+    const status = parseStatus(raw, root, root, "sub", 2, false, undefined, owns);
+    expect(status).toMatchObject({
+      changes: [{ path: "nested/.keiko-old/logs/x" }, { path: "logs/x" }],
+      hiddenKeikoCount: 3,
+      totalChanges: 2,
+      truncated: false,
+    });
+    expect(owns("nested/.KEIKO/logs/x")).toBe(process.platform === "win32");
+    expect(owns("node_modules/@oscharko-dev/keiko-ui/app.js")).toBe(false);
+    expect(owns("node_modules/@oscharko-dev/keiko/dist/app.js")).toBe(true);
+    expect(owns("node_modules\\@oscharko-dev\\keiko/file")).toBe(false);
+    expect(owns("system/Keiko/app/index.js")).toBe(true);
+    expect(owns("system/Keiko/logs/notes.txt")).toBe(false);
+  });
+
+  it("keeps an all-hidden tree dirty and a byte-cut listing incomplete (#5050)", () => {
+    const raw = "## main\0?? .keiko/logs/server.log\0";
+    const owns = keikoFileFilter(root, [join(root, ".keiko")]);
+    const read = (cut: boolean): ReturnType<typeof parseStatus> =>
+      parseStatus(raw, root, root, "", 1, cut, undefined, owns);
+    expect(read(false)).toMatchObject({
+      changes: [],
+      clean: false,
+      totalChanges: 0,
+      hiddenKeikoCount: 1,
+      truncated: false,
+    });
+    expect(read(true)).toMatchObject({ changes: [], hiddenKeikoCount: 1, truncated: true });
+    expect(read(true)).not.toHaveProperty("totalChanges");
+    expect(
+      parseStatus(raw, root, root, "", 1, false, undefined, keikoFileFilter(root, [])),
+    ).toMatchObject({ changes: [{ path: ".keiko/logs/server.log" }], hiddenKeikoCount: 0 });
+  });
+
+  it("marks a file replaced by a folder because even a literal Git add descends into it", () => {
+    const raw =
+      "## main\0 D node_modules\0?? node_modules/@oscharko-dev/keiko/index.js\0?? src/main.ts\0";
+    expect(
+      parseStatus(raw, root, root, "", 2, false, undefined, keikoFileFilter(root, [])),
+    ).toMatchObject({
+      hiddenKeikoCount: 1,
+      truncated: false,
+      changes: [{ path: "node_modules", containsHiddenKeikoFiles: true }, { path: "src/main.ts" }],
+    });
+  });
+
   it("returns a clean branch status", async () => {
     const runner = vi
       .fn<GitProcessRunner>(() => Promise.resolve(ok("")))

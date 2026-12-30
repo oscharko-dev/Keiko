@@ -45337,6 +45337,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "hiddenKeikoCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "maxBytes",
               "type": "integer",
               "dataClass": "count",

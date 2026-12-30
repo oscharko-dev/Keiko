@@ -71,6 +71,29 @@ function makeValidDiffResponse(overrides: Record<string, unknown> = {}): Record<
 }
 
 describe("git repository wire validators", () => {
+  it.each([-1, 0.1, "1", null, Infinity])(
+    "rejects an invalid hidden count %s",
+    (hiddenKeikoCount) => {
+      expect(
+        validateGitRepositoryStatusResponse(makeValidStatusResponse({ hiddenKeikoCount })).ok,
+      ).toBe(false);
+    },
+  );
+
+  it("checks the hidden-descendant marker on a bounded Git window response", () => {
+    const read = (
+      containsHiddenKeikoFiles: unknown,
+    ): ReturnType<typeof validateGitRepositoryStatusResponse> =>
+      validateGitRepositoryStatusResponse(
+        makeValidStatusResponse({
+          hiddenKeikoCount: 2,
+          changes: [makeChange({ containsHiddenKeikoFiles })],
+        }),
+      );
+    expect(read(true).ok).toBe(true);
+    expect(read("false").ok).toBe(false);
+  });
+
   it("accepts a bounded status response with staged, unstaged, and untracked changes", () => {
     expect(
       validateGitRepositoryStatusResponse({
