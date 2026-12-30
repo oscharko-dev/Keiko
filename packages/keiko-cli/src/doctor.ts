@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 // From the contracts leaf, not the keiko-sdk fat barrel (GEN-PERF-CLI-001).
 import { KEIKO_PRODUCT_VERSION as SDK_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
+import { KEIKO_START_SCRIPT } from "./init.js";
 import type { CliIo } from "./runner.js";
 import {
   collectInstallInventory,
@@ -67,9 +68,13 @@ function readVersion(packageJsonPath: string): string | undefined {
   }
 }
 
+function projectCliEntry(cwd: string): string {
+  return resolve(localPackageRoot(cwd), "dist", "cli", "index.js");
+}
+
 function resolveLocalPackageInstall(cwd: string): LocalInstall | undefined {
   const packageRoot = localPackageRoot(cwd);
-  const cliEntry = resolve(packageRoot, "dist", "cli", "index.js");
+  const cliEntry = projectCliEntry(cwd);
   const version = readVersion(join(packageRoot, "package.json"));
   if (!hasBuiltKeikoLayout(packageRoot) || version === undefined) return undefined;
   return { packageRoot, cliEntry, version };
@@ -117,7 +122,9 @@ function staleBinaryWarning(report: DoctorReport): string | undefined {
       "You are running Keiko from a different binary than this checkout's built CLI entry.\n" +
       `  running: ${printableText(runningEntry)}\n` +
       `  local build: ${printableText(report.localBuildBin)}\n` +
-      "Use `npm run keiko:start` or `node ./dist/cli/index.js start` from this checkout."
+      (report.localBuildBin === projectCliEntry(report.cwd)
+        ? `Run \`${KEIKO_START_SCRIPT}\` from the project folder.`
+        : "Run `node ./dist/cli/index.js start` from this checkout.")
     );
   }
   const localInstall = report.localPackageInstall;
@@ -126,7 +133,7 @@ function staleBinaryWarning(report: DoctorReport): string | undefined {
       "You are running a different Keiko binary than the package installed in this workspace.\n" +
       `  running: ${report.runningVersion} (${printableText(runningEntry)})\n` +
       `  local install: ${localInstall.version} (${printableText(localInstall.cliEntry)})\n` +
-      "Use the local package script (`npm run keiko:start`) or remove the stale global install."
+      `Run \`${KEIKO_START_SCRIPT}\` from the project folder.`
     );
   }
   return undefined;
@@ -152,10 +159,10 @@ function windowsRemediation(): string {
   return [
     "Windows remediation:",
     "  1. Run `where.exe keiko` to see which global shim wins on PATH.",
-    "  2. Prefer `npm run keiko:start` from the project checkout.",
+    `  2. For a project install, run \`${KEIKO_START_SCRIPT}\` from the project folder.`,
     "  3. If a stale install is listed above, follow its next step: a global one is removed with its own",
     "     npm folder as `--prefix`, since a plain `npm uninstall -g` acts on the active npm folder.",
-    "  4. For a direct local launch, run `node .\\dist\\cli\\index.js start`.",
+    "  4. From a built source checkout, run `node .\\dist\\cli\\index.js start`.",
   ].join("\n");
 }
 
@@ -163,10 +170,10 @@ function posixRemediation(): string {
   return [
     "macOS/Linux remediation:",
     "  1. Run `which keiko` to see which global binary wins on PATH.",
-    "  2. Prefer `npm run keiko:start` from the project checkout.",
+    `  2. For a project install, run \`${KEIKO_START_SCRIPT}\` from the project folder.`,
     "  3. If a stale install is listed above, follow its next step: a global one is removed with its own",
     "     npm folder as `--prefix`, since a plain `npm uninstall -g` acts on the active npm folder.",
-    "  4. For a direct local launch, run `node ./dist/cli/index.js start`.",
+    "  4. From a built source checkout, run `node ./dist/cli/index.js start`.",
   ].join("\n");
 }
 
