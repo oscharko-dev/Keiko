@@ -98,11 +98,13 @@ function isGitReadUnavailableReason(value: unknown): value is GitReadUnavailable
   return value === "timeout" || isGitWireUnavailableReason(value);
 }
 
-// Git status, history and summary messages contain short, fixed server explanations.
-// Keep enough room for those while rejecting raw stderr and other unbounded text
-// from non-conforming responses.
 export const GIT_MESSAGE_MAX_CHARS = 1_024 as const;
 
+/**
+ * An optional Git message must be a nonempty string within the character limit and free of NUL.
+ * The server chooses safe explanations for status, history and summary. Raw stderr can pass this
+ * shape check even when it contains sensitive data.
+ */
 export function isBoundedGitMessage(value: unknown): boolean {
   return (
     value === undefined ||
