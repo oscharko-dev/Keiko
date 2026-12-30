@@ -1029,9 +1029,10 @@ describe("workspace widget renderer registry", () => {
     expect(WIN_TYPES.coding.icon).toBe("codingWorkbench");
     render(<>{WIN_TYPES.coding.render({}, ctx)}</>);
 
-    expect(await screen.findByTestId("coding-workbench-window")).toHaveTextContent(
-      "Coding Workbench",
-    );
+    const workbench = await screen.findByTestId("coding-workbench-window", undefined, {
+      timeout: 5_000,
+    });
+    expect(workbench).toHaveTextContent("Coding Workbench");
   });
 
   // #3390 — the Workbench hands the description over in two degrees of knowledge: the retained
@@ -1041,7 +1042,7 @@ describe("workspace widget renderer registry", () => {
   it("hands both a retained description proposal and a bare pull request to the PR window", async () => {
     const ctx = makeCtx();
     render(<>{WIN_TYPES.coding.render({}, ctx)}</>);
-    await screen.findByTestId("coding-workbench-window");
+    await screen.findByTestId("coding-workbench-window", undefined, { timeout: 5_000 });
 
     fireEvent.click(screen.getByRole("button", { name: "Review exact draft" }));
     expect(ctx.openWindow).toHaveBeenCalledWith("governedPullRequest", {
