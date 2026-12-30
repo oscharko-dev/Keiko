@@ -451,20 +451,17 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
     await waitFor(() => expect(result.current.gitRefusal).toBe("git-error"));
     const retry = await screen.findByRole("button", { name: "Retry" });
     // The selector and the window read on their own, so one answer may arrive after the other.
-    let answerFirst = (): void => undefined;
-    const held = new Promise<void>((resolve) => {
-      answerFirst = resolve;
-    });
+    const held = deferred<undefined>();
     let calls = 0;
     listBranches.mockImplementation(async () => {
       calls += 1;
-      if (calls === 1) await held;
+      if (calls === 1) await held.promise;
       return branchList(["main"]);
     });
     fireEvent.click(retry);
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(calls).toBe(2);
-    answerFirst();
+    held.resolve(undefined);
     await waitFor(() => expect(result.current.response?.available).toBe(true));
   });
 
