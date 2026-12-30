@@ -501,6 +501,25 @@ async function handleRuntimePost(
   return handleRecoveryCommand(route, pathname, fixture, options);
 }
 
+// The window id of a mocked Workbench is the same in every journey, so a draft saved to the shared
+// server would be waiting in the next journey's composer whenever a test ends before the clear is
+// saved. Each page keeps its own drafts instead, which still survive a reload of that page.
+async function installDraftRoutes(page: Page): Promise<void> {
+  const drafts = new Map<string, { text: string; revision: number }>();
+  await page.route("**/api/coding-workbench/drafts/*", async (route) => {
+    const id = new URL(route.request().url()).pathname;
+    const current = drafts.get(id) ?? { text: "", revision: 0 };
+    if (route.request().method() !== "PUT") {
+      await route.fulfill({ json: current });
+      return;
+    }
+    const { text } = route.request().postDataJSON() as { readonly text: string };
+    const saved = { text, revision: current.revision + 1 };
+    drafts.set(id, saved);
+    await route.fulfill({ json: saved });
+  });
+}
+
 export async function installRuntimeRoutes(
   page: Page,
   options: LiveRuntimeFixtureOptions,
@@ -538,4 +557,6 @@ export async function installRuntimeRoutes(
     }
     await route.continue();
   });
+  // Registered last, so no broader route above answers for a draft.
+  await installDraftRoutes(page);
 }
