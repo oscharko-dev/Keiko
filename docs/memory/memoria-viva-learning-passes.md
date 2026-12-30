@@ -132,7 +132,7 @@ whether it states a fact is the model's to read, not a rule's.
 triggering request (or `UNKNOWN_CORRELATION_ID` for a timer) as parent. The settled line records the
 closed trigger and outcome, Chat, turn, learned, skipped, memory-off, forgotten and failed counts,
 the capture action count, the Chats still pending, the backlog it found (`backlogTurnCount`, the
-turns waiting in the Chats it read, at most one page each, and `oldestBacklogAgeMs`, how long the
+user turns after each visited Chat’s learned position, including erasure replays, and `oldestBacklogAgeMs`, how long the
 oldest of them had waited; #4844), the learner calls it made (`learnerCallCount`), the duration and, for a cancelled pass, the cancellation
 latency. The learning model call carries the pass id as its parent correlation, and the
 existing `memory.learn.extraction`, `memory.learn.dropped` and `memory.learn.relation` lines carry

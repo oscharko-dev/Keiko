@@ -884,6 +884,8 @@ describe("memory learning passes", () => {
 
   it("continues a full erasure page without holding a sibling Chat or advancing ordinary learning", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
     const learner = fakeLearner();
     const deps = makeDeps({ modelPortFactory: () => learner.port });
     const first = makeChat(deps);
@@ -912,6 +914,8 @@ describe("memory learning passes", () => {
     await vi.advanceTimersByTimeAsync(15_000);
     expect(bodies(deps, first)).toEqual(["I use Vim."]);
     await vi.advanceTimersByTimeAsync(1_000);
+    const replay = sink.events.filter((event) => event.op === "memory.learn.pass.settled").at(-1);
+    expect(replay?.extra).toMatchObject({ backlogTurnCount: 22 });
     expect(bodies(deps, first)).toEqual([]);
     expect(store.readPosition(first.chatId)).toEqual(firstPosition);
     expect(store.readPosition(second.chatId)).toEqual(secondPosition);
@@ -1321,6 +1325,19 @@ describe("memory learning passes", () => {
     expect(bodies(deps, chat)).toEqual(["I use Vim.", "I write Atlas in Rust."]);
     expect(learner.prompts.map((prompt) => windowTurns(prompt).length)).toEqual([2, 1, 1]);
     expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+  });
+
+  it("counts turns beyond the pending page before advancing the cursor", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const deps = makeDeps({ modelPortFactory: () => fakeLearner().port });
+    const chat = makeChat(deps);
+    for (let i = 0; i < 35; i += 1) writeTurn(deps, chat, `I use tool ${String(i)}.`);
+    const runtime = memoryLearningRuntime(deps);
+    await runtime.runPass("inactivity", undefined);
+    await runtime.runPass("inactivity", undefined);
+    const passes = sink.events.filter((event) => event.op === "memory.learn.pass.settled");
+    expect(passes.map((event) => event.extra?.backlogTurnCount)).toEqual([35, 19]);
   });
 
   it("records the backlog a pass found: every waiting turn and the oldest one's age", async () => {

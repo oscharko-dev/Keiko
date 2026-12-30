@@ -1094,7 +1094,7 @@ so a macOS or Linux launch records its health, browser handoff, failure and adop
 Windows one.
 
 `memory.learn.pass.settled` also records the backlog of one learning pass: `backlogTurnCount`, the
-turns waiting in the Chats it read (at most one page each), and `oldestBacklogAgeMs`, how long the
+user turns after each visited Chat’s learned position, including erasure replays, and `oldestBacklogAgeMs`, how long the
 oldest of them had waited. See [learning passes](../memory/memoria-viva-learning-passes.md).
 
 `cli.doctor.inventory` records one `keiko doctor` run's install inventory (#3618) under its own

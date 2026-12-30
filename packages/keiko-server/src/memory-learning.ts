@@ -188,17 +188,16 @@ function readIdleMs(deps: UiHandlerDeps): number {
 
 type ChatPassOutcome = "done" | "operator-parked" | "cancelled" | "unavailable";
 
-// What waited when the pass read a Chat: its planned turns and how long the oldest had waited until
+// What waited when the pass read a Chat: all pending user turns and how long the oldest had waited until
 // then (#4844). A message time is written by the store but a client can set it, so the age is
 // clamped to a whole number of milliseconds the log can hold.
 function noteBacklog(
   tally: LearningPassTally,
-  turns: readonly LearningTurn[],
+  { turns, oldest }: ReturnType<ChatMemoryLearningStore["pendingBacklog"]>,
   nowMs: number = Date.now(),
 ): void {
-  tally.backlogTurnCount += turns.length;
-  const oldest = turns[0]?.user.position.timestamp;
-  if (oldest === undefined) return;
+  tally.backlogTurnCount += turns;
+  if (oldest === null) return;
   const age = Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.round(nowMs - oldest)));
   tally.oldestBacklogAgeMs = Math.max(tally.oldestBacklogAgeMs ?? 0, age);
 }
@@ -729,6 +728,7 @@ export class MemoryLearningRuntime {
       return "done";
     }
     const scope = { context: memoryContextOfChat(chat), signal, tally, passId };
+    noteBacklog(tally, store.pendingBacklog(chatId));
     const after = this.parkedErasurePages.get(chatId);
     return after === undefined
       ? this.learnPendingChat(store, chat, scope)
@@ -760,7 +760,6 @@ export class MemoryLearningRuntime {
     const rows = store.listPending(chat.id, PENDING_PAGE);
     const plan = planLearningTurns(this.finishedAnswersOnly(rows), rows.length === PENDING_PAGE);
     if (plan.leadingEnd !== undefined) store.advance(chat.id, plan.leadingEnd);
-    noteBacklog(scope.tally, plan.turns);
     const turns = plan.turns.slice(0, MAX_TURNS_PER_CHAT_PASS);
     const outcome = await this.learnTurns(store, chat, turns, scope);
     if (outcome === "operator-parked" && this.deps.memoryOperatorSwitch === "invalid") {

@@ -86,6 +86,11 @@ export interface ChatMemoryLearningStore {
   ) => readonly PendingLearningErasure[];
   readonly suppressPendingLearning: () => void;
   readonly readPosition: (chatId: string) => MemoryLearningPosition | undefined;
+  /** All waiting user turns, including those beyond the processing page. */
+  readonly pendingBacklog: (chatId: string) => {
+    readonly turns: number;
+    readonly oldest: number | null;
+  };
   readonly listPending: (chatId: string, limit: number) => readonly PendingLearningMessage[];
   /** Whether marked user work remains after this Chat's durable position; reads metadata only. */
   readonly hasPendingMarkedUser: (chatId: string) => boolean;
@@ -179,6 +184,21 @@ SELECT page.position_rowid, m.id, m.role, m.content, page.timestamp, m.memory_le
   m.memory_learning_mode, m.memory_learning_source, m.memory_learning_suppressed
 FROM page JOIN chat_messages m ON m.rowid = page.position_rowid
 ORDER BY page.timestamp, page.position_rowid`;
+const SQL_PENDING_BACKLOG = `
+WITH cursor AS (
+  SELECT learned_timestamp, learned_rowid FROM chat_memory_learning WHERE chat_id = ?1
+)
+SELECT COUNT(*) AS turns, MIN(timestamp) AS oldest FROM (
+  SELECT timestamp FROM chat_messages
+  WHERE chat_id = (SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM cursor)) AND role = 'user'
+  UNION ALL
+  SELECT timestamp FROM chat_messages
+  WHERE chat_id = ?1 AND role = 'user' AND timestamp = (SELECT learned_timestamp FROM cursor)
+    AND rowid > (SELECT learned_rowid FROM cursor)
+  UNION ALL
+  SELECT timestamp FROM chat_messages
+  WHERE chat_id = ?1 AND role = 'user' AND timestamp > (SELECT learned_timestamp FROM cursor)
+)`;
 const SQL_HAS_PENDING_MARKED_USER = `
 WITH cursor AS (
   SELECT learned_timestamp, learned_rowid FROM chat_memory_learning WHERE chat_id = ?1
@@ -382,6 +402,7 @@ function lazyStatement(db: DatabaseSync, sql: string): () => StatementSync {
 
 export function createChatMemoryLearningStore(db: DatabaseSync): ChatMemoryLearningStore {
   let pendingPage: StatementSync | undefined;
+  const backlog = lazyStatement(db, SQL_PENDING_BACKLOG);
   const pendingMarkedUser = lazyStatement(db, SQL_HAS_PENDING_MARKED_USER);
   let previousUser: StatementSync | undefined;
   let lastUserMessages: StatementSync | undefined;
@@ -410,6 +431,8 @@ export function createChatMemoryLearningStore(db: DatabaseSync): ChatMemoryLearn
       pendingPage ??= db.prepare(SQL_LIST_PENDING);
       return (pendingPage.all(chatId, limit) as unknown as PendingRow[]).map(pendingMessage);
     },
+    pendingBacklog: (chatId) =>
+      backlog().get(chatId) as { turns: number; oldest: number | null },
     hasPendingMarkedUser: (chatId): boolean =>
       (pendingMarkedUser().get(chatId) as { readonly pending: number }).pending === 1,
     readPreviousUserText: (chatId, messageId): string | undefined => {
