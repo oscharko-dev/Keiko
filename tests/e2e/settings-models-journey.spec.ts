@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { alternateModelCatalog, readinessFor } from "./support/settings-model-responses.js";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
 
 // The activation journeys exercise Settings > Models through the real stack (browser -> BFF -> gateway -> loopback provider,
@@ -215,7 +216,7 @@ test("Models retries a failed read and opens setup for an unconfigured gateway @
       });
     else await route.fulfill({ json: { config: null, configPresent: false } });
   });
-  await page.route(/\/api\/models(?:\?.*)?$/u, async (route) => {
+  await page.route(MODEL_CATALOG, async (route) => {
     await route.fulfill({ json: { models: [] } });
   });
   const settings = await openSettingsRegion(page);
@@ -230,35 +231,11 @@ test("Models retries a failed read and opens setup for an unconfigured gateway @
   await expect(page.getByRole("dialog").getByText("Replace model gateway settings")).toHaveCount(0);
 });
 
-const TOOL_MODEL = {
-  id: E2E_CHAT_MODEL_ID,
-  kind: "chat",
-  contextWindow: 4096,
-  maxOutputTokens: 1024,
-  toolCalling: true,
-  structuredOutput: false,
-  streaming: true,
-  supportsImageInput: false,
-  supportsDocumentInput: false,
-  workflowEligible: false,
-  costClass: "low",
-  latencyClass: "fast",
-  throughputHint: "fixture",
-  preferredUseCases: ["Chat"],
-  knownLimitations: [],
-} as const;
+const MODEL_CATALOG = /\/api\/models(?:\?.*)?$/u;
+const [TOOL_MODEL, voice] = alternateModelCatalog().models;
 
 test("Models opens audio setup for an unmapped output voice @smoke", async ({ page }) => {
-  const voice = {
-    ...TOOL_MODEL,
-    id: "fixture-speech",
-    kind: "voice",
-    toolCalling: false,
-    streaming: false,
-    voiceProviderLocality: "azure-foundry",
-    supportsSpeechOutput: true,
-  };
-  await page.route(/\/api\/models(?:\?.*)?$/u, async (route) => {
+  await page.route(MODEL_CATALOG, async (route) => {
     await route.fulfill({ json: { models: [TOOL_MODEL, voice] } });
   });
   const settings = await openModelSettings(page);
@@ -274,7 +251,7 @@ test("Models applies only the verified difference after explicit confirmation @s
   page,
 }) => {
   const writes: unknown[] = [];
-  await page.route(/\/api\/models(?:\?.*)?$/u, async (route) => {
+  await page.route(MODEL_CATALOG, async (route) => {
     await route.fulfill({
       json: { models: [{ ...TOOL_MODEL, toolCalling: writes.length === 0 }] },
     });
