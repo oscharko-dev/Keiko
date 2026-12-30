@@ -361,40 +361,60 @@ describe("the bounded Java parser worker", () => {
     }
   });
 
-  it("warms a slow first parse before it spends any caller's deadline", async () => {
+  // Hold the first prediction until the test releases it. The simulated Windows clock changes
+  // only the parent's observation of a pending start. Real requests still use the real grammar.
+  async function holdColdParse(directory: string): Promise<void> {
+    const parserPath = writeParserFixture(directory, [], [
+      "const real = module.exports;",
+      "let cold = true;",
+      "module.exports = { parse(text) {",
+      "  if (cold) {",
+      "    cold = false;",
+      '    fs.writeFileSync(here("loading"), "");',
+      '    while (!fs.existsSync(here("release"))) {}',
+      "  }",
+      "  return real.parse(text);",
+      "} };",
+    ]);
+    resetJavaParserWorker({ parserPath });
+    prewarmJavaParserWorker();
+    await vi.waitFor(
+      () => {
+        expect(existsSync(join(directory, "loading"))).toBe(true);
+      },
+      { timeout: 15_000, interval: 50 },
+    );
+  }
+
+  it.each([75_500, 120_000])("bounds a cold first parse at %i ms of startup", async (ageMs) => {
     const directory = mkdtempSync(join(tmpdir(), "keiko-java-cold-parse-"));
     try {
-      const parserPath = writeParserFixture(
-        directory,
-        [],
-        [
-          "const real = module.exports;",
-          "let cold = true;",
-          "module.exports = { parse(text) {",
-          "  if (cold) {",
-          "    cold = false;",
-          // Simulate a first parse longer than the small-input deadline on the Windows VM.
-          "    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);",
-          '    fs.writeFileSync(here("warmed"), "");',
-          "  }",
-          "  return real.parse(text);",
-          "} };",
-        ],
-      );
-      resetJavaParserWorker({ parserPath });
-      prewarmJavaParserWorker();
-      await vi.waitFor(
-        () => {
-          expect(existsSync(join(directory, "warmed"))).toBe(true);
-        },
-        { timeout: 15_000, interval: 50 },
-      );
-      expect(parseJavaBounded(valid).kind).toBe("parsed");
+      await holdColdParse(directory);
+      const now = performance.now.bind(performance);
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + ageMs);
+      try {
+        expect(parseJavaBounded(valid)).toEqual({ kind: "unavailable" });
+      } finally {
+        clock.mockRestore();
+      }
+      if (ageMs === 120_000) {
+        expect(eventAt(0).extra).toMatchObject({ reason: "start-deadline", parseCount: 0 });
+        expect(eventAt(1).extra?.reason).toBe("start-refused");
+        return;
+      }
+      expect(eventAt(0).extra?.reason).toBe("starting");
+      writeFileSync(join(directory, "release"), "");
+      await vi.waitFor(() => {
+        expect(parseJavaBounded(valid).kind).toBe("parsed");
+      });
       expect(parseJavaBounded("class Next {}").kind).toBe("parsed");
       const source = 'class C { String password = "hidden"; }';
       expect(redact(source, [], options)).not.toContain("hidden");
-      expect(ops()).toEqual(["security.java-parser.worker-started"]);
-      expect(eventAt(0).extra?.startupMs).toBeGreaterThanOrEqual(1_000);
+      expect(ops()).toEqual([
+        "security.java-parser.unavailable",
+        "security.java-parser.worker-started",
+      ]);
+      expect(eventAt(1).correlationId).toBe(eventAt(0).correlationId);
     } finally {
       resetJavaParserWorker();
       rmSync(directory, { recursive: true, force: true });
