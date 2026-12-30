@@ -879,17 +879,24 @@ describe("VerificationRunnerManager — workspace-trust gate (AC3/AC4)", () => {
       it("positive control: with nothing changed the approved bytes run, or the host fails closed", async () => {
         const { report, events } = await runHeld(undefined);
         const lines = events.filter((event) => event.op === "editor.verification.script-binding");
-        if (report.results[0]?.status === "passed") {
-          expect(readFileSync(join(workspaceRoot, "approved.txt"), "utf8")).toBe("approved\n");
-          expect(lines.map((line) => line.extra?.outcome)).toEqual(["bound"]);
-          expect(lines.map((line) => line.correlationId)).toEqual(["run-held-queue"]);
-        } else {
-          // A host without a working sandbox denies before any spawn; nothing ran.
-          expect(existsSync(join(workspaceRoot, "approved.txt"))).toBe(false);
-          expect(report.results[0]?.status).not.toBe("passed");
-          // Nothing changed, so a denial here is the host's, never the binding's.
-          expect(lines.map((line) => line.extra?.outcome)).not.toContain("scripts-changed");
+        // A bound script can still fail before it runs when macOS cannot attest process custody.
+        expect(lines.map((line) => line.extra?.outcome)).toEqual(["bound"]);
+        expect(lines.map((line) => line.correlationId)).toEqual(["run-held-queue"]);
+        const step = report.results[0];
+        const marker = join(workspaceRoot, "approved.txt");
+        if (step?.status === "passed") {
+          expect(readFileSync(marker, "utf8")).toBe("approved\n");
+          return;
         }
+        expect(existsSync(marker)).toBe(false);
+        if (step?.status === "denied") return;
+        expect(process.platform).toBe("darwin");
+        expect(step).toMatchObject({
+          status: "failed",
+          exitCode: null,
+          signal: null,
+          detail: "command descendants could not be proven ended (membership-unavailable)",
+        });
       });
     });
 
