@@ -21,8 +21,6 @@ export type SetupCondition =
 /** What the catalog says about its conversation-eligible models. */
 export interface CatalogVerdicts {
   readonly configured: number;
-  /** Models that passed their readiness check in this server process (`conversationReady: true`). */
-  readonly activated: number;
   /** Models nobody activated yet (`conversationReady` absent): no verdict exists for them. */
   readonly awaiting: number;
 }
@@ -79,7 +77,6 @@ export function catalogVerdicts(
   const eligible = capabilities.filter(isConversationEligibleModel);
   return {
     configured: eligible.length,
-    activated: eligible.filter((model) => model.conversationReady === true).length,
     awaiting: eligible.filter((model) => model.conversationReady === undefined).length,
   };
 }

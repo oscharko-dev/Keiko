@@ -75,13 +75,12 @@ it("never softens a verdict into a setup step", async () => {
     name,
     generate: (random): SetupFacts => {
       const configured = random.integer(0, 4);
-      // Half of the catalogs are a first start: nothing activated yet.
-      const activated = random.chance(0.5) ? 0 : random.integer(0, configured);
-      const awaiting = random.integer(0, configured - activated);
+      // Include first starts where every configured model still awaits a check.
+      const awaiting = random.chance(0.5) ? configured : random.integer(0, configured);
       return {
         modelBlocker: random.pick(BLOCKERS),
         modelReadiness: random.chance(0.6) ? null : random.pick(READINESS),
-        catalog: random.chance(0.2) ? null : { configured, activated, awaiting },
+        catalog: random.chance(0.2) ? null : { configured, awaiting },
         repositoryBound: random.pick(REPOSITORY),
       };
     },
