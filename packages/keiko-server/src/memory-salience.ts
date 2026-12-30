@@ -533,6 +533,7 @@ interface PersistedCandidate {
   // A reason was written to a learned decision.
   readonly reasonAdded?: true;
   readonly storedId?: MemoryId;
+  readonly replacedId?: MemoryId | undefined;
 }
 
 // Who decided, in which mode, under which correlation: what every capture decision of one turn shares.
@@ -926,6 +927,7 @@ function acceptedCandidate(
     action: acceptedMemoryAction(inserted),
     disposition: "accepted",
     storedId: inserted.id,
+    replacedId: replaced?.id,
   } as const;
   return addsReason(replaced, inserted) ? { ...stored, reasonAdded: true } : stored;
 }
@@ -1035,7 +1037,10 @@ interface TurnSalienceInputs {
  * the window's earlier turns learned, which this turn adds to once it is learned.
  */
 export interface StoredWindowTurn {
-  readonly answer: SalienceWindowAnswer & Pick<KnownFactSnapshot, "seen">;
+  readonly answer: SalienceWindowAnswer & {
+    readonly seen: Map<MemoryId, SeenFact>;
+    readonly successors: Map<string, MemoryId>;
+  };
   readonly index: number;
   readonly learned: Map<number, LearnedItem>;
 }
@@ -1054,7 +1059,13 @@ function learnFromWindowTurn(
   window: StoredWindowTurn,
   deps: Parameters<typeof learnFromSalienceTurnAnswer>[2],
 ): readonly SalienceOutcome[] {
-  const answer = salienceTurnAnswer(window.answer, window.index, (position) =>
+  const known = window.answer.known.map((fact) => {
+    const next = window.answer.successors.get(fact.id);
+    // Keep the original numbered slot. A fact outside the current authorized
+    // snapshot must never be supplied to the per-turn learner as a successor.
+    return input.knownFacts.find((current) => current.id === next) ?? fact;
+  });
+  const answer = salienceTurnAnswer({ ...window.answer, known }, window.index, (position) =>
     earlierFact(window.learned.get(position), input.knownFacts),
   );
   const learning = learnFromSalienceTurnAnswer(input, answer, deps);
@@ -1275,6 +1286,28 @@ function bindStoredItem(window: StoredWindowTurn, outcome: LearnedCandidate, id?
   }
 }
 
+// Only a committed supersession in this answer may move a numbered reference.
+function rememberSuccessor(
+  window: StoredWindowTurn,
+  vault: MemoryVaultStore,
+  { storedId, replacedId }: PersistedCandidate,
+): void {
+  if (storedId === undefined) return;
+  const record = vault.getMemory(storedId);
+  if (record?.status !== "accepted") return;
+  const { successors, seen } = window.answer;
+  if (!seen.has(storedId))
+    seen.set(storedId, { status: record.status, updatedAt: record.updatedAt });
+  if (replacedId === undefined) return;
+  for (const fact of window.answer.known) {
+    if ((successors.get(fact.id) ?? fact.id) === replacedId) successors.set(fact.id, storedId);
+  }
+  for (const [position, learned] of window.learned) {
+    if (learned.memoryId === replacedId)
+      window.learned.set(position, { kind: "known", memoryId: storedId });
+  }
+}
+
 async function persistSalienceActions(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
@@ -1296,6 +1329,7 @@ async function persistSalienceActions(
     const persisted = await settleCandidate(deps, outcome, vault, trace);
     if (window !== undefined && outcome.kind === "candidate") {
       bindStoredItem(window, outcome, persisted.storedId);
+      rememberSuccessor(window, vault, persisted);
     }
     if (persisted.action !== null) actions.push(persisted.action);
     tallyDisposition(summary, persisted.disposition);
@@ -1609,7 +1643,10 @@ async function windowAnswer(
     plan,
   );
   if (!answer.readable) throw new UnreadableLearnerAnswerError();
-  return { kind: "asked", answer: { ...answer, seen: snapshot.seen } };
+  return {
+    kind: "asked",
+    answer: { ...answer, seen: new Map(snapshot.seen), successors: new Map() },
+  };
 }
 
 // The message boundary always exists here, so the legacy text boundary is never used.

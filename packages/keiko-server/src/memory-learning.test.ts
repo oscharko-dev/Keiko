@@ -1315,6 +1315,40 @@ describe("memory learning passes", () => {
     expect(bodies(deps, chat)).toContain("I live in Berlin.");
   });
 
+  it("follows the same numbered fact through consecutive updates in one window", async () => {
+    const learner = promptLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    const runtime = memoryLearningRuntime(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    await runtime.runPass("inactivity", undefined);
+    writeTurn(deps, chat, "I write Atlas in Swift.");
+    writeTurn(deps, chat, "I write Atlas in Kotlin.");
+    await runtime.runPass("inactivity", undefined);
+    expect(learner.prompts).toHaveLength(2);
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Kotlin."]);
+    expect(learned(deps, chat, ["superseded"])).toHaveLength(2);
+  });
+
+  it("uses the committed revision for a new fact referenced by an earlier item", async () => {
+    const deps = makeDeps();
+    const chat = makeChat(deps);
+    const store = deps.store.memoryLearning;
+    if (store === undefined) throw new Error("learning store missing");
+    const advance = store.advance.bind(store);
+    const edit = "I write Atlas in Kotlin.";
+    vi.spyOn(store, "advance").mockImplementationOnce((id, position) => {
+      advance(id, position);
+      const [fact] = learned(deps, chat);
+      if (fact === undefined) throw new Error("expected first fact");
+      vaultOf(deps).updateMemory(fact.id, { body: edit }, fact.updatedAt + 1);
+    });
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    writeTurn(deps, chat, "I write Atlas in Swift.");
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(bodies(deps, chat)).toContain(edit);
+  });
+
   it("never sends a memory-off turn or one the secret floor keeps back in a window", async () => {
     const learner = promptLearner();
     const deps = makeDeps({ modelPortFactory: () => learner.port });
