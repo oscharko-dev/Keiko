@@ -3814,6 +3814,7 @@
     "keiko-ui/app/components/desktop/widgets/cards/git-client/git-client-seam",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/git-client-styles",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/git-client-ui",
+    "keiko-ui/app/components/desktop/widgets/cards/git-client/git-repository-i18n",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/person-send-notice",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/repository-add-refusal",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/repositorySelection",
