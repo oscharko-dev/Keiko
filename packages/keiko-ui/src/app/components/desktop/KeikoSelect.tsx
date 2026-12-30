@@ -141,8 +141,13 @@ function isTextEntryTarget(target: EventTarget | null): boolean {
   );
 }
 
+// A registration may be unavailable to open while still offering Delete.
+function canFocus(option: KeikoSelectOption): boolean {
+  return option.disabled !== true || option.removeLabel !== undefined;
+}
+
 function firstEnabledIndex(options: readonly FlatOption[]): number {
-  return options.findIndex((option) => option.disabled !== true);
+  return options.findIndex(canFocus);
 }
 
 function nextEnabledIndex(
@@ -153,7 +158,8 @@ function nextEnabledIndex(
   if (options.length === 0) return -1;
   for (const offset of options.keys()) {
     const index = (start + (offset + 1) * direction + options.length) % options.length;
-    if (options[index]?.disabled !== true) return index;
+    const option = options[index];
+    if (option !== undefined && canFocus(option)) return index;
   }
   return -1;
 }
@@ -186,11 +192,7 @@ function findTypeaheadIndex(options: readonly FlatOption[], start: number, query
   for (let i = 1; i <= options.length; i += 1) {
     const idx = (start + i) % options.length;
     const option = options[idx];
-    if (
-      option !== undefined &&
-      option.disabled !== true &&
-      option.label.toLowerCase().startsWith(query)
-    ) {
+    if (option !== undefined && canFocus(option) && option.label.toLowerCase().startsWith(query)) {
       return idx;
     }
   }
@@ -245,7 +247,7 @@ function searchSections(
 function firstEnabledSearchMatch(sections: readonly KeikoSelectSection[], query: string): number {
   return searchSections(sections, query)
     .flatMap((section) => section.options)
-    .findIndex((option) => option.disabled !== true);
+    .findIndex(canFocus);
 }
 
 function buildTriggerClasses(params: {
@@ -414,9 +416,9 @@ function OverflowOptionButton({
       aria-selected={selected}
       aria-keyshortcuts={removable ? "Delete" : undefined}
       className={`ksel-option${active ? " ksel-option-active" : ""}`}
-      aria-disabled={held ? true : undefined}
+      aria-disabled={held || (removable && option.disabled === true) ? true : undefined}
       data-disabled={held || option.disabled === true ? "true" : undefined}
-      disabled={option.disabled}
+      disabled={!removable && option.disabled}
       onBlur={clearTooltip}
       onClick={() => onCommit(option)}
       onFocus={scheduleTooltip}

@@ -71,6 +71,8 @@ async function seedUnconnectedGit(page: Page): Promise<void> {
   await page.route(/\/api\/models(?:\?|$)/u, (route) => route.abort("connectionreset"));
   await page.addInitScript(
     ({ storageKeys }) => {
+      if (window.sessionStorage.getItem("git-retry-seeded") === "yes") return;
+      window.sessionStorage.setItem("git-retry-seeded", "yes");
       window.localStorage.setItem(
         storageKeys.workspace,
         JSON.stringify([
@@ -154,6 +156,10 @@ test("closing Git keeps the registration until removal is confirmed", async ({ p
   const remove = git.getByRole("button", { name: `Remove ${REPOSITORY_NAME} from Keiko` });
   await expect(remove).toBeVisible();
   await expect(git.getByRole("combobox", { name: "Repository" })).toHaveCount(0);
+  const { storageKeys } = await workspaceStorageArgs(page, undefined);
+  await expect
+    .poll(() => page.evaluate((key) => localStorage.getItem(key), storageKeys.workspace))
+    .toContain('"repositoryClosed":true');
   await page.reload();
   await remove.click();
   const dialog = page.getByRole("alertdialog");
@@ -165,7 +171,7 @@ test("closing Git keeps the registration until removal is confirmed", async ({ p
   );
   await dialog.getByRole("button", { name: "Remove", exact: true }).click();
   expect((await deletion).status()).toBe(204);
-  registeredRoots.pop();
+  registeredRoots.splice(registeredRoots.indexOf(root), 1);
   await expect(remove).toHaveCount(0);
 });
 

@@ -21,6 +21,18 @@ import type { WindowCfgRecord, WindowRenderContext } from "../../../windows/Wind
 import { RepositoryWindowHost } from "../../repositoryHosts";
 import type * as SeamModule from "./git-client-seam";
 
+const leaveCheckout = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
+vi.mock("./useRepositoryCommitDraft", async (original) => {
+  const actual = await original<typeof import("./useRepositoryCommitDraft")>();
+  return {
+    ...actual,
+    useRepositoryCommitDraft: (...args: Parameters<typeof actual.useRepositoryCommitDraft>) => ({
+      ...actual.useRepositoryCommitDraft(...args),
+      leaveCheckout,
+    }),
+  };
+});
+
 const deleteProject = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof ApiModule>()),
@@ -128,6 +140,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   saved = {};
+  leaveCheckout.mockResolvedValue(true);
   let listed = [ALPHA, BETA];
   client.listRepositories.mockImplementation(() => Promise.resolve({ projects: listed }));
   client.reconnectRepository.mockImplementation((path: string) =>
@@ -146,6 +159,23 @@ afterEach(() => {
 });
 
 describe("Git window — closing the repository", () => {
+  it("keeps the checkout open when its commit draft cannot be saved", async () => {
+    leaveCheckout.mockResolvedValue(false);
+    const user = userEvent.setup();
+    render(<HostedWindow initial={{ projectPath: BETA.path }} />);
+    await user.click(await screen.findByRole("button", { name: "Close repository" }));
+    expect(leaveCheckout).toHaveBeenCalledOnce();
+    expect(saved).toMatchObject({ projectPath: BETA.path });
+    expect(screen.getByRole("combobox", { name: "Repository" })).toHaveTextContent("beta");
+    await openMenu(user);
+    await user.keyboard("{Delete}");
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: /^Remove/u }));
+    expect(leaveCheckout).toHaveBeenCalledTimes(2);
+    expect(deleteProject).not.toHaveBeenCalled();
+    expect(saved).toMatchObject({ projectPath: BETA.path });
+  });
+
   it("returns to the start page and stays there although the desktop still has a repository", async () => {
     const user = userEvent.setup();
     const stages: ClientDiagnosticMeta[] = [];
@@ -264,6 +294,26 @@ describe("Git window — removing a repository from Keiko", () => {
     client.listRepositories.mockResolvedValue({ projects: [ALPHA, gone] });
     render(<HostedWindow initial={{ repositoryClosed: true }} />);
     await user.click(await screen.findByRole("button", { name: "Remove gone from Keiko" }));
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(gone.path);
+  });
+
+  it("can focus an unreadable registration for Delete without opening it", async () => {
+    const user = userEvent.setup();
+    const gone = project("gone", {
+      available: false,
+      readable: false,
+      readDenial: "unresolvable-name",
+    });
+    client.listRepositories.mockResolvedValue({ projects: [ALPHA, gone] });
+    render(<HostedWindow initial={{ projectPath: ALPHA.path }} />);
+    await user.click(await screen.findByRole("combobox", { name: "Repository" }));
+    await user.keyboard("{ArrowDown}");
+    const row = await screen.findByRole("option", { name: /^gone/u });
+    expect(row).toHaveFocus();
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Enter}");
+    expect(client.reconnectRepository).not.toHaveBeenCalled();
+    await user.keyboard("{Delete}");
     expect(await screen.findByRole("alertdialog")).toHaveTextContent(gone.path);
   });
 

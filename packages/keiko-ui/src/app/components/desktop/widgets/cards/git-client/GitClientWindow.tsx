@@ -1759,15 +1759,45 @@ interface RepositoryClosing {
   readonly startPageHeadingRef: RefObject<HTMLHeadingElement | null>;
 }
 
+// Both closing and confirming removal can unmount the checkout. Reuse the same save barrier
+// as repository switching, and discard a delayed answer after cancellation or a newer selection.
+function useGuardedDeparture(
+  leaveCheckout: () => Promise<boolean>,
+  sequence: { current: number },
+  selectedPath: string | null,
+  removal: RepositoryRemoval,
+): (action: () => void) => void {
+  const mounted = useMountedRef();
+  const latest = useCommittedValueRef({ selectedPath, state: removal.state });
+  const pending = useRef(false);
+  return (action): void => {
+    if (pending.current) return;
+    pending.current = true;
+    const request = sequence.current;
+    void leaveCheckout().then((ready) => {
+      pending.current = false;
+      if (!mounted.current || sequence.current !== request) return;
+      if (latest.current.selectedPath !== selectedPath || latest.current.state !== removal.state)
+        return;
+      if (ready) action();
+      else removal.cancel();
+    });
+  };
+}
+
 // The window's configuration owns which repository it shows, so closing one only changes that: the
 // desktop then mounts this window anew on its start page and nothing of the closed one is left.
 function useRepositoryClosing({
+  leaveCheckout,
+  sequence,
   configuredPath,
   lockedToActiveRoot,
   repositories,
   selectedPath,
   updateCfg,
 }: {
+  readonly leaveCheckout: () => Promise<boolean>;
+  readonly sequence: { current: number };
   readonly configuredPath: string | null | undefined;
   readonly lockedToActiveRoot: boolean;
   readonly repositories: readonly ProjectWithAvailability[];
@@ -1789,9 +1819,16 @@ function useRepositoryClosing({
     // The row that asked is gone with its repository; the start page keeps the focus.
     else if (selectedPath === null) restoreModalTriggerFocus(startPageHeadingRef.current);
   });
+  const depart = useGuardedDeparture(leaveCheckout, sequence, selectedPath, removal);
+  const confirm = (): void => {
+    const target = removal.state?.target;
+    if (target === selectedPath || target === configuredPath) depart(removal.confirm);
+    else removal.confirm();
+  };
   return {
-    closeRepository: lockedToActiveRoot || updateCfg === undefined ? undefined : close,
-    removal,
+    closeRepository:
+      lockedToActiveRoot || updateCfg === undefined ? undefined : () => depart(close),
+    removal: { ...removal, confirm },
     startPageHeadingRef,
   };
 }
@@ -2374,8 +2411,10 @@ export function GitClientWindow({
   );
 
   const { closeRepository, removal, startPageHeadingRef } = useRepositoryClosing({
+    leaveCheckout,
+    sequence: repositoryConnectSeqRef,
     configuredPath,
-    lockedToActiveRoot,
+    lockedToActiveRoot: lockedToActiveRoot || reposConnectionLoading,
     repositories,
     selectedPath,
     updateCfg,
@@ -3149,7 +3188,7 @@ export function GitClientWindow({
         onConnectToChat={() => setConnectToChatOpen(true)}
         onAddRepository={() => openRepositoryDialog("open")}
         onCloseRepository={closeRepository}
-        onRemoveRepository={removal.startFor}
+        onRemoveRepository={reposConnectionLoading ? undefined : removal.startFor}
       />
       <GitRepositoryRemoveDialog removal={removal} repositories={repositories} />
       <RemotesReadNotice

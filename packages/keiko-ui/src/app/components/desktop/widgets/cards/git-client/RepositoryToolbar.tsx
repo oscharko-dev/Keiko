@@ -108,7 +108,7 @@ function repositorySections(
             : repo.path,
         // A repository whose location Keiko cannot read cannot be opened (#4667).
         ...(unreadableLocation(repo) ? { disabled: true, badge: labels.unavailable } : {}),
-        removeLabel: labels.remove(repo.name),
+        ...(labels.remove === undefined ? {} : { removeLabel: labels.remove(repo.name) }),
       })),
     },
   ];
@@ -298,15 +298,15 @@ const REPOSITORY_TRIGGER_STYLE: NonNullable<KeikoSelectProps["triggerStyle"]> = 
 interface RepositoryOptionLabels {
   readonly boundWorkspace: string;
   readonly unavailable: string;
-  readonly remove: (name: string) => string;
+  readonly remove: ((name: string) => string) | undefined;
 }
 
-function useRepositoryOptionLabels(): RepositoryOptionLabels {
+function useRepositoryOptionLabels(canRemove: boolean): RepositoryOptionLabels {
   const t = useTranslate();
   return {
     boundWorkspace: t("gitClientWindow.ui.boundWorkspace"),
     unavailable: t("gitClientWindow.ui.repositoryUnavailable"),
-    remove: (name) => t("gitClientWindow.ui.removeRepository", { name }),
+    remove: canRemove ? (name) => t("gitClientWindow.ui.removeRepository", { name }) : undefined,
   };
 }
 
@@ -331,7 +331,7 @@ function RepositoryCell({
   // when locked, `LockedAddRepositoryButton` below exposes the action as a separate control that
   // stays clickable without changing the bound project.
   const menuAddRepositoryLabel = repositorySelectionLocked ? undefined : addRepository?.label;
-  const labels = useRepositoryOptionLabels();
+  const labels = useRepositoryOptionLabels(onRemoveRepository !== undefined);
   return (
     <ToolbarCell label={t("gitClientWindow.ui.repository")} className={styles.cmpCellRepository}>
       <span className={styles.cmpCellRow}>
