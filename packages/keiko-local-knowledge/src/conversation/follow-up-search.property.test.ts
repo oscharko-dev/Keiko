@@ -22,6 +22,11 @@ const SHAPES: readonly (readonly [string, Shape])[] = [
   ["underscore run inside a search line", (size): string => `SEARCH: ${"_".repeat(size)}x`],
   ["quote run inside a search line", (size): string => `SEARCH: ${"\u201c".repeat(size)}x`],
   ["space run before an inner carriage return", (size): string => `SEARCH:${" ".repeat(size)}x\ry`],
+  ["tab run before an inner line feed", (size): string => `SEARCH:${"\t".repeat(size)}x\ny`],
+  [
+    "nonbreaking spaces before an inner line break",
+    (size): string => `SEARCH:${"\u00a0".repeat(size)}x\ry`,
+  ],
   ["backtick runs on both sides", (size): string => `${"`".repeat(size)}a${"`".repeat(size)}b`],
 ];
 
@@ -46,4 +51,22 @@ describe("follow-up search grammar in linear time", () => {
       expectLinear(name, build, parseFollowUpSearchRequest);
     });
   }
+});
+
+describe("follow-up search line boundaries", () => {
+  it.each([
+    ["line", "\u2028"],
+    ["paragraph", "\u2029"],
+  ])("rejects an internal %s separator", (_name, separator) => {
+    for (const reply of [`SEARCH${separator}: notice period`, `SEARCH: notice${separator}period`]) {
+      expect(isFollowUpSearchShaped(reply)).toBe(false);
+      expect(parseFollowUpSearchRequest(reply)).toBeUndefined();
+    }
+  });
+
+  it.each(["\t", "\u00a0"])("trims a run of %j before the words", (space) => {
+    const reply = `SEARCH:${space.repeat(4096)}notice period`;
+    expect(isFollowUpSearchShaped(reply)).toBe(true);
+    expect(parseFollowUpSearchRequest(reply)).toBe("notice period");
+  });
 });
