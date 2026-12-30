@@ -4075,7 +4075,7 @@
     "keiko-ui/app/components/desktop/widgets/panels/debugging-i18n",
     "keiko-ui/app/components/desktop/widgets/panels/githubFailureMessage",
     "keiko-ui/app/components/desktop/widgets/panels/managed-language-i18n",
-    "keiko-ui/app/components/desktop/widgets/panels/mcp-feedback.messages",
+    "keiko-ui/app/components/desktop/widgets/panels/mcp-feedback-i18n",
     "keiko-ui/app/components/desktop/widgets/panels/model-retrieval-navigation",
     "keiko-ui/app/components/desktop/widgets/panels/modelReadiness",
     "keiko-ui/app/components/desktop/widgets/panels/problems-i18n",

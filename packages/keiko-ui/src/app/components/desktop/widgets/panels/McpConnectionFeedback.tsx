@@ -7,7 +7,7 @@ import { Icons } from "../../Icons";
 import { InlineMessage } from "../shared/InlineMessage";
 import { useWindowsCommandsNotice } from "../coding-workbench/protectionNoticeState";
 import { useFocusHandover } from "../coding-workbench/CodingWorkbenchProtectionNotice";
-import { mcpFeedbackMessages } from "./mcp-feedback.messages";
+import { mcpFeedbackMessages } from "./mcp-feedback-i18n";
 
 const { info: InfoIcon, error: ErrorIcon } = Icons;
 
