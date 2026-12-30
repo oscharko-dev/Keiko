@@ -792,6 +792,7 @@ describe("admitting memory text at the send boundary", () => {
   it.each([
     ["forgotten", { status: "forgotten" }],
     ["edited", { body: "This repository formatted with something else." }],
+    ["corrected", { staleReason: CORRECTED_MEMORY_REASON }],
   ] as const)(
     "leaves out a memory whose rendered earlier value was %s since retrieval",
     async (_case, patch) => {
