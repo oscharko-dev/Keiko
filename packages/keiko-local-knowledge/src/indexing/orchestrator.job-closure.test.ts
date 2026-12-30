@@ -265,6 +265,27 @@ describe("runIndexingJob — one broken document", () => {
     return row?.status;
   }
 
+  it("rejects a mismatched vector update inside an indexing job", async () => {
+    const { store, cleanup } = fixture();
+    try {
+      // Exercise the real identity guard inside the job's write transaction.
+      store._internal.db.exec(`
+        CREATE TRIGGER change_model AFTER INSERT ON vectors BEGIN
+          UPDATE vectors SET embedding_model_id = 'replacement' WHERE rowid = NEW.rowid;
+        END;
+      `);
+      const events = await indexThree(store, batchAdapter(), "v1");
+      expect(events.at(-1)).toMatchObject({
+        kind: "job-failed",
+        error: { code: DOCUMENT_INTERNAL_ERROR_CODE },
+        result: { processedDocuments: 0 },
+      });
+      expect(vectorsOf(store, "a.txt")).toBe(0);
+    } finally {
+      cleanup();
+    }
+  });
+
   it.each([
     ["extraction", "parsed_units", happyAdapter],
     ["chunking", "chunks", happyAdapter],
