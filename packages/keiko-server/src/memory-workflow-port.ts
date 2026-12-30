@@ -288,6 +288,18 @@ function createWorkflowContextGetter(
       },
     );
     return Promise.resolve({
+      ...(onDemand
+        ? {
+            recallCounts: {
+              selectedCount: result.included.length,
+              belowThresholdCount: result.omitted.filter(
+                (item) => item.reason === "below-threshold",
+              ).length,
+              budgetOmittedCount: result.omitted.filter((item) => item.reason === "budget-exceeded")
+                .length,
+            },
+          }
+        : {}),
       text: result.contextBlock.text,
       includedMemoryIds: result.contextBlock.memories.map((item) => item.memoryId),
       entries: result.contextBlock.memories.map((item) => ({

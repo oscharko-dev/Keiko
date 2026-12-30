@@ -871,7 +871,9 @@ async function retrievedForRun(
     isEnabled: undefined,
   });
   const received = withUseReceipt(context, { input, port, audit, ledger, runId, scopes, via });
-  return words === undefined ? received : { ...received, wordEvidence: words.evidence };
+  return words === undefined
+    ? received
+    : { ...received, wordEvidence: words.evidence, recallCounts: context.recallCounts };
 }
 
 // An unreadable background holds no messages: a shared word alone is then no evidence, so the

@@ -27,6 +27,14 @@ export interface MemoryWorkflowContext {
    * delivered, never a cut-off one. Optional: a port that cannot provide them omits the field.
    */
   readonly entries?: readonly MemoryWorkflowContextEntry[];
+  /** Aggregate on-demand selection before the consumer's delivery and size checks. */
+  readonly recallCounts?:
+    | {
+        readonly selectedCount: number;
+        readonly belowThresholdCount: number;
+        readonly budgetOmittedCount: number;
+      }
+    | undefined;
 }
 
 /** One included memory as the context renders it. */

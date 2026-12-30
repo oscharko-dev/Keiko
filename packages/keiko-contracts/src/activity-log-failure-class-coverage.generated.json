@@ -17131,6 +17131,18 @@
               "required": true
             },
             {
+              "name": "belowThresholdCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "budgetOmittedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "count",
               "type": "integer",
               "dataClass": "count",
@@ -17146,6 +17158,12 @@
               "name": "reason",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "selectedCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {

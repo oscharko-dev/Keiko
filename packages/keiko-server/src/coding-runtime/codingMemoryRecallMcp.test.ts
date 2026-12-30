@@ -497,6 +497,9 @@ describe("MemoriaViva recall in a native Coding run", () => {
       completeness: expected.completeness,
       count: 1,
       wordEvidence: "read",
+      selectedCount: 1,
+      belowThresholdCount: 0,
+      budgetOmittedCount: 0,
     });
   }
 
@@ -556,6 +559,9 @@ describe("MemoriaViva recall in a native Coding run", () => {
         outcome: "completed",
         count: 0,
         wordEvidence: "too-small",
+        selectedCount: 0,
+        belowThresholdCount: 1,
+        budgetOmittedCount: 0,
       });
     } finally {
       await recall.close();

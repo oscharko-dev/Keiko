@@ -119,6 +119,9 @@ const CODING_MEMORY_RECALL_OPERATION = defineActivityLogOperation({
     },
     // How many memories one recall returned; never their ids or text.
     count: { type: "integer", dataClass: "count", required: false },
+    selectedCount: { type: "integer", dataClass: "count", required: false },
+    belowThresholdCount: { type: "integer", dataClass: "count", required: false },
+    budgetOmittedCount: { type: "integer", dataClass: "count", required: false },
     // Whether the person's message history was large enough for a shared word to count (#4841).
     wordEvidence: {
       type: "string",
@@ -140,7 +143,7 @@ function recordCodingMemoryRecall(
   reason: RecallReason | undefined,
   count?: number,
   completeness: "complete" | "unknown" = "complete",
-  wordEvidence?: "read" | "too-small" | "unavailable",
+  recalled?: CodingRuntimeProjectMemoryContext,
 ): void {
   log?.write(
     activityLogEvent(
@@ -153,7 +156,14 @@ function recordCodingMemoryRecall(
         loss: "none",
         ...(reason === undefined ? {} : { reason }),
         ...(count === undefined ? {} : { count }),
-        ...(wordEvidence === undefined ? {} : { wordEvidence }),
+        ...(recalled?.wordEvidence === undefined ? {} : { wordEvidence: recalled.wordEvidence }),
+        ...(recalled?.recallCounts === undefined
+          ? {}
+          : {
+              selectedCount: recalled.recallCounts.selectedCount,
+              belowThresholdCount: recalled.recallCounts.belowThresholdCount,
+              budgetOmittedCount: recalled.recallCounts.budgetOmittedCount,
+            }),
       },
     ),
   );
@@ -369,7 +379,7 @@ function settlePossibleRecall(
     undefined,
     delivered.length,
     "unknown",
-    recalled.wordEvidence,
+    recalled,
   );
 }
 
@@ -409,7 +419,7 @@ function settleRecallReceipt(
     undefined,
     delivered.length,
     "complete",
-    recalled.wordEvidence,
+    recalled,
   );
 }
 
@@ -514,6 +524,7 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
       const recalled = {
         ...admittedProjectMemoryContext(retrieved),
         wordEvidence: retrieved.wordEvidence,
+        recallCounts: retrieved.recallCounts,
       };
       const fitted = fitRecall(recalled);
       // The answer still crosses the managed connection and the relay's response: it is held to
