@@ -187,7 +187,7 @@
         },
         {
           "spec": "slow-gateway-waiting.spec.ts",
-          "title": "says at once that Keiko keeps trying while the gateway is overloaded"
+          "title": "says at once that Keiko keeps trying while the gateway is overloaded @smoke"
         }
       ],
       "userFindings": []
@@ -265,7 +265,7 @@
       "cases": [
         {
           "spec": "atlassian-connectors-2246.smoke.spec.ts",
-          "title": "grounded ask cites synced connector content"
+          "title": "grounded ask cites synced connector content @smoke"
         },
         {
           "spec": "local-knowledge-regression.spec.ts",
@@ -301,7 +301,7 @@
         },
         {
           "spec": "atlassian-connectors-2245.smoke.spec.ts",
-          "title": "setup → verify → scope → sync → status → approval"
+          "title": "setup → verify → scope → sync → status → approval @smoke"
         }
       ],
       "userFindings": [4421]
@@ -399,7 +399,7 @@
       "cases": [
         {
           "spec": "coding-workbench-1994.spec.ts",
-          "title": "says calmly that the run waits for a selected MCP server to start"
+          "title": "says calmly that the run waits for a selected MCP server to start @smoke"
         }
       ],
       "userFindings": []
@@ -491,7 +491,7 @@
       "cases": [
         {
           "spec": "boot-recovery-3187.spec.ts",
-          "title": "Issue #3187 exposes an accessible boot recovery after watchdog exhaustion"
+          "title": "Issue #3187 exposes an accessible boot recovery after watchdog exhaustion @smoke"
         }
       ],
       "userFindings": [4447]

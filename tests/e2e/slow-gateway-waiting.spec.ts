@@ -247,7 +247,7 @@ test("shows the model's speed while one long paragraph is still held back", asyn
   await expect(gauge).not.toHaveAttribute("data-level", { timeout: 30_000 });
 });
 
-test("says at once that Keiko keeps trying while the gateway is overloaded", async ({
+test("says at once that Keiko keeps trying while the gateway is overloaded @smoke", async ({
   page,
   request,
 }) => {

@@ -72,6 +72,15 @@ describe("journey catalogue (#4857)", () => {
       expect(Number.isInteger(issue) && issue > 0).toBe(true);
   });
 
+  it("requires a Tier 1 title for every additional non-gap journey", () => {
+    const missing = catalogue.journeys
+      .filter((journey) => journey.status !== "gap")
+      .filter((journey) => !journey.cases.some(({ title }) => title.includes("@smoke")))
+      .map((journey) => journey.id);
+    // Keep this inventory in step with the dedicated environments in docs/qa/release-lab.md.
+    expect(missing).toEqual(["J17", "J19", "J24", "J31", "J39"]);
+  });
+
   it("binds first setup, activation, recovery and resend to an installed smoke case", () => {
     const file = "model-lifetime-4905.spec.ts";
     const source = readFileSync(join(E2E_ROOT, file), "utf8");

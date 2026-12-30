@@ -26,8 +26,8 @@ npm run lab:release -- --out /tmp/lab --grep uf-4757      # another output folde
 `scripts/testing/release-lab/prepare-artifact.mjs` installs the package into
 `<out>/artifact/install` with `npm install --ignore-scripts` (optional dependencies included, no
 install script, as the owner decisions for the folder packages require), and writes
-`<out>/artifact/artifact.json`. Of the 39 catalogued journeys, 27 have a Tier 1 (`@smoke`) case,
-8 are covered only by other lanes (nightly or per-issue suites) and report `not-run`, and 4 have no
+`<out>/artifact/artifact.json`. Of the 39 catalogued journeys, 30 have a Tier 1 (`@smoke`) title,
+5 have cases in dedicated lanes and report `not-run` in the default selection, and 4 have no
 case yet and report `gap`. With `KEIKO_E2E_ARTIFACT` naming that record,
 `tests/e2e/config/playwright.config.ts` starts the installed `keiko ui` instead of the development
 runner, with the same isolated state directory, fixture configuration, hermetic outbound traffic and
@@ -90,7 +90,15 @@ as written in the source; `${…}` placeholders stand for every concrete title t
 disagrees with its cases. The same matcher
 (`scripts/testing/release-lab/journey-match.mjs`) decides what the report counts.
 
-To add a journey: append it with the next free id and its cases, or as a `gap` without cases.
+Every new journey with cases requires a referenced test whose own title contains
+`@smoke`. The static catalogue check also pins the outstanding installed cases.
+J17 and J19 use a separate indexing server and corpus. J24 needs the issue provider
+fixture, J31 uses a dedicated update server and J39 requires the host described above.
+Move each into the default selection with a case that works against the installed
+artifact, then remove its id from the outstanding set. A matching title proves
+selection intent. The installed receipt supplies the verdict.
+
+To add a journey, append it with the next free id and its cases, or as a `gap` without cases.
 
 ## Customer defects as permanent cases
 

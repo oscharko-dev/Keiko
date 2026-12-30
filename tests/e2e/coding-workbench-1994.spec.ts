@@ -133,7 +133,9 @@ test("autonomous closeout narrow viewport has no horizontal overflow @smoke", as
 test.describe("slow MCP servers", () => {
   test.use({ deviceScaleFactor: 2 });
 
-  test("says calmly that the run waits for a selected MCP server to start", async ({ page }) => {
+  test("says calmly that the run waits for a selected MCP server to start @smoke", async ({
+    page,
+  }) => {
     const fixture = await installLiveCodingWorkbenchRuntime(page, {
       initialState: "running",
       startingMcpServerCount: 1,
