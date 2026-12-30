@@ -1594,9 +1594,7 @@ function healthConflictsWithTracked(
   return health.version === SDK_VERSION;
 }
 
-// The sentence a person can act on when a start gave up (#4358): not the technical outcome. A start
-// that never answered in time is "still starting or too slow", which on a first start right after an
-// installation is the usual cause; a process that ended is a plain failure. Both say what to do.
+// Distinguish an early exit from a readiness deadline and give a next step for either.
 type EndedStartOutcome = Exclude<StartOutcome, "healthy" | "still-starting">;
 
 function unhealthyStartSentence(outcome: EndedStartOutcome): string {
@@ -1865,9 +1863,8 @@ async function directStartOutcome(
   if (record?.pid !== pid || record.launchId !== launchId || record.nativeAppRuntime === true)
     return "still-starting";
   const owner = await withLaunchWitness(deps, record);
-  if (!trackedUiIsVerified(options, owner, record))
-    return deps.isProcessAlive(pid) ? "still-starting" : "process-exited";
-  // A probe may become possible during the final sleep or the Windows identity query.
+  // Readiness can arrive in the last sleep or during the Windows identity query.
+  // Matching health admits the child even if we lack permission to signal it.
   const health = await deps.healthProbe(healthUrl(options));
   if (!deps.isProcessAlive(pid)) return "process-exited";
   if (!sameTrackedUiRecord(readPidRecord(pidFile(options), true), record)) return "still-starting";
@@ -1875,6 +1872,8 @@ async function directStartOutcome(
     return "healthy";
   const sign = (deps.readStartupSign ?? readUiStartupSign)(options.stateDir, launchId);
   if (health.reachable || sign?.token !== started.lastToken) return "still-starting";
+  if (!trackedUiIsVerified(options, owner, record))
+    return deps.isProcessAlive(pid) ? "still-starting" : "process-exited";
   return "health-timeout";
 }
 

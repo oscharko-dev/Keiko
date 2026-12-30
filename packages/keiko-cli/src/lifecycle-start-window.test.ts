@@ -242,11 +242,15 @@ describe("keiko start waits on a UI process that shows life", () => {
     expect(result.err).toContain("did not exit");
   });
 
-  it("checks again before cleanup when health arrives in the final sleep", async () => {
-    const result = await start({ sign: workingUntil(0), healthyFromSeconds: 20 });
-    expect(result.code).toBe(0);
-    expect(result.killed).toBe(false);
-  });
+  it.each([true, false])(
+    "admits matching health during the final sleep with verification %s",
+    async (verified) => {
+      const result = await start({ sign: workingUntil(0), healthyFromSeconds: 20, verified });
+      expect(result.code).toBe(0);
+      expect(result.killed).toBe(false);
+      expect(healthEvent(result.events)?.extra).toMatchObject({ outcome: "healthy" });
+    },
+  );
 
   it("bounds a stopped counter even after sustained work", async () => {
     const result = await start({ sign: workingUntil(60), verified: false });
