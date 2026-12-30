@@ -1,3 +1,5 @@
+import { ASK_HUMAN_GUIDANCE } from "./ask-human/model-guidance.js";
+import { WORKBENCH_ASK_HUMAN_ACTION } from "./ask-human/workbench-run.js";
 import * as askHumanGateway from "./ask-human/workbench-gateway.js";
 import { MODEL_MISTAKE_ROUND_BOUND } from "./coding-sidecar-model-mistakes.js";
 import {
@@ -11737,6 +11739,68 @@ describe("mapped OpenCode MCP offers", () => {
     expect(request).not.toHaveProperty("tools");
     expect(catalog?.projection.profile.id).toBe("opencode");
     expect(catalog?.runtimeMcpTools?.tools.map(({ name }) => name)).toEqual([ALIAS]);
+  });
+
+  it("guides the Workbench only in a round offering the bound Ask Human action", async () => {
+    const readiness = createOpenCodeGatewayReadinessRegistry();
+    const ask = WORKBENCH_ASK_HUMAN_ACTION;
+    const status = ask + "_status";
+    readiness.bindMappedMcpTools?.(RUN, [[ask, status]]);
+    const chat = vi.fn((request: GatewayRequest) =>
+      Promise.resolve(assistantResponse(request.modelId)),
+    );
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: RUN } }),
+      () => chat,
+      readiness,
+    );
+    const tools = (names: string[]): ModelVisibleRequestTool[] => [
+      ...modelVisibleTools(),
+      ...modelVisibleTools(names.map((name) => ({ ...DEFINITION, name }))),
+    ];
+    const send = (names: string[], content = "continue"): Promise<RouteResult | typeof STREAMING> =>
+      handleCodingSidecarGatewayChatCompletions(
+        authenticatedContext({
+          model: "coding",
+          messages: [
+            { role: "system", content: "Agent rules." },
+            { role: "user", content },
+          ],
+          tools: tools(names),
+        }),
+        deps,
+      );
+    const ready = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+    expect(await send([ask, status], OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({
+      status: 200,
+    });
+    expect(await ready).toBe(true);
+    expect(chat).not.toHaveBeenCalled();
+    expect(await send([ask, status])).toMatchObject({ status: 200 });
+    expect(await send([status])).toMatchObject({ status: 200 });
+    expect(await send([])).toMatchObject({ status: 200 });
+    expect(
+      await handleCodingSidecarGatewayChatCompletions(
+        authenticatedContext({
+          model: "coding",
+          messages: [{ role: "user", content: "No initial system message." }],
+          tools: tools([ask]),
+        }),
+        deps,
+      ),
+    ).toMatchObject({ status: 200 });
+    const system = (index: number): string[] =>
+      (chat.mock.calls[index]?.[0].messages ?? [])
+        .filter(({ role }) => role === "system")
+        .map(({ content }) => String(content));
+    expect(system(0)).toEqual([`Agent rules. ${ASK_HUMAN_GUIDANCE}`]);
+    expect(system(1)).toEqual(["Agent rules."]);
+    expect(system(2)).toEqual(["Agent rules."]);
+    expect(system(3)).toEqual([ASK_HUMAN_GUIDANCE]);
+    expect(chat.mock.calls[0]?.[0].messages.at(-1)).toMatchObject({
+      role: "user",
+      content: "continue",
+    });
   });
 
   it("requires a real readiness offer from each selected server before admitting a normal turn", async () => {

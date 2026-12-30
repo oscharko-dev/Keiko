@@ -5,7 +5,8 @@ import {
   workbenchAskHumanGateway,
   type WorkbenchGatewayDisposition,
 } from "./ask-human/workbench-gateway.js";
-import { isolateWorkbenchAskHuman } from "./ask-human/workbench-run.js";
+import { ASK_HUMAN_GUIDANCE } from "./ask-human/model-guidance.js";
+import { WORKBENCH_ASK_HUMAN_ACTION, isolateWorkbenchAskHuman } from "./ask-human/workbench-run.js";
 import { protectWorkbenchReceipt } from "./ask-human/workbench-delivery.js";
 import { MAX_TIMER_DELAY_MS } from "./abort-race.js";
 import {
@@ -2277,6 +2278,23 @@ function newOfferedToolCorrector(
   return offer === undefined ? (): undefined => undefined : toolCallCorrector(offer, Date.now);
 }
 
+/** Bind the instruction to this round's actual MCP offer before estimating the prompt. */
+function withWorkbenchInformationGuidance(
+  deps: UiHandlerDeps,
+  authentication: AuthenticatedGatewayRequest,
+  parsed: CodingSidecarGatewayChatCompletionRequest,
+): readonly CodingSidecarGatewayChatMessage[] {
+  const { messages, tools } = parsed;
+  if (!tools?.some(({ name }) => name === WORKBENCH_ASK_HUMAN_ACTION)) return messages;
+  const binding = gatewayToolBinding(gatewayReadinessRegistry(deps), authentication);
+  if (!binding.mappedMcpTools?.has(WORKBENCH_ASK_HUMAN_ACTION)) return messages;
+  const last = messages.findLastIndex(({ role }) => role === "system");
+  if (last < 0) return [{ role: "system", content: ASK_HUMAN_GUIDANCE }, ...messages];
+  return messages.map((message, index) =>
+    index === last ? { ...message, content: `${message.content} ${ASK_HUMAN_GUIDANCE}` } : message,
+  );
+}
+
 /** The transcript with what was wrong told on each mistaken call, before the prompt is estimated. */
 function withToolCallCorrections(
   deps: UiHandlerDeps,
@@ -2285,7 +2303,7 @@ function withToolCallCorrections(
 ): CodingSidecarGatewayChatCompletionRequest {
   if (!authentication.runtimeAuthenticated) return parsed;
   const { messages, correctedToolCallCount, mistakenToolRoundCount } = withModelMistakeCorrections(
-    parsed.messages,
+    withWorkbenchInformationGuidance(deps, authentication, parsed),
     offeredToolCorrector(deps, authentication, parsed.tools),
   );
   return {

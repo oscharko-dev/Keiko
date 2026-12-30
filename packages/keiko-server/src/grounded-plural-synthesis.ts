@@ -1,3 +1,4 @@
+import { ASK_HUMAN_GUIDANCE } from "./ask-human/model-guidance.js";
 import { ASK_HUMAN_CHAT_TOOL_ID } from "./ask-human/chat-catalog.js";
 import { currentOwnAssessmentPolicy, type UiHandlerDeps } from "./deps.js";
 import { connectedSearchNoEvidenceAnswer } from "./grounded-faithfulness.js";
@@ -298,9 +299,6 @@ function bindSentEvidence(
 ): void {
   if (sources !== undefined) toolTurn.bindEvidenceSources(sources);
 }
-
-const ASK_HUMAN_GUIDANCE =
-  "After checking the available sources, if a required fact can only be obtained from a source you cannot access, call ask_human before giving a partial answer or declaring missing evidence. Ask only for that fact. Never use ask_human for clarification, choices, approval or secrets.";
 
 /** Only the bound offer for this round can authorize naming the information tool in guidance. */
 function groundedModel(
