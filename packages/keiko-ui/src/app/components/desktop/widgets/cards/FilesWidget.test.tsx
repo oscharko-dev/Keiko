@@ -4336,6 +4336,25 @@ describe("Files reads refused while the session was gone", () => {
     });
   };
 
+  it("never shows the wait for a browser as a failed Git read", async () => {
+    vi.mocked(fetchFilesTree).mockResolvedValue({
+      root: "/repo",
+      path: "",
+      entries: [],
+      truncated: false,
+    });
+    vi.mocked(fetchGitStatus).mockRejectedValue(refused);
+    const { container } = render(<FilesWidget root="/repo" />);
+
+    await waitFor(() =>
+      expect(container.querySelector(".files-git-status")).toHaveAttribute(
+        "data-state",
+        "unavailable",
+      ),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("lists the folder once the window has its session", async () => {
     vi.mocked(fetchFilesTree)
       .mockRejectedValueOnce(refused)
