@@ -1493,6 +1493,15 @@ async function recoverSelection(
   const candidates = [...direct, ...additional];
   const unsettled = (): JiraDraftReconciliation =>
     reads.refusal() ?? identityConflict([...direct, ...plausible]);
+  // An unassigned summary hit can have lost its identity markers. Its text alone
+  // cannot establish which approval it represents or authorize another create.
+  if (
+    plausible.some(
+      ({ key, fields }) =>
+        !assigned.has(key) && versionMarkers(fields).length === 0 && legacyLabels(fields).length === 0,
+    )
+  )
+    return unsettled();
   if (overlappingSource(candidates, item, parentKey)) return unsettled();
   if (
     candidates.some(
