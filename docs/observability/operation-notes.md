@@ -3606,3 +3606,9 @@ question, reference, answer, native history, or credential.
 `knowledge.store.migrated` records the previous and committed schema versions, elapsed time in
 milliseconds and whether the upgrade included the v36 vector index. Its correlation identifies the
 upgrade. Fresh installs and subsequent opens at the current version have no upgrade to report.
+
+### Tool probe rejection
+
+`gateway.readiness.compatibility-retry.skipped` carries a closed provider code and parameter
+for readable shape rejections. An unknown value becomes `other`. An unreadable reply keeps its
+existing read diagnostic. The line contains no provider text or request body.

@@ -31899,7 +31899,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["max_tokens", "max_completion_tokens"],
+        values: ["max_tokens", "max_completion_tokens", "omitted"],
       },
       reason: {
         type: "string",
@@ -31911,6 +31911,34 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: true,
+      },
+      providerCode: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "unsupported_parameter",
+          "unsupported_value",
+          "invalid_request_error",
+          "invalid_value",
+          "model_not_found",
+          "context_length_exceeded",
+          "content_filter",
+          "other",
+        ],
+      },
+      rejectedParameter: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "tools",
+          "tool_choice",
+          "messages",
+          "reasoning_effort",
+          "parallel_tool_calls",
+          "other",
+        ],
       },
       frames: {
         type: "string-array",

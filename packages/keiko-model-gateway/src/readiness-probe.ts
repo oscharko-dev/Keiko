@@ -153,7 +153,7 @@ const READINESS_COMPATIBILITY_RETRY_SKIPPED_OPERATION = defineActivityLogOperati
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["max_tokens", "max_completion_tokens"],
+      values: ["max_tokens", "max_completion_tokens", "omitted"],
     },
     reason: {
       type: "string",
@@ -162,6 +162,34 @@ const READINESS_COMPATIBILITY_RETRY_SKIPPED_OPERATION = defineActivityLogOperati
       values: ["other-cause", "unreadable-rejection"],
     },
     rejectedStatus: { type: "integer", dataClass: "count", required: true },
+    providerCode: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "unsupported_parameter",
+        "unsupported_value",
+        "invalid_request_error",
+        "invalid_value",
+        "model_not_found",
+        "context_length_exceeded",
+        "content_filter",
+        "other",
+      ],
+    },
+    rejectedParameter: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "tools",
+        "tool_choice",
+        "messages",
+        "reasoning_effort",
+        "parallel_tool_calls",
+        "other",
+      ],
+    },
     ...READINESS_FAILURE_TRACE_FIELDS,
   },
   causal: "correlation",
@@ -250,13 +278,32 @@ function readinessStatusErrorKind(status: number): ActivityLogErrorKind {
   return status >= 500 ? "unavailable" : "invalid-request";
 }
 
+type RejectionFields = typeof READINESS_COMPATIBILITY_RETRY_SKIPPED_OPERATION.fields;
+function rejectionFields(payload: unknown): {
+  readonly providerCode: RejectionFields["providerCode"]["values"][number];
+  readonly rejectedParameter: RejectionFields["rejectedParameter"]["values"][number];
+} {
+  const nested =
+    typeof payload === "object" && payload !== null && "error" in payload ? payload.error : payload;
+  if (typeof nested !== "object" || nested === null)
+    return { providerCode: "other", rejectedParameter: "other" };
+  const code = "code" in nested ? nested.code : undefined;
+  const param = "param" in nested ? nested.param : undefined;
+  const fields = READINESS_COMPATIBILITY_RETRY_SKIPPED_OPERATION.fields;
+  return {
+    providerCode: fields.providerCode.values.find((value) => value === code) ?? "other",
+    rejectedParameter: fields.rejectedParameter.values.find((value) => value === param) ?? "other",
+  };
+}
+
 // An unreadable rejection is not rethrown: the caller handles the bare 400 and never reaches its
 // own failure path, so this line carries the read error's frames and cause chain itself.
 function logReadinessFieldRetrySkipped(
   request: GatewayReadinessChatCompletionRequest,
-  sentField: OutputTokenField,
+  sentField: OutputTokenField | "omitted",
   rejectedStatus: number,
   unreadable?: { readonly error: unknown },
+  payload?: unknown,
 ): void {
   const url = readinessChatCompletionsUrl(request.provider);
   readinessLog(request).write(
@@ -275,7 +322,9 @@ function logReadinessFieldRetrySkipped(
         sentField,
         reason: unreadable === undefined ? "other-cause" : "unreadable-rejection",
         rejectedStatus,
-        ...(unreadable === undefined ? {} : request.errorEvidence?.(unreadable.error)),
+        ...(unreadable === undefined
+          ? rejectionFields(payload)
+          : request.errorEvidence?.(unreadable.error)),
       },
     ),
   );
@@ -298,7 +347,7 @@ function withoutBody(answer: Response): Response {
 async function readRejection(
   request: GatewayReadinessChatCompletionRequest,
   answer: Response,
-  sentField: OutputTokenField,
+  sentField: OutputTokenField | "omitted",
 ): Promise<{ readonly payload: unknown } | undefined> {
   try {
     return { payload: await readJsonCapped(answer, READINESS_REJECTION_MAX_BYTES) };
@@ -427,8 +476,7 @@ function dispatchReadinessChatCompletion(
 // optional `stream_options` field, like the production adapter's own compatibility fallback
 // (OpenAiAdapter.dispatchCompatibleStream); otherwise a gateway whose production traffic streams
 // after that fallback was recorded as "streaming unsupported" by this probe alone. Every such
-// rejection is retried, not only one naming the field, so the probe never parses an untrusted
-// error body: a rejection for any other reason comes back unchanged and keeps its verdict.
+// rejection is retried, not only one naming the field, so the first body is discarded: a rejection for any other reason comes back unchanged and keeps its verdict.
 async function requestWithStreamFallback(
   request: GatewayReadinessChatCompletionRequest,
 ): Promise<Response> {
@@ -461,27 +509,40 @@ function withOtherOutputTokenField(
 // HTTP egress still stays inside the model-gateway package and uses the central config-level egress
 // policy instead of a caller-selected provider-local policy.
 //
-// A strict rejection is also retried once with the other output-token field (#3639), like the
-// production adapter's fallback (OpenAiAdapter.dispatchWithOutputTokenFallback) but, as above,
-// without parsing the error body: any other rejection comes back again and keeps its verdict.
+// Only a recognized output-token rejection changes the sent field. A terminal tool refusal
+// also contributes closed evidence when the deployment fixes the field or the probe omits it.
 export async function requestGatewayReadinessChatCompletion(
   request: GatewayReadinessChatCompletionRequest,
 ): Promise<Response> {
   const answer = await requestWithStreamFallback(request);
   const other = withOtherOutputTokenField(request);
-  if (other === undefined || answer.ok || !isStrictChatShapeRejectionStatus(answer.status)) {
-    return answer;
-  }
+  if (answer.ok || !isStrictChatShapeRejectionStatus(answer.status)) return answer;
+  if (other === undefined) return recordFinalToolRefusal(request, answer);
   const sentField = sentOutputTokenField(request);
   const rejection = await readRejection(request, answer, sentField);
   if (rejection === undefined) return withoutBody(answer);
   if (!rejectsOutputTokenField(rejection.payload, sentField)) {
-    logReadinessFieldRetrySkipped(request, sentField, answer.status);
+    logReadinessFieldRetrySkipped(request, sentField, answer.status, undefined, rejection.payload);
     return withoutBody(answer);
   }
-  return sendReadinessRetry(request, sentField, answer.status, () =>
+  const retry = await sendReadinessRetry(request, sentField, answer.status, () =>
     requestWithStreamFallback(other),
   );
+  return recordFinalToolRefusal(other, retry);
+}
+
+async function recordFinalToolRefusal(
+  request: GatewayReadinessChatCompletionRequest,
+  answer: Response,
+): Promise<Response> {
+  if (request.body.tools === undefined || !isStrictChatShapeRejectionStatus(answer.status))
+    return answer;
+  const field = request.maxOutputTokens === undefined ? "omitted" : sentOutputTokenField(request);
+  const rejection = await readRejection(request, answer, field);
+  if (rejection !== undefined) {
+    logReadinessFieldRetrySkipped(request, field, answer.status, undefined, rejection.payload);
+  }
+  return withoutBody(answer);
 }
 
 function sentOutputTokenField(request: GatewayReadinessChatCompletionRequest): OutputTokenField {
