@@ -342,6 +342,24 @@ function withOptionRemoval(
   };
 }
 
+// Keep a removable unavailable option focusable for Delete. It cannot be selected.
+function optionAvailability(
+  held: boolean,
+  removable: boolean,
+  disabled: boolean | undefined,
+): {
+  readonly "aria-disabled": true | undefined;
+  readonly "data-disabled": "true" | undefined;
+  readonly disabled: boolean | undefined;
+} {
+  const unavailable = disabled === true;
+  return {
+    "aria-disabled": held || (removable && unavailable) ? true : undefined,
+    "data-disabled": held || unavailable ? "true" : undefined,
+    disabled: !removable && disabled,
+  };
+}
+
 function OverflowOptionButton({
   active,
   held,
@@ -416,9 +434,7 @@ function OverflowOptionButton({
       aria-selected={selected}
       aria-keyshortcuts={removable ? "Delete" : undefined}
       className={`ksel-option${active ? " ksel-option-active" : ""}`}
-      aria-disabled={held || (removable && option.disabled === true) ? true : undefined}
-      data-disabled={held || option.disabled === true ? "true" : undefined}
-      disabled={!removable && option.disabled}
+      {...optionAvailability(held, removable, option.disabled)}
       onBlur={clearTooltip}
       onClick={() => onCommit(option)}
       onFocus={scheduleTooltip}
@@ -599,32 +615,7 @@ function KeikoSelectStatus({
   );
 }
 
-function KeikoSelectMenu({
-  activeIndex,
-  ariaLabel,
-  flatOptions,
-  held,
-  status,
-  announces,
-  menuClassName,
-  menuCountLabel,
-  menuId,
-  menuLabel,
-  menuRef,
-  menuTitle,
-  onCommit,
-  onKeyDownCapture,
-  onOptionKeyDown,
-  onRemove,
-  placeholder,
-  portalRoot,
-  position,
-  selectedIndex,
-  sections,
-  search,
-  setOptionRef,
-  showMenuHeader,
-}: {
+interface KeikoSelectMenuProps {
   readonly activeIndex: number;
   readonly ariaLabel: string | undefined;
   readonly flatOptions: readonly FlatOption[];
@@ -649,18 +640,21 @@ function KeikoSelectMenu({
   readonly search: KeikoSelectMenuSearch | undefined;
   readonly setOptionRef: (index: number, element: HTMLButtonElement | null) => void;
   readonly showMenuHeader: boolean;
-}): ReactNode {
+}
+
+function KeikoSelectMenu(props: KeikoSelectMenuProps): ReactNode {
   const t = useTranslate();
+  const { position, sections, flatOptions, search } = props;
   return createPortal(
     <div
-      ref={menuRef}
-      onKeyDownCapture={onKeyDownCapture}
+      ref={props.menuRef}
+      onKeyDownCapture={props.onKeyDownCapture}
       className={[
         "ksel-menu",
         styles.cmpViewportMenu,
         position.attached ? "ksel-menu-attached" : "",
         position.openUp ? "ksel-menu-open-up" : "ksel-menu-open-down",
-        menuClassName ?? "",
+        props.menuClassName ?? "",
       ]
         .filter((token) => token !== undefined && token.length > 0)
         .join(" ")}
@@ -677,11 +671,13 @@ function KeikoSelectMenu({
         maxHeight: Math.max(0, window.innerHeight - position.top - MENU_VIEWPORT_PADDING),
       }}
     >
-      {showMenuHeader ? (
+      {props.showMenuHeader ? (
         <div className="ksel-menu-head">
-          <div className="ksel-menu-title">{menuTitle ?? ariaLabel ?? placeholder}</div>
+          <div className="ksel-menu-title">
+            {props.menuTitle ?? props.ariaLabel ?? props.placeholder}
+          </div>
           <div className="ksel-menu-note">
-            {menuCountLabel ??
+            {props.menuCountLabel ??
               t(flatOptions.length === 1 ? "select.optionCount.one" : "select.optionCount.other", {
                 count: flatOptions.length,
               })}
@@ -689,34 +685,34 @@ function KeikoSelectMenu({
         </div>
       ) : null}
       <KeikoSelectSearchField search={search} />
-      <KeikoSelectStatus announces={announces} status={status} />
+      <KeikoSelectStatus announces={props.announces} status={props.status} />
       <div
         className={`ksel-menu-scroll ${styles.cmpViewportMenuScroll}`}
         role="listbox"
-        id={menuId}
-        aria-label={menuLabel}
+        id={props.menuId}
+        aria-label={props.menuLabel}
         style={{ maxHeight: `${position.maxHeight.toString()}px` }}
       >
         {sections.map((section, sectionIndex) => (
           <KeikoSelectMenuSection
-            activeIndex={activeIndex}
+            activeIndex={props.activeIndex}
             flatOptions={flatOptions}
-            held={held}
+            held={props.held}
             key={`${section.label ?? "section"}-${sectionIndex.toString()}`}
-            menuId={menuId}
-            onCommit={onCommit}
-            onOptionKeyDown={onOptionKeyDown}
-            onRemove={onRemove}
+            menuId={props.menuId}
+            onCommit={props.onCommit}
+            onOptionKeyDown={props.onOptionKeyDown}
+            onRemove={props.onRemove}
             section={section}
             sectionIndex={sectionIndex}
-            selectedIndex={selectedIndex}
-            setOptionRef={setOptionRef}
+            selectedIndex={props.selectedIndex}
+            setOptionRef={props.setOptionRef}
           />
         ))}
         <KeikoSelectNoMatches search={search} visible={flatOptions.length === 0} />
       </div>
     </div>,
-    portalRoot,
+    props.portalRoot,
   );
 }
 
@@ -741,41 +737,155 @@ function SelectTriggerCopy({
   );
 }
 
-export default function KeikoSelect({
-  value,
-  sections,
-  onValueChange,
-  onRemoveOption,
-  onOpen,
+function SelectChevron({ open }: { readonly open: boolean }): ReactNode {
+  return (
+    <span
+      aria-hidden="true"
+      className={`ksel-trigger-caret${open ? " ksel-trigger-caret-open" : ""}`}
+    >
+      <svg fill="none" height="12" viewBox="0 0 12 12" width="12">
+        <path
+          d="M2.25 4.5 6 8.25 9.75 4.5"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="1.5"
+        />
+      </svg>
+    </span>
+  );
+}
+
+interface SelectTriggerProps {
+  readonly options: KeikoSelectProps;
+  readonly triggerRef: RefObject<HTMLButtonElement | null>;
+  readonly menuId: string;
+  readonly open: boolean;
+  readonly openUp: boolean;
+  readonly position: MenuPosition | null;
+  readonly noChoices: boolean;
+  readonly busy: boolean;
+  readonly disabled: boolean;
+  readonly selectedOption: KeikoSelectOption | undefined;
+  readonly resolvedPlaceholder: string;
+  readonly toggle: () => void;
+  readonly onTriggerKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
+  readonly onEscape: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
+}
+
+function SelectTrigger({
+  options,
+  triggerRef,
+  menuId,
+  open,
+  openUp,
+  position,
+  noChoices,
+  busy,
+  disabled,
+  selectedOption,
+  resolvedPlaceholder,
+  toggle,
+  onTriggerKeyDown,
+  onEscape,
+}: SelectTriggerProps): ReactNode {
+  const triggerUnavailable = busy || noChoices;
+  const triggerClasses = buildTriggerClasses({
+    disabled: disabled || triggerUnavailable,
+    mono: options.mono === true,
+    open,
+    openUp,
+    position,
+    triggerClassName: options.triggerClassName,
+  });
+
+  return (
+    <button
+      ref={triggerRef}
+      aria-controls={menuId}
+      aria-describedby={options.ariaDescribedBy}
+      aria-expanded={open}
+      aria-haspopup="listbox"
+      aria-label={options.ariaLabel}
+      aria-labelledby={options.ariaLabelledBy}
+      /* eslint-disable-next-line jsx-a11y/no-autofocus -- callers opt in for modal initial-focus handoff. */
+      autoFocus={options.autoFocus}
+      className={noChoices ? `${triggerClasses} ${styles.cmpEmptyTrigger ?? ""}` : triggerClasses}
+      disabled={disabled}
+      aria-disabled={triggerUnavailable ? true : undefined}
+      aria-busy={busy ? true : undefined}
+      onClick={toggle}
+      onKeyDown={onTriggerKeyDown}
+      onKeyDownCapture={onEscape}
+      role="combobox"
+      style={options.triggerStyle}
+      title={options.triggerTitle}
+      type="button"
+    >
+      {options.leadingVisual !== undefined ? (
+        <span className="ksel-trigger-leading">{options.leadingVisual}</span>
+      ) : null}
+      <SelectTriggerCopy
+        selected={selectedOption}
+        placeholder={resolvedPlaceholder}
+        showDescription={options.showTriggerDescription !== false}
+      />
+      {options.showChevron !== false ? <SelectChevron open={open} /> : null}
+    </button>
+  );
+}
+
+function selectInteraction({
   disabled = false,
   busy = false,
   stayOpenWhileBusy = false,
-  menuStatus,
-  placeholder,
-  ariaLabel,
-  ariaDescribedBy,
-  ariaLabelledBy,
-  triggerClassName,
-  triggerTitle,
-  menuClassName,
-  menuTitle,
-  menuCountLabel,
-  showMenuHeader = true,
-  leadingVisual,
-  mono = false,
-  showChevron = true,
-  showTriggerDescription = true,
-  menuMinWidth,
-  menuPopoverMinWidth,
-  menuPopoverMaxHeight,
-  menuPlacement = "auto",
-  searchPlaceholder,
-  searchEmptyLabel,
+}: KeikoSelectProps): {
+  readonly disabled: boolean;
+  readonly busy: boolean;
+  readonly stayOpenWhileBusy: boolean;
+  readonly held: boolean;
+  readonly locks: boolean;
+} {
+  return {
+    disabled,
+    busy,
+    stayOpenWhileBusy,
+    held: busy && stayOpenWhileBusy,
+    locks: stayOpenWhileBusy ? disabled : busy,
+  };
+}
+
+function menuLayout({
   attached = true,
-  triggerStyle,
-  autoFocus = false,
-}: KeikoSelectProps): ReactNode {
+  menuPlacement = "auto",
+  showMenuHeader = true,
+}: KeikoSelectProps): Required<
+  Pick<KeikoSelectProps, "attached" | "menuPlacement" | "showMenuHeader">
+> {
+  return { attached, menuPlacement, showMenuHeader };
+}
+
+export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
+  const {
+    value,
+    sections,
+    onValueChange,
+    onRemoveOption,
+    onOpen,
+    menuStatus,
+    placeholder,
+    ariaLabel,
+    menuClassName,
+    menuTitle,
+    menuCountLabel,
+    menuMinWidth,
+    menuPopoverMinWidth,
+    menuPopoverMaxHeight,
+    searchPlaceholder,
+    searchEmptyLabel,
+  } = props;
   const t = useTranslate();
+  const { attached, menuPlacement, showMenuHeader } = menuLayout(props);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -821,8 +931,7 @@ export default function KeikoSelect({
   // A wait closes an open menu, which would still commit a choice. A menu that outlasts waits holds
   // its rows instead and closes only for a lock. Other menus keep theirs through `disabled`: some
   // turn disabled from their own opening (the chat's grounding picker, while it refreshes).
-  const held = busy && stayOpenWhileBusy;
-  const locks = stayOpenWhileBusy ? disabled : busy;
+  const { disabled, busy, stayOpenWhileBusy, held, locks } = selectInteraction(props);
   useEffect(() => {
     if (!locks) return;
     const focusInMenu = menuRef.current?.contains(document.activeElement) === true;
@@ -997,6 +1106,10 @@ export default function KeikoSelect({
     });
   }
 
+  function onTriggerEscape(event: ReactKeyboardEvent<HTMLButtonElement>): void {
+    if (open && event.key === "Escape") consumeEscape("trigger", event);
+  }
+
   function onTriggerKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>): void {
     if (disabled || busy) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -1095,116 +1208,69 @@ export default function KeikoSelect({
   }, [open, activeIndex, closeMenu, flatOptions, selectedIndex]);
 
   const noChoices = !open && flatOptions.length === 0;
-  const triggerUnavailable = busy || noChoices;
-  const triggerClasses = buildTriggerClasses({
-    disabled: disabled || triggerUnavailable,
-    mono,
-    open,
-    openUp,
-    position,
-    triggerClassName,
-  });
-
-  const popup =
-    open && position !== null ? (
-      <KeikoSelectMenu
-        activeIndex={activeIndex}
-        ariaLabel={ariaLabel}
-        flatOptions={flatOptions}
-        held={held}
-        status={menuStatus}
-        announces={stayOpenWhileBusy}
-        menuClassName={menuClassName}
-        menuCountLabel={menuCountLabel}
-        menuId={menuId}
-        menuLabel={menuLabel}
-        menuRef={menuRef}
-        menuTitle={menuTitle}
-        onCommit={commit}
-        onKeyDownCapture={captureMenuEscape}
-        onOptionKeyDown={withOptionRemoval(onOptionKeyDown, flatOptions, removeOption)}
-        onRemove={removeOption}
-        placeholder={placeholder}
-        portalRoot={selectPortalRoot(triggerRef.current)}
-        position={position}
-        selectedIndex={selectedIndex}
-        sections={visibleSections}
-        search={
-          searchPlaceholder === undefined
-            ? undefined
-            : {
-                placeholder: searchPlaceholder,
-                query: searchQuery,
-                emptyLabel: searchEmptyLabel,
-                inputRef: searchRef,
-                onChange: (next): void => {
-                  setSearchQuery(next);
-                  setActiveIndex(firstEnabledSearchMatch(sections, next));
-                },
-                onKeyDown: onSearchKeyDown,
-              }
-        }
-        setOptionRef={(optionIndex, element) => {
-          optionRefs.current[optionIndex] = element;
-        }}
-        showMenuHeader={showMenuHeader}
-      />
-    ) : null;
+  const popup = menuReady ? (
+    <KeikoSelectMenu
+      activeIndex={activeIndex}
+      ariaLabel={ariaLabel}
+      flatOptions={flatOptions}
+      held={held}
+      status={menuStatus}
+      announces={stayOpenWhileBusy}
+      menuClassName={menuClassName}
+      menuCountLabel={menuCountLabel}
+      menuId={menuId}
+      menuLabel={menuLabel}
+      menuRef={menuRef}
+      menuTitle={menuTitle}
+      onCommit={commit}
+      onKeyDownCapture={captureMenuEscape}
+      onOptionKeyDown={withOptionRemoval(onOptionKeyDown, flatOptions, removeOption)}
+      onRemove={removeOption}
+      placeholder={placeholder}
+      portalRoot={selectPortalRoot(triggerRef.current)}
+      position={position}
+      selectedIndex={selectedIndex}
+      sections={visibleSections}
+      search={
+        searchPlaceholder === undefined
+          ? undefined
+          : {
+              placeholder: searchPlaceholder,
+              query: searchQuery,
+              emptyLabel: searchEmptyLabel,
+              inputRef: searchRef,
+              onChange: (next): void => {
+                setSearchQuery(next);
+                setActiveIndex(firstEnabledSearchMatch(sections, next));
+              },
+              onKeyDown: onSearchKeyDown,
+            }
+      }
+      setOptionRef={(optionIndex, element) => {
+        optionRefs.current[optionIndex] = element;
+      }}
+      showMenuHeader={showMenuHeader}
+    />
+  ) : null;
 
   return (
     <>
-      <button
-        ref={triggerRef}
-        aria-controls={menuId}
-        aria-describedby={ariaDescribedBy}
-        aria-expanded={open}
-        aria-haspopup="listbox"
-        aria-label={ariaLabel}
-        aria-labelledby={ariaLabelledBy}
-        /* eslint-disable-next-line jsx-a11y/no-autofocus -- callers opt in for modal initial-focus handoff. */
-        autoFocus={autoFocus}
-        className={noChoices ? `${triggerClasses} ${styles.cmpEmptyTrigger ?? ""}` : triggerClasses}
+      <SelectTrigger
+        options={props}
+        triggerRef={triggerRef}
+        menuId={menuId}
+        open={open}
+        openUp={openUp}
+        position={position}
+        noChoices={noChoices}
+        busy={busy}
         disabled={disabled}
-        aria-disabled={triggerUnavailable ? true : undefined}
-        aria-busy={busy ? true : undefined}
-        onClick={() => {
-          if (open) closeMenu();
-          else openMenu();
-        }}
-        onKeyDown={onTriggerKeyDown}
-        onKeyDownCapture={(event) => {
-          if (open && event.key === "Escape") consumeEscape("trigger", event);
-        }}
-        role="combobox"
-        style={triggerStyle}
-        title={triggerTitle}
-        type="button"
-      >
-        {leadingVisual !== undefined ? (
-          <span className="ksel-trigger-leading">{leadingVisual}</span>
-        ) : null}
-        <SelectTriggerCopy
-          selected={selectedOption}
-          placeholder={resolvedPlaceholder}
-          showDescription={showTriggerDescription}
-        />
-        {showChevron ? (
-          <span
-            aria-hidden="true"
-            className={`ksel-trigger-caret${open ? " ksel-trigger-caret-open" : ""}`}
-          >
-            <svg fill="none" height="12" viewBox="0 0 12 12" width="12">
-              <path
-                d="M2.25 4.5 6 8.25 9.75 4.5"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="1.5"
-              />
-            </svg>
-          </span>
-        ) : null}
-      </button>
+        selectedOption={selectedOption}
+        resolvedPlaceholder={resolvedPlaceholder}
+        toggle={open ? closeMenu : (): void => openMenu()}
+        onTriggerKeyDown={onTriggerKeyDown}
+        onEscape={onTriggerEscape}
+      />
       {popup}
     </>
   );
