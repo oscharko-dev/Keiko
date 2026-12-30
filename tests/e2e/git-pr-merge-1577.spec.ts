@@ -1,3 +1,4 @@
+import { gitStatus } from "./support/git-status.js";
 import {
   assertBlockedPullRequestPolicy,
   assertPendingMergeChecks,
@@ -79,26 +80,6 @@ function json(route: Route, body: unknown): Promise<void> {
     contentType: "application/json",
     body: JSON.stringify(body),
   });
-}
-
-function statusBody(root: string): unknown {
-  return {
-    schemaVersion: "1",
-    root,
-    repositoryRoot: root,
-    state: "available",
-    available: true,
-    branch: "feat/issue-1577",
-    detached: false,
-    clean: true,
-    stagedCount: 0,
-    unstagedCount: 0,
-    untrackedCount: 0,
-    conflictedCount: 0,
-    changes: [],
-    truncated: false,
-    maxChanges: 500,
-  };
 }
 
 function summaryBody(root: string): unknown {
@@ -276,7 +257,9 @@ async function interceptProjectRoutes(page: Page, fixtureRoot: string): Promise<
 }
 
 async function interceptGitReadRoutes(page: Page, fixtureRoot: string): Promise<void> {
-  await page.route("**/api/git/status**", (route) => json(route, statusBody(fixtureRoot)));
+  await page.route("**/api/git/status**", (route) =>
+    json(route, gitStatus(fixtureRoot, "feat/issue-1577")),
+  );
   await page.route("**/api/git/summary**", (route) => json(route, summaryBody(fixtureRoot)));
   await page.route("**/api/git/branches**", (route) => json(route, branchListBody(fixtureRoot)));
   await page.route("**/api/git/history**", (route) => json(route, historyBody(fixtureRoot)));

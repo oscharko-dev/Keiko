@@ -1,3 +1,4 @@
+import { gitStatus } from "./support/git-status.js";
 import { pushReview, reviewedPushButton, REVIEW_DIGEST } from "./support/git-push-review.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
@@ -115,25 +116,7 @@ test.beforeEach(() => {
 async function interceptReadRoutes(page: Page): Promise<void> {
   await page.route("**/api/git/status**", async (route) => {
     const root = rootOf(route);
-    await route.fulfill(
-      jsonBody({
-        schemaVersion: "1",
-        root,
-        repositoryRoot: root,
-        state: "available",
-        available: true,
-        branch: branchState.current,
-        detached: false,
-        clean: true,
-        stagedCount: 0,
-        unstagedCount: 0,
-        untrackedCount: 0,
-        conflictedCount: 0,
-        changes: [],
-        truncated: false,
-        maxChanges: 500,
-      }),
-    );
+    await route.fulfill(jsonBody(gitStatus(root, branchState.current)));
   });
   await page.route("**/api/git/summary**", async (route) => {
     const root = rootOf(route);
