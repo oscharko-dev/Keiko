@@ -94,7 +94,10 @@
           >
             <div class="wf-head">
               <span data-mark="workbench" data-size="16"></span>
-              <span class="ttl" data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
+              <span
+                class="ttl"
+                data-branch="fix/duration-format"
+                data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
                 >Show durations under 10 s with one decimal</span
               >
               <span class="st" data-only="running"
@@ -868,8 +871,10 @@
               This task, last group of the overview
             </h3>
             <div class="wf-spec-card wf-spec-popup">
-              <h4 data-de="Leere Einstellungen korrekt laden">Load empty settings correctly</h4>
+              <h4 data-de="Aufgabeninformationen">Task information</h4>
               <dl class="wf-spec-facts">
+                <dt data-de="Aufgabentitel">Task title</dt>
+                <dd data-de="Leere Einstellungen korrekt laden">Load empty settings correctly</dd>
                 <dt data-de="Aufgabe">Task</dt>
                 <dd><code>47af209b</code></dd>
                 <dt data-de="Repository">Repository</dt>
@@ -1974,7 +1979,10 @@ Please also check empty values.</textarea>
           >
             <div class="wf-head">
               <span data-mark="workbench" data-size="16"></span
-              ><span class="ttl" data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
+              ><span
+                class="ttl"
+                data-branch="fix/duration-format"
+                data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
                 >Show durations under 10 s with one decimal</span
               >
               <span class="act"
@@ -5408,6 +5416,9 @@ received &quot;1.0 s&quot;</pre>
             specimen.setAttribute("lang", "de");
           });
         }
+        document.querySelectorAll(".wf-head .ttl").forEach(function (n) {
+          n.title = n.textContent.trim() + " · " + n.dataset.branch;
+        });
         function apply(root, state) {
           root.dataset.state = state;
           root.querySelectorAll("[data-only], [data-only-not], [data-show]").forEach(function (n) {
