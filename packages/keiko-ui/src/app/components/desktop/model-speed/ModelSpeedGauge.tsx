@@ -260,8 +260,10 @@ function useGaugeTipDismissal(
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
       if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
+      if (event.target === trigger.current) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
       dismiss();
     };
     const onPointerDown = (event: globalThis.PointerEvent): void => {
