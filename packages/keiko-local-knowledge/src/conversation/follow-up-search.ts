@@ -224,8 +224,13 @@ function unseenPassages(
   found: readonly RetrievalReference[],
   shown: ReadonlySet<string>,
 ): readonly RetrievalReference[] {
-  const unique = new Map(found.map((reference) => [referenceKey(reference), reference]));
-  return [...unique].filter(([key]) => !shown.has(key)).map(([, reference]) => reference);
+  const seen = new Set(shown);
+  return found.filter((reference) => {
+    const key = referenceKey(reference);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function withSent(ports: FollowUpSearchPorts, progress: FollowUpProgress): FollowUpProgress {

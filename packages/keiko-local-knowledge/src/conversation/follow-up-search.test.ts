@@ -145,6 +145,18 @@ describe("mergeFollowUpReferences", () => {
 });
 
 describe("answerWithFollowUpSearch", () => {
+  it("keeps the first citation when search returns a duplicate", async () => {
+    const first = reference("new");
+    const ports = {
+      ...scripted(["SEARCH: words", "Answer [1]."], {}),
+      search: async (): Promise<RetrievalResult> =>
+        Promise.resolve({ references: [first, { ...first, score: 0.1 }], noEvidence: false }),
+    };
+    const result = await answerWithFollowUpSearch(ports, initialInput(["old"]));
+    expect(result.answerInput.references[0]).toBe(first);
+    expect(result.summary.addedReferenceCount).toBe(1);
+  });
+
   const SIXTEEN = Array.from({ length: 16 }, (_v, i) => `old-${String(i)}`);
 
   it("orders new passages against the model's words before the window takes its half", async () => {
