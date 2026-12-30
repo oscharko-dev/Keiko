@@ -86,6 +86,8 @@ export interface CodingWorkbenchChangesState {
   readonly timedOut?: boolean;
   /** The same for the failed read of the selected file's diff. */
   readonly diffTimedOut?: boolean;
+  /** A closed process failure keeps the selected file and explains which Git read failed. */
+  readonly diffGitError?: boolean;
   /** The person asked for the failed read again and it has not answered yet. */
   readonly retrying?: boolean;
   /** The same for the diff. */
@@ -184,6 +186,7 @@ function readyState(
     diffTruncated: sameSelection ? current.diffTruncated : false,
     diffRefreshing: sameSelection && current.diffRefreshing === true,
     diffTimedOut: sameSelection && current.diffTimedOut === true,
+    diffGitError: sameSelection && current.diffGitError === true,
     diffRetrying: sameSelection && current.diffRetrying === true,
   };
 }
@@ -365,22 +368,29 @@ function useChangesSnapshot(input: {
 
 type DiffReadState = Pick<
   CodingWorkbenchChangesState,
-  "diff" | "diffStatus" | "diffTruncated" | "diffRefreshing" | "diffTimedOut" | "diffRetrying"
+  | "diff"
+  | "diffStatus"
+  | "diffTruncated"
+  | "diffRefreshing"
+  | "diffTimedOut"
+  | "diffGitError"
+  | "diffRetrying"
 >;
 
-function failedDiff(cause: unknown): DiffReadState {
+function failedDiff(cause: unknown, gitError = false): DiffReadState {
   return {
     diff: null,
     diffStatus: "error",
     diffTruncated: false,
     diffRefreshing: false,
     diffTimedOut: isGitReadTimeout(cause),
+    diffGitError: gitError,
     diffRetrying: false,
   };
 }
 
 function diffState(response: GitRepositoryDiffResponse): DiffReadState {
-  if (!response.available) return failedDiff(response);
+  if (!response.available) return failedDiff(response, response.reason === "git-error");
   const parsed = parseUnifiedDiff(response.diff);
   return {
     diff: parsed,
@@ -388,6 +398,7 @@ function diffState(response: GitRepositoryDiffResponse): DiffReadState {
     diffTruncated: response.truncated || parsed.truncated,
     diffRefreshing: false,
     diffTimedOut: false,
+    diffGitError: false,
     diffRetrying: false,
   };
 }
@@ -571,6 +582,7 @@ export function useCodingWorkbenchChanges(
         diffStatus: "loading",
         diff: null,
         diffTimedOut: false,
+        diffGitError: false,
         diffRetrying: false,
       };
     });

@@ -1222,6 +1222,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.diff.region": "Laufbezogenes Datei-Diff",
   "codingWorkbench.changes.diff.loading": "Diff der ausgewählten Datei wird geladen…",
   "codingWorkbench.changes.diff.empty": "Für diese geänderte Datei ist kein Text-Diff verfügbar.",
+  "codingWorkbench.changes.diff.gitError": "Git konnte diese Datei nicht vergleichen.",
   "codingWorkbench.changes.diff.error": "Der Git-Diff der ausgewählten Datei ist nicht verfügbar",
   "codingWorkbench.changes.diff.truncated":
     "Dieses begrenzte Datei-Diff ist unvollständig, weil es das Serverlimit erreicht hat.",

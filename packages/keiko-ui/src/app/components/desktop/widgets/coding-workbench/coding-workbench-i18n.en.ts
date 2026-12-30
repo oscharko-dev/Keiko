@@ -1165,6 +1165,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.diff.region": "Run-scoped file diff",
   "codingWorkbench.changes.diff.loading": "Loading the selected file diff…",
   "codingWorkbench.changes.diff.empty": "No text diff is available for this changed file.",
+  "codingWorkbench.changes.diff.gitError": "Git could not compare this file.",
   "codingWorkbench.changes.diff.error": "The selected file diff is unavailable",
   "codingWorkbench.changes.diff.truncated":
     "This bounded file diff is incomplete because it reached the server limit.",

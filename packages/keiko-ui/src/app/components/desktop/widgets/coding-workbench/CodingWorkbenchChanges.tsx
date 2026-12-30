@@ -866,7 +866,11 @@ function DiffContent({
     return (
       <GitReadNotice
         read="gitDiff"
-        message={t("codingWorkbench.changes.diff.error")}
+        message={t(
+          changes.diffGitError === true
+            ? "codingWorkbench.changes.diff.gitError"
+            : "codingWorkbench.changes.diff.error",
+        )}
         timedOut={changes.diffTimedOut === true}
         busy={changes.diffRetrying === true}
         onRetry={changes.retryDiff}
