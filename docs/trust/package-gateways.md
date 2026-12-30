@@ -87,6 +87,13 @@ Shorten the configuration or use your package manager in a configured terminal.
 If a step fails, see
 [repository dependencies in Coding runs](../troubleshooting/coding-workbench-repository-dependencies.md).
 
+## What a Coding run reads from pip
+
+A run has a private home directory. Keiko copies the index settings (`index-url` and
+`extra-index-url`) into the run's configuration. It does not carry over `find-links`,
+`PIP_NO_INDEX` or `trusted-host`. If your team installs from a folder of wheels, publish them
+to the configured index for Coding runs. For a private certificate authority, follow step 4 above.
+
 ## Not supported yet
 
 - A registry address that answers with a redirect. Keiko's update check does not follow it, so that
