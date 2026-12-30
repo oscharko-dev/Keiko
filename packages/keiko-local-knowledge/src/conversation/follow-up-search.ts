@@ -24,6 +24,7 @@ import type {
   FollowUpSearchOutcome,
   FollowUpSearchSummary,
 } from "./types.js";
+import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 
 export const FOLLOW_UP_SEARCH_QUERY_MAX_CHARS = 200;
 
@@ -154,7 +155,7 @@ function normalizedQuery(text: string): string {
     .replace(/\s+/gu, " ")
     .trim();
   // Only the repeat key ignores order. Retrieval receives the original phrase.
-  return normalized.split(" ").sort().join(" ");
+  return normalized.split(" ").sort(compareStrings).join(" ");
 }
 
 function referenceKey(reference: RetrievalReference): string {
