@@ -1361,10 +1361,6 @@
   line-height: 1.6;
 }
 #wf-mock,
-.wf-small > .wf-win {
-  min-height: 418px;
-}
-#wf-mock,
 .wf-proj,
 .wf-small > .wf-win {
   container-type: size;
@@ -1381,6 +1377,7 @@
 }
 #wf-mock,
 .wf-small > .wf-win {
+  min-height: 418px;
   grid-template-columns: minmax(0, 1fr);
 }
 .wf-small > .wf-win {
