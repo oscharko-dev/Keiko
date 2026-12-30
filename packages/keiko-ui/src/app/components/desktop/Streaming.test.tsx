@@ -867,6 +867,7 @@ async function bootHook(): Promise<ReturnType<typeof renderHook<ChatSessionApi, 
   await waitFor(() => {
     expect(view.result.current.loading).toBe(false);
     expect(view.result.current.activeChat).toBeDefined();
+    expect(view.result.current.markdownSkill?.view?.availability).toBe("none");
   });
   return view;
 }
@@ -1562,6 +1563,7 @@ describe("useChatSession Layer 3 SSE streaming (Issue #152)", () => {
     await waitFor(() => {
       expect(view.result.current.loading).toBe(false);
       expect(view.result.current.activeChat).toBeDefined();
+      expect(view.result.current.markdownSkill?.view?.availability).toBe("none");
     });
     return view;
   }
@@ -1978,6 +1980,7 @@ describe("useChatSession Layer 3 SSE streaming (Issue #152)", () => {
     await waitFor(() => {
       expect(view.result.current.loading).toBe(false);
       expect(view.result.current.activeChat).toBeDefined();
+      expect(view.result.current.markdownSkill?.view?.availability).toBe("none");
     });
 
     act(() => view.result.current.setDraft("hello"));
