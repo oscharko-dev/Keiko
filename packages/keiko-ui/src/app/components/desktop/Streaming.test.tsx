@@ -1421,6 +1421,38 @@ describe("useChatSession bootstrap eligibility filter (Issue #144 AC #1/#2)", ()
     expect(view.result.current.models.every((m) => m.kind === "chat")).toBe(true);
   });
 
+  it("records no fallback for the first election without a chat", async () => {
+    const first = chatModelCapability("first-chat-model");
+    const second = chatModelCapability("next-chat-model");
+    vi.spyOn(api, "fetchModels")
+      .mockResolvedValueOnce({ models: [first] })
+      .mockResolvedValueOnce({ models: [second] });
+    vi.spyOn(api, "fetchProjects").mockResolvedValue({ projects: [] });
+    const outcomes: string[] = [];
+    setClientDiagnosticWriter((_message, meta) => {
+      const report = meta?.stageReport;
+      if (
+        report?.stage === "model selection availability" &&
+        report.phase === "settled" &&
+        report.modelCatalog !== undefined
+      ) {
+        outcomes.push(report.modelCatalog.outcome);
+      }
+    });
+    try {
+      const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+      await waitFor(() => expect(result.current.selectedModel).toBe(first.id));
+      expect(result.current.activeChat).toBeUndefined();
+      expect(outcomes).toEqual([]);
+
+      act(() => notifyGatewayConfigUpdated());
+      await waitFor(() => expect(result.current.selectedModel).toBe(second.id));
+      expect(outcomes).toEqual(["fallback"]);
+    } finally {
+      resetClientDiagnosticWriter();
+    }
+  });
+
   it("refreshes the shared conversation model state after capability reconciliation", async () => {
     const before = { ...chatModelCapability("example-chat-model"), streaming: false };
     const after = { ...before, streaming: true, supportsImageInput: true };
