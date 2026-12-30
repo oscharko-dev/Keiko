@@ -94,3 +94,18 @@ it("releases the run when the caller withdraws an unanswered edit", async () => 
   });
   expect(result).toEqual({ status: "failed", withdrawn: true });
 });
+
+it("counts the approved write as work before the editor reports its result", async () => {
+  const runId = "approved-review";
+  const run = { runId, state: "running" } as const;
+  const activity: boolean[] = [];
+  const result = await reviewedChange(runId, (lease, edit) => {
+    expect(lease.claim({ ...edit, actionId: "another-edit" })).toBe(false);
+    activity.push(codingRunWorks(run));
+    expect(lease.claim(edit)).toBe(true);
+    activity.push(codingRunWorks(run));
+    expect(lease.complete(edit, true)).toBe(true);
+  });
+  expect(activity).toEqual([false, true]);
+  expect(result).toEqual({ status: "completed", withdrawn: false });
+});

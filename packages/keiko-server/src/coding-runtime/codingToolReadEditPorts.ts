@@ -1940,15 +1940,15 @@ function serverPreparedEditInput(prepared: PreparedEdit): RuntimeChangesetApplyI
   };
 }
 
-// A run whose change review is open waits for the person; that is not work (ADR-0141).
-function noteReviewWait(action: PreparedEdit["action"], completion: Promise<unknown>): void {
-  const runId = action.authorityRef?.runId;
-  if (runId === undefined) return;
-  const callId = `review:${action.actionId}`;
-  const settled = (): void => {
-    noteRunQuestion(runId, callId, false);
-  };
-  noteRunQuestion(runId, callId, true);
+// A review waits for a person (ADR-0141). A successful lease claim ends that wait before
+// the write. Withdrawal, rejection and expiry can settle the review without a claim, so each
+// terminal outcome also clears the outstanding question.
+function observeReview(
+  request: CodingRuntimeEditorMutationLeaseRequest,
+  completion: Promise<unknown>,
+): void {
+  const settled = endReviewWait(request);
+  noteRunQuestion(request.runId, `review:${request.actionId}`, true);
   void completion.then(settled, settled);
 }
 
@@ -1964,7 +1964,7 @@ function editCompletion(
   const { leaseRequest, signal } = prepared;
   if (!leaseRequest) return undefined;
   const completion = deps.mutationLeaseCoordinator?.waitForMutation(leaseRequest, signal, "effect");
-  if (prepared.requiresReview === true && completion) noteReviewWait(prepared.action, completion);
+  if (prepared.requiresReview === true && completion) observeReview(leaseRequest, completion);
   if (!committed) return completion;
   return completion?.then((outcome) => {
     if (outcome === "succeeded") committed();
@@ -2534,6 +2534,12 @@ function discardMutationLease(
   if (request !== undefined) deps.mutationLeaseCoordinator?.discard(request);
 }
 
+function endReviewWait({ runId, actionId }: CodingRuntimeEditorMutationLeaseRequest): () => void {
+  return (): void => {
+    noteRunQuestion(runId, `review:${actionId}`, false);
+  };
+}
+
 function registerMutationLease(
   deps: CodingToolReadEditPortDeps,
   action: EditorAgentAction,
@@ -2548,6 +2554,7 @@ function registerMutationLease(
   const registered = coordinator.register({
     ...request,
     requiresReview,
+    onReviewClaimed: requiresReview ? endReviewWait(request) : undefined,
     // The coordinator denies and records exceptions at claim and before every write.
     mutationGuard: (): boolean => mutationGuard.check(),
   });
