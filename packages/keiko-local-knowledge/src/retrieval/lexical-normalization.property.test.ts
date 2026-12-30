@@ -131,6 +131,9 @@ describe("lexicalGroupCoverage properties", () => {
         expect(lexicalGroupMatch(question, groups, weights).heldShare).toBeCloseTo(1, 12);
         // Without weights every group counts alike, and all three numbers are that one share.
         const plain = lexicalGroupMatch(passage, groups);
+        const plainGrown = lexicalGroupMatch(`${passage} ${addition}`, groups);
+        expect(plainGrown.heldShare).toBeGreaterThanOrEqual(plain.heldShare);
+        expect(plainGrown.coverage).toBeLessThanOrEqual(1);
         expect(plain).toEqual({
           coverage: match.share,
           heldShare: match.share,
@@ -144,6 +147,13 @@ describe("lexicalGroupCoverage properties", () => {
           Math.max(match.share, match.heldShare),
         );
         expect(inexpressible.heldShare).toBe(match.heldShare);
+        const withAbsent = lexicalGroupMatch(`${passage} ${addition}`, groups, {
+          ...weights,
+          absent: total / 2,
+        });
+        expect(withAbsent.coverage).toBeGreaterThanOrEqual(inexpressible.coverage);
+        expect(withAbsent.heldShare).toBeGreaterThanOrEqual(inexpressible.heldShare);
+        expect(withAbsent.heldShare).toBeLessThanOrEqual(withAbsent.coverage);
         if (match.coverage === 1 && match.heldShare < 1) saturatedApart += 1;
       },
     });
