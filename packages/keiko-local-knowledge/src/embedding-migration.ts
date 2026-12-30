@@ -181,7 +181,7 @@ const COUNT_SHADOW_SQL = "SELECT COUNT(*) AS n FROM vectors_shadow WHERE capsule
 // Every field that defines the embedding space counts: a new space behind the same model route
 // (another revision, normalization, instruction or endpoint fingerprint) is a new target, and its
 // shadow work never mixes with the earlier one.
-function sameTarget(left: EmbeddingModelIdentity, right: EmbeddingModelIdentity): boolean {
+export function sameTarget(left: EmbeddingModelIdentity, right: EmbeddingModelIdentity): boolean {
   return (
     left.modelId === right.modelId &&
     left.provider === right.provider &&
@@ -690,7 +690,43 @@ function movePodOntoTarget(
   db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c });
 }
 
-// Match the three fields enforced by vectors_identity_bi before the first live row moves.
+// All optional fields bind as SQL NULL. Share the same predicate across staged and live reads.
+export const VECTOR_MODEL_MISMATCH_SQL = `embedding_model_provider <> :provider OR embedding_model_id <> :model
+        OR vector_dimensions <> :dimensions
+        OR embedding_model_revision IS NOT :modelRevision
+        OR embedding_normalization IS NOT :normalization
+        OR embedding_instruction_version IS NOT :instructionVersion
+        OR embedding_dimensions_param IS NOT :dimensionsParam
+        OR vector_metric IS NOT :vectorMetric`;
+
+const VECTOR_SPACE_MISMATCH_SQL = `${VECTOR_MODEL_MISMATCH_SQL}
+  OR embedding_space_fingerprint IS NOT :embeddingSpaceFingerprint`;
+
+export function vectorModelBindings(
+  identity: EmbeddingModelIdentity,
+): Record<string, string | number | null> {
+  return {
+    provider: identity.provider,
+    model: identity.modelId,
+    modelRevision: identity.modelRevision ?? null,
+    normalization: identity.normalization ?? null,
+    instructionVersion: identity.instructionVersion ?? null,
+    dimensionsParam: identity.dimensionsParam ?? null,
+    vectorMetric: identity.vectorMetric,
+    dimensions: identity.vectorDimensions,
+  };
+}
+
+function vectorSpaceBindings(
+  identity: EmbeddingModelIdentity,
+): Record<string, string | number | null> {
+  return {
+    ...vectorModelBindings(identity),
+    embeddingSpaceFingerprint: identity.embeddingSpaceFingerprint ?? null,
+  };
+}
+
+// Match all fields enforced by vectors_identity_bi before the first live row moves.
 // Only the rejected rows need another embedding. The others still belong to this target.
 function rejectMismatchedShadow(
   db: Db,
@@ -700,15 +736,12 @@ function rejectMismatchedShadow(
   const result = db
     .prepare(
       `DELETE FROM vectors_shadow WHERE capsule_id = :c AND (
-        embedding_model_provider <> :provider OR embedding_model_id <> :model
-        OR vector_dimensions <> :dimensions
+        ${VECTOR_SPACE_MISMATCH_SQL}
       )`,
     )
     .run({
       c: String(capsuleId),
-      provider: identity.provider,
-      model: identity.modelId,
-      dimensions: identity.vectorDimensions,
+      ...vectorSpaceBindings(identity),
     });
   return result.changes !== 0;
 }
@@ -943,7 +976,21 @@ export async function replacePodIndexModel(
   }
 }
 
-const SELECT_CHUNK_VECTOR_SQL = "SELECT * FROM vectors WHERE capsule_id = :c AND chunk_id = :id";
+const SELECT_CHUNK_VECTOR_SQL = `FROM vectors WHERE capsule_id = :c AND chunk_id = :id AND NOT (${VECTOR_SPACE_MISMATCH_SQL})`;
+
+export function hasMatchingVector(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  chunkId: ChunkId,
+  identity: EmbeddingModelIdentity,
+): boolean {
+  return (
+    store._internal.db
+      .prepare(`SELECT 1 ${SELECT_CHUNK_VECTOR_SQL}`)
+      .get({ c: String(capsuleId), id: String(chunkId), ...vectorSpaceBindings(identity) }) !==
+    undefined
+  );
+}
 
 /**
  * The stored vector of a passage, as its raw row. A model move just embedded the stored text.
@@ -957,10 +1004,9 @@ export function storedVectorOf(
 ): RawTableRow | undefined {
   if (!holdsText(store, chunk)) return undefined;
   const row = store._internal.db
-    .prepare(SELECT_CHUNK_VECTOR_SQL)
-    .get({ c: String(chunk.capsuleId), id: String(chunk.id) });
-  const space = identity.embeddingSpaceFingerprint ?? null;
-  return row?.embedding_space_fingerprint === space ? row : undefined;
+    .prepare(`SELECT * ${SELECT_CHUNK_VECTOR_SQL}`)
+    .get({ c: String(chunk.capsuleId), id: String(chunk.id), ...vectorSpaceBindings(identity) });
+  return row;
 }
 
 // The one case without a replacement to publish: the pod's stored text cannot be read, so only a new

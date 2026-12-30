@@ -904,6 +904,41 @@ describe("central embedding-model migration (#4821)", () => {
         .prepare("UPDATE vectors SET embedding_model_id = :m WHERE capsule_id = :c")
         .run({ m: DEFAULT_EMBEDDING.modelId, c: String(POD_A) }),
     ).toThrow(/identity differs from its pod/u);
+    expect(() =>
+      db
+        .prepare(
+          "INSERT INTO vectors (id, capsule_id, source_id, document_id, chunk_id, embedding, " +
+            "embedding_model_provider, embedding_model_id, embedding_model_revision, " +
+            "embedding_normalization, embedding_instruction_version, embedding_space_fingerprint, " +
+            "embedding_dimensions_param, vector_dimensions, vector_metric, storage_reference, created_at) " +
+            "SELECT id || '-copy', capsule_id, source_id, document_id, chunk_id, " +
+            "embedding, embedding_model_provider, embedding_model_id, embedding_model_revision, " +
+            "embedding_normalization, embedding_instruction_version, 'wrong-space', " +
+            "embedding_dimensions_param, vector_dimensions, vector_metric, storage_reference, created_at " +
+            "FROM vectors WHERE capsule_id = ? LIMIT 1",
+        )
+        .run(String(POD_A)),
+    ).toThrow(/identity differs from its pod/u);
+    for (const column of [
+      "embedding_model_revision",
+      "embedding_normalization",
+      "embedding_instruction_version",
+      "embedding_space_fingerprint",
+      "vector_metric",
+      "embedding_dimensions_param",
+    ]) {
+      const wrong =
+        column === "embedding_dimensions_param"
+          ? "COALESCE(embedding_dimensions_param, 0) + 1"
+          : "COALESCE(" + column + ", '') || '-other'";
+      expect(
+        () =>
+          db
+            .prepare(`UPDATE vectors SET ${column} = ${wrong} WHERE capsule_id = ?`)
+            .run(String(POD_A)),
+        column,
+      ).toThrow(/identity differs from its pod/u);
+    }
     // The pod left on its old model keeps accepting its own model's vectors.
     expect(count(store, LIVE, POD_B)).toBeGreaterThan(0);
     expect(count(store, LIVE_OF_MODEL, POD_A)).toBe(count(store, CHUNKS, POD_A));
