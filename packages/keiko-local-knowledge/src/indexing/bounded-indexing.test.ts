@@ -57,6 +57,7 @@ import type { RawTableRow } from "./document-version.js";
 import { countVectorsForDocument } from "./vector-persist.js";
 import { countChunksForDocument } from "../chunking/chunker-persist.js";
 import { selectExtractionCheckpoint } from "./checkpoint-persist.js";
+import { startLargeReading } from "./large-reading-retry.js";
 import { listResumableDocuments } from "./checkpoint-resume.js";
 import { deterministicVector, happyAdapter, scriptedAdapter } from "./_support.js";
 import type { IndexingEvent, IndexingOptions } from "./types.js";
@@ -698,6 +699,46 @@ describe("bounded large-document indexing", () => {
         expect((await nextRun(CONTENT)).atLine).toEqual([]);
       },
     );
+
+    function savedStart(): unknown {
+      return store._internal.db
+        .prepare(
+          "SELECT message FROM parser_diagnostics WHERE code = 'READ_STARTED' AND document_id = ?",
+        )
+        .get(String(documentId))?.message;
+    }
+
+    it("charges a retry when a saved start still has a hole before later vectors", async () => {
+      await killOnceRead(3);
+      const { db } = store._internal;
+      const missing = db
+        .prepare("SELECT id FROM chunks WHERE document_id = ? ORDER BY order_index, id LIMIT 1")
+        .get(String(documentId));
+      expect(
+        db.prepare("DELETE FROM vectors WHERE chunk_id = ?").run(String(missing?.id)).changes,
+      ).toBe(1);
+      expect(countVectorsForDocument(db, capsuleId, documentId)).toBe(1);
+      // The first interrupted read also extracted pages. Start a passage-only attempt
+      // at the hole and stop it before the first answer, leaving its own saved note.
+      await killOnceRead(1);
+      expect(savedStart()).toMatch(/ 1 none 0 0$/u);
+      const { atLine } = await nextRun(CONTENT);
+      expect(atLine).toEqual([1]);
+    });
+
+    it("does not grant credit from a saved attempt belonging to another extraction", async () => {
+      await killOnceRead(3);
+      const { db } = store._internal;
+      expect(savedStart()).toMatch(/ 1 page [1-9]\d* 0$/u);
+      const checkpoint = selectExtractionCheckpoint(db, capsuleId, documentId);
+      if (checkpoint === undefined) throw new Error("expected an extraction checkpoint");
+      db.exec("UPDATE extraction_checkpoints SET parser_version = 'different@1'");
+      const attempt = startLargeReading(
+        { store, capsuleId, documentId, fingerprint: checkpoint.fingerprint },
+        { signal: undefined, maxRetryCount, resumesAt: { kind: "passage", cursor: 0 } },
+      );
+      expect(attempt).toMatchObject({ kind: "started", retryCount: 1 });
+    });
 
     // Killed after the last passage, before the checkpoint was closed: the run has nothing to go on with.
     it("is absent when the killed process left nothing to do", async () => {

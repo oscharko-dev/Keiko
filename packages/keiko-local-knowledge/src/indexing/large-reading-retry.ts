@@ -129,16 +129,15 @@ function readNote(scope: ReadingScope): ReadingNote {
 
 function verifiedEarlierProgress(scope: ReadingScope, previous: ReadingNote): Progress | undefined {
   const { passageStart, progress } = previous;
-  if (passageStart === undefined) return progress;
+  if (passageStart === undefined && progress === undefined) return undefined;
   const { store, capsuleId, documentId } = scope;
   const checkpoint = selectExtractionCheckpoint(store._internal.db, capsuleId, documentId);
-  if (
-    checkpoint === undefined ||
-    checkpoint.chunkCursor === 0 ||
-    readerKey(checkpoint.fingerprint) !== previous.reader
-  ) {
-    return progress;
+  // A passage start can still carry page credit. It belongs to the same extraction as
+  // the vectors, so a different live version cannot redeem either kind of progress.
+  if (checkpoint === undefined || readerKey(checkpoint.fingerprint) !== previous.reader) {
+    return undefined;
   }
+  if (passageStart === undefined || checkpoint.chunkCursor === 0) return progress;
   // Vectors are committed before their reporting checkpoint. Read the actual ordered frontier.
   const cursor = boundedPassageFrontier(store, capsuleId, documentId);
   return cursor > passageStart ? { kind: "passage", cursor } : progress;
