@@ -1935,6 +1935,8 @@ function isBatchWideError(error: IndexingJobError): boolean {
 // A shared flush that failed only transiently (gateway down, rate limit) fails each incomplete
 // document with those errors; the outage breaker counts the call, not the documents. A deterministic
 // failure may belong to one input only: each incomplete document is then embedded alone.
+// Cancellation and identity failures affect the whole batch. Either one during an isolated
+// retry also stops further calls for the remaining documents (see isBatchWideError).
 async function settleFailedFlush(
   state: RunState,
   group: readonly PendingEmbeddingDocument[],
