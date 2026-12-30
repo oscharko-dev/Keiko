@@ -18,6 +18,7 @@ import type {
   RerankerConfig,
 } from "@oscharko-dev/keiko-model-gateway";
 
+import { deferred } from "./_support.js";
 import { rerankHybridSelection } from "./grounded-qa-hybrid.js";
 import { rerankAndSelect } from "./grounded-rerank.js";
 import { capPromptPassage } from "./knowledge-passage-budget.js";
@@ -1085,7 +1086,11 @@ describe("rerankSelection activity log", () => {
 describe("rerankSelection — a reranker that hangs (#4963)", () => {
   const candidates = ["alpha", "beta"] as const;
 
-  function ask(deps: UiHandlerDeps, readinessCheck = false): ReturnType<typeof rerankSelection> {
+  function ask(
+    deps: UiHandlerDeps,
+    readinessCheck = false,
+    snapshot?: GatewayConfig,
+  ): ReturnType<typeof rerankSelection> {
     return rerankSelection({
       deps,
       query: "question",
@@ -1095,6 +1100,7 @@ describe("rerankSelection — a reranker that hangs (#4963)", () => {
       topN: candidates.length,
       fallbackMode: "slice-topN",
       readinessCheck,
+      gatewayConfig: snapshot,
     });
   }
 
@@ -1118,6 +1124,64 @@ describe("rerankSelection — a reranker that hangs (#4963)", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("retries after a settings change on the same endpoint and ignores the earlier probe", async () => {
+    const { deps, calls, recover } = hanging();
+    let config = gatewayConfig();
+    let generation = 0;
+    const live: UiHandlerDeps = {
+      ...deps,
+      gatewayConfig: {
+        storagePath: "/runtime/config.json",
+        current: () => config,
+        present: () => true,
+        set: () => undefined,
+        generation: () => generation,
+        verification: () => UNVERIFIED_GATEWAY,
+        recordVerification: () => undefined,
+        verifiedCapability: () => undefined,
+        recordVerifiedCapability: () => undefined,
+        clearVerifiedCapability: () => false,
+      },
+    };
+    try {
+      await ask(live);
+      const probe = deferred<RerankOutcome>();
+      const oldProbe = ask({ ...live, rerankRequest: () => probe.promise }, true);
+      config = { ...config, reranker: { ...rerankerConfig(), timeoutMs: 60_000 } };
+      generation++;
+      await ask(live);
+      expect(calls()).toBe(2);
+      probe.resolve(successfulOutcome([{ index: 0 }]));
+      await oldProbe;
+      await ask(live);
+      expect(calls()).toBe(2);
+
+      config = gatewayConfig();
+      recover();
+      generation++;
+      expect((await ask(live)).diagnostics.status).toBe("applied");
+      expect(calls()).toBe(3);
+    } finally {
+      deps.store.close();
+    }
+  });
+
+  it("keeps a pause when setup probes a different binding of the same model", async () => {
+    const { deps, calls, recover } = hanging();
+    try {
+      await ask(deps);
+      recover();
+      await ask(deps, true, {
+        ...gatewayConfig(),
+        reranker: { ...rerankerConfig(), timeoutMs: 60_000 },
+      });
+      await ask(deps);
+      expect(calls()).toBe(2);
+    } finally {
+      deps.store.close();
+    }
   });
 
   it("holds one answer, not every one after it", async () => {

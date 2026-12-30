@@ -2,12 +2,14 @@
 // holds one answer and not every one after it. A slow reranker that does answer is waited for as
 // long as before: no deadline changes here. After the pause one call asks it again (#4963).
 
+import { isDeepStrictEqual } from "node:util";
 import { CircuitBreaker, systemClock } from "@oscharko-dev/keiko-model-gateway/internal/resilience";
 import { CircuitOpenError, type RerankerConfig } from "@oscharko-dev/keiko-model-gateway";
 
 import type { UiHandlerDeps } from "./deps.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { processServerLogSink } from "./process-log-sink.js";
+import { currentGatewayConfig } from "./redaction-secrets.js";
 
 const SILENT_RERANKER_PAUSE_MS = 5 * 60_000;
 
@@ -19,12 +21,26 @@ export interface SilentRerankerAdmission {
   readonly settle: (ended: "answered" | "unanswered" | "cancelled") => void;
 }
 
-// Keyed by the server instance's environment, which every per-request copy of its deps shares.
-const PAUSES = new WeakMap<object, Map<string, CircuitBreaker>>();
+// A settings save may keep the same model and URL. Rotate the map at admission, so an
+// in-flight call settles only its own generation and no credentials enter the lookup key.
+interface RerankerPauses {
+  readonly generation: number | undefined;
+  readonly breakers: Map<string, CircuitBreaker>;
+}
+
+const PAUSES = new WeakMap<object, RerankerPauses>();
+
+function breakersFor(deps: UiHandlerDeps): Map<string, CircuitBreaker> {
+  const generation = deps.gatewayConfig?.generation();
+  const prior = PAUSES.get(deps.env);
+  if (prior !== undefined && prior.generation === generation) return prior.breakers;
+  const breakers = new Map<string, CircuitBreaker>();
+  PAUSES.set(deps.env, { generation, breakers });
+  return breakers;
+}
 
 function breakerFor(deps: UiHandlerDeps, reranker: RerankerConfig): CircuitBreaker {
-  const known = PAUSES.get(deps.env) ?? new Map<string, CircuitBreaker>();
-  PAUSES.set(deps.env, known);
+  const known = breakersFor(deps);
   const key = `${reranker.baseUrl}\n${reranker.modelId}`;
   const breaker =
     known.get(key) ??
@@ -40,7 +56,11 @@ function breakerFor(deps: UiHandlerDeps, reranker: RerankerConfig): CircuitBreak
 
 /** Forget a pause once the reranker has proved that it answers. */
 export function rerankerAnswers(deps: UiHandlerDeps, reranker: RerankerConfig): void {
-  PAUSES.get(deps.env)?.delete(`${reranker.baseUrl}\n${reranker.modelId}`);
+  const pauses = PAUSES.get(deps.env);
+  if (pauses === undefined || pauses.generation !== deps.gatewayConfig?.generation()) return;
+  // Setup can probe a prospective configuration and readiness can finish after a settings save.
+  if (!isDeepStrictEqual(currentGatewayConfig(deps)?.reranker, reranker)) return;
+  pauses.breakers.delete(`${reranker.baseUrl}\n${reranker.modelId}`);
 }
 
 /** `undefined` while the reranker is paused: the caller keeps the order it already has. */
