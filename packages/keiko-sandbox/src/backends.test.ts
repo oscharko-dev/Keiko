@@ -920,6 +920,27 @@ describe("executionRootSeatbeltEnvironment", () => {
 });
 
 describe("executionRootSystemReadRoots", () => {
+  it.skipIf(process.platform === "win32").each([
+    ["/opt/homebrew", "/usr/local"],
+    ["/usr/local", "/opt/homebrew"],
+  ])(
+    "admits the Node keg library and only the active prefix's dylibs under %s",
+    (prefix, inactive) => {
+      const keg = `${prefix}/Cellar/node/26.13.1`;
+      const roots = executionRootSystemReadRoots(`${keg}/bin/node`);
+      expect(roots).toContain(`${keg}/lib`);
+      const profile = executionRootSeatbeltProfile(
+        { ...plan, filesystem: "execution-root" },
+        roots,
+      );
+      expect(profile).toContain(`(subpath "${keg}/lib")`);
+      const library = (base: string): string =>
+        `(allow file-read-data (regex "^${base}/(Cellar/[^/]+/[^/]+|opt/[^/]+)/lib/[^/]+[.]dylib$"))`;
+      expect(profile).toContain(library(prefix));
+      expect(profile).not.toContain(library(inactive));
+    },
+  );
+
   it.each(["/opt/homebrew", "/usr/local"])(
     "scopes the relocated npm package to the active Homebrew prefix %s",
     (prefix) => {
