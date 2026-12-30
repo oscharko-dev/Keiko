@@ -363,6 +363,10 @@ async function installReadRoutes(
     }
     await route.fulfill(jsonBody(projectBody(fixture)));
   });
+  // The paired status names a draft owner, so the composer reads that owner's empty draft.
+  await page.route("**/api/git/commit-drafts/**", async (route) => {
+    await route.fulfill(jsonBody({ text: "", revision: 0 }));
+  });
   await page.route("**/api/git/branches**", async (route) => {
     await route.fulfill(jsonBody(branchBody(fixture)));
   });
