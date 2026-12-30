@@ -17,9 +17,15 @@ import {
   resetBrowserStreamCapacityForTests,
 } from "./browser-stream-capacity";
 import { reportClientDiagnostic } from "./client-diagnostics";
+import { refusedRead } from "./session-read-recovery";
 import { openChatTurnLane, sendChatTurn } from "./chat-turn-transport";
 
 vi.mock("./client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));
+
+vi.mock("./session-read-recovery", () => ({
+  readsHeld: (): boolean => false,
+  refusedRead: vi.fn(),
+}));
 
 const TURN_PATH = "/api/desktop/chat";
 
@@ -66,6 +72,27 @@ async function sentTurns(count: number, url = TURN_PATH): Promise<void> {
 }
 
 describe("one connection for every Chat turn", () => {
+  it("repairs a refused page read without sending a turn twice", async () => {
+    const open = server.pageAnswer;
+    server.pageAnswer = vi
+      .fn()
+      .mockReturnValueOnce(
+        Response.json({ error: { code: "BROWSER_SESSION_REQUIRED" } }, { status: 401 }),
+      )
+      .mockImplementation(open);
+    vi.mocked(refusedRead).mockImplementationOnce(({ send }) => send());
+    const send = server.turnAnswer;
+    server.turnAnswer = (sent): Response | Promise<Response> =>
+      sent.headers.has(CHAT_TURN_PAGE_HEADER) ? send(sent) : Response.json({ direct: true });
+
+    const answer = sendChatTurn(TURN_PATH, turn("restored"));
+    await sentTurns(1);
+    expect(server.of(CHAT_TURN_PAGE_PATH)).toHaveLength(2);
+    expect(server.of(TURN_PATH)).toHaveLength(1);
+    server.answer("restored", 200, "{}");
+    await expect((await answer).json()).resolves.toEqual({});
+  });
+
   it("carries five buffered turns on one page stream and gives it back afterwards", async () => {
     const keys = ["turn-1", "turn-2", "turn-3", "turn-4", "turn-5"];
     const answers = keys.map((key) => sendChatTurn(TURN_PATH, turn(key)));

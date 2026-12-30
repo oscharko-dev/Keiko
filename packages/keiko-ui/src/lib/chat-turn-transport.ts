@@ -26,6 +26,7 @@ import { admitDirectBrowserStreamAsync } from "./browser-stream-capacity";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { clientErrorEvidence } from "./client-error-evidence";
 import { bffFailure } from "./api";
+import { sessionRead } from "./inflight-reads";
 import { bffRequestErrorKind } from "./http";
 import { takeSseFrames } from "./workbench-stream-multiplexer";
 
@@ -291,7 +292,8 @@ class ChatTurnPage {
       this.silentChecks += 1;
       if (this.silentChecks >= SILENT_CHECKS_MAX) this.close();
     }, LIVENESS_CHECK_MS);
-    const response = await fetch(CHAT_TURN_PAGE_PATH, {
+    // Only the page GET can be replayed after recovery. A turn may already have reached the server.
+    const response = await sessionRead(CHAT_TURN_PAGE_PATH, {
       cache: "no-store",
       headers: {
         Accept: "text/event-stream",
