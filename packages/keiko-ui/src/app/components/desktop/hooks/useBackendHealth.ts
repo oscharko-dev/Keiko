@@ -135,6 +135,7 @@ async function readBackendHealth(poll: HealthPoll, publish: PublishHealth): Prom
         : { state: "loaded", health, ...(report === undefined ? {} : { report }) },
     );
   } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return;
     if (!poll.cancelled) recordHealthReadFailure(poll, publish, error, correlationId);
   } finally {
     poll.inFlight = false;

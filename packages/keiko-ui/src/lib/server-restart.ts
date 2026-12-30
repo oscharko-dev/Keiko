@@ -50,6 +50,7 @@ async function currentInstance(): Promise<string | undefined> {
     const { instanceId } = await fetchHealth();
     return isServerInstanceId(instanceId) ? instanceId : undefined;
   } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return undefined;
     reportClientDiagnostic("Server instance could not be read.", {
       errorKind: bffRequestErrorKind(error),
     });
