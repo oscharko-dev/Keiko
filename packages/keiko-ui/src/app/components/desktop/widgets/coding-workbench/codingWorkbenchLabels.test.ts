@@ -2323,6 +2323,25 @@ describe("a model that still needs setting up (#4848)", () => {
     } satisfies CodingWorkbenchRuntimeState;
   }
 
+  it("names an unqualified runtime when the source already verifies the model", () => {
+    const state: CodingWorkbenchRuntimeState = {
+      ...firstStart("runtime-unqualified"),
+      source: ready({
+        runtimePreference: "managed-gateway" as const,
+        modelSource: "keiko-model-gateway" as const,
+        runtimeSource: "keiko-sidecar" as const,
+        available: true,
+        verification: "verified" as const,
+      }),
+    };
+    expect(visibleAlert(state, t, false, null, null, null, ACTIVATE)).toBe(
+      "codingWorkbench.alert.runtimeUnqualified",
+    );
+    expect(readinessAttentionFacts(state, t, "activate-model")).toContain(
+      "codingWorkbench.announcement.runtime.unavailable",
+    );
+  });
+
   it("raises no alert and blocks Start with the setup step's own sentence", () => {
     const state = firstStart("runtime-unqualified");
     expect(visibleAlert(state, t, false, null, null, null, ACTIVATE)).toBeNull();
