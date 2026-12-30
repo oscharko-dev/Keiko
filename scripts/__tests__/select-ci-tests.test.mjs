@@ -7,6 +7,7 @@ import { resolveHostExecutable } from "../lib/host-executable.mjs";
 
 import { changedPaths, resolveVerdict } from "../check-documentation-only-change.mjs";
 import { runSelector } from "../select-ci-tests.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 function write(root, path, text) {
   const file = join(root, path);
@@ -31,7 +32,7 @@ function fixture(root, version, path = "packages/keiko-editor/src/range.ts") {
         `core.hooksPath=${hooks}`,
         ...args,
       ],
-      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      { env: gitFixtureEnv(), cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     ).trim();
   const manifest = (name, dependencyFields) => JSON.stringify({ name, ...dependencyFields });
   const rootManifest = (version) => JSON.stringify({ version, workspaces: ["packages/*"] });
