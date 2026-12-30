@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "e70b00c014afd713034e66c2b2e51b48194aa4de1088b2a680c6fb64af7477c4",
+    "catalogDigest": "60c4efde9197551e96ea1b634d251063f688a66616b6c3ac0b7b6a444442d4b0",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -11271,8 +11271,8 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.expired.observation"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:230",
-        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:374"]
+        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:232",
+        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:376"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -11891,8 +11891,8 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.proof.refused.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:293",
-        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:335"]
+        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:295",
+        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:337"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -11970,8 +11970,8 @@
         "failureClasses": ["coding-app-session-rotation"],
         "proofIds": ["coding-app-session.rotation.state.observation"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:255",
-        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:285"]
+        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:257",
+        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:287"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -12195,7 +12195,7 @@
         "proofIds": ["coding-app-session.window-grant.state.observation"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-app-session/windowGrants.ts:36",
-        "emitterSites": ["packages/keiko-server/src/coding-app-session/windowGrants.ts:141"]
+        "emitterSites": ["packages/keiko-server/src/coding-app-session/windowGrants.ts:143"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -155666,7 +155666,7 @@
     {
       "op": "indexing.source.refresh-turn",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/pod-refresh-turn.ts:118",
+      "site": "packages/keiko-local-knowledge/src/indexing/pod-refresh-turn.ts:120",
       "package": "keiko-local-knowledge"
     },
     {
@@ -158098,7 +158098,7 @@
     {
       "op": "coding-app-session.expired",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:233",
+      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:235",
       "package": "keiko-server"
     },
     {
@@ -158165,7 +158165,7 @@
     {
       "op": "coding-app-session.proof.refused",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:296",
+      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:298",
       "package": "keiko-server"
     },
     {
@@ -158177,7 +158177,7 @@
     {
       "op": "coding-app-session.rotation.state",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:258",
+      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:260",
       "package": "keiko-server"
     },
     {
