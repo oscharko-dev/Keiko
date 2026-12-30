@@ -475,6 +475,45 @@ describe("embedChunkBatch — transient-failure retry", () => {
     return chunk;
   }
 
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, 0.5])(
+    "defaults malformed retry options %s after a transient failure",
+    async (invalid) => {
+      const delays: number[] = [];
+      let attempts = 0;
+      const adapter = scriptedAdapter({
+        responder: (req) => {
+          attempts += 1;
+          if (attempts === 1) return { ok: false, kind: "timeout" };
+          return {
+            ok: true,
+            value: {
+              vector: deterministicVector(req.input, DEFAULT_EMBEDDING.vectorDimensions),
+              modelId: DEFAULT_EMBEDDING.modelId,
+            },
+          };
+        },
+      });
+      const result = await embedChunkBatch([firstChunk()], {
+        adapter,
+        store: fixture.store,
+        pinnedIdentity: DEFAULT_EMBEDDING,
+        concurrency: 1,
+        now: fixedClock(),
+        idSource: fixedIds("storage"),
+        retry: {
+          maxRetries: invalid,
+          baseDelayMs: invalid,
+          sleep: (ms) => {
+            delays.push(ms);
+            return Promise.resolve();
+          },
+        },
+      });
+      expect(result.errors).toEqual([]);
+      expect(delays).toEqual([500]);
+    },
+  );
+
   it("retries a transient failure and succeeds on the next attempt", async () => {
     const attempts = new Map<string, number>();
     const adapter = scriptedAdapter({

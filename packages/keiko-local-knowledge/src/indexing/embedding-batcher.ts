@@ -291,10 +291,14 @@ interface ResolvedRetry {
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
+function retryOption(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+}
+
 function resolveRetry(retry: EmbedBatchOptions["retry"]): ResolvedRetry {
   return {
-    maxRetries: retry?.maxRetries ?? DEFAULT_EMBED_MAX_RETRIES,
-    baseDelayMs: retry?.baseDelayMs ?? DEFAULT_EMBED_BASE_DELAY_MS,
+    maxRetries: retryOption(retry?.maxRetries, DEFAULT_EMBED_MAX_RETRIES),
+    baseDelayMs: retryOption(retry?.baseDelayMs, DEFAULT_EMBED_BASE_DELAY_MS),
     sleep: retry?.sleep ?? defaultSleep,
   };
 }
