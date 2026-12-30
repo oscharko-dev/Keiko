@@ -1678,6 +1678,7 @@ describe("GitHub tool receipts in Chat history", () => {
         nextPage: 2,
         truncated: true,
       }),
+      POD_ID,
     );
     const card = within(screen.getByRole("region", { name: "Changed files" }));
     expect(card.getByText("Only this page is shown. More results are available.")).toBeVisible();
@@ -2442,6 +2443,8 @@ describe("GitHub tool receipts in Chat history", () => {
     const hint = OPTIONAL_WIDGET_EN_MESSAGES["githubResults.morePagesAsk"];
     const withoutPod = renderTranscript(exchange);
     expect(screen.getByText(hint)).toBeVisible();
+    // One notice: without a button the hint already says that only this page is shown.
+    expect(screen.getAllByText(/More results are available/u)).toHaveLength(1);
     expect(screen.queryByText(/github\.pull-request-files|github-continue:/u)).toBeNull();
     withoutPod.unmount();
 
