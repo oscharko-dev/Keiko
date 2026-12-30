@@ -205,6 +205,24 @@ describe("OpenAiAdapter overflow classification of hostile bodies", () => {
     return { error, ms: performance.now() - started };
   }
 
+  it.each(["context deadline exceeded", "upstream context canceled: deadline exceeded"])(
+    "keeps a deadline refusal as a provider error at HTTP 400: %s",
+    async (message) => {
+      const { error } = await failureOf(message);
+      expect(error).toBeInstanceOf(ProviderError);
+      expect(error).not.toBeInstanceOf(ContextOverflowError);
+    },
+  );
+
+  it.each([
+    "context size limit exceeded",
+    "context length of 8192 tokens was exceeded",
+    "context_length_limit_exceeded",
+  ])("recognizes an exceeded context bound in %s", async (message) => {
+    const { error } = await failureOf(message);
+    expect(error).toBeInstanceOf(ContextOverflowError);
+  });
+
   it("classifies an overflow followed by a huge digit run without stalling", async () => {
     const { error, ms } = await failureOf(`context window exceeded: ${"7".repeat(64_000)}`);
     expect(error).toBeInstanceOf(ContextOverflowError);

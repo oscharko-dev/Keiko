@@ -1489,11 +1489,12 @@ function errorSignal(payload: unknown): string {
 // "max_tokens=N cannot be greater than max_model_len=M"; Anthropic says "prompt is too long",
 // llama.cpp "exceeds the available context size", TGI "`max_new_tokens` must be <= N" — each an
 // overflow like any other, and each a form REPORTED_CONTEXT_WINDOW_PATTERNS reads the window from.
-// llama.cpp names the class in `type` (`exceed_context_size_error`) and the window in `n_ctx`. The
-// exceed clause is bounded on one line: an open `.*` rescans the whole remainder from every
-// occurrence of "context".
+// llama.cpp names the class in `type` (`exceed_context_size_error`) and the window in `n_ctx`.
+// A deadline can expire independently of prompt size, even on a client error. Require a
+// context limit or an adjacent overflow verb before asking the caller to compact.
 const CONTEXT_OVERFLOW_SIGNALS: readonly RegExp[] = [
-  /context[_ -]?length[_ -]?exceeded|context window|context[^\n]{0,120}exceed|maximum context/,
+  /context[_ -]?length[_ -]?exceeded|context window|maximum context/,
+  /context[_ -](?:length|size|limit|tokens?)(?:\b|_)[^\n]{0,120}exceed|context[_ -]exceed/,
   /too many tokens|prompt (?:is )?too long|context overflow|greater than max_model_len/,
   /available context size|exceed_context_size|max_new_tokens`? must be <=/,
 ];
