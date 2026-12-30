@@ -1,7 +1,7 @@
 /**
  * Hook tests for useCodingWorkbenchRunWorkspace.
  *
- * Regression context (#3381 review): run attribution used to be read from the shell's live
+ * Regression context: run attribution used to be read from the shell's live
  * workspace pointer. The server binds a run to the pointer it reads synchronously when Start
  * arrives and then awaits runtime startup, so the response's `runId` can land after the operator
  * moved that pointer — at which point every surface that describes the run (composer chips, context
@@ -202,7 +202,7 @@ describe("useCodingWorkbenchRunWorkspace", () => {
     expect(result.current.mismatched).toBe(false);
   });
 
-  // #4698: a root is frozen for a run only from a binding the server bound that run to.
+  // A root is frozen for a run only from a binding the server bound that run to.
   it("never adopts another task's live workspace for a run it did not submit", () => {
     const { result, rerender } = renderRunWorkspace({
       runId: "run-1",
@@ -253,7 +253,7 @@ describe("useCodingWorkbenchRunWorkspace", () => {
   });
 
   // A reopened window reads the workspace pointer and the runtime's projection separately. Where the
-  // projection came second, a run paused for the trust decision never offered it (board #82).
+  // projection came second, a run paused for the trust decision never offered it.
   it("takes the projection and trust target that resolve after the root, in a reopened window", () => {
     const early = { ...WORKSPACE_A, workspace: null, trust: null };
     const { result, rerender } = renderRunWorkspace({
