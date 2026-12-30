@@ -473,6 +473,41 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
 
   // CodeRabbit on #4831: a shared call the gateway answered with a deterministic rejection left the
   // inherited outage streak standing, so one timed-out retry alone tripped the breaker.
+  it("resets the breaker when a retry alone answers midway through the group", async () => {
+    const recorded = recordingAdapter((inputs) => {
+      if (inputs.length > 1) return { ok: false, kind: "invalid-response" };
+      return inputs[0]?.includes("ANSWER") ? undefined : { ok: false, kind: "timeout" };
+    });
+    const files = {
+      ...shortFiles(4),
+      "x-answer.txt": "ANSWER midway.",
+      "y-slow.txt": "Another timeout.",
+      "z-slow.txt": "Last timeout.",
+    };
+    const run = await indexFiles(files, recorded.adapter, { batchSize: 8 });
+    expect(recorded.calls).toEqual([7, 1, 1, 1, 1, 1, 1, 1]);
+    expect(run.vectorsOf("x-answer.txt")).toBe(1);
+    expect(run.failedInJobRow).toBe(6);
+  });
+
+  it("stops the remaining isolation calls when a retry is cancelled", async () => {
+    const controller = new AbortController();
+    const recorded = recordingAdapter((inputs) => {
+      if (inputs.length > 1) return { ok: false, kind: "invalid-response" };
+      if (inputs[0]?.includes("STOP")) controller.abort();
+      return undefined;
+    });
+    const run = await indexFiles(
+      { "a.txt": "First.", "b.txt": "STOP here.", "c.txt": "Never sent alone." },
+      recorded.adapter,
+      { batchSize: 4, signal: controller.signal },
+    );
+    expect(recorded.calls).toEqual([3, 1, 1]);
+    expect(run.vectorsOf("a.txt")).toBe(1);
+    expect(run.vectorsOf("c.txt")).toBe(0);
+    expect(run.events.at(-1)?.kind).toBe("job-cancelled");
+  });
+
   it("resets the inherited outage streak when the gateway answers a shared call", async () => {
     const recorded = recordingAdapter((inputs) => {
       if (inputs.some((input) => input.includes(POISON)))
