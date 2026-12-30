@@ -19,9 +19,13 @@ import {
   verificationSandboxDeps,
   fakeMonitor,
   makeFakeChild,
+  recordingSpawn,
   scriptChildClose,
 } from "./_support.js";
-import { isVerificationReport } from "@oscharko-dev/keiko-contracts/runtime/verification";
+import {
+  DEPENDENCY_INSTALL_LIMITS,
+  isVerificationReport,
+} from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { DEPENDENCY_APPROVED_REGISTRY, DEPENDENCY_INSTALL_ARGS } from "./dependencies.js";
 
 const roots: string[] = [];
@@ -1122,6 +1126,41 @@ describe("runVerification — steps that share the host's tree (#4878)", () => {
     expect(report.results[0]?.status).toBe("skipped");
     expect(report.overallStatus).toBe("failed");
   });
+
+  it.each(["failed", "timed-out"] as const)(
+    "skips the shared-tree step after a %s install",
+    async (state) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+      try {
+        const workspace = makeDependencyWorkspace({ test: "vitest run" });
+        const spawn = recordingSpawn();
+        const installOnly: SpawnFn = (command, args, options) => {
+          if (args[0] !== "install") throw new Error("unexpected verification step");
+          return spawn.fn(command, args, options);
+        };
+        const pending = runVerification(
+          dependencyTestPlan(workspace),
+          testDeps(workspace, installOnly, HOST_STEPS),
+        );
+        if (state === "timed-out") {
+          await vi.advanceTimersByTimeAsync(DEPENDENCY_INSTALL_LIMITS.wallTimeMs);
+          spawn.child.emit("close", null, "SIGTERM");
+        } else {
+          scriptChildClose(spawn.child, { exitCode: 1 });
+        }
+        const report = await pending;
+        expect(spawn.calls()).toHaveLength(1);
+        expect(spawn.calls()[0]?.args[0]).toBe("install");
+        expect(report.dependencies).toMatchObject({ state, consumer: "host-shell" });
+        expectSkippedForMissingDependencies(report.results[0], "test");
+        expect(report.overallStatus).toBe("failed");
+      } finally {
+        kill.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("runs no step on a tree whose install Keiko refused", async () => {
     const workspace = makeDependencyWorkspace({ test: "vitest run" });
