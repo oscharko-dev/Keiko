@@ -4,12 +4,16 @@ import {
   resolveWindowsPowerShellExecutable,
   resolveWindowsSystemDirectory,
 } from "@oscharko-dev/keiko-security";
-import { decodeFrame, processQuery, type UnguardedProcessEntry } from "./windowsProcessTable.js";
-import { hasUnlinkedProcess } from "./windowsForeignProcessEvidence.js";
+import {
+  decodeFrame,
+  processQuery,
+  type UnguardedProcessEntry,
+} from "./coding-runtime/windowsProcessTable.js";
+import { hasUnlinkedProcess } from "./coding-runtime/windowsForeignProcessEvidence.js";
 import {
   reportRuntimeCleanupFailure,
   type RuntimeCleanupContext,
-} from "./codingRuntimeReapEvidence.js";
+} from "./coding-runtime/codingRuntimeReapEvidence.js";
 
 export interface VerificationOwner {
   readonly pid: number;

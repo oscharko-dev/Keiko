@@ -80,7 +80,7 @@ function loopbackRegistry(request, response) {
   response.end(JSON.stringify({ latest, "dist-tags": { latest } }));
 }
 
-export async function proveUpdateRegression(root) {
+async function proveUpdateRegression(root) {
   if (!root) throw new Error("Supply a built pre-fix checkout");
   const dir = mkdtempSync(join(tmpdir(), "keiko-gateway-control-"));
   const server = createServer(loopbackRegistry);

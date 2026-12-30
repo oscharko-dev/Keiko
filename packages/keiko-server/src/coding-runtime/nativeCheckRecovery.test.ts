@@ -5,7 +5,7 @@ import { processServerLogSink } from "../process-log-sink.js";
 import { rewindSchemaFixture } from "../store/legacySchemaTestFixture.js";
 import { runMigrations } from "../store/schema.js";
 import { createCodingRuntimeRunStore } from "./codingRuntimeSnapshotStore.js";
-import * as host from "./nativeCheckOwner.js";
+import * as host from "../nativeCheckOwner.js";
 
 afterEach(() => {
   vi.restoreAllMocks();

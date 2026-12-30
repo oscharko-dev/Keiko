@@ -854,11 +854,11 @@ async function runWithCleanup(
   const outcome = await captureLinuxGatewayRun(run);
   let failure: ErrorOptions | undefined;
   for (const cleanup of steps) {
-    try {
+    const step = await captureLinuxGatewayRun(async () => {
       await cleanup();
-    } catch (cause: unknown) {
-      failure ??= { cause };
-    }
+      return 0;
+    });
+    if (step.kind === "failed") failure ??= { cause: step.error };
   }
   if (outcome.kind === "failed") {
     if (
