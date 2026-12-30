@@ -49,6 +49,12 @@ describe("memoriesUsedInAnswer", () => {
     ).toEqual(["used"]);
   });
 
+  it("requires a whole repeated token before a bare Forget can target a recalled fact", () => {
+    const memories = [blockEntry("db", "我爱Postgres")];
+    expect(used(memories, "我用Postgres")).toEqual([]);
+    expect(used(memories, "我爱Postgres")).toEqual(["db"]);
+  });
+
   it("allows a short identity answer when the memory has few distinctive tokens", () => {
     expect(used([blockEntry("name", "My name is Paul.")], "Paul")).toEqual(["name"]);
   });
