@@ -28,6 +28,7 @@ import type {
 import type { CodingRunToolAuthority, CodingRunToolRelayDeps } from "./codingRunToolRelay.js";
 import {
   addProjectFact,
+  mismatchedTopic,
   closeMemoryFixtures,
   PROJECT_FACT_BODY,
   PROJECT_FACT_ID,
@@ -147,6 +148,7 @@ describe("MemoriaViva recall in a native Coding run", () => {
   async function deliversByShortName(
     question: string,
     body: string | readonly string[],
+    withScores = false,
   ): Promise<void> {
     const vault = vaultWithProjectFact("/repo");
     addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
@@ -163,6 +165,7 @@ describe("MemoriaViva recall in a native Coding run", () => {
     );
     addProjectFact(vault, "/repo", "mem-go-label-de" as MemoryId, 'Das Symbol ist "Go".');
     const port = createCodingRuntimeProjectMemoryPort({
+      recallScores: withScores ? mismatchedTopic : undefined,
       wordBackground: () => messageWordBackground(),
       vault,
       evidenceStore: createInMemoryEvidenceStore(),
@@ -397,18 +400,15 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["We use Go as the project's programming language.", []],
   ])("never delivers a memory by a short name alone in %s", deliversByShortName);
 
-  // Known failures until #4859: only the meaning tells Go, the board game, from Go, the language, and
-  // these questions share the rarely written "uses" with "Go uses isolated sockets.". The expectation
-  // stays the correct one; once #4859 lands they pass and the marker has to come off.
-  it.fails.each([
+  it.each([
     [
       "Explain how the Go board game uses black stones in this project. Check Prettier.",
       PROJECT_FACT_BODY,
     ],
     ["Our project uses Go as a language-learning game. Check Prettier.", PROJECT_FACT_BODY],
   ])(
-    "#4859 known failure: never delivers a memory by a short name alone in %s",
-    deliversByShortName,
+    "uses the semantic floor and never delivers a memory by a short name alone in %s",
+    async (question, expected) => deliversByShortName(question, expected, true),
   );
 
   it("joins native recall selection and delivery by the originating run and invocation", async () => {
@@ -497,6 +497,7 @@ describe("MemoriaViva recall in a native Coding run", () => {
       completeness: expected.completeness,
       count: 1,
       wordEvidence: "read",
+      scoredCount: 0,
       selectedCount: 1,
       belowThresholdCount: 0,
       budgetOmittedCount: 0,

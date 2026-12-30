@@ -639,6 +639,8 @@ interface StrictFloorInput {
   readonly superseded: ReadonlyMap<MemoryId, readonly string[]>;
   // The words most of the candidates state, so they name no topic (#4205 L5).
   readonly commonWords: CommonWords;
+  /** A scored Coding candidate must clear its model's floor even when words overlap. */
+  readonly scored?: ReadonlyMap<MemoryId, number> | undefined;
 }
 
 // The text of a memory the strict floor reads: a Coding memory's source parts, else its statement
@@ -659,6 +661,15 @@ function sharedWords(input: StrictFloorInput, memoryId: MemoryId): number {
   );
 }
 
+function semanticMatch(input: StrictFloorInput, entry: IncludedMemory): boolean {
+  if (entry.subscores.semantic <= 0) return false;
+  const versions = input.request.scoredVersions;
+  return (
+    versions === undefined ||
+    versions.get(entry.memoryId) === input.candidates.get(entry.memoryId)?.updatedAt
+  );
+}
+
 // The strict floor of #4228: only a memory the question is about is retrieved. The standing
 // profile carries standing facts to every answer, so no record-derived signal is exempt here, and
 // a profile fact needs the question's own words (see standingProfileIds).
@@ -671,8 +682,10 @@ function applyStrictRelevanceFloor(
   const kept: IncludedMemory[] = [];
   const omitted: OmittedMemory[] = [];
   for (const entry of ranked) {
-    const semantic = entry.subscores.semantic > 0 && profileIds?.has(entry.memoryId) !== true;
-    if (semantic || sharedWords(input, entry.memoryId) >= minShared) kept.push(entry);
+    const semantic = semanticMatch(input, entry) && profileIds?.has(entry.memoryId) !== true;
+    const lexical =
+      !input.scored?.has(entry.memoryId) && sharedWords(input, entry.memoryId) >= minShared;
+    if (semantic || lexical) kept.push(entry);
     else omitted.push({ memoryId: entry.memoryId, reason: "below-threshold" });
   }
   return { ranked: kept, omitted };
@@ -724,13 +737,18 @@ export function poolWordsInScopes(
 function applyRelevanceFloor(
   ranked: readonly IncludedMemory[],
   request: MemoryRetrievalRequest,
-  pool: { readonly candidates: readonly MemoryRecord[]; readonly commonWords: CommonWords },
+  pool: {
+    readonly candidates: readonly MemoryRecord[];
+    readonly commonWords: CommonWords;
+    readonly scored?: ReadonlyMap<MemoryId, number> | undefined;
+  },
   superseded: () => ReadonlyMap<MemoryId, readonly string[]>,
 ): ThresholdStep {
   if (request.strictRelevanceFloor === true) {
     return applyStrictRelevanceFloor(ranked, {
       request,
       candidates: new Map(pool.candidates.map((record) => [record.id, record])),
+      scored: pool.scored,
       superseded: superseded(),
       commonWords: pool.commonWords,
     });
@@ -767,10 +785,12 @@ function applyRelevanceFloor(
 
 function requestWithSemanticFloor(
   request: MemoryRetrievalRequest,
-  semanticById: ReadonlyMap<MemoryId, number> | undefined,
-  semanticMinScore: number,
+  floor: number,
 ): MemoryRetrievalRequest {
-  return semanticById === undefined ? request : { ...request, semanticById, semanticMinScore };
+  const semanticById = semanticScoresAboveFloor(request.semanticById, floor);
+  return semanticById === undefined
+    ? request
+    : { ...request, semanticById, semanticMinScore: floor };
 }
 
 function buildRankQuery(
@@ -869,20 +889,19 @@ export function retrieveMemoryContext(
   }
   const { deduped, filtered } = fetchAndFilter(port, request, resolved);
   const edgesByMemory = buildEdgesIndex(port, filtered.candidates);
-  const semanticById = semanticScoresAboveFloor(request.semanticById, resolved.semanticMinScore);
-  const relevanceRequest = requestWithSemanticFloor(
-    request,
-    semanticById,
-    resolved.semanticMinScore,
-  );
+  const relevanceRequest = requestWithSemanticFloor(request, resolved.semanticMinScore);
   const commonWords = poolWords(filtered.candidates, request).isCommon;
-  const rankQuery = buildRankQuery(request, resolved, semanticById, commonWords);
+  const rankQuery = buildRankQuery(request, resolved, relevanceRequest.semanticById, commonWords);
   const ranked = rankMemories(
     filtered.candidates,
     rankQuery,
     edgesByMemory === undefined ? {} : { edgesByMemory },
   );
-  const pool = { candidates: filtered.candidates, commonWords };
+  const pool = {
+    candidates: filtered.candidates,
+    commonWords,
+    scored: request.strictRelevanceProfile === "coding" ? request.semanticById : undefined,
+  };
   const thresholded = applyRelevanceFloor(ranked, relevanceRequest, pool, () =>
     supersededBodies(
       port,

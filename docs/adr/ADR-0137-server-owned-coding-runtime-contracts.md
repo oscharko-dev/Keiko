@@ -4094,15 +4094,15 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   substantive text, including a decision's stored reason. A word the person writes in more than
   one of ten of their own Chat messages (and at least three) names no topic, and with fewer than 50
   of their messages a shared word alone is no evidence, so recall fails toward nothing (#4841); no
-  list of any language decides it. Until Coding recall reads the semantic match (#4859), a rarely
-  written word that two meanings share still qualifies. A name below three characters, such as `CI`, `DB` or `Go`, is never
+  list of any language decides it. On demand, the conversation retrieval gate checks the exact question, the
+  configured recipient and the current capture policy. For each compatible scored fact, a score below
+  the model's floor vetoes a word match (#4859). An unscored fact still needs informative words.
+  A name below three characters, such as `CI`, `DB` or `Go`, is never
   evidence on its own. Its meaning depends on the sentence around it, and no field of a record states
   that meaning. Reading it from the wording was tried and rejected: each reviewed version delivered
   an unrelated memory or lost the right one for some ordinary sentence. "Explain CI" therefore finds
   nothing by word overlap.
-  "Explain the CI deployment" finds the memory by its longer word. Coding recall passes no
-  semantic scores to retrieval, so an embedder configured elsewhere does not change this.
-  Retrieval decides validity before its bounded read (one window of records valid at its clock,
+  "Explain the CI deployment" finds the memory by its longer word. Retrieval decides validity before its bounded read (one window of records valid at its clock,
   one of expired records read only to omit them), and semantic recall reads only the valid window.
   "Valid at" is one vault condition, started and not ended, so a memory that starts later or has
   ended never takes a place in a bounded window. The answer is fitted whole entry

@@ -5,6 +5,7 @@ import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { auditRunIdFor } from "../memory-audit-handler.js";
 import {
   addProjectFact,
+  mismatchedTopic,
   closeMemoryFixtures,
   PROJECT_FACT_BODY,
   PROJECT_FACT_ID,
@@ -120,8 +121,10 @@ describe("memories a Coding run used", () => {
   function portFor(
     vault: ReturnType<typeof vaultWithProjectFact>,
     enabled: () => boolean,
+    withScores = false,
   ): ReturnType<typeof createCodingRuntimeProjectMemoryPort> {
     return createCodingRuntimeProjectMemoryPort({
+      recallScores: withScores ? mismatchedTopic : undefined,
       wordBackground: () => messageWordBackground(),
       vault,
       evidenceStore: createInMemoryEvidenceStore(),
@@ -239,6 +242,7 @@ describe("memories a Coding run used", () => {
   async function recallsByShortName(
     question: string,
     expected: string | readonly string[],
+    withScores = false,
   ): Promise<void> {
     const vault = vaultWithProjectFact("/repo");
     addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
@@ -254,7 +258,7 @@ describe("memories a Coding run used", () => {
       "Go is a module indicator.",
     );
     addProjectFact(vault, "/repo", "mem-go-label-de" as MemoryId, 'Das Symbol ist "Go".');
-    const recalled = await portFor(vault, () => true).recallForRun?.({
+    const recalled = await portFor(vault, () => true, withScores).recallForRun?.({
       runId: "run-short-topic-precision",
       taskIntent: question,
       scopes,
@@ -471,16 +475,16 @@ describe("memories a Coding run used", () => {
     ["We use Go as the project's programming language.", []],
   ])("never recalls a memory by a short name alone in %s", recallsByShortName);
 
-  // Known failures until #4859: only the meaning tells Go, the board game, from Go, the language, and
-  // these questions share the rarely written "uses" with "Go uses isolated sockets.". The expectation
-  // stays the correct one; once #4859 lands they pass and the marker has to come off.
-  it.fails.each([
+  it.each([
     [
       "Explain how the Go board game uses black stones in this project. Check Prettier.",
       PROJECT_FACT_ID,
     ],
     ["Our project uses Go as a language-learning game. Check Prettier.", PROJECT_FACT_ID],
-  ])("#4859 known failure: never recalls a memory by a short name alone in %s", recallsByShortName);
+  ])(
+    "uses the semantic floor and never recalls a memory by a short name alone in %s",
+    async (question, expected) => recallsByShortName(question, expected, true),
+  );
 
   it("matches a question by the words of a decision's delivered reason", async () => {
     const vault = vaultWithProjectFact("/repo");
@@ -1524,7 +1528,7 @@ describe("CodingRunMemoryLedger", () => {
   });
 });
 
-// #4841: Coding recall has no semantic score, so how the person writes decides which shared words
+// When a candidate has no semantic score, how the person writes decides which shared words
 // are evidence; with too little history a shared word alone recalls nothing.
 describe("Coding recall over the person's message background", () => {
   const scopes = codingRuntimeProjectMemoryScopes("/repo");
@@ -1547,6 +1551,56 @@ describe("Coding recall over the person's message background", () => {
       scopes,
     });
     expect(recalled?.includedMemoryIds).toEqual([PROJECT_FACT_ID]);
+  });
+
+  it("discards a semantic match if the person replaces the fact during scoring", async () => {
+    const vault = vaultWithProjectFact("/repo");
+    const port = createCodingRuntimeProjectMemoryPort({
+      wordBackground: emptyWordBackground,
+      vault,
+      evidenceStore: createInMemoryEvidenceStore(),
+      redactString: (value) => value,
+      recallScores: async () => {
+        const original = vault.getMemory(PROJECT_FACT_ID);
+        if (original === undefined) throw new Error("Missing fact");
+        await Promise.resolve();
+        vault.updateMemory(PROJECT_FACT_ID, { body: "A different decision." }, original.updatedAt);
+        return {
+          semanticById: new Map([[PROJECT_FACT_ID, 0.9]]),
+          semanticMinScore: 0.4,
+          scoredVersions: new Map([[PROJECT_FACT_ID, original.updatedAt]]),
+        };
+      },
+    });
+    const answer = await port.recallForRun?.({
+      runId: "run-edited",
+      taskIntent: "Which formatter?",
+      scopes,
+    });
+    expect(answer?.includedMemoryIds).toEqual([]);
+  });
+
+  it("uses the calibrated score even for a cold recall, and never embeds the start context", async () => {
+    const recallScores = vi.fn(() =>
+      Promise.resolve({
+        semanticById: new Map([[PROJECT_FACT_ID, 0.4]]),
+        semanticMinScore: 0.4,
+      }),
+    );
+    const port = createCodingRuntimeProjectMemoryPort({
+      wordBackground: emptyWordBackground,
+      vault: vaultWithProjectFact("/repo"),
+      evidenceStore: createInMemoryEvidenceStore(),
+      redactString: (value) => value,
+      recallScores,
+    });
+    const request = { runId: "run-scored", taskIntent: "Which formatter?", scopes };
+    await port.getContextForRun(request);
+    expect(recallScores).not.toHaveBeenCalled();
+    const answer = await port.recallForRun?.(request);
+    expect(recallScores).toHaveBeenCalledExactlyOnceWith(request);
+    expect(answer?.scoredCount).toBe(1);
+    expect(answer?.includedMemoryIds).toEqual([PROJECT_FACT_ID]);
   });
 
   it("recalls nothing on shared words alone before the history is large enough (cold start)", async () => {

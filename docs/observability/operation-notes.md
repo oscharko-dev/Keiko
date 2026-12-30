@@ -1896,7 +1896,8 @@ names or documents.
 `recall` with the `count` of memories it returned (never their ids or text) and `wordEvidence`
 (`read` when the person's message history was large enough for a shared word to count, `too-small`
 when it was not, `unavailable` when the counts could not be read, with a diagnostic under the same
-correlation id), and `unbind`. On-demand selection records `belowThresholdCount` for candidates
+correlation id), and `unbind`. On-demand selection records `scoredCount` for candidates with a semantic score,
+`belowThresholdCount` for candidates
 rejected by the relevance floor, `budgetOmittedCount` for context budget omissions, and `selectedCount`
 before the delivery checks and response fitting. The returned `count` can therefore be smaller.
 A refused recall carries no `wordEvidence`. A refused

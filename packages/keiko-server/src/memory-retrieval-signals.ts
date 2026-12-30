@@ -493,6 +493,8 @@ export function conversationFusionMode(deps: UiHandlerDeps): RankingFusionMode {
 }
 
 export interface ConversationRetrievalSignals {
+  /** Vault revisions observed before the query left for the embedding provider. */
+  readonly scoredVersions?: ReadonlyMap<MemoryId, number>;
   readonly semanticById?: ReadonlyMap<MemoryId, number> | undefined;
   // The semantic floor of the embedding model that produced semanticById; present exactly when
   // semanticById is. Callers hand it to retrieval as semanticMinScore.
@@ -588,7 +590,15 @@ export async function buildConversationRetrievalSignals(
     embeddingById: embeddingSignals.embeddingById,
     ...(embeddingSignals.mmrLambda !== undefined ? { mmrLambda: embeddingSignals.mmrLambda } : {}),
     ...(semantic !== undefined
-      ? { semanticById: semantic.byId, semanticMinScore: semantic.minScore }
+      ? {
+          semanticById: semantic.byId,
+          semanticMinScore: semantic.minScore,
+          scoredVersions: new Map(
+            candidates
+              .filter(({ id }) => semantic.byId.has(id))
+              .map(({ id, updatedAt }) => [id, updatedAt]),
+          ),
+        }
       : {}),
   };
 }

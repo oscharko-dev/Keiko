@@ -158,6 +158,7 @@ export interface CodingRuntimeProjectMemoryRequest {
   readonly runId: string;
   readonly invocationId?: string;
   readonly taskIntent: string;
+  readonly signal?: AbortSignal | undefined;
   readonly scopes: readonly MemoryScope[];
 }
 
@@ -186,6 +187,7 @@ export interface CodingRuntimeProjectMemoryContext extends MemoryWorkflowContext
    * for a shared word to count, `too-small` when only a semantic match could recall (cold start),
    * `unavailable` when the counts could not be read, so no word counted either.
    */
+  readonly scoredCount?: number | undefined;
   readonly wordEvidence?: "read" | "too-small" | "unavailable" | undefined;
 }
 
