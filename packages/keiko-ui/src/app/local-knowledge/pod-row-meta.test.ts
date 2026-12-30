@@ -37,6 +37,18 @@ describe("rowRunMeta", () => {
     );
   });
 
+  it("names a measured search model wait in place of the estimate", () => {
+    const input = {
+      kind: "processing",
+      run: run({ searchModelWaitMs: 12000 }),
+      documents: "",
+      remainingMs: MIN,
+      ...WHEN,
+    } as const;
+    expect(rowRunMeta(input, en)).toBe("Search model answers slowly · Keiko keeps waiting (12 s)");
+    expect(rowRunMeta(input, de)).toBe("Suchmodell antwortet langsam · Keiko wartet weiter (12 s)");
+  });
+
   it("says that a pod which is processed again keeps answering", () => {
     const input = {
       kind: "processing",

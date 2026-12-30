@@ -18,6 +18,7 @@ import {
   type LatestIndexingJob,
   type PodReadingCounters,
 } from "@oscharko-dev/keiko-local-knowledge";
+import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
 import { indexingRecoveryState } from "./local-knowledge-store-open.js";
 
 // A closed machine code, never prose: anything else is dropped rather than shown.
@@ -52,6 +53,14 @@ function resumableJobId(job: LatestIndexingJob): string | undefined {
   return indexingRecoveryState(job.capsuleId, job) === "resumable" ? job.id : undefined;
 }
 
+function pendingSearch(
+  job: LatestIndexingJob,
+): Pick<LocalKnowledgeCapsuleRunSummary, "searchModelWaitMs"> {
+  if (job.status !== "running") return {};
+  const wait = localKnowledgeIndexingRegistry.searchModelWaitMs(job.id);
+  return wait === undefined ? {} : { searchModelWaitMs: wait };
+}
+
 function projectJob(
   job: LatestIndexingJob,
   progress: PodReadingCounters | undefined,
@@ -73,6 +82,7 @@ function projectJob(
     ...(lastErrorCode === undefined ? {} : { lastErrorCode }),
     ...(resumeJobId === undefined ? {} : { resumeJobId }),
     ...(largeDocument === undefined ? {} : { largeDocument }),
+    ...pendingSearch(job),
   };
 }
 

@@ -16,7 +16,12 @@ function processingMeta(
   input: Pick<RowMetaInput, "answering" | "remainingMs">,
   t: I18nTranslate,
 ): string | undefined {
-  if (run.status !== "running" || run.totalDocuments <= 0) return undefined;
+  if (run.status !== "running") return undefined;
+  const wait = run.searchModelWaitMs;
+  if (wait !== undefined && Number.isSafeInteger(wait) && wait >= 10000) {
+    return t("localKnowledge.pod.meta.searchModelWait", { seconds: Math.floor(wait / 1000) });
+  }
+  if (run.totalDocuments <= 0) return undefined;
   const current = currentDocumentNumber(finishedDocuments(run), run.totalDocuments);
   const line = t("localKnowledge.pod.meta.runDocument", { current, total: run.totalDocuments });
   const parts = [line];

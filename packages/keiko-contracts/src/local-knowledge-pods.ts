@@ -1252,6 +1252,8 @@ export interface LocalKnowledgeCapsuleRunSummary {
    * say about how long is left. Absent while no large document is under way.
    */
   readonly largeDocument?: LocalKnowledgeRunLargeDocument;
+  /** Elapsed time of the oldest pending embedding request once it has waited ten seconds. */
+  readonly searchModelWaitMs?: number;
 }
 
 export type LocalKnowledgeRunLargeDocument = Pick<

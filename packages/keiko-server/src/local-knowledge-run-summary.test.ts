@@ -102,6 +102,44 @@ function progress(capId: KnowledgeCapsuleId, id: string, phase: "embedding" | "e
   });
 }
 
+it("reports only a live, slow search request of the same job, and clears it on settlement", async () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  try {
+    job(a, "live");
+    job(b, "interrupted");
+    const runs = localKnowledgeIndexingRegistry;
+    runs.start(a);
+    runs.attachJobId(a, "live");
+    const waiting = (): number | undefined => capsuleRunSummaries(store).get(a)?.searchModelWaitMs;
+    clock.mockReturnValue(100_000);
+    expect(waiting()).toBeUndefined();
+    await runs.duringEmbedding(a, async () => {
+      clock.mockReturnValue(109_999);
+      expect(waiting()).toBeUndefined();
+      clock.mockReturnValue(110_000);
+      expect(waiting()).toBe(10_000);
+      expect(capsuleRunSummaries(store).get(b)?.searchModelWaitMs).toBeUndefined();
+      await runs.duringEmbedding(a, () => Promise.resolve());
+      expect(waiting()).toBe(10_000);
+      runs.cancel(a);
+      expect(waiting()).toBeUndefined();
+    });
+    runs.complete(a);
+    runs.start(a);
+    runs.attachJobId(a, "live");
+    await expect(
+      runs.duringEmbedding(a, () => {
+        clock.mockReturnValue(130_000);
+        expect(waiting()).toBe(20_000);
+        return Promise.reject(new Error("provider refused"));
+      }),
+    ).rejects.toThrow("provider refused");
+    expect(waiting()).toBeUndefined();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("reads the latest runs of many Pods with a fixed set of narrow queries", () => {
   job(a, "job-active");
   job(b, "job-a");
