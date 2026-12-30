@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { parsePackageManifestJson } from "./package-manifest-json.js";
 import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import {
   activityLogEvent,
@@ -184,7 +185,9 @@ function readRootPackageName(cwd: string): string | undefined {
   const packageJsonPath = join(cwd, "package.json");
   if (!existsSync(packageJsonPath)) return undefined;
   try {
-    const parsed = JSON.parse(readFileSync(packageJsonPath, "utf8")) as RootPackageJson;
+    const parsed = parsePackageManifestJson(
+      readFileSync(packageJsonPath, "utf8"),
+    ) as RootPackageJson;
     return typeof parsed.name === "string" ? parsed.name : undefined;
   } catch {
     return undefined;

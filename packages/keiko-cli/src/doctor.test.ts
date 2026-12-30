@@ -75,6 +75,20 @@ describe("doctor", () => {
     expect(report.warning).toContain("local build");
   });
 
+  it("recognizes a checkout and its installed version with BOM-prefixed manifests", () => {
+    const root = makeRoot();
+    const installed = writeProjectInstall(root);
+    mkdirSync(join(root, "dist", "cli"), { recursive: true });
+    mkdirSync(join(root, "dist", "ui", "static"), { recursive: true });
+    writeFileSync(join(root, "dist", "cli", "index.js"), "");
+    writeFileSync(join(root, "dist", "ui", "static", "index.html"), "");
+    writeFileSync(join(root, "package.json"), '\uFEFF{"name":"@oscharko-dev/keiko"}');
+    writeFileSync(join(installed, "package.json"), '\uFEFF{"version":"1.0.0"}');
+    const report = collectDoctorReport({ cwd: root });
+    expect(report.localBuildBin).toBe(join(root, "dist", "cli", "index.js"));
+    expect(report.localPackageInstall?.version).toBe("1.0.0");
+  });
+
   it.each([true, false])("launches a project directly with manifest present=%s", (present) => {
     const root = makeRoot();
     const installed = writeProjectInstall(root);

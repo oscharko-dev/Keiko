@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { parsePackageManifestJson } from "./package-manifest-json.js";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 // From the contracts leaf, not the keiko-sdk fat barrel (GEN-PERF-CLI-001).
 import { KEIKO_PRODUCT_VERSION as SDK_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
@@ -60,7 +61,9 @@ export interface DoctorCliDeps {
 function readVersion(packageJsonPath: string): string | undefined {
   if (!existsSync(packageJsonPath)) return undefined;
   try {
-    const parsed = JSON.parse(readFileSync(packageJsonPath, "utf8")) as PackageJsonLike;
+    const parsed = parsePackageManifestJson(
+      readFileSync(packageJsonPath, "utf8"),
+    ) as PackageJsonLike;
     // The manifest is workspace input and its version is printed: no character may steer the terminal.
     return typeof parsed.version === "string" ? printableText(parsed.version) : undefined;
   } catch {

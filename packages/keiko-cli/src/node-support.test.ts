@@ -85,6 +85,15 @@ describe("nodeSupportOf", () => {
 });
 
 describe("the declared range", () => {
+  it("accepts exactly one initial byte order mark", () => {
+    const { root, env } = packageWithRange(">=26");
+    const manifest = join(root, "package.json");
+    writeFileSync(manifest, '\uFEFF{"engines":{"node":">=26"}}');
+    expect(declaredNodeRange(env)).toBe(">=26");
+    writeFileSync(manifest, '\uFEFF\uFEFF{"engines":{"node":">=26"}}');
+    expect(declaredNodeRange(env)).toBeUndefined();
+  });
+
   it("is read from the package's own manifest, not restated", () => {
     const { env } = packageWithRange(">=99.1.0 <100");
     expect(declaredNodeRange(env)).toBe(">=99.1.0 <100");
