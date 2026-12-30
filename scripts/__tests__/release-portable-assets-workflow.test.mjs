@@ -611,10 +611,17 @@ describe("stable release rehearsal on dev", () => {
   });
 
   it("keeps tag identity on stable tags and leaves required checks to the publish handoff", () => {
+    const guard = readFileSync("scripts/check-portable-tag.sh", "utf8");
+    expect(guard).toContain("set -euo pipefail");
+    expect(guard).toContain('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
+    expect(guard).toContain('test "$(git rev-list -n 1 "$RELEASE_TAG")" = "$GITHUB_SHA"');
+    expect(guard).toContain('version.includes("-") || process.env.RELEASE_TAG !== `v${version}`');
     for (const name of ["stage", "release-inputs"]) {
       const job = workflowJob(name);
       const authority = namedStep(job, "Validate stable tag and governed release authority");
       expect(authority.if, `${name} authority`).toContain("startsWith(github.ref, 'refs/tags/v')");
+      expect(authority.env.RELEASE_TAG).toBe("${{ github.ref_name }}");
+      expect(authority.run.trimStart().split("\n")[0]).toBe("bash scripts/check-portable-tag.sh");
       // ADR-0177 D8: the tag build runs beside the commit's CI, so the release-required checks
       // gate the publish handoff after assemble (release-candidate-workflow.test.mjs) instead.
       expect(authority.run).not.toContain("verify-release-required-checks.mjs");

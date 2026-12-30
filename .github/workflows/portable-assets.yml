@@ -6,13 +6,12 @@ run-name: >-
 # Builds and natively smokes the complete portable release on Windows and both macOS architectures.
 # Linux is no longer a release target (#4851, ADR-0183). Every stable artifact receives the
 # mandatory Ed25519 release signature after GitHub assigns immutable release and asset IDs. Apple
-# Developer ID and Microsoft Artifact Signing remain optional
-# defense in depth and are not release gates.
+# Developer ID and Microsoft Artifact Signing remain optional defense in depth.
 
 # A release pull request (one that raises the root package version) builds the release files here too,
 # next to its CI. After the merge the stable tag build takes exactly these files when the tree is
-# identical, and refuses a missing or unusable npm root (ADR-0178 D10). Signing, the attestation of the release
-# assets and publishing stay on the tag.
+# identical, and refuses a missing or unusable npm root (ADR-0178 D10). Signing, attesting the
+# release assets and publishing stay on the tag.
 on:
   pull_request:
     branches:
@@ -319,19 +318,10 @@ jobs:
         if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        # The Windows leg defaults to pwsh; the block
-        # below is bash (a heredoc and $(...) substitutions) and fails to parse there with
-        # "Missing file specification after redirection operator". Pin bash explicitly.
+        # Windows defaults to pwsh. Use the same Bash guard on every platform.
         shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list -n 1 "$RELEASE_TAG")" = "$GITHUB_SHA"
-          node <<'NODE'
-          const { version } = require("./package.json");
-          if (version.includes("-") || process.env.RELEASE_TAG !== `v${version}`) {
-            throw new Error("Portable release staging requires the exact stable package tag.");
-          }
-          NODE
+          bash scripts/check-portable-tag.sh
       # The release workflow authority and the approved runtime inputs are pure file checks of
       # the one tree every leg builds, so each event judges them once (#4810): Core quality for a
       # reviewed dev tree, the release-inputs job for a stable tag and a manual
@@ -465,14 +455,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list -n 1 "$RELEASE_TAG")" = "$GITHUB_SHA"
-          node <<'NODE'
-          const { version } = require("./package.json");
-          if (version.includes("-") || process.env.RELEASE_TAG !== `v${version}`) {
-            throw new Error("Portable release staging requires the exact stable package tag.");
-          }
-          NODE
+          bash scripts/check-portable-tag.sh
           npm run check:release-required-workflows
           npm run check:portable-approvals
       - name: Validate approved runtime inputs
