@@ -1064,8 +1064,13 @@ Expected Memory capability states and salience extraction/capture summaries use 
 real model, vault or vector-index failures retain the failure channel. Shutdown start is info even
 with work in flight; faulted cleanup retains its warning and failure evidence.
 
-`cli.lifecycle.health` ends with the outcome `still-starting` when the UI process lives but has not
-answered in time. The process is left running and keeps its pid file. On Windows each UI process
+`cli.lifecycle.health` counts launch-matched progress observations in `lifeSigns`
+and failed reads in `unreadableSigns` on all detached launches. A verified silent
+start that needs cleanup reports `health-timeout` and follows the stop operations.
+A child that exits reports `process-exited`. A launch kept under tracking because
+it still reports work at the ceiling, its ownership is uncertain or the endpoint
+answers without proving readiness reports `still-starting`. A busy status writes
+its read-only projection through the independent control sink. On Windows each UI process
 holds a private pipe for its whole life, so that a later `keiko start` or `keiko stop` can prove
 that a process id is still this Keiko without PowerShell. `process.started` carries
 `launchWitness: unavailable` when the pipe could not be opened. A forced stop records in

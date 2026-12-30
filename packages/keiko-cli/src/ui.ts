@@ -2168,10 +2168,10 @@ export async function runUiCli(
   }
 }
 
-// #4358, Windows only: while this process loads its code and initialises, it records its startup
+// #4358: while this process loads its code and initialises, it records its startup
 // progress for the launcher that waits on it (ui-startup-progress.ts): every module it loads, every
 // phase below, and the bound of a Windows program that blocks it. Only a launched UI reports: the
-// launcher supplied the launch id it waits on. Other platforms record nothing.
+// launcher supplied the launch id it waits on.
 let startupProgress: UiStartupProgress | undefined;
 let launchWitnessState: "unavailable" | undefined;
 let startupSignState: "reported" | "record-unavailable" | "write-failed" | undefined;
@@ -2183,18 +2183,18 @@ async function beginStartupProgress(
   deps: UiCliDeps,
 ): Promise<void> {
   const launchId = parsed.launchId ?? env[KEIKO_UI_LAUNCH_ID_ENV];
-  if (process.platform !== "win32") return;
   if (deps.createServer !== undefined || launchId === undefined) return;
   startupSignState = "reported";
-  holdLaunchWitness(launchWitnessAddress(currentProcessId(), launchId), () => {
-    launchWitnessState = "unavailable";
-  });
   const progress = beginUiStartupProgress(resolveRuntimeStateDir(cwd, env), launchId, {
     recordFailure: (failure) => {
       if (failure !== "unreadable") startupSignState = failure;
     },
   });
   startupProgress = progress;
+  if (process.platform !== "win32") return;
+  holdLaunchWitness(launchWitnessAddress(currentProcessId(), launchId), () => {
+    launchWitnessState = "unavailable";
+  });
   const { setWindowsProgramObserver } = await loadSecurity();
   setWindowsProgramObserver((boundMs) => {
     progress.announce(boundMs);
@@ -2211,6 +2211,7 @@ function endStartupProgress(): void {
   if (progress === undefined) return;
   startupProgress = undefined;
   progress.stop();
+  if (process.platform !== "win32") return;
   void loadSecurity().then(({ setWindowsProgramObserver }) => {
     setWindowsProgramObserver(undefined);
   });

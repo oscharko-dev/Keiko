@@ -9,7 +9,7 @@ export type LifecycleHealthOutcome =
   | "healthy"
   | "process-exited"
   | "health-timeout"
-  // Windows: the started process lives but reported nothing yet, so it was left to go on starting.
+  // A live launch retained because its activity, identity or responder prevents safe cleanup.
   | "still-starting"
   | "identity-mismatch"
   | "spawn-refused"

@@ -1,8 +1,4 @@
-// #4358: `keiko start` gave the UI process 20 seconds and ended it otherwise. On Windows the first
-// start after an installation needs minutes of code loading under the virus scanner, so a healthy,
-// busy process was ended every time. On Windows the window now bounds a start that makes no
-// progress: it restarts with every startup step the UI process records, and a process that stops
-// making progress is still ended one window later. Every other platform keeps the fixed window.
+// The detached launcher follows real startup steps on every platform.
 import type { ChildProcess } from "node:child_process";
 import { chmodSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,6 +53,8 @@ interface Scenario {
   readonly exitsAtSeconds?: number;
   /** Every read finds a record it cannot read as one (a link at the record's name). */
   readonly unreadable?: boolean;
+  readonly verified?: boolean;
+  readonly survivesStop?: boolean;
   /** The launcher's platform; Windows unless stated. */
   readonly platform?: NodeJS.Platform;
   readonly env?: Record<string, string>;
@@ -102,7 +100,9 @@ async function start(scenario: Scenario): Promise<Start> {
             }),
           )
         : Promise.reject(new Error("connection refused")),
-    isProcessAlive: () => !killed && now < (scenario.exitsAtSeconds ?? Infinity) * 1_000,
+    isProcessAlive: () =>
+      (!killed || scenario.survivesStop === true) &&
+      now < (scenario.exitsAtSeconds ?? Infinity) * 1_000,
     killProcess: () => {
       killed = true;
     },
@@ -114,7 +114,8 @@ async function start(scenario: Scenario): Promise<Start> {
       killed = true;
       return "succeeded";
     },
-    verifyLaunchIdentity: () => true,
+    verifyLaunchIdentity: () => scenario.verified ?? true,
+    launchWitnessHeld: () => Promise.resolve(false),
     sleep: (ms) => {
       now += ms;
       return Promise.resolve();
@@ -159,6 +160,44 @@ function healthEvent(events: readonly SecurityLogEvent[]): SecurityLogEvent | un
 }
 
 describe("keiko start waits on a UI process that shows life", () => {
+  it.each(["win32", "darwin", "linux"] as const)(
+    "finishes the cold start across the quiet runtime check on %s",
+    async (platform) => {
+      // Model the 303 recorded signs and quiet interval before npm runtime activation.
+      const result = await start({
+        platform,
+        sign: (seconds) => {
+          if (seconds < 40) return undefined;
+          if (seconds >= 257) return { token: "304", horizonMs: 0 };
+          return { token: String(Math.min(303, Math.floor((seconds - 40) * 2))), horizonMs: 0 };
+        },
+        healthyFromSeconds: 260,
+      });
+      expect(result.code).toBe(0);
+      expect(result.err).toBe("");
+      expect(result.killed).toBe(false);
+      expect(result.out).toContain("keiko status");
+      expect(result.out).toContain("Keiko UI running");
+      expect(healthEvent(result.events)?.extra).toMatchObject({ outcome: "healthy" });
+    },
+  );
+
+  it("fails on a real exit inside the quiet part of a busy launch", async () => {
+    const result = await start({ sign: workingUntil(191), exitsAtSeconds: 215 });
+    expect(result.code).toBe(1);
+    expect(result.endedAtSeconds).toBeLessThan(217);
+    expect(result.killed).toBe(false);
+    expect(result.record).toBeUndefined();
+    expect(healthEvent(result.events)?.extra).toMatchObject({ outcome: "process-exited" });
+  });
+
+  it("accepts simulated health at the warm Windows first-start time of 155.872 s", async () => {
+    const result = await start({ sign: workingUntil(Infinity), healthyFromSeconds: 155.872 });
+    expect(result.code).toBe(0);
+    expect(result.endedAtSeconds).toBeGreaterThanOrEqual(155.872);
+    expect(result.killed).toBe(false);
+  });
+
   it("reports a UI healthy that needed 208 s to load, far past the 20 s window", async () => {
     const result = await start({ sign: workingUntil(Infinity), healthyFromSeconds: 208 });
     expect(result.code).toBe(0);
@@ -178,15 +217,46 @@ describe("keiko start waits on a UI process that shows life", () => {
     expect(persisted.lifeSigns).toBeGreaterThan(150);
   });
 
-  it("stops waiting one window after the last sign of life, and never ends the process", async () => {
-    const result = await start({ sign: workingUntil(60) });
+  it.each(["linux", "darwin", "win32"] as const)(
+    "stops a verified silent launch on %s and clears tracking only after exit",
+    async (platform) => {
+      const result = await start({ platform, sign: workingUntil(3) });
+      expect(result.code).toBe(1);
+      expect(result.killed).toBe(true);
+      expect(result.record).toBeUndefined();
+      expect(result.err).toContain("did not pass its health check");
+      expect(result.endedAtSeconds).toBeLessThan(28);
+      expect(healthEvent(result.events)?.extra).toMatchObject({ outcome: "health-timeout" });
+    },
+  );
+
+  it("keeps an update pending if cleanup cannot confirm exit", async () => {
+    const result = await start({
+      sign: workingUntil(2),
+      env: { KEIKO_UPDATE_ACTIVATION: "1" },
+      survivesStop: true,
+    });
+    expect(result.code).toBe(76);
+    expect(result.killed).toBe(true);
+    expect(result.record?.pid).toBe(PID);
+    expect(result.err).toContain("did not exit");
+  });
+
+  it("checks again before cleanup when health arrives in the final sleep", async () => {
+    const result = await start({ sign: workingUntil(0), healthyFromSeconds: 20 });
+    expect(result.code).toBe(0);
+    expect(result.killed).toBe(false);
+  });
+
+  it("bounds a stopped counter even after sustained work", async () => {
+    const result = await start({ sign: workingUntil(60), verified: false });
     expect(result.code).toBe(1);
     expect(result.killed).toBe(false);
     expect(result.record?.pid).toBe(PID);
     expect(result.err).toContain("was left running");
-    // Last record at 60 s, window 20 s.
-    expect(result.endedAtSeconds).toBeGreaterThanOrEqual(80);
-    expect(result.endedAtSeconds).toBeLessThan(83);
+    // The 60 changes earn 15 s of extra silence. Reading the frozen token earns nothing.
+    expect(result.endedAtSeconds).toBeGreaterThanOrEqual(95);
+    expect(result.endedAtSeconds).toBeLessThan(98);
     expect(healthEvent(result.events)).toMatchObject({
       level: "warn",
       errorKind: "timeout",
@@ -204,14 +274,14 @@ describe("keiko start waits on a UI process that shows life", () => {
     expect(result.out.split("Keiko is still starting.")).toHaveLength(2);
   });
 
-  it("stops waiting after five minutes without a report, and leaves the process running", async () => {
-    const result = await start({ sign: () => undefined });
+  it("retains tracking when ownership cannot be proven after the silent window", async () => {
+    const result = await start({ sign: () => undefined, verified: false });
     expect(result.code).toBe(1);
     expect(result.killed).toBe(false);
     expect(result.endedAtSeconds).toBeGreaterThanOrEqual(300);
     expect(result.endedAtSeconds).toBeLessThan(303);
     expect(result.record?.pid).toBe(PID);
-    expect(result.err).toContain(`Keiko is still starting (process id ${String(PID)})`);
+    expect(result.err).toContain(`Keiko could not confirm readiness (process id ${String(PID)})`);
     expect(result.err).toContain("was left running");
     expect(result.err).toContain("Run `keiko start` again");
     expect(result.err).toContain("http://127.0.0.1:4391");
@@ -222,6 +292,14 @@ describe("keiko start waits on a UI process that shows life", () => {
     });
   });
 
+  it("detects exit on the exact deadline before classifying silence", async () => {
+    const result = await start({ sign: workingUntil(0), exitsAtSeconds: 20 });
+    expect(result.code).toBe(1);
+    expect(result.killed).toBe(false);
+    expect(result.record).toBeUndefined();
+    expect(healthEvent(result.events)?.extra).toMatchObject({ outcome: "process-exited" });
+  });
+
   it("reports a silent UI process that ended at once, without waiting for it", async () => {
     const result = await start({ sign: () => undefined, exitsAtSeconds: 3 });
     expect(result.code).toBe(1);
@@ -230,7 +308,7 @@ describe("keiko start waits on a UI process that shows life", () => {
   });
 
   it("counts a record it cannot read like a missing one", async () => {
-    const result = await start({ sign: () => undefined, unreadable: true });
+    const result = await start({ sign: () => undefined, unreadable: true, verified: false });
     expect(result.code).toBe(1);
     expect(result.killed).toBe(false);
     const extra = healthEvent(result.events)?.extra;
@@ -240,7 +318,7 @@ describe("keiko start waits on a UI process that shows life", () => {
 
   it("waits out the bound a blocking step announced, then stops waiting", async () => {
     const announced: UiStartupSign = { token: "1", horizonMs: 70_000 };
-    const result = await start({ sign: () => announced });
+    const result = await start({ sign: () => announced, verified: false });
     expect(result.code).toBe(1);
     expect(result.killed).toBe(false);
     expect(result.endedAtSeconds).toBeGreaterThanOrEqual(70);
@@ -254,7 +332,7 @@ describe("keiko start waits on a UI process that shows life", () => {
     expect(result.killed).toBe(false);
   });
 
-  it("never lets a record shorten the window", async () => {
+  it("gives a first late record a full silence window", async () => {
     // A record that announces nothing arrives late in the window: the start still gets 20 s from it.
     const result = await start({
       sign: (seconds) => (seconds >= 19 ? { token: "late", horizonMs: 0 } : undefined),
@@ -302,34 +380,30 @@ describe("a forged progress record", () => {
   });
 });
 
-// The waiting behaviour is Windows-only: every other platform keeps its fixed window, reads no
-// record and writes the health line it always wrote.
 describe.each(["linux", "darwin"] as const)("keiko start on %s", (platform) => {
-  it("tells a waiting update switch that the slow UI was left running", async () => {
+  it("confirms progress before completing an update switch", async () => {
     const env = { KEIKO_UPDATE_ACTIVATION: "1" };
     const sign = workingUntil(Infinity);
     const result = await start({ sign, healthyFromSeconds: 60, platform, env });
-    expect(result.code).toBe(76);
+    expect(result.code).toBe(0);
     expect(result.killed).toBe(false);
+    expect(result.reads).toBeGreaterThan(0);
+    expect(result.endedAtSeconds).toBeGreaterThanOrEqual(60);
+    expect(result.err).toBe("");
+    expect(healthEvent(result.events)?.extra).toMatchObject({ outcome: "healthy" });
   });
 
-  it("keeps the fixed 20 s window even when a progress record exists, and never reads it", async () => {
-    const result = await start({ sign: workingUntil(Infinity), healthyFromSeconds: 60, platform });
-    expect(result.code).toBe(1);
-    expect(result.reads).toBe(0);
-    expect(result.endedAtSeconds).toBeGreaterThanOrEqual(20);
-    expect(result.endedAtSeconds).toBeLessThan(23);
+  it("retains the update switch when the launch identity cannot be confirmed", async () => {
+    const result = await start({
+      platform,
+      env: { KEIKO_UPDATE_ACTIVATION: "1" },
+      sign: workingUntil(Infinity),
+      healthyFromSeconds: 5,
+      healthLaunchId: "ef".repeat(16),
+    });
+    expect(result.code).toBe(76);
     expect(result.killed).toBe(false);
-    expect(result.err).toContain("was left running");
-    expect(result.out).not.toContain("still starting");
-    const extra = healthEvent(result.events)?.extra ?? {};
-    expect(Object.keys(extra).sort()).toEqual([
-      "completeness",
-      "launchBound",
-      "loss",
-      "outcome",
-      "phase",
-    ]);
+    expect(result.record?.pid).toBe(PID);
   });
 });
 

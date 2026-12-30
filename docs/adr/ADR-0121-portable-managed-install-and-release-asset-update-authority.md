@@ -167,15 +167,27 @@ ends, on a normal return and on a throw. Two ways still lose it: a process that 
 fatal handler, which writes its own `process.fatal` line directly and leaves the note first, without
 the classifier. For a start the launcher began, that handler waits up to 30 seconds for the
 classifier instead of 2, because a slow machine needs it; after that bound only the note and stderr
-remain. A start that gives up because its UI process did not answer says in one sentence that Keiko
-is still starting or took too long and what to do, before the technical outcome. A failed upgrade
-whose previous install starts again ends with exit code 0: Keiko runs.
+remain. A start that expires reports the health outcome and the next step. A failed
+upgrade whose previous install starts again ends with exit code 0: Keiko runs.
 
-The first-start bound on a slow machine: the start waits while the UI process makes progress, and a
-start that records none for 20 seconds, or that is still not healthy after 15 minutes in total, gives
-up with that sentence. The installation itself (copying and attesting the tree) has no time bound and
-a 26-minute setup passes; the 15 minutes apply to the UI's first answer after the installation, which
-was measured at up to 239 seconds on emulated x64. An explicit, longer `--start-timeout` raises both.
+Detached UI launches on all platforms share the launch-bound progress window.
+Each changed record after the first grants one writer interval (250 ms) of extra
+silence for a subsequent synchronous step, up to two minutes in addition to
+the default 20 seconds. An announced bound can extend that window. Before
+the first record the default allowance is five minutes. A requested window
+below 20 seconds also bounds the initial silence. The overall 15-minute
+ceiling rises for a longer explicit window. The native supervisor's own
+admission and commit deadline stays authoritative.
+
+Only the expected version and launch identity on health confirm readiness.
+After an expired silence window the lifecycle owner verifies the published
+child, rechecks health and progress, and uses the existing stop path for
+a verified, silent, unresponsive launch. Tracking stays until exit is
+confirmed. Uncertain ownership, a conflicting responder and continuing
+progress at the ceiling retain the process and keep an update pending.
+A concurrent status can inspect a read-only snapshot. Ordinary starts and
+stops wait for the same tracked launch and recheck identity and ordering
+under the lifecycle guard before acting.
 
 None of the launcher's boxes can block a start that nobody watches (head C). Every box goes through one
 function that shows it only when the process's window station is visible (`WSF_VISIBLE`, the

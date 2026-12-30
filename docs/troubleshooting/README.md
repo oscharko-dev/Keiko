@@ -204,46 +204,42 @@ project content.
 
 **Symptom**
 
-`keiko start` (or `npm run keiko:start`) prints
-`keiko start: UI did not become healthy (process-exited)` or
-`(health-timeout)`, followed by the Activity Log location, and exits with
-code `1`. The pid file under `.keiko/ui.pid` is removed by the
-lifecycle command before exit. Subsequent calls to `keiko status` report
-that Keiko UI is not running.
+A slow launch prints `Keiko is still starting.` once. Run `keiko status`
+with the same state folder. A tracked process can be loading before it can
+answer its health check. A second ordinary start waits for the current
+command and reuses the same launch. A stop waits its turn and rechecks the
+launch before acting. A command waiting on one launch cannot stop its replacement.
 
 **Root Cause**
 
-The lifecycle command spawns the UI process and polls
-`http://127.0.0.1:<port>/api/health` until the child process answers, exits,
-or shows no sign of life for the start window (default 20 seconds via
-`KEIKO_START_TIMEOUT_SECS`). The window bounds silence, not the whole start:
-while the UI process loads its code and initialises it records that it is
-working, and every record restarts the window. A first start after an
-installation or update can therefore take minutes (code loading under a virus
-scanner) and still succeed; `keiko start` then prints
-`Keiko is still starting.` once. On Windows a process that has not recorded
-anything yet is waited for up to five minutes, because a busy computer can
-take longer than 20 seconds before the first record.
+An installation can load thousands of files and then spend time checking
+its runtime without loading another module. A fixed window after the last
+load can expire while the main thread is still working. On macOS, Windows
+and Linux a detached launcher follows startup steps associated with the
+current launch. A new counter value restarts the silence window (default
+20 seconds via `KEIKO_START_TIMEOUT_SECS`). Each observed change adds 250 ms
+to the silence allowance, up to two extra minutes. A blocking step can
+also announce a bound of up to two minutes. Before the first record the
+launcher allows five minutes. A shorter explicit window below 20 seconds
+also shortens this initial wait. The overall ceiling is fifteen minutes
+or an explicitly longer window. An installed native supervisor retains
+its own admission deadline.
 
-A UI process that is alive but did not answer in time is never ended
-(`still-starting`): `keiko start` names its process id and the address, leaves
-it running and exits with code `1`. Run `keiko start` again in a few minutes;
-it recognises that process and opens Keiko. If that does not help, run
-`keiko stop` first. During an npm update such a start does not take the new
-version back: the update stays open, and the first start after that Keiko ended finishes it.
-If the new version never answers, run `keiko stop` and install the version you
-had with `npm install -g @oscharko-dev/keiko@<version>`; the next start ends the
-open update. An older version does not open a store a newer one already converted.
-This also applies to a start that still shows life after
-fifteen minutes. Fifteen minutes is four
-times the slowest start measured (239 seconds, x64 Node under emulation on
-Windows on ARM); a first start on native x64 hardware has not been measured.
+A matching health reply confirms readiness. A process exit is reported
+immediately as `process-exited`. When progress stops and health stays
+unreachable, the launcher rechecks ownership, health and progress before
+stopping its verified detached child. It removes the PID record only after
+confirmed exit. Check `cli.lifecycle.health` for `health-timeout` and the stop
+events. The `lifeSigns` count records observed progress, including the first
+record. `unreadableSigns` counts failed reads.
 
-The error is emitted when the child process exited (`process-exited`,
-recorded in the Activity Log as `process.fatal`) or went quiet for a whole
-window (`health-timeout`, only when `keiko portable launch` owns the start). The `cli.lifecycle.health` line carries `lifeSigns`,
-the number of times a sign of life restarted the window: `0` means the UI
-process never reported, a larger number that it worked and then stopped.
+If readiness or ownership remains uncertain, the launcher names the
+tracked process and gives recovery steps (`still-starting`). This includes
+a launch still advancing at the overall ceiling. Run `keiko status` to check
+readiness, `keiko start` to open an instance once it answers, or `keiko stop`
+to stop it. An npm update stays pending while its UI may still be alive.
+If the new version never answers, stop it before reinstalling the previous
+version. An older version cannot open a store a newer one already converted.
 
 **Diagnostic Steps**
 
@@ -284,10 +280,8 @@ than a process crash.
   `startupSign: record-unavailable` or `write-failed` (the state directory was
   not writable for it), or the launcher's line counts `unreadableSigns` (a link
   or a non-regular file at `ui.starting`). Raise the window for that host by exporting
-  `KEIKO_START_TIMEOUT_SECS=60` before invoking `keiko start` or
+  `KEIKO_START_TIMEOUT_SECS=360` before invoking `keiko start` or
   `npm run keiko:start`, and check the state directory's permissions.
-- The waiting described above applies to Windows; on macOS and Linux the start
-  window is the fixed 20 seconds it always was.
 - `keiko start: cannot create the Keiko state directory in the current working
 directory` means Keiko was started from a folder the account cannot write to,
   for example `C:\Windows\System32` from a scheduled task or a shortcut
