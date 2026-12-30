@@ -62,12 +62,12 @@ const LINE_TERMINATOR = /[\n\r\u2028\u2029]/u;
 // Strips runs of `marks` from both ends in one pass over the text. A model reply is hostile input,
 // so this never backtracks: an end-anchored regex over a long run of marks takes quadratic time.
 function trimMarks(text: string, marks: ReadonlySet<string>): string {
-  const chars = Array.from(text);
+  // All supported marks occupy one UTF-16 code unit.
   let start = 0;
-  let end = chars.length;
-  while (start < end && marks.has(chars[start] ?? "")) start += 1;
-  while (end > start && marks.has(chars[end - 1] ?? "")) end -= 1;
-  return chars.slice(start, end).join("");
+  let end = text.length;
+  while (start < end && marks.has(text.charAt(start))) start += 1;
+  while (end > start && marks.has(text.charAt(end - 1))) end -= 1;
+  return text.slice(start, end);
 }
 
 function searchLine(text: string): string {
