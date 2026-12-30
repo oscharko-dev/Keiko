@@ -1306,6 +1306,14 @@ function rememberSuccessor(
   for (const fact of window.answer.known) {
     if ((successors.get(fact.id) ?? fact.id) === replacedId) successors.set(fact.id, storedId);
   }
+  redirectLearnedItems(window, replacedId, storedId);
+}
+
+function redirectLearnedItems(
+  window: StoredWindowTurn,
+  replacedId: MemoryId,
+  storedId: MemoryId,
+): void {
   for (const [position, learned] of window.learned) {
     if (learned.memoryId === replacedId)
       window.learned.set(position, { kind: "known", memoryId: storedId });
@@ -1396,6 +1404,37 @@ type SalienceCaptureRun =
   | { readonly kind: "unavailable" }
   | { readonly kind: "captured"; readonly actions: readonly ConversationMemoryActionWire[] };
 
+function canStillLearnTurn(
+  deps: UiHandlerDeps,
+  request: SalienceTurnRequest,
+  inputs: SalienceCaptureInputs,
+): boolean {
+  return memoryTurnEnabled(deps, request.memory) && inputs.sourceAvailable?.() !== false;
+}
+
+function turnLearningTrace(
+  decision: DecisionTrace,
+  request: SalienceTurnRequest,
+  context: ConversationMemoryRuntimeContext,
+  inputs: SalienceCaptureInputs,
+  seen: LearningTrace["seen"],
+): LearningTrace {
+  return {
+    ...decision,
+    sourceMessageCount: request.sourceMessageId === undefined ? 0 : 1,
+    sourceMessageId: request.sourceMessageId,
+    sourcePosition: inputs.sourcePosition,
+    sourceAvailable: inputs.sourceAvailable,
+    conversationId: context.conversationId,
+    scopes: conversationMemoryScopes(context),
+    signal: inputs.signal,
+    statement: request.content,
+    seen,
+    erasedLater: (record) =>
+      inputs.sourceAvailable?.() === false || inputs.erasedLater?.(record) === true,
+  };
+}
+
 async function runSalienceCapture(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
@@ -1420,8 +1459,7 @@ async function runSalienceCapture(
   );
   inputs.signal.throwIfAborted();
 
-  if (!memoryTurnEnabled(deps, request.memory) || inputs.sourceAvailable?.() === false)
-    return { kind: "captured", actions: [] };
+  if (!canStillLearnTurn(deps, request, inputs)) return { kind: "captured", actions: [] };
   if (extraction.kind === "unavailable") return { kind: "unavailable" };
   if (extraction.kind === "refused") {
     recordTurnCaptureRefusal(deps, decisionTrace, context, captureContext.nowMs, extraction.reason);
@@ -1435,22 +1473,7 @@ async function runSalienceCapture(
     deps,
     vault,
     outcomes,
-    {
-      surface,
-      mode,
-      correlationId,
-      sourceMessageCount: request.sourceMessageId === undefined ? 0 : 1,
-      sourceMessageId: request.sourceMessageId,
-      sourcePosition: inputs.sourcePosition,
-      sourceAvailable: inputs.sourceAvailable,
-      conversationId: context.conversationId,
-      scopes: conversationMemoryScopes(context),
-      signal: inputs.signal,
-      statement: request.content,
-      seen,
-      erasedLater: (record) =>
-        inputs.sourceAvailable?.() === false || inputs.erasedLater?.(record) === true,
-    },
+    turnLearningTrace(decisionTrace, request, context, inputs, seen),
     inputs.window,
   );
   if (outcomes.length > 0) logSettlement(deps, mode, summary, request, correlationId);

@@ -68,6 +68,7 @@ function insert(
     status?: MemoryRecord["status"];
     confidence?: number;
     body?: string;
+    evidenceSpan?: string;
     createdAt?: number;
     validUntil?: number;
   },
@@ -82,6 +83,7 @@ function insert(
     provenance: {
       sourceKind: "explicit-user-instruction",
       capturedAt: createdAt,
+      ...(options.evidenceSpan === undefined ? {} : { evidenceSpan: options.evidenceSpan }),
       confidence: options.confidence ?? 0.9,
       sensitivity: "confidential",
     },
@@ -421,6 +423,24 @@ describe("runMemoryCli reembed", () => {
       withholds: (text: string): boolean => text.includes("@example.com"),
     });
   }
+
+  it.each([[], ["--force"]])("checks quoted evidence before backfill %j", async (...args) => {
+    const vault = makeVault();
+    insert(vault, { id: "quote", status: "accepted", evidenceSpan: "alice@example.com" });
+    const cap = capture();
+    const code = await runMemoryCli(
+      ["reembed", ...args],
+      cap.io,
+      {},
+      {
+        vault,
+        embedText: withholdingEmbedder(),
+      },
+    );
+    expect(code).toBe(0);
+    expect(cap.out()).toContain("withheld: 1");
+    expect(vault.getEmbedding(mid("quote"))).toBeUndefined();
+  });
 
   it("reports a withheld memory without failing or using the --limit budget", async () => {
     const vault = makeVault();
