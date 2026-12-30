@@ -257,8 +257,17 @@ function rangeSpan(atom: EvidenceAtom): number {
   return range === undefined ? 0 : range.endLine - range.startLine + 1;
 }
 
+function locatedSelection(atom: EvidenceAtom): number {
+  return Number(atom.provenance.tool === "repo.selectedFile" && atom.lineRange !== undefined);
+}
+
 function compareByScore(a: EvidenceAtom, b: EvidenceAtom): number {
-  return b.score - a.score || rangeSpan(b) - rangeSpan(a) || compareEvidencePosition(a, b);
+  return (
+    b.score - a.score ||
+    locatedSelection(b) - locatedSelection(a) ||
+    rangeSpan(b) - rangeSpan(a) ||
+    compareEvidencePosition(a, b)
+  );
 }
 
 function withoutRedundantDiscoveryHeaders(

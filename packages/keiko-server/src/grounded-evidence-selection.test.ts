@@ -490,6 +490,26 @@ describe("selectGroundedCandidateFiles", () => {
 });
 
 describe("selectGroundedEvidenceAtoms", () => {
+  it("leads a score tie with the named frame but keeps stronger hits ahead", () => {
+    const path = "src/handler.ts";
+    const header = atom(path, 0.8, 1, 15);
+    const stronger = atom(path, 0.9, 20);
+    const frame: EvidenceAtom = {
+      ...atom(path, 0.8, 73),
+      provenance: { ...header.provenance, kind: "file-listing", tool: "repo.selectedFile" },
+    };
+    for (const atoms of [
+      [header, frame, stronger],
+      [stronger, frame, header],
+    ]) {
+      expect(selectGroundedEvidenceAtoms(atoms, new Set([path]), "scope")).toEqual([
+        stronger,
+        frame,
+        header,
+      ]);
+    }
+  });
+
   it("orders equal scores the same in every chat over the same files", () => {
     const orders = Array.from({ length: 6 }, (_, chat) => {
       const scopeId = `cs-${String(chat)}`;
