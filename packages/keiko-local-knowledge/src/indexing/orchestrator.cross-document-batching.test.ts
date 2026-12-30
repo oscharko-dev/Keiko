@@ -19,6 +19,7 @@ import type { KnowledgeLogEvent, KnowledgeLogSink } from "../knowledge-log.js";
 import { createDefaultParserRegistry } from "../parsers/index.js";
 import { addSourceToCapsule } from "../source-lifecycle.js";
 import { deterministicVector } from "./_support.js";
+import { BATCH_TOKEN_CAP } from "./embedding-batcher.js";
 import { selectJobById } from "./job-persist.js";
 import { EMBEDDING_GATEWAY_UNAVAILABLE_CODE, runIndexingJob } from "./orchestrator.js";
 import type { IndexingEvent, IndexingOptions } from "./types.js";
@@ -505,17 +506,19 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
       if (inputs.length === 1) return { ok: false, kind: "timeout" };
       return undefined;
     });
-    // One flush of 64 single-chunk documents near the chunk limit exceeds one request's token
-    // budget, so it takes two requests: the first carries the poisoned document, the second answers.
-    const body = (index: number): string =>
-      `Document ${String(index)}: ${Array.from({ length: 330 }, () => "alpha").join(" ")}`;
+    // The estimator charges one token per Han character. With the document labels, the
+    // last two or more documents need a second shared request, below the character cap.
+    const size = 64;
+    const padding = "文".repeat(Math.ceil(BATCH_TOKEN_CAP / (size - 2)));
+    const body = (index: number): string => `Document ${String(index)}: ${padding}`;
     const files: Record<string, string> = { "a-00-poison.txt": `${POISON} ${body(0)}` };
-    for (let index = 1; index < 64; index += 1)
+    for (let index = 1; index < size; index += 1)
       files[`a-${String(index).padStart(2, "0")}.txt`] = body(index);
-    const run = await indexFiles(files, recorded.adapter, { batchSize: 64 });
+    const run = await indexFiles(files, recorded.adapter, { batchSize: size });
     const [first, second] = recorded.calls;
     expect(first).toBeGreaterThan(1);
-    expect((first ?? 0) + (second ?? 0)).toBe(64);
+    expect(second).toBeGreaterThan(1);
+    expect((first ?? 0) + (second ?? 0)).toBe(size);
     expect(run.vectorsOf("a-63.txt")).toBe(1);
     const terminal = run.events.at(-1);
     expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(

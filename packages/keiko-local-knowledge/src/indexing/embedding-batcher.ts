@@ -378,7 +378,7 @@ async function embedChunkWithRetry(
 const BATCH_ITEM_CAP = 96;
 const BATCH_CHAR_CAP = 120_000;
 const QWEN3_EMBEDDING_INPUT_TOKEN_CAP = 32_000;
-const BATCH_TOKEN_CAP = 30_000;
+export const BATCH_TOKEN_CAP = 30_000;
 
 function requestItemCap(maxItemsPerRequest: number | undefined): number {
   if (maxItemsPerRequest === undefined) return BATCH_ITEM_CAP;
