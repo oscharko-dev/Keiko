@@ -28,18 +28,6 @@ export function readSysctl(spawn: SysctlSpawn = spawnSync): SysctlReading {
   return { status: result.status, stdout: typeof result.stdout === "string" ? result.stdout : "" };
 }
 
-/** A second fixed kernel reading for checkout recovery. Only a new kernel can change it. */
-export function readDarwinBootSession(): string | undefined {
-  const result = spawnSync(SYSCTL, ["-n", "kern.bootsessionuuid"], {
-    encoding: "utf8",
-    timeout: READ_TIMEOUT_MS,
-    maxBuffer: 1024,
-    cwd: "/",
-    env: {},
-  });
-  return result.status === 0 ? result.stdout.trim() : undefined;
-}
-
 export type HostMemoryPressure = "normal" | "pressured" | "critical";
 
 /**

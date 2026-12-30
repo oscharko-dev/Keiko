@@ -529,8 +529,6 @@ export interface OpenCodeLifecycleAdapter {
  * left mid-turn is never taken for a settled one.
  */
 export interface OpenCodeLifecycleSettlement {
-  /** A root-only Windows receipt cannot retire checks still owned by descendants. */
-  readonly rootOnly?: true | undefined;
   readonly terminalStatus: CodingRuntimeTerminalStatus;
   readonly stopOrigin?: "app-shutdown" | undefined;
 }
@@ -2368,7 +2366,6 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         !(await boundedLifecycleDisposal(
           (signal): boolean | Promise<boolean> =>
             active.openCodeLifecycleAdapter?.dispose?.(active.context.runId, signal, {
-              ...("rootOnly" in receipt ? { rootOnly: true as const } : {}),
               terminalStatus: active.orderlyStop === true ? active.stopResultStatus : "failed",
               ...(active.stopOrigin === undefined ? {} : { stopOrigin: active.stopOrigin }),
             }) ?? false,

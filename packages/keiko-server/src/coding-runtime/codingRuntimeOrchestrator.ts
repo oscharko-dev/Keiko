@@ -5607,19 +5607,6 @@ export class CodingRuntimeOrchestrator {
     }
   }
 
-  private retireReapedChecks(
-    store: CodingRuntimeSnapshotStore,
-    runId: string,
-    reason: WindowsRootReconciliation,
-  ): void {
-    // A refused process table or just a missing PID is not a tree receipt.
-    if (reason === "absent") {
-      const created = store.readWindowsRoot?.(runId)?.createdAt;
-      if (created === undefined || created === "0") return;
-    } else if (reason !== "rebooted" && reason !== "stopped") return;
-    store.nativeVerification?.reaped(runId);
-  }
-
   private persistWindowsCleanup(snapshot: CodingRuntimeSnapshot): CodingRuntimeSnapshot {
     const { runId } = snapshot;
     const measured = this.unsavedWindowsCleanup.get(runId);
@@ -5634,7 +5621,6 @@ export class CodingRuntimeOrchestrator {
         saved = store.get(runId);
       }
       if (saved?.processEnd !== outcome) throw new Error("Windows cleanup write unconfirmed");
-      this.retireReapedChecks(store, runId, reason);
       this.unsavedWindowsCleanup.delete(runId);
       this.logPendingRecovery(saved, origin, reason);
       return saved;

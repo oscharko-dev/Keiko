@@ -19,7 +19,6 @@ export interface RuntimeCleanupContext {
 
 // Literal sources keep these closed stages identifiable in a redacted support report.
 const CLEANUP_SOURCES = {
-  "check-boot": { source: "coding-runtime.check-boot" },
   "cleanup-release": { source: "coding-runtime.cleanup-release" },
   "authority-release": { source: "coding-runtime.authority-release" },
   "end-actions": { source: "coding-runtime.end-actions" },

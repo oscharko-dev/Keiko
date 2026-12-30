@@ -229,7 +229,7 @@ in their original scopes until a person deletes them.
   the memories weighed together (`poolWordsOf`; no stopword list of any language, see
   [the standing profile](memoria-viva-standing-profile.md) for what that gives up). Without a query
   signal nothing is recalled.
-- **Coding recall.** A Coding run's recall has no semantic score yet (#4859), so it also reads how
+- **Coding recall.** A Coding run's recall also reads how
   the person writes: a question word stated by at least 3 and more than one in ten of the person's
   own Chat messages names no topic. The counts come from the local Chat word index
   (`messageWordCounts`), which also holds the text of the documents attached to those messages;
@@ -238,6 +238,9 @@ in their original scopes until a person deletes them.
   person's messages (`MIN_BACKGROUND_DOCUMENTS`), or when the counts cannot be read, a shared word
   alone is no evidence and recall finds nothing on words. The recall's Activity Log line names which
   case applied (`wordEvidence`: `read`, `too-small` or `unavailable`).
+  The configured embedding model can also rule out a shared word used in another sense: each
+  scored candidate must reach that model's semantic floor, and a memory without a compatible score
+  keeps the word rule.
 - **Ranking.** The signals (semantic similarity, relevance, pin, correction, recency, confidence,
   importance, reinforcement, graph) are fused by reciprocal rank fusion, then the admitted
   memories are ranked again among themselves (`ranking.ts`). `memory-retrieval-signals.ts` builds

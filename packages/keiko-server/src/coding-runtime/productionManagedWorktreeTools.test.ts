@@ -7238,26 +7238,6 @@ describe("a native check line proves the staged commit candidate (#3907 AC3)", (
   }
   const call = { messageId: "message-proof-1", callId: "tool-proof-1" };
 
-  it("holds the checkout across a shell timeout until its producer reports process exit", () => {
-    const { service, begin, complete } = proofService();
-    const release = vi.fn<() => void>();
-    const reserveVerification = vi.fn(() => ({ begin, release }));
-    const { settlement } = nativeProofFacade({
-      ...service,
-      reserveVerification,
-    });
-    settlement.verificationAdmitted?.(call, "test");
-    expect(reserveVerification).toHaveBeenCalledWith(expect.any(String), "native");
-    settlement.verificationShell?.({ state: "running", shellId: "sh_timeout", ...call });
-    settlement.settled({ ...call, tool: "shell", state: "succeeded" });
-    expect(release).not.toHaveBeenCalled();
-    settlement.verificationShell?.({ state: "ended", shellId: "sh_other" });
-    expect(release).not.toHaveBeenCalled();
-    settlement.verificationShell?.({ state: "ended", shellId: "sh_timeout" });
-    expect(release).toHaveBeenCalledOnce();
-    expect(complete).not.toHaveBeenCalled();
-  });
-
   it("keeps the native check until a delayed red proof settles", async () => {
     const { service, begin, complete } = proofService();
     const release = vi.fn<() => void>();

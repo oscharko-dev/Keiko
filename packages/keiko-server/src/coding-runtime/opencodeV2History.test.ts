@@ -3612,55 +3612,6 @@ describe("OpenCode 2.4.1 background shell commands (#4546)", () => {
     };
   }
 
-  it("pairs a timeout with its terminal shell report on the committed history lane", () => {
-    const sink = createBufferedServerLogSink();
-    const history = createOpenCodeV2HistoryProjection({
-      toolProfile: "native",
-      runId: "run",
-      activityLog: sink,
-    });
-    const events = history.project(
-      "ses_parent",
-      [user("msg_u1"), moved("msg_a1"), user("msg_u2"), ended("sh_job")],
-      undefined,
-    );
-    expect(events.flatMap((event) => history.shellLifecycle(event) ?? [])).toEqual([
-      { state: "running", shellId: "sh_job", messageId: "msg_a1", callId: "call_msg_a1" },
-      { state: "ended", shellId: "sh_job" },
-    ]);
-    const line = sink.events.find((event) => event.op === "coding-runtime.history-projection");
-    expect(line?.extra).toMatchObject({ shellLaunchCount: 1, shellEndCount: 1 });
-    expect(JSON.stringify(sink.events)).not.toMatch(/sh_job|npm test|PRIVATE_/u);
-  });
-
-  it.each(["running", "unknown", "completed", "cancelled", "failed"])(
-    "ignores a %s shell notice that carries no proof of exit",
-    (state) => {
-      const history = createOpenCodeV2HistoryProjection();
-      const report = {
-        ...ended("sh_job"),
-        metadata: { source: "shell", shellID: "sh_job", state },
-      };
-      const events = history.project("ses_parent", [user("msg_u1"), report], undefined);
-      expect(events.flatMap((event) => history.shellLifecycle(event) ?? [])).toEqual([]);
-    },
-  );
-
-  it("ignores a report naming the right job from a different source", () => {
-    const history = createOpenCodeV2HistoryProjection({
-      toolProfile: "native",
-      runId: "run",
-      activityLog: undefined,
-    });
-    const movedJob = moved("msg_a1");
-    const report = {
-      ...ended("sh_job"),
-      metadata: { source: "subagent", shellID: "sh_job", state: "completed", exit: 0 },
-    };
-    const events = history.project("ses_parent", [user("msg_u1"), movedJob, report], undefined);
-    expect(events.flatMap((event) => history.shellLifecycle(event) ?? [])).toHaveLength(1);
-  });
-
   it("holds the idle message while a command of the current prompt runs, and counts the hold", () => {
     const { kinds, sink } = project([user("msg_u1"), moved("msg_a1"), idle("msg_idle1")]);
     expect(kinds).not.toContain("terminal");
@@ -4276,13 +4227,6 @@ describe("OpenCode V2 native shell exit status (#3901)", () => {
     expect(target("cd packages/a && npm test")).not.toBe(target("cd packages/b && npm test"));
     expect(target("npm test -- test/a.js")).not.toBe(target("npm test -- test/b.js"));
     expect(target("ls")).toBeUndefined();
-  });
-
-  it("ignores a placeholder zero on a running or timed out shell", () => {
-    for (const metadata of [{ status: "running" }, { timeout: true }]) {
-      const fixture = { ...completed(0), metadata: { ...metadata, exit: 0 } };
-      expect(toolSignals(shellHistory(fixture))[0]).not.toHaveProperty("exitCode");
-    }
   });
 
   it("carries no exit status for a job moved to the background or a malformed one", () => {

@@ -14324,16 +14324,6 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
-      shellLaunchCount: {
-        type: "integer",
-        dataClass: "count",
-        required: false,
-      },
-      shellEndCount: {
-        type: "integer",
-        dataClass: "count",
-        required: false,
-      },
       editRefusalCount: {
         type: "integer",
         dataClass: "count",

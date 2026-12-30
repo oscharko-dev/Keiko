@@ -103,7 +103,7 @@ export interface VerifiedCommitServiceOptions {
     ((action: CodingWorkbenchCodeTaskDeliveryAction) => boolean) | undefined;
   readonly snapshots: Pick<
     CodingRuntimeSnapshotStore,
-    "get" | "recordVerifiedCommit" | "getLastSuccessfulVerifiedCommit" | "nativeVerification"
+    "get" | "recordVerifiedCommit" | "getLastSuccessfulVerifiedCommit"
   >;
   readonly mutationDeps: GitDeliveryMutationDeps;
   readonly execution?: GitDeliveryExecutionSeams;
@@ -156,7 +156,7 @@ export interface VerificationAttemptLease {
 
 export interface VerifiedCommitService {
   /** Acquire before dispatch, release after reporting or proven termination. */
-  reserveVerification?(root: string, origin?: "native"): VerificationAttemptLease | "busy";
+  reserveVerification?(root: string): VerificationAttemptLease | "busy";
   beginVerification(): Promise<VerificationTicketOutcome>;
   completeVerification(
     ticket: object,

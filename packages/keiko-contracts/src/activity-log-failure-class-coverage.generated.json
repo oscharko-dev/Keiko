@@ -23611,18 +23611,6 @@
               "required": false
             },
             {
-              "name": "shellEndCount",
-              "type": "integer",
-              "dataClass": "count",
-              "required": false
-            },
-            {
-              "name": "shellLaunchCount",
-              "type": "integer",
-              "dataClass": "count",
-              "required": false
-            },
-            {
               "name": "signalCount",
               "type": "integer",
               "dataClass": "count",

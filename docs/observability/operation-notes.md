@@ -2865,10 +2865,6 @@ complete, so the timeline grows from the runtime's delta events: the same line c
 previous line, the deltas that grew a live part (`liveDeltaCount`), the ones that extended nothing
 (`liveDroppedCount`), the parts whose complete text did not extend what was shown
 (`liveDivergedCount`) and the events folded into earlier history reads (`mergedEventCount`). It also
-counts background shell handoffs (`shellLaunchCount`) and recognized terminal reports
-(`shellEndCount`). These counts cover the history pass, including calls outside verification.
-They omit job identities and command data. The verified commit gate records a concurrent attempt
-as `checkout-busy`. The projection also
 counts the native tool calls of the pass that ended in an error (`toolErrorCount`) and, of those, the
 calls the runtime refused for their arguments before the tool ran and asked the model to repeat
 (`toolArgumentErrorCount`, matched on the runtime's own message and pinned on the real binary, #4546);
@@ -2966,10 +2962,6 @@ otherwise it lasts until the configuration changes or Keiko restarts (state
 `learned-until-restart`). A demands file that cannot be read or is damaged records
 `reasoning-demands.read`, one that cannot be written `reasoning-demands.write`, both under the
 correlation of the request that asked.
-If the kernel session probe fails, the server records `coding-runtime.check-boot` on
-`coding-runtime.lifecycle` under the startup correlation. It keeps unresolved reservations.
-The verified commit operation reports `checkout-busy` on a conflicting writer. The lifecycle
-diagnostic contains no kernel identifiers, probe output, command line or checkout name.
 
 For the authenticated native Coding path, the separate explicit provider policy
 `reasoningContinuation: "required-with-tools"` uses the existing native session as the sole

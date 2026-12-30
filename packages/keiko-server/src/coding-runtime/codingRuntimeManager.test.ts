@@ -5370,8 +5370,7 @@ describe("coding runtime manager", () => {
         openCodeLifecycleAdapter: {
           handshake: () =>
             Promise.resolve({ ok: false as const, reason: "gateway-handshake-failed" }),
-          dispose: (_runId, _signal, settlement) => {
-            expect(settlement?.rootOnly).toBe(true);
+          dispose: () => {
             order.push("dispose");
             return true;
           },

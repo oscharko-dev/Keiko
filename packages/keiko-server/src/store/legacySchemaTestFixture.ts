@@ -37,7 +37,6 @@ interface VersionRollback {
 // `coding_runtime_snapshots` (no column added), so there is nothing to structurally undo at fixture
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
-  { version: 119, sql: "DROP TABLE coding_native_checks;" },
   {
     version: 118,
     sql: `DROP TABLE ask_human_workbench;
