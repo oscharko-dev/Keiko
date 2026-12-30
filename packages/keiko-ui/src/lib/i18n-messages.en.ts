@@ -378,6 +378,7 @@ export const EN_MESSAGES = {
 
   "chat.error.supportId": "Support ID: {correlationId}",
 
+  "chat.grounding.chooseSource": "Choose a source",
   "chat.grounding.sourceLimitTitle": "Source limit reached",
   "chat.grounding.sourceLimit":
     "This chat already has {connectedCount} of {cap} connected sources. Disconnect a source before connecting another.",
