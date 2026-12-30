@@ -153,6 +153,28 @@ describe("parsePathValue on Windows", () => {
     ]);
   });
 
+  it("checks absolute percent names literally and keeps missing variables uncertain", () => {
+    const literal = "C:\\100%literal%tools";
+    const checked: string[] = [];
+    const parsed = parsePathValue(
+      `"${literal}";C:\\%UNKNOWN%\\bin;%USERPROFILE%\\bin;D:\\tools`,
+      "win32",
+      (entry: string) => {
+        checked.push(entry);
+        return entry === literal;
+      },
+    );
+    expect(checked).toEqual([literal, "C:\\%UNKNOWN%\\bin"]);
+    expect(parsed.folders.map(({ folder, precededBySkip }) => [folder, precededBySkip])).toEqual([
+      [literal, undefined],
+      ["D:\\tools", true],
+    ]);
+    expect(parsed.skipped.map(({ reason }) => reason)).toEqual([
+      "path-entry-unexpanded",
+      "path-entry-unexpanded",
+    ]);
+  });
+
   it("trims padded entries and ignores blank ones", () => {
     const { folders, skipped } = parsePathValue("  C:\\Tools  ;   ;\tC:\\Other\t", "win32");
     expect(folders.map(({ folder }) => folder)).toEqual(["C:\\Tools", "C:\\Other"]);
@@ -1003,6 +1025,15 @@ describe("collectPathCandidates", () => {
     const shim = createInstallReadFailureLog();
     expect(packageForShimFolder(loop, "linux", shim)).toBeUndefined();
     expect(shim.failures()).toEqual([{ step: "real-path", errorKind: "unavailable" }]);
+  });
+
+  it.skipIf(process.platform !== "win32")("finds a shim in a literal percent folder", () => {
+    const root = makeRoot();
+    const folder = join(root, "100%literal%tools");
+    writeShims(folder, ["keiko.cmd"]);
+    const result = collectPathCandidates(contextWithPath(root, folder));
+    expect(result.skipped).toEqual([]);
+    expect(result.candidates.map((candidate) => candidate.pathRole)).toEqual(["winner"]);
   });
 
   it("looks PATH up under its Windows spelling `Path` for a Windows host", () => {
