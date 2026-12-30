@@ -163,6 +163,26 @@ describe("Coding History on the existing conversation store", () => {
     expect(store.listProjects().map((project) => project.path)).toContain(root);
   });
 
+  it("counts a Coding-only operator's prompts as recall history", () => {
+    const history = codingHistory();
+    const task = history.create({
+      projectPath: root,
+      title: "Check code",
+      modelId: "coding",
+      workspaceId: "ws_code",
+      taskId: "task_code",
+      branch: "keiko/task/code",
+      operatorDigest: "a".repeat(64),
+    });
+    history.bindRun(task.id, "run-history");
+    for (let i = 0; i < 50; i += 1) {
+      history.append(task.id, "run-history", "message-" + String(i), "user", "Check the patch.");
+    }
+    const counts = store.messageWordCounts();
+    expect(counts.documentCount).toBe(50);
+    expect(counts.documentsStating("patch")).toBe(50);
+  });
+
   it("keeps coding tasks separate from ordinary chat history and retains their workspace", () => {
     const ordinary = store.createChat(root, "Conversation", "test-model");
     const task = codingHistory().create({
