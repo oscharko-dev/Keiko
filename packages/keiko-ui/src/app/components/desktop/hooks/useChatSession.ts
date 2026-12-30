@@ -5233,6 +5233,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       creationRequestId?: string,
       originalModelChoice?: ChatCreationModelChoice,
     ): Promise<Chat | undefined> => {
+      // A pending refresh clears the picker. Keep its loading state or read error until it settles.
+      if (originalModelChoice === undefined && state.modelCatalogStatus !== "ready")
+        return undefined;
       const current = beginChatNavigation(navigationOwnerRef, mountedRef);
       if (originalModelChoice === undefined && creationModelMissing) {
         if (heldReason === "unready") refuseHeldSelection();
@@ -5287,6 +5290,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       refuseHeldSelection,
       creationModelChoice,
       creationModelMissing,
+      state.modelCatalogStatus,
       openCreatedChat,
       state.activeProject,
     ],
@@ -5411,7 +5415,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         const projectPayload = await fetchProjects();
         setState((previous) => ({ ...previous, projects: Array.from(projectPayload.projects) }));
         await openProject(created.project);
-        if (pickChatModelId(state.models) === undefined)
+        if (state.modelCatalogStatus === "ready" && pickChatModelId(state.models) === undefined)
           setReportedError(NO_CONVERSATION_MODEL_MESSAGE);
         setSessionNotice(projectResponseWarningMessage(created));
         return created.project;
@@ -5420,7 +5424,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         return undefined;
       }
     },
-    [openProject, state.models],
+    [openProject, state.modelCatalogStatus, state.models],
   );
 
   // Removes an optimistic message whose content did not reach the assistant stream.
