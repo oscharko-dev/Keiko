@@ -87,6 +87,16 @@ export class ModelMemoryFileUnread extends Error {
   }
 }
 
+/** A failed owner check says nothing about the stored entries. Keep the original diagnostic. */
+export function isUnreadModelMemory(
+  error: unknown,
+): error is ModelMemoryFileUnread | OwnerPrivateFileRefused {
+  return (
+    error instanceof ModelMemoryFileUnread ||
+    (error instanceof OwnerPrivateFileRefused && error.reason === "not-owner-private")
+  );
+}
+
 /** Reads files named up front; on Windows all of them are inspected by one process. */
 export interface OwnerPrivateReader {
   readonly read: (path: string, maxBytes: number) => Buffer | undefined;
@@ -116,6 +126,10 @@ export interface ModelMemoryBytes {
   readonly ownerCheck?: OwnerCheckGap | undefined;
 }
 
+// Each request can create a fresh choice reader. After a refusal, require a positive check of this
+// name before accepting bytes again in this process, even if the next inspection cannot run.
+const refusedModelFiles = new Set<string>();
+
 /**
  * The files that remember a person's models, and no other file (ADR-0171 D2): the record of
  * activated models and the model chosen last on each surface. When the owner check has no answer, their content is
@@ -141,9 +155,14 @@ export function readModelMemoryFile(
   for (const wait of waits) {
     pauseFor(wait);
     try {
-      return readModelMemoryOnce(path, maxBytes);
+      const record = readModelMemoryOnce(path, maxBytes);
+      if (record !== undefined) refusedModelFiles.delete(path);
+      return record;
     } catch (error) {
-      if (isFinalRefusal(error)) throw error;
+      if (isFinalRefusal(error)) {
+        if (isUnreadModelMemory(error)) refusedModelFiles.add(path);
+        throw error;
+      }
       last = error;
       // Every such try starts a new inspection, so a name that keeps changing gets one more, not all.
       if (error instanceof OwnerPrivateFileReplaced) {
@@ -173,6 +192,7 @@ function readModelMemoryOnce(path: string, maxBytes: number): ModelMemoryBytes |
         check(named)(descriptor, stat);
       } catch (error) {
         if (!(error instanceof OwnerPrivateFileUnproven)) throw error;
+        if (refusedModelFiles.has(named)) throw new OwnerPrivateFileRefused("not-owner-private");
         assertNamedFile(named, descriptor);
         ownerCheck = error.gap;
       }

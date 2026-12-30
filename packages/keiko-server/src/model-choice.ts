@@ -11,7 +11,7 @@ import {
   type ServerDiagnosticSink,
 } from "./diagnostics-log.js";
 import {
-  ModelMemoryFileUnread,
+  isUnreadModelMemory,
   OWNER_CHECK_GAPS,
   readModelMemoryFile,
   type OwnerCheckGap,
@@ -50,7 +50,7 @@ export const MODEL_CHOICE_OUTCOMES = [
   // Read without an answer of the owner check, where only an activated model counts.
   "not-activated",
   "unreadable",
-  // Held by another program just now: the file stays as it is.
+  // Held by another program or refused by the owner check: the file stays as it is.
   "unread",
   "failed",
 ] as const;
@@ -258,7 +258,7 @@ function readDigest(options: ModelChoiceOptions, correlationId: string): ReadRes
     return { kind: "digest", digest, ownerCheck: record.ownerCheck };
   } catch (error) {
     reportChoiceFailure(options, "gateway.model-choice.read", error, correlationId);
-    return { kind: error instanceof ModelMemoryFileUnread ? "unread" : "unreadable" };
+    return { kind: isUnreadModelMemory(error) ? "unread" : "unreadable" };
   }
 }
 

@@ -14,7 +14,7 @@ import {
 } from "./diagnostics-log.js";
 import {
   OWNER_CHECK_GAPS,
-  ModelMemoryFileUnread,
+  isUnreadModelMemory,
   readModelMemoryFile,
   type OwnerCheckGap,
 } from "./ownerPrivateStateFile.js";
@@ -808,14 +808,14 @@ class FileModelActivationMemory implements ModelActivationMemory {
       ownerCheck = record.ownerCheck;
       return { outcome: parseFile(record.bytes, this.installation), ownerCheck };
     } catch (error) {
-      if (error instanceof ModelMemoryFileUnread) return this.keepUnread(error, correlationId);
+      if (isUnreadModelMemory(error)) return this.keepUnread(error, correlationId);
       reportActivationFailure(this.options, "gateway.activation.restore", error, correlationId);
       return { outcome: { kind: "unreadable", entries: 0 }, ownerCheck };
     }
   }
 
   /** Reported once per process: every later change tries the read again. */
-  private keepUnread(error: ModelMemoryFileUnread, correlationId: string): ReadRecord {
+  private keepUnread(error: Error, correlationId: string): ReadRecord {
     if (!this.recordUnread) {
       reportActivationFailure(this.options, "gateway.activation.restore", error, correlationId);
       this.logChange("kept", undefined, 0, correlationId, undefined, "unknown");
