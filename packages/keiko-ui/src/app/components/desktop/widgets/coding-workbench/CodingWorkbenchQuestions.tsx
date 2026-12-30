@@ -45,6 +45,8 @@ import { actionFailureAlert, cx } from "./codingWorkbenchLabels";
 import { activateDecisionKey } from "./CodingWorkbenchFrameActions";
 import styles from "./CodingWorkbenchWindow.module.css";
 
+const WaitingIcon = Icons.alert;
+
 const TERMINAL_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set([
   "succeeded",
   "failed",
@@ -445,7 +447,7 @@ function QuestionRequestForm({
               compact
               announce
               tone="warn"
-              icon={<Icons.alert />}
+              icon={<WaitingIcon />}
               title={translate("window.answerRetained")}
             />
           ) : null}
