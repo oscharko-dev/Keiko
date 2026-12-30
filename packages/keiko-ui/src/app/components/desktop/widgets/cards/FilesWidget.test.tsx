@@ -3292,14 +3292,12 @@ describe("FilePreview", () => {
 
     await screen.findByRole("region", { name: "File preview: package.json" });
     await userEvent.click(screen.getByRole("button", { name: "Copy file name" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("package.json"));
-    expect(screen.getByText("File name copied")).toBeInTheDocument();
+    expect(await screen.findByText("File name copied")).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith("package.json");
 
     await userEvent.click(screen.getByRole("button", { name: "Copy file path" }));
-    await waitFor(() =>
-      expect(writeText).toHaveBeenCalledWith("C:\\repo space\\src\\package.json"),
-    );
-    expect(screen.getByText("File path copied")).toBeInTheDocument();
+    expect(await screen.findByText("File path copied")).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith("C:\\repo space\\src\\package.json");
 
     if (clipboardDescriptor === undefined) {
       Reflect.deleteProperty(navigator, "clipboard");
@@ -3898,11 +3896,11 @@ describe("FilesWidget file operations", () => {
     fireEvent.keyDown(menu, { key: "ArrowDown" });
     expect(screen.getByRole("menuitem", { name: "Duplicate" })).toHaveFocus();
     fireEvent.keyDown(menu, { key: "ArrowUp" });
-    expect(rename).toHaveFocus();
+    await waitFor(() => expect(rename).toHaveFocus());
     fireEvent.keyDown(menu, { key: "End" });
     expect(screen.getByRole("menuitem", { name: "New Folder…" })).toHaveFocus();
     fireEvent.keyDown(menu, { key: "Home" });
-    expect(rename).toHaveFocus();
+    await waitFor(() => expect(rename).toHaveFocus());
   });
 
   // GEN-UI-TEST-GAP-006 (#16) — the file tree plus an open delete dialog must be axe-clean.

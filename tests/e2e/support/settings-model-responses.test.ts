@@ -10,7 +10,7 @@ it("keeps a measurable difference until the exact verified field is accepted", (
     expect.objectContaining({
       name: "long_context",
       status: "passed",
-      evidence: expect.stringContaining(String(verified)),
+      evidence: expect.stringContaining(String(verified)) as unknown,
     }),
   );
   const fields = { contextWindow: verified };
