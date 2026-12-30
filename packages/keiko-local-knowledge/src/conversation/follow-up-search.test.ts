@@ -157,6 +157,15 @@ describe("answerWithFollowUpSearch", () => {
     expect(result.summary.addedReferenceCount).toBe(1);
   });
 
+  it("recognizes reordered search words without changing the dispatched query", async () => {
+    const ports = scripted(["SEARCH: two one", "SEARCH: One, TWO!", "Answer."], {
+      "two one": ["new"],
+    });
+    const result = await answerWithFollowUpSearch(ports, initialInput(["old"]));
+    expect(ports.searched).toEqual(["two one"]);
+    expect(result.summary.outcome).toBe("stopped-no-new-evidence");
+  });
+
   const SIXTEEN = Array.from({ length: 16 }, (_v, i) => `old-${String(i)}`);
 
   it("orders new passages against the model's words before the window takes its half", async () => {

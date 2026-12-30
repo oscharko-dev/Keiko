@@ -147,12 +147,14 @@ interface FollowUpProgress {
 }
 
 function normalizedQuery(text: string): string {
-  return text
+  const normalized = text
     .normalize("NFKC")
     .toLowerCase()
     .replace(/[\p{P}\p{S}]+/gu, " ")
     .replace(/\s+/gu, " ")
     .trim();
+  // Only the repeat key ignores order. Retrieval receives the original phrase.
+  return normalized.split(" ").sort().join(" ");
 }
 
 function referenceKey(reference: RetrievalReference): string {
