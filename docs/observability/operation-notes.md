@@ -1265,6 +1265,11 @@ scan still fails the search (`scope-denied`). The projection reads, redacts and 
 once, however many hits it holds and however the ranked hits of several files interleave, and holds
 one file at a time.
 
+The `startupMs` on `security.java-parser.worker-started` includes grammar loading and the first
+parse and tree projection of a fixed class. The worker reports readiness before it accepts caller
+text. A probe failure is a `start-failed` retirement. The probe is excluded from `parseCount`,
+which counts submitted inputs, including the last attempt on a deadline.
+
 `coding-runtime.tool.failed` records one line per tool call that failed, under the run's id, also
 for a call the bounded feed had no room for; a call an explicit Stop or takeover cancelled is not a
 failure and writes no line (the `interrupted` event above counts those). The line carries the closed `failureOrigin` (`keiko-refused`, `command-failed`, `tool-error`, `timed-out`,
