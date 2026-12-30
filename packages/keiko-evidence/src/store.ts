@@ -23,7 +23,7 @@ import {
   type Stats,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { sortedStrings } from "@oscharko-dev/keiko-contracts/runtime/stable-order";
 import { assertSqliteStatePath } from "@oscharko-dev/keiko-security/fs-hardening";
@@ -64,6 +64,8 @@ interface PendingManifestLockRelease {
 const pendingManifestLockReleases = new Map<string, PendingManifestLockRelease>();
 const queuedManifestLockReleases = new Set<string>();
 const MANIFEST_RELEASES_PER_TICK = 8;
+const MAX_DEFERRED_STAGES = 256;
+const deferredStages: { path: string; stamp: string }[] = [];
 let manifestReleaseTimer: NodeJS.Timeout | undefined;
 
 // POSIX limits filenames to 255 bytes. Exceeding this causes an ENAMETOOLONG error whose message
@@ -382,6 +384,7 @@ function acquireManifestLock(realBase: string, runId: string): () => void {
   assertValidRunId(runId);
   assertLockFilenameFits(runId);
   const lockPath = resolveWithinWorkspace(realBase, `${runId}${MANIFEST_LOCK_SUFFIX}`);
+  retryDeferredStage(realBase);
   const pendingReleaseFailure = retryOwnedManifestLockRelease(lockPath);
   if (pendingReleaseFailure !== undefined) throw pendingReleaseFailure;
   const deadline = performance.now() + MANIFEST_LOCK_TIMEOUT_MS;
@@ -405,6 +408,7 @@ function acquireManifestLock(realBase: string, runId: string): () => void {
 function releaseManifestLock(lockPath: string, stamp: string): EvidenceWriteError | undefined {
   try {
     // A later acquisition, including in the same process, owns a different stamp.
+    if (lstatSync(lockPath, { throwIfNoEntry: false })?.isFile() !== true) return undefined;
     if (readLockStamp(lockPath) === stamp) rmSync(lockPath, { force: true });
     return undefined;
   } catch (error) {
@@ -481,8 +485,21 @@ function retryQueuedManifestLockRelease(lockPath: string): void {
   if (performance.now() < pending.retryUntil) {
     queuedManifestLockReleases.add(lockPath);
   } else if (pending.pathKind === "staged") {
-    // Each private link has a unique name. No future acquisition needs to recover it.
     pendingManifestLockReleases.delete(lockPath);
+    // Keep a bounded history during a persistent outage. Private names never recur.
+    if (deferredStages.length >= MAX_DEFERRED_STAGES) deferredStages.shift();
+    deferredStages.push({ path: lockPath, stamp: pending.stamp });
+  }
+}
+
+// Retry one exact generation on a later write in the same validated directory. Rotate failures
+// so one busy link cannot strand the rest, without keeping an idle timer alive.
+function retryDeferredStage(realBase: string): void {
+  const index = deferredStages.findIndex((entry) => dirname(entry.path) === realBase);
+  if (index < 0) return;
+  const [stage] = deferredStages.splice(index, 1);
+  if (stage !== undefined && releaseManifestLock(stage.path, stage.stamp) !== undefined) {
+    deferredStages.push(stage);
   }
 }
 
