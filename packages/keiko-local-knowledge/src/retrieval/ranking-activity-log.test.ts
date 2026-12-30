@@ -93,6 +93,17 @@ describe(OP, () => {
     }
   });
 
+  it("bounds keyword counts for an unusually long list of identifiers", async () => {
+    await seedPod(store, "pod-private", [{ id: "doc-private", text: "ZX-9 rollout" }]);
+    const identifiers = Array.from({ length: 64 }, (_, index) => `QA-${String(index)}`);
+    const result = await ask(["ZX-9", ...identifiers].join(" "));
+    expect(result.references).toHaveLength(1);
+    const { proof } = rankedLine();
+    expect(proof.weightedTermGroupCount).toBeGreaterThan(12);
+    expect(proof.weightedTermGroupCount).toBeLessThanOrEqual(24);
+    expect(proof.lexicalCountQueryCount).toBeLessThanOrEqual(25);
+  });
+
   it("counts a vector index superseded by a refresh even when the fallback finds evidence", async () => {
     await seedPod(store, "pod-private", [{ id: "doc-private", text: "ZX-9 rollout" }]);
     const outcome = await ask("ZX-9", "up", "pod-private", {
