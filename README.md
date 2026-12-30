@@ -45,7 +45,7 @@
     </td>
   </tr>
   <tr>
-    <td align="center">Recommended for everyday work. Receives fixes only.</td>
+    <td align="center">Recommended for everyday work. Gets fixes until a proven Next version takes its place.</td>
     <td align="center">New functions first. Read <em>Before you update</em> before you switch.</td>
   </tr>
   <tr>
