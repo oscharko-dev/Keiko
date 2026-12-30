@@ -104,6 +104,7 @@ async function run(
   store: KnowledgeStore,
   jobId: string,
   logEvents: KnowledgeLogEvent[] = [],
+  force = false,
 ): Promise<readonly IndexingEvent[]> {
   const out: IndexingEvent[] = [];
   for await (const event of runIndexingJob({
@@ -113,6 +114,7 @@ async function run(
     workspaceFs: memoryFs(ROOT, [{ relativePath: "info.leaflet", content: TEXT }]),
     embeddingAdapter: happyAdapter(),
     idSource: () => jobId,
+    force,
     logSink: {
       write: (event): void => {
         logEvents.push(event);
@@ -132,6 +134,33 @@ function sectionCount(store: KnowledgeStore): number {
 }
 
 describe("runIndexingJob — job closure", () => {
+  it("keeps a legacy section path on unchanged input and renews it on a full rebuild", async () => {
+    const { store, cleanup } = fixture();
+    try {
+      await run(store, "job-legacy");
+      const { db, contentCipher } = store._internal;
+      const last = db.prepare(
+        "SELECT section_path_json AS path FROM parsed_units WHERE kind = 'section' " +
+          "ORDER BY character_start DESC LIMIT 1",
+      );
+      const lastPath = (): string => contentCipher.openText(String(last.get()?.path));
+      // Legacy readers kept the first heading on both passage records.
+      db.exec(
+        "UPDATE parsed_units SET section_path_json = (SELECT section_path_json FROM sections " +
+          "ORDER BY character_start LIMIT 1) WHERE kind = 'section'",
+      );
+      expect(lastPath()).toBe(JSON.stringify([HEADING]));
+      const unchanged = await run(store, "job-unchanged");
+      expect(unchanged.some((event) => event.kind === "document-skipped")).toBe(true);
+      expect(lastPath()).toBe(JSON.stringify([HEADING]));
+      const rebuilt = await run(store, "job-rebuilt", [], true);
+      expect(rebuilt.at(-1)?.kind).toBe("job-completed");
+      expect(lastPath()).toBe(JSON.stringify([`${HEADING} (2)`]));
+    } finally {
+      cleanup();
+    }
+  });
+
   it("indexes a document whose sections repeat one heading path", async () => {
     const { store, cleanup } = fixture();
     try {
