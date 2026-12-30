@@ -143,11 +143,15 @@ async function moveNpmLatest(context) {
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify(context.version),
   });
-  for (let attempt = 0; attempt < VERIFY_ATTEMPTS; attempt += 1) {
-    if ((await distTags(context)).latest === context.version) return;
-    await context.wait(VERIFY_DELAY_MS);
-  }
-  throw new Error(`npm latest does not show ${context.version} yet; run the workflow again`);
+  await awaitNpmLatest(context, VERIFY_ATTEMPTS);
+}
+
+async function awaitNpmLatest(context, attempts) {
+  if ((await distTags(context)).latest === context.version) return;
+  if (attempts <= 1)
+    throw new Error(`npm latest does not show ${context.version} yet; run the workflow again`);
+  await context.wait(VERIFY_DELAY_MS);
+  await awaitNpmLatest(context, attempts - 1);
 }
 
 async function moveGithubLatest(context, release, latestTag) {
