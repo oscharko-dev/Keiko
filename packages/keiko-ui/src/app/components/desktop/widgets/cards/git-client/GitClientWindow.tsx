@@ -298,14 +298,14 @@ function useRightPaneFocus(
 ): void {
   useEffect(() => {
     if (rightPaneMode === "diff") return;
-    const frame = window.requestAnimationFrame((): void => {
+    const frame = window.requestAnimationFrame(() => {
       const heading = rightPaneRef.current?.querySelector("h2");
       if (heading instanceof HTMLElement) {
         heading.tabIndex = -1;
         heading.focus();
       }
     });
-    return () => window.cancelAnimationFrame(frame);
+    return (): void => window.cancelAnimationFrame(frame);
   }, [rightPaneMode, rightPaneRef]);
 }
 
@@ -2194,9 +2194,7 @@ export function GitClientWindow({
     historyRetryRef.current = null;
     // A failed read of this repository keeps saying so while it is read again.
     const rereading = historyFailedPathRef.current === selectedPath;
-    setHistory((current): GitHistoryResponse | null =>
-      rereading && isFailedHistory(current) ? current : null,
-    );
+    setHistory((current) => (rereading && isFailedHistory(current) ? current : null));
     if (!rereading) setHistoryProjectKey(null);
     setHistoryLoading(true);
     if (!rereading) setHistoryError(null);
@@ -2255,7 +2253,7 @@ export function GitClientWindow({
         setHistoryError(optionalT("gitClientWindow.history.loadFailed"));
       },
     );
-    return () => {
+    return (): void => {
       cancelled = true;
       if (historyRequestSequenceRef.current === requestSequence) {
         historyRequestSequenceRef.current += 1;
@@ -2314,9 +2312,7 @@ export function GitClientWindow({
           setHistoryLimitReached(true);
           return;
         }
-        setHistory((current): GitHistoryResponse | null =>
-          current === null ? null : appendHistoryPage(current, page),
-        );
+        setHistory((current) => (current === null ? null : appendHistoryPage(current, page)));
         setHistoryNextSkip(skip + page.entries.length);
         setHistoryLoadingMore(false);
       },
@@ -3055,7 +3051,7 @@ export function GitClientWindow({
   const returnToDiff = useCallback((): void => {
     setRightPaneMode("diff");
     setRightPaneAnnouncement(optionalT("gitClientWindow.panel.diffOpened"));
-    window.requestAnimationFrame((): void => {
+    window.requestAnimationFrame(() => {
       const primaryRegion = diffPaneRef.current?.querySelector("section[aria-label]");
       if (primaryRegion instanceof HTMLElement) primaryRegion.focus();
     });
