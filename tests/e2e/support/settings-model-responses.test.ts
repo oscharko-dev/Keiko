@@ -6,6 +6,13 @@ it("keeps a measurable difference until the exact verified field is accepted", (
   const report = readinessFor(chat.id);
   const verified = report.verifiedCapabilities.testedContextTokens;
   if (verified === undefined) throw new Error("Missing verified window");
+  expect(report.probes).toContainEqual(
+    expect.objectContaining({
+      name: "long_context",
+      status: "passed",
+      evidence: expect.stringContaining(String(verified)),
+    }),
+  );
   const fields = { contextWindow: verified };
   expect(chat.contextWindow).toBe(4_096);
   expect(fields.contextWindow).toBeGreaterThan(chat.contextWindow);

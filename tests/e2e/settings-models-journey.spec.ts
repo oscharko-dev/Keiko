@@ -304,9 +304,14 @@ test("Models applies the verified window only after confirmation @smoke", async 
   let catalog = alternateModelCatalog();
   const writes: unknown[] = [];
   await page.route(MODEL_CATALOG, (route) => route.fulfill({ json: catalog }));
-  await page.route("**/api/gateway/readiness", (route) =>
-    route.fulfill({ json: readinessFor(E2E_CHAT_MODEL_ID) }),
-  );
+  await page.route("**/api/gateway/readiness", async (route) => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toMatchObject({
+      modelId: E2E_CHAT_MODEL_ID,
+      options: { includeDeepProbes: true },
+    });
+    await route.fulfill({ json: readinessFor(E2E_CHAT_MODEL_ID) });
+  });
   await page.route(`**${endpoint}`, async (route) => {
     const body: unknown = route.request().postDataJSON();
     writes.push(body);
@@ -319,7 +324,8 @@ test("Models applies the verified window only after confirmation @smoke", async 
   });
 
   const row = chatRow(await openModelSettings(page));
-  await row.getByRole("button", { name: "Activate", exact: true }).click();
+  const menu = await openRowMenu(page, row);
+  await menu.getByRole("menuitem", { name: "Check thoroughly (takes longer)" }).click();
   const differences = row.getByTestId("capability-disagreements");
   await expect(differences).toContainText(/configured 4,096; verified 32,000/u);
   const apply = differences.getByRole("button", { name: "Apply verified values" });
@@ -330,6 +336,7 @@ test("Models applies the verified window only after confirmation @smoke", async 
   expect(writes).toEqual([]);
   await apply.click();
   await dialog.getByRole("button", { name: "Apply values" }).click();
+  await expect(dialog).toBeHidden();
   await expect(differences).toHaveCount(0);
   expect(writes).toEqual([{ fields: { contextWindow: 32_000 } }]);
 });
