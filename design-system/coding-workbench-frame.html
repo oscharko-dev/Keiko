@@ -75,6 +75,13 @@
             </button>
           </fieldset>
 
+          <div class="wf-approval wf-spec-card" id="wf-history" popover>
+            <h3 data-de="Verlauf">History</h3>
+            <p data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen">
+              Show durations under 10 s with one decimal
+            </p>
+            <p data-de="Leere Einstellungen korrekt laden">Load empty settings correctly</p>
+          </div>
           <figure
             class="wf-win"
             id="wf-mock"
@@ -98,9 +105,9 @@
                   ><span class="ico" data-licon="compare" data-size="14" aria-hidden="true"></span
                   ><span class="wf-lb" data-de="Änderungen">Changes</span>
                   <span class="wf-add">+6</span> <span class="wf-del">-2</span></span
-                ><span class="wf-btn ghost"
-                  ><span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
-                  ><span class="wf-lb" data-de="Verlauf">History</span></span
+                ><button class="wf-btn ghost" type="button" popovertarget="wf-history">
+                  <span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
+                  ><span class="wf-lb" data-de="Verlauf">History</span></button
                 ><span class="wf-btn"
                   ><span
                     class="ico"
@@ -1937,10 +1944,10 @@ Please also check empty values.</textarea>
                   ><span class="wf-lb" data-de="Änderungen">Changes</span>
                   <span class="wf-add">+6</span> <span class="wf-del">−2</span></span
                 >
-                <span class="wf-btn ghost"
-                  ><span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
-                  ><span class="wf-lb" data-de="Verlauf">History</span></span
-                >
+                <button class="wf-btn ghost" type="button" popovertarget="wf-history">
+                  <span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
+                  ><span class="wf-lb" data-de="Verlauf">History</span>
+                </button>
                 <span class="wf-btn" data-show="closed"
                   ><span
                     class="ico"

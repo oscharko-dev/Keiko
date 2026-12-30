@@ -91,6 +91,21 @@
   background: transparent;
   color: var(--fg-muted);
 }
+#wf-history {
+  max-inline-size: min(42ch, 90vw);
+  color: var(--fg);
+}
+.wf-head button.ghost {
+  cursor: pointer;
+}
+.wf-head button.ghost:hover {
+  background: var(--button-ghost-surface-hover);
+  color: var(--fg);
+}
+.wf-head button.ghost:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .wf-btn.primary {
   border-color: var(--button-primary-surface);
   background: var(--button-primary-surface);
