@@ -289,7 +289,9 @@ function endOutcome(root: string, ends: (state: SharedRunState) => boolean): voi
   const current = entry.pendingState ?? entry.state;
   if (current.tone === undefined || !ends(current)) return;
   clearDismissTimer(entry);
-  emit(root, entry, current.over === undefined ? IDLE : { ...current.over, announced: true });
+  const restored = current.over;
+  if (restored === undefined) emit(root, entry, IDLE);
+  else emit(root, entry, restored.running ? restored : { ...restored, announced: true });
 }
 
 function subscribe(root: string, listener: () => void): () => void {
@@ -573,9 +575,9 @@ function endWaiting(): void {
   for (const [root, { previous, shown }] of waitingRoots) {
     const entry = projectStates.get(root);
     const current = entry?.pendingState ?? entry?.state;
-    if (entry !== undefined && current === shown) {
-      emit(root, entry, previous);
-    }
+    if (entry === undefined) continue;
+    if (current === shown) emit(root, entry, previous);
+    else if (current?.over === shown) emit(root, entry, { ...current, over: previous });
   }
   waitingRoots.clear();
   waitEpisodeActive = false;
@@ -711,8 +713,10 @@ function showBlockedStatus(
   unblockedBy?: SharedRunState["unblockedBy"],
 ): void {
   const entry = projectState(root);
-  const over = coveredOutcome(entry.pendingState ?? entry.state);
-  showOutcome(root, entry, { running: false, text, tone: "warn", unblockedBy, over });
+  const current = entry.pendingState ?? entry.state;
+  const running = current.running;
+  const over = running ? (current.over ?? current) : coveredOutcome(current);
+  showOutcome(root, entry, { running, text, tone: "warn", unblockedBy, over });
 }
 
 function failStart(root: string, entry: ProjectRunState, token: number): void {
