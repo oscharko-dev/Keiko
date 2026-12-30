@@ -11,7 +11,7 @@ import type { SalienceModelMessage } from "./types.js";
 
 /** The most turns one learner call reads. */
 export const MAX_WINDOW_TURNS = 8;
-/** The most characters of turn text one learner call reads, including the first answer. */
+/** The most characters of turn text one learner call reads; a window always holds its first turn. */
 export const MAX_WINDOW_TEXT_CHARS = 24_000;
 // How many known facts the model sees for one turn: the ones that read most like it.
 const MAX_KNOWN_FACTS_PER_TURN = 8;
