@@ -32,6 +32,12 @@ function publish(next: NoticeState): void {
 }
 
 async function settle(): Promise<void> {
+  // Dispatch a fresh dismissal before the page can unload. Only retry after checking the start.
+  if (unsaved && !lost && programStart !== undefined) {
+    await closeProtectionNotice();
+    unsaved = false;
+    return;
+  }
   const seen = await fetchProtectionNotice();
   // A close made just now counts for the Keiko that answers. A lost one counts only for the start it
   // was made in: once Keiko was started again, or nobody can tell, the notice may show once more.
@@ -80,8 +86,12 @@ function close(): void {
   unsaved = true;
   lost = false;
   publish("closed");
+  if (looking === null) {
+    refresh();
+    return;
+  }
   // A look on its way settles this close itself, or leaves it to the next one.
-  void (looking ?? Promise.resolve()).then(() => {
+  void looking.then(() => {
     if (unsaved) refresh();
   });
 }
