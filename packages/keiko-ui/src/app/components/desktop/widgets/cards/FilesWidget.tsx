@@ -746,8 +746,9 @@ function settledStatusRead(
   return { loading: retrying, retrying };
 }
 
+// Waiting for a connected browser is no failed read: it stays calm and is never announced as one.
 function gitStatusTone(state: GitStatusState): string {
-  if (state.timedOut === true) return "unavailable";
+  if (state.timedOut === true || isBrowserSessionWait(state.error)) return "unavailable";
   if (hasFailedStatusRead(state)) return "error";
   return state.status?.state ?? "loading";
 }
