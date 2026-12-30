@@ -1,5 +1,6 @@
+import * as hostBoot from "./nativeCheckBoot.js";
 import { privateWorkspaceId, type PrivateWorkspaceId } from "./runtimeIdentifiers.js";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +28,8 @@ import {
   type CodingRuntimeSnapshot,
 } from "./codingRuntimeSnapshotStore.js";
 
+vi.mock("./nativeCheckBoot.js", () => ({ nativeCheckBootDigest: vi.fn(() => "a".repeat(64)) }));
+
 const at = "2026-07-13T10:00:00.000Z";
 const digest = "a".repeat(64);
 function snapshot(runId = "run-1"): CodingRuntimeSnapshot {
@@ -50,6 +53,81 @@ function snapshot(runId = "run-1"): CodingRuntimeSnapshot {
     modelRequestCount: 0,
   };
 }
+it("keeps live native readers across server restart until each owner proves exit", () => {
+  const db = new DatabaseSync(":memory:");
+  runMigrations(db);
+  try {
+    const first = createCodingRuntimeRunStore(db);
+    const hold = first.nativeVerification;
+    if (!hold) throw new Error("Missing durable checkout gate");
+    const releaseOne = hold.acquire("checkout", "run-1");
+    const releaseTwo = hold.acquire("checkout", "run-2");
+    const reopened = createCodingRuntimeRunStore(db).forWorkbench(2);
+    expect(reopened.nativeVerification?.busy("checkout")).toBe(true);
+    expect(reopened.nativeVerification?.busy("other")).toBe(false);
+    releaseOne();
+    releaseOne();
+    expect(reopened.nativeVerification?.busy("checkout")).toBe(true);
+    reopened.nativeVerification?.reaped("unrelated");
+    expect(reopened.nativeVerification?.busy("checkout")).toBe(true);
+    reopened.nativeVerification?.reaped("run-2");
+    expect(reopened.nativeVerification?.busy("checkout")).toBe(false);
+    releaseTwo();
+    expect(reopened.nativeVerification?.busy("checkout")).toBe(false);
+  } finally {
+    db.close();
+  }
+});
+
+it("persists an unconfirmed native reader through an actual database close and reopen", () => {
+  const parent = mkdtempSync(join(tmpdir(), "native-check-"));
+  const file = join(parent, "gate.sqlite");
+  try {
+    {
+      using db = new DatabaseSync(file);
+      runMigrations(db);
+      createCodingRuntimeRunStore(db).nativeVerification?.acquire("target", "lost-owner");
+    }
+    {
+      using db = new DatabaseSync(file);
+      const live = createCodingRuntimeRunStore(db).nativeVerification;
+      expect(live?.busy("target")).toBe(true);
+      expect(live?.busy("another")).toBe(false);
+      live?.reaped("lost-owner");
+    }
+    using reopened = new DatabaseSync(file);
+    expect(storeForCheckout(reopened, "target")).toBe(false);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+it("recovers a check from an earlier kernel without expiring a live checkout by age", () => {
+  const db = new DatabaseSync(":memory:");
+  runMigrations(db);
+  try {
+    const hold = createCodingRuntimeRunStore(db).nativeVerification;
+    if (!hold) throw new Error("Missing durable checkout gate");
+    hold.acquire("old", "old-run");
+    hold.acquire("current", "current-run");
+    db.exec("UPDATE coding_native_checks SET host_uptime = 0");
+    expect(storeForCheckout(db, "current")).toBe(true);
+    db.exec("UPDATE coding_native_checks SET boot_digest = lower(hex(zeroblob(32)))");
+    vi.mocked(hostBoot.nativeCheckBootDigest).mockReturnValueOnce(null);
+    expect(storeForCheckout(db, "old")).toBe(true);
+    expect(storeForCheckout(db, "old")).toBe(false);
+    hold.acquire("current", "current-run");
+    db.exec("UPDATE coding_native_checks SET host_uptime = 9223372036854775807");
+    expect(storeForCheckout(db, "current")).toBe(false);
+  } finally {
+    db.close();
+  }
+});
+
+function storeForCheckout(db: DatabaseSync, root: string): boolean | undefined {
+  return createCodingRuntimeRunStore(db).nativeVerification?.busy(root);
+}
+
 function store(): ReturnType<typeof createCodingRuntimeSnapshotStore> {
   const db = new DatabaseSync(":memory:");
   runMigrations(db);

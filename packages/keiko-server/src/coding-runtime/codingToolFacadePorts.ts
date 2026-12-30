@@ -567,6 +567,10 @@ export interface CodingToolNativeCommitProofOutcome {
  */
 export type CodingToolNativeSettlement = "counted" | "duplicate";
 
+export type NativeShellEvent =
+  | (CodingToolNativeCall & { readonly state: "running"; readonly shellId: string })
+  | { readonly state: "ended"; readonly shellId: string };
+
 /**
  * The run evidence of native tool calls, which execute outside `execute()` and so never reach the
  * facade's own settlement (#3873, #3897 review). Fed from the runtime's validated history, it
@@ -574,6 +578,8 @@ export type CodingToolNativeSettlement = "counted" | "duplicate";
  * history read or a reconnect never counts a call twice.
  */
 export interface CodingToolNativeSettlementFacet {
+  /** Producer job identities stay inside the run and carry no verification evidence. */
+  readonly verificationShell?: ((event: NativeShellEvent) => void) | undefined;
   /** The policy refused or a human denied this call: its terminal failure is a refusal. */
   readonly refused: (call: CodingToolNativeCall) => void;
   readonly settled: (input: CodingToolNativeSettlementInput) => CodingToolNativeSettlement;

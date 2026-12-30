@@ -853,10 +853,37 @@ class VerifiedCommitController implements VerifiedCommitService {
     return readVerifiedCommitFacts(context, this.options.execution ?? {});
   }
 
-  public reserveVerification(root: string): VerificationAttemptLease | "busy" {
-    const release = this.openFailures.admitCheck(gateKey(root));
+  public reserveVerification(root: string, origin?: "native"): VerificationAttemptLease | "busy" {
+    const key = gateKey(root);
+    const release = this.openFailures.admitCheck(key);
     if (release === undefined) return "busy";
-    return { begin: () => this.issueTicket(root), release };
+    try {
+      const retire = origin === "native" ? this.reserveNativeCheck(key) : undefined;
+      // Hand off synchronously under the shared writer gate. A later tree receipt can
+      // retire the durable reservation even if the original run has already been disposed.
+      if (retire !== undefined) release();
+      if (retire === "busy") return "busy";
+      return {
+        begin: () => this.issueTicket(root),
+        release: retire ?? release,
+      };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
+  private reserveNativeCheck(key: string): (() => void) | "busy" | undefined {
+    const ledger = this.options.snapshots.nativeVerification;
+    if (ledger === undefined) return undefined;
+    const owner = this.options.context()?.runId;
+    return owner === undefined ? "busy" : ledger.acquire(key, owner);
+  }
+
+  private checkoutBusy(key: string): boolean {
+    return (
+      this.openFailures.busy(key) || this.options.snapshots.nativeVerification?.busy(key) === true
+    );
   }
 
   // Direct users hold the check by ticket. The runtime holds its own lease across the entire
@@ -1505,7 +1532,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     const proposal = this.review(proposalId);
     if (proposal === undefined) return undefined;
     const checkout = gateKey(proposal.context.workspace.root);
-    if (this.openFailures.busy(checkout)) return undefined;
+    if (this.checkoutBusy(checkout)) return undefined;
     return this.redeemApproval(proposal, approval);
   }
 
@@ -1640,7 +1667,9 @@ class VerifiedCommitController implements VerifiedCommitService {
     const { context, binding } = proposal;
     const reserve = this.options.reserveCheckoutMutation;
     return withReservedCodingCheckout(context.workspace.root, reserve, async (admitted, root) => {
-      const release = admitted ? this.openFailures.admitCommit(gateKey(root)) : undefined;
+      const key = gateKey(root);
+      const release =
+        admitted && !this.checkoutBusy(key) ? this.openFailures.admitCommit(key) : undefined;
       if (release === undefined) return this.record(context, binding, "blocked", "checkout-busy");
       try {
         return await execute({

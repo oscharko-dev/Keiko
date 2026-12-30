@@ -2977,6 +2977,17 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   A pass on another candidate of the same revision lifts a red check for that candidate only. Past
   its bound the server counts the kinds it had to drop as red until a restart. A release before
   1.8.1 cannot read a stored `earlier-check-failed` receipt; Keiko offers no downgrade (ADR-0121).
+  Native verification holds a checkout reader before the shell is authorized. The runtime can
+  finish its tool at the timeout while the process continues. A committed handoff binds that call to
+  one shell job through later prompts. Only the producer's terminal report with an exit status or
+  confirmed runtime-tree cleanup retires a background reader. It supplies no verification evidence.
+  Cancellation, a missing history entry and a root-only Windows receipt cannot release it. Each
+  native reservation also has a token in the private runtime ledger (schema 119), checked at
+  approval redemption and execution across server restarts. A lost server can leave a survivor.
+  Release requires its own reservation, a qualified process-end receipt for that run, or evidence
+  of a kernel restart. An uncertain tree keeps verified commits busy on that checkout. Other
+  checkouts and ordinary run admission follow their existing rules (#4965, #4966).
+
   The governed verifications of one run execute one at a time (#3907 AC3, lab lane T6 on the
   task-branch build): every candidate ticket voids the tickets issued before it, so Gemma's
   parallel typecheck, lint and test calls refused one another as `candidate-not-staged` on a fully

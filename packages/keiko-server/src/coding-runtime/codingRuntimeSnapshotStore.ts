@@ -1,3 +1,7 @@
+import type { RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
+import { nativeCheckBootDigest } from "./nativeCheckBoot.js";
+import { randomUUID } from "node:crypto";
+import { sha256Hex } from "@oscharko-dev/keiko-security";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import type { PrivateWorkspaceId } from "./runtimeAuthorityProjection.js";
 import { decimalFileTime } from "./windowsProcessTable.js";
@@ -295,7 +299,16 @@ export interface ClosedInterruptedRun {
   readonly origin: "interrupted" | "carried-over" | "unchecked";
 }
 
+export interface NativeVerificationStore {
+  readonly acquire: (checkout: string, runId: string) => () => void;
+  /** Only a supervisor or trusted restart reconciliation with complete end evidence. */
+  readonly reaped: (runId: string) => void;
+  readonly busy: (checkout: string) => boolean;
+}
+
 export interface CodingRuntimeSnapshotStore {
+  /** A producer can outlive the server that admitted its shell. Shared by every slot. */
+  readonly nativeVerification?: NativeVerificationStore | undefined;
   /** Shared across windows. A retry may not fork a recovery chain with a live successor. */
   readonly hasActiveSuccessor?: (runId: string) => boolean;
   /** Optional only for explicitly injected legacy/test stores; absent means CI work is unavailable. */
@@ -673,11 +686,62 @@ function windowsRecoveryStore(db: DatabaseSync, slot: number | null): WindowsRec
   };
 }
 
+// Synchronously committed before dispatch. Neither a lost server nor a timestamp proves exit.
+// libuv uses a host monotonic counter on Darwin and Windows. A strictly lower reading at
+// startup than at dispatch rules out continuity of that kernel. A higher reading alone proves
+// nothing. Do not compare wall clocks or consider a lease expired because it is old.
+function recoverNativeChecks(db: DatabaseSync, context?: RuntimeCleanupContext): void {
+  if (db.prepare("SELECT 1 FROM coding_native_checks LIMIT 1").get() === undefined) return;
+  const boot = nativeCheckBootDigest(context);
+  // Refresh surviving rows at restart. A reboot after an early admission can then still be
+  // recognized after the next startup. Read under the writer lock so a concurrent insert is safe.
+  withImmediateTransaction(db, () => {
+    const current = process.hrtime.bigint();
+    db.prepare("DELETE FROM coding_native_checks WHERE host_uptime > ? OR boot_digest <> ?").run(
+      current,
+      boot,
+    );
+    db.prepare(
+      "UPDATE coding_native_checks SET host_uptime = ?, boot_digest = coalesce(boot_digest, ?)",
+    ).run(current, boot);
+  });
+}
+
+function nativeVerificationStore(
+  db: DatabaseSync,
+  context?: RuntimeCleanupContext,
+): NativeVerificationStore {
+  const marker = db.prepare(
+    "INSERT INTO coding_native_checks (checkout_digest, reservation, run_id, host_uptime, boot_digest) VALUES (?, ?, ?, ?, ?)",
+  );
+  const remove = db.prepare(
+    "DELETE FROM coding_native_checks WHERE checkout_digest = ? AND reservation = ?",
+  );
+  const held = db.prepare("SELECT 1 FROM coding_native_checks WHERE checkout_digest = ? LIMIT 1");
+  const clear = db.prepare("DELETE FROM coding_native_checks WHERE run_id = ?");
+  recoverNativeChecks(db, context);
+  return {
+    reaped: (runId): void => {
+      clear.run(runId);
+    },
+    acquire: (checkout, runId) => {
+      const digest = sha256Hex(checkout);
+      const token = randomUUID();
+      marker.run(digest, token, runId, process.hrtime.bigint(), nativeCheckBootDigest(context));
+      return (): void => {
+        remove.run(digest, token);
+      };
+    },
+    busy: (checkout): boolean => held.get(sha256Hex(checkout)) !== undefined,
+  };
+}
+
 // Prepared statements must remain co-located with the closed store operations they support.
 // eslint-disable-next-line max-lines-per-function
 export function createCodingRuntimeRunStore(
   db: DatabaseSync,
   codingHistory?: Pick<CodingHistoryStore, "bindRun">,
+  cleanup?: RuntimeCleanupContext,
 ): CodingRuntimeRunStore {
   const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id, start_selection, allowed_mode,
     admitted_identities, rollback_incomplete, process_guard_unavailable, windows_process_tracking,
@@ -816,6 +880,7 @@ export function createCodingRuntimeRunStore(
   };
   const store: CodingRuntimeRunStore = {
     ...windowsRecoveryStore(db, null),
+    nativeVerification: nativeVerificationStore(db, cleanup),
     recordRollbackIncomplete: (runId): boolean => recordRollback(runId, null),
     hasActiveSuccessor,
     ciReadiness: createCodingRuntimeCiReadinessStore(db, { get: one }),
