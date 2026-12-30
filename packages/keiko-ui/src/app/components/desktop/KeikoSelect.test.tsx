@@ -597,12 +597,12 @@ describe("KeikoSelect interactions", () => {
 
     fireEvent.keyDown(screen.getByRole("option", { name: "Model only" }), { key: "ArrowDown" });
     const filesOption = screen.getByRole("option", { name: "Live Files context" });
-    expect(filesOption).toHaveFocus();
+    await waitFor(() => expect(filesOption).toHaveFocus());
 
     fireEvent.keyDown(filesOption, { key: "Enter" });
     expect(onValueChange).toHaveBeenCalledWith("files");
     expect(screen.queryByRole("option", { name: "Live Files context" })).toBeNull();
-    expect(trigger).toHaveFocus();
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   // The release smoke caught this: with focus still on the trigger, the workspace's Escape shortcut
@@ -834,7 +834,7 @@ describe("KeikoSelect interactions", () => {
     // until an explicit Enter, Space, or pointer commit changes the controlled value.
     fireEvent.keyDown(modelOption, { key: "ArrowDown" });
     const filesOption = screen.getByRole("option", { name: "Live Files context" });
-    expect(filesOption).toHaveFocus();
+    await waitFor(() => expect(filesOption).toHaveFocus());
     expect(filesOption).toHaveClass("ksel-option-active");
     expect(filesOption).toHaveAttribute("aria-selected", "false");
     expect(modelOption).toHaveAttribute("aria-selected", "true");

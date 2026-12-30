@@ -3894,11 +3894,13 @@ describe("FilesWidget file operations", () => {
 
     const menu = screen.getByRole("menu", { name: "File actions" });
     fireEvent.keyDown(menu, { key: "ArrowDown" });
-    expect(screen.getByRole("menuitem", { name: "Duplicate" })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Duplicate" })).toHaveFocus());
     fireEvent.keyDown(menu, { key: "ArrowUp" });
     await waitFor(() => expect(rename).toHaveFocus());
     fireEvent.keyDown(menu, { key: "End" });
-    expect(screen.getByRole("menuitem", { name: "New Folder…" })).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole("menuitem", { name: "New Folder…" })).toHaveFocus(),
+    );
     fireEvent.keyDown(menu, { key: "Home" });
     await waitFor(() => expect(rename).toHaveFocus());
   });

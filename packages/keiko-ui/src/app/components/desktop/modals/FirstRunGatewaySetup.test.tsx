@@ -96,7 +96,7 @@ describe("first connection results", () => {
     expect(screen.getByText("Search model: selected-search")).toBeInTheDocument();
     expect(screen.getByText("Reranker: Off")).toBeInTheDocument();
     const next = screen.getByRole("button", { name: /^continue$/i });
-    expect(next).toHaveFocus();
+    await waitFor(() => expect(next).toHaveFocus());
     expect(reload).not.toHaveBeenCalled();
     await userEvent.click(next);
     expect(reload).toHaveBeenCalledOnce();
