@@ -137,6 +137,17 @@ fails, private diagnostics retain both outcomes, including whether the refused t
 The [installed qualification record](README.md#lab-0427-voice-queue-suspension) covers both
 macOS arm64 themes.
 
+The scheduled and manual **Installed gateway setup** workflow builds the checkout package and
+runs LAB-0111 and LAB-0303 against that installation with a loopback gateway. It reports either
+case failing through the qualification exit code. The receipt and private diagnostics stay in
+runner scratch. Run the same selection locally after building the checkout and preparing the lab
+as described in the [release lab guide](README.md).
+
+```sh
+node scripts/testing/release-lab/qualify.mjs cases --case LAB-0111 --case LAB-0303 \
+  --artifact "$PRIVATE/dev/artifact.json" --out "$PRIVATE/setup.json"
+```
+
 LAB-0111 starts with no gateway configuration. A named loopback provider records default Chat
 and embedding probes, the refusal of an inactive model, explicit activation, and routing before
 and after restart. Both Setup cases arm the browser observer before submission and require the

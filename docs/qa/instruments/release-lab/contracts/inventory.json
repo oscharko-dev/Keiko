@@ -2329,7 +2329,7 @@
         "title": "assertPassive",
         "entry": "unverified",
         "labId": "LAB-0112",
-        "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+        "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
       }
     ],
     "trackedDefect": {
@@ -2392,14 +2392,14 @@
           "title": "verifyFirstGatewayConnection",
           "entry": "firstGatewayActivation",
           "labId": "LAB-0111",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "refuseUnverifiedSetupSend",
           "entry": "firstGatewayActivation",
           "labId": "LAB-0111",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "breaks": "Setup probes only the inferred default and active embedding. Sending directly to its unverified peer must be refused without a new probe.",
         "mocks": [
@@ -2413,14 +2413,14 @@
           "title": "verifyNamedSetup",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "rejectNamedSetupProbes",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "breaks": "Remove each required probe for the named peer or the active embedding probe, or insert a completion to a model visible only through discovery. The installed setup round must detect each change.",
         "mocks": [
@@ -2456,14 +2456,14 @@
           "title": "verifySetupNoVerdict",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "verifyWildcardOnlySetup",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "breaks": "The mixed list must drop the rejected and wildcard candidates. An all-wildcard listing must show its own error and perform no inference or config write.",
         "mocks": [
@@ -2499,14 +2499,14 @@
           "title": "verifySetupNoVerdict",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "verifySetupNetworkRefusal",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "breaks": "Persist an inconclusive HTTP 503 default as unverified. Socket resets during both base-URL attempts must leave the installation unconfigured.",
         "mocks": [
@@ -2520,14 +2520,14 @@
           "title": "verifyTrustedSetup",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "verifyUntrustedSetup",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "breaks": "Only the installed Setup given the fixture authority may connect successfully. An untrusted handshake must leave the profile empty, and a direct origin request must fail the successful proxy witness.",
         "mocks": [
@@ -2542,14 +2542,14 @@
           "title": "verifySetupCompletionTimeout",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "rejectSetupCompletionTimeout",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "breaks": "Keep the default completion socket silent until the installed server's discovery deadline. An early or late closure, a completed response, or removal of the exact correlated terminal failure must fail the deadline witness.",
         "mocks": [
@@ -2585,14 +2585,14 @@
           "title": "verifySetupNoVerdict",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "refuseUnverifiedSetupSend",
           "entry": "gatewaySetupDiscoveryOutcomes",
           "labId": "LAB-0303",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "breaks": "An overloaded default and untouched peer are named unverified without positive observations. Explicit activation of the recovered default enables its first turn.",
         "mocks": [
@@ -2623,14 +2623,14 @@
           "title": "assertRefusal",
           "entry": "unverified",
           "labId": "LAB-0112",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "title": "rejectAdmission",
           "entry": "unverified",
           "labId": "LAB-0112",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
         },
         "breaks": "The inactive model must reject stale send and regeneration with status 400 and retain the saved reply. The same guard must refuse the successful live send after activation.",
         "pathKind": "browser",
@@ -2721,14 +2721,14 @@
       {
         "positive": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84",
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9",
           "entry": "unverified",
           "labId": "LAB-0112",
           "title": "openEmptyChat"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84",
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9",
           "entry": "unverified",
           "labId": "LAB-0112",
           "title": "assertEmptyOpen"
@@ -2810,7 +2810,7 @@
         "title": "assertPassive",
         "entry": "unverified",
         "labId": "LAB-0112",
-        "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84"
+        "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9"
       }
     ],
     "trackedDefect": {
@@ -2893,14 +2893,14 @@
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "entry": "workbenchModelState",
           "title": "assertModelStatePhases",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84",
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9",
           "labId": "LAB-0415"
         },
         "negative": {
           "path": "scripts/testing/release-lab/models/unverified.mjs",
           "entry": "workbenchModelState",
           "title": "rejectModelStateControls",
-          "sha256": "d3333d083aa0cfc68d3b73462589db3d1697c69e9eb528eb5561e9a3801eac84",
+          "sha256": "a7d487d7370dc55de86441fd991a7c12f4cbf28e331784047090eb7826e07ab9",
           "labId": "LAB-0415"
         },
         "breaks": "Hold the real Settings and Workbench check against one deployment. Mutate the peer reply, the scope witness and the settled state to prove the same phase and wire checks reject them.",

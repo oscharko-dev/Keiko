@@ -1,0 +1,44 @@
+name: Installed gateway setup
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "43 5 * * 3"
+
+permissions:
+  contents: read
+
+jobs:
+  installed-gateway-cases:
+    name: Installed gateway setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          cache: "npm"
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Install workspaces
+        run: npm ci --ignore-scripts
+      - name: Build the checkout package
+        run: |
+          npm run build
+          npm run prepare:bin
+          npm run build:ui
+      - name: Install Chromium for the local fixture
+        run: node scripts/install-playwright.mjs chromium
+      - name: Prepare the installed product and qualify both first-run journeys
+        env:
+          KEIKO_OS_KEYCHAIN: "off"
+        run: |
+          set -euo pipefail
+          proof="$(mktemp -d "$RUNNER_TEMP/installed-lab.XXXXXX")"
+          lab=scripts/testing/release-lab
+          node "$lab/prepare-artifact.mjs" --from checkout --out "$proof/candidate"
+          node "$lab/qualify.mjs" cases --case LAB-0111 --case LAB-0303 \
+            --artifact "$proof/candidate/artifact.json" --out "$proof/setup.json"
