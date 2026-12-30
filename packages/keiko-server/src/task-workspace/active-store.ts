@@ -17,6 +17,7 @@ import {
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { getServerLogger } from "../observability/index.js";
 import { afterCommit, withImmediateTransaction } from "../store/transaction.js";
+import { presentRepositoryId } from "./canonical-root.js";
 import { TaskWorkspaceError } from "./errors.js";
 
 const WORKSPACE_BINDING_OBSERVER_FAILED = defineActivityLogOperation({
@@ -113,6 +114,23 @@ interface WorkspacePlaceRow {
   readonly execution_location: "local" | "worktree";
 }
 
+// An offline project could only be recorded under its registered spelling during the upgrade.
+// A matching alias can require a choice, but can never grant access to the person's own folder.
+function lastUsedWorktree(db: DatabaseSync, slot: number, root: string): boolean {
+  const exact = db.prepare(SQL_PLACE_GET).get(slot, root);
+  if (exact !== undefined) return exact.place === "worktree";
+  const aliases = db.prepare(`SELECT projects.path FROM projects
+    JOIN task_workspace_slot_place AS saved ON saved.repository_root = projects.path
+    WHERE saved.slot = ? AND saved.place = 'worktree'`);
+  const candidates = aliases.all(slot);
+  if (candidates.length === 0) return false;
+  const target = presentRepositoryId(root);
+  return (
+    target !== undefined &&
+    candidates.some(({ path }) => typeof path === "string" && presentRepositoryId(path) === target)
+  );
+}
+
 /**
  * A window that last worked in a worktree of this repository never moves into the person's own
  * folder without their choice (#4931). Whatever the browser remembers or guesses, every selection
@@ -125,8 +143,7 @@ function assertOwnFolder(
   repositoryRoot: string,
   placeChosen: boolean,
 ): void {
-  if (placeChosen || db.prepare(SQL_PLACE_GET).get(slot, repositoryRoot)?.place !== "worktree")
-    return;
+  if (placeChosen || !lastUsedWorktree(db, slot, repositoryRoot)) return;
   throw new TaskWorkspaceError(
     "PLACE_CHOICE_REQUIRED",
     "This Workbench last worked in a worktree of this repository. Choose where to work.",
