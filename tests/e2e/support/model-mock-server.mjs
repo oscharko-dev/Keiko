@@ -226,6 +226,7 @@ function streamCompletion(res, rawRequest) {
 // layer), never in the person's fixture question, so the reply proves the content reached the model.
 const SOURCE_WITNESS_REPLIES = [
   // uf-4757 (#4857): only a PDF reader can see this text, which sits in a Flate-compressed stream.
+  ["KEIKO_E2E_SINGLE_PDF_WITNESS", "The selected PDF carries the file witness [manual.pdf]."],
   ["KEIKO_E2E_PDF_WITNESS", "The handbook PDF was read: it carries the PDF witness."],
   [
     "KEIKO_E2E_READ_METADATA",

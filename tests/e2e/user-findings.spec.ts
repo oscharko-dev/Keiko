@@ -7,6 +7,7 @@ import {
   test,
   type APIRequestContext,
   type BrowserContext,
+  type Locator,
   type Page,
 } from "@playwright/test";
 import { fork, type ChildProcess } from "node:child_process";
@@ -126,15 +127,78 @@ test("uf-4757 a connected folder that holds only a PDF answers from the PDF's te
   mkdirSync(join(projectPath, "handbook"));
   writeFileSync(join(projectPath, "handbook", "manual.pdf"), textPdf("KEIKO_E2E_PDF_WITNESS"));
   const chat = await chatInProject(request, projectPath, "Handbook PDF");
+  const window = await askAboutPdf(page, request, chat, "directory", "handbook");
+  await expect(
+    window.getByText("The handbook PDF was read: it carries the PDF witness."),
+  ).toBeVisible();
+
+  await test.step("cite a single PDF selected directly", async () => {
+    const single = await newPdfChat(
+      request,
+      "Selected PDF",
+      textPdf("KEIKO_E2E_SINGLE_PDF_WITNESS"),
+    );
+    const region = await askAboutPdf(
+      await page.context().newPage(),
+      request,
+      single,
+      "files",
+      "manual.pdf",
+    );
+    await expect(region.getByText(/The selected PDF carries the file witness/u)).toBeVisible();
+    await region.locator("summary").filter({ hasText: "Evidence" }).click();
+    await expect(region.getByRole("list", { name: "Evidence citations" })).toContainText(
+      "manual.pdf",
+    );
+  });
+
+  await test.step("name the unreadable file and the extraction failure", async () => {
+    const broken = await newPdfChat(request, "Damaged PDF", "%PDF-1.4\nno objects\n%%EOF\n");
+    const region = await askAboutPdf(
+      await page.context().newPage(),
+      request,
+      broken,
+      "files",
+      "manual.pdf",
+    );
+    await region.locator("summary").filter({ hasText: "Evidence" }).click();
+    const reason = /manual\.pdf: it is damaged/u;
+    const details = region.locator("details").filter({
+      has: region.page().locator(":scope > p").filter({ hasText: reason }),
+    });
+    await details.locator(":scope > summary").click();
+    await expect(details.getByText(reason)).toBeVisible();
+    await expect(region.getByRole("list", { name: "Evidence citations" })).toHaveCount(0);
+  });
+});
+
+async function newPdfChat(
+  request: APIRequestContext,
+  title: string,
+  content: Buffer | string,
+): Promise<CreatedChat> {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-e2e-pdf-")));
+  tempProjects.push(root);
+  writeFileSync(join(root, "manual.pdf"), content);
+  return chatInProject(request, root, title);
+}
+
+async function askAboutPdf(
+  page: Page,
+  request: APIRequestContext,
+  chat: CreatedChat,
+  kind: "files" | "directory",
+  path: string,
+): Promise<Locator> {
   const bound = await request.patch(`/api/chats?id=${encodeURIComponent(chat.id)}`, {
     headers: MUTATION_HEADERS,
     data: {
-      connectedScopes: [{ kind: "directory", relativePaths: ["handbook"], connectedAtMs: 1 }],
+      connectedScopes: [{ kind, relativePaths: [path], connectedAtMs: 1 }],
     },
   });
   expect(bound.ok()).toBe(true);
   await openChatWindow(page, chat);
-  const window = page.getByRole("region", { name: "Chat — Handbook PDF" });
+  const window = page.getByRole("region", { name: `Chat — ${chat.title}` });
   await window.getByRole("textbox", { name: "Chat message" }).fill("Summarize the PDF file.");
   const response = page.waitForResponse(
     (reply) =>
@@ -143,10 +207,8 @@ test("uf-4757 a connected folder that holds only a PDF answers from the PDF's te
   await window.getByRole("button", { name: "Send message" }).click();
   // The page's own stream carries the answer; the turn's request is only accepted (chat-turn-page).
   expect((await response).status()).toBe(202);
-  await expect(
-    window.getByText("The handbook PDF was read: it carries the PDF witness."),
-  ).toBeVisible();
-});
+  return window;
+}
 
 const PROFILE = "/api/coding-sidecar/gateway/profile";
 const DAY_MS = 24 * 60 * 60 * 1_000;
