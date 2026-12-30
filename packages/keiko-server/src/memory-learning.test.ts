@@ -8,7 +8,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import { createMemoryVault, MemoryStorageError, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { CodingWorkbenchMode, NormalizedResponse } from "@oscharko-dev/keiko-contracts";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
@@ -1276,6 +1276,22 @@ describe("memory learning passes", () => {
     expect(learner.prompts).toHaveLength(1);
     expect(bodies(deps, chat)).toEqual([]);
     expect(deps.store.memoryLearning?.readPosition(chat.chatId)).toBeUndefined();
+  });
+
+  it("settles an independent window fact after a confirmation disappears", async () => {
+    const deps = makeDeps();
+    const chat = makeChat(deps);
+    const runtime = memoryLearningRuntime(deps);
+    writeTurn(deps, chat, "I use Vim.");
+    await runtime.runPass("inactivity", undefined);
+    const vault = vaultOf(deps);
+    const confirm = vi.spyOn(vault, "recordLearnedConfirmation").mockImplementationOnce(() => {
+      throw new MemoryStorageError("not-found", "target disappeared");
+    });
+    writeTurn(deps, chat, "I use Vim. I live in Berlin.");
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(bodies(deps, chat)).toEqual(["I live in Berlin.", "I use Vim."]);
   });
 
   it("never sends a memory-off turn or one the secret floor keeps back in a window", async () => {

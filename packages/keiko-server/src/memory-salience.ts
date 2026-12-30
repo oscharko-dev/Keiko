@@ -937,17 +937,11 @@ function reasonOfRecord(record: MemoryRecord | undefined): string | undefined {
 }
 
 // A write whose record the learner saw is gone or changed settles alone: the turn's other facts are
-// still learned. A reason added in place reports a decision deleted inside the write window as
-// not-found, which is the same gone record (#4205 L3). A confirmation's failure stays the turn's.
-function settlesAlone(
-  error: unknown,
-  outcome: Exclude<SalienceOutcome, { readonly kind: "confirmation" }>,
-): boolean {
-  if (error instanceof MemoryStoragePreconditionError) return true;
+// still learned. The vault can report disappearance during the write as not-found (#4205 L3).
+function settlesAlone(error: unknown): boolean {
   return (
-    outcome.kind === "details-added" &&
-    error instanceof MemoryStorageError &&
-    error.code === "not-found"
+    error instanceof MemoryStoragePreconditionError ||
+    (error instanceof MemoryStorageError && error.code === "not-found")
   );
 }
 
@@ -967,7 +961,7 @@ async function settleCandidate(
       recordRelation(outcome, "unconfirmed-dropped", trace);
       return { action: null, disposition: "none" };
     }
-    if (outcome.kind === "confirmation" || !settlesAlone(error, outcome)) throw error;
+    if (!settlesAlone(error)) throw error;
     emitSalienceFailureDiagnostic(
       deps,
       trace.correlationId,
@@ -976,7 +970,7 @@ async function settleCandidate(
       error,
     );
     recordRelation(outcome, "refused", trace);
-    if (outcome.kind === "details-added") return { action: null, disposition: "none" };
+    if (outcome.kind !== "candidate") return { action: null, disposition: "none" };
     return rejectedCandidate(deps, trace, outcome, "ambiguous-update");
   }
 }
