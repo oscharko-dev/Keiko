@@ -90,7 +90,7 @@ function namesParameter(param: unknown): boolean {
 // A proxy can append unrelated request settings. Only trust a field at the refusal itself.
 function refusesNamedField(message: string, field: SamplingField): boolean {
   const before =
-    /(?:unsupported|unknown|unrecognized) (?:parameters?|fields?|values?)|does not support(?: parameters?)?/u;
+    /(?:unsupported|unknown|unrecognized) (?:parameter|field|value)s?|does not support(?: parameters?)?/u;
   const after =
     /(?:is )?(?:unsupported|not supported|not permitted|unrecognized|unknown)|does not support|extra inputs/u;
   return (

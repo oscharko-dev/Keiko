@@ -192,15 +192,14 @@ function MemoryRow(props: MemoryRowProps): ReactNode {
   return (
     <li className="mc-row-item" data-status={record.status}>
       {onOpenDetail === undefined ? (
-        <div
-          role="article"
+        <article
           aria-label={record.body}
           className="mc-row"
           tabIndex={-1}
           ref={(node) => registerRow(record.id, node)}
         >
           {row}
-        </div>
+        </article>
       ) : (
         <button
           type="button"

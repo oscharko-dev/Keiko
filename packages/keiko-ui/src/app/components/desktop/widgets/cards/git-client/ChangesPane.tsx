@@ -321,17 +321,8 @@ function ChangesList({
 
   const hasChanges = listsChanges(status);
   const hasConflicts = hasRepositoryConflicts(status);
-  const stagedCount = status.changes.filter((change) => change.staged && !change.conflicted).length;
   const stagingBlocked = stagingBusy || hasConflicts;
-  const recursive = status.changes.some((change) => change.containsHiddenKeikoFiles);
-  const bulkActionsBlocked = stagingBlocked || status.truncated;
-  const hasStaged = stagedCount > 0;
-  const hasUnstaged = status.unstagedCount > 0 || status.untrackedCount > 0;
-  const changeCount = status.changes.length;
-  const changeCountLabel = t(
-    changeCount === 1 ? "gitClientWindow.changes.countOne" : "gitClientWindow.changes.countMany",
-    { count: changeCount },
-  );
+  const changeCountLabel = changeCountText(status, t);
 
   return (
     // With changes the column is never lower than what stands above the list plus the list's own
@@ -346,34 +337,12 @@ function ChangesList({
       />
 
       {hasChanges ? (
-        <>
-          <div className={styles.cmpSummary}>
-            <span className={styles.cmpCount}>{changeCountLabel}</span>
-            {hasStaged ? (
-              <span className={styles.cmpStagedCount}>
-                {t("gitClientWindow.changes.stagedCount", { count: stagedCount })}
-              </span>
-            ) : null}
-            <span className={styles.cmpBulk}>
-              <Button
-                disabled={bulkActionsBlocked || recursive || !hasUnstaged}
-                onClick={onStageAll}
-              >
-                <CheckIcon size={11} /> {t("gitClientWindow.ui.stageAll")}
-              </Button>
-              <Button disabled={bulkActionsBlocked || !hasStaged} onClick={onUnstageAll}>
-                <ResetIcon size={11} /> {t("gitClientWindow.ui.unstageAll")}
-              </Button>
-            </span>
-          </div>
-          <p className={styles.cmpHint}>
-            {t(
-              recursive
-                ? "gitClientWindow.changes.keikoDirectory"
-                : "gitClientWindow.changes.stagingScopeHint",
-            )}
-          </p>
-        </>
+        <ChangesSummary
+          status={status}
+          stagingBlocked={stagingBlocked}
+          onStageAll={onStageAll}
+          onUnstageAll={onUnstageAll}
+        />
       ) : null}
 
       {!hasConflicts && (stagingError !== null || stagingOutcome !== null) ? (
@@ -425,6 +394,62 @@ function ChangesList({
         )}
       </div>
     </div>
+  );
+}
+
+function changeCountText(
+  status: GitRepositoryStatusResponse,
+  t: ReturnType<typeof useTranslate>,
+): string {
+  const count = status.changes.length;
+  return t(count === 1 ? "gitClientWindow.changes.countOne" : "gitClientWindow.changes.countMany", {
+    count,
+  });
+}
+
+function ChangesSummary({
+  status,
+  stagingBlocked,
+  onStageAll,
+  onUnstageAll,
+}: {
+  readonly status: GitRepositoryStatusResponse;
+  readonly stagingBlocked: boolean;
+  readonly onStageAll: () => void;
+  readonly onUnstageAll: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  const stagedCount = status.changes.filter((change) => change.staged && !change.conflicted).length;
+  const recursive = status.changes.some((change) => change.containsHiddenKeikoFiles);
+  const bulkActionsBlocked = stagingBlocked || status.truncated;
+  const hasStaged = stagedCount > 0;
+  const hasUnstaged = status.unstagedCount > 0 || status.untrackedCount > 0;
+  return (
+    <>
+      <div className={styles.cmpSummary}>
+        <span className={styles.cmpCount}>{changeCountText(status, t)}</span>
+        {hasStaged ? (
+          <span className={styles.cmpStagedCount}>
+            {t("gitClientWindow.changes.stagedCount", { count: stagedCount })}
+          </span>
+        ) : null}
+        <span className={styles.cmpBulk}>
+          <Button disabled={bulkActionsBlocked || recursive || !hasUnstaged} onClick={onStageAll}>
+            <CheckIcon size={11} /> {t("gitClientWindow.ui.stageAll")}
+          </Button>
+          <Button disabled={bulkActionsBlocked || !hasStaged} onClick={onUnstageAll}>
+            <ResetIcon size={11} /> {t("gitClientWindow.ui.unstageAll")}
+          </Button>
+        </span>
+      </div>
+      <p className={styles.cmpHint}>
+        {t(
+          recursive
+            ? "gitClientWindow.changes.keikoDirectory"
+            : "gitClientWindow.changes.stagingScopeHint",
+        )}
+      </p>
+    </>
   );
 }
 

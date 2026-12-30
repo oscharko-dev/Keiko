@@ -145,9 +145,9 @@ export function InitializeRepositoryAction(props: InitializeRepositoryActionProp
         >
           <p style={{ ...SUBTLE_TEXT_STYLE, overflowWrap: "anywhere" }}>{props.projectId}</p>
           {error === "detached" ? (
-            <p role="status" style={SUBTLE_TEXT_STYLE}>
+            <output style={{ ...SUBTLE_TEXT_STYLE, display: "block" }}>
               {messages["gitClientWindow.ui.initializeIncomplete"]}
-            </p>
+            </output>
           ) : null}
           {error === null || error === "detached" ? null : (
             <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, color: "var(--feedback-danger)" }}>

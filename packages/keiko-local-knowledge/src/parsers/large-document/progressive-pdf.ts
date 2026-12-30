@@ -353,31 +353,40 @@ async function addComposedPages(
   });
 }
 
+/** Reads the window's pages one after another: each page starts from what the one before counted. */
+async function readWindowPages(
+  doc: PdfDocumentLike,
+  pageNumber: number,
+  options: ExtractPdfWindowOptions & { readonly diagnostics: ParserDiagnostic[] },
+  outcomes: PageReadOutcome[] = [],
+): Promise<PageReadOutcome[]> {
+  const { lastPage, state, ctx, parserOptions, startedAt, diagnostics } = options;
+  if (pageNumber > lastPage || parserOptions.signal?.aborted === true) return outcomes;
+  const outcome = await readOrOcrPage(
+    doc,
+    pageNumber,
+    ctx,
+    parserOptions,
+    startedAt,
+    state.emittedUnits,
+    state.scannedObjects,
+  );
+  state.scannedObjects = outcome.scannedObjects;
+  diagnostics.push(...outcome.diagnostics);
+  outcomes.push(outcome);
+  state.emittedUnits += 1;
+  return readWindowPages(doc, pageNumber + 1, options, outcomes);
+}
+
 async function extractPdfWindow(
   doc: PdfDocumentLike,
   options: ExtractPdfWindowOptions,
 ): Promise<ProgressiveExtractionWindow> {
-  const { firstPage, lastPage, state, ctx, parserOptions, startedAt } = options;
+  const { firstPage, lastPage, state, ctx, parserOptions } = options;
   const builder = new WindowTextBuilder(ctx.documentId, state.cursor, state.anyPageEmitted);
   const diagnostics: ParserDiagnostic[] = [...state.pendingDiagnostics];
   state.pendingDiagnostics = [];
-  const outcomes: PageReadOutcome[] = [];
-  for (let pageNumber = firstPage; pageNumber <= lastPage; pageNumber += 1) {
-    if (parserOptions.signal?.aborted === true) break;
-    const outcome = await readOrOcrPage(
-      doc,
-      pageNumber,
-      ctx,
-      parserOptions,
-      startedAt,
-      state.emittedUnits,
-      state.scannedObjects,
-    );
-    state.scannedObjects = outcome.scannedObjects;
-    diagnostics.push(...outcome.diagnostics);
-    outcomes.push(outcome);
-    state.emittedUnits += 1;
-  }
+  const outcomes = await readWindowPages(doc, firstPage, { ...options, diagnostics });
   parserOptions.signal?.throwIfAborted();
   await addComposedPages(builder, outcomes, { ...options, doc, diagnostics });
   state.cursor = builder.nextCursor;

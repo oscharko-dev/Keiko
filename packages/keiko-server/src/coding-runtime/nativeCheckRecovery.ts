@@ -91,9 +91,9 @@ export function recoverCheckOwners(
     if (!rows.length) return undefined;
     for (const row of rows) retained.delete(String(row.reservation));
     refresh(rows);
-    const states = rows.map((row) => retained.get(String(row.reservation)));
-    if (states.includes("live")) return "verification-running";
-    return states.includes("uncertain") ? "verification-unconfirmed" : undefined;
+    const states = new Set(rows.map((row) => retained.get(String(row.reservation))));
+    if (states.has("live")) return "verification-running";
+    return states.has("uncertain") ? "verification-unconfirmed" : undefined;
   };
 }
 

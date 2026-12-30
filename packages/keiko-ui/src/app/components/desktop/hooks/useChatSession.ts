@@ -2132,6 +2132,16 @@ function reconcileCreatedHistory(
   return { ...created, chat: chat ?? created.chat, chats, removed: chat === undefined };
 }
 
+/** The chat just created was removed meanwhile: the open project shows the list without it. */
+function sessionAfterChatRemoved(
+  previous: SessionState,
+  complete: Awaited<ReturnType<typeof completeCreatedHistory>>,
+): SessionState {
+  return previous.activeProject?.path === complete.project.path
+    ? { ...previous, chats: Array.from(complete.chats) }
+    : previous;
+}
+
 // A project switch can still be loading when New is clicked. Join that load or start a fresh
 // one for the project actually chosen by the server before installing a truncated creation page.
 async function completeCreatedHistory(
@@ -5263,12 +5273,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         if (pickedRef.current === pickedBefore) setPicked(undefined);
         const complete = await completeCreatedHistory(created, sessionStateRef.current.chats);
         if (complete.removed === true) {
-          if (current())
-            setState((previous) =>
-              previous.activeProject?.path === complete.project.path
-                ? { ...previous, chats: Array.from(complete.chats) }
-                : previous,
-            );
+          if (current()) setState((previous) => sessionAfterChatRemoved(previous, complete));
           return undefined;
         }
         notifyChatUpsert(complete.chat);

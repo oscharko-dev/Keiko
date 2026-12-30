@@ -235,6 +235,22 @@ async function continueAssetRedirect(
   }
 }
 
+// One hop at a time: the next address is only known from the answer to this one. The redirect count
+// ends the recursion, `continueAssetRedirect` refuses the hop past the maximum.
+async function followAssetRedirects(
+  currentUrl: string,
+  redirects: number,
+  visited: Set<string>,
+  fetchHop: (url: string) => Promise<Response>,
+): Promise<Response> {
+  visited.add(currentUrl);
+  const response = await fetchHop(currentUrl);
+  const nextUrl = await inspectedRedirectTarget(currentUrl, response);
+  if (nextUrl === undefined) return terminalAssetResponse(response);
+  await continueAssetRedirect(response, nextUrl, redirects, visited);
+  return followAssetRedirects(nextUrl, redirects + 1, visited, fetchHop);
+}
+
 export async function fetchGitHubReleaseAsset(
   initialUrl: string,
   fetchHop: (url: string) => Promise<Response>,
@@ -243,17 +259,7 @@ export async function fetchGitHubReleaseAsset(
   if (!isApprovedAssetUrl(initial, true)) {
     throw new PortableAssetRedirectError("unsafe-origin");
   }
-  const visited = new Set<string>();
-  let currentUrl = initial.toString();
-  for (let redirects = 0; redirects <= MAX_PORTABLE_ASSET_REDIRECTS; redirects += 1) {
-    visited.add(currentUrl);
-    const response = await fetchHop(currentUrl);
-    const nextUrl = await inspectedRedirectTarget(currentUrl, response);
-    if (nextUrl === undefined) return terminalAssetResponse(response);
-    await continueAssetRedirect(response, nextUrl, redirects, visited);
-    currentUrl = nextUrl;
-  }
-  throw new PortableAssetRedirectError("limit");
+  return followAssetRedirects(initial.toString(), 0, new Set<string>(), fetchHop);
 }
 
 const CURRENT_TARGETS: readonly UpdatePortableTarget[] = [

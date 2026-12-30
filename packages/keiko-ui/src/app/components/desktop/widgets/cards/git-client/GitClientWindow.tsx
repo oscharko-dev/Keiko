@@ -1082,6 +1082,24 @@ const UNFILTERED_STATUS_READ: GitReadSpec<GitRepositoryStatusResponse> = {
   fetch: (client, path, options) => client.getStatus(path, { ...options, hideKeikoFiles: false }),
 };
 
+/** Keiko's own files stay out of the changes until the person asks, per repository and per visit. */
+function useKeikoFileReveal(selectedPath: string | null): {
+  readonly hideKeikoFiles: boolean;
+  readonly statusSpec: GitReadSpec<GitRepositoryStatusResponse>;
+  readonly toggleKeikoFiles: () => void;
+} {
+  const [revealedRoot, setRevealedRoot] = useState<string | null>(null);
+  const hideKeikoFiles = revealedRoot === null || revealedRoot !== selectedPath;
+  useLayoutEffect((): void => {
+    setRevealedRoot(null);
+  }, [selectedPath]);
+  return {
+    hideKeikoFiles,
+    statusSpec: hideKeikoFiles ? STATUS_READ : UNFILTERED_STATUS_READ,
+    toggleKeikoFiles: () => setRevealedRoot(hideKeikoFiles ? selectedPath : null),
+  };
+}
+
 const BRANCHES_READ: GitReadSpec<GitBranchListResponse> = {
   operation: "branches-read",
   fetch: (client, path, options) => client.listBranches(path, options),
@@ -1891,7 +1909,6 @@ export function GitClientWindow({
   // A persisted project path is only a reconnect candidate. Do not dispatch Git operations until
   // the current project projection proves that it still has live workspace-manifest membership.
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [revealedRoot, setRevealedRoot] = useState<string | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
   const [history, setHistory] = useState<GitHistoryResponse | null>(null);
   const [historyProjectKey, setHistoryProjectKey] = useState<string | null>(null);
@@ -1980,8 +1997,7 @@ export function GitClientWindow({
   const readInput = { client, selectedPath, optionalT, redemptions, statusRevision };
   // PERF-5: the ambient probe already holds a fresh status when it finds a difference; the refresh
   // it triggers adopts that response instead of reading the same status a second time.
-  const hideKeikoFiles = revealedRoot === null || revealedRoot !== selectedPath;
-  const statusSpec = hideKeikoFiles ? STATUS_READ : UNFILTERED_STATUS_READ;
+  const { hideKeikoFiles, statusSpec, toggleKeikoFiles } = useKeikoFileReveal(selectedPath);
   const probedStatusRef = useRef<ProbedStatus | null>(null);
   const takeProbedStatus = useCallback(
     (path: string): GitRepositoryStatusResponse | null => {
@@ -2036,7 +2052,6 @@ export function GitClientWindow({
   const currentRepositoryRef = useRef(selectedPath);
   useLayoutEffect((): void => {
     currentRepositoryRef.current = selectedPath;
-    setRevealedRoot(null);
   }, [selectedPath]);
   const runStagingMutation = useCallback(
     (op: Parameters<typeof runStaging>[0]): ReturnType<typeof runStaging> => {
@@ -3270,7 +3285,7 @@ export function GitClientWindow({
                 onTabChange={setTab}
                 status={activeStatus}
                 statusLoading={statusRead.loading}
-                onToggleKeikoFiles={() => setRevealedRoot(hideKeikoFiles ? selectedPath : null)}
+                onToggleKeikoFiles={toggleKeikoFiles}
                 statusFailure={readFailureForDisplay(statusRead, null)}
                 onRetryStatus={statusRead.retry}
                 initializeAction={

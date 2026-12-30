@@ -1,4 +1,3 @@
-import type { NativeShellEvent } from "./codingToolFacadePorts.js";
 import type { CodingRuntimeProjectItemNamesPort } from "./codingRuntimeProjectItemNames.js";
 import { workbenchWakePrompt, type WorkbenchAskHumanRun } from "../ask-human/workbench-run.js";
 import {
@@ -159,6 +158,7 @@ import type {
   CodingToolNativeInvocationRefusal,
   CodingToolNativeEffectAdmission,
   CodingToolNativeSettlementInput,
+  NativeShellEvent,
 } from "./codingToolFacadePorts.js";
 import {
   codingToolEditPresentation,

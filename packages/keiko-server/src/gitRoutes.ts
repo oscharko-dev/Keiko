@@ -865,6 +865,12 @@ function protectHiddenDescendants(
   });
 }
 
+/** Which changes a status answer is about: one path, and only the files a window may show. */
+interface StatusScope {
+  readonly scopedPath?: string | undefined;
+  readonly owns?: ((path: string) => boolean) | undefined;
+}
+
 // Porcelain parsing is intentionally centralized so Git XY semantics stay audited in one place.
 export function parseStatus(
   stdout: string,
@@ -873,8 +879,7 @@ export function parseStatus(
   selectedRootPrefix: string,
   maxChanges: number,
   processTruncated: boolean,
-  scopedPath?: string,
-  owns?: (path: string) => boolean,
+  { scopedPath, owns }: StatusScope = {},
 ): GitRepositoryStatusResponse {
   const records = stdout.split("\0").filter((record) => record.length > 0);
   const collected = collectStatusChanges(records, selectedRootPrefix, maxChanges, scopedPath, owns);
@@ -1735,8 +1740,7 @@ export async function readGitStatus(
         repo.selectedRootPrefix,
         options.maxChanges,
         status.truncated,
-        path,
-        windowStatusFilter(ctx, repo.realRoot, includeIgnored, path),
+        { scopedPath: path, owns: windowStatusFilter(ctx, repo.realRoot, includeIgnored, path) },
       );
       logHiddenKeikoFiles(diffViewLog(ctx, deps, rawOptions), body, options.maxStatusBytes);
       const untrackedDirectories = includeIgnored

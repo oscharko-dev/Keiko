@@ -92,6 +92,19 @@ function errorOf(body: unknown): { code: string; message: string; correlationId?
 }
 
 describe("native file dialog route", () => {
+  const tempDirs: string[] = [];
+
+  async function tempDir(prefix: string): Promise<string> {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), prefix)));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  afterEach(async () => {
+    await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+    tempDirs.length = 0;
+  });
+
   it("persists Windows first visibility independently of time spent choosing (#5051)", async () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
     try {
@@ -150,19 +163,6 @@ describe("native file dialog route", () => {
     } finally {
       now.mockRestore();
     }
-  });
-
-  const tempDirs: string[] = [];
-
-  async function tempDir(prefix: string): Promise<string> {
-    const dir = await realpath(await mkdtemp(join(tmpdir(), prefix)));
-    tempDirs.push(dir);
-    return dir;
-  }
-
-  afterEach(async () => {
-    await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
-    tempDirs.length = 0;
   });
 
   it("accepts a validated native folder selection", async () => {

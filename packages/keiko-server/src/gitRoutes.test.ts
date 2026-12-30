@@ -577,7 +577,7 @@ describe("GET /api/git/status", () => {
       "?? sub/logs/x",
       "",
     ].join("\0");
-    const status = parseStatus(raw, root, root, "sub", 2, false, undefined, owns);
+    const status = parseStatus(raw, root, root, "sub", 2, false, { owns });
     expect(status).toMatchObject({
       changes: [{ path: "nested/.keiko-old/logs/x" }, { path: "logs/x" }],
       hiddenKeikoCount: 3,
@@ -596,7 +596,7 @@ describe("GET /api/git/status", () => {
     const raw = "## main\0?? .keiko/logs/server.log\0";
     const owns = keikoFileFilter(root, [join(root, ".keiko")]);
     const read = (cut: boolean): ReturnType<typeof parseStatus> =>
-      parseStatus(raw, root, root, "", 1, cut, undefined, owns);
+      parseStatus(raw, root, root, "", 1, cut, { owns });
     expect(read(false)).toMatchObject({
       changes: [],
       clean: false,
@@ -607,7 +607,7 @@ describe("GET /api/git/status", () => {
     expect(read(true)).toMatchObject({ changes: [], hiddenKeikoCount: 1, truncated: true });
     expect(read(true)).not.toHaveProperty("totalChanges");
     expect(
-      parseStatus(raw, root, root, "", 1, false, undefined, keikoFileFilter(root, [])),
+      parseStatus(raw, root, root, "", 1, false, { owns: keikoFileFilter(root, []) }),
     ).toMatchObject({ changes: [{ path: ".keiko/logs/server.log" }], hiddenKeikoCount: 0 });
   });
 
@@ -615,7 +615,7 @@ describe("GET /api/git/status", () => {
     const raw =
       "## main\0 D node_modules\0?? node_modules/@oscharko-dev/keiko/index.js\0?? src/main.ts\0";
     expect(
-      parseStatus(raw, root, root, "", 2, false, undefined, keikoFileFilter(root, [])),
+      parseStatus(raw, root, root, "", 2, false, { owns: keikoFileFilter(root, []) }),
     ).toMatchObject({
       hiddenKeikoCount: 1,
       truncated: false,
@@ -3521,7 +3521,9 @@ describe("workspace writer names in Git read views", () => {
       totalChanges: 2,
       changes: [{ path: written, oldPath: removed }],
     });
-    expect(parseStatus(extra, "/repo", "/repo", "", 1, false, "other.ts")).toMatchObject({
+    expect(
+      parseStatus(extra, "/repo", "/repo", "", 1, false, { scopedPath: "other.ts" }),
+    ).toMatchObject({
       truncated: false,
       totalChanges: 1,
       changes: [{ path: "other.ts" }],
@@ -3530,7 +3532,7 @@ describe("workspace writer names in Git read views", () => {
 
   it("keeps a byte cut unknown even if the only complete record is a staging name", () => {
     const raw = `## main\0?? ${removed}\0`;
-    const result = parseStatus(raw, "/repo", "/repo", "", 1, true, removed);
+    const result = parseStatus(raw, "/repo", "/repo", "", 1, true, { scopedPath: removed });
     expect(result).toMatchObject({ clean: false, changes: [], truncated: true, untrackedCount: 0 });
     expect(result).not.toHaveProperty("totalChanges");
   });

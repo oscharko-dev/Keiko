@@ -846,20 +846,25 @@ export function runWithLinuxGatewayCleanup(
   return runWithCleanup(run, steps, "cleanup-failed");
 }
 
+// Every step runs, in order, whatever the one before it did; the first failure is the one reported.
+async function runCleanupSteps(steps: readonly CleanupStep[]): Promise<ErrorOptions | undefined> {
+  const [cleanup, ...rest] = steps;
+  if (cleanup === undefined) return undefined;
+  const step = await captureLinuxGatewayRun(async () => {
+    await cleanup();
+    return 0;
+  });
+  const later = await runCleanupSteps(rest);
+  return step.kind === "failed" ? { cause: step.error } : later;
+}
+
 async function runWithCleanup(
   run: () => Promise<number>,
   steps: readonly CleanupStep[],
   cleanupKind?: "cleanup-failed",
 ): Promise<number> {
   const outcome = await captureLinuxGatewayRun(run);
-  let failure: ErrorOptions | undefined;
-  for (const cleanup of steps) {
-    const step = await captureLinuxGatewayRun(async () => {
-      await cleanup();
-      return 0;
-    });
-    if (step.kind === "failed") failure ??= { cause: step.error };
-  }
+  const failure = await runCleanupSteps(steps);
   if (outcome.kind === "failed") {
     if (
       failure !== undefined &&

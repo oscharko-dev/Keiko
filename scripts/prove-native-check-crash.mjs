@@ -64,7 +64,7 @@ if (process.argv[2] === "producer") {
     process.send("gone");
   }
   await once(process, "message");
-  throw Error("unexpected graceful exit");
+  throw new Error("unexpected graceful exit");
 } else {
   const dir = mkdtempSync(
     join(resolve(process.env.KEIKO_CRASH_PROOF_DIR ?? dirname(self)), "crash-"),
@@ -114,14 +114,9 @@ if (process.argv[2] === "producer") {
         const rows = db.prepare("SELECT count(*) AS held FROM coding_native_checks").get();
         assert.equal(rows.held, Number(expected));
         const busy = gate.busy("folder");
-        assert.equal(
-          gate.blockReason("folder"),
-          expected
-            ? process.env.PROOF_TREE === "1"
-              ? "verification-unconfirmed"
-              : "verification-running"
-            : undefined,
-        );
+        const heldReason =
+          process.env.PROOF_TREE === "1" ? "verification-unconfirmed" : "verification-running";
+        assert.equal(gate.blockReason("folder"), expected ? heldReason : undefined);
         console.log({
           busy,
           other: gate.busy("other"),
