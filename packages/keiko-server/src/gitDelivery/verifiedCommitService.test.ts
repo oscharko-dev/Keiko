@@ -127,8 +127,11 @@ vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal
     ...actual,
     createNodeGitMutationAdapter: (
       deps: Parameters<typeof actual.createNodeGitMutationAdapter>[0],
-    ): ReturnType<typeof actual.createNodeGitMutationAdapter> =>
-      actual.createNodeGitMutationAdapter({
+    ): ReturnType<typeof actual.createNodeGitMutationAdapter> => {
+      // The Git version probe is memoized per spawn function: a wrapper made for every adapter
+      // would start it again and break the process budgets below.
+      if (refDispatch.enter === undefined) return actual.createNodeGitMutationAdapter(deps);
+      return actual.createNodeGitMutationAdapter({
         ...deps,
         spawn: (command, args, settings) => {
           const child = (deps.spawn ?? spawn)(command, [...args], settings);
@@ -147,7 +150,8 @@ vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal
           );
           return child;
         },
-      }),
+      });
+    },
     readGitRawChangesAtHead: vi.fn(actual.readGitRawChangesAtHead),
     readGitRawWorktreeSnapshotAtHead: vi.fn(actual.readGitRawWorktreeSnapshotAtHead),
     createGitStagedObjectIdPort: vi.fn(
