@@ -773,36 +773,22 @@ interface SelectTriggerProps {
   readonly onEscape: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
 }
 
-function SelectTrigger({
-  options,
-  triggerRef,
-  menuId,
-  open,
-  openUp,
-  position,
-  noChoices,
-  busy,
-  disabled,
-  selectedOption,
-  resolvedPlaceholder,
-  toggle,
-  onTriggerKeyDown,
-  onEscape,
-}: SelectTriggerProps): ReactNode {
+function SelectTrigger(props: SelectTriggerProps): ReactNode {
+  const { options, open, noChoices, busy, disabled } = props;
   const triggerUnavailable = busy || noChoices;
   const triggerClasses = buildTriggerClasses({
     disabled: disabled || triggerUnavailable,
     mono: options.mono === true,
     open,
-    openUp,
-    position,
+    openUp: props.openUp,
+    position: props.position,
     triggerClassName: options.triggerClassName,
   });
 
   return (
     <button
-      ref={triggerRef}
-      aria-controls={menuId}
+      ref={props.triggerRef}
+      aria-controls={props.menuId}
       aria-describedby={options.ariaDescribedBy}
       aria-expanded={open}
       aria-haspopup="listbox"
@@ -814,9 +800,9 @@ function SelectTrigger({
       disabled={disabled}
       aria-disabled={triggerUnavailable ? true : undefined}
       aria-busy={busy ? true : undefined}
-      onClick={toggle}
-      onKeyDown={onTriggerKeyDown}
-      onKeyDownCapture={onEscape}
+      onClick={props.toggle}
+      onKeyDown={props.onTriggerKeyDown}
+      onKeyDownCapture={props.onEscape}
       role="combobox"
       style={options.triggerStyle}
       title={options.triggerTitle}
@@ -826,8 +812,8 @@ function SelectTrigger({
         <span className="ksel-trigger-leading">{options.leadingVisual}</span>
       ) : null}
       <SelectTriggerCopy
-        selected={selectedOption}
-        placeholder={resolvedPlaceholder}
+        selected={props.selectedOption}
+        placeholder={props.resolvedPlaceholder}
         showDescription={options.showTriggerDescription !== false}
       />
       {options.showChevron !== false ? <SelectChevron open={open} /> : null}
