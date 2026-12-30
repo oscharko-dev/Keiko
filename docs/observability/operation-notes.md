@@ -2038,6 +2038,9 @@ minutes counted as quiet time: the computer slept, the process was suspended or 
 was set forward. Every line carries the number of grants
 held and no identity, key or cookie. A refused renewal is the `prove` action of
 `coding-app-session.browser-approval.state` with a state other than `active`.
+Signing out the last window cancels work sampling immediately. Graph disposal clears
+process-local renewal grants before store closure and detaches the registry expiry observer. The existing `server.runtime.shutdown`
+start and completion events cover disposal. The grant count excludes previous processes.
 
 `client.stage.settled` records direct focus on the diff viewport at info on the routine budget. Its
 closed stage is `diff-viewport-focus`. The event carries no path, line number or diff content.

@@ -128,6 +128,8 @@ export interface SessionRegistry {
   ) => SessionMint | undefined;
   readonly revoke: (sessionId: string) => void;
   readonly revokeApproval: (approvalId: string) => number;
+  /** Disable durable expiry observations for this graph before its stores close. */
+  readonly detachApprovalStore: () => void;
   /** Share an expiry observed by the browser-approval owner with every associated live session. */
   readonly expireApprovalsAt: (observedAtMs: number) => number;
   /** Whether an explicit operation that is work is running right now. */
@@ -210,7 +212,7 @@ interface IssuedSession {
 
 interface RegistryState {
   readonly activityLog?: ServerLogSink | undefined;
-  readonly observeApprovalExpiry?: ((observedAtMs: number) => void) | undefined;
+  observeApprovalExpiry?: ((observedAtMs: number) => void) | undefined;
   readonly sessions: Map<string, StoredSession>;
   /** The sessions this process issued (no secrets in clear), bounded, oldest forgotten first. */
   readonly issuedSessionIds: Map<string, IssuedSession>;
@@ -848,6 +850,9 @@ export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRe
       endSession(state, sessionId);
     },
     revokeApproval: (approvalId: string): number => revokeApprovalSessions(state, approvalId),
+    detachApprovalStore: (): void => {
+      state.observeApprovalExpiry = undefined;
+    },
     expireApprovalsAt: (observedAtMs: number): number =>
       expireApprovalSessions(state, observedAtMs),
     hasActiveOperation: (): boolean => state.workOperations > 0,

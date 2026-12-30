@@ -91,6 +91,8 @@ export interface WindowGrant {
 }
 
 export interface WindowGrants {
+  /** Drop the process-only grants and stop sampling before the runtime stores close. */
+  readonly dispose: () => void;
   readonly add: (grant: {
     readonly approvalId: string;
     readonly publicKey: BrowserApprovalPublicKey;
@@ -150,8 +152,16 @@ function record(
   );
 }
 
+function stopSampler(state: GrantsState): void {
+  if (state.sampler === undefined) return;
+  clearInterval(state.sampler);
+  state.sampler = undefined;
+}
+
 function end(state: GrantsState, id: string, grantState: GrantState, quietMs?: number): void {
-  if (state.grants.delete(id)) record(state, grantState, quietMs === undefined ? {} : { quietMs });
+  if (!state.grants.delete(id)) return;
+  if (state.grants.size === 0) stopSampler(state);
+  record(state, grantState, quietMs === undefined ? {} : { quietMs });
 }
 
 function sweep(state: GrantsState): void {
@@ -163,6 +173,7 @@ function sweep(state: GrantsState): void {
   if (gapMs > elapsedMs && state.grants.size > 0)
     record(state, "sleep-not-counted", { uncountedMs: gapMs - elapsedMs });
   state.lastSweepAtMs = now;
+  if (state.grants.size === 0) return;
   const working = state.deps.isWorking();
   for (const [id, grant] of state.grants) {
     grant.quietMs = working ? 0 : grant.quietMs + elapsedMs;
@@ -170,10 +181,6 @@ function sweep(state: GrantsState): void {
     if (now < grant.grantedAtMs) end(state, id, "invalid-clock");
     else if (grant.quietMs >= WINDOW_GRANT_QUIET_LIMIT_MS)
       end(state, id, "quiet-limit", grant.quietMs);
-  }
-  if (state.grants.size === 0 && state.sampler !== undefined) {
-    clearInterval(state.sampler);
-    state.sampler = undefined;
   }
 }
 
@@ -233,6 +240,10 @@ function holdsRenewal(state: GrantsState, approvalId: string, token: string | un
 export function createWindowGrants(deps: WindowGrantDeps): WindowGrants {
   const state: GrantsState = { deps, grants: new Map(), lastSweepAtMs: deps.now() };
   return {
+    dispose: (): void => {
+      stopSampler(state);
+      state.grants.clear();
+    },
     add: (input): string => add(state, input),
     holdsRenewal: (approvalId, token): boolean => holdsRenewal(state, approvalId, token),
     current: (approvalId): WindowGrant | undefined => {
