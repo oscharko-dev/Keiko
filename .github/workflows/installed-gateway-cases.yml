@@ -25,6 +25,8 @@ jobs:
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install workspaces
         run: npm ci --ignore-scripts
+      - name: Build the packages
+        run: npm run build:packages
       - name: Build the checkout package
         run: |
           npm run build
