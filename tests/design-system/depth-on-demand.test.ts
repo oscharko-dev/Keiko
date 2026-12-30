@@ -308,6 +308,10 @@ describe("depth on demand", () => {
       Number(/padding: 0 (\d+)px/.exec(of(".c-btn--sm"))?.[1]);
     const sides = (body: string): string[] => body.match(/(margin|padding)[^;]*/g) ?? [];
     const text = /padding: \d+px (\d+px)/.exec(of(".c-fold-say"))?.[1] ?? "";
+    const quiet = rules.filter(
+      (rule) => rule.selector.includes(".c-btn--ghost") && rule.selector !== boxed,
+    );
+    expect(quiet.flatMap((rule) => sides(rule.body))).toEqual([]);
     expect(onRow.map((rule) => rule.selector)).toEqual([".c-fold-actions", boxed]);
     expect(sides(of(".c-fold-actions"))).toEqual([
       `padding: 4px ${text} 2px`,
