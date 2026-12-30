@@ -1133,6 +1133,11 @@ describe("main", () => {
     writeFileSync(stale, "old sandbox log");
     expect(await run()).toBe(0);
     expect(existsSync(stale)).toBe(false);
+
+    writeFileSync(stale, "old sandbox log");
+    fakes.proxyStartError = new Error("could not open proxy");
+    expect(await run()).toBe(2);
+    expect(existsSync(stale)).toBe(false);
   });
 
   it("stops every service and kills leftover servers also after a failed run", async () => {
