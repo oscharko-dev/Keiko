@@ -11,7 +11,10 @@ import {
   type GitHubReviewEvent,
   type GitHubReviewPublicationChoice,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { useOptionalChatSessionActions } from "./context/ChatSessionContext";
+import {
+  useOptionalChatSessionActions,
+  useOptionalChatSessionCatalog,
+} from "./context/ChatSessionContext";
 import {
   splitGitHubReviewProvenance,
   type GitHubResultView,
@@ -166,11 +169,12 @@ function DraftPublicationActions({
 }): ReactNode {
   const t = useTranslate();
   const actions = useOptionalChatSessionActions();
+  const loading = useOptionalChatSessionCatalog()?.loading === true;
   const busy = useRef(false);
   const [state, setState] = useState<"available" | "pending" | "failed">("available");
   if (actions === null) return null;
   const choose = (event: GitHubReviewEvent): void => {
-    if (busy.current) return;
+    if (loading || busy.current) return;
     busy.current = true;
     setState("pending");
     void actions
@@ -198,7 +202,7 @@ function DraftPublicationActions({
           type="button"
           className="lk-btn lk-btn-ghost"
           onClick={() => choose(event)}
-          disabled={state === "pending"}
+          disabled={loading || state === "pending"}
         >
           {t(PUBLICATION_LABELS[event])}
         </button>

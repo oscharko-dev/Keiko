@@ -40,12 +40,16 @@ vi.mock("@/lib/github-pods-api", async (original) => ({
 }));
 vi.mock("./context/ChatSessionContext", async (original) => ({
   ...(await original<typeof import("./context/ChatSessionContext")>()),
+  useOptionalChatSessionCatalog: (): { readonly loading: boolean } => ({
+    loading: sessionLoading(),
+  }),
   useOptionalChatSessionActions: (): { readonly sendMessage: typeof sendMessage } => ({
     sendMessage,
   }),
 }));
 
 const sendMessage = vi.fn();
+const sessionLoading = vi.fn(() => false);
 
 const POD_ID = "ce709380-30d3-4f4a-9c44-507157a34269";
 const CURRENT_POD = {
@@ -964,6 +968,42 @@ it("shows provenance as a labelled disclosure on the staged review", async () =>
   expect(screen.getByText("Template revision")).toBeVisible();
   expect(screen.getByText("b".repeat(40))).toBeVisible();
   expect(screen.queryByText(/Review provenance \|/u)).toBeNull();
+});
+
+it("blocks pagination and draft publication while the chat is loading", async () => {
+  sendMessage.mockClear();
+  sessionLoading.mockReturnValue(true);
+  try {
+    const page = renderTranscript(
+      readExchange({
+        operation: "github.pull-request-files",
+        repository: "synthetic/review",
+        nextPage: 2,
+      }),
+      POD_ID,
+    );
+    const more = screen.getByRole("button", { name: "Show more GitHub results" });
+    expect(more).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(more);
+    page.unmount();
+
+    renderTranscript(
+      readExchange({
+        operation: "github.stage-review",
+        outcome: "staged",
+        body: "Review draft.",
+        ...DRAFT_BINDING,
+      }),
+      POD_ID,
+    );
+    const approve = screen.getByRole("button", { name: "Approve the pull request" });
+    expect(approve).toBeDisabled();
+    await userEvent.click(approve);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    sessionLoading.mockReturnValue(false);
+  }
 });
 
 it.each([

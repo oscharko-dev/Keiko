@@ -25,7 +25,10 @@ import { formatGitHubResetTime } from "./widgets/panels/githubFailureMessage";
 import { CopyFrame } from "./copy/CopyButton";
 import styles from "./JiraChatTools.module.css";
 import githubStyles from "./GitHubResults.module.css";
-import { useOptionalChatSessionActions } from "./context/ChatSessionContext";
+import {
+  useOptionalChatSessionActions,
+  useOptionalChatSessionCatalog,
+} from "./context/ChatSessionContext";
 import { GitHubDiffDialog, type GitHubDiffSubject } from "./GitHubDiffDialog";
 
 const ITEM_COUNTS: readonly (readonly [string, WidgetMessageKey])[] = [
@@ -822,10 +825,12 @@ export function GitHubNextPage({
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const actions = useOptionalChatSessionActions();
+  const loading = useOptionalChatSessionCatalog()?.loading === true;
   const [state, setState] = useState<"available" | "pending" | "failed">("available");
   if (!maySend || actions === null) return <p>{t("githubResults.morePagesAsk")}</p>;
+  const disabled = loading || state === "pending";
   const request = (): void => {
-    if (state === "pending") return;
+    if (disabled) return;
     const prompt = t("githubResults.followUpPrompt", {
       operation: continuation.operation,
       parameters: JSON.stringify(continuation.parameters),
@@ -850,7 +855,7 @@ export function GitHubNextPage({
         type="button"
         className={`lk-btn lk-btn-ghost ${githubStyles.cmpResultContinuation}`}
         onClick={request}
-        aria-disabled={state === "pending"}
+        aria-disabled={disabled}
         aria-busy={state === "pending"}
       >
         {t("githubResults.showMore")}
