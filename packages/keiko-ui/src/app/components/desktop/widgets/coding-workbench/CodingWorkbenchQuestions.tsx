@@ -444,8 +444,8 @@ function QuestionRequestForm({
             <InlineMessage
               compact
               announce
-              tone="info"
-              icon={<Icons.info />}
+              tone="warn"
+              icon={<Icons.alert />}
               title={translate("window.answerRetained")}
             />
           ) : null}
