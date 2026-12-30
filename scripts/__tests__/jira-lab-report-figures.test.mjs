@@ -40,6 +40,14 @@ describe("the report of the Jira report lab", () => {
     expect(vi.mocked(dispatchQualification).mock.calls[1][3]).toEqual({ reportId: "r1" });
   });
 
+  it("rejects a reading response without a continuation id even if it has a report", async () => {
+    vi.mocked(dispatchQualification)
+      .mockResolvedValueOnce(answer({ status: "reading", report: {} }))
+      .mockResolvedValueOnce(answer({ status: "complete", report: {} }));
+    await expect(report({}, "chat", { projectKey: "RPTA" })).rejects.toThrow("did not answer");
+    expect(dispatchQualification).toHaveBeenCalledTimes(1);
+  });
+
   it("fails a finished answer without a report", async () => {
     vi.mocked(dispatchQualification).mockResolvedValueOnce(answer({ status: "complete" }));
     await expect(report({}, "chat", { projectKey: "RPTA" })).rejects.toThrow("did not answer");
