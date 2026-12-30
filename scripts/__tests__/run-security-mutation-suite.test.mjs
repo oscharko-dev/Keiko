@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
@@ -123,6 +124,19 @@ describe("the parts of the security mutation scope", () => {
         );
       }
     }
+  });
+
+  it("lists no source that only passes on another module", () => {
+    // Stryker writes no mutants for a file of imports and re-exports, and a part whose report
+    // misses a listed file counts as not measured.
+    const passesOn = (path) =>
+      ts
+        .createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest)
+        .statements.every((node) => ts.isImportDeclaration(node) || ts.isExportDeclaration(node));
+    const listed = [GENERAL_CONFIG, DEBUG_LAUNCH_CONFIG]
+      .flatMap((path) => config(path).mutate)
+      .map((pattern) => sliceOf(pattern).path);
+    expect(listed.filter(passesOn)).toEqual([]);
   });
 
   it("leaves out only the tests named here and those that see no mutated source", () => {
