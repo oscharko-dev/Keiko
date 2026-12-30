@@ -552,7 +552,7 @@ describe("workspace-persistence", () => {
         cfg: { workPlacesRecorded: true, followedWorktreeRoots: ["/repos/a", "/repos/.env"] },
       }),
     ]);
-    expect(damaged?.cfg).toEqual({ workPlacesRecorded: true });
+    expect(damaged?.cfg).toEqual({ followedWorktreeRoots: ["/repos/a"] });
   });
 
   // A field the record writes and the layout drops would answer the next start's question by itself.
@@ -569,9 +569,24 @@ describe("workspace-persistence", () => {
     const damaged = { ...record, openRoots: ["/repos/c", "/repos/.env"] };
     expect(workPlacesOf(reloaded(workPlacesPatch(damaged)))).toMatchObject({
       complete: false,
-      openRoots: [],
+      openRoots: ["/repos/c"],
     });
   });
+
+  it.each(["openWorkRoots", "followedWorktreeRoots", "localWorkRoots"])(
+    "keeps valid roots in a damaged %s without inferring Local for an unknown folder",
+    (key) => {
+      const cfg = {
+        workPlacesRecorded: true,
+        openWorkRoots: [],
+        followedWorktreeRoots: [],
+        [key]: ["/repos/a", "/repos/.env", "/repos/b"],
+      };
+      const [saved] = sanitizePersistedWindows([win({ id: "coding", type: "coding", cfg })]);
+      expect(saved?.cfg[key]).toEqual(["/repos/a", "/repos/b"]);
+      expect(workPlacesOf(saved?.cfg ?? {}).complete).toBe(false);
+    },
+  );
 
   // An unreadable modern record stays distinct from a layout that never recorded task identities.
   it("retains which worktree a window worked in, and drops a hostile entry alone", () => {
