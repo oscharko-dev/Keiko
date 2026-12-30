@@ -239,8 +239,6 @@ const CODING_RUNTIME_PROCESS_CAPABILITY_FILES = new Set([
   `${CODING_RUNTIME_ROOT}windowsUnguardedRuntime.ts`,
   // Reads macOS memory pressure with one fixed sysctl key; no input reaches the command.
   `${CODING_RUNTIME_ROOT}hostMemoryPressure.ts`,
-  // Reads the host process table to prove that a verification reader has ended: fixed Perl and
-  // PowerShell programs with no input from a person, a model or a repository.
   `${CODING_RUNTIME_ROOT}opencodeFunctionalHarness/_support.ts`,
 ]);
 
