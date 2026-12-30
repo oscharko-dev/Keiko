@@ -887,7 +887,20 @@ describe("useChatSession sendStatus lifecycle (Issue #152)", () => {
   it.each(["typed", "voice"])("disables hidden memory on a %s ungrounded turn", async (surface) => {
     const chat = makeChat({ groundingScopeIdentity: `gsi-v1:${"a".repeat(64)}` });
     vi.mocked(api.fetchChats).mockResolvedValue({ chats: [chat] });
-    const send = vi.spyOn(api, "sendDesktopChat").mockResolvedValue({ chat, messages: [] });
+    // A spoken turn stays queued until the server answers it, so the reply has to be an answer.
+    const answer = {
+      id: "assistant-1",
+      chatId: chat.id,
+      role: "assistant" as const,
+      content: "An answer.",
+      timestamp: 2,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    };
+    const send = vi.spyOn(api, "sendDesktopChat").mockResolvedValue({ chat, messages: [answer] });
     const { result } = await bootHook();
     act(() => result.current.setMemoryEnabled(true));
     expect(result.current.memoryEnabled).toBe(true);
