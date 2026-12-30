@@ -10,8 +10,9 @@ pull request targeting `dev`; amended 2026-11-21 to run the full analysis after 
 run the full analysis of `dev` after CI as a signal, not a release gate (see "Amendment 2026-12-19 —
 the dev analysis is a signal" below); amended 2026-12-22 to add an early, advisory SonarCloud answer
 to a pull request (see "Amendment 2026-12-22" below); amended 2026-12-23 to run the `dev` analysis
-once a night instead of after every merge (see "Amendment 2026-12-23" below); amended 2026-12-25 to
-give the early answer with the local analyzer and to refuse an analysis without coverage (see
+once a night instead of after every merge (see "Amendment 2026-12-23" below); amended 2026-12-24 to
+count open issues across the whole project in the nightly analysis (see "Amendment 2026-12-24" below);
+amended 2026-12-25 to give the early answer with the local analyzer and to refuse an analysis without coverage (see
 "Amendment 2026-12-25" below).
 
 ## Context
