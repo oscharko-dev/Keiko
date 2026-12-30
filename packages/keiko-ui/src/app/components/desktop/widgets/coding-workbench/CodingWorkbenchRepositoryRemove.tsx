@@ -65,13 +65,10 @@ export function endSessionOfRemovedProject(
   session: ChatSessionCatalog | null,
   removed: string,
 ): void {
-  for (const chatId of chatIdsOf(session, removed)) notifyChatDeleted(chatId);
+  for (const chat of session?.chats ?? []) {
+    if (chat.projectPath === removed) notifyChatDeleted(chat.id);
+  }
   notifyProjectRemoved(removed);
-}
-
-function chatIdsOf(session: ChatSessionCatalog | null, projectPath: string): readonly string[] {
-  const chats = session?.chats ?? [];
-  return chats.filter((chat) => chat.projectPath === projectPath).map((chat) => chat.id);
 }
 
 type RemovalStage = "confirm" | "confirm-with-tasks";
