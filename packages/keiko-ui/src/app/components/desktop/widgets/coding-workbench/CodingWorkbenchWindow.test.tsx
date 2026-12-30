@@ -8179,6 +8179,7 @@ describe("CodingWorkbenchWindow", () => {
         else
           expect(registerWorkbenchAttention).toHaveBeenCalledExactlyOnceWith(
             "A Workbench needs your attention",
+            undefined,
           );
       },
     );

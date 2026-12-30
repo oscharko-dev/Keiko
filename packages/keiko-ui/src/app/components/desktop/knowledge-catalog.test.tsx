@@ -1074,6 +1074,7 @@ describe("useKnowledgeCatalog seeds from an aged cache", () => {
 // #4371: a new session or a new server process must not be offered the previous server's pods.
 describe("useKnowledgeCatalog across a lost or replaced session", () => {
   it("forgets cached rows even when the last chat closed before pairing", async () => {
+    vi.useFakeTimers();
     fetchCapsulesMock.mockResolvedValueOnce(readyPodResponse);
     await loadKnowledgeCatalog();
     notifyCodingAppSessionChanged();
