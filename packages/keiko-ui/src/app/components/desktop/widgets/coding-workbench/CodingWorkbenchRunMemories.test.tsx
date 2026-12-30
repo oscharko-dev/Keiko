@@ -1,7 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as runMemories from "@/lib/useCodingWorkbenchRunMemories";
 import type { CodingWorkbenchRunMemoryEntry } from "@oscharko-dev/keiko-contracts";
 import {
   CodingWorkbenchRunMemories,
@@ -195,8 +196,16 @@ describe("runMemoriesRunId", () => {
 
 // MemoriaViva is hidden from the interface (#4846): a run lists no memories and reads none.
 describe("the Workbench run memories while MemoriaViva is hidden", () => {
-  it("renders nothing", () => {
-    const { container } = render(<CodingWorkbenchRunMemories runId="run-1" refresh="succeeded" />);
-    expect(container).toBeEmptyDOMElement();
+  it("never starts the run memory read", () => {
+    const readMemories = vi.spyOn(runMemories, "useCodingWorkbenchRunMemories");
+    try {
+      const { container } = render(
+        <CodingWorkbenchRunMemories runId="run-1" refresh="succeeded" />,
+      );
+      expect(readMemories).not.toHaveBeenCalled();
+      expect(container).toBeEmptyDOMElement();
+    } finally {
+      readMemories.mockRestore();
+    }
   });
 });

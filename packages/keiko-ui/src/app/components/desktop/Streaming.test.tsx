@@ -20,11 +20,13 @@ import { toUserErrorNotice } from "./format-error";
 import { ChatSessionProvider } from "./context/ChatSessionContext";
 import {
   canonicalTurnReferenceForClient,
+  clearCanonicalVoicePageOutboxForTests,
   EMPTY_MODEL_RESPONSE_USER_MESSAGE,
   useChatSession,
   type ChatSessionApi,
   type SendMessageOutcome,
 } from "./hooks/useChatSession";
+import { prepareCanonicalVoiceHasher } from "./hooks/canonical-voice-hasher";
 import { resetConversationMemorySettingsForTests } from "./hooks/memorySettings";
 import * as api from "@/lib/api";
 import { serverApiError } from "@/lib/api-shared-primitives";
@@ -880,6 +882,35 @@ describe("useChatSession sendStatus lifecycle (Issue #152)", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it.each(["typed", "voice"])("disables hidden memory on a %s ungrounded turn", async (surface) => {
+    const chat = makeChat({ groundingScopeIdentity: `gsi-v1:${"a".repeat(64)}` });
+    vi.mocked(api.fetchChats).mockResolvedValue({ chats: [chat] });
+    const send = vi.spyOn(api, "sendDesktopChat").mockResolvedValue({ chat, messages: [] });
+    const { result } = await bootHook();
+    act(() => result.current.setMemoryEnabled(true));
+    expect(result.current.memoryEnabled).toBe(true);
+    try {
+      await act(async () => {
+        if (surface === "typed") {
+          await result.current.sendMessage({ text: "A typed question." });
+          return;
+        }
+        await prepareCanonicalVoiceHasher();
+        await result.current.enqueueCanonicalVoiceTurn?.({
+          text: "A spoken question.",
+          clientTurnId: "hidden-memory-turn",
+          target: { chat, modelId: chat.selectedModel },
+        });
+      });
+      expect(send).toHaveBeenCalledOnce();
+      const request = send.mock.calls[0]?.[0];
+      expect(request).toMatchObject({ memory: { enabled: false } });
+      if (surface === "voice") expect(request?.memory?.surface).toBe("voice");
+    } finally {
+      clearCanonicalVoicePageOutboxForTests();
+    }
   });
 
   it("starts in idle and transitions to contacting then completed on a successful send", async () => {
