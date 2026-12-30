@@ -823,14 +823,15 @@ export function GitHubNextPage({
   const t = useOptionalWidgetTranslate();
   const actions = useOptionalChatSessionActions();
   const [state, setState] = useState<"available" | "pending" | "failed">("available");
-  const prompt = t("githubResults.followUpPrompt", {
-    operation: continuation.operation,
-    parameters: JSON.stringify(continuation.parameters),
-  });
-  const text =
-    continuation.reference === undefined ? prompt : `${prompt} ${continuation.reference}`;
+  if (!maySend || actions === null) return <p>{t("githubResults.morePagesAsk")}</p>;
   const request = (): void => {
-    if (actions === null || state === "pending") return;
+    if (state === "pending") return;
+    const prompt = t("githubResults.followUpPrompt", {
+      operation: continuation.operation,
+      parameters: JSON.stringify(continuation.parameters),
+    });
+    const text =
+      continuation.reference === undefined ? prompt : `${prompt} ${continuation.reference}`;
     setState("pending");
     void actions.sendMessage({ text, reportOutcome: true }).then(
       (result) => setState(result.status === "completed" ? "available" : "failed"),
@@ -843,7 +844,6 @@ export function GitHubNextPage({
       },
     );
   };
-  if (!maySend || actions === null) return <p>{text}</p>;
   return (
     <div className={styles.cmpActions}>
       <button
@@ -856,7 +856,9 @@ export function GitHubNextPage({
         {t("githubResults.showMore")}
       </button>
       {state === "failed" ? (
-        <p role="alert">{t("githubResults.followUpFailed", { text })}</p>
+        <p role="alert">
+          {t("githubResults.followUpFailed", { text: t("githubResults.showMore") })}
+        </p>
       ) : null}
     </div>
   );

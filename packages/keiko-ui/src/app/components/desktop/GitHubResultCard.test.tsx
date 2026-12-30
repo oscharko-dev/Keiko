@@ -2392,6 +2392,26 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
   });
 
+  it("keeps the pagination request private when the Pod is missing or sending fails", async () => {
+    const exchange = readExchange({
+      operation: "github.pull-request-files",
+      repository: "synthetic/review",
+      truncated: true,
+      nextPage: 2,
+    });
+    const hint = OPTIONAL_WIDGET_EN_MESSAGES["githubResults.morePagesAsk"];
+    const withoutPod = renderTranscript(exchange);
+    expect(screen.getByText(hint)).toBeVisible();
+    expect(screen.queryByText(/github\.pull-request-files|github-continue:/u)).toBeNull();
+    withoutPod.unmount();
+
+    sendMessage.mockResolvedValueOnce({ status: "failed" });
+    renderTranscript(exchange, POD_ID);
+    await userEvent.click(screen.getByRole("button", { name: "Show more GitHub results" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("The follow-up could not be sent");
+    expect(screen.queryByText(/github\.pull-request-files|github-continue:/u)).toBeNull();
+  });
+
   it.each([
     ["github.pull-request-files", 150, true],
     ["github.pull-request-files", 151, false],
