@@ -77,5 +77,7 @@ entries instead.
 5. For `destination-changed`, the remote's push addresses changed after the card was shown. Read the
    addresses again in the repository settings, then start the push again so a new card shows the
    current destination. Never approve a card whose destination you did not read.
-6. Behind a proxy or a private certificate authority, the native transport is not supported in
-   this release. Do not disable TLS verification to work around it.
+6. For native fetch and push through a corporate proxy, set `KEIKO_HTTPS_PROXY` in the environment
+   that starts Keiko. Check `KEIKO_NO_PROXY` for hosts that should connect directly. For a private
+   certificate authority, set `KEIKO_CA_BUNDLE_PATH` to a readable PEM bundle. Restart Keiko and
+   retry the operation with TLS verification enabled. See [administrator controls](../trust/administrator-controls.md).
