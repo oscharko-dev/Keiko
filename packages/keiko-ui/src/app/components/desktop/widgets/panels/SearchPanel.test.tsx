@@ -431,6 +431,7 @@ describe("SearchPanel", () => {
 
   it("previews replace as a diff before explicit apply", async () => {
     renderPanel();
+    fireEvent.click(screen.getByLabelText("Match whole word"));
     await searchFor("needle");
     fireEvent.change(screen.getByLabelText("Replacement"), { target: { value: "thread" } });
 
@@ -438,7 +439,12 @@ describe("SearchPanel", () => {
     await screen.findByTestId("replace-diff");
 
     expect(fetchWorkspaceReplacePreviewMock).toHaveBeenCalledWith(
-      expect.objectContaining({ root: "/repo", query: "needle", replacement: "thread" }),
+      expect.objectContaining({
+        root: "/repo",
+        query: "needle",
+        replacement: "thread",
+        wholeWord: true,
+      }),
     );
     expect(applyWorkspaceReplaceMock).not.toHaveBeenCalled();
 
@@ -457,6 +463,7 @@ describe("SearchPanel", () => {
       query: "needle",
       mode: "literal",
       caseSensitive: false,
+      wholeWord: true,
       replacement: "thread",
       files: [{ path: "src/app.ts", baseContentHash: "a".repeat(64) }],
     });
@@ -797,6 +804,40 @@ describe("SearchPanel", () => {
     expect(screen.getByLabelText("Include glob")).toHaveValue("src/**");
     expect(screen.queryByTestId("replace-diff")).toBeNull();
     expect(screen.queryByRole("button", { name: /Apply reviewed replace/u })).toBeNull();
+  });
+
+  it("requires a fresh review after leaving and returning to the same folder set", async () => {
+    const pending = deferred<WorkspaceReplacePreviewResponse>();
+    fetchWorkspaceReplacePreviewMock.mockReturnValueOnce(pending.promise);
+    const primary = { id: "a", root: "/repo/a", label: "Root A" };
+    const secondary = { id: "b", root: "/repo/b", label: "Root B" };
+    const panel = <SearchPanel root={primary.root} roots={[primary, secondary]} />;
+    const view = render(panel);
+    await searchFor("needle");
+    fireEvent.change(screen.getByLabelText("Replacement"), { target: { value: "thread" } });
+    const preview = screen.getByRole("button", { name: "Preview replace" });
+    fireEvent.click(preview);
+    await waitFor(() => expect(fetchWorkspaceReplacePreviewMock).toHaveBeenCalledOnce());
+    view.rerender(<SearchPanel root={primary.root} roots={[primary]} />);
+    view.rerender(panel);
+    await act(async () => {
+      pending.resolve(replacePreviewFor("thread"));
+      await pending.promise;
+    });
+
+    const apply = { name: "Apply reviewed replace in Root A" };
+    const stale = screen.queryByRole("button", apply);
+    if (stale !== null) {
+      fireEvent.click(stale);
+      await act(async () => Promise.resolve());
+    }
+    expect(applyWorkspaceReplaceMock).not.toHaveBeenCalled();
+    expect(screen.queryAllByTestId("replace-diff")).toHaveLength(0);
+    expect(stale).toBeNull();
+
+    fireEvent.click(preview);
+    fireEvent.click(await screen.findByRole("button", apply));
+    await waitFor(() => expect(applyWorkspaceReplaceMock).toHaveBeenCalledOnce());
   });
 
   it("ignores a replacement preview completed for pre-manifest targets", async (): Promise<void> => {

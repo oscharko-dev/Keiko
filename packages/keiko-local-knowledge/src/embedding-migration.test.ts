@@ -44,6 +44,7 @@ import {
   readEmbeddingMigrationTarget,
   reembedPodIntoShadow,
   replacePodIndexModel,
+  POD_INDEX_INCOMPLETE_CODE,
   reopenChangedPods,
   resolveActiveCentralEmbedding,
   startEmbeddingMigration,
@@ -1054,6 +1055,40 @@ describe("central embedding-model migration (#4821)", () => {
 
     expect(reopenChangedPods(store, { finalRound: false })).toHaveLength(1);
     expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
+  });
+
+  it("keeps the live pod when another writer removes a passage just before publication", async () => {
+    const store = await twoPodStore();
+    const other = secondConnection(store);
+    cleanups.unshift(() => {
+      other.close();
+    });
+    const db = store._internal.db;
+    const exec = db.exec.bind(db);
+    const before = count(store, LIVE, POD_A);
+    expect(before).toBeGreaterThan(1);
+    const publish = vi.spyOn(db, "exec").mockImplementation((sql) => {
+      if (sql === "BEGIN IMMEDIATE" && count(store, SHADOW, POD_A) === before) {
+        dropOneShadowRowOf(other);
+      }
+      exec(sql);
+    });
+    cleanups.unshift(() => {
+      publish.mockRestore();
+    });
+
+    const outcome = await replacePodIndexModel(
+      store,
+      POD_A,
+      { identity: TARGET, modelEpoch: readActiveCentralEmbeddingEpoch(store) },
+      options(adapterFor(TARGET)),
+    );
+
+    expect(outcome).toEqual({ ok: false, code: POD_INDEX_INCOMPLETE_CODE });
+    expect(count(store, LIVE, POD_A)).toBe(before);
+    expect(count(store, LIVE_OF_MODEL, POD_A)).toBe(0);
+    expect(getCapsule(store, POD_A)?.embeddingModelIdentity).toEqual(DEFAULT_EMBEDDING);
+    expect(count(store, SHADOW, POD_A)).toBe(0);
   });
 
   // Without the write lock from the start, the other connection's write lands between this one's

@@ -1,9 +1,18 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -35,6 +44,20 @@ const REPORTER = pathToFileURL(
 // covered, and that a failing partition fails the lint without hiding the others.
 
 describe("lint partitions", () => {
+  it("includes the standalone public site in the typed root partition", async () => {
+    const partitions = lintPartitions(workspacePackages(process.cwd()), globalIgnores(config));
+    const { args } = partitions.find(({ label }) => label === "repository root");
+    expect(args[0]).toBe(".");
+    const ignorePatterns = args.filter((_, index) => args[index - 1] === "--ignore-pattern");
+    const eslint = new ESLint({ ignorePatterns });
+    const files = readdirSync("site").filter((file) => file.endsWith(".ts"));
+    expect(files).toContain("demos.ts");
+    for (const file of files) {
+      const resolved = await eslint.calculateConfigForFile(join("site", file));
+      expect(resolved?.languageOptions.parserOptions.projectService, file).toBe(true);
+    }
+  });
+
   it("gives every package its own partition and lints the rest of the repository once", () => {
     const partitions = lintPartitions(["keiko-tools", "keiko-contracts"], []);
 

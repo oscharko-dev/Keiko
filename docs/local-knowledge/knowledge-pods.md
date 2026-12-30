@@ -443,6 +443,16 @@ A reranker that leaves a call unanswered until its deadline is not asked again f
 it holds one answer and not every one after it; those answers keep the fused order. After the pause
 one call asks it again. The readiness check asks it at any time, and an answer ends the pause.
 
+During that pause the Knowledge Pod reference reranker skips reading and preparing excerpts.
+For a configured Pod reranker, `candidateCount` is the bounded pool considered for the provider,
+`documentCount` counts the excerpts prepared for a request, and `keptCount` counts the passages the
+selection returns. A paused provider can therefore show 64 candidates, zero documents and 16 kept
+in the original order. Delivery to the provider is a separate step. A disabled or policy-denied
+reranker reports the initial candidate count and zero prepared documents.
+The reported `latencyMs` measures transport, including admission to the gateway spend budget.
+The Activity Log operation duration includes local preparation and final selection too. Both
+measurements cover only the ranking stage.
+
 When the search model does not answer a question, the Pod is searched by keywords only. The answer
 says so with a calm notice that leads to Settings → Models.
 
@@ -569,6 +579,11 @@ continue only in the first case. Either way the old model and every old index st
 second start while one runs is refused. Every run has its own id, and Stop names it, so a stop that
 arrives late never ends the run that followed.
 
+At server startup Keiko marks unfinished indexing work from a lost model change as interrupted.
+If every Pod was deleted before the interruption, startup completes the switch once. Reading the
+change panel or declining a start leaves the recorded change alone. To continue an interrupted
+change, confirm the model and Pod choices again.
+
 The start is bound to the model the dialog showed: the status names the target with a revision over
 the model and its connection, and a start whose revision no longer matches is refused, so the dialog
 asks again. Stored text goes only to the endpoint
@@ -616,7 +631,11 @@ pod is then `stale`, not `ready`, and needs processing until a sync has read its
 a pod whose only documents with text could not be indexed: a succeeded run does not make it `ready`. A pod whose only source is a
 Jira or Confluence connection has no folder a run could read: the interface offers it Start sync in
 place of Process now, Try again and Continue. A direct full rebuild or full re-embed of a
-connector-only Pod answers HTTP 409 with guidance to use Sync and preserves the existing index. A
+connector-only Pod answers HTTP 409 with guidance to use Sync and preserves the existing index.
+Sync indexes the passages without generating retrieval context. Technical details explain this
+limit in place of the retrieval controls. A contextual retrieval PATCH returns HTTP 409 before
+saving any field. Stored preferences stay on record while only Sync fills the Pod. They and the
+environment default contribute no rebuild prompts during that time. A
 running Sync can be paused from the hub or the Pod page after a window reload or a switch to an
 already open window. Both views get the active job for the current Pod connection from the server
 and confirm the same job before showing Pause. A change of

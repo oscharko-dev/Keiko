@@ -722,6 +722,8 @@ export interface CapsuleDetail {
   readonly capsule: KnowledgeCapsule;
   /** The connection of a pod that only a sync fills, as in the pod list. */
   readonly connectorAuthRef?: string;
+  /** Sync owns every source, even when the connection cannot be resolved for display. */
+  readonly connectorOnly?: boolean;
   /** The current connection's pending or running Sync job. */
   readonly activeSyncJobId?: string;
   readonly health: CapsuleHealth;

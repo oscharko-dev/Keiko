@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { scopedFileFloors } from "../check-package-coverage.mjs";
 import {
   isExecutableSource,
   missingCoverageMappings,
@@ -79,9 +80,12 @@ describe("LCOV source mapping", () => {
     expect(logs).toEqual(["lcov-source-mapping: PASS - 2 changed files."]);
   });
 
-  it("reads only selected reports but still maps every changed source", () => {
+  it.each([
+    "packages/keiko-server/src/routes.ts",
+    "src/cli/index.ts",
+    "scripts/check-lcov-source-mapping.mjs",
+  ])("defers the %s floor on an editor plan but still requires a changed mapping", (omitted) => {
     const selected = "packages/keiko-editor/src/range.ts";
-    const omitted = "packages/keiko-server/src/routes.ts";
     const read = vi.fn(() => `SF:${selected}\n`);
     const scope = {
       base: "base",
@@ -92,6 +96,11 @@ describe("LCOV source mapping", () => {
       selection: ["keiko-editor"],
       verifyScope: () => ({ files: [selected, omitted] }),
     };
+    const limit = { lines: 98 };
+    const floors = { [selected]: limit, [omitted]: limit };
+    expect(scopedFileFloors(floors, scope.selection)).toEqual({ [selected]: limit });
+    expect(scopedFileFloors(floors, null)).toEqual(floors);
+
     expect(runLcovSourceMapping({ ...scope, execute: () => `M\t${selected}\n` })).toEqual({
       changed: [selected],
       missing: [],

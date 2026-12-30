@@ -1,7 +1,10 @@
 # Installed release checks
 
-The [new instrument entries](entries.json) extend the [existing register](../register.json).
-The qualification tests apply the repository register validator to the union and catch duplicate IDs and missing entry points. The existing standalone register command reads its original file only. [Task ownership](ownership.md) records scope assigned outside this work.
+The [installed checks](entries.json) extend the [instrument register](../register.json).
+Run `npm run check:instrument-register` to validate both files and list their instruments.
+The command and the qualification check both catch missing entry points and duplicate IDs across
+the two files. The register's release check applies to every release-critical entry in either file.
+[Task ownership](ownership.md) records scope assigned outside this work.
 
 These commands use `qualify.mjs`. The older npm command that invokes
 `scripts/testing/release-lab/run.mjs` is described in [the release lab](../../release-lab.md). Do not combine capture

@@ -1315,11 +1315,27 @@ function indexingRecoveryHealth(
   };
 }
 
+// Sync builds raw passages. Saved settings from an older client and environment defaults
+// cannot make those passages stale or require a folder rebuild.
+function retrievalHealthForPod(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+  capsule: KnowledgeCapsule,
+  connectorOnly: boolean,
+): Pick<CapsuleHealth, "contextualRetrieval" | "staleReasons"> {
+  if (connectorOnly) return { staleReasons: [] };
+  return {
+    contextualRetrieval: contextualRetrievalHealth(deps, store, capsule),
+    staleReasons: contextualRetrievalHealthReasons(deps, store, capsule),
+  };
+}
+
 function buildCapsuleHealth(
   deps: UiHandlerDeps,
   store: ReturnType<typeof openKnowledgeStore>,
   dbPath: string,
   capsule: KnowledgeCapsule,
+  connectorOnly: boolean,
 ): CapsuleHealth {
   const documentCount = countForTable(store, "documents", capsule.id);
   const chunkCount = countForTable(store, "chunks", capsule.id);
@@ -1328,8 +1344,7 @@ function buildCapsuleHealth(
   const skippedDocuments = countDocumentStatus(store, capsule.id, "skipped");
   const unsupportedDocuments = countDocumentStatus(store, capsule.id, "unsupported");
   const compatibility = vectorCompatibility(deps, capsule, store);
-  const contextualHealth = contextualRetrievalHealth(deps, store, capsule);
-  const contextualReasons = contextualRetrievalHealthReasons(deps, store, capsule);
+  const retrieval = retrievalHealthForPod(deps, store, capsule, connectorOnly);
   const indexedAt = lastIndexedAt(store, capsule.id);
   const indexingRecovery = findIndexingRecoveryCandidate(store, capsule.id);
   // An unsupported document whose parsed unit carries no reason still owes the operator a next
@@ -1355,8 +1370,8 @@ function buildCapsuleHealth(
     skippedDocuments,
     unsupportedDocuments,
     unsupportedGuidanceCodes,
-    staleReasons: [...compatibility.staleReasons, ...contextualReasons],
-    contextualRetrieval: contextualHealth,
+    ...retrieval,
+    staleReasons: [...compatibility.staleReasons, ...retrieval.staleReasons],
     partialCoverageDocuments: countPartialCoverageDocuments(store, capsule.id),
     qualityWarnings: loadQualityWarnings(store, capsule.id),
     resumableDocuments: listResumableDocuments(store, capsule.id).length,
@@ -1550,12 +1565,14 @@ async function buildCapsuleResponseBody(
     const stored = getCapsule(store, id);
     if (stored === undefined) throw new KnowledgeNotFoundError(`Capsule not found: ${id}`);
     const capsule = withRefusedSources(store, stored);
+    const connectorOnly = hasOnlyConnectorSources(store, stored);
     const diagnostics = loadParserDiagnostics(store, capsule.id);
     const jobs = loadIndexingJobs(store, capsule.id);
     return {
       capsule,
       ...connectorPodSyncState(store, capsule, resolveAtlassianSyncJobRegistry(deps)),
-      health: buildCapsuleHealth(deps, store, dbPath, capsule),
+      connectorOnly,
+      health: buildCapsuleHealth(deps, store, dbPath, capsule, connectorOnly),
       largeDocumentHealth: buildLargeDocumentHealth(
         store,
         capsule,
@@ -3103,6 +3120,15 @@ export async function handleUpdateLocalKnowledgeCapsule(
     const patch = parseUpdateCapsuleInput(await readJsonObject(ctx.req, ctx.correlationId));
     const env = openStoreForDeps(deps);
     try {
+      if (patch.contextualRetrieval !== undefined) {
+        const current = getCapsule(env.store, capsuleId);
+        if (current !== undefined && hasOnlyConnectorSources(env.store, current)) {
+          return conflict(
+            "Sync does not generate retrieval context for connected pods.",
+            "connector-sync-required",
+          );
+        }
+      }
       const capsule = updateCapsuleDetails(env.store, capsuleId, patch);
       return {
         status: 200,

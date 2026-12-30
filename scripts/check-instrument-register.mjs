@@ -4,9 +4,9 @@
 //   node scripts/check-instrument-register.mjs                      # validate the register
 //   node scripts/check-instrument-register.mjs --release [--today YYYY-MM-DD]
 //
-// docs/qa/instruments/register.json lists every lab, benchmark, evidence lane and gate family whose
-// verdict decides anything about Keiko, with its reference standard, its measurement system
-// analysis (MSA) and its status. The rules below are the register's contract:
+// The register and its installed-lab extension list the instruments whose verdicts inform
+// decisions about Keiko, with their reference standards, measurement system analysis (MSA)
+// and current status. The register checks the following rules.
 //
 //   1. SHAPE       every entry has exactly the documented fields, a unique kebab-case id and a
 //                  known kind and status.
@@ -31,6 +31,7 @@ import { isMainModule } from "./lib/is-main-module.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const REGISTER_PATH = "docs/qa/instruments/register.json";
+const LAB_REGISTER_PATH = "docs/qa/instruments/release-lab/entries.json";
 export const THIS_REPOSITORY = "oscharko-dev/Keiko";
 export const INSTRUMENT_KINDS = Object.freeze([
   "benchmark",
@@ -216,6 +217,19 @@ export function registerProblems(register, root = ROOT) {
   return problems;
 }
 
+// Each file must stand alone. Check the union for collisions only after both parts pass their
+// own contract, so an empty or malformed part cannot disappear into the other one's entries.
+export function readInstrumentRegister(root = ROOT) {
+  const sources = [REGISTER_PATH, LAB_REGISTER_PATH];
+  const parts = sources.map((path) => JSON.parse(readFileSync(join(root, path), "utf8")));
+  const problems = parts.flatMap((part, index) =>
+    registerProblems(part, root).map((problem) => `${sources[index]}: ${problem}`),
+  );
+  if (problems.length > 0) return { problems };
+  const register = { schemaVersion: 1, instruments: parts.flatMap((part) => part.instruments) };
+  return { register, problems: registerProblems(register, root) };
+}
+
 /** Rule 5: the release-critical instruments that may not decide a release on `today`. Call it only
  * on a register that `registerProblems` accepted. */
 export function releaseBlockers(register, today) {
@@ -273,17 +287,17 @@ function failureReport(title, lines) {
 
 export function cli(argv, { root = ROOT, log = console.log, error = console.error } = {}) {
   let options;
-  let register;
+  let loaded;
   try {
     options = parseArgs(argv);
-    register = JSON.parse(readFileSync(join(root, REGISTER_PATH), "utf8"));
+    loaded = readInstrumentRegister(root);
   } catch (error_) {
     error(
       `check-instrument-register: ${error_ instanceof Error ? error_.message : String(error_)}`,
     );
     return 2;
   }
-  const problems = registerProblems(register, root);
+  const { register, problems } = loaded;
   if (problems.length > 0) {
     error(failureReport("FAIL instrument register", problems));
     return 1;

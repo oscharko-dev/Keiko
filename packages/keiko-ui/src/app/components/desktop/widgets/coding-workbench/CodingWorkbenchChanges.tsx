@@ -30,12 +30,10 @@ import { VIEWER_SCROLL_REGION, ViewerDialog } from "../../modals/ViewerDialog";
 import { ViewerFileJump } from "../../modals/ViewerFileJump";
 import { InlineMessage } from "../shared/InlineMessage";
 import { GitReadNotice } from "../cards/git-client/git-client-ui";
-import {
-  CodingWorkbenchLineCommentProvider,
-  type AddLineReference,
-} from "./codingWorkbenchLineComment";
+import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
 import {
   WorkbenchReviewHandoff,
+  type AcceptLineReference,
   type useWorkbenchReviewHandoff,
 } from "./codingWorkbenchReviewHandoff";
 import {
@@ -228,7 +226,7 @@ interface WorkbenchReviewLayerProps {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly close: () => void;
   readonly returnFocus: DiffViewerReturnFocus;
-  readonly addLineReference: AddLineReference | null;
+  readonly addLineReference: AcceptLineReference | null;
   readonly handoff: ReturnType<typeof useWorkbenchReviewHandoff>;
 }
 
@@ -249,11 +247,10 @@ function ScopedReviewLayer({
   const references = useReviewReferences(scope);
   // The composer that takes the lines is the one there once the review has closed.
   const deliver = useRef<() => void>(() => undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     deliver.current = (): void => {
       if (addLineReference === null || references.items.length === 0) return;
-      addLineReference(references.text);
-      references.clear();
+      if (addLineReference(references.text, "review")) references.clear();
     };
   });
   if (!open) return null;

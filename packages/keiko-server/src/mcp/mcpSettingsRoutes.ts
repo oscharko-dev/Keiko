@@ -1,3 +1,4 @@
+import { ManagedMcpError } from "@oscharko-dev/keiko-mcp";
 import {
   contentFreeErrorClass,
   DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
@@ -257,6 +258,18 @@ const conflict = (): RouteResult => ({
   status: 409,
   body: errorBody("MCP_SETTINGS_CONFLICT", "MCP settings changed. Reconnect after reloading."),
 });
+function connectionFailureCode(error: unknown, server: McpServerDefinition): string {
+  if (!(error instanceof ManagedMcpError)) return "MCP_CONNECTION_FAILED";
+  if (error.reason === "deadline-exceeded") return "MCP_CONNECTION_TIMEOUT";
+  if (error.reason === "backoff") return "MCP_CONNECTION_BACKOFF";
+  if (server.transport.kind === "local") {
+    if (error.reason === "not-admitted") return "MCP_LOCAL_NOT_ADMITTED";
+    if (error.connectCause === "spawn") return "MCP_LOCAL_START_FAILED";
+    return "MCP_LOCAL_HANDSHAKE_FAILED";
+  }
+  return "MCP_REMOTE_CONNECTION_FAILED";
+}
+
 /** Explicit human connection check; discovery never dispatches a tool. */
 export async function handleConnectMcpServer(
   ctx: RouteContext,
@@ -287,7 +300,7 @@ export async function handleConnectMcpServer(
     return {
       status: 502,
       body: errorBody(
-        "MCP_CONNECTION_FAILED",
+        connectionFailureCode(error, server),
         "The MCP server could not be connected. Check its configuration and credentials.",
       ),
     };

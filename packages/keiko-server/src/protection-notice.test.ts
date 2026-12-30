@@ -190,3 +190,25 @@ describe("the notice about a run without its process guard (#4931)", () => {
       );
   });
 });
+
+it("shares the installation marker between a connected tracked MCP server and Coding", async () => {
+  const stateDir = mkdtempSync(join(realpathSync(tmpdir()), "notice-mcp-"));
+  try {
+    const handlers = createProtectionNoticeHandlers();
+    const settings = createNodeEditorSettingsControl({ stateDir });
+    const deps = {
+      editorSettingsControl: settings,
+      mcpConnections: { inspect: () => [{ state: "connected", windowsTracked: true }] },
+      activityLog: createBufferedServerLogSink(),
+    } as unknown as UiHandlerDeps;
+    expect(await handlers.close(put({ shown: true, mcp: true }), deps)).toMatchObject({
+      body: { show: true },
+    });
+    expect(await handlers.close(put({ shown: true, mcp: true }), deps)).toMatchObject({
+      body: { show: false },
+    });
+    expect(await settings.claimWindowsCommandsNotice?.()).toBe(false);
+  } finally {
+    rmSync(stateDir, { force: true, recursive: true });
+  }
+});

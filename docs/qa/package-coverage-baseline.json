@@ -6,7 +6,7 @@
   "policy": "Packages below target are ratcheted at their recorded baseline until domain tests raise them; non-strict ratchet floors allow 0.10 percentage points of platform noise. Per-file floors are governed per entry: \"ratcheted\" floors are re-derived from measurement and allow 0.50 points, \"absolute\" floors encode policy, survive regeneration and allow none.",
   "packages": {
     "keiko-activity-log": {
-      "files": 37,
+      "files": 38,
       "uncoveredFiles": 0,
       "uncoveredLines": 176,
       "totalLines": 4847,
@@ -174,7 +174,7 @@
       }
     },
     "keiko-mcp": {
-      "files": 27,
+      "files": 28,
       "uncoveredFiles": 0,
       "uncoveredLines": 37,
       "totalLines": 1180,
@@ -306,7 +306,7 @@
       }
     },
     "keiko-server": {
-      "files": 1466,
+      "files": 1467,
       "uncoveredFiles": 1,
       "uncoveredLines": 6338,
       "totalLines": 113259,
@@ -342,7 +342,7 @@
       }
     },
     "keiko-ui": {
-      "files": 1057,
+      "files": 1060,
       "uncoveredFiles": 4,
       "uncoveredLines": 2939,
       "totalLines": 58777,

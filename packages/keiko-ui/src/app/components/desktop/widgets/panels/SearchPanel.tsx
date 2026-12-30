@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -352,6 +353,7 @@ interface TargetReplacePreviewRequest {
   readonly query: string;
   readonly mode: WorkspaceSearchMode;
   readonly caseSensitive: boolean;
+  readonly wholeWord: boolean;
   readonly includeText: string;
   readonly excludeText: string;
   readonly replacement: string;
@@ -367,6 +369,7 @@ async function previewReplaceTarget(
     query: args.query,
     mode: args.mode,
     caseSensitive: args.caseSensitive,
+    wholeWord: args.wholeWord,
     replacement: args.replacement,
   };
   try {
@@ -865,15 +868,21 @@ function useReplaceOperationRefs(
   const reviewedBatch = useRef<ReplacePreviewBatch | null>(null);
   const applyGeneration = useRef(0);
   const activeApply = useRef<object | null>(null);
-  currentTargetsScopeKey.current = targetsScopeKey;
-  currentForm.current = form;
-  useEffect(
-    () => (): void => {
+  useLayoutEffect(() => {
+    currentForm.current = form;
+    currentTargetsScopeKey.current = targetsScopeKey;
+    // Retire both the pending request and the reviewed batch on each committed transition.
+    // Returning to the same paths and hashes must still require a fresh review.
+    return (): void => {
       previewRequest.current = null;
       reviewedBatch.current = null;
+    };
+  }, [form, targetsScopeKey]);
+  useLayoutEffect(
+    () => (): void => {
       activeApply.current = null;
     },
-    [],
+    [targetsScopeKey],
   );
   return useMemo(
     () => ({
@@ -1049,6 +1058,7 @@ async function runReplacePreview(args: ReplaceActionArgs): Promise<void> {
     query,
     mode: args.form.mode,
     caseSensitive: args.form.caseSensitive,
+    wholeWord: args.form.wholeWord,
     includeText: args.form.includeText,
     excludeText: args.form.excludeText,
     replacement: args.form.replacement,

@@ -80,6 +80,7 @@ export interface WorkspaceReplacePreviewRequest {
   readonly query: string;
   readonly mode: WorkspaceSearchMode;
   readonly caseSensitive: boolean;
+  readonly wholeWord?: boolean | undefined;
   readonly includeGlobs: readonly string[];
   readonly excludeGlobs: readonly string[];
   readonly replacement: string;
@@ -143,6 +144,7 @@ export interface WorkspaceReplaceApplyRequest {
   readonly query: string;
   readonly mode: WorkspaceSearchMode;
   readonly caseSensitive: boolean;
+  readonly wholeWord?: boolean | undefined;
   readonly replacement: string;
   readonly files: readonly WorkspaceReplaceApplyFile[];
 }
@@ -397,19 +399,20 @@ export function regexSafetyIssue(source: string): string | undefined {
   const safeSource = safeRegexSource(source);
   if (safeSource === undefined) return "query regex invalid";
   try {
-    new RegExp(safeSource);
+    new RegExp(safeSource, "u");
   } catch {
     return "query regex invalid";
   }
   return undefined;
 }
 
-function regexEscapeToken(character: string): string | undefined {
+function regexEscapeToken(character: string, inClass: boolean): string | undefined {
   switch (character) {
     case "b":
       return String.raw`\b`;
     case "B":
-      return String.raw`\B`;
+      // Inside a class the legacy escape denotes a literal B. Unicode mode requires it bare.
+      return inClass ? "B" : String.raw`\B`;
     case "d":
       return String.raw`\d`;
     case "D":
@@ -466,7 +469,7 @@ function safeRegexCharacterClass(
     if (character === "\\") {
       const escapedCharacter = source[index + 1];
       if (escapedCharacter === undefined) return undefined;
-      output += regexEscapeToken(escapedCharacter) ?? RegExp.escape(escapedCharacter);
+      output += regexEscapeToken(escapedCharacter, true) ?? RegExp.escape(escapedCharacter);
       index += 1;
     } else if (character === "^" && index === start + 1) {
       output += "^";
@@ -497,7 +500,7 @@ function safeRegexSource(source: string): string | undefined {
     if (character === "\\") {
       const escapedCharacter = source[index + 1];
       if (escapedCharacter === undefined) return undefined;
-      output += regexEscapeToken(escapedCharacter) ?? RegExp.escape(escapedCharacter);
+      output += regexEscapeToken(escapedCharacter, false) ?? RegExp.escape(escapedCharacter);
       index += 1;
     } else {
       output += regexOperatorToken(character) ?? RegExp.escape(character);
@@ -516,7 +519,7 @@ export function compileSafeWorkspaceSearchRegex(source: string, caseSensitive: b
   if (issue !== undefined) throw new TypeError(issue);
   const safeSource = safeRegexSource(source);
   if (safeSource === undefined) throw new TypeError("query regex invalid");
-  return new RegExp(safeSource, caseSensitive ? "g" : "gi");
+  return new RegExp(safeSource, caseSensitive ? "gu" : "giu");
 }
 
 function validateRoot(root: unknown, reasons: string[]): void {
@@ -574,6 +577,9 @@ function validateSearchTerms(value: Record<string, unknown>, reasons: string[]):
   if (typeof value.caseSensitive !== "boolean") {
     reasons.push("caseSensitive invalid");
   }
+  if (value.wholeWord !== undefined && typeof value.wholeWord !== "boolean") {
+    reasons.push("wholeWord invalid");
+  }
 }
 
 function validateSharedRequest(value: unknown, reasons: string[]): void {
@@ -613,9 +619,6 @@ export function validateWorkspaceSearchRequest(value: unknown): ValidationResult
   if (isRecord(value)) {
     if (!isPositiveIntegerWithin(value.maxResults, WORKSPACE_SEARCH_MAX_RESULTS)) {
       reasons.push("maxResults invalid");
-    }
-    if (value.wholeWord !== undefined && typeof value.wholeWord !== "boolean") {
-      reasons.push("wholeWord invalid");
     }
     if (
       value.scopePath !== undefined &&

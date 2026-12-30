@@ -1938,6 +1938,7 @@ export interface UseChatSessionResult {
    * first answer text (owner decision 2026-12-12): the Chat says calmly that Keiko keeps trying.
    */
   readonly modelServiceRetrying?: boolean | undefined;
+  readonly searchingAgain?: boolean | undefined;
   /**
    * How far the model got in the live streamed turn's current step (counts only, Codex review
    * 2026-12-12): the speed indicator measures it instead of the text the Chat shows.
@@ -4251,6 +4252,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     ChatMessage | undefined
   >();
   const [modelServiceRetrying, setModelServiceRetrying] = useState(false);
+  const [searchingAgain, setSearchingAgain] = useState(false);
   const [modelProgress, setModelProgress] = useState<ChatModelProgressView | undefined>(undefined);
   const draftRevisionRef = useRef(0);
   // The revision that last set each chat's text here. Unlike the one above, it survives a visit
@@ -4701,6 +4703,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     // A retry notice belongs to the request that saw it; no later request inherits it.
     if (!isInFlight(next)) {
       setModelServiceRetrying(false);
+      setSearchingAgain(false);
       setModelProgress(undefined);
     }
     if (!wasInFlight || isInFlight(next)) return;
@@ -5464,6 +5467,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const beforeTurn = acknowledgedChatRef.current;
       let statusFlippedToStreaming = false;
       setModelServiceRetrying(false);
+      setSearchingAgain(false);
       setModelProgress(undefined);
       // GEN-PERF-CHAT-007 — commit at most one snapshot of the received text per frame.
       // An interrupted stream can keep the same text even when the frame has yet to run.
@@ -5707,9 +5711,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
               );
             },
           ),
-        (retrying) => {
-          if (!isSupersededOrAborted(request.chat.id, request.signal))
-            setModelServiceRetrying(retrying);
+        (retrying, searching) => {
+          if (isSupersededOrAborted(request.chat.id, request.signal)) return;
+          setModelServiceRetrying(retrying);
+          setSearchingAgain(searching === true);
         },
         request.correlationId,
       );
@@ -7421,6 +7426,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       messages: state.messages,
       streamingAssistantMessage,
       modelServiceRetrying: modelServiceRetrying && sendStatus === "contacting",
+      searchingAgain: searchingAgain && sendStatus === "contacting",
       modelProgress: isInFlight(sendStatus) ? modelProgress : undefined,
       models: state.models,
       configuredModelsAvailable: state.configuredModelsAvailable,
@@ -7486,6 +7492,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       state.messages,
       streamingAssistantMessage,
       modelServiceRetrying,
+      searchingAgain,
       modelProgress,
       state.models,
       state.configuredModelsAvailable,

@@ -8,6 +8,14 @@ Streaming and tool examples lack a unified draft, history selection, interrupted
 - Choice and workflow handoff
 - History and bulk selection
 
+## Follow-up searches
+
+The processing pipeline numbers document searches within each turn, including the accessible
+step label. Keep each search separate when adjacent steps finish. Use the existing information
+icon for a search that found no new evidence or reached its allowance. Show the same reason in
+the tool card. A failed connection still has a failure state and retry guidance. Keep the query
+and provider instructions out of the step label and its live announcement.
+
 ## Migration package 2
 
 - [AskHumanCard.module.css](../../packages/keiko-ui/src/app/components/desktop/ask-human/AskHumanCard.module.css)

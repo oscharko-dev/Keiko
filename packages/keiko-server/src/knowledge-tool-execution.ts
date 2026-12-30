@@ -7,7 +7,7 @@ import type { UiHandlerDeps } from "./deps.js";
 import { correlationIdOrUnknown } from "./correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
-import { contentRedact } from "./requirement-inventory.js";
+import { contentProjection } from "./requirement-inventory.js";
 import {
   knowledgeDocumentRevision,
   knowledgeDocumentScope,
@@ -39,6 +39,7 @@ export interface KnowledgeToolEnvironment {
   readonly snapshot: KnowledgeDocumentSnapshot;
   readonly context: RequirementsToolContext;
   readonly redact: (value: string) => string;
+  readonly reuseGuard?: () => string;
 }
 export interface KnowledgeToolRead {
   readonly data: CatalogJsonObject;
@@ -266,7 +267,7 @@ export async function executeKnowledgeTool(
           vectorIndex: session.vectorIndex,
           snapshot,
           context,
-          redact: contentRedact(deps),
+          ...contentProjection(deps),
         },
         operation,
         read,

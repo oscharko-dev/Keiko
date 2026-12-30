@@ -16,6 +16,7 @@ import {
   type UnguardedProcessEntry,
   type UnguardedProcessHost,
 } from "./windowsUnguardedRuntime.js";
+import { hasUnlinkedProcess } from "./windowsForeignProcessEvidence.js";
 import { childrenByParent, decimalFileTime } from "./windowsProcessTable.js";
 import {
   reportRuntimeCleanupFailure,
@@ -84,12 +85,26 @@ function matchInterruptedRoot(
   if (!validRootPid(pid)) return "ambiguous";
   const matches = snapshot.rows.filter((entry) => entry.pid === pid);
   const entry = matches[0];
-  if (!entry) return "absent";
+  if (!entry) return absentRoot(root, snapshot.rows);
   if (matches.length !== 1 || pid === process.pid || entry.parentPid === process.pid)
     return "ambiguous";
   if (createdAt === undefined) return "identity-missing";
   if (createdAt !== entry.createdAt) return "identity-mismatch";
   return observedFamily(entry, snapshot.rows);
+}
+
+// A later startup can clear the note once the possible survivors have gone or Windows
+// has restarted. A missing parent never grants permission to stop its possible children.
+function absentRoot(
+  root: InterruptedWindowsRoot,
+  rows: readonly UnguardedProcessEntry[],
+): WindowsRootReconciliation {
+  const { createdAt } = root;
+  if (createdAt === undefined) {
+    return rows.some((row) => row.parentPid === root.pid) ? "stop-unconfirmed" : "absent";
+  }
+  if (!decimalFileTime(createdAt) || createdAt === "0") return "ambiguous";
+  return hasUnlinkedProcess(createdAt, rows) ? "stop-unconfirmed" : "absent";
 }
 
 function observedFamily(
@@ -117,6 +132,7 @@ export async function reconcileInterruptedWindowsRoot(
   if (!before) return "table-unavailable";
   const family = matchInterruptedRoot(root, before);
   if (typeof family === "string") return family;
+  if (root.createdAt === undefined) return "identity-missing";
   try {
     await host.killTree(root.pid);
   } catch (error) {
@@ -128,7 +144,8 @@ export async function reconcileInterruptedWindowsRoot(
   const remains = after.rows.some(
     (row) => family.get(row.pid) === row.createdAt || family.has(row.parentPid),
   );
-  return remains ? "stop-unconfirmed" : "stopped";
+  if (remains || hasUnlinkedProcess(root.createdAt, after.rows)) return "stop-unconfirmed";
+  return "stopped";
 }
 
 // reconcile_job sends exactly one KRS1 REAPED with eight zero bytes. Its first

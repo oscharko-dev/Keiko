@@ -909,22 +909,9 @@ function pythonIndexResolution(input: NativeBuildSettingsInput): PythonIndexReso
 }
 
 /**
- * Where the run's uv finds its user configuration: `$XDG_CONFIG_HOME/uv/uv.toml` under the run's
- * private config root, and on Windows also the roaming folder of the run's private profile, which
- * uv derives from `USERPROFILE` there. Both lie inside the run's own state root.
- */
-function uvRelayConfigPaths(input: NativeBuildSettingsInput): readonly string[] {
-  const xdg = join(input.stateRoot, "config", "uv", "uv.toml");
-  if ((input.platform ?? process.platform) !== "win32") return [xdg];
-  return [xdg, join(input.stateRoot, "home", "AppData", "Roaming", "uv", "uv.toml")];
-}
-
-/**
- * pip's and uv's configuration for a run whose Python indexes are on the relay: pip reads the file
- * `PIP_CONFIG_FILE` names after every other one, uv reads its user file under the run's private
- * `XDG_CONFIG_HOME` and still merges a project's own `[tool.uv]` settings. A run whose person
- * configured no index gets neither, and its tools keep their own defaults; a configured default
- * that is not on the relay becomes the closed index (relayPipConfig), never the public one.
+ * An admitted Python source selects the run's private files. uv treats UV_CONFIG_FILE as
+ * --config-file, so discovered project indexes cannot take priority over a bound or closed
+ * default. Leave each tool's normal discovery alone when it has no relay settings.
  */
 function writePythonRelayConfig(
   input: NativeBuildSettingsInput,
@@ -937,6 +924,16 @@ function writePythonRelayConfig(
   const uv = relayUvConfig(python, bound.pypi, relay.origin);
   const pipPath = join(input.stateRoot, "config", "pip", "pip.conf");
   if (pip !== undefined) writePrivate(pipPath, pip);
-  if (uv !== undefined) for (const path of uvRelayConfigPaths(input)) writePrivate(path, uv);
-  return pip === undefined ? {} : { PIP_CONFIG_FILE: pipPath };
+  const uvPath = join(input.stateRoot, "config", "uv", "uv.toml");
+  if (uv !== undefined) {
+    writePrivate(uvPath, uv);
+    if ((input.platform ?? process.platform) === "win32") {
+      const roaming = join(input.stateRoot, "home", "AppData", "Roaming", "uv", "uv.toml");
+      writePrivate(roaming, uv);
+    }
+  }
+  return {
+    ...(pip === undefined ? {} : { PIP_CONFIG_FILE: pipPath }),
+    ...(uv === undefined ? {} : { UV_CONFIG_FILE: uvPath }),
+  };
 }

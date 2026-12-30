@@ -897,7 +897,7 @@ function OverviewSection({ data }: { readonly data: CapsuleDetailData }): ReactN
 interface ContextualRetrievalSectionProps {
   readonly data: CapsuleDetailData;
   readonly beginReplacement: CapsuleDetailState["beginReplacement"];
-  readonly updateImpl?: typeof updateCapsuleContextualRetrieval;
+  readonly updateImpl: typeof updateCapsuleContextualRetrieval | undefined;
 }
 
 function positiveIntOrUndefined(value: string): number | undefined {
@@ -2470,7 +2470,12 @@ function TechRow({
   );
 }
 
+function syncOnly(data: CapsuleDetailData): boolean {
+  return data.connectorOnly ?? data.connectorAuthRef !== undefined;
+}
+
 function contextSummary(data: CapsuleDetailData, t: I18nTranslate): string {
+  if (syncOnly(data)) return t("localKnowledge.detail.context.status.unavailable");
   const settings = data.capsule.contextualRetrieval;
   if (settings?.enabled !== true) return t("localKnowledge.detail.tech.context.off");
   const model = settings.modelId ?? t("localKnowledge.detail.tech.context.defaultModel");
@@ -2543,17 +2548,24 @@ function TechSettingsRows(props: TechnicalDetailsProps): ReactNode {
         label={t("localKnowledge.detail.tech.row.context")}
         summary={contextSummary(data, t)}
       >
-        <ContextualRetrievalSection
-          data={data}
-          beginReplacement={props.beginReplacement}
-          {...(props.updateContextualRetrievalImpl !== undefined
-            ? { updateImpl: props.updateContextualRetrievalImpl }
-            : {})}
-        />
+        {syncOnly(data) ? (
+          <InlineMessage
+            role="note"
+            tone="hint"
+            title={t("localKnowledge.detail.context.connector")}
+            icon={<LevelGlyph level="hint" />}
+          />
+        ) : (
+          <ContextualRetrievalSection
+            data={data}
+            beginReplacement={props.beginReplacement}
+            updateImpl={props.updateContextualRetrievalImpl}
+          />
+        )}
       </TechRow>
       <LargeDocumentsTechRow {...props} />
       {/* Every maintenance run reads the pod's folder; a pod that only a sync fills has none. */}
-      {data.connectorAuthRef === undefined ? (
+      {!syncOnly(data) ? (
         <TechRow
           id="maintenance"
           label={t("localKnowledge.detail.tech.row.maintenance")}

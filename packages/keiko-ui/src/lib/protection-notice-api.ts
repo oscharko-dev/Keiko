@@ -25,10 +25,10 @@ export async function closeProtectionNotice(): Promise<void> {
 }
 
 /** The host atomically assigns the one informational card to the first open Workbench. */
-export async function claimWindowsCommandsNotice(): Promise<boolean> {
+export async function claimWindowsCommandsNotice(mcp = false): Promise<boolean> {
   const result = await bffFetchJson<{ readonly show: unknown }>(PROTECTION_NOTICE_PATH, {
     method: "PUT",
-    body: JSON.stringify({ shown: true }),
+    body: JSON.stringify(mcp ? { shown: true, mcp: true } : { shown: true }),
     signal: AbortSignal.timeout(15_000),
   });
   return result.show === true;

@@ -1953,6 +1953,19 @@ function answerOnlyReason(
   return liveTools === true ? "no-evidence" : "answer-only-memory";
 }
 
+// An unsuccessful last search takes priority over an earlier successful one.
+export function followUpSearchNotice({
+  followUpSearch,
+}: Pick<ScopedGroundedResult, "followUpSearch">): Pick<
+  LocalKnowledgeGroundedAnswer,
+  "followUpSearchFailed" | "followUpSearchAddedPassages"
+> {
+  if (followUpSearch?.outcome === "search-failed") return { followUpSearchFailed: true };
+  return followUpSearch !== undefined && followUpSearch.addedReferenceCount > 0
+    ? { followUpSearchAddedPassages: true }
+    : {};
+}
+
 interface LocalKnowledgeAnswerInput {
   readonly liveToolSourceAvailable?: boolean;
   readonly chat: Chat;
@@ -1998,6 +2011,7 @@ function buildLocalKnowledgeAnswer(input: LocalKnowledgeAnswerInput): LocalKnowl
     omittedCount: 0,
     elapsedMs: input.elapsedMs,
     noEvidence: sourceNoEvidence,
+    ...followUpSearchNotice(result),
     ...(wireNoEvidenceReason !== undefined ? { noEvidenceReason: wireNoEvidenceReason } : {}),
     contextPack: buildLocalKnowledgeContextPack(
       input.chat,
@@ -3514,18 +3528,13 @@ export const PROMPT_ONLY_FOLLOW_UP_SEARCHES_MAX = 2;
 function promptOnlyFollowUpSearch(
   deps: UiHandlerDeps,
   limits: ReturnType<typeof currentGroundingLimits>,
-): {
-  readonly followUpSearch?: {
-    readonly maxSearches: number;
-    readonly windowSize: number;
-    readonly redactQuery: (text: string) => string;
-  };
-} {
+): Pick<Parameters<typeof runGroundedAnswer>[0], "followUpSearch"> {
   // The model's words may carry turn context; they reach the embedding model only redacted.
   return deps.chatToolTurn === undefined
     ? {
         followUpSearch: {
           maxSearches: PROMPT_ONLY_FOLLOW_UP_SEARCHES_MAX,
+          onSearch: deps.sourceDelivery?.followUpSearch,
           windowSize: limits.maxPromptReferences,
           redactQuery: contentRedact(deps),
         },

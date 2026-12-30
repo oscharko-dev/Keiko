@@ -4,7 +4,7 @@ import type { GatewayRetryObserver } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 import { chatModelWaitTrace, type ChatModelWaitPolicy } from "./chat-model-wait.js";
-import { readSourceDeliveries } from "./chat-source-delivery-store.js";
+import { followUpSearchActive, readSourceDeliveries } from "./chat-source-delivery-store.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { errorBody } from "./route-error.js";
 import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js";
@@ -209,7 +209,10 @@ export function readBufferedChatModelStatus(
   owner: object,
   statusKey: string,
 ): DesktopChatModelStatusView {
-  return { state: retryingRequests.get(owner)?.has(statusKey) === true ? "retrying" : "waiting" };
+  return {
+    state: retryingRequests.get(owner)?.has(statusKey) === true ? "retrying" : "waiting",
+    ...(followUpSearchActive(owner, statusKey) ? { searchingAgain: true } : {}),
+  };
 }
 
 /** `GET /api/desktop/chat/model-status?statusKey=` for the app session's own Chat window. */

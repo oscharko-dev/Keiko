@@ -28,15 +28,16 @@
 
 import { randomUUID } from "node:crypto";
 import {
-  chmodSync,
   closeSync,
+  fchmodSync,
+  fstatSync,
   constants as fsConstants,
   existsSync,
   lstatSync,
   mkdirSync,
   openSync,
   unlinkSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
 import { homedir as defaultHomedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -65,6 +66,7 @@ import { emitNativeUiOwnership } from "./lifecycle-native-activity.js";
 import { withUiLifecycleGuard, type UiLifecycleGuardOptions } from "./ui-lifecycle-guard.js";
 import {
   classifyLauncherEntry,
+  findEntry,
   hashContent,
   inspectLauncherState,
   removeEntry,
@@ -251,7 +253,7 @@ function assertTargetNotSymlink(target: string): void {
   }
 }
 
-// Atomic O_EXCL write: opens with O_WRONLY|O_CREAT|O_EXCL so we can never overwrite an
+// Exclusive creation uses O_WRONLY|O_CREAT|O_EXCL so we can never overwrite an
 // existing file. If the file already exists we read it for content-hash comparison
 // (idempotent re-install / collision detection). On POSIX we also pass O_NOFOLLOW so a
 // symlink at the final path component is rejected; on Windows the lstat above is the
@@ -262,14 +264,13 @@ function assertTargetNotSymlink(target: string): void {
 // a file at `target` between the two calls, `openSync` raises `EEXIST` and we surface a
 // `TARGET_EXISTS` LauncherError (user-readable) rather than letting the raw ErrnoException
 // propagate. The conversion is the only reason we catch+rethrow here.
-function writeAtomicExcl(target: string, content: string, mode: number): void {
+function openNewShortcut(target: string, mode: number): number {
   const dir = dirname(target);
   mkdirSync(dir, { recursive: true, mode: 0o755 });
   const nofollow = (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
   const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | nofollow;
-  let fd: number;
   try {
-    fd = openSync(target, flags, mode);
+    return openSync(target, flags, mode);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") {
       throw new LauncherError(
@@ -278,18 +279,6 @@ function writeAtomicExcl(target: string, content: string, mode: number): void {
       );
     }
     throw e;
-  }
-  try {
-    writeSync(fd, content);
-  } finally {
-    closeSync(fd);
-  }
-  // Some platforms ignore the mode passed to open() when O_CREAT files exist; we set
-  // it explicitly here so the macOS .command script is executable.
-  try {
-    chmodSync(target, mode);
-  } catch {
-    // best-effort
   }
 }
 
@@ -388,6 +377,20 @@ function planToEntry(plan: InstallPlan): LauncherStateEntry {
   };
 }
 
+function recordShortcut(
+  stateDir: string,
+  state: LauncherState,
+  entry: LauncherStateEntry,
+  sink: SecurityLogSink | undefined,
+): void {
+  try {
+    saveState(stateDir, upsertEntry(state, entry));
+  } catch (error) {
+    emitStatePathRefusal(sink, "launcher-records", 1, "unavailable");
+    throw error;
+  }
+}
+
 function handleExistingTarget(
   plan: InstallPlan,
   stateDir: string,
@@ -412,7 +415,7 @@ function handleExistingTarget(
       `keiko launcher: refusing to overwrite ${plan.targetPath}.\nA file with different content already exists. Move or remove it manually before re-running.`,
     );
   }
-  saveState(stateDir, upsertEntry(state, planToEntry(plan)));
+  recordShortcut(stateDir, state, planToEntry(plan), inspectionSink);
   io.out(`Keiko launcher already installed at ${plan.targetPath} (idempotent).\n`);
   return 0;
 }
@@ -469,16 +472,54 @@ function cmdInstall(
   });
 }
 
+// A failed publication can mean the rename never happened or just that staging cleanup
+// failed afterwards. The on-disk entry decides. Never unlink by content alone: a replacement
+// could be identical. Hold the exclusive file open through this check under the lifecycle guard.
+function undoUnrecordedShortcut(fd: number, plan: InstallPlan): void {
+  const { approvedDir, targetPath, content } = plan;
+  assertApprovedDirNotSymlink(approvedDir);
+  assertRealpathContained(approvedDir, targetPath);
+  if (readSmallStateFile(targetPath) !== content) return;
+  const held = fstatSync(fd, { bigint: true });
+  const named = lstatSync(targetPath, { bigint: true, throwIfNoEntry: false });
+  if (named === undefined || !named.isFile() || named.nlink !== 1n) return;
+  if (held.dev !== named.dev || held.ino !== named.ino || named.ino === 0n) return;
+  unlinkSync(targetPath);
+}
+
+function createRecordedShortcut(
+  plan: InstallPlan,
+  records: RecordedLaunchersContext,
+  state: LauncherState,
+  io: CliIo,
+): void {
+  const entry = planToEntry(plan);
+  const fd = openNewShortcut(plan.targetPath, plan.fileMode);
+  try {
+    writeFileSync(fd, plan.content, "utf8");
+    // The executable bit matters for a macOS command shortcut. Only change the held file.
+    if (process.platform !== "win32") fchmodSync(fd, plan.fileMode);
+    const sink = records.inspectionSink ?? records.securityLogSink;
+    recordShortcut(records.stateDir, state, entry, sink);
+  } catch (error) {
+    const persisted = findEntry(requireLauncherRecords(io, records), entry.path);
+    if (persisted?.contentSha256 !== entry.contentSha256) undoUnrecordedShortcut(fd, plan);
+    throw error;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function publishInstall(plan: InstallPlan, io: CliIo, records: RecordedLaunchersContext): number {
   const state = requireLauncherRecords(io, records);
   mkdirSync(plan.approvedDir, { recursive: true, mode: 0o755 });
   assertApprovedDirNotSymlink(plan.approvedDir);
   assertTargetNotSymlink(plan.targetPath);
   if (existsSync(plan.targetPath)) {
-    return handleExistingTarget(plan, records.stateDir, state, io, records.inspectionSink);
+    const sink = records.inspectionSink ?? records.securityLogSink;
+    return handleExistingTarget(plan, records.stateDir, state, io, sink);
   }
-  writeAtomicExcl(plan.targetPath, plan.content, plan.fileMode);
-  saveState(records.stateDir, upsertEntry(state, planToEntry(plan)));
+  createRecordedShortcut(plan, records, state, io);
   io.out(`Installed Keiko launcher at ${plan.targetPath}.\n`);
   io.out("Remove with: keiko launcher remove\n");
   return 0;

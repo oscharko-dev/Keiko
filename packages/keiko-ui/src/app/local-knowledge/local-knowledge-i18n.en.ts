@@ -840,6 +840,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.overview.unsupported.unsupportedFormat":
     "Some documents are unsupported in this build. Review the health diagnostics for the affected formats and next steps.",
   "localKnowledge.detail.context.title": "Contextual retrieval",
+  "localKnowledge.detail.context.connector":
+    "Sync imports documents from the connection. It cannot generate extra context for search. You can enable this setting in a folder Pod.",
   "localKnowledge.detail.context.description":
     "Adds a context-generation chat call per chunk during processing. Run Full rebuild / rechunk after saving.",
   "localKnowledge.detail.context.status.ready": "Ready",

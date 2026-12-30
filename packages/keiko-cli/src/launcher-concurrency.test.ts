@@ -2,14 +2,18 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { SecurityLogEvent } from "@oscharko-dev/keiko-security";
+import * as launcherState from "./launcher-state.js";
 import { launcherFor } from "./launcher-platforms.js";
 import { runLauncherCli, type LauncherCliDeps } from "./launcher.js";
 import { makeCapturedIo } from "./test-support/cli-io.js";
@@ -19,6 +23,7 @@ import { runUninstallCli } from "./uninstall.js";
 const roots: string[] = [];
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
 });
 
@@ -78,6 +83,84 @@ async function whileLifecycleGuardHeld(
     await owner;
   }
 }
+
+describe("install when the launcher inventory cannot be published", () => {
+  const failed = new Error("record publication failed");
+
+  async function refusePublication(f: LauncherFixture, duringSave: () => void): Promise<void> {
+    vi.spyOn(launcherState, "saveState").mockImplementationOnce(() => {
+      duringSave();
+      throw failed;
+    });
+    const output = makeCapturedIo();
+    const events: SecurityLogEvent[] = [];
+    const sink = { write: (event: SecurityLogEvent): void => void events.push(event) };
+    const deps = { ...f.deps, securityLogSinkFactory: (): typeof sink => sink };
+    await expect(runLauncherCli(["install"], output.io, {}, deps)).rejects.toBe(failed);
+    expect(output.out()).not.toContain("Installed");
+    const failures = events.filter((event) => event.op === "security.state-file.path-refused");
+    expect(failures).toMatchObject([
+      {
+        errorKind: "unavailable",
+        extra: { stateFile: "launcher-records", refusedCount: 1 },
+      },
+    ]);
+    expect(JSON.stringify(events)).not.toContain(f.home);
+  }
+
+  it("removes a new shortcut when publication fails and lets the person retry", async () => {
+    const f = launcherFixture();
+    await refusePublication(f, () => {
+      expect(existsSync(f.shortcut)).toBe(true);
+    });
+    expect(existsSync(f.shortcut)).toBe(false);
+    expect(launcherState.loadState(f.stateDir).entries).toEqual([]);
+
+    const { io } = makeCapturedIo();
+    expect(await runLauncherCli(["install"], io, {}, f.deps)).toBe(0);
+    expect(launcherState.loadState(f.stateDir).entries[0]?.path).toBe(f.shortcut);
+    expect(await runLauncherCli(["remove"], io, {}, f.deps)).toBe(0);
+    expect(existsSync(f.shortcut)).toBe(false);
+  });
+
+  it("retains a registered shortcut if cleanup fails after the rename", async () => {
+    const f = launcherFixture();
+    const publish = launcherState.saveState;
+    vi.spyOn(launcherState, "saveState").mockImplementationOnce((dir, state) => {
+      publish(dir, state);
+      throw failed;
+    });
+    const { io } = makeCapturedIo();
+    await expect(runLauncherCli(["install"], io, {}, f.deps)).rejects.toBe(failed);
+    expect(existsSync(f.shortcut)).toBe(true);
+    expect(launcherState.loadState(f.stateDir).entries[0]?.path).toBe(f.shortcut);
+    expect(await runLauncherCli(["remove"], io, {}, f.deps)).toBe(0);
+    expect(existsSync(f.shortcut)).toBe(false);
+  });
+
+  it("leaves an identical shortcut that existed before this attempt", async () => {
+    const f = launcherFixture();
+    expect(await runLauncherCli(["install"], makeCapturedIo().io, {}, f.deps)).toBe(0);
+    const original = readFileSync(f.shortcut);
+    await refusePublication(f, () => {
+      expect(existsSync(f.shortcut)).toBe(true);
+    });
+    expect(readFileSync(f.shortcut)).toEqual(original);
+  });
+
+  it.each(["modified", "replaced"])("leaves a %s shortcut alone", async (change) => {
+    const f = launcherFixture();
+    let expected = "person's change";
+    await refusePublication(f, () => {
+      if (change === "replaced") {
+        expected = readFileSync(f.shortcut, "utf8");
+        renameSync(f.shortcut, join(f.home, "original"));
+      }
+      writeFileSync(f.shortcut, expected, "utf8");
+    });
+    expect(readFileSync(f.shortcut, "utf8")).toBe(expected);
+  });
+});
 
 describe("launcher record writes share lifecycle ownership", () => {
   it("uses the same lifecycle guard for a home-contained state alias", async () => {

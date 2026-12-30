@@ -1404,7 +1404,9 @@ when the run had ended while Keiko still ran and its Windows process was never p
 The run is closed in every case and holds nothing (#4966). A plain Windows run adds an outcome
 under the same correlation with `windowsCleanupReason`. Only `absent`, `rebooted` and `stopped`
 prove the end. Missing or mismatched identity, ambiguity, an unavailable process list
-and an unconfirmed stop leave a note at that run. `check-unfinished` says that Keiko was stopped
+and an unconfirmed stop leave a note at that run. `stop-unconfirmed` also covers a process as young
+as the interrupted run whose parent is missing or younger than it. Startup checks again after the
+process disappears or Windows restarts. `check-unfinished` says that Keiko was stopped
 while the check still ran; the next start checks that run again. No PID, creation time, boot
 time or command output is logged. `coding-app-session.pairing-hold.released` follows under the same
 correlation for each run that startup checks: until then no new browser could be paired (ADR-0141

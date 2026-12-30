@@ -46,7 +46,7 @@ import { ChatProcessingPipeline } from "./ChatProcessingPipeline";
 import { chatProcessingSteps } from "./chat-processing-pipeline";
 import type { JiraDraftProblemCode } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { useJiraResultEvidence } from "./jira-result-evidence";
-import { knowledgeToolFailureView } from "./knowledge-tool-failure";
+import { knowledgeSearchStop, knowledgeToolFailureView } from "./knowledge-tool-failure";
 import { connectedFolderToolOutcomeView } from "./connected-folder-tool-presentation";
 import {
   connectedGitToolOutcomeView,
@@ -546,7 +546,7 @@ function JiraToolExchange({
 }): ReactNode {
   const t = useTranslate();
   const mcp = exchange.call.name.startsWith("mcp_");
-  const state = jiraToolState(exchange, turnState);
+  const state = knowledgeSearchStop(exchange) ?? jiraToolState(exchange, turnState);
   // A settled review failure already identifies its cause while outer synthesis continues.
   const help =
     knowledgeReviewFailureNotice(exchange) ??
@@ -616,6 +616,7 @@ function JiraToolContents({
   readonly chatId: string | undefined;
 }): ReactNode {
   const t = useTranslate();
+  if (knowledgeSearchStop(exchange) !== undefined) return null;
   if (report !== undefined) return <JiraReportCard view={report} chatId={chatId} />;
   const partial = jiraToolPartialNotice(exchange);
   return (

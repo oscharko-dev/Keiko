@@ -21,6 +21,7 @@ The generic settings study lacks model role, verification, import and authorizat
 - [KeyboardShortcutsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/KeyboardShortcutsPanel.tsx)
 - [ManagedLanguageSettings.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ManagedLanguageSettings.module.css)
 - [ManagedLanguageSettings.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ManagedLanguageSettings.tsx)
+- [McpConnectionFeedback.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/McpConnectionFeedback.tsx)
 - [McpServerAuthorization.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/McpServerAuthorization.tsx)
 - [McpServerAvailability.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/McpServerAvailability.tsx)
 - [McpSettingsForm.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/McpSettingsForm.tsx)

@@ -1,3 +1,4 @@
+import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
@@ -8,12 +9,31 @@ import { ManagedMcpError } from "./definitions.js";
 export const MCP_STDIO_ENV_PREFIX = "KEIKO_MCP_STDIO_ENV_";
 export const MCP_NATIVE_STDIO_OWNER_MAX_BYTES = 4 * 1024 * 1024;
 
+interface WindowsWorkerTree {
+  readonly stdin: Writable;
+  readonly stdout: Readable;
+  readonly stderr: Readable;
+  onTreeExit(listener: (code: number | null) => void): void;
+  reconcile(): Promise<boolean>;
+  terminate(signal: "graceful" | "force"): void;
+}
+
+type StartTree = (launch: {
+  readonly executable: string;
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+}) => WindowsWorkerTree;
+
 export interface McpNativeStdioOwner {
   acquire(
     correlationId: string,
     signal: AbortSignal,
   ): Promise<{
-    readonly path: string;
+    readonly path?: string;
+    readonly startTree?: StartTree | undefined;
+    /** A fresh private copy can be refused even after a successful probe. */
+    readonly refused?: ((error: unknown) => boolean) | undefined;
     /** Removes the verified copy; reports any persistent cleanup failure through safe diagnostics. */
     release(): Promise<void>;
   }>;
@@ -34,8 +54,11 @@ interface OwnedStdioLaunchOptions {
 
 export interface OwnedStdioLaunch {
   readonly command: string;
+  readonly workerArgs?: readonly string[];
   readonly args: string[];
   readonly env: Record<string, string>;
+  readonly startTree?: StartTree | undefined;
+  readonly refused?: ((error: unknown) => boolean) | undefined;
   readonly releaseOwner?: () => Promise<void>;
 }
 
@@ -126,7 +149,7 @@ export async function ownedStdioLaunch(
     ...encoded,
   };
   if (platform === "win32" && nativeOwner !== undefined) {
-    const args = ["--stdio-owner", process.execPath, worker, "--native-job", ...command];
+    const args = [worker, "--tracked-tree", ...command] as const;
     const signal = options.signal ?? new AbortController().signal;
     return await acquireWindowsStdioLaunch(
       nativeOwner,
@@ -141,16 +164,38 @@ export async function ownedStdioLaunch(
 
 async function acquireWindowsStdioLaunch(
   owner: McpNativeStdioOwner,
-  args: string[],
+  args: readonly [string, string, ...string[]],
   env: Record<string, string>,
   correlationId: string,
   signal: AbortSignal,
 ): Promise<OwnedStdioLaunch> {
   const copy = await owner.acquire(correlationId, signal);
-  if (signal.aborted || !isNativeMcpLocalAbsolutePath(copy.path, "win32")) {
+  const valid =
+    copy.path === undefined
+      ? copy.startTree !== undefined
+      : isNativeMcpLocalAbsolutePath(copy.path, "win32");
+  if (signal.aborted || !valid) {
     await copy.release();
     signal.throwIfAborted();
     throw new ManagedMcpError("not-admitted");
   }
-  return { command: copy.path, args, env, releaseOwner: (): Promise<void> => copy.release() };
+  const releaseOwner = (): Promise<void> => copy.release();
+  if (copy.path === undefined) {
+    return {
+      command: process.execPath,
+      args: [...args],
+      env,
+      releaseOwner,
+      startTree: copy.startTree,
+    };
+  }
+  return {
+    command: copy.path,
+    args: ["--stdio-owner", process.execPath, args[0], "--native-job", ...args.slice(2)],
+    workerArgs: args,
+    env,
+    releaseOwner,
+    startTree: copy.startTree,
+    refused: copy.refused,
+  };
 }

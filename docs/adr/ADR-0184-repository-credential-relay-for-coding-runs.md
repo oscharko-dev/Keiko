@@ -387,10 +387,9 @@ D9) and up to three redirects (D3). The difference follows from what each relay 
   activates by `-P` reaches its real URL without a credential, and an inactive-profile repository that
   shares an id with a bound one makes that id unrelayed (`id-ambiguous`), never a credential for the
   other host.
-- **Python on Windows.** uv reads its user file under `XDG_CONFIG_HOME` on macOS and Linux. On
-  Windows the run's uv file is written both there and under the run's private profile
-  (`AppData\Roaming\uv`); which one a given uv release reads there has not been qualified on a
-  Windows machine yet.
+- **Python on Windows.** With a configured index the run sets `UV_CONFIG_FILE` to its private
+  `uv.toml`. It also keeps a copy under the private roaming profile. The Windows launch still
+  needs qualification on a Windows machine.
 - **Other package managers.** Yarn Berry, Go, Cargo and NuGet are not routed through the relay.
 - **Wrapper downloads not covered.** `gradlew` takes its distribution URL from the project, and the
   run cannot redirect it. Below Full access, a Maven version the person has not installed is not

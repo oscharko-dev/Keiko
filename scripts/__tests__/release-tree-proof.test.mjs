@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
+import { readGithub } from "../lib/github-api.mjs";
 import {
   TREE_PROVEN_RELEASE_JOBS,
   runReleaseTreeProof,
@@ -64,14 +65,25 @@ function run(entry, index, overrides = {}) {
   };
 }
 
+function firstPage() {
+  const unrelated = Array.from({ length: 99 }, (_, i) => ({
+    id: i + 1,
+    name: "check " + String(i),
+  }));
+  return [check(BOUNDARY, 1), ...unrelated];
+}
+
 function fakeGithub({ checks, routes = {} } = {}) {
   const records = checks ?? TREE_PROVEN_RELEASE_JOBS.map((entry, index) => check(entry, index));
-  const defaults = {
-    [`repos/${REPO}/commits/${SHA}/check-runs?filter=latest&per_page=100&page=1`]: ok({
-      check_runs: records,
+  const defaults = {};
+  const prefix = `repos/${REPO}/commits/${SHA}/check-runs?filter=latest&per_page=100&page=`;
+  // A full last page is followed by an empty one, even when total_count is exact.
+  for (let cursor = 0; cursor <= records.length; cursor += 100) {
+    defaults[prefix + String(cursor / 100 + 1)] = ok({
+      check_runs: records.slice(cursor, cursor + 100),
       total_count: records.length,
-    }),
-  };
+    });
+  }
   TREE_PROVEN_RELEASE_JOBS.forEach((entry, index) => {
     defaults[`repos/${REPO}/actions/jobs/${String(800 + index)}`] = ok(job(index));
     defaults[`repos/${REPO}/actions/runs/${String(900 + index)}`] = ok(run(entry, index));
@@ -113,6 +125,19 @@ describe("release qualifications proven on the publication commit", () => {
   ])("proves nothing with %s", (_label, overrides) => {
     const checks = [check(CUSTOMER, 0, overrides), check(BOUNDARY, 1)];
     expect(proven(fakeGithub({ checks }))).toStrictEqual([BOUNDARY.releaseJob]);
+  });
+
+  it("finds the second qualification after a full page of checks", () => {
+    const checks = [...firstPage(), check(CUSTOMER, 0)];
+    expect(proven(fakeGithub({ checks }))).toStrictEqual([
+      CUSTOMER.releaseJob,
+      BOUNDARY.releaseJob,
+    ]);
+  });
+
+  it("refuses a second occurrence on the next page even when both were successful", () => {
+    const checks = [...firstPage(), check(CUSTOMER, 0), check(BOUNDARY, 1)];
+    expect(proven(fakeGithub({ checks }))).toStrictEqual([CUSTOMER.releaseJob]);
   });
 
   it("proves nothing for an ambiguous check name", () => {
@@ -241,11 +266,47 @@ describe("release qualifications proven on the publication commit", () => {
     expect(proven(fakeGithub({ routes }))).toEqual([]);
   });
 
+  it.each([
+    [404, { kind: "missing" }],
+    [502, { kind: "error", reason: "HTTP 502" }],
+  ])("recognises HTTP %i and discards a partial listing", (status, outcome) => {
+    const path = `repos/${REPO}/commits/${SHA}/check-runs?filter=latest&per_page=100&page=2`;
+    const unavailable = { ...FAILED, stderr: `gh: HTTP ${String(status)}` };
+    const read = fakeGithub({
+      checks: [...firstPage(), check(CUSTOMER, 0)],
+      routes: { [path]: unavailable },
+    });
+    expect(readGithub(read, path)).toStrictEqual(outcome);
+    expect(proven(read)).toStrictEqual([]);
+  });
+
   it("keeps the native boundary live when the tag commit has only a green PR check", () => {
     const routes = {
       [`repos/${REPO}/actions/runs/901`]: ok(run(BOUNDARY, 1, { event: "pull_request" })),
     };
     expect(proven(fakeGithub({ routes }))).toEqual([CUSTOMER.releaseJob]);
+  });
+
+  // #4850: even a later PR that names this exact commit cannot replace a nightly.
+  // Its position in a long list of associated pulls must have no bearing on the proof.
+  it("ignores later pull requests beyond the first hundred on the same commit", () => {
+    const pulls = Array.from({ length: 101 }, (_, index) => ({ number: index + 1 }));
+    const checks = [check(CUSTOMER, 0), check(BOUNDARY, 1, { pull_requests: pulls })];
+    const routes = {
+      [`repos/${REPO}/actions/runs/901`]: ok(
+        run(BOUNDARY, 1, { event: "pull_request", pull_requests: pulls.slice(100) }),
+      ),
+    };
+    const read = fakeGithub({ checks, routes });
+    const requested = [];
+    const result = proven((args) => {
+      requested.push(args.at(-1));
+      return read(args);
+    });
+
+    expect(result).toStrictEqual([CUSTOMER.releaseJob]);
+    expect(requested).toContain(`repos/${REPO}/actions/runs/901`);
+    expect(requested.some((path) => path.includes("/pulls"))).toBe(false);
   });
 
   it("writes one output per qualification for the release workflow", () => {

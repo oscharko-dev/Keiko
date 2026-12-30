@@ -2696,6 +2696,17 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Das ausgewählte Dokument wurde geändert oder liegt außerhalb der aktuell verbundenen Knowledge Pods.",
   "chat.knowledge.failure.sourceChanged":
     "Die verbundenen Quellen wurden während dieser Anfrage geändert.",
+  "chat.knowledge.failure.retrievalUnavailable":
+    "Keiko konnte die verbundenen Knowledge Pods nicht vollständig durchsuchen.",
+  "chat.knowledge.search.number": "Suche {number}",
+  "chat.knowledge.search.nothingNew": "Keine neuen Textstellen gefunden",
+  "chat.knowledge.search.spent": "Alle Suchen aufgebraucht",
+  "chat.knowledge.search.queryRequired": "Gib einen Suchbegriff ein.",
+  "chat.knowledge.search.reindex":
+    "Indexiere die verbundenen Knowledge Pods neu, bevor du erneut suchst.",
+  "chat.knowledge.search.stopped": "Suche beendet",
+  "chat.knowledge.failure.retryRetrieval":
+    "Bitte Keiko in einer neuen Nachricht, die Dokumente erneut zu durchsuchen.",
   "chat.knowledge.failure.restartSource":
     "Bitte Keiko, die Dokumente aus den aktuell verbundenen Knowledge Pods erneut zu lesen.",
   "chat.knowledge.outcome.results": "Wissensergebnisse",
@@ -5870,6 +5881,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.detail.incomplete":
     "Die Antwort wurde vor dem Ende abgebrochen und ist möglicherweise unvollständig.",
   "grounded.detail.noEvidence": "Für diesen Teil der Antwort liegen keine passenden Belege vor.",
+  "grounded.detail.morePassages":
+    "Keiko hat die Dokumente erneut durchsucht und weitere Textstellen gefunden.",
+  "grounded.detail.searchFailed": "Keiko konnte die Dokumente nicht erneut durchsuchen.",
+  "grounded.detail.earlierResults":
+    "Keiko konnte die Dokumente nicht erneut durchsuchen. Die Antwort stützt sich auf die bisherigen Ergebnisse.",
   "grounded.detail.passagesShortened":
     "Einige Textstellen waren gekürzt. Öffne das Dokument, um den vollständigen Text zu lesen.",
   "grounded.detail.staleEvidence":
@@ -8120,6 +8136,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.gauge.restLabel":
     "Modellgeschwindigkeit. Zuletzt gemessen: etwa {rate} Token pro Sekunde.",
   "modelSpeed.gauge.noneLabel": "Modellgeschwindigkeit. Noch keine Antwort gemessen.",
+  "modelWait.searchingAgain": "Keiko durchsucht die Dokumente erneut.",
   "modelWait.slow": "Das Modell antwortet gerade langsam. Keiko wartet weiter.",
   "modelWait.retrying": "Der Modelldienst ist gerade ausgelastet. Keiko versucht es weiter.",
   "modelWait.elapsed": "wartet seit {elapsed}",

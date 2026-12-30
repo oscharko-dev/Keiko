@@ -1719,6 +1719,13 @@ records the count at the start of the run. A local server without a bound relay 
 Windows run, and a sandboxed run on any other platform leaves every local server out. macOS runs have
 no such isolation mode, so nothing changes there.
 
+For the configured local server, keep the Windows Job Object whenever the verified helper
+works. The Workbench's decision to skip its own probe (1.28) concerns task commands. A local
+MCP connection has its own lifetime, often across tasks. When Windows refuses creation of the
+verified helper or its capability check gets no usable reply, the host owns the stdio worker
+directly and applies the process identity and cleanup checks of 1.26 (ADR-0181). This choice
+changes neither the relay nor which servers and tools a task may use.
+
 **Runtime selection (#4931).** The following relay guarantees apply to the guarded path.
 The Workbench verifies the sidecar, approval and declared native pins before deciding whether
 Windows can use its optional supervisor. On Windows x64, a missing or policy-refused supervisor

@@ -122,12 +122,13 @@ function applyBody(
   files: readonly PreviewedFile[],
   terms: Record<string, unknown> = {},
 ): Record<string, unknown> {
-  const { query, mode, caseSensitive, replacement } = replaceBody(terms);
+  const { query, mode, caseSensitive, wholeWord, replacement } = replaceBody(terms);
   return {
     root,
     query,
     mode,
     caseSensitive,
+    wholeWord,
     replacement,
     files: files.map(({ path, baseContentHash }) => ({ path, baseContentHash })),
   };
@@ -924,10 +925,8 @@ describe("POST /api/editor/workspace-search/replace-preview", () => {
   });
 
   it("accepts a validator-approved regex containing an unescaped quantifier-like character instead of crashing", async () => {
-    // "items{" is valid, non-ReDoS Annex-B regex syntax without the unicode ("u") flag but throws
-    // a SyntaxError under it ("Incomplete quantifier"); `regexSafetyIssue` and the sibling search
-    // route's matcher both validate/match without "u", so this route's own RegExp construction
-    // must not add "u" either, or a validator-approved query would crash instead of previewing.
+    // The shared compiler quotes the unmatched brace before Unicode compilation.
+    // Preview must use that same grammar even when the raw pattern would throw.
     await writeFile(join(root, "src", "flags.ts"), 'export const label = "items{";\n', "utf8");
 
     const result = await handleEditorWorkspaceReplacePreview(
@@ -1507,6 +1506,28 @@ describe("applying replace previews with long replacements and many matches", ()
     const expected = `${replacement}\n`.repeat(matchCount);
     for (const path of paths) expect(await readFile(path, "utf8")).toBe(expected);
   });
+
+  it.each([
+    ["regex", "(.)", "<$1>", "a😀b", "<a><😀><b>", 3, false],
+    ["regex", "[\\B](.)", "<$1>", "B😀", "<😀>", 1, false],
+    ["regex", "z*", "|", "a😀b", "|a|😀|b|", 4, false],
+    ["literal", "cat", "dog", "cat catalog cat", "dog catalog dog", 2, true],
+    ["regex", "(cat)", "<$1>", "cat catalog cat", "<cat> catalog <cat>", 2, true],
+  ] as const)(
+    "reviews and writes character-safe whole matches for %s %s",
+    async (mode, query, replacement, before, after, count, wholeWord) => {
+      const [path = ""] = await bulkFiles(1, before);
+      const terms = { mode, query, replacement, wholeWord };
+      const preview = await previewed(terms);
+      expect(preview.editCount).toBe(count);
+      const result = await handleEditorWorkspaceReplaceApply(
+        postContext(applyBody(preview.files, terms), APPLY_PATH),
+        deps(),
+      );
+      expect(result.body).toMatchObject({ appliedCount: 1, conflictCount: 0 });
+      await expect(readFile(path, "utf8")).resolves.toBe(after);
+    },
+  );
 
   it("writes exactly the edits a regex preview showed, captures and empty matches included", async () => {
     const [path = ""] = await bulkFiles(1, "ab-12 é cd-3\r\n\nlast ef-45");

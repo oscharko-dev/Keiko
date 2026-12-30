@@ -143,6 +143,28 @@ test("keeps an accepted question only in the conversation after Stop and immedia
   expect(await draft.json()).toMatchObject({ text: "" });
 });
 
+// Readiness can change after the composer loaded. Exercise the error notice's own
+// Settings event through the application shell, including the person's explicit click.
+test("opens Models from a refused Chat turn only on request @smoke", async ({ page, request }) => {
+  const chat = await openChat(page, request, "Model check needed");
+  const refusal = {
+    status: 400,
+    json: { error: { code: "CONVERSATION_MODEL_NOT_READY", message: "Model check required" } },
+  };
+  await page.route("**/api/desktop/chat/stream", (route) => route.fulfill(refusal));
+  await page.route("**/api/desktop/chat", (route) =>
+    route.request().method() === "POST" ? route.fulfill(refusal) : route.continue(),
+  );
+  await send(chat, "Check the selected model.");
+  const verify = chat.getByRole("button", { name: "Open model verification", exact: true });
+  await expect(verify).toBeVisible();
+  const settings = page.getByRole("region", { name: /^Settings/u });
+  await expect(settings).toBeHidden();
+  await verify.click();
+  await expect(settings.getByRole("heading", { name: "Models" })).toBeVisible();
+  await expect(settings.locator(`li[data-model-row="${E2E_CHAT_MODEL_ID}"]`)).toBeVisible();
+});
+
 test("waits calmly for a slow first token, then shows the slow model's speed", async ({
   page,
   request,

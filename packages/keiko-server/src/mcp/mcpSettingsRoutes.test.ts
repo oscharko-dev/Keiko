@@ -1,3 +1,4 @@
+import { ManagedMcpError } from "@oscharko-dev/keiko-mcp";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { IncomingMessage, ServerResponse } from "node:http";
@@ -14,7 +15,10 @@ import {
 import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
 import { API_ROUTES, type RouteContext } from "../routes.js";
 import { createMcpSettingsStore, McpSettingsInputError } from "./mcpSettingsStore.js";
-import { createConfiguredMcpConnections } from "./mcpConfiguredConnections.js";
+import {
+  createConfiguredMcpConnections,
+  type ConfiguredMcpConnections,
+} from "./mcpConfiguredConnections.js";
 import { createMcpAuthorization } from "./mcpAuthorization.js";
 import * as oauthPersistence from "./mcpOAuthCredentialStore.js";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
@@ -532,4 +536,42 @@ describe("MCP JSON import through Settings", () => {
       importIssue: "empty",
     });
   });
+});
+it.each([
+  [new ManagedMcpError("deadline-exceeded"), "MCP_CONNECTION_TIMEOUT"],
+  [new Error("private"), "MCP_CONNECTION_FAILED"],
+] as const)("projects a closed connection reason %s", async (failure, code) => {
+  const { deps, cookie } = fixture();
+  const settings = deps.mcpSettings;
+
+  if (settings === undefined) throw new Error("Missing fixture");
+  const original = settings.read("test");
+  await handlePutMcpSettings(
+    context(cookie, {
+      expectedRevision: original.revision,
+      servers: [
+        {
+          name: "notes",
+          discovery: "automatic",
+          tools: {},
+          transport: { kind: "remote", url: "https://example.test/mcp" },
+        },
+      ],
+      secrets: {},
+    }),
+    deps,
+  );
+
+  const result = await handleConnectMcpServer(
+    { ...context(cookie), params: { serverName: "notes" } },
+    {
+      ...deps,
+      mcpConnections: {
+        ...deps.mcpConnections,
+        connect: () => Promise.reject(failure),
+      } as ConfiguredMcpConnections,
+    },
+  );
+  expect(result).toMatchObject({ status: 502, body: { error: { code } } });
+  expect(JSON.stringify(result)).not.toContain("private");
 });

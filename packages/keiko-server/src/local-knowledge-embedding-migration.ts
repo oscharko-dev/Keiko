@@ -9,6 +9,8 @@
 // required" by the central-model guard; they are never queried with a foreign model.
 
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
 
 import {
   DEFAULT_INDEXING_BATCH_SIZE,
@@ -22,6 +24,8 @@ import {
   listEmbeddingMigrationPods,
   readActiveCentralEmbedding,
   readEmbeddingMigrationTarget,
+  resolveActiveCentralEmbedding,
+  resolveKnowledgeStorePath,
   resolveCapsuleModelUsePolicy,
   reembedPodIntoShadow,
   reopenChangedPods,
@@ -647,8 +651,7 @@ async function migrateStore(
   return reembedAndCutOver(deps, store, target.identity, signal, correlationId, target.runId);
 }
 
-// The pods a run leaves open are settled by the run itself, with its reason. Without this the next
-// status read would call every ended run "interrupted, for example by a restart".
+// Keep the run's own reason before a restart can mark the Pods as interrupted.
 function settleOpenPods(
   store: KnowledgeStore,
   correlationId: string,
@@ -671,7 +674,7 @@ function settleOwnPods(
   settleOpenPods(store, correlationId, reason);
 }
 
-// The store that failed the run may refuse this write too; the next status read then settles.
+// The store that failed the run may refuse this write too; the next server start can recover.
 function settleAfterFailure(
   deps: UiHandlerDeps,
   store: KnowledgeStore | undefined,
@@ -810,11 +813,31 @@ function podStatuses(
   });
 }
 
-// A record whose run is gone is settled before it is reported: one with no pod left completes with
-// a logged cutover (nothing is left to re-index), any other has its open pods marked interrupted. The
-// start is read first: a cutover removes the record that names it.
+// Only server startup recovers a lost run. Status and refused starts cannot publish a model.
+export function recoverEmbeddingMigrationAtStartup(
+  deps: UiHandlerDeps,
+  correlationId: string,
+): void {
+  if (deps.uiDbPath === undefined || deps.uiDbPath.length === 0) return;
+  try {
+    const dbPath = resolveKnowledgeStorePath({ runtimeStateDir: dirname(deps.uiDbPath) });
+    if (embeddingMigrationRunning(dbPath) || !existsSync(dbPath)) return;
+    const opened = openKnowledgeStoreForDeps(deps, { recover: false });
+    try {
+      settleRunlessMigration(opened.store, correlationId);
+    } finally {
+      opened.close();
+    }
+  } catch (error) {
+    reportRunFailure(deps, correlationId, error);
+  }
+}
+
+// Read the start correlation before cutover clears the record it belongs to.
 function settleRunlessMigration(store: KnowledgeStore, correlationId: string): void {
-  const start = readEmbeddingMigrationTarget(store)?.startCorrelationId;
+  const recorded = readEmbeddingMigrationTarget(store);
+  if (recorded === undefined) return;
+  const start = recorded.startCorrelationId;
   if (isEmptyEmbeddingMigration(store)) {
     cutOver(store, correlationId, start);
     return;
@@ -856,14 +879,15 @@ export function embeddingMigrationStatus(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
   dbPath: string,
-  correlationId: string = UNKNOWN_CORRELATION_ID,
 ): EmbeddingMigrationStatusResponse {
   const running = embeddingMigrationRunning(dbPath);
-  if (!running) settleRunlessMigration(store, correlationId);
   const config = currentGatewayConfig(deps);
   const target = centralEmbeddingModel(config);
-  const guard = activeCentralEmbeddingModel(config, store, "manage");
-  const active = readActiveCentralEmbedding(store);
+  const guard = activeCentralEmbeddingModel(config, store);
+  const active =
+    target === undefined
+      ? readActiveCentralEmbedding(store)
+      : resolveActiveCentralEmbedding(store, target);
   const activeConfigured = isSameCentralModel(guard, active);
   const run = currentRun(store, dbPath);
   const recorded = recordedTarget(store, dbPath);
@@ -893,16 +917,15 @@ function targetRevision(target: CentralEmbeddingModel): string {
 }
 
 export async function handleGetEmbeddingMigration(
-  ctx: RouteContext,
+  _ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   return runHandler(() => {
     const env = openKnowledgeStoreForDeps(deps, { recover: false });
-    const correlationId = correlationIdOrUnknown(ctx.correlationId);
     try {
       return {
         status: 200,
-        body: embeddingMigrationStatus(deps, env.store, env.dbPath, correlationId),
+        body: embeddingMigrationStatus(deps, env.store, env.dbPath),
       };
     } finally {
       env.close();
@@ -1075,11 +1098,10 @@ function startRefusal(
   deps: UiHandlerDeps,
   env: { readonly store: KnowledgeStore; readonly dbPath: string },
   request: EmbeddingMigrationStartRequest,
-  correlationId: string,
 ): { readonly refusal: AnsweredRefusal } | { readonly provider: ModelProviderConfig } {
   const choices = request.pods;
   if (RUNS.has(env.dbPath) || STARTING.has(env.dbPath)) return { refusal: "already-running" };
-  const status = embeddingMigrationStatus(deps, env.store, env.dbPath, correlationId);
+  const status = embeddingMigrationStatus(deps, env.store, env.dbPath);
   if (status.target === undefined) return { refusal: "no-central-model" };
   // The choices were made for the model the dialog showed; they never apply to another one.
   if (
@@ -1105,7 +1127,7 @@ function lateRefusal(
   if (reservation.cancelled) return "cancelled-while-starting";
   // A full re-index can move a pod left behind onto the active model meanwhile: a repair then
   // never deletes or re-embeds it on the strength of the stale dialog.
-  const status = embeddingMigrationStatus(deps, env.store, env.dbPath, reservation.correlationId);
+  const status = embeddingMigrationStatus(deps, env.store, env.dbPath);
   return repairRefusal(status, choices) ?? choicesRefusal(status, choices);
 }
 
@@ -1129,7 +1151,7 @@ async function startMigration(
   const env = openStoreForDeps(deps);
   let reserved = false;
   try {
-    const checked = startRefusal(deps, env, request, correlationId);
+    const checked = startRefusal(deps, env, request);
     if ("refusal" in checked) {
       return refuse(correlationId, checked.refusal, refusalResponse(checked.refusal));
     }
@@ -1152,6 +1174,8 @@ async function startMigration(
     if (late !== undefined) return refuse(correlationId, late, refusalResponse(late));
     logStarted(correlationId, checked.provider.modelId, choices);
     const { identity } = verified;
+    // Pin the original model before a confirmed choice can change which model most Pods use.
+    activeCentralEmbeddingModel(currentGatewayConfig(deps), env.store, "manage");
     const notDeleted = applyChoices(
       deps,
       correlationId,
@@ -1161,7 +1185,7 @@ async function startMigration(
       reservation.id,
     );
     launchRun(deps, env.dbPath, correlationId, reservation);
-    const status = embeddingMigrationStatus(deps, env.store, env.dbPath, correlationId);
+    const status = embeddingMigrationStatus(deps, env.store, env.dbPath);
     return {
       status: 202,
       body: notDeleted.length === 0 ? status : { ...status, notDeleted },
@@ -1251,7 +1275,7 @@ export async function handleCancelEmbeddingMigration(
       for (const start of stopped) logCancelled(correlationId, start);
       return {
         status: 200,
-        body: embeddingMigrationStatus(deps, env.store, env.dbPath, correlationId),
+        body: embeddingMigrationStatus(deps, env.store, env.dbPath),
       };
     } finally {
       env.close();

@@ -54,6 +54,8 @@ import {
   handleCancelLocalKnowledgeCapsuleIndexing,
   handleConnectLocalKnowledgeCapsule,
   handleCreateLocalKnowledgeCapsule,
+  handleGetLocalKnowledgeCapsule,
+  handleUpdateLocalKnowledgeCapsule,
   handleRebindLocalKnowledgeCapsuleSource,
   handleReindexLocalKnowledgeCapsule,
   handleStartLocalKnowledgeCapsuleIndexing,
@@ -724,6 +726,33 @@ describe("every refusal of a start names which refusal it was", () => {
       errorKind: "conflict",
       extra: { reason: "search-model-change-open" },
     });
+  });
+
+  it("declines contextual retrieval changes on a sync-only pod before saving any field", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    await syncConnectorFixture(deps, tmp, capsuleId);
+    const params = { capsuleId };
+    const patch = { displayName: "Unapplied", contextualRetrieval: { enabled: true } };
+    const result = await handleUpdateLocalKnowledgeCapsule(
+      { ...ctx("PATCH", patch), params },
+      deps,
+    );
+    expect(result).toMatchObject({
+      status: 409,
+      body: { error: { code: "connector-sync-required" } },
+    });
+    const detail = await handleGetLocalKnowledgeCapsule({ ...ctx("GET"), params }, deps);
+    expect(detail.body).toMatchObject({ connectorOnly: true });
+    expect(detail.body).not.toHaveProperty("health.contextualRetrieval");
+    expect(detail.body).not.toHaveProperty("capsule.contextualRetrieval");
+    expect(detail.body).toHaveProperty("capsule.displayName", "Logged Pod");
+    const renamed = await handleUpdateLocalKnowledgeCapsule(
+      { ...ctx("PATCH", { displayName: "Team wiki" }), params },
+      deps,
+    );
+    expect(renamed).toMatchObject({ status: 200, body: { capsule: { displayName: "Team wiki" } } });
   });
 
   it.each([

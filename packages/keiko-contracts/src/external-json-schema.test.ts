@@ -24,6 +24,15 @@ describe("untrusted external schema safety admission", () => {
       expect(isBoundedExternalJsonSchema({ type: "string", pattern })).toBe(false);
     },
   );
+  it.each(["\\-", "\\_", "\\:", "items{", "[\\B]"])(
+    "admits the legacy search pattern %s unchanged in an external tool schema",
+    (pattern) => {
+      const schema = { type: "object", properties: { tag: { type: "string", pattern } } };
+      expect(isBoundedExternalJsonSchema(schema)).toBe(true);
+      expect(schema.properties.tag.pattern).toBe(pattern);
+    },
+  );
+
   it("rejects recursive references, unsafe regexes and remote resolution", () => {
     for (const schema of [
       { $ref: "#" },

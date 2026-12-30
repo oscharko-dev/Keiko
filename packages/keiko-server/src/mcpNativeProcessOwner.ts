@@ -6,6 +6,16 @@ import {
   activityLogOperationSchema,
   attachActivityLogEventRegistration,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import {
+  windowsCreationUnavailable,
+  windowsHostResourcesExhausted,
+} from "@oscharko-dev/keiko-security";
+import { isWindowsProgramCreationRefusalCode } from "./coding-runtime/windowsProgramProbe.js";
+import {
+  recordProcessGuardUnavailable,
+  WindowsUnguardedRuntimeTree,
+  windowsUnguardedProcessHost,
+} from "./coding-runtime/windowsUnguardedRuntime.js";
 import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import {
   contentFreeErrorClass,
@@ -203,13 +213,46 @@ function recordOwnerDiscoveryFailure(
   });
 }
 
+type ProbeReason = "spawn-refused" | "probe-timeout" | "probe-silent-exit" | "probe-mismatch";
+type ProbeResult = ProbeReason | "started" | "probe-failed";
+
+function creationRefused(error: unknown): boolean {
+  return (
+    windowsCreationUnavailable(error, "no-pid") && isWindowsProgramCreationRefusalCode(error.code)
+  );
+}
+
+function probeExitOrTimeout(error: Error, deadline: AbortSignal): boolean {
+  if (!("code" in error) || typeof error.code !== "number") return deadline.aborted;
+  // Ordinary exit codes are bytes. Other codes can be signed or unsigned NTSTATUS values.
+  return Number.isInteger(error.code) && error.code >= 0 && error.code <= 255;
+}
+
+function probeVerdict(
+  error: Error | null,
+  stdout: string,
+  pid: number | undefined,
+  deadline: AbortSignal,
+): ProbeResult {
+  if (windowsHostResourcesExhausted(error)) return "probe-failed";
+  if (pid === undefined && creationRefused(error)) return "spawn-refused";
+  if (error !== null && !probeExitOrTimeout(error, deadline)) return "probe-failed";
+  if (deadline.aborted) return "probe-timeout";
+  const reply = stdout.trim();
+  if (reply === "") return "probe-silent-exit";
+  return error === null && reply === '{"schemaVersion":1,"ownedStdio":"windows-job"}'
+    ? "started"
+    : "probe-mismatch";
+}
+
 function runOwnerProbe(
   copy: VerifiedHelperExecutionCopy,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
-): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    let output: string | undefined;
+  deadline: AbortSignal,
+): Promise<ProbeResult> {
+  return new Promise<ProbeResult>((resolve) => {
+    let outcome: ProbeResult = "probe-failed";
     const child = execFile(
       copy.path,
       ["--probe-stdio-owner"],
@@ -224,12 +267,16 @@ function runOwnerProbe(
         },
       },
       (error, stdout) => {
-        if (error === null) output = stdout;
+        outcome = probeVerdict(error, stdout, child.pid, deadline);
       },
     );
     child.once("close", () => {
-      resolve(output);
+      resolve(outcome);
     });
+  }).catch((error: unknown) => {
+    if (windowsCreationUnavailable(error, "spawn-call") && creationRefused(error))
+      return "spawn-refused";
+    return "probe-failed";
   });
 }
 
@@ -250,17 +297,16 @@ async function probeOwner(
   const signal = AbortSignal.any([lifetime, deadline]);
   try {
     signal.throwIfAborted();
-    const stdout = await runOwnerProbe(copy, env, signal);
+    const verdict = await runOwnerProbe(copy, env, signal, deadline);
     lifetime.throwIfAborted();
-    if (deadline.aborted || stdout === undefined) {
-      recordProbeRefusal(diagnostics, deadline.aborted ? "probe-timeout" : "probe-failed");
+    if (verdict === "started") return verifiedStdioOwner(artifact, diagnostics);
+    if (verdict === "probe-failed") {
+      recordProbeRefusal(diagnostics, verdict, correlationId);
       return undefined;
     }
-    if (stdout.trim() !== '{"schemaVersion":1,"ownedStdio":"windows-job"}') {
-      recordProbeRefusal(diagnostics, "probe-mismatch");
-      return undefined;
-    }
-    return verifiedStdioOwner(artifact);
+    assertMcpNativeStdioOwner({ executable: copy.path, sha256: artifact.sha256 });
+    recordProbeRefusal(diagnostics, verdict, correlationId);
+    return verifiedStdioOwner(artifact, diagnostics, verdict);
   } finally {
     await releaseCopy(copy, correlationId);
   }
@@ -268,10 +314,11 @@ async function probeOwner(
 
 function recordProbeRefusal(
   diagnostics: ServerDiagnosticSink | undefined,
-  reason: "probe-failed" | "probe-mismatch" | "probe-timeout",
+  reason: ProbeReason | "probe-failed",
+  correlationId: string,
 ): void {
   emitServerDiagnostic(diagnostics, {
-    correlationId: randomUUID(),
+    correlationId,
     timestamp: new Date().toISOString(),
     operation: "mcp.connection",
     source: "mcp.native-owner",
@@ -317,9 +364,27 @@ function releaseCopy(copy: VerifiedHelperExecutionCopy, correlationId: string): 
   });
 }
 
-function verifiedStdioOwner(artifact: NativeOwnerArtifact): McpNativeStdioOwner {
+function verifiedStdioOwner(
+  artifact: NativeOwnerArtifact,
+  diagnostics: ServerDiagnosticSink | undefined,
+  refusal?: ProbeReason,
+): McpNativeStdioOwner {
   return {
     async acquire(correlationId, signal): Promise<NativeOwnerLease> {
+      signal.throwIfAborted();
+      const startTree: NonNullable<NativeOwnerLease["startTree"]> = (launch) => {
+        const log = processServerLogSink();
+        recordProcessGuardUnavailable(log, correlationId, refusal ?? "spawn-refused");
+        return WindowsUnguardedRuntimeTree.start(
+          { ...launch, runId: correlationId },
+          windowsUnguardedProcessHost(false, { runId: correlationId, diagnostics }),
+          log,
+        );
+      };
+      if (refusal !== undefined) {
+        assertMcpNativeStdioOwner(artifact);
+        return { startTree, release: (): Promise<void> => Promise.resolve() };
+      }
       const copy = await prepareVerifiedHelperExecutionCopy(artifact.executable, artifact.sha256, {
         correlationId,
         signal,
@@ -328,6 +393,16 @@ function verifiedStdioOwner(artifact: NativeOwnerArtifact): McpNativeStdioOwner 
       let removal: Promise<void> | undefined;
       return {
         path: copy.path,
+        startTree,
+        refused(error): boolean {
+          if (!creationRefused(error)) {
+            recordProbeRefusal(diagnostics, "probe-failed", correlationId);
+            return false;
+          }
+          assertMcpNativeStdioOwner({ executable: copy.path, sha256: artifact.sha256 });
+          recordProbeRefusal(diagnostics, "spawn-refused", correlationId);
+          return true;
+        },
         release: (): Promise<void> => (removal ??= releaseCopy(copy, correlationId)),
       };
     },

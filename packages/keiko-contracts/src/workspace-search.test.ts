@@ -271,6 +271,7 @@ describe("workspace replace apply wire validators", () => {
     ["regex", { mode: "regex", query: "(a+)+" }],
     ["mode", { mode: "fuzzy" }],
     ["caseSensitive", { caseSensitive: "no" }],
+    ["wholeWord", { wholeWord: "yes" }],
     ["replacement invalid", { replacement: undefined }],
     [
       "replacement too large",
@@ -373,6 +374,29 @@ describe("compileSafeWorkspaceSearchRegex", () => {
     expect(expression.test("parseConfig()")).toBe(true);
     expect(literalPipe.test("parse|config")).toBe(true);
     expect(literalPipe.test("parse")).toBe(false);
+  });
+
+  it.each([
+    [String.raw`\-`, "-"],
+    [String.raw`\_`, "_"],
+    [String.raw`\:`, ":"],
+    ["items{", "items{"],
+    [String.raw`[\B]`, "B"],
+  ])("preserves the legacy search pattern %s", (source, literal) => {
+    expect(regexSafetyIssue(source)).toBeUndefined();
+    expect(compileSafeWorkspaceSearchRegex(source, true).test(literal)).toBe(true);
+  });
+
+  it("keeps the non-boundary assertion outside a character class", () => {
+    const pattern = compileSafeWorkspaceSearchRegex(String.raw`a\Bb`, true);
+    expect(pattern.test("ab")).toBe(true);
+    expect(pattern.test("aBb")).toBe(false);
+  });
+
+  it("matches supplementary characters as units and refuses a half-character match", () => {
+    expect("😀".match(compileSafeWorkspaceSearchRegex(".", true))).toEqual(["😀"]);
+    expect(compileSafeWorkspaceSearchRegex("😀", true).test("😀")).toBe(true);
+    expect(compileSafeWorkspaceSearchRegex("\ud83d", true).test("😀")).toBe(false);
   });
 
   it("rejects unsafe input before compiling a regular expression", () => {

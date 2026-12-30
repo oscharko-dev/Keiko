@@ -301,6 +301,37 @@ function openEvidenceDisclosure(container: HTMLElement): HTMLDetailsElement {
 }
 
 describe("GroundedAnswer a11y", () => {
+  it("shows a body-free follow-up result only when the search added passages", () => {
+    const earlier = { ...localKnowledgeAnswer(), uncertainty: [] };
+    const saved = { ...earlier, followUpSearchAddedPassages: true as const };
+    const { rerender } = render(<GroundedAnswer answer={saved} busy={false} />);
+    const label = "Keiko searched the documents again and found more passages.";
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByText(label).closest('[role="note"]')).toBeInTheDocument();
+    rerender(<GroundedAnswer answer={earlier} busy={false} />);
+    expect(screen.queryByText(label)).toBeNull();
+  });
+
+  it("explains a failed follow-up search beside the answer without an alarm", () => {
+    const earlier = { ...localKnowledgeAnswer(), uncertainty: [] };
+    const { rerender } = render(<GroundedAnswer answer={earlier} busy={false} />);
+    const note = "Keiko could not search again. This answer uses the results it already had.";
+    expect(screen.queryByText(note)).toBeNull();
+
+    const saved = { ...earlier, followUpSearchFailed: true as const };
+    rerender(<GroundedAnswer answer={saved} busy={false} />);
+    expect(screen.getByText(note)).toBeVisible();
+    expect(screen.getByText(note).closest("details")).toBeNull();
+    expect(screen.getByText(note).closest('[role="alert"]')).toBeNull();
+    const empty = { ...saved, noEvidence: true, citations: [] };
+    rerender(<GroundedAnswer answer={empty} busy={false} />);
+    expect(screen.getByText("Keiko could not search again.")).toBeVisible();
+    expect(screen.queryByText(note)).toBeNull();
+
+    rerender(<GroundedAnswer answer={earlier} busy={false} />);
+    expect(screen.queryByText("Keiko could not search again.")).toBeNull();
+  });
+
   it("jest-axe: a fully populated grounded answer has no violations", async () => {
     const { container } = render(<GroundedAnswer answer={answer()} busy={false} />);
     const results = await axe(container);

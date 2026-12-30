@@ -852,6 +852,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.overview.unsupported.unsupportedFormat":
     "Einige Dokumente werden in diesem Build nicht unterstützt. Prüfe die Diagnosen im Zustandsbericht für die betroffenen Formate und die nächsten Schritte.",
   "localKnowledge.detail.context.title": "Kontextuelles Retrieval",
+  "localKnowledge.detail.context.connector":
+    "Der Sync übernimmt Dokumente aus der Verbindung. Er kann keinen zusätzlichen Suchkontext erzeugen. Bei Ordner-Pods kannst du diese Funktion aktivieren.",
   "localKnowledge.detail.context.description":
     "Erzeugt beim Einlesen pro Chunk einen zusätzlichen Chat-Aufruf für Kontext. Baue den Knowledge Pod nach dem Speichern vollständig neu auf.",
   "localKnowledge.detail.context.status.ready": "Bereit",

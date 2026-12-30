@@ -1781,8 +1781,7 @@ export async function regenerateDesktopChat(
 }
 
 /**
- * Whether the buffered Chat request with this status key waits through an overloaded gateway
- * (Codex review 2026-12-12). Read while that request is open; anything but `retrying` is waiting.
+ * The buffered request's gateway and Pod search state. Older servers omit the search signal.
  */
 export async function readDesktopChatModelStatus(
   statusKey: string,
@@ -1792,9 +1791,11 @@ export async function readDesktopChatModelStatus(
     `/api/desktop/chat/model-status?statusKey=${encodeURIComponent(statusKey)}`,
     { signal: signal ?? null },
   );
-  const state =
-    typeof value === "object" && value !== null ? (value as { state?: unknown }).state : undefined;
-  return { state: state === "retrying" ? "retrying" : "waiting" };
+  if (typeof value !== "object" || value === null) return { state: "waiting" };
+  return {
+    state: "state" in value && value.state === "retrying" ? "retrying" : "waiting",
+    ...("searchingAgain" in value && value.searchingAgain === true ? { searchingAgain: true } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -198,6 +198,18 @@ function matchesSelectedDocument<T extends QualityIntelligenceHandoff.ScopeDocum
   );
 }
 
+/** Resolve the selected revision under the current scope before working with any saved projection. */
+export function knowledgeDocumentIdentity(
+  store: KnowledgeStore,
+  scopes: readonly Scope[],
+  selected: KnowledgeDocument,
+): QualityIntelligenceHandoff.ScopeDocumentIdentity | undefined {
+  const scope = extractedDocumentScope(scopes, selected);
+  if (scope === undefined) return undefined;
+  const current = QualityIntelligenceHandoff.readScopeDocumentIdentity(store, scope, selected);
+  return matchesSelectedDocument(current, selected) ? current : undefined;
+}
+
 interface KnowledgePassageSelection {
   readonly citation: CitationReference;
   readonly maxChars: number;
@@ -251,16 +263,10 @@ export function readKnowledgeDocumentPassage(
   redact: ExcerptRedactor,
 ): (CappedExcerpt & { readonly proof: KnowledgeDocumentReadProof }) | undefined {
   const { citation } = passage;
-  const scope = extractedDocumentScope(scopes, selected);
-  if (
-    scope === undefined ||
-    citation.capsuleId !== selected.capsuleId ||
-    citation.documentId !== selected.documentId
-  )
+  if (citation.capsuleId !== selected.capsuleId || citation.documentId !== selected.documentId)
     return undefined;
-  const current = QualityIntelligenceHandoff.readScopeDocumentIdentity(store, scope, selected);
-  if (!matchesSelectedDocument(current, selected) || current.sourceId !== citation.sourceId)
-    return undefined;
+  const current = knowledgeDocumentIdentity(store, scopes, selected);
+  if (current?.sourceId !== citation.sourceId) return undefined;
   const excerpt = deliveredPassage(store, passage, redact);
   if (excerpt === undefined) return undefined;
   const textRevision = knowledgeDigest(JSON.stringify([excerpt.text, excerpt.shortened]));

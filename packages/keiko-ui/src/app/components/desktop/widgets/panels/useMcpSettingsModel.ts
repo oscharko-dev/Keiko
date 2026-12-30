@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import {
   MCP_SECRET_ENVIRONMENT_PREFIX,
   isMcpLocalAbsolutePath,
@@ -11,6 +11,11 @@ import {
   type McpSettingsSnapshot,
   type McpSettingsUpdate,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import {
+  McpFeedbackContext,
+  connectionProblem,
+  type ConnectionProblem,
+} from "./McpConnectionFeedback";
 import { isDeniedError } from "@/lib/http";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
@@ -59,6 +64,7 @@ interface State {
   readonly statusStale: boolean;
   readonly needsPairing: boolean;
   readonly credentialsRequired: boolean;
+  readonly connectionProblem?: ConnectionProblem | undefined;
   readonly connectionFailedAfterSave?: boolean | undefined;
   readonly formOpen: boolean;
 }
@@ -192,6 +198,15 @@ export function useMcpModel(): Model {
     credentialsRequired: false,
     formOpen: false,
   });
+  const feedback = useContext(McpFeedbackContext);
+  const tracked =
+    !state.statusStale &&
+    state.snapshot?.connections?.some(
+      (entry) => entry.state === "connected" && entry.windowsTracked === true,
+    ) === true;
+  useEffect(() => {
+    feedback?.({ tracked, problem: state.connectionProblem });
+  }, [feedback, tracked, state.connectionProblem]);
   const fileInput = useRef<HTMLInputElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const lock = useRef(false);
@@ -237,6 +252,7 @@ function useMcpLoad(
             snapshot,
             statusStale: false,
             error: false,
+
             needsPairing: false,
           }));
       })
@@ -258,12 +274,19 @@ function useMcpRefresh(
   setReload: React.Dispatch<React.SetStateAction<number>>,
 ): void {
   useEffect(() => {
-    if (state.formOpen || state.busy || state.error || state.snapshot === undefined) return;
+    if (
+      state.formOpen ||
+      state.busy ||
+      state.error ||
+      state.connectionProblem ||
+      state.snapshot === undefined
+    )
+      return;
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") setReload((value) => value + 1);
     }, 10_000);
     return (): void => clearInterval(timer);
-  }, [state.formOpen, state.busy, state.error, state.snapshot, setReload]);
+  }, [state.formOpen, state.busy, state.error, state.connectionProblem, state.snapshot, setReload]);
 }
 export async function perform(model: Model, work: () => Promise<void>): Promise<void> {
   if (model.lock.current) return;
@@ -276,6 +299,7 @@ export async function perform(model: Model, work: () => Promise<void>): Promise<
     error: false,
     credentialsRequired: false,
     connectionFailedAfterSave: false,
+    connectionProblem: undefined,
   });
   try {
     await work();
@@ -284,7 +308,12 @@ export async function perform(model: Model, work: () => Promise<void>): Promise<
       correlationId: correlationIdOf(error),
       errorEvidence: clientErrorEvidence(error),
     });
-    model.patch({ error: true, needsPairing: isDeniedError(error) });
+    const problem = connectionProblem(error, false);
+    model.patch({
+      error: problem === undefined,
+      connectionProblem: problem,
+      needsPairing: isDeniedError(error),
+    });
   } finally {
     model.lock.current = false;
     model.patch({ busy: false });
@@ -412,8 +441,10 @@ async function checkSavedConnection(model: Model, name: string): Promise<void> {
         errorEvidence: clientErrorEvidence(error),
       },
     );
+    const problem = connectionProblem(error, true);
     model.patch({
-      error: true,
+      error: problem === undefined,
+      connectionProblem: problem,
       needsPairing: isDeniedError(error),
       connectionFailedAfterSave: true,
     });

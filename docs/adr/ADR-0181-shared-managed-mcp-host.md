@@ -413,10 +413,22 @@ execute inside the lifetime owner. The native owner is an MCP host-process lifet
 Coding sandbox or a grant of Coding authority. BFF startup, connection inspection and remote
 transports leave this owner unprobed. The first admitted local attach waits for a shared Windows
 artifact and capability check outside the BFF event loop. Cold admission has a five-minute
-bound. The helper capability probe requests process cancellation after 15 seconds. A refusal or
-timeout leaves local MCP unsupported for that service lifetime. A canceled or late check cannot
-admit an owner. Each local launch still verifies and executes a fresh private copy of the admitted
-owner. Daemonized provider services should use remote MCP. The POSIX process group is not a
+bound. The helper capability probe requests process cancellation after 15 seconds.
+On Windows a verified copy that cannot start under application control, answers incorrectly,
+exits without replying or stays silent through the probe deadline selects the ordinary Node
+worker with Coding's Windows tree tracking (ADR-0043 D21, 1.26). A successful probe keeps the
+Job Object and each connection still acquires a fresh verified copy. Only a proven refusal
+before the new helper process exists permits switching at launch. Never retry a created server.
+Missing assets, changed bytes, copy failures, cancellation, admission expiry and resource
+exhaustion cannot select the worker. Command admission, working directory, environment encoding,
+tool checks and approvals precede or apply to both choices.
+
+The disposable protocol probe and the real session each own their process tree. Failed setup,
+disconnect, stop and orderly host shutdown reconcile it. The root handle and fresh process
+observations with creation times authorize cleanup. A reused id or ambiguous descendant is
+left alone. The Activity Log records the closed helper verdict and Coding's tree evidence.
+This path lacks the Job Object's automatic cleanup on host crashes. The first connected tracked
+server seen in Settings or a connector list shares Coding's installation notice marker. Daemonized provider services should use remote MCP. The POSIX process group is not a
 sandbox against deliberately escaping operator-trusted code.
 
 Legacy resource URLs containing access_token are normalized by Settings into the existing

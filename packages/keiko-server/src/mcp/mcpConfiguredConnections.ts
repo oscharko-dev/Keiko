@@ -437,14 +437,13 @@ function guardedConnection(
   configured: ReadonlyMap<string, string>,
 ): ExternalMcpConnection {
   // OAuth refreshes keep the connection alive, so the current tokens join the floor each time.
-  const floor = (known: Iterable<string>): string[] => [
-    ...known,
-    ...oauthCredentials(options, server),
-  ];
+  const floor = (known: Iterable<string>): string[] =>
+    [...known].concat(oauthCredentials(options, server));
   const secrets = floor(configured.values());
   admitMetadata(connection, secrets);
   return {
     signal: connection.signal,
+    ...(connection.windowsTracked ? { windowsTracked: true as const } : {}),
     tools: connection.tools,
     // A later listing can set different tools aside, so the card reads the live value, and a name
     // the connect-time check never saw loses its name when it carries a configured credential.
@@ -562,6 +561,7 @@ function connectedView(name: string, client: ExternalMcpConnection): McpServerCo
   return {
     name,
     state: "connected",
+    ...(client.windowsTracked ? { windowsTracked: true as const } : {}),
     toolCount: client.tools.length,
     ...(refused.length === 0
       ? {}

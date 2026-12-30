@@ -25,7 +25,7 @@ import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "./correlation.js
 import { reserveGatewaySpendForAttempt } from "./gateway-spend-budget.js";
 import { getServerLogger, startLogTimer } from "./observability/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
-import { admitReranker, rerankerAnswers } from "./silent-reranker.js";
+import { admitReranker, rerankerAnswers, type SilentRerankerAdmission } from "./silent-reranker.js";
 
 export type RerankFallbackMode = "slice-topN" | "identity";
 
@@ -242,7 +242,7 @@ function unavailableStatus(kind: RerankErrorKind): GroundedRerankerDiagnostics["
 }
 
 function failedDiagnostics(
-  input: MaterializedRerankInput,
+  pool: Pick<GroundedRerankerDiagnostics, "candidateCount" | "documentCount">,
   fallbackCount: number,
   kind: RerankErrorKind,
   latencyMs: number,
@@ -250,8 +250,7 @@ function failedDiagnostics(
   return {
     status: unavailableStatus(kind),
     mode: "provider-backed",
-    candidateCount: input.documents.length,
-    documentCount: input.documents.length,
+    ...pool,
     keptCount: fallbackCount,
     failureKind: kind === "disabled" ? "not-configured" : kind,
     latencyMs,
@@ -356,22 +355,15 @@ async function requestRerankTransport(
   }
 }
 
-// Asks the reranker unless it left an earlier call unanswered a short while ago.
-async function transportUnlessSilent(
+// A readiness probe bypasses the pause. Only its successful reply can end that pause.
+function recordReply(
   input: MaterializedRerankInput,
   reranker: RerankerConfig,
-  readinessCheck: boolean,
-): Promise<SafeRerankTransportResult> {
-  if (readinessCheck) {
-    const checked = await requestRerankTransport(input, reranker);
-    if (checked.outcome?.ok === true) rerankerAnswers(input.deps, reranker);
-    return checked;
-  }
-  const admission = admitReranker(input.deps, reranker, input.signal, input.correlationId);
-  if (admission === undefined) return { thrownKind: "timeout", latencyMs: 0 };
-  const transport = await requestRerankTransport(input, reranker);
-  admission.settle(howItEnded(transport));
-  return transport;
+  admission: SilentRerankerAdmission | null,
+  transport: SafeRerankTransportResult,
+): void {
+  if (admission !== null) admission.settle(howItEnded(transport));
+  else if (transport.outcome?.ok === true) rerankerAnswers(input.deps, reranker);
 }
 
 function cancelledOutcome(outcome: RerankOutcome): boolean {
@@ -411,6 +403,34 @@ function captureGatewayConfig<T>(input: RerankSelectionInput<T>): GatewayConfig 
   return current === undefined ? undefined : structuredClone(current);
 }
 
+// A failed local read must release a half-open probe without blaming the provider.
+function prepareRerankInput<T>(
+  input: RerankSelectionInput<T>,
+  providerCandidates: readonly T[],
+  gatewayConfig: GatewayConfig,
+  admission: SilentRerankerAdmission | null,
+): MaterializedRerankInput {
+  try {
+    const request: MaterializedRerankInput = {
+      deps: input.deps,
+      query: input.query,
+      documents: providerCandidates.map(input.documentFor),
+      topN: input.topN,
+      signal: input.signal,
+      timeoutMs: input.timeoutMs,
+      fetchImpl: input.fetchImpl,
+      correlationId: input.correlationId,
+      gatewayConfig,
+      assertEvidenceCurrent: input.assertEvidenceCurrent,
+    };
+    input.assertEvidenceCurrent?.();
+    return request;
+  } catch (error) {
+    admission?.settle("cancelled");
+    throw error;
+  }
+}
+
 async function configuredSelection<T>(
   input: RerankSelectionInput<T>,
   providerCandidates: readonly T[],
@@ -418,30 +438,34 @@ async function configuredSelection<T>(
   reranker: RerankerConfig,
   gatewayConfig: GatewayConfig,
 ): Promise<RerankSelection<T>> {
-  const requestInput: MaterializedRerankInput = {
-    deps: input.deps,
-    query: input.query,
-    documents: providerCandidates.map(input.documentFor),
-    topN: input.topN,
-    signal: input.signal,
-    timeoutMs: input.timeoutMs,
-    fetchImpl: input.fetchImpl,
-    correlationId: input.correlationId,
-    gatewayConfig,
-    assertEvidenceCurrent: input.assertEvidenceCurrent,
-  };
-  input.assertEvidenceCurrent?.();
-  const transport = await transportUnlessSilent(
-    requestInput,
-    reranker,
-    input.readinessCheck === true,
-  );
+  // Check before reading and redacting every passage. A paused reranker cannot use any of them.
+  const admission =
+    input.readinessCheck === true
+      ? null
+      : admitReranker(input.deps, reranker, input.signal, input.correlationId);
+  const candidateCount = providerCandidates.length;
+  if (admission === undefined) {
+    input.assertEvidenceCurrent?.();
+    const pool = { candidateCount, documentCount: 0 };
+    return {
+      selected: fallback,
+      diagnostics: failedDiagnostics(pool, fallback.length, "timeout", 0),
+    };
+  }
+  const requestInput = prepareRerankInput(input, providerCandidates, gatewayConfig, admission);
+  const transport = await requestRerankTransport(requestInput, reranker);
+  recordReply(requestInput, reranker, admission, transport);
   input.assertEvidenceCurrent?.();
   if (transport.outcome?.ok !== true) {
     const kind = transport.outcome?.kind ?? transport.thrownKind ?? "transport";
     return {
       selected: fallback,
-      diagnostics: failedDiagnostics(requestInput, fallback.length, kind, transport.latencyMs),
+      diagnostics: failedDiagnostics(
+        { candidateCount, documentCount: requestInput.documents.length },
+        fallback.length,
+        kind,
+        transport.latencyMs,
+      ),
     };
   }
   const diagnostics = appliedDiagnostics(requestInput, transport.outcome, transport.latencyMs);

@@ -108,6 +108,16 @@ keep their existing owning lanes. Full Vitest coverage for a verified documentat
 or back-end change preserves the existing platform and browser classification.
 The gate applies every existing package, file and release floor for the measured
 workspaces. Only full runs can rewrite the baseline or refresh its source inventory.
+
+Running a root integration test does not qualify every file it touches. On a scoped pull
+request, `scopedFileFloors` in `scripts/check-package-coverage.mjs` applies floors only to
+`packages/<selected>/`. The inventory check in `scripts/check-lcov-source-mapping.mjs` uses
+the same boundary. For example, an editor test can cover a branch in `src/` even when
+the other tests that cover it did not run. That partial count cannot establish whether the
+file met its floor. Root `src/` and `scripts/` floors therefore wait for the full plan.
+The separate check for **changed** executable files still requires an LCOV entry for every
+changed source. A change to a root source or script selects the full plan.
+
 In a full run, script tests run once in their
 own lane, which supplies the absolute script floors and SonarCloud's script coverage. A byte-identical
 merge to `dev` can combine still-available scoped blobs with the omitted tests'
@@ -129,6 +139,21 @@ full control fails, its job summary names matching skipped files and source runs
 A failure on the same candidate or identical integrated tree confirms an escape.
 A failure on a later tree is flagged as a candidate until its cause is reproduced.
 The scheduled control has distinct check names from the required release checks.
+
+## Reading a public site result
+
+A path such as `site/export.ts` can appear in the packages report without contributing to
+a workspace percentage. The package calculation groups paths under `packages/<name>/`.
+The file calculation reads the raw summaries separately. A measured site file can therefore
+earn a ratcheted floor on the next full baseline refresh. The gate checks only the file
+entries already recorded in `fileFloors`. A missing entry there gives no per-file verdict.
+
+To check a full run, compare the entry for `site/export.ts` in
+`coverage/packages/coverage-summary.json` with `fileFloors["site/export.ts"]` in
+`docs/qa/package-coverage-baseline.json`. Read the measured percentage, floor and tolerance
+together. The exporter also has a command-line branch, so importing its functions alone
+can leave lines uncovered. Chromium journeys run under Node’s test runner and contribute
+no Vitest counters.
 
 ## Running it locally
 

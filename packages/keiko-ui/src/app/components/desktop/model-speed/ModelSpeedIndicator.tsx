@@ -56,12 +56,22 @@ const NO_MODEL_OUTPUT: ModelSpeedView = {
 export function ChatModelProgressNotice({
   view,
   retrying,
+  searchingAgain,
 }: {
   readonly view: ModelSpeedView | undefined;
   readonly retrying: boolean;
+  readonly searchingAgain?: boolean | undefined;
 }): ReactNode {
+  const t = useOptionalWidgetTranslate();
   if (retrying)
     return <ModelWaitNotice view={{ ...(view ?? NO_MODEL_OUTPUT), phase: "waiting" }} retrying />;
+  if (searchingAgain === true) {
+    return (
+      <span className={styles.cmpWait} data-model-wait="searching">
+        {t("modelWait.searchingAgain")}
+      </span>
+    );
+  }
   if (view?.phase === "streaming") return null;
   return <ModelWaitNotice view={view} retrying={false} />;
 }

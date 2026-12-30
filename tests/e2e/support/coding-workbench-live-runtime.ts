@@ -23,6 +23,8 @@ export interface LiveRuntimeFixtureOptions {
   readonly deploymentCeiling?: CodingWorkbenchMode;
   readonly requestedMode?: CodingWorkbenchMode;
   readonly eventCount?: number;
+  /** A Workbench waiting for model setup, before any task starts. */
+  readonly modelBlocker?: "missing-config" | "conversation-not-ready";
   readonly authStatus?: FixtureAuthStatus;
   readonly runtimeAvailable?: boolean;
   readonly disconnectStreamOnce?: boolean;

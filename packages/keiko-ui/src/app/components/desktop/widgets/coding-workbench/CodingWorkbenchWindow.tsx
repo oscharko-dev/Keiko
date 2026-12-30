@@ -79,7 +79,11 @@ import {
 } from "./CodingWorkbenchFrameActions";
 import { TranscriptFind, TranscriptSearch } from "./CodingWorkbenchTranscriptFind";
 import { useWorkbenchStopShortcut } from "./useWorkbenchStopShortcut";
-import { useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
+import {
+  useAddLineReference,
+  useWorkbenchReviewHandoff,
+  type AcceptLineReference,
+} from "./codingWorkbenchReviewHandoff";
 import type { ActionsMenuCount } from "../shared/ActionsMenu";
 import { WorkbenchHeadNoticePlace, WorkbenchHeadNotices } from "./codingWorkbenchHeadNotices";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
@@ -240,7 +244,6 @@ import {
   useChatDraftUnloadGuard,
   type ChatDraftPersistence,
 } from "../../hooks/useChatDraft";
-import { seededDraft } from "../../hooks/chat-draft-state";
 import { ChatDraftStatus, draftNeedsAttention } from "../../ChatDraftStatus";
 import {
   useRepositoryBranchState,
@@ -407,10 +410,7 @@ import { repositoryRegistration } from "./codingWorkbenchRepositoryAvailability"
 import { useCodingWorkbenchConnectors, withPodTools } from "./useCodingWorkbenchConnectors";
 import { CodingWorkbenchIssueIntake } from "./CodingWorkbenchIssueIntake";
 import { CodingWorkbenchJiraIssueHint } from "./CodingWorkbenchJiraIssueHint";
-import {
-  CodingWorkbenchLineCommentProvider,
-  type AddLineReference,
-} from "./codingWorkbenchLineComment";
+import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
 import { jiraIssueSuggestion } from "./jiraIssueReference";
 import { CodingWorkbenchInfoPanel, type CodingWorkbenchInfoFact } from "./CodingWorkbenchInfoPanel";
 
@@ -4065,31 +4065,6 @@ function dockResetIdentity(decisionKey: string, notice: WorkbenchAlertNotice | n
   return JSON.stringify([decisionKey, failure?.code, failure?.correlationId]);
 }
 
-/**
- * A diff line's reference goes after the draft's own words, and the person writes on from there.
- * None while a pending send owns the draft (#4698 review): the reference would keep the delivered
- * text from being cleared, ready to be sent again.
- */
-function useAddLineReference(
-  taskIntent: string,
-  onTaskIntentChange: (taskIntent: string) => void,
-  composerHandle: RefObject<ComposerHandle | null>,
-  draftOwned: boolean,
-): AddLineReference | null {
-  const latest = useRef({ taskIntent, onTaskIntentChange, draftOwned });
-  latest.current = { taskIntent, onTaskIntentChange, draftOwned };
-  const add = useCallback(
-    (reference: string): void => {
-      if (latest.current.draftOwned) return;
-      const { taskIntent: draft, onTaskIntentChange: change } = latest.current;
-      change(`${seededDraft(draft, reference)} `);
-      composerHandle.current?.focus();
-    },
-    [composerHandle],
-  );
-  return draftOwned ? null : add;
-}
-
 // Follow growth for readers at the end and resume on a new run or a different saved task.
 function useWorkbenchSessionStream(
   stream: RefObject<HTMLDivElement | null>,
@@ -4289,7 +4264,7 @@ interface WorkbenchColumnDraft {
   readonly draftOwned: boolean;
   readonly composerBusy: boolean;
   readonly configurationLocked: boolean;
-  readonly addLineReference: AddLineReference | null;
+  readonly addLineReference: AcceptLineReference | null;
 }
 
 const EMPTY_RESTART_TARGET: DraftDestination = {

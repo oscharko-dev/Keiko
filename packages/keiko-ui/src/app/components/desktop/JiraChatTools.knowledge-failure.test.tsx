@@ -6,8 +6,9 @@ import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/go
 import { createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
+import { chatProcessingSteps } from "./chat-processing-pipeline";
 import { JiraChatTools } from "./JiraChatTools";
-import { knowledgeToolFailureView } from "./knowledge-tool-failure";
+import { knowledgeSearchStop, knowledgeToolFailureView } from "./knowledge-tool-failure";
 
 function refusal(reason = "cursor-stale", data: CatalogJsonObject = {}): ChatToolExchange {
   return {
@@ -30,6 +31,11 @@ function refusal(reason = "cursor-stale", data: CatalogJsonObject = {}): ChatToo
       },
     },
   };
+}
+
+function unavailableSearch(): ChatToolExchange {
+  const failed = refusal("retrieval-unavailable");
+  return { ...failed, call: { ...failed.call, arguments: { view: "retrieve" } } };
 }
 
 function transcript(exchange: ChatToolExchange): ChatToolTranscript {
@@ -113,6 +119,79 @@ describe.each(["en", "de"] as const)("Knowledge source refusal in %s", (locale) 
     expect(screen.getByText(recovery)).toBeVisible();
   });
 
+  it("distinguishes a failed Pod search from a search with no matches", async () => {
+    const saved = transcript(unavailableSearch());
+    const { container } = render(
+      <I18nProvider>
+        <JiraChatTools transcript={saved} turnState="completed" />
+      </I18nProvider>,
+    );
+    expect(
+      screen.getByText(
+        locale === "en"
+          ? "Keiko could not finish searching the connected Knowledge Pods."
+          : "Keiko konnte die verbundenen Knowledge Pods nicht vollständig durchsuchen.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        locale === "en"
+          ? "Ask Keiko to search the documents again in a new message."
+          : "Bitte Keiko in einer neuen Nachricht, die Dokumente erneut zu durchsuchen.",
+      ),
+    ).toBeVisible();
+    expect(container.textContent).not.toMatch(/untrusted|private-cursor|retrieval-unavailable/iu);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it.each([
+    ["no-new-evidence", "No new passages found", "Keine neuen Textstellen gefunden"],
+    ["retrieval-budget-spent", "All searches used", "Alle Suchen aufgebraucht"],
+  ])("numbers searches and explains %s without an error row", (cause, english, german) => {
+    const failed = refusal(cause);
+    const call = { ...failed.call, arguments: { view: "retrieve", query: "private query" } };
+    const saved: ChatToolTranscript = {
+      schemaVersion: 1,
+      exchanges: [{ call: { ...call, id: "first" } }, { ...failed, call }],
+    };
+    const steps = chatProcessingSteps(saved, "completed", false);
+    const { container } = render(
+      <I18nProvider>
+        <JiraChatTools transcript={saved} turnState="completed" />
+      </I18nProvider>,
+    );
+    expect(steps[2]?.state).toBe("stopped");
+    const title = locale === "en" ? "Search 2" : "Suche 2";
+    const row = screen.getByRole("listitem", { name: new RegExp(title, "u") });
+    expect(row).toHaveAttribute("data-state", "stopped");
+    const explanation = locale === "en" ? english : german;
+    expect(row).toHaveAccessibleName(expect.stringContaining(explanation));
+    expect(screen.getByText(explanation)).toBeVisible();
+    expect(container.textContent).not.toMatch(/private query|untrusted|private-cursor/iu);
+  });
+
+  it.each([
+    ["query-required", "Enter a search term.", "Gib einen Suchbegriff ein."],
+    [
+      "pods-need-reindex",
+      "Reindex the connected Knowledge Pods",
+      "Indexiere die verbundenen Knowledge Pods",
+    ],
+  ])("gives local guidance for %s", (cause, english, german) => {
+    const failed = refusal(cause);
+    const call = { ...failed.call, arguments: { view: "retrieve" } };
+    const saved = transcript({ ...failed, call });
+    const steps = chatProcessingSteps(saved, "completed", false);
+    const { container } = render(
+      <I18nProvider>
+        <JiraChatTools transcript={saved} turnState="completed" />
+      </I18nProvider>,
+    );
+    expect(steps[1]?.state).toBe("failed");
+    expect(container.textContent).toContain(locale === "en" ? english : german);
+    expect(container.textContent).not.toMatch(/untrusted|private-cursor/iu);
+  });
+
   it("keeps unknown failures opaque even when their next step looks actionable", () => {
     render(
       <I18nProvider>
@@ -138,6 +217,47 @@ describe("canonical Knowledge refusal boundary", () => {
       expect(knowledgeToolFailureView(refusal("cursor-stale", { reason }))).toBeUndefined();
     },
   );
+
+  it("limits the search notice to a canonical failed retrieval", () => {
+    const exchange = unavailableSearch();
+    expect(knowledgeToolFailureView(refusal("retrieval-unavailable"))).toBeUndefined();
+    expect(
+      knowledgeToolFailureView({
+        ...exchange,
+        call: { ...exchange.call, arguments: { view: "retrieve " } },
+      }),
+    ).toBeUndefined();
+    if (exchange.result === undefined) throw new TypeError("Expected a failed search.");
+    expect(
+      knowledgeToolFailureView({
+        ...exchange,
+        result: { ...exchange.result, toolRef: createToolRef("keiko.knowledge.documents", 2) },
+      }),
+    ).toBeUndefined();
+  });
+
+  it("names a missing query in either search and keeps routine stops specific to retrieval", () => {
+    const input = refusal("query-required");
+    const call = { ...input.call, arguments: { view: "search" } };
+    expect(knowledgeToolFailureView({ ...input, call })?.reason).toBe(
+      "chat.knowledge.search.queryRequired",
+    );
+    expect(knowledgeSearchStop({ ...refusal("no-new-evidence"), call })).toBeUndefined();
+    expect(knowledgeToolFailureView({ ...refusal("pods-need-reindex"), call })).toBeUndefined();
+    expect(knowledgeToolFailureView(input)).toBeUndefined();
+  });
+
+  it("keeps unverified search stops and real outages visible as failures", () => {
+    const failed = refusal("no-new-evidence");
+    const search = { ...failed, call: unavailableSearch().call };
+    if (failed.result === undefined) throw new TypeError("Expected a failed search.");
+    expect(knowledgeSearchStop(failed)).toBeUndefined();
+    expect(knowledgeSearchStop(unavailableSearch())).toBeUndefined();
+    for (const toolRef of [null, createToolRef("keiko.knowledge.documents", 2)])
+      expect(
+        knowledgeSearchStop({ ...search, result: { ...failed.result, toolRef } }),
+      ).toBeUndefined();
+  });
 
   it("refuses alias-only, foreign, old-version and mismatched producer identities", () => {
     const input = refusal();

@@ -7,6 +7,7 @@ import {
   attachActivityLogEventRegistration,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { formatActivityLogProofLine } from "../../../tests/support/activity-log-proof.js";
+import { WindowsUnguardedRuntimeTree } from "./coding-runtime/windowsUnguardedRuntime.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import {
   assertMcpNativeStdioOwner,
@@ -448,7 +449,7 @@ it("bounds the asynchronous capability probe by the Windows cold-start allowance
   }
 });
 
-it("refuses a timed-out owner probe with its own body-free diagnostic", async () => {
+it("admits a tracked worker for a timed-out owner probe with its own body-free diagnostic", async () => {
   vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
   const deadline = new AbortController();
   const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
@@ -460,7 +461,7 @@ it("refuses a timed-out owner probe with its own body-free diagnostic", async ()
   );
   const diagnostics = { record: vi.fn() };
   try {
-    expect(await discover({}, "win32", diagnostics)).toBeUndefined();
+    expect(await discover({}, "win32", diagnostics)).toBeDefined();
   } finally {
     timeout.mockRestore();
   }
@@ -572,31 +573,24 @@ it("keeps an unreadable install layout from interrupting server startup", async 
   );
 });
 
-it.each(["stale", "mismatched-output", "tampered", "missing-digest"])(
-  "refuses a %s owner",
-  async (failure) => {
-    if (failure === "missing-digest")
-      portableRuntime({ target: binding.target, nativeHelperPath: binding.nativeHelperPath });
-    else portableRuntime();
-    if (failure === "stale")
-      vi.mocked(execFile).mockImplementationOnce(childProbe("", new Error("outdated owner")));
-    if (failure === "mismatched-output")
-      vi.mocked(execFile).mockImplementationOnce(
-        childProbe('{"schemaVersion":2,"ownedStdio":"windows-job"}'),
-      );
-    if (failure === "tampered")
-      vi.mocked(assertMcpNativeStdioOwner).mockImplementation(() => {
-        throw new Error("synthetic private path");
-      });
-    expect(await discover({}, "win32")).toBeUndefined();
-    if (failure === "tampered") {
-      expect(execFile).not.toHaveBeenCalled();
-      expect(JSON.stringify(vi.mocked(emitServerDiagnostic).mock.calls)).not.toContain(
-        "synthetic private path",
-      );
-    }
-  },
-);
+it.each(["stale", "tampered", "missing-digest"])("refuses a %s owner", async (failure) => {
+  if (failure === "missing-digest")
+    portableRuntime({ target: binding.target, nativeHelperPath: binding.nativeHelperPath });
+  else portableRuntime();
+  if (failure === "stale")
+    vi.mocked(execFile).mockImplementationOnce(childProbe("", new Error("outdated owner")));
+  if (failure === "tampered")
+    vi.mocked(assertMcpNativeStdioOwner).mockImplementation(() => {
+      throw new Error("synthetic private path");
+    });
+  expect(await discover({}, "win32")).toBeUndefined();
+  if (failure === "tampered") {
+    expect(execFile).not.toHaveBeenCalled();
+    expect(JSON.stringify(vi.mocked(emitServerDiagnostic).mock.calls)).not.toContain(
+      "synthetic private path",
+    );
+  }
+});
 
 it.each(["failed", "mismatched", "throwing"])(
   "records a body-free %s probe refusal through the supplied diagnostic sink",
@@ -614,7 +608,7 @@ it.each(["failed", "mismatched", "throwing"])(
         ),
       );
     const diagnostics = { record: vi.fn() };
-    expect(await discover({}, "win32", diagnostics)).toBeUndefined();
+    expect(Boolean(await discover({}, "win32", diagnostics))).toBe(failure === "mismatched");
     expect(emitServerDiagnostic).toHaveBeenCalledWith(
       diagnostics,
       expect.objectContaining({ operation: "mcp.connection", source: "mcp.native-owner" }),
@@ -628,3 +622,124 @@ it.each(["failed", "mismatched", "throwing"])(
     );
   },
 );
+
+it.each(["UNKNOWN", "EACCES", "EPERM"])("admits a tracked worker after spawn %s", async (code) => {
+  portableRuntime();
+  const refused = Object.assign(new Error("private path"), { code, syscall: "spawn private" });
+  vi.mocked(execFile).mockImplementationOnce(childProbe("", refused));
+  const owner = await discover({}, "win32");
+  expect(owner).toBeDefined();
+  const lease = await owner?.acquire("fixture-connection", new AbortController().signal);
+  expect(lease).toHaveProperty("startTree", expect.any(Function));
+  expect(lease?.path).toBeUndefined();
+  expect(emitServerDiagnostic).toHaveBeenCalledWith(
+    undefined,
+    expect.objectContaining({ code: "stage=mcp-native-owner:reason=spawn-refused" }),
+  );
+});
+
+it("records the refusal on the connection before starting only the admitted worker", async () => {
+  portableRuntime();
+  vi.mocked(execFile).mockImplementationOnce(childProbe("bad reply"));
+  const owner = await discover({}, "win32");
+  const lease = await owner?.acquire("fixture-connection", new AbortController().signal);
+  const write = vi.spyOn(processServerLogSink(), "write").mockImplementation(() => undefined);
+  const start = vi.spyOn(WindowsUnguardedRuntimeTree, "start").mockImplementationOnce(() => {
+    throw new Error("synthetic start failure");
+  });
+  const worker = {
+    executable: process.execPath,
+    args: ["private-worker"],
+    cwd: "private-folder",
+    env: {},
+  };
+  try {
+    expect(() => lease?.startTree?.(worker)).toThrow("synthetic start failure");
+    expect(start.mock.calls[0]?.[0]).toEqual({ ...worker, runId: "fixture-connection" });
+    expect(write).toHaveBeenCalledWith(
+      expect.objectContaining({
+        op: "runtime.process-guard.unavailable",
+        correlationId: "fixture-connection",
+      }),
+    );
+    expect(write.mock.calls[0]?.[0].extra).toMatchObject({ reason: "probe-mismatch" });
+    expect(JSON.stringify(write.mock.calls)).not.toContain("private-");
+  } finally {
+    start.mockRestore();
+    write.mockRestore();
+    await lease?.release();
+  }
+});
+
+it.each(["ENOMEM", "EMFILE", "EAGAIN", "ENFILE", "ENOENT", "ABORT_ERR", "EBUSY"])(
+  "never admits a tree for %s",
+  async (code) => {
+    portableRuntime();
+    vi.mocked(execFile).mockImplementationOnce(
+      childProbe("", Object.assign(new Error(), { code, syscall: "spawn private" })),
+    );
+    expect(await discover({}, "win32")).toBeUndefined();
+  },
+);
+
+it.each([
+  ["", "probe-silent-exit"],
+  ["wrong", "probe-mismatch"],
+])("names the closed verdict for %s", async (output, reason) => {
+  portableRuntime();
+  vi.mocked(execFile).mockImplementationOnce(childProbe(output));
+  expect(await discover({}, "win32")).toBeDefined();
+  expect(emitServerDiagnostic).toHaveBeenCalledWith(
+    undefined,
+    expect.objectContaining({ code: `stage=mcp-native-owner:reason=${reason}` }),
+  );
+});
+
+it("checks a refused private copy before admitting the worker", async () => {
+  portableRuntime();
+  vi.mocked(execFile).mockImplementationOnce(childProbe(""));
+  vi.mocked(assertMcpNativeStdioOwner)
+    .mockImplementationOnce(() => undefined)
+    .mockImplementationOnce(() => {
+      throw new Error("changed");
+    });
+  expect(await discover({}, "win32")).toBeUndefined();
+});
+
+it("allows only policy refusals at creation of the fresh job owner", async () => {
+  portableRuntime();
+  const controller = new AbortController();
+  const owner = await discover({}, "win32");
+  const lease = await owner?.acquire("fixture-connection", controller.signal);
+  const failure = (code: string): Error =>
+    Object.assign(new Error(), { code, syscall: "spawn private" });
+  expect(lease?.refused?.(failure("ENOMEM"))).toBe(false);
+  expect(lease?.refused?.(failure("ENOENT"))).toBe(false);
+  expect(lease?.refused?.(failure("UNKNOWN"))).toBe(true);
+  await lease?.release();
+  controller.abort();
+  await expect(owner?.acquire("fixture-connection", controller.signal)).rejects.toThrow();
+});
+
+it.each([0xc0000017, 0xc000009a, 0xc000012d, 0xc0000017 - 2 ** 32])(
+  "rejects a host resource exit %d before a silent verdict",
+  async (code) => {
+    portableRuntime();
+    vi.mocked(execFile).mockImplementationOnce(
+      childProbe("", Object.assign(new Error(), { code })),
+    );
+    expect(await discover({}, "win32")).toBeUndefined();
+  },
+);
+
+it("classifies a synchronous resource refusal without launching a worker", async () => {
+  portableRuntime();
+  vi.mocked(execFile).mockImplementationOnce(() => {
+    throw Object.assign(new Error("private"), { syscall: "spawn private", code: "ENOMEM" });
+  });
+  expect(await discover({}, "win32")).toBeUndefined();
+  expect(emitServerDiagnostic).toHaveBeenCalledWith(
+    undefined,
+    expect.objectContaining({ code: "stage=mcp-native-owner:reason=probe-failed" }),
+  );
+});
