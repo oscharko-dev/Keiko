@@ -313,7 +313,6 @@ function visibleExchanges(exchanges: readonly ChatToolExchange[]): readonly Chat
   return visible.reverse();
 }
 
-/** Only observed calls and the turn lifecycle become steps; a draft never implies a Jira write. */
 // While a decision is open, what would run next is shown as still to come.
 function heldState(
   state: ChatProcessingState,
@@ -322,6 +321,7 @@ function heldState(
   return waitingForDecision && state === "active" ? "upcoming" : state;
 }
 
+/** Only observed calls and the turn lifecycle become steps; a draft never implies a Jira write. */
 export function chatProcessingSteps(
   transcript: ChatToolTranscript | undefined,
   turnState: ChatTurnState | undefined,
