@@ -681,7 +681,11 @@ describe("selectGroundedEvidenceAtoms", () => {
       ...atom("src/a.ts", 0.5, 23, 23, "related"),
       provenance: { ...literal.provenance, kind: "semantic-search", tool: "repo.semanticSearch" },
     };
-    const selected = selectGroundedEvidenceAtoms([related, literal], new Set(["src/a.ts"]), "scope");
+    const selected = selectGroundedEvidenceAtoms(
+      [related, literal],
+      new Set(["src/a.ts"]),
+      "scope",
+    );
     expect(selected).toEqual([
       { ...literal, provenance: { ...literal.provenance, includesSemanticContext: true } },
     ]);

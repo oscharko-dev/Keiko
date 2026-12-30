@@ -187,9 +187,7 @@ describe("GET /api/git/summary", () => {
     const runner = vi
       .fn<GitProcessRunner>()
       .mockResolvedValueOnce(ok(`${root}\n`))
-      .mockResolvedValueOnce(
-        ok(porcelain(["# branch.head main", `# branch.upstream ${ref}`])),
-      )
+      .mockResolvedValueOnce(ok(porcelain(["# branch.head main", `# branch.upstream ${ref}`])))
       .mockResolvedValueOnce(
         ok("team\thttps://a.invalid (fetch)\nteam/fork\thttps://b.invalid (fetch)\n"),
       )

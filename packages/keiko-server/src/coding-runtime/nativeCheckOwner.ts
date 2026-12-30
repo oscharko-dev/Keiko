@@ -4,11 +4,7 @@ import {
   resolveWindowsPowerShellExecutable,
   resolveWindowsSystemDirectory,
 } from "@oscharko-dev/keiko-security";
-import {
-  decodeFrame,
-  processQuery,
-  type UnguardedProcessEntry,
-} from "./windowsProcessTable.js";
+import { decodeFrame, processQuery, type UnguardedProcessEntry } from "./windowsProcessTable.js";
 import { hasUnlinkedProcess } from "./windowsForeignProcessEvidence.js";
 import {
   reportRuntimeCleanupFailure,

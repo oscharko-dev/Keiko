@@ -65,7 +65,9 @@ describe("recognizing that Keiko was restarted (#4370)", () => {
     await noteConnectedServerInstance();
     const writer = vi.fn();
     setClientDiagnosticWriter(writer);
-    vi.spyOn(api, "fetchHealth").mockRejectedValueOnce(new DOMException("Navigation", "AbortError"));
+    vi.spyOn(api, "fetchHealth").mockRejectedValueOnce(
+      new DOMException("Navigation", "AbortError"),
+    );
     await expect(sessionEndedByRestart()).resolves.toBe(false);
     expect(writer).not.toHaveBeenCalled();
     health(SECOND);

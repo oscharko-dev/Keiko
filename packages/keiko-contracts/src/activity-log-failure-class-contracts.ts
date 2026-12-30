@@ -10169,11 +10169,23 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       failure: [],
       loss: [],
     },
-    requiredCausalOperations: ["memory.learn.pass.settled", "memory.learn.pass.started", "memory.learn.turn.abandoned"],
+    requiredCausalOperations: [
+      "memory.learn.pass.settled",
+      "memory.learn.pass.started",
+      "memory.learn.turn.abandoned",
+    ],
     requiredLossOperations: [],
-    requiredProofOperations: ["memory.learn.pass.settled", "memory.learn.pass.started", "memory.learn.turn.abandoned"],
+    requiredProofOperations: [
+      "memory.learn.pass.settled",
+      "memory.learn.pass.started",
+      "memory.learn.turn.abandoned",
+    ],
     requiredReplayProofIds: [],
-    requiredResourceOperations: ["memory.learn.pass.settled", "memory.learn.pass.started", "memory.learn.turn.abandoned"],
+    requiredResourceOperations: [
+      "memory.learn.pass.settled",
+      "memory.learn.pass.started",
+      "memory.learn.turn.abandoned",
+    ],
     requiredEvidenceClasses: [
       "closed-enum",
       "completeness-state",

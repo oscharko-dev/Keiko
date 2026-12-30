@@ -25,11 +25,14 @@ function scheduleExpiry(): void {
   const oldest = heldUseInChat[0];
   if (oldest === undefined || expiryTimer !== undefined) return;
   const remaining = oldest.at + USE_IN_CHAT_HOLD_MS - performance.now();
-  expiryTimer = window.setTimeout(() => {
-    expiryTimer = undefined;
-    liveRequests();
-    scheduleExpiry();
-  }, Math.max(0, Math.ceil(remaining)));
+  expiryTimer = window.setTimeout(
+    () => {
+      expiryTimer = undefined;
+      liveRequests();
+      scheduleExpiry();
+    },
+    Math.max(0, Math.ceil(remaining)),
+  );
 }
 
 /** Drops what waited too long, and says so: a click that did nothing must be explainable. */

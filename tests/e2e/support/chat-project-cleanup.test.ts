@@ -28,5 +28,11 @@ it("tries both cleanup steps for every project and reports all failures in order
 });
 
 it("accepts an empty project list", async () => {
-  await expect(cleanChatProjects([], async () => {}, () => {})).resolves.toBeUndefined();
+  await expect(
+    cleanChatProjects(
+      [],
+      async () => {},
+      () => {},
+    ),
+  ).resolves.toBeUndefined();
 });

@@ -138,12 +138,10 @@ describe("the verify stage's step scope (#4878)", () => {
     });
     recorded.deps = [];
     await expect(
-      runPlannedVerification(
-        { ...scoped, signal: controller.signal },
-        workspace,
-        memFs(ROOT, {}),
-        { plan: { workspaceRoot: ROOT, steps: [] }, approvedScriptsDigest: undefined },
-      ),
+      runPlannedVerification({ ...scoped, signal: controller.signal }, workspace, memFs(ROOT, {}), {
+        plan: { workspaceRoot: ROOT, steps: [] },
+        approvedScriptsDigest: undefined,
+      }),
     ).rejects.toBe(reason);
     expect(recorded.deps).toHaveLength(1);
   });

@@ -40,5 +40,7 @@ it("excludes the cold prefix separately from both measured distributions", async
   });
   expect(result.p95).toBe(1);
   expect(result.boundedFollowUp.p95).toBe(1);
-  expect(runGroundedRetrievalLatencyEval.mock.calls.map(([options]) => options?.scenario)).toEqual(expectedCalls);
+  expect(runGroundedRetrievalLatencyEval.mock.calls.map(([options]) => options?.scenario)).toEqual(
+    expectedCalls,
+  );
 });

@@ -160,10 +160,9 @@ describe("compareJiraTraceSources", () => {
   it("checks derived ids against their own document in a multi-document draft", () => {
     const old = "DRV-ABCDEFGH";
     const fresh = "DRV-IJKLMNOP";
-    const before = jiraTraceSource(
-      footer("Reference: a:R1", `Reference: b:${old}`),
-      ["keiko-req-R1"],
-    );
+    const before = jiraTraceSource(footer("Reference: a:R1", `Reference: b:${old}`), [
+      "keiko-req-R1",
+    ]);
     const after = jiraTraceSource(footer("Reference: a:R2", `Reference: c:${fresh}`), []);
     expect(compareJiraTraceSources(before, after)).toBe("overlapping");
   });

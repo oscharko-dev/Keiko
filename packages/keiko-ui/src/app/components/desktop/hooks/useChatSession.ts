@@ -2133,13 +2133,17 @@ function reconcileCreatedHistory(
 }
 
 /** The chat just created was removed meanwhile: the open project shows the list without it. */
-function sessionAfterChatRemoved(
-  previous: SessionState,
+function showWithoutRemovedChat(
+  current: () => boolean,
+  setState: Dispatch<SetStateAction<SessionState>>,
   complete: Awaited<ReturnType<typeof completeCreatedHistory>>,
-): SessionState {
-  return previous.activeProject?.path === complete.project.path
-    ? { ...previous, chats: Array.from(complete.chats) }
-    : previous;
+): void {
+  if (!current()) return;
+  setState((previous) =>
+    previous.activeProject?.path === complete.project.path
+      ? { ...previous, chats: Array.from(complete.chats) }
+      : previous,
+  );
 }
 
 // A project switch can still be loading when New is clicked. Join that load or start a fresh
@@ -5273,7 +5277,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         if (pickedRef.current === pickedBefore) setPicked(undefined);
         const complete = await completeCreatedHistory(created, sessionStateRef.current.chats);
         if (complete.removed === true) {
-          if (current()) setState((previous) => sessionAfterChatRemoved(previous, complete));
+          showWithoutRemovedChat(current, setState, complete);
           return undefined;
         }
         notifyChatUpsert(complete.chat);

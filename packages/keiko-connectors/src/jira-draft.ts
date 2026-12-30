@@ -1514,7 +1514,9 @@ async function recoverSelection(
   if (
     plausible.some(
       ({ key, fields }) =>
-        !assigned.has(key) && versionMarkers(fields).length === 0 && legacyLabels(fields).length === 0,
+        !assigned.has(key) &&
+        versionMarkers(fields).length === 0 &&
+        legacyLabels(fields).length === 0,
     )
   )
     return unsettled();
