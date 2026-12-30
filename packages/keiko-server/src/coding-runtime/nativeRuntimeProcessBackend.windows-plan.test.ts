@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished, vi, type Mock } from "vitest";
 import {
   createRuntimeGatewayConfinement,
   planWindowsGatewayRuntimeSandbox,
@@ -43,9 +43,23 @@ function launch(runtime: string, workspace: string): RuntimeSupervisorLaunchRequ
   };
 }
 
-function windowsPlan() {
+type Backend = ReturnType<typeof createNativeRuntimeProcessBackend>;
+type Preflight = ReturnType<ReturnType<typeof createRuntimeProcessSupervisor>["preflight"]>;
+
+interface WindowsPlanFixture {
+  readonly request: RuntimeSupervisorLaunchRequest;
+  readonly plan: Extract<Preflight, { readonly ok: true }>["sandbox"];
+  readonly startProcess: Mock<() => never>;
+  readonly beforeSpawn: Mock;
+  readonly admission: { readonly signal: AbortSignal; readonly beforeSpawn: Mock };
+  readonly launchAsync: NonNullable<Backend["spawnOwnedTreeAsync"]>;
+}
+
+function windowsPlan(): WindowsPlanFixture {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-runtime-plan-")));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  onTestFinished(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
   const root = join(dir, "checkout");
   mkdirSync(root);
   const executable = join(dir, "runtime.exe");

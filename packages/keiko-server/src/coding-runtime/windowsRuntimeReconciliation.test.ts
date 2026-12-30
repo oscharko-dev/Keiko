@@ -17,7 +17,8 @@ function recovery(
   const killTree = vi.fn<(id: number) => Promise<void>>().mockResolvedValue(undefined);
   const host = {
     killTree,
-    listProcesses: () => Promise.resolve(tables.shift()),
+    listProcesses: (): Promise<(typeof tables)[number] | undefined> =>
+      Promise.resolve(tables.shift()),
   };
   return { killTree, check: () => reconcileInterruptedWindowsRoot(identity, host) };
 }

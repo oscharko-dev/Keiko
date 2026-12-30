@@ -195,8 +195,7 @@ function rememberedProjection(
   if (previous !== undefined) {
     const current = knowledgeDocumentIdentity(store, snapshot.scopes, document);
     if (
-      current !== undefined &&
-      current.sourceId === previous.proof.sourceId &&
+      current?.sourceId === previous.proof.sourceId &&
       knowledgeDocumentRevision(previous.proof.selected) === knowledgeDocumentRevision(document)
     )
       return previous;

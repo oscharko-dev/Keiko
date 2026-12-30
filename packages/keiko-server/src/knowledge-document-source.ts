@@ -266,7 +266,7 @@ export function readKnowledgeDocumentPassage(
   if (citation.capsuleId !== selected.capsuleId || citation.documentId !== selected.documentId)
     return undefined;
   const current = knowledgeDocumentIdentity(store, scopes, selected);
-  if (current === undefined || current.sourceId !== citation.sourceId) return undefined;
+  if (current?.sourceId !== citation.sourceId) return undefined;
   const excerpt = deliveredPassage(store, passage, redact);
   if (excerpt === undefined) return undefined;
   const textRevision = knowledgeDigest(JSON.stringify([excerpt.text, excerpt.shortened]));

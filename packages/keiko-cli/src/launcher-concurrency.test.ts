@@ -110,7 +110,9 @@ describe("install when the launcher inventory cannot be published", () => {
 
   it("removes a new shortcut when publication fails and lets the person retry", async () => {
     const f = launcherFixture();
-    await refusePublication(f, () => expect(existsSync(f.shortcut)).toBe(true));
+    await refusePublication(f, () => {
+      expect(existsSync(f.shortcut)).toBe(true);
+    });
     expect(existsSync(f.shortcut)).toBe(false);
     expect(launcherState.loadState(f.stateDir).entries).toEqual([]);
 
@@ -140,7 +142,9 @@ describe("install when the launcher inventory cannot be published", () => {
     const f = launcherFixture();
     expect(await runLauncherCli(["install"], makeCapturedIo().io, {}, f.deps)).toBe(0);
     const original = readFileSync(f.shortcut);
-    await refusePublication(f, () => expect(existsSync(f.shortcut)).toBe(true));
+    await refusePublication(f, () => {
+      expect(existsSync(f.shortcut)).toBe(true);
+    });
     expect(readFileSync(f.shortcut)).toEqual(original);
   });
 

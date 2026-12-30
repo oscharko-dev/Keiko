@@ -18,7 +18,7 @@ function prepare(
   const root = mkdtempSync(join(tmpdir(), "keiko-uv-config-"));
   const runId = "run-uv-source";
   const relay = createRepositoryCredentialRelay({
-    activityLog: () => ({ write: () => undefined }),
+    activityLog: () => ({ write: (): undefined => undefined }),
   });
   onTestFinished(() => {
     relay.releaseRun(runId);

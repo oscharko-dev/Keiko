@@ -615,7 +615,7 @@ export function contentProjection(deps: UiHandlerDeps): {
   const projection = currentContentProjection(deps);
   return {
     ...projection,
-    redact: (value) => {
+    redact: (value: string): string => {
       const redacted = projection.redact(value);
       return typeof redacted === "string" ? redacted : "";
     },

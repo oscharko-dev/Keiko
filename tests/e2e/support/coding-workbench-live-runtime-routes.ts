@@ -150,6 +150,27 @@ async function handleAutonomyPolicy(
   await fulfillJson(route, policy);
 }
 
+async function handleProfileRoute(
+  route: Route,
+  pathname: string,
+  authStatus: FixtureAuthStatus,
+  modelBlocker: LiveRuntimeFixtureOptions["modelBlocker"],
+): Promise<boolean> {
+  if (pathname === "/api/coding-sidecar/gateway/profile") {
+    const profile =
+      modelBlocker === undefined
+        ? sourceProfile()
+        : { status: "unavailable", reason: modelBlocker };
+    await fulfillJson(route, profile);
+    return true;
+  }
+  if (pathname === "/api/coding-workbench/codex-subscription/profile") {
+    await fulfillJson(route, codexProfile(authStatus));
+    return true;
+  }
+  return false;
+}
+
 async function handleFoundationRoute(
   route: Route,
   pathname: string,
@@ -191,19 +212,7 @@ async function handleFoundationRoute(
     await fulfillJson(route, { instances: [activeWorkspace().instance] });
     return true;
   }
-  if (pathname === "/api/coding-sidecar/gateway/profile") {
-    const profile =
-      modelBlocker === undefined
-        ? sourceProfile()
-        : { status: "unavailable", reason: modelBlocker };
-    await fulfillJson(route, profile);
-    return true;
-  }
-  if (pathname === "/api/coding-workbench/codex-subscription/profile") {
-    await fulfillJson(route, codexProfile(authStatus));
-    return true;
-  }
-  return false;
+  return handleProfileRoute(route, pathname, authStatus, modelBlocker);
 }
 
 async function handleRepositoryFixtureRead(route: Route, pathname: string): Promise<boolean> {

@@ -141,7 +141,9 @@ function edits(
 } {
   const { ui, owner, bound } = openRun(path, root);
   const invocations = createCodingToolInvocationRegistry();
-  onTestFinished(() => invocations.dispose());
+  onTestFinished(() => {
+    invocations.dispose();
+  });
   const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
     recordRollbackIncomplete: (id) => {
       expect(owner.recordRollbackIncomplete?.(id)).toBe(true);
@@ -159,7 +161,7 @@ function edits(
       ...broker,
       complete(request, succeeded, failure): boolean {
         if (!succeeded) return broker.complete(request, false, failure);
-        acknowledge = () => broker.complete(request, true);
+        acknowledge = (): boolean => broker.complete(request, true);
         return true;
       },
     },
@@ -200,13 +202,17 @@ function edits(
     owner,
     prepare,
     acknowledge: (): boolean => acknowledge?.() ?? false,
-    close: () => ui.close(),
+    close: (): void => {
+      ui.close();
+    },
   };
 }
 
 it("retains a partial rollback across an overlapping edit and a database reopen", async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-rollback-roundtrip-")));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  onTestFinished(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
   const root = join(dir, "project");
   mkdirSync(root);
   for (const file of [...files, "c.txt"]) writeFileSync(join(root, file), "before\n");

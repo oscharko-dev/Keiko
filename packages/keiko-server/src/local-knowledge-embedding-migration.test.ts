@@ -2500,8 +2500,9 @@ describe("central embedding-model migration routes (#4821)", () => {
         );
       });
       const sink = capture();
-      const recover = (): void =>
+      const recover = (): void => {
         recoverEmbeddingMigrationAtStartup(depsFor(tmp, NEW_MODEL), "corr-boot-empty");
+      };
       const linked = {
         correlationId: "corr-boot-empty",
         parentCorrelationId: "corr-start-empty",

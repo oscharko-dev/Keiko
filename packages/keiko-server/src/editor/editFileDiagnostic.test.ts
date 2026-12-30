@@ -31,7 +31,7 @@ describe("workspace edit diagnostics", () => {
     ["editor.agent.applyChangeset", "rmdir", "ENOTEMPTY"],
     ["editor.agent.applyChangeset", "unlink", "EPERM"],
   ])("keeps the closed %s %s failure %s through patch wrappers", (operation, syscall, code) => {
-    const cause = Object.assign(new Error(privateText), { ...denied, code, syscall });
+    const cause = Object.assign(new Error(privateText), { path: denied.path, code, syscall });
     const error = new Error(privateText, { cause: new Error(privateText, { cause }) });
     const result = diagnostic(error, operation);
     expect(result).toMatchObject({ operation, code: `${syscall}.${code}` });

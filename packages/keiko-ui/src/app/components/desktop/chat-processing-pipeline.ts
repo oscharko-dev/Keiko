@@ -314,6 +314,14 @@ function visibleExchanges(exchanges: readonly ChatToolExchange[]): readonly Chat
 }
 
 /** Only observed calls and the turn lifecycle become steps; a draft never implies a Jira write. */
+// While a decision is open, what would run next is shown as still to come.
+function heldState(
+  state: ChatProcessingState,
+  waitingForDecision: boolean | undefined,
+): ChatProcessingState {
+  return waitingForDecision && state === "active" ? "upcoming" : state;
+}
+
 export function chatProcessingSteps(
   transcript: ChatToolTranscript | undefined,
   turnState: ChatTurnState | undefined,
@@ -340,7 +348,7 @@ export function chatProcessingSteps(
         ...(isGitHubCatalogLookup(exchange) && exchange.result?.status === "completed"
           ? { githubResult: { args: exchange.call.arguments, result: exchange.result.data } }
           : {}),
-        state: waitingForDecision && state === "active" ? "upcoming" : state,
+        state: heldState(state, waitingForDecision),
       };
     }),
   ];

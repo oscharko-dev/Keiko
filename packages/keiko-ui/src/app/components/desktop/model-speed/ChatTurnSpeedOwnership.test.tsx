@@ -51,7 +51,7 @@ function Turn({ id }: { readonly id: string }): ReactNode {
       },
       id,
     );
-    return () => controller.abort();
+    return (): void => controller.abort();
   }, [id]);
   return (
     <section aria-label={id}>

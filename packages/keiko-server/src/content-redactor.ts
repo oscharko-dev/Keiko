@@ -48,7 +48,7 @@ export function currentContentProjection(deps: UiHandlerDeps): {
       deepRedactStrings(value, (text) => redactContent(text, "preserve", secrets), {
         keepFixedValues: true,
       }),
-    reuseGuard: () => {
+    reuseGuard: (): string => {
       stamp ??= sha256Hex(JSON.stringify(secrets));
       return stamp;
     },

@@ -116,7 +116,9 @@ export function withSourceDeliveryRequest(
       recordSourceDelivery(deps.store, statusKey, ctx.correlationId, source, passages);
     },
     {
-      followUpSearch: (active: boolean): void => setFollowUpSearch(deps.store, statusKey, active),
+      followUpSearch: (active: boolean): void => {
+        setFollowUpSearch(deps.store, statusKey, active);
+      },
     },
   );
   if (ctx.correlationId !== undefined)
