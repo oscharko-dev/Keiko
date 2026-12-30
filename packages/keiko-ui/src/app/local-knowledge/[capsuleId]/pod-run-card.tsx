@@ -21,6 +21,7 @@ import {
 } from "../local-knowledge-i18n";
 import {
   currentLargeDocument,
+  currentDocumentNumber,
   estimableStep,
   finishedDocuments,
   isActiveLargeDocument,
@@ -238,6 +239,17 @@ export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
       aria-label={t("localKnowledge.run.region")}
       data-testid="pod-run"
     >
+      {doc === undefined && finished < total ? (
+        <div className={styles.cmpRunDoc}>
+          <FilesIcon size={15} />
+          <span className={styles.cmpName}>
+            {t("localKnowledge.pod.meta.runDocument", {
+              current: currentDocumentNumber(finished, total),
+              total,
+            })}
+          </span>
+        </div>
+      ) : null}
       {/* One document has no documents bar: it would stand at 0 % while its steps advance. */}
       {total > 1 ? (
         <div

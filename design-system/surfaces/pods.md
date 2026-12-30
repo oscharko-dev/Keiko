@@ -47,6 +47,10 @@ validation message. Live connection cards announce a completed check once in the
 - [embedding-migration-panel.tsx](../../packages/keiko-ui/src/app/local-knowledge/embedding-migration-panel.tsx)
 - [detail-help.tsx](../../packages/keiko-ui/src/app/local-knowledge/detail-help.tsx)
 - [html-manual-pod-refresh.tsx](../../packages/keiko-ui/src/app/local-knowledge/html-manual-pod-refresh.tsx)
+- During an ordinary run show the current document number and total from the running job.
+  While the total is unknown or all documents have finished, omit the position. The large-file
+  card takes over as soon as its checkpoint is available. The Create menu gives the icon,
+  label and purpose space to wrap inside the viewport.
 - [manual-pod-job-progress.tsx](../../packages/keiko-ui/src/app/local-knowledge/manual-pod-job-progress.tsx)
 - [manual-refresh-panel.module.css](../../packages/keiko-ui/src/app/local-knowledge/manual-refresh-panel.module.css)
 - [page.tsx](../../packages/keiko-ui/src/app/local-knowledge/page.tsx)
