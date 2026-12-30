@@ -158,6 +158,7 @@ import {
 } from "@oscharko-dev/keiko-model-gateway";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import {
+  projectPodList,
   recordedSelectedFileDenial,
   recordedSourceDenial,
   withRefusedPods,
@@ -326,6 +327,7 @@ function storageSizeBytes(dbPath: string): number {
 }
 
 interface EmbeddingSelectionConfig {
+  readonly modelsMissingCredentials?: readonly string[];
   readonly providers: readonly { readonly modelId: string }[];
   readonly capabilities?: GatewayConfig["capabilities"];
   readonly retrieval?: GatewayConfig["retrieval"];
@@ -1554,6 +1556,7 @@ async function buildCapsuleResponseBody(
   store: ReturnType<typeof openKnowledgeStore>,
   dbPath: string,
   id: KnowledgeCapsuleId,
+  correlationId: string | undefined,
 ): Promise<Record<string, unknown>> {
   const [capabilities, { resolveAtlassianSyncJobRegistry }] = await Promise.all([
     localKnowledgeExtractionCapabilitiesFor(localKnowledgeOcrAdapter(deps)),
@@ -1564,7 +1567,7 @@ async function buildCapsuleResponseBody(
   return withKnowledgeSnapshot(store, "read", () => {
     const stored = getCapsule(store, id);
     if (stored === undefined) throw new KnowledgeNotFoundError(`Capsule not found: ${id}`);
-    const capsule = withRefusedSources(store, stored);
+    const capsule = withRefusedSources(store, stored, correlationId);
     const connectorOnly = hasOnlyConnectorSources(store, stored);
     const diagnostics = loadParserDiagnostics(store, capsule.id);
     const jobs = loadIndexingJobs(store, capsule.id);
@@ -1729,6 +1732,8 @@ function preferredEmbeddingOrder<T extends { readonly modelId: string }>(
   config: EmbeddingSelectionConfig,
   providers: readonly T[],
 ): readonly T[] {
+  const selected = config.retrieval?.embeddingModelId;
+  if (selected !== undefined && config.modelsMissingCredentials?.includes(selected)) return [];
   return providers
     .flatMap((provider) => {
       const capability = configuredCapabilityForModel(config, provider.modelId);
@@ -2870,8 +2875,14 @@ export async function handleListLocalKnowledgeCapsules(
     const env = openStoreForDeps(deps);
     try {
       const summaries = capsuleRunSummaries(env.store);
-      const capsules = listCapsules(env.store).map((stored) => {
-        const capsule = withRefusedSources(env.store, stored, ctx.correlationId);
+      const includePods = shouldIncludeKnowledgePods(ctx);
+      const offers = projectPodList(
+        env.store,
+        listCapsules(env.store),
+        includePods ? listValidatedKnowledgePodSummaries(env.store, "pod") : [],
+        ctx.correlationId,
+      );
+      const capsules = offers.capsules.map((capsule) => {
         const latestRun = summaries.get(capsule.id);
         return {
           id: capsule.id,
@@ -2884,16 +2895,8 @@ export async function handleListLocalKnowledgeCapsules(
           ...(latestRun === undefined ? {} : { latestRun }),
         };
       });
-      if (!shouldIncludeKnowledgePods(ctx)) return { status: 200, body: { capsules } };
-      const knowledgePods = withSearchModelState(
-        deps,
-        env.store,
-        withRefusedPods(
-          env.store,
-          listValidatedKnowledgePodSummaries(env.store, "pod"),
-          ctx.correlationId,
-        ),
-      );
+      if (!includePods) return { status: 200, body: { capsules } };
+      const knowledgePods = withSearchModelState(deps, env.store, offers.summaries);
       return {
         status: 200,
         body: {
@@ -3156,7 +3159,13 @@ export async function handleUpdateLocalKnowledgeCapsule(
       const capsule = updateCapsuleDetails(env.store, capsuleId, patch);
       return {
         status: 200,
-        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id),
+        body: await buildCapsuleResponseBody(
+          deps,
+          env.store,
+          env.dbPath,
+          capsule.id,
+          ctx.correlationId,
+        ),
       };
     } finally {
       env.close();
@@ -3195,7 +3204,13 @@ export async function handleCreateLocalKnowledgeCapsule(
       );
       return {
         status: 201,
-        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id),
+        body: await buildCapsuleResponseBody(
+          deps,
+          env.store,
+          env.dbPath,
+          capsule.id,
+          ctx.correlationId,
+        ),
       };
     } finally {
       env.close();
@@ -3217,7 +3232,13 @@ export async function handleGetLocalKnowledgeCapsule(
       }
       return {
         status: 200,
-        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id),
+        body: await buildCapsuleResponseBody(
+          deps,
+          env.store,
+          env.dbPath,
+          capsule.id,
+          ctx.correlationId,
+        ),
       };
     } finally {
       env.close();
@@ -4446,8 +4467,12 @@ async function refreshedCapsuleResponse(
   env: ReturnType<typeof openStoreForDeps>,
   capsule: KnowledgeCapsule,
   status: 200 | 201,
+  correlationId: string | undefined,
 ): Promise<RouteResult> {
-  return { status, body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id) };
+  return {
+    status,
+    body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id, correlationId),
+  };
 }
 
 export async function handleConnectLocalKnowledgeCapsule(
@@ -4473,7 +4498,13 @@ export async function handleConnectLocalKnowledgeCapsule(
         settleSourceConnect(attempt, { outcome: "already-connected" });
         return {
           status: 200,
-          body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id),
+          body: await buildCapsuleResponseBody(
+            deps,
+            env.store,
+            env.dbPath,
+            capsule.id,
+            ctx.correlationId,
+          ),
         };
       }
       addSourceToCapsule(
@@ -4488,7 +4519,7 @@ export async function handleConnectLocalKnowledgeCapsule(
         createSqliteAuditSink(env.store),
       );
       settleSourceConnect(attempt, { outcome: "connected" });
-      return await refreshedCapsuleResponse(deps, env, capsule, 201);
+      return await refreshedCapsuleResponse(deps, env, capsule, 201, ctx.correlationId);
     });
   });
 }
@@ -4607,7 +4638,7 @@ export async function handleRebindLocalKnowledgeCapsuleSource(
       const moved = scopeIdentity(source.scope) !== targetIdentity;
       if (moved) persistSourceRootRebind(env.store, capsule, source, guarded);
       settleSourceConnect(attempt, { outcome: moved ? "connected" : "already-connected" });
-      return await refreshedCapsuleResponse(deps, env, capsule, 200);
+      return await refreshedCapsuleResponse(deps, env, capsule, 200, ctx.correlationId);
     });
   });
 }

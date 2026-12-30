@@ -35,10 +35,11 @@ interface CatalogAdmission {
 function useRefreshOnChange(
   active: { readonly current: boolean },
   reload: (reason?: "changed") => void,
+  awaitingRetry: boolean,
 ): void {
   useEffect(() => {
     const refresh = (): void => {
-      if (active.current) reload();
+      if (active.current && !awaitingRetry) reload();
     };
     const changed = (): void => {
       if (active.current) reload("changed");
@@ -49,7 +50,47 @@ function useRefreshOnChange(
       window.removeEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, changed);
       window.removeEventListener("focus", refresh);
     };
-  }, [active, reload]);
+  }, [active, reload, awaitingRetry]);
+}
+
+interface SharedCatalogRead {
+  readonly controller: AbortController;
+  readonly result: ReturnType<typeof listGitHubPods>;
+  readers: number;
+}
+
+// Concurrent windows can share the transport. Each window still decides whether its answer is current.
+const pendingReads = new WeakMap<typeof listGitHubPods, SharedCatalogRead>();
+
+function joinCatalogRead(
+  list: typeof listGitHubPods,
+  signal: AbortSignal,
+): SharedCatalogRead["result"] {
+  let pending = pendingReads.get(list);
+  if (pending === undefined) {
+    const controller = new AbortController();
+    const result = list(controller.signal);
+    pending = { controller, result, readers: 0 };
+    pendingReads.set(list, pending);
+    const forget = (): void => {
+      if (pendingReads.get(list)?.result === result) pendingReads.delete(list);
+    };
+    void result.then(forget, forget);
+  }
+  const read = pending;
+  read.readers += 1;
+  signal.addEventListener(
+    "abort",
+    () => {
+      read.readers -= 1;
+      if (read.readers === 0) {
+        if (pendingReads.get(list) === read) pendingReads.delete(list);
+        read.controller.abort();
+      }
+    },
+    { once: true },
+  );
+  return read.result;
 }
 
 function useReadGitHubCatalog(
@@ -60,7 +101,7 @@ function useReadGitHubCatalog(
 ): void {
   // Only a new revision reads again. The reader is an effect event, so a reader that is a new
   // function on every render, as a production bundle may make of the default, never loops.
-  const read = useEffectEvent((signal: AbortSignal) => list(signal));
+  const read = useEffectEvent((signal: AbortSignal) => joinCatalogRead(list, signal));
   useEffect(() => {
     if (revision === 0) return;
     const controller = new AbortController();
@@ -87,6 +128,7 @@ export function useGitHubPodsCatalog(
   initiallyActive: boolean,
   list = listGitHubPods,
   enabled = true,
+  recovery: "focus" | "retry-button" = "focus",
 ): GitHubPodsCatalog {
   const [view, setView] = useState<CatalogRead>({
     pods: [],
@@ -99,21 +141,25 @@ export function useGitHubPodsCatalog(
   const [revision, setRevision] = useState(initiallyActive ? 1 : 0);
   // Focus refreshes stay quiet while a confirmed list is available. A connector change withdraws
   // admission immediately, even while the old rows stay visible.
-  const reload = useCallback((reason?: "changed"): void => {
-    active.current = true;
-    if (reason === "changed") {
-      admission.current.confirmed = undefined;
-      admission.current.generation += 1;
-    }
-    const loading = admission.current.confirmed === undefined;
-    setView((previous) => ({
-      ...previous,
-      reading: true,
-      ...(loading ? { loading: true, failed: false } : {}),
-    }));
-    setRevision((value) => value + 1);
-  }, []);
-  useRefreshOnChange(active, reload);
+  const reload = useCallback(
+    (reason?: "changed"): void => {
+      active.current = true;
+      if (reason === "changed") {
+        pendingReads.delete(list);
+        admission.current.confirmed = undefined;
+        admission.current.generation += 1;
+      }
+      const loading = admission.current.confirmed === undefined;
+      setView((previous) => ({
+        ...previous,
+        reading: true,
+        ...(loading ? { loading: true, failed: false } : {}),
+      }));
+      setRevision((value) => value + 1);
+    },
+    [list],
+  );
+  useRefreshOnChange(active, reload, recovery === "retry-button" && view.failed);
   useReadGitHubCatalog(enabled ? revision : 0, list, admission, setView);
   return {
     ...view,

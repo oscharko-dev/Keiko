@@ -1,3 +1,4 @@
+import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 // Issue #1559, Epic #1556 — pure, React-free derivation of the single label the dialog-mode UI shows.
 //
 // The chat already owns three orthogonal voice snapshots: the realtime connection phase
@@ -154,42 +155,24 @@ export function deriveVoiceAuraState(inputs: VoiceAuraStateInputs): VoiceAuraSta
   return { active: true, state: "ready", intensity: "low" };
 }
 
-// Assistive-text headline per aura state (professional English). A total record makes adding an aura
-// state without a headline a compile error. Drives the throttled dialog live region so the spoken
-// session's status is announced without contradicting the controls.
-const AURA_STATE_HEADLINE: Record<VoiceAuraState, string> = {
-  ready: "Voice dialogue is ready.",
-  preparing: "Preparing the voice dialogue…",
-  reconnecting: "Reconnecting the voice dialogue…",
-  listening: "Listening to you.",
-  thinking: "The assistant is thinking.",
-  "checking-sources": "Checking connected sources…",
-  speaking: "The assistant is speaking.",
-  muted: "Voice dialogue microphone is muted.",
-  interrupted: "Voice dialogue interrupted.",
-  error: "Voice dialogue could not continue. You can keep chatting in text.",
-};
+type HeadlineKey = `voiceDialog.status.${VoiceAuraState | VoiceDialogState}`;
 
-export function voiceAuraStateHeadline(state: VoiceAuraState): string {
-  return AURA_STATE_HEADLINE[state];
+function englishHeadline(key: HeadlineKey): string {
+  return OPTIONAL_WIDGET_EN_MESSAGES[key];
 }
 
-// Assistive-text headline per state (professional English). A total record makes adding a state without
-// a headline a compile error. The strings are scoped to spoken dialogue and never imply text chat is
-// blocked — text input stays available throughout (AC1).
-const DIALOG_STATE_HEADLINE: Record<VoiceDialogState, string> = {
-  idle: "Voice dialogue is ready.",
-  connecting: "Connecting the voice dialogue…",
-  listening: "Listening to you.",
-  thinking: "The assistant is thinking.",
-  speaking: "The assistant is speaking.",
-  muted: "Voice dialogue microphone is muted.",
-  interrupted: "Voice dialogue interrupted.",
-  error: "Voice dialogue could not continue. You can keep chatting in text.",
-};
+export function voiceAuraStateHeadline(
+  state: VoiceAuraState,
+  t: (key: HeadlineKey) => string = englishHeadline,
+): string {
+  return t(`voiceDialog.status.${state}`);
+}
 
-export function voiceDialogStateHeadline(state: VoiceDialogState): string {
-  return DIALOG_STATE_HEADLINE[state];
+export function voiceDialogStateHeadline(
+  state: VoiceDialogState,
+  t: (key: HeadlineKey) => string = englishHeadline,
+): string {
+  return t(`voiceDialog.status.${state}`);
 }
 
 // True while the session is actively conversing, so the status strip shows a live dot. Kept here so the

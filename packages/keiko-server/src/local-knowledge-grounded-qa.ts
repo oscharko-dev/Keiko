@@ -1535,10 +1535,10 @@ function promptText(messages: GatewayCallRequest["messages"]): string {
     .join("\n");
 }
 
-function queryTransformSignal(signal: AbortSignal | undefined): AbortSignal {
-  const timeout = AbortSignal.timeout(QUERY_TRANSFORM_TIMEOUT_MS);
-  return signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
-}
+// A configured provider represents one model on one connection. Ports are wrapped anew on
+// each turn. Remember only missed rewrite deadlines, never a question, answer or credential.
+const queryRewriteRetryAt = new WeakMap<ModelProviderConfig, number>();
+const QUERY_REWRITE_RETRY_MS = 60_000;
 
 function cleanQueryVariant(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -1589,13 +1589,41 @@ function uniqueQueryVariants(variants: readonly string[]): readonly string[] {
   return out;
 }
 
+function queryTransformAttempt(
+  signal: AbortSignal | undefined,
+  provider: ModelProviderConfig | undefined,
+): { readonly signal: AbortSignal; readonly dispose: () => void } | undefined {
+  if (signal?.aborted) return undefined;
+  if (provider !== undefined && (queryRewriteRetryAt.get(provider) ?? 0) > Date.now()) {
+    return undefined;
+  }
+  const deadline = AbortSignal.timeout(QUERY_TRANSFORM_TIMEOUT_MS);
+  const attempt = signal === undefined ? deadline : AbortSignal.any([signal, deadline]);
+  // Retrieval has its own fallback timer. Record the deadline even if the port settles late.
+  const onAbort = (): void => {
+    if (deadline.aborted && provider !== undefined) {
+      queryRewriteRetryAt.set(provider, Date.now() + QUERY_REWRITE_RETRY_MS);
+    }
+  };
+  attempt.addEventListener("abort", onAbort, { once: true });
+  return {
+    signal: attempt,
+    dispose: (): void => {
+      attempt.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
 function createBroadQueryTransformer(
   model: ModelPort,
   modelId: string,
   correlationId: string | undefined,
+  provider: ModelProviderConfig | undefined,
 ): QueryTransformer {
   return {
     rewrite: async ({ query, maxVariants, signal }): Promise<readonly string[]> => {
+      const attempt = queryTransformAttempt(signal, provider);
+      if (attempt === undefined) return [];
       try {
         const response = await model.call(
           {
@@ -1618,11 +1646,14 @@ function createBroadQueryTransformer(
             stream: false,
             logContext: { correlationId },
           },
-          queryTransformSignal(signal),
+          attempt.signal,
         );
+        if (attempt.signal.aborted) return [];
         return uniqueQueryVariants(parseQueryTransformText(response.content)).slice(0, maxVariants);
       } catch {
         return [];
+      } finally {
+        attempt.dispose();
       }
     },
   };
@@ -3511,7 +3542,12 @@ function scopedQuestionSources(
     store: env.store,
     embeddingAdapter,
     ...(correlationId !== undefined ? { logContext: { correlationId } } : {}),
-    queryTransformer: createBroadQueryTransformer(model, modelId, correlationId),
+    queryTransformer: createBroadQueryTransformer(
+      model,
+      modelId,
+      correlationId,
+      currentGatewayConfig(deps)?.providers.find((provider) => provider.modelId === modelId),
+    ),
     vectorIndex: env.vectorIndex,
     ...epoch.searchOptions,
   };

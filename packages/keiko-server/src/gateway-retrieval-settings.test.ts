@@ -281,6 +281,37 @@ function seedExistingPod(
 }
 
 describe("Gateway Setup central embedding confirmation", () => {
+  it("keeps a credential-filtered gateway read-only without silently switching the search model", async () => {
+    const saved = fixtureGatewayConfig(undefined, BEFORE);
+    const providers = saved.providers.map(({ modelId, capability }) => ({
+      modelId,
+      baseUrl: BASE_URL,
+      ...(capability === undefined ? {} : { capability }),
+    }));
+    const { deps, configPath } = retrievalSettingsFixture(
+      {
+        KEIKO_MODEL_WORK_CHAT_API_KEY: "synthetic-only",
+        KEIKO_MODEL_VECTORS_SECONDARY_API_KEY: "synthetic-only",
+      },
+      undefined,
+      { ...saved, providers },
+    );
+    try {
+      const current = currentGatewayConfig(deps);
+      expect(current?.modelsMissingCredentials).toEqual([BEFORE]);
+      expect(current?.providers.map((row) => row.modelId)).toEqual(["work-chat", AFTER]);
+      expect(centralEmbeddingModel(current)).toBeUndefined();
+      expect(configuredEmbeddingModelIds(current)).toEqual([]);
+      const before = readFileSync(configPath, "utf8");
+      const result = await postGateway(deps, SETUP_PATH, replacementSetup(AFTER));
+      expect(result.status).toBe(409);
+      expect(readFileSync(configPath, "utf8")).toBe(before);
+      expect(currentGatewayConfig(deps)).toBe(current);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
   it("uses a private Gateway revision and detects edits after saving a role", async () => {
     const { deps, configPath } = retrievalSettingsFixture();
     try {

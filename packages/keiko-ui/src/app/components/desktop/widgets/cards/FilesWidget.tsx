@@ -111,6 +111,8 @@ interface FilesWidgetBaseProps {
   readonly activeFilePath?: string | undefined;
   readonly initialDirectoryPath?: string | undefined;
   readonly watchActive?: boolean | undefined;
+  /** A multi-root host owns one notice until its last waiting tree releases it. */
+  readonly onSessionWait?: (() => () => void) | undefined;
   readonly onActiveFileChange?: (
     path: string | null,
     root: string | null,
@@ -607,10 +609,14 @@ function DirectoryFailure({
 /** One calm notice above the tree, however many folders wait for a connected browser. */
 function FilesSessionWait({
   directories,
+  onSessionWait,
 }: {
   readonly directories: Readonly<Record<string, DirectoryState>>;
+  readonly onSessionWait: FilesWidgetBaseProps["onSessionWait"];
 }): ReactNode {
-  if (!Object.values(directories).some((state) => state.sessionWait === true)) return null;
+  const waiting = Object.values(directories).some((state) => state.sessionWait === true);
+  useEffect(() => (waiting ? onSessionWait?.() : undefined), [onSessionWait, waiting]);
+  if (!waiting || onSessionWait !== undefined) return null;
   return (
     <div className={presentationStyles.cmpSessionWait}>
       {/* A folder that is still refused keeps the notice; its next answer takes it away. */}
@@ -722,18 +728,16 @@ function hasFailedStatusRead(state: GitStatusState): boolean {
   return state.timedOut === true || state.error !== null || isFailedGitStatus(state.status);
 }
 
-// A refresh keeps the last answer on screen, but not a failed one, unless a person asked for the
-// refresh: then the failure and its button stay until the answer is there.
+// Keep the last answer during a refresh, including a failure. A focus read that fails
+// again with the same reason must not announce a loading transition in the live region.
 function startStatusRead(
   current: GitStatusState,
   sameRoot: boolean,
   manual: boolean,
 ): GitStatusState {
-  const retrying =
-    sameRoot && (manual || current.retrying === true) && hasFailedStatusRead(current);
-  if (retrying) return { ...current, loading: true, retrying };
-  const status = sameRoot && !isFailedGitStatus(current.status) ? current.status : null;
-  return { loading: true, status, error: null };
+  if (!sameRoot) return { loading: true, status: null, error: null };
+  const retrying = (manual || current.retrying === true) && hasFailedStatusRead(current);
+  return { ...current, loading: true, retrying };
 }
 
 // An older read that settles does not end a Retry whose own, later read is still running. The
@@ -758,7 +762,7 @@ function gitStatusSummary(
   t: I18nTranslate,
   tGit: FilesWidgetTranslate,
 ): string | null {
-  if (state.loading && !state.retrying && state.status === null)
+  if (state.loading && state.status === null && !hasFailedStatusRead(state))
     return t("filesWidget.gitStatus.loading");
   if (state.timedOut) return tGit("git.status.timedOut");
   if (state.error !== null) return t("filesWidget.gitStatus.unavailable");
@@ -1185,6 +1189,7 @@ export function FilesWidget({
   initialDirectoryPath,
   openFilesDirectly,
   watchActive = true,
+  onSessionWait,
   onActiveFileChange,
   onRootChange,
   onOpenFile,
@@ -2973,9 +2978,8 @@ export function FilesWidget({
         <span
           style={{
             minWidth: 0,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
+            overflowWrap: "anywhere",
+            whiteSpace: "normal",
           }}
           title={gitSummary ?? undefined}
         >
@@ -3235,7 +3239,7 @@ export function FilesWidget({
           {t("filesWidget.tree.unreadableLinkReason")}
         </span>
       ) : null}
-      <FilesSessionWait directories={directories} />
+      <FilesSessionWait directories={directories} onSessionWait={onSessionWait} />
       {renderRootTree()}
       {renderContextMenu()}
       {renderDeleteDialog()}

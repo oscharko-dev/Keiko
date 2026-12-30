@@ -51,6 +51,20 @@ it.for([
   },
 );
 
+it("recovers a picker without a Retry control on the next focus", async () => {
+  const read = vi
+    .fn<() => Promise<readonly GitHubPodView[]>>()
+    .mockRejectedValueOnce(new ApiError("SYNTHETIC", "Not served.", 503))
+    .mockResolvedValueOnce([POD]);
+  const { result } = renderHook(() => useGitHubPodsCatalog(true, read));
+  await waitFor(() => expect(result.current.failed).toBe(true));
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await waitFor(() => expect(result.current.pods).toEqual([POD]));
+  expect(result.current.failed).toBe(false);
+});
+
 it("says that a new read runs after a failed one instead of still showing the failure", async () => {
   const read = vi
     .fn<() => Promise<readonly GitHubPodView[]>>()
@@ -123,4 +137,22 @@ it("takes no answer that was asked for before the connectors changed", async () 
   expect(result.current.admitPick(POD.id)).toBe(false);
   await settle(1, []);
   expect(result.current).toMatchObject({ loading: false, failed: false, pods: [] });
+});
+
+it("shares parallel catalog reads until the last window leaves or the connectors change", () => {
+  const pending = deferred<readonly GitHubPodView[]>();
+  const read = vi.fn((_signal?: AbortSignal) => pending.promise);
+  const first = renderHook(() => useGitHubPodsCatalog(true, read));
+  const other = renderHook(() => useGitHubPodsCatalog(true, read));
+  expect(read).toHaveBeenCalledTimes(1);
+  first.unmount();
+  expect(read.mock.calls[0]?.[0]?.aborted).toBe(false);
+  act(() => {
+    window.dispatchEvent(new Event(GITHUB_CONNECTORS_CHANGED_EVENT));
+  });
+  expect(read.mock.calls[0]?.[0]?.aborted).toBe(true);
+  expect(read).toHaveBeenCalledTimes(2);
+  other.unmount();
+  expect(read.mock.calls[1]?.[0]?.aborted).toBe(true);
+  pending.resolve([]);
 });

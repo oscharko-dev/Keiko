@@ -11,6 +11,7 @@ import {
 import type { KnowledgeLogEvent } from "../knowledge-log.js";
 import { openKnowledgeStore, type KnowledgeStore } from "../store.js";
 import { searchVectorsForScope, questionAdapter, seedPod, type PodDocument } from "./_support.js";
+import { MAX_JOINT_COUNTS } from "./lexical-scope.js";
 import { MAX_SCAN_ROWS } from "./exact-lexical-scan.js";
 import type { SearchOutcome } from "./scoped-vector-search.js";
 import { VECTOR_INDEX_CHANGED_DURING_SEARCH, type VectorIndexOptions } from "./vector-index.js";
@@ -85,6 +86,7 @@ describe(OP, () => {
       rareExactTermCount: 1,
       failedLexicalPassCount: 0,
     });
+    expect(proof.excessiveGroupCount).toBe(0);
     expect(proof.weightedTermGroupCount).toBeGreaterThan(0);
     // One count for the scope and one per term group, however many passes read them.
     expect(proof.lexicalCountQueryCount).toBe(Number(proof.weightedTermGroupCount) + 1);
@@ -169,6 +171,45 @@ describe(OP, () => {
 
     expect(weighed[0]).toBeGreaterThan(0);
     expect(weighed[1]).toBeLessThanOrEqual(Number(weighed[0]) + 1);
+  });
+
+  it("counts a shared topic once across candidates and lifts only the identifier", async () => {
+    await seedPod(store, "pod-private", [
+      { id: "doc-match", text: "zephyr" },
+      { id: "doc-first", text: "release checklist deployment review approval" },
+      { id: "doc-second", text: "release checklist deployment review approval again" },
+      { id: "doc-other", text: "parking schedule" },
+    ]);
+    await ask("release checklist deployment review approval zephyr");
+    const { proof } = rankedLine();
+    expect(proof.weightRaisedPassageCount).toBe(1);
+    // One scope count, one per group and one shared intersection for both topical rows.
+    expect(proof.lexicalCountQueryCount).toBe(Number(proof.weightedTermGroupCount) + 2);
+  });
+
+  it("bounds intersection reads across distinct partial matches", async () => {
+    const words = [
+      "release",
+      "checklist",
+      "deployment",
+      "review",
+      "approval",
+      "schedule",
+      "budget",
+    ];
+    const pairs = words.flatMap((first, index) =>
+      words.slice(index + 1).map((second) => ({
+        id: `doc-${first}-${second}`,
+        text: `${first} ${second}`,
+      })),
+    );
+    await seedPod(store, "pod-private", pairs);
+    await ask(words.join(" "));
+    const { proof } = rankedLine();
+    expect(proof.weighedPassageCount).toBeGreaterThan(MAX_JOINT_COUNTS);
+    expect(
+      Number(proof.lexicalCountQueryCount) - Number(proof.weightedTermGroupCount) - 1,
+    ).toBeLessThanOrEqual(MAX_JOINT_COUNTS);
   });
 
   it("counts what the rarity, tie and dense-leader rules decided", async () => {

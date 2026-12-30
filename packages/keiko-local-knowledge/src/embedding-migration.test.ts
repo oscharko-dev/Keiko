@@ -30,6 +30,7 @@ import {
   getCapsule,
   updateCapsuleDetails,
 } from "./capsule-lifecycle.js";
+import { sameModelRef } from "./retrieval/central-embedding-model.js";
 import { DEFAULT_EMBEDDING, freshStore, sampleCapsuleInput, secondConnection } from "./_support.js";
 import { folderScope, memoryFs } from "./discovery/test-support.js";
 import {
@@ -239,6 +240,21 @@ async function stageTwoPods(store: KnowledgeStore): Promise<void> {
 }
 
 describe("central embedding-model migration (#4821)", () => {
+  it("requires exact model references when publishing even for legacy labels", () => {
+    const original = { modelId: "model", provider: "openai-compatible" };
+    const moved = { ...original, provider: "openai-compatible:configured" };
+    expect(sameModelRef(original, moved)).toBe(false);
+    expect(sameModelRef(moved, original)).toBe(false);
+    expect(sameModelRef(moved, { ...moved, modelId: "another" })).toBe(false);
+    expect(sameModelRef(moved, { ...moved })).toBe(true);
+    const { store, cleanup } = freshStore();
+    cleanups.push(cleanup);
+    adoptActiveCentralEmbedding(store, original);
+    adoptActiveCentralEmbedding(store, moved);
+    expect(readActiveCentralEmbedding(store)).toEqual(moved);
+    expect(readActiveCentralEmbeddingEpoch(store)).toBe(1);
+  });
+
   it("resolves a legacy store without publishing or waiting for the writer", async () => {
     const store = await twoPodStore();
     const writer = secondConnection(store);

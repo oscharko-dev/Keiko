@@ -14,6 +14,18 @@ import {
 } from "../../packages/keiko-activity-log/src/reader/support-segment-scan.js";
 import { emitEmbeddingActivity } from "../../packages/keiko-local-knowledge/src/indexing/embedding-activity-log.js";
 
+function assertSegmentPublished(stateDir: string): void {
+  // The writer reports archive failures on stderr and leaves the segment active.
+  // Check publication before cleanup destroys that evidence.
+  const files = listActivityLogStoreFiles(stateDir);
+  if (
+    !files.some((file) => file.kind === "sealed") ||
+    files.some((file) => file.kind === "active")
+  ) {
+    throw new Error("Activity Log fixture failed to seal. Build keiko-security before testing.");
+  }
+}
+
 /** Exercise actual producer records through the writer, scanner and context-exhausted query. */
 export function observedFailureQuery(events: readonly ServerLogEvent[]): SupportQueryResult {
   const stateDir = mkdtempSync(join(tmpdir(), "keiko-observed-failure-query-"));
@@ -51,7 +63,11 @@ export function observedFailureQuery(events: readonly ServerLogEvent[]): Support
       limits: { ...DEFAULT_SUPPORT_QUERY_LIMITS, maxContextEvents: 0 },
     });
   } finally {
-    sink.close?.();
-    rmSync(stateDir, { recursive: true, force: true });
+    try {
+      sink.close?.();
+      assertSegmentPublished(stateDir);
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+    }
   }
 }

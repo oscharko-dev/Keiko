@@ -9,6 +9,7 @@ import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-l
 import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { contentProjection } from "./requirement-inventory.js";
 import {
+  knowledgeDocumentIdentity,
   knowledgeDocumentRevision,
   knowledgeDocumentScope,
   knowledgeDocumentSnapshot,
@@ -69,6 +70,8 @@ export interface KnowledgeToolRead {
   readonly confirmModelOperation?: () => void;
   /** Gives back what the read holds in the turn's budget; called once, after confirm or refusal. */
   readonly releaseReservation?: () => void;
+  /** Drop same-hash cached readings before the single fresh ranking. */
+  readonly discardProjection?: () => void;
   /** Final admission for a result derived from a pinned embedding epoch. */
   readonly assertEvidenceCurrent?: () => void;
 }
@@ -169,6 +172,45 @@ function currentResult(
     : undefined;
 }
 
+// A published revision can have a new digest by the time ranking returns. Resolve only the
+// named sources under the original selection. A removal or a scope change remains a refusal.
+function replacementSnapshot(
+  environment: KnowledgeToolEnvironment,
+  proofs: readonly KnowledgeDocumentReadProof[],
+): KnowledgeDocumentSnapshot {
+  const { deps, store, context, snapshot } = environment;
+  if (
+    proofs.every(
+      ({ selected }) => knowledgeDocumentIdentity(store, snapshot.scopes, selected) !== undefined,
+    )
+  )
+    return snapshot;
+  return knowledgeDocumentSnapshot(deps, store, context);
+}
+
+function sourcesStillAdmitted(
+  environment: KnowledgeToolEnvironment,
+  proofs: readonly KnowledgeDocumentReadProof[],
+): boolean {
+  const { deps, store, context, snapshot } = environment;
+  const live = knowledgeDocumentSnapshot(deps, store, context);
+  if (live.selection !== snapshot.selection) return false;
+  return proofs.every(({ selected, sourceId }) => {
+    const current = live.documents.find(
+      (doc) => doc.documentId === selected.documentId && doc.capsuleId === selected.capsuleId,
+    );
+    return (
+      current !== undefined &&
+      knowledgeDocumentIdentity(store, live.scopes, current)?.sourceId === sourceId &&
+      snapshot.documents.some(
+        (doc) =>
+          doc.documentId === current.documentId &&
+          knowledgeDocumentRevision(doc) === knowledgeDocumentRevision(current),
+      )
+    );
+  });
+}
+
 async function admittedRead(
   environment: KnowledgeToolEnvironment,
   operation: KnowledgeDocumentActivity["operation"],
@@ -178,10 +220,40 @@ async function admittedRead(
   if (snapshot.scopes.length === 0)
     return knowledgeToolFailure(snapshot.refusals[0] ?? "no-knowledge-pod");
   const result = await read(environment);
+  let replacement = snapshot;
   try {
-    return admittedResult(environment, operation, result);
+    const proofs = result.passageReadProofs;
+    if (operation !== "retrieve" || proofs === undefined)
+      return admittedResult(environment, operation, result);
+    const current = replacementSnapshot(environment, proofs);
+    if (current.selection !== snapshot.selection) return knowledgeToolFailure("source-changed");
+    if (current === snapshot) {
+      const admitted = admittedResult(environment, operation, result);
+      if (admitted.data.reason !== "source-changed") return admitted;
+    }
+    replacement = current;
   } finally {
     result.releaseReservation?.();
+  }
+  return retryRetrieval({ ...environment, snapshot: replacement }, result, read);
+}
+
+async function retryRetrieval(
+  environment: KnowledgeToolEnvironment,
+  result: KnowledgeToolRead,
+  read: (environment: KnowledgeToolEnvironment) => KnowledgeToolRead | Promise<KnowledgeToolRead>,
+): Promise<KnowledgeToolRead> {
+  const { context } = environment;
+  if (context.signal.aborted || !context.beforeEffect()) return knowledgeToolFailure("denied");
+  if (!sourcesStillAdmitted(environment, result.passageReadProofs ?? []))
+    return knowledgeToolFailure("source-changed");
+  result.assertEvidenceCurrent?.();
+  result.discardProjection?.();
+  const retry = await read(environment);
+  try {
+    return admittedResult(environment, "retrieve", retry);
+  } finally {
+    retry.releaseReservation?.();
   }
 }
 

@@ -269,6 +269,37 @@ describe("requestGatewayReadinessChatCompletion", () => {
     expect(call).toBe(2);
   });
 
+  it.each([
+    ["json_schema", 501, "info"],
+    ["json_schema", 503, "warn"],
+    ["text", 501, "warn"],
+  ] as const)("records the %s readiness response %i at %s", async (type, status, level) => {
+    const events: ModelGatewayLogEvent[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(new Response(null, { status })));
+    const response = await requestGatewayReadinessChatCompletion({
+      config: CONFIG,
+      provider: PROVIDER,
+      body: { messages: [], response_format: { type } },
+      fetchImpl,
+      correlationId: "probe-schema-0001",
+      log: {
+        write: (event): void => {
+          events.push(event);
+        },
+      },
+    });
+    expect(response.status).toBe(status);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const completion = events.find((event) => event.op === "http.gateway.fetch.completed");
+    if (completion === undefined) throw new TypeError("missing readiness completion");
+    expect(activityLogEventRegistration(completion)?.op).toBe(completion.op);
+    expect(completion).toMatchObject({
+      correlationId: "probe-schema-0001",
+      level,
+      status,
+    });
+  });
+
   it("does not retry a streamed probe that failed with a non-shape status (#3641)", async () => {
     let call = 0;
     const fetchImpl: typeof fetch = () => {

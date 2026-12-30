@@ -19,6 +19,7 @@ import {
   keikoStackFrames,
   type ServerLogSink,
 } from "@oscharko-dev/keiko-activity-log";
+import { passedOverEngineNotice } from "./container-engine-notice.js";
 import type {
   VerificationDeps,
   VerificationKind,
@@ -336,13 +337,7 @@ async function runPlan(
   const deps: VerificationDeps = {
     workspace,
     networkEnforcement: "enforce-or-degrade",
-    onContainerEnginePassedOver: (engine) => {
-      const name = engine === "docker" ? "Docker" : "Podman";
-      io.err(
-        `Note: ${name} is installed but does not answer on this computer or does not run Linux ` +
-          "containers, so the checks do not use it.\n",
-      );
-    },
+    onContainerEnginePassedOver: passedOverEngineNotice(io),
   };
   return runInHostScope(plan, deps, host, io, correlationId);
 }

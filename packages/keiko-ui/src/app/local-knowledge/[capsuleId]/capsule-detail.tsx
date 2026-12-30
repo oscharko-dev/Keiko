@@ -13,6 +13,7 @@ import {
   LOCAL_KNOWLEDGE_PARSER_TIMEOUT_MS,
 } from "@/lib/local-knowledge-limits";
 import {
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -99,7 +100,11 @@ import {
   type ActionsMenuItem,
 } from "@/app/components/desktop/widgets/shared/ActionsMenu";
 import { useFocusFallback } from "@/app/components/desktop/useFocusFallback";
-import { Button } from "@/app/components/desktop/widgets/shared/Button";
+import { Button, ghostLinkProps } from "@/app/components/desktop/widgets/shared/Button";
+import {
+  WorkspaceStorageScopeContext,
+  workspaceStorageKey,
+} from "@/app/components/desktop/hooks/workspace-storage";
 import { InlineMessage } from "@/app/components/desktop/widgets/shared/InlineMessage";
 import { DisconnectConfirmDialog } from "../disconnect-dialog";
 import { useSourceRemoval } from "./use-source-removal";
@@ -442,9 +447,14 @@ function partialIndexMessage(
   }
   if (data.health.unsupportedDocuments > 0) {
     messages.push(
-      t("localKnowledge.detail.index.unsupportedDocuments", {
-        count: data.health.unsupportedDocuments,
-      }),
+      t(
+        data.health.unsupportedDocuments === 1
+          ? "localKnowledge.detail.index.unsupportedDocuments.one"
+          : "localKnowledge.detail.index.unsupportedDocuments",
+        {
+          count: data.health.unsupportedDocuments,
+        },
+      ),
     );
   }
   if (messages.length > 0) return messages.join(" ");
@@ -525,7 +535,10 @@ function failedSkippedLabel(data: CapsuleDetailData, t: I18nTranslate): string {
 }
 
 function indexedDocumentsTone(data: CapsuleDetailData): StatusTone {
-  if (data.health.failedDocuments > 0 && failedDocumentsCause(data) !== "document") {
+  if (
+    data.health.failedDocuments > 0 &&
+    (indexedDocuments(data) > 0 || failedDocumentsCause(data) !== "document")
+  ) {
     return "warn";
   }
   if (data.health.failedDocuments > 0) return "danger";
@@ -1429,20 +1442,18 @@ interface DiagnosticGroup {
   readonly key: string;
   readonly severity: ParserDiagnosticSeverity;
   readonly code: string;
-  readonly message: string;
   readonly count: number;
 }
 
 function diagnosticGroups(diagnostics: readonly ParserDiagnostic[]): readonly DiagnosticGroup[] {
   const groups = new Map<string, DiagnosticGroup>();
   for (const diag of diagnostics) {
-    const key = `${diag.severity}\u0000${diag.code}\u0000${diag.message}`;
+    const key = `${diag.severity}\u0000${diag.code}`;
     const existing = groups.get(key);
     groups.set(key, {
       key,
       severity: diag.severity,
       code: diag.code,
-      message: diag.message,
       count: (existing?.count ?? 0) + 1,
     });
   }
@@ -1464,7 +1475,7 @@ function DiagnosticGroupRow({
       title={t("localKnowledge.detail.help.diagnosticRow")}
       aria-label={t("localKnowledge.detail.diagnostics.groupAria", {
         severity: severityLabel,
-        code: group.code,
+        code: runErrorText(group.code, t),
         count: group.count,
       })}
     >
@@ -1472,8 +1483,8 @@ function DiagnosticGroupRow({
         {severityLabel}
       </span>
       <span className="lkd-diag-group-count">{group.count.toString()}x</span>
-      <span className="lkd-diag-code">{group.code}</span>
-      <span className="lkd-diag-message">{group.message}</span>
+      <span className={detailStyles.cmpDiagnosticText}>{runErrorText(group.code, t)}</span>
+      <code className={detailStyles.cmpDiagnosticCode}>{group.code}</code>
     </li>
   );
 }
@@ -1493,14 +1504,14 @@ function DiagnosticRow({
       title={t("localKnowledge.detail.help.diagnosticRow")}
       aria-label={t("localKnowledge.detail.diagnostics.rowAria", {
         severity: severityLabel,
-        code: diag.code,
+        code: runErrorText(diag.code, t),
       })}
     >
       <span className="lkd-diag-severity" aria-hidden="true">
         {severityLabel}
       </span>
-      <span className="lkd-diag-code">{diag.code}</span>
-      <span className="lkd-diag-message">{diag.message}</span>
+      <span className={detailStyles.cmpDiagnosticText}>{runErrorText(diag.code, t)}</span>
+      <code className={detailStyles.cmpDiagnosticCode}>{diag.code}</code>
       {diag.pageNumber !== undefined ? (
         <span className="lkd-diag-page">p.{diag.pageNumber.toString()}</span>
       ) : null}
@@ -1682,7 +1693,6 @@ function JobRow({
       </div>
       {job.lastError !== undefined ? (
         <div className={calm ? `lkd-job-error ${detailStyles.cmpCalmJobError}` : "lkd-job-error"}>
-          <span>{job.lastError.code}</span>
           <span>{runErrorText(job.lastError.code, t)}</span>
         </div>
       ) : null}
@@ -1781,6 +1791,7 @@ function IndexingRecoverySection({
   const title = t("localKnowledge.detail.recovery.title");
   return (
     <InlineMessage
+      role="note"
       {...focus}
       tone="warn"
       title={title}
@@ -2037,6 +2048,7 @@ function podPageState(data: CapsuleDetailData): PodRowState {
   return podState({
     lifecycleState: data.capsule.lifecycleState,
     sourceCount: data.sources.length,
+    documentCount: data.health.documentCount,
     searchModelChanged: data.health.embeddingCompatibility?.status === "incompatible",
     failedDocuments: data.health.failedDocuments,
     latestRun: podPageRun(data),
@@ -2257,13 +2269,14 @@ function PartlyReadHint({
   const { tone, title, description } = notice;
   return (
     <InlineMessage
+      role="note"
       tone={tone}
       title={title}
       body={description}
       icon={<LevelGlyph level={tone} />}
       actions={
         repair ? (
-          <Button variant="ghost" disabled={disabled} onClick={onRetry}>
+          <Button disabled={disabled} onClick={onRetry}>
             {t("localKnowledge.pod.action.retry")}
           </Button>
         ) : undefined
@@ -2630,9 +2643,33 @@ function TechRecordRows({ data }: { readonly data: CapsuleDetailData }): ReactNo
  * cards, then one closed row per topic with the controls inside. */
 function TechnicalDetails(props: TechnicalDetailsProps): ReactNode {
   const t = useTranslate();
+  const preferenceKey = workspaceStorageKey(
+    "keiko.podTechnicalDetails",
+    useContext(WorkspaceStorageScopeContext),
+  );
+  const [expanded, setExpanded] = useState(() => {
+    try {
+      return window.localStorage.getItem(preferenceKey) === "true";
+    } catch {
+      return false;
+    }
+  });
   return (
-    <details className={detailStyles.advancedDisclosure} data-testid="pod-technical-details">
-      <summary className={detailStyles.disclosureSummary}>
+    <details
+      className={detailStyles.advancedDisclosure}
+      data-testid="pod-technical-details"
+      open={expanded}
+      onToggle={({ currentTarget }) => {
+        if (expanded === currentTarget.open) return;
+        setExpanded(currentTarget.open);
+        try {
+          window.localStorage.setItem(preferenceKey, String(currentTarget.open));
+        } catch {
+          // The native disclosure still works with blocked site storage.
+        }
+      }}
+    >
+      <summary className={detailStyles.disclosureSummary} aria-expanded={expanded}>
         <span className={detailStyles.cmpDisclosureChevron} aria-hidden="true">
           <ChevronRIcon size={14} />
         </span>
@@ -2676,13 +2713,13 @@ function NoPodNotice({
       icon={<LevelGlyph level={level} />}
       actions={
         onBack === undefined ? (
-          <Link href="/local-knowledge" className="lk-btn lk-btn-ghost">
+          <Link href="/local-knowledge" {...ghostLinkProps()}>
             {back}
           </Link>
         ) : (
-          <button type="button" className="lk-btn lk-btn-ghost" onClick={onBack}>
+          <Button variant="ghost" onClick={onBack}>
             {back}
-          </button>
+          </Button>
         )
       }
     />
@@ -2887,6 +2924,7 @@ function PodPage(props: PodPageProps): ReactNode {
       lifecycleState={data.capsule.lifecycleState}
       connectorAuthRef={data.connectorAuthRef}
       podStateKind={podPageState(data).kind}
+      documentCount={data.health.documentCount}
       answersWhileIndexing={data.health.answersWhileIndexing === true}
       vectorCompatible={data.health.vectorCompatible}
       contextualRebuildRequired={data.health.contextualRetrieval?.rebuildRequired ?? false}

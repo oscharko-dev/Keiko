@@ -310,9 +310,9 @@ function ftsTokens(text: string): readonly string[] {
 // The third share is what keeps a specific reference from being outvoted by a long question
 // (#4831 measurement): a passage whose held terms are together as rare as a term only one passage
 // of the scope holds is identified by them, so its keyword evidence is complete however many other
-// words the question has. Under the usual independence assumption the inverse document
-// frequencies of the held terms add up, so one identifier and a combination of moderately rare
-// words reach that bar alike; a passage sharing one common word of the question stays far below.
+// words the question has. An indexed scope bounds the sum of the individual weights
+// by the observed rarity of their intersection. Words that always occur together give the same
+// identifying evidence as one of them. A single identifier needs no further count.
 // That share is scaled by how much of the question the scope's words can express at all: what the
 // question says in words no passage holds no passage explains, so a lone word shared with a
 // question phrased unlike the pod stays a small part of it.
@@ -321,6 +321,8 @@ export interface LexicalCoverageWeights {
   readonly groups: readonly number[];
   /** The weight of a term only one passage of the scope holds: `lexicalGroupWeight(1, rows)`. */
   readonly identifying: number;
+  /** Scope frequency of a combination, including all admitted pods and filters. */
+  readonly jointWeight?: (matched: readonly LexicalQueryTermGroup[]) => number | undefined;
   /** The summed weight of the groups no passage of the scope holds. */
   readonly absent: number;
 }
@@ -400,24 +402,42 @@ export function lexicalGroupMatch(
 ): LexicalGroupMatch {
   if (groups.length === 0) return { coverage: 1, heldShare: 1, share: 1 };
   const held = heldWantedTerms(text, groups);
-  let matchedGroups = 0;
+  const matchedGroups: LexicalQueryTermGroup[] = [];
   let matchedWeight = 0;
+  let strongest = 0;
   let totalWeight = 0;
   groups.forEach((group, index) => {
     const weight = weights?.groups[index] ?? 1;
     totalWeight += weight;
     if (!verified.has(index) && !group.terms.some((term) => held.has(ftsCaseFold(term)))) return;
-    matchedGroups += 1;
+    matchedGroups.push(group);
     matchedWeight += weight;
+    strongest = Math.max(strongest, weight);
   });
-  const share = matchedGroups / groups.length;
+  const share = matchedGroups.length / groups.length;
   if (weights === undefined || totalWeight <= 0)
     return { coverage: share, heldShare: share, share };
   const heldShare = matchedWeight / totalWeight;
   const expressible = Math.max(0, 1 - weights.absent / totalWeight);
+  if (share === 1) return { coverage: 1, heldShare, share };
+  const evidence =
+    strongest >= weights.identifying
+      ? strongest
+      : (identifyingWeight(matchedGroups, matchedWeight, weights) ?? strongest);
   const identified =
-    weights.identifying > 0 ? Math.min(1, matchedWeight / weights.identifying) * expressible : 0;
+    weights.identifying > 0 ? Math.min(1, evidence / weights.identifying) * expressible : 0;
   return { coverage: Math.max(share, heldShare, identified), heldShare, share };
+}
+
+function identifyingWeight(
+  matched: readonly LexicalQueryTermGroup[],
+  sum: number,
+  weights: LexicalCoverageWeights,
+): number | undefined {
+  if (matched.length < 2 || !weights.jointWeight) return sum;
+  const joint = weights.jointWeight(matched);
+  // When the search exhausted its intersection reads, only the strongest word is proven.
+  return joint === undefined ? undefined : Math.min(sum, joint);
 }
 
 export function lexicalGroupCoverage(
@@ -435,7 +455,12 @@ export function lexicalGroupCoverage(
  * one only a single passage holds: every passage still misses it, so it stays in the question's
  * whole, but it never outweighs a specific term a passage does hold.
  */
-export function lexicalGroupWeight(matchCount: number, rowCount: number): number {
+export function lexicalGroupWeight(
+  matchCount: number,
+  rowCount: number,
+  activity?: { excessiveGroupCounts: number },
+): number {
+  if (matchCount > rowCount && activity !== undefined) activity.excessiveGroupCounts += 1;
   const rows = Math.max(1, rowCount);
   const held = Math.min(Math.max(1, matchCount), rows);
   return Math.log(1 + (rows - held + 0.5) / (held + 0.5));

@@ -25,7 +25,7 @@ export {
   type KnowledgeLogLevel,
   type KnowledgeLogSink,
 } from "./knowledge-log.js";
-export { withKnowledgeSnapshot } from "./transaction.js";
+export { withKnowledgeSnapshot, withKnowledgeReadSnapshot } from "./transaction.js";
 export { resolveKnowledgeStorePath, type ResolveKnowledgeStorePathOptions } from "./store-paths.js";
 export {
   openKnowledgeStore,

@@ -10,6 +10,7 @@ import {
   resetBrowserStreamCapacityForTests,
 } from "@/lib/browser-stream-capacity";
 import { chat, message, model, project } from "@/test-utils/chat-session-fixtures";
+import { waitForReadySession } from "@/test-utils/wait-for-ready-session";
 import { createOriginLocksFixture } from "@/test-utils/origin-locks-fixture";
 import { MemoryDetail } from "@/app/memoriaviva/components/MemoryDetail";
 import { forgetMemory } from "@/lib/memory-session-api";
@@ -957,10 +958,25 @@ describe("useChatSession bootstrap", () => {
     expect(result.current.noEligibleModels).toBe(false);
     expect(result.current.selectedModel).toBeUndefined();
     expect(result.current.models).toEqual([]);
+    const unavailable = render(
+      <ChatSessionProvider value={{ ...result.current, activeChat: chat() }}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    expect(screen.getByText("Model list unavailable")).toBeVisible();
+    expect(screen.queryByTestId("chat-setup-hint")).not.toBeInTheDocument();
+    unavailable.unmount();
     vi.mocked(fetchModels).mockResolvedValueOnce({ models: [] });
     act(() => requestGatewayModelCatalogRefresh());
     await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
     expect(result.current.noEligibleModels).toBe(true);
+    const empty = render(
+      <ChatSessionProvider value={{ ...result.current, activeChat: chat() }}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    expect(screen.getByTestId("chat-setup-hint")).toBeVisible();
+    empty.unmount();
     expect(result.current.error).toBeUndefined();
     vi.mocked(fetchModels).mockResolvedValueOnce({ models: [model({ id: "chat-live" })] });
     act(() => requestGatewayModelCatalogRefresh());
@@ -2274,7 +2290,7 @@ describe("useChatSession bootstrap", () => {
     });
     vi.mocked(regenerateDesktopChat).mockRejectedValue(new TypeError("regeneration unavailable"));
     const rendered = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    await waitForReadySession(rendered.result);
 
     await act(async () => {
       await rendered.result.current.regenerateMessage("assistant-1");
@@ -2480,6 +2496,7 @@ describe("useChatSession bootstrap", () => {
     });
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
     await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    await waitForReadySession(result);
     act(() => {
       void result.current.sendMessage({ text: "Summarize the repository." });
     });
@@ -2533,6 +2550,7 @@ describe("useChatSession bootstrap", () => {
     );
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
     await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    await waitForReadySession(result);
     act(() => result.current.setSelectedModel("chat-live"));
     act(() => {
       void result.current.sendMessage({ text: "Summarize the repository." });
@@ -2575,6 +2593,7 @@ describe("useChatSession bootstrap", () => {
     });
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
     await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    await waitForReadySession(result);
     act(() => result.current.setDraft("A question I stop"));
     let sent: Promise<unknown> | undefined;
     act(() => {
@@ -2626,6 +2645,7 @@ describe("useChatSession bootstrap", () => {
     });
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
     await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    await waitForReadySession(result);
     act(() => {
       void result.current.sendMessage({ text: "Summarize the repository." });
     });
@@ -2657,6 +2677,7 @@ describe("useChatSession bootstrap", () => {
     });
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
     await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    await waitForReadySession(result);
     act(() => {
       void result.current.sendMessage({ text: "Summarize the repository." });
     });
@@ -2691,6 +2712,7 @@ describe("useChatSession bootstrap", () => {
     });
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
     await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    await waitForReadySession(result);
     act(() => {
       void result.current.sendMessage({ text: "Summarize the repository." });
     });
@@ -3261,7 +3283,7 @@ describe("useChatSession bootstrap", () => {
     const observed = observeReviewOf();
     streamAwaitingApproval();
     const hook = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    await waitForReadySession(hook.result);
     act(() => {
       void hook.result.current.sendMessage({ text: "Create the backlog." });
     });
@@ -3563,7 +3585,7 @@ describe("useChatSession bootstrap", () => {
       );
     });
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     act(() => result.current.cancelSend());
     await waitFor(() => expect(result.current.error).toBeDefined());
     vi.mocked(fetchChatMessages).mockResolvedValue({
@@ -3621,7 +3643,7 @@ describe("useChatSession bootstrap", () => {
           ),
       );
       const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-      await waitFor(() => expect(result.current.loading).toBe(false));
+      await waitForReadySession(result);
       act(() => result.current.cancelSend());
       await waitFor(() => expect(cancelDesktopChatTurn).toHaveBeenCalledOnce());
       const canonicalTurnRef = "a".repeat(64);
@@ -3669,7 +3691,7 @@ describe("useChatSession bootstrap", () => {
       const cancellation = deferred<{ cancelled: boolean }>();
       vi.mocked(cancelDesktopChatTurn).mockImplementationOnce(() => cancellation.promise);
       const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-      await waitFor(() => expect(result.current.loading).toBe(false));
+      await waitForReadySession(result);
       act(() => result.current.cancelSend());
       await waitFor(() => expect(cancelDesktopChatTurn).toHaveBeenCalledOnce());
       vi.mocked(fetchChatMessages).mockResolvedValue({
@@ -3787,7 +3809,7 @@ describe("useChatSession bootstrap", () => {
       );
     });
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     act(() => {
       void result.current.sendMessage({ text: "Say hello." });
     });
@@ -3841,7 +3863,7 @@ describe("useChatSession bootstrap", () => {
         );
       });
       const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-      await waitFor(() => expect(result.current.loading).toBe(false));
+      await waitForReadySession(result);
       act(() => {
         void result.current.sendMessage({ text: "Create one issue." });
       });
@@ -3894,7 +3916,7 @@ describe("useChatSession bootstrap", () => {
       );
     });
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     act(() => {
       void result.current.sendMessage({ text: "Create the Knowledge backlog." });
     });
@@ -3943,7 +3965,7 @@ describe("useChatSession bootstrap", () => {
       );
     });
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     act(() => {
       void result.current.sendMessage({ text: "Create the buffered backlog." });
     });
@@ -3985,6 +4007,7 @@ describe("useChatSession bootstrap", () => {
     vi.mocked(sendDesktopChat).mockReturnValueOnce(refusal.promise);
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
     await waitFor(() => expect(result.current.draft).toBe(text));
+    await waitForReadySession(result);
     act(() => {
       void result.current.sendMessage({ clientTurnId: "stopped" });
     });
@@ -4036,6 +4059,7 @@ describe("useChatSession bootstrap", () => {
     vi.mocked(sendDesktopChat).mockReturnValueOnce(refusal.promise);
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
     await waitFor(() => expect(result.current.draft).toBe(text));
+    await waitForReadySession(result);
     act(() => {
       void result.current.sendMessage({ clientTurnId: "stopped" });
     });
@@ -4095,7 +4119,7 @@ describe("useChatSession bootstrap", () => {
       );
     });
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     act(() => {
       void result.current.sendMessage({ text: "Say hello." });
     });
@@ -4123,7 +4147,7 @@ describe("useChatSession bootstrap", () => {
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     let reply = (): void => undefined;
     const write = replaceGroundingScopeList(
       before,
@@ -4164,7 +4188,7 @@ describe("useChatSession bootstrap", () => {
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     let reply = (): void => undefined;
     const write = replaceGroundingScopeList(
       before,
@@ -4204,7 +4228,7 @@ describe("useChatSession bootstrap", () => {
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     let reply = (): void => undefined;
     const write = replaceGroundingScopeList(
       before,
@@ -4242,7 +4266,7 @@ describe("useChatSession bootstrap", () => {
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     let reply = (): void => undefined;
     const write = replaceGroundingScopeList(
       before,
@@ -4284,7 +4308,7 @@ describe("useChatSession bootstrap", () => {
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     let reply = (): void => undefined;
     const write = replaceGroundingScopeList(
       before,
@@ -4322,7 +4346,7 @@ describe("useChatSession bootstrap", () => {
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     let reply = (): void => undefined;
     const write = replaceGroundingScopeList(
       before,
@@ -4361,7 +4385,7 @@ describe("useChatSession bootstrap", () => {
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     let reply = (): void => undefined;
     const write = replaceGroundingScopeList(
       before,
@@ -4403,7 +4427,7 @@ describe("useChatSession bootstrap", () => {
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     act(() => {
       void result.current.sendMessage({ text: "Attach the file." });
     });
@@ -4456,7 +4480,7 @@ describe("useChatSession bootstrap", () => {
       citations: [],
     } as unknown as Awaited<ReturnType<typeof askGrounded>>);
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitForReadySession(result);
     await act(async (): Promise<void> => {
       await result.current.sendMessage({ text: "Ground this first." });
     });
@@ -4494,7 +4518,7 @@ describe("useChatSession conversation switch — composer isolation", () => {
     });
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     const rendered = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    await waitForReadySession(rendered.result);
     return rendered;
   }
 
@@ -5278,6 +5302,7 @@ describe("useChatSession stale async landing guards", () => {
 
   it("drops a buffered send result after switching to another chat", async () => {
     const rendered = await setupSwitchSession();
+    await waitForReadySession(rendered.result);
     const chatB = chat({ id: "chat-b", title: "B", updatedAt: 20 });
     const send = deferred<Awaited<ReturnType<typeof sendDesktopChat>>>();
     vi.mocked(sendDesktopChat).mockReturnValue(send.promise);
@@ -5333,7 +5358,7 @@ describe("useChatSession stale async landing guards", () => {
     } as unknown as Awaited<ReturnType<typeof askGrounded>>);
 
     const rendered = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    await waitForReadySession(rendered.result);
     const messagesA = deferred<{ messages: readonly ChatMessage[] }>();
     const chatsA = deferred<{ chats: readonly Chat[] }>();
     vi.mocked(fetchChatMessages).mockImplementation((chatId: string) =>
@@ -5374,6 +5399,7 @@ describe("useChatSession stale async landing guards", () => {
 
   it("does not let a cancelled send overwrite the status of its replacement", async () => {
     const rendered = await setupSwitchSession();
+    await waitForReadySession(rendered.result);
     const first = deferred<Awaited<ReturnType<typeof sendDesktopChat>>>();
     const second = deferred<Awaited<ReturnType<typeof sendDesktopChat>>>();
     const completed = {
@@ -5434,6 +5460,7 @@ describe("useChatSession stale async landing guards", () => {
 
   it("does not let an old cancellation reconciliation delete a completed replacement", async () => {
     const rendered = await setupSwitchSession();
+    await waitForReadySession(rendered.result);
     const firstResponse = deferred<Awaited<ReturnType<typeof sendDesktopChat>>>();
     const staleReconciliation = deferred<{ messages: readonly ChatMessage[] }>();
     const replacementResponse = {
@@ -5760,6 +5787,7 @@ async function mountScopeRefreshRace(): Promise<{
   );
   const observer = renderHook(() => useChatSession({ autoCreate: false }));
   await waitFor(() => expect(observer.result.current.loading).toBe(false));
+  await waitFor(() => expect(current?.markdownSkill?.view?.availability).toBe("none"));
   act(() => notifyChatUpsert(chats.file));
   await screen.findByTitle("/repo/src/validation.ts");
   return {
@@ -5877,7 +5905,7 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: initialMessages });
 
     const rendered = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    await waitForReadySession(rendered.result);
     return rendered;
   }
 
@@ -6728,7 +6756,7 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     }));
 
     const rendered = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    await waitForReadySession(rendered.result);
     return rendered;
   }
 
@@ -7547,7 +7575,7 @@ describe("useChatSession sendMessage — explicit text option (Issue #1561)", ()
     } as never);
 
     const rendered = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    await waitForReadySession(rendered.result);
     return rendered;
   }
 
@@ -7818,7 +7846,7 @@ describe("Chat transcript recovery across browser tabs", () => {
     vi.mocked(fetchChats).mockResolvedValue({ chats: [chat()] });
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
     const mounted = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(mounted.result.current.loading).toBe(false));
+    await waitForReadySession(mounted.result);
     return mounted;
   }
 
@@ -7997,7 +8025,7 @@ describe("Chat transcript recovery across browser tabs", () => {
         connectedScopes: [{ kind: "files", relativePaths: ["README.md"], connectedAtMs: 1 }],
       });
       const { result } = mountServed(grounded);
-      await waitFor(() => expect(result.current.loading).toBe(false));
+      await waitForReadySession(result);
       await act(async () => result.current.loadEarlierMessages?.());
       vi.mocked(askGrounded).mockImplementation(async () => {
         stored = rows(0, 12);
@@ -8014,7 +8042,7 @@ describe("Chat transcript recovery across browser tabs", () => {
       let stored: readonly ChatMessage[] = rows(0, 10);
       serve(() => stored);
       const { result } = mountServed();
-      await waitFor(() => expect(result.current.loading).toBe(false));
+      await waitForReadySession(result);
       await act(async () => result.current.loadEarlierMessages?.());
       const latest = await pair("current", "Next", "Done");
       vi.mocked(sendDesktopChat).mockImplementationOnce(() => {
@@ -8884,6 +8912,7 @@ describe("Chat transcript recovery across browser tabs", () => {
         const row = await question("cancelled");
         const result = await stopQuestion(() => holdLookup(row));
         await open(result, other);
+        await waitForReadySession(result);
         act(() => void result.current.setDraft("Sent in the other chat"));
         vi.mocked(sendDesktopChatStream).mockReturnValueOnce(new Promise(() => undefined));
         act(() => {
@@ -9283,7 +9312,7 @@ describe("useChatSession canonical Voice FIFO", () => {
     vi.mocked(fetchChats).mockResolvedValue({ chats: Array.from(chats) });
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     const rendered = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    await waitForReadySession(rendered.result);
     return rendered;
   }
 
@@ -12201,6 +12230,7 @@ describe("useChatSession original streamed failure evidence", () => {
       await act(async () => {
         await result.current.openProject(project("/repo"));
       });
+      await waitForReadySession(result);
       expect(result.current.selectedModel).toBe("stream-model");
       await act(async () => {
         await result.current.sendMessage({ text: "Synthetic question" });
@@ -12232,7 +12262,7 @@ describe("ungrounded streaming refusal recovery", () => {
     vi.mocked(fetchChats).mockResolvedValue({ chats: [chat()] });
     vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
     const rendered = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    await waitForReadySession(rendered.result);
     return rendered;
   }
 

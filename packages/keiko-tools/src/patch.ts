@@ -1437,6 +1437,28 @@ function publicationSkipped(deps: ApplyDeps): never {
   return notifyRollback(error, "not-written", deps.onRollback);
 }
 
+// After verification, a temporary cleanup error cannot refuse publication or
+// revoke the proof needed for durable cleanup.
+function releasePublishedTemps(release: () => void): { cause: unknown } | undefined {
+  try {
+    release();
+    return undefined;
+  } catch (cause) {
+    return { cause };
+  }
+}
+
+function finishWindowsPublication(
+  result: PatchApplyResult | undefined,
+  releaseError: { cause: unknown } | undefined,
+  deps: ApplyDeps,
+): PatchApplyResult {
+  if (result === undefined) return publicationSkipped(deps);
+  return releaseError === undefined
+    ? result
+    : cleanupWarning(result, releaseError.cause, deps.onCleanup);
+}
+
 function publishWindowsPatch(
   local: ReturnType<typeof createContainedNodeWorkspaceWriter> | undefined,
   plans: readonly PlannedWrite[],
@@ -1450,6 +1472,7 @@ function publishWindowsPatch(
   using temps = new DisposableStack();
   let result: PatchApplyResult | undefined;
   const publication = { started: false };
+  let releaseError: { cause: unknown } | undefined;
   try {
     const records = local.prepareWindows(plans, requireEffect, temps, deps.onCleanup, retain);
     requireEffect();
@@ -1471,7 +1494,7 @@ function publishWindowsPatch(
           } catch (error) {
             preservePublicationFailure(error, releaseTemps, deps.onCleanup);
           }
-          releaseTemps();
+          releaseError = releasePublishedTemps(releaseTemps);
         },
         storeFailureReporter(deps.onCleanup),
       );
@@ -1480,11 +1503,11 @@ function publishWindowsPatch(
       throw error;
     }
   } catch (error) {
-    if (result !== undefined) return cleanupWarning(result, error, deps.onCleanup);
-    if (publication.started) throw error;
-    return notifyRollback(error, "not-written", deps.onRollback);
+    if (result !== undefined) result = cleanupWarning(result, error, deps.onCleanup);
+    else if (publication.started) throw error;
+    else return notifyRollback(error, "not-written", deps.onRollback);
   }
-  return result ?? publicationSkipped(deps);
+  return finishWindowsPublication(result, releaseError, deps);
 }
 
 interface DirectoryRollback {

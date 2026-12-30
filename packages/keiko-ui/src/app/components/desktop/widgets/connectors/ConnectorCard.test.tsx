@@ -7,7 +7,7 @@
 // pre-fix component because mounting throws; after routing the value through the safe formatter
 // it renders a fallback instead.
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -76,18 +76,14 @@ describe("ConnectorCard DeleteConfirm (KEIKO-0508)", () => {
 
     await user.click(screen.getByRole("button", { name: "Delete" }));
 
-    const confirm = await screen.findByRole("alertdialog", {
+    const confirm = screen.getByRole("alertdialog", {
       name: "Delete this connector? Its stored credential is removed.",
     });
     expect(confirm).not.toHaveAttribute("aria-label", "delete-connector");
-    await waitFor(() => {
-      expect(within(confirm).getByRole("button", { name: "Keep connector" })).toHaveFocus();
-    });
+    expect(within(confirm).getByRole("button", { name: "Keep connector" })).toHaveFocus();
 
     fireEvent.keyDown(confirm, { key: "Escape" });
-    await waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    });
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 });
 

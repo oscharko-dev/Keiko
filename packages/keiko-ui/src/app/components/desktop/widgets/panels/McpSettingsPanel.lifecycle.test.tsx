@@ -63,7 +63,7 @@ async function editAndSave(change?: () => void): Promise<void> {
 beforeEach(() => api.mockReset());
 
 it.each(["Disable", "Remove", "Check connection"])(
-  "withdraws mapped pick admission as Settings runs %s",
+  "refreshes mapped pick admission after Settings runs %s",
   async (action) => {
     const saved = deferred<unknown>();
     const read = deferred<McpSettingsSnapshot>();
@@ -88,13 +88,16 @@ it.each(["Disable", "Remove", "Check connection"])(
     panel();
     fireEvent.click(await screen.findByRole("button", { name: action }));
     if (action === "Remove") fireEvent.click(screen.getByRole("button", { name: "Remove server" }));
-    expect(choices.result.current.catalogStatus).toBe("checking");
-    expect(choices.result.current.admitMappedPick(server.name)).toBe(false);
+    // A health probe leaves the committed definition readable. Writes invalidate it immediately.
+    const probing = action === "Check connection";
+    expect(choices.result.current.catalogStatus).toBe(probing ? "confirmed" : "checking");
+    expect(choices.result.current.admitMappedPick(server.name)).toBe(probing);
     expect(fetchChoices).toHaveBeenCalledTimes(1);
     await act(async () => {
-      saved.resolve(action === "Check connection" ? { snapshot: changed, toolCount: 0 } : changed);
+      saved.resolve(probing ? { snapshot: changed, toolCount: 0 } : changed);
     });
     expect(fetchChoices).toHaveBeenCalledTimes(2);
+    expect(choices.result.current.catalogStatus).toBe("checking");
     expect(choices.result.current.admitMappedPick(server.name)).toBe(false);
     await act(async () => read.resolve(changed));
     expect(choices.result.current.catalogStatus).toBe("confirmed");
@@ -102,9 +105,10 @@ it.each(["Disable", "Remove", "Check connection"])(
   },
 );
 
-it("keeps mapped choices unconfirmed through edit save and a failed discovery acknowledgement", async () => {
+it("rereads mapped choices after both edit save and a failed discovery acknowledgement", async () => {
   const saved = deferred<McpSettingsSnapshot>();
   const discoveryFailure = deferred<Error>();
+  const refresh = deferred<McpSettingsSnapshot>();
   const current = snapshot({ ...remote, discovery: "automatic" });
   const changed = snapshot({ ...remote, tools: {}, discovery: "automatic" });
   api.mockImplementation((_, init) => {
@@ -115,7 +119,11 @@ it("keeps mapped choices unconfirmed through edit save and a failed discovery ac
       });
     return Promise.resolve(current);
   });
-  const fetchChoices = vi.fn().mockResolvedValueOnce(current).mockResolvedValue(changed);
+  const fetchChoices = vi
+    .fn()
+    .mockResolvedValueOnce(current)
+    .mockResolvedValueOnce(current)
+    .mockReturnValueOnce(refresh.promise);
   const choices = renderHook(() => useMcpServerChoices(fetchChoices));
   await waitFor(() => expect(choices.result.current.admitMappedPick(remote.name)).toBe(true));
   panel();
@@ -125,9 +133,14 @@ it("keeps mapped choices unconfirmed through edit save and a failed discovery ac
   expect(choices.result.current.catalogStatus).toBe("checking");
   await act(async () => saved.resolve(current));
   expect(api.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true);
-  expect(choices.result.current.catalogStatus).toBe("checking");
-  expect(fetchChoices).toHaveBeenCalledTimes(1);
+  expect(fetchChoices).toHaveBeenCalledTimes(2);
+  expect(choices.result.current.catalogStatus).toBe("confirmed");
+  expect(choices.result.current.admitMappedPick(remote.name)).toBe(true);
   await act(async () => discoveryFailure.resolve(new TypeError("Synthetic lost acknowledgement")));
+  expect(fetchChoices).toHaveBeenCalledTimes(3);
+  expect(choices.result.current.catalogStatus).toBe("checking");
+  expect(choices.result.current.admitMappedPick(remote.name)).toBe(false);
+  await act(async () => refresh.resolve(changed));
   await waitFor(() => expect(choices.result.current.catalogStatus).toBe("confirmed"));
   expect(choices.result.current.admitMappedPick(remote.name)).toBe(false);
   expect(choices.result.current.servers[0]?.mappedEligibility).toBe("named-tools-required");

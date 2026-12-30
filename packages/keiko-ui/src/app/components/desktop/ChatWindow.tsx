@@ -2553,7 +2553,7 @@ function VoiceDialogMicMuteButton({
 }: VoiceDialogMicMuteButtonProps): ReactNode {
   const tUi = useTranslate();
   const hintId = useId();
-  const label = muted ? "Unmute voice dialogue microphone" : "Mute voice dialogue microphone";
+  const label = tUi(muted ? "voiceDialog.status.unmute" : "voiceDialog.status.mute");
   return (
     <button
       type="button"
@@ -3193,6 +3193,33 @@ function chatModelSetup(capabilities: readonly ModelCapability[] | undefined): S
   });
 }
 
+function ModelAvailabilityFailure({
+  onOpenModelSettings,
+}: {
+  readonly onOpenModelSettings: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <div className="cmp-no-model">
+      <InlineMessage
+        id={NO_MODEL_ALERT_ID}
+        role="alert"
+        tone="danger"
+        compact
+        icon={<Icons.error size={18} />}
+        title={t("chat.noModelAlert")}
+        actions={
+          onOpenModelSettings === undefined ? undefined : (
+            <button type="button" className="gw-error-retry" onClick={onOpenModelSettings}>
+              {t("chat.setupHint.action.activate-model")}
+            </button>
+          )
+        }
+      />
+    </div>
+  );
+}
+
 function NoModelAlert({
   onOpenModelSettings,
 }: {
@@ -3207,20 +3234,7 @@ function NoModelAlert({
     // Body-free: the closed step name only.
     if (step !== null) reportClientDiagnostic(`[keiko] chat setup hint: ${step}`);
   }, [step]);
-  if (step === null) {
-    return (
-      <div className="gw-error cmp-no-model">
-        <span id={NO_MODEL_ALERT_ID} role="alert">
-          {t("chat.noModelAlert")}
-        </span>
-        {onOpenModelSettings === undefined ? null : (
-          <button type="button" className="gw-error-retry" onClick={onOpenModelSettings}>
-            {t("chat.setupHint.action.activate-model")}
-          </button>
-        )}
-      </div>
-    );
-  }
+  if (step === null) return <ModelAvailabilityFailure onOpenModelSettings={onOpenModelSettings} />;
   return (
     <SetupHint
       id={NO_MODEL_ALERT_ID}
@@ -4213,12 +4227,12 @@ function ComposerCoreImpl({
       setAnnouncedVoiceHeadline("");
       return undefined;
     }
-    const headline = voiceAuraStateHeadline(voiceAura.state);
+    const headline = voiceAuraStateHeadline(voiceAura.state, t);
     const timer = setTimeout(() => {
       setAnnouncedVoiceHeadline(headline);
     }, DIALOG_ANNOUNCE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [voiceAura.active, voiceAura.state]);
+  }, [voiceAura.active, voiceAura.state, t]);
   const enterVoiceDialog = useCallback(() => {
     if (!voiceDialogAvailable) {
       return;
@@ -6111,6 +6125,18 @@ function RetrievedMemoryCard({
   );
 }
 
+function emptyMemoryMessage(
+  context: ConversationMemoryResultWire["context"],
+  t: I18nTranslate,
+): string {
+  const evidence = context.lexicalEvidence;
+  if (evidence !== undefined && evidence.poolSize > 0 && evidence.floorDrops > 0) {
+    if (evidence.queryWordGap === "common-only") return t("chat.memory.commonTopic");
+    if (evidence.queryWordGap === "no-topic") return t("chat.memory.missingTopic");
+  }
+  return t("chat.memory.noneRetrieved");
+}
+
 function MemoryContextDetails({
   context,
   t,
@@ -6137,7 +6163,7 @@ function MemoryContextDetails({
           ))}
         </section>
       ) : (
-        <p className="chat-memory-summary">{t("chat.memory.noneRetrieved")}</p>
+        <p className="chat-memory-summary">{emptyMemoryMessage(context, t)}</p>
       )}
       {profile !== undefined && (profile.entries.length > 0 || (profile.droppedCount ?? 0) > 0) ? (
         <StandingMemoryProfile profile={profile} t={t} />

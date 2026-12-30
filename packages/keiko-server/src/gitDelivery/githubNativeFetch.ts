@@ -1,6 +1,6 @@
+import { makeTempDirectory, lendTempDirectories } from "@oscharko-dev/keiko-security";
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -115,7 +115,16 @@ function nativeFetchRunner({
         for (const [name, value] of Object.entries(environment)) {
           if (value !== undefined) env[name] = value;
         }
-        return spawn(command, args, { cwd, env, shell: false, windowsHide: true, detached: false });
+        const record = lendTempDirectories([cwd, ...args]);
+        const child = spawn(command, args, {
+          cwd,
+          env,
+          shell: false,
+          windowsHide: true,
+          detached: false,
+        });
+        record(child.pid);
+        return child;
       },
       transport,
     ),
@@ -243,7 +252,7 @@ function stoppedFetch(
 async function fetchScratch(scope: GitHubNativeFetchOptions): Promise<string | undefined> {
   try {
     return scope.scratchRoot === undefined
-      ? await mkdtemp(join(tmpdir(), "keiko-github-fetch-"))
+      ? makeTempDirectory("keiko-github-fetch-")
       : await makeGitHubFetchScratch(scope.scratchRoot);
   } catch (error) {
     recordFetchFailure(scope, "scratch-unavailable", error);

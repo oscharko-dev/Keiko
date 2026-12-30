@@ -41,6 +41,8 @@ export const ERROR_TEXT_EN_MESSAGES = {
     "The Jira Pod bound to this chat is no longer available. Choose a Jira Pod again.",
   "chat.error.jiraPodUnavailable.remediation":
     "Open the Connectors menu above the conversation and switch on a Jira Pod, then send your message again.",
+  "chat.error.jiraSignInCheck.title": "Keiko could not confirm your Jira sign-in",
+  "chat.error.jiraSignInCheck.message": "Open Knowledge Pods and verify the Jira connection.",
   "chat.error.jiraPodVerification.title": "Jira Pod needs verification",
   "chat.error.jiraPodVerification.message":
     "The Jira Pod must be verified again before this chat can use it. Verify it in the Knowledge Pods window.",

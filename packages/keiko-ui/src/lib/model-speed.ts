@@ -189,10 +189,23 @@ export function modelSpeedLevel(
   return plainLevel(rate, thresholds);
 }
 
-/** A rate as people read it: one decimal below ten, whole numbers above. */
-export function formatTokensPerSecond(rate: number, locale: string): string {
+/** Usually one decimal below ten and whole numbers above. Keep threshold crossings visible. */
+export function formatTokensPerSecond(
+  rate: number,
+  locale: string,
+  thresholds?: ModelSpeedThresholds,
+): string {
+  const digits = rate < 10 ? 1 : 0;
+  // Rounding must not move the measured value across a boundary printed alongside it.
+  let precision = digits;
+  if (thresholds !== undefined) {
+    const level = plainLevel(rate, thresholds);
+    while (precision < 15 && plainLevel(Number(rate.toFixed(precision)), thresholds) !== level) {
+      precision += 1;
+    }
+  }
   return new Intl.NumberFormat(locale, {
-    maximumFractionDigits: rate < 10 ? 1 : 0,
+    maximumFractionDigits: precision,
     minimumFractionDigits: 0,
   }).format(rate);
 }

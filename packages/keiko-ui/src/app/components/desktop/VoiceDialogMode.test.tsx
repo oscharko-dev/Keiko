@@ -56,6 +56,7 @@ describe("VoiceDialogMode in German", () => {
     try {
       const turn = (listening: boolean): ReactNode => (
         <I18nProvider>
+          <VoiceDialogSessionStatus state="muted" />
           <VoiceDialogModeSwitch active={false} onToggle={vi.fn()} />
           <VoiceDialogTurnControls
             listening={listening}
@@ -67,6 +68,9 @@ describe("VoiceDialogMode in German", () => {
         </I18nProvider>
       );
       const { rerender } = render(turn(false));
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Das Mikrofon im Sprachdialog ist stummgeschaltet.",
+      );
       expect(screen.getByRole("switch", { name: "Sprachdialogmodus" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Sprechen starten" })).toHaveTextContent(
         "Sprechen",

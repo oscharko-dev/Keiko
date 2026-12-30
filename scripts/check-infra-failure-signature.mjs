@@ -110,7 +110,7 @@ const MAX_RUN_ATTEMPTS = 3;
 // one attempt at a time, up to this many.
 const MAX_SWEPT_TAG_BUILD_ATTEMPTS = 8;
 
-// The tag of a stable release build, the only portable build that is re-run.
+// The tag of a stable release build, the only portable build that can reuse stages.
 const STABLE_TAG = /^v\d+\.\d+\.\d+$/u;
 
 // Seeded from the 2026-07-25 incident payloads committed under
@@ -253,13 +253,55 @@ function isDevRehearsal(run) {
   );
 }
 
-/**
- * A dispatch is somebody's experiment, may read the live npm registry, and its author is watching it.
- * Of the portable builds only the two push builds count: a stable tag and the dev rehearsal.
- */
-function isExcludedRun(workflowPath, run) {
+function portablePull(run) {
+  return run.path === PORTABLE_ASSETS_WORKFLOW_PATH && run.event === "pull_request";
+}
+
+function sameRepositoryPull(run) {
+  const repository = run.repository?.full_name;
+  const pulls = run.pull_requests;
+  return (
+    REPOSITORY_SLUG.test(repository ?? "") &&
+    run.head_repository?.full_name === repository &&
+    Array.isArray(pulls) &&
+    pulls.length === 1 &&
+    Number.isSafeInteger(pulls[0]?.number) &&
+    pulls[0].number > 0
+  );
+}
+
+// Only the native release matrix can make a PR eligible. An executed report joins the
+// measurements. A missing Linux runner, a Windows failure or a failed attestation stays red.
+function missingMacOnly(observation) {
+  const { run, jobs, jobsTotal } = observation;
+  if (!sameRepositoryPull(run)) return false;
+  if (run.conclusion !== "failure" || !Array.isArray(jobs) || jobsTotal !== jobs.length)
+    return false;
+  return jobs.filter(isFailedJob).every((job) => missingMacOrReport(job, observation));
+}
+
+const PACKAGE_REPORT = "Report release PR packages";
+
+function missingMacOrReport(job, observation) {
+  if (job?.name === PACKAGE_REPORT) {
+    if (!Array.isArray(job.steps) || job.conclusion !== "failure") return false;
+    const failures = job.steps.filter((step) => step?.conclusion === "failure");
+    return (
+      failures.length === 1 && failures[0].name === "Check both Mac package uploads in this attempt"
+    );
+  }
+  if (!isRecord(job)) return false;
+  return (
+    /^Stage and smoke portable asset \(macos-(?:arm64|x64)\)$/u.test(job.name) &&
+    matchedInfraSignature(annotationsOf(observation, job)) === "runner-not-acquired"
+  );
+}
+
+function isExcludedRun(workflowPath, observation) {
+  const { run } = observation;
   if (run.event === "workflow_dispatch") return true;
   if (workflowPath !== PORTABLE_ASSETS_WORKFLOW_PATH) return false;
+  if (portablePull(run)) return !missingMacOnly(observation);
   const branch = String(run.head_branch);
   return run.event !== "push" || !(STABLE_TAG.test(branch) || branch === "dev");
 }
@@ -271,8 +313,8 @@ function laneRejection({ workflowPath, runAttempt }, observation) {
   if (!RERUN_ELIGIBLE_WORKFLOW_PATHS.has(workflowPath)) {
     return { classification: EXCLUDED_LANE, reason: "workflow file path is not on the allowlist" };
   }
-  if (isExcludedRun(workflowPath, observation.run)) {
-    return { classification: EXCLUDED_LANE, reason: "a dispatched run is not re-run" };
+  if (isExcludedRun(workflowPath, observation)) {
+    return { classification: EXCLUDED_LANE, reason: "the event is outside the retry scope" };
   }
   // Usually somebody re-ran it before this observer started; the completion of that attempt decides.
   if (observation.run.status !== "completed") {
@@ -305,13 +347,18 @@ function annotationsOf(observation, job) {
   return isRecord(job) ? map[String(job.id)] : undefined;
 }
 
+function joinsResults(run, job) {
+  if (portablePull(run)) return job?.name === PACKAGE_REPORT;
+  return isAggregateJob(run.path, job?.name);
+}
+
 function classifyJobs(run, observation) {
   const jobs = completeJobList(observation);
   if (jobs === undefined) return decisionFor(GENUINE, "job list is missing or incomplete", run);
   const failed = jobs.filter(isFailedJob);
   // An aggregate that itself got no runner is judged like every other job: it reported nothing.
   const measuring = failed.filter(
-    (job) => !isAggregateJob(run.workflowPath, job?.name) || (executedStepCount(job) ?? 0) === 0,
+    (job) => !joinsResults(observation.run, job) || (executedStepCount(job) ?? 0) === 0,
   );
   const infra = measuring
     .map((job) => classifyJob(job, annotationsOf(observation, job)))
@@ -415,13 +462,27 @@ export function checkRunIdOf(job) {
   return String(job.id);
 }
 
+function matchesPortablePull(pull, run, repository) {
+  return (
+    pull.number === run.pull_requests[0].number &&
+    pull.head.repo?.full_name === repository &&
+    pull.base?.ref === "dev" &&
+    typeof run.head_branch === "string" &&
+    run.head_branch.length > 0 &&
+    pull.head.ref === run.head_branch
+  );
+}
+
 function hasOpenPullRequest(run, repository, request) {
   const head = String(run.head_sha);
   if (!COMMIT_SHA.test(head)) return false;
+  if (portablePull(run) && run.repository.full_name !== repository) return false;
   const pulls = request(`repos/${repository}/commits/${head}/pulls?per_page=100`);
-  return (
-    Array.isArray(pulls) && pulls.some((pull) => pull?.state === "open" && pull.head?.sha === head)
-  );
+  if (!Array.isArray(pulls)) return false;
+  return pulls.some((pull) => {
+    if (pull?.state !== "open" || pull.head?.sha !== head) return false;
+    return !portablePull(run) || matchesPortablePull(pull, run, repository);
+  });
 }
 
 /** Whether no later run of the same workflow exists for the same event, branch or tag and repository. */

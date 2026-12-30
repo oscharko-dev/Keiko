@@ -19,6 +19,7 @@ export const CODING_PERFORMANCE_TOOLCHAIN_PATHS = Object.freeze([
   "scripts/lib/git-changed-paths.mjs",
   "scripts/lib/host-executable.mjs",
   "scripts/lib/is-main-module.mjs",
+  "scripts/lib/measurement-host.mjs",
   "scripts/lib/json.mjs",
   "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional/_support.ts",
   "packages/keiko-server/src/coding-app-session/_support.ts",

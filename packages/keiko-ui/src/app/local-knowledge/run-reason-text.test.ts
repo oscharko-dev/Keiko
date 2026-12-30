@@ -30,6 +30,8 @@ describe("runErrorText", () => {
 
 describe("the codes a run or a document ends with", () => {
   it.each([
+    "PDF_BROKEN",
+    "ENOSPC",
     "INDEXING_INTERNAL_ERROR",
     "INTERNAL_ERROR",
     "ENCRYPTED_PDF",

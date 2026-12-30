@@ -11,12 +11,17 @@ import type {
   CodingSafeActivityToolText,
 } from "@oscharko-dev/keiko-contracts";
 import { codingSafeActivityStateFailureOrigin } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import { useLocale } from "@/lib/i18n";
+import { translateErrorText } from "../../format-error-i18n";
 import { Icons } from "../../Icons";
+import { JiraSignInCheck } from "../../JiraPodWait";
+import { jiraSignInCheck } from "../../jira-read-verification";
 
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { completeDiffText } from "./codingWorkbenchToolSubject";
 import { DiffBlockView } from "./CodingWorkbenchRichContent";
 import { CopyButton, CopyFrame, type CopySubject } from "../../copy/CopyButton";
+import jiraStyles from "./CodingWorkbenchJiraRead.module.css";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 // A tool row says what happened and who caused it: the command it ran, where a failure came from
@@ -42,6 +47,16 @@ export function opensWithFailure(origin: CodingSafeActivityToolFailureOrigin | u
   return origin !== undefined && origin !== "cancelled";
 }
 
+function JiraVerificationLabel(): ReactNode {
+  const locale = useLocale();
+  return (
+    <span className={jiraStyles.cmpVerification}>
+      <Icons.alert size={14} />
+      {translateErrorText(locale, "chat.error.jiraPodVerification.title")}
+    </span>
+  );
+}
+
 /** The short label at the end of a failed row: who caused it, and how often it failed already. */
 export function ToolFailureLabel({
   tool,
@@ -52,6 +67,7 @@ export function ToolFailureLabel({
   readonly origin: CodingSafeActivityToolFailureOrigin;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  if (jiraSignInCheck(tool)) return <JiraVerificationLabel />;
   const repeated = tool.presentation?.failureCount ?? 1;
   return (
     <span className={styles.cmpToolFailureLabels}>
@@ -131,6 +147,7 @@ export function ToolFailureExplanation({
   readonly origin: CodingSafeActivityToolFailureOrigin;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  if (jiraSignInCheck(tool)) return <JiraSignInCheck />;
   const cause = tool.presentation?.refusalCause;
   const causeText =
     cause === undefined ? undefined : t(`codingWorkbench.activity.refusalCause.${cause}`);
@@ -230,6 +247,23 @@ function editFailureLead(
   return t(`codingWorkbench.activity.editRefusal.${facts.refusalReason}`);
 }
 
+export function isRefusedEdit(tool: CodingSafeActivityTool): boolean {
+  return (
+    tool.presentation?.failureOrigin === "keiko-refused" &&
+    tool.presentation.refusalReason !== undefined
+  );
+}
+
+/** Folded edits keep the guidance of the opened step without fetching its body. */
+export function foldedEditGuidance(
+  tool: CodingSafeActivityTool,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  const facts = tool.presentation;
+  if (facts === undefined || !isRefusedEdit(tool)) return undefined;
+  return namedFileLead(tool, t) ?? editFailureLead(facts, t);
+}
+
 function failureLead(
   tool: CodingSafeActivityTool,
   origin: CodingSafeActivityToolFailureOrigin,
@@ -269,6 +303,9 @@ export function ToolTextDetail({
     return <p className={styles.cmpToolHint}>{t("codingWorkbench.activity.detailOmitted")}</p>;
   }
   if (facts === undefined) return null;
+  if (jiraSignInCheck(tool)) {
+    return <TechnicalToolDetails tool={tool} t={t} structuredOutput includeError />;
+  }
   const outputInDetails = isStructuredOutput(facts.output);
   return (
     <>
@@ -281,15 +318,7 @@ export function ToolTextDetail({
           t={t}
         />
       )}
-      {facts.errorText === undefined ? null : (
-        <ToolTextBlock
-          label={t("codingWorkbench.activity.agentMessage")}
-          what="message"
-          text={facts.errorText.text}
-          truncated={facts.errorText.truncated}
-          t={t}
-        />
-      )}
+      <ToolErrorMessage tool={tool} t={t} />
       {facts.output === undefined || outputInDetails ? null : (
         <ToolOutputBlock tool={tool} output={facts.output} fullDiff={fullDiff} t={t} />
       )}
@@ -323,20 +352,42 @@ function isStructuredOutput(output: CodingSafeActivityToolOutput | undefined): b
   }
 }
 
+function ToolErrorMessage({
+  tool,
+  t,
+}: {
+  readonly tool: CodingSafeActivityTool;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const error = tool.presentation?.errorText;
+  return error === undefined ? null : (
+    <ToolTextBlock
+      label={t("codingWorkbench.activity.agentMessage")}
+      what="message"
+      text={error.text}
+      truncated={error.truncated}
+      t={t}
+    />
+  );
+}
+
 function TechnicalToolDetails({
   tool,
   t,
   structuredOutput,
+  includeError = false,
 }: {
   readonly tool: CodingSafeActivityTool;
   readonly t: CodingWorkbenchTranslate;
   readonly structuredOutput: boolean;
+  readonly includeError?: boolean;
 }): ReactNode {
   const { input, output } = tool.presentation ?? {};
-  if (input === undefined && !structuredOutput) return null;
+  if (input === undefined && !structuredOutput && !includeError) return null;
   return (
     <details className={styles.cmpToolDetails}>
       <summary>{t("codingWorkbench.activity.technicalDetails")}</summary>
+      {includeError ? <ToolErrorMessage tool={tool} t={t} /> : null}
       {input === undefined ? null : (
         <ToolTextBlock
           label={t("codingWorkbench.activity.input")}

@@ -220,12 +220,15 @@ export interface MemoryRetrievalRequest {
   // exemption, because standing facts reach every answer through the standing profile instead.
   // Without it, the long-standing permissive floor applies (workflows, the memory context route).
   readonly strictRelevanceFloor?: boolean;
-  /** Coding recall reads a decision's reason and requires scored records to clear the semantic floor. */
-  readonly strictRelevanceProfile?: "coding" | undefined;
+  /**
+   * Chat protects earlier values at every history size. Coding reads decision reasons and checks
+   * scored records against the semantic floor.
+   */
+  readonly strictRelevanceProfile?: "chat" | "coding" | undefined;
   /**
    * How often the person's own messages state the question's words (#4841). A word most of them
-   * state names no topic; with too few messages a shared word alone is no evidence under the strict
-   * floor. Absent, only the weighed memories decide which words are common.
+   * state names no topic; Chat starts with the vault pool and requires corroboration
+   * from 20 through 49 messages. Chat needs a valid count for lexical recall. Other callers can omit counts.
    */
   readonly wordBackground?: MemoryWordBackground | undefined;
   /** Informative words a memory must share with the question under the strict floor; default 1. */
@@ -338,6 +341,8 @@ export interface MemoryRetrievalResult {
   readonly lexicalEvidence?: {
     readonly poolSize: number;
     readonly commonQueryWords: number;
+    /** Absent when a topic word remains or the caller supplied no query text. */
+    readonly queryWordGap?: "no-topic" | "common-only";
     readonly floorDrops: number;
   };
   readonly contextBlock: MemoryContextBlock;

@@ -1,16 +1,15 @@
+import { makeTempDirectory } from "@oscharko-dev/keiko-security";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
   lstatSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { BackendAvailability } from "@oscharko-dev/keiko-sandbox";
 import { isWithinWorkspace, type WorkspaceFs } from "@oscharko-dev/keiko-workspace";
@@ -226,7 +225,7 @@ function strictBubblewrapProbe(backend: ApprovedDebugArtifact, runtime: string):
 }
 
 function privateQualificationRuntime(): string {
-  const supplied = mkdtempSync(join(tmpdir(), "keiko-dap-qualification-"));
+  const supplied = makeTempDirectory("keiko-dap-qualification-");
   try {
     chmodSync(supplied, 0o700);
     const runtime = realpathSync(supplied);

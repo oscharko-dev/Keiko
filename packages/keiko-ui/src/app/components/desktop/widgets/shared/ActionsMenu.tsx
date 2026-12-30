@@ -8,11 +8,9 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type Dispatch,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
-  type SetStateAction,
 } from "react";
 import { Icons } from "../../Icons";
 import { Button, type ButtonProps } from "./Button";
@@ -56,9 +54,28 @@ function useListSide(menu: RefObject<HTMLDivElement | null>): "start" | "end" {
   const [side, setSide] = useState<"start" | "end">("end");
   useLayoutEffect(() => {
     const list = menu.current;
-    if (list === null) return;
-    const frame = list.closest(".window")?.getBoundingClientRect().left ?? 0;
-    if (list.getBoundingClientRect().left < frame) setSide("start");
+    const frame = list?.closest(".window");
+    const anchor = list?.parentElement;
+    if (!list || !anchor || !frame) return;
+    const fit = (): void => {
+      const bounds = frame.getBoundingClientRect();
+      if (bounds.width <= 0) return;
+      list.style.setProperty("--actions-frame", `${bounds.width}px`);
+      const trigger = anchor.getBoundingClientRect();
+      const width = list.getBoundingClientRect().width;
+      const start = trigger.right - width < bounds.left && trigger.left + width <= bounds.right;
+      setSide(start ? "start" : "end");
+      // A wrapped trigger can leave too little room on either side. Slide only the excess.
+      const left = start ? trigger.left : trigger.right - width;
+      const clamped = Math.max(bounds.left, Math.min(left, bounds.right - width));
+      list.style.translate = `${clamped - left}px`;
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(frame);
+    observer.observe(list);
+    return (): void => observer.disconnect();
   }, [menu]);
   return side;
 }
@@ -187,7 +204,7 @@ function MenuList({
 function useActionsMenuState(): {
   readonly id: string;
   readonly open: boolean;
-  readonly setOpen: Dispatch<SetStateAction<boolean>>;
+  readonly show: (index: number) => void;
   readonly root: RefObject<HTMLDivElement | null>;
   readonly trigger: RefObject<HTMLButtonElement | null>;
   readonly menu: RefObject<HTMLDivElement | null>;
@@ -195,17 +212,18 @@ function useActionsMenuState(): {
   readonly onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
 } {
   const id = useId();
-  const [open, setOpen] = useState(false);
+  const [initialIndex, show] = useState<number | null>(null);
+  const open = initialIndex !== null;
   const root = useRef<HTMLDivElement | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const menu = useRef<HTMLDivElement | null>(null);
-  const close = useRef((): void => setOpen(false)).current;
+  const close = useRef((): void => show(null)).current;
   useOutsideClose(open, root, close);
   useEffect(() => {
-    if (open) menuItems(menu.current)[0]?.focus();
-  }, [open]);
+    if (initialIndex !== null) menuItems(menu.current).at(initialIndex)?.focus();
+  }, [initialIndex]);
   const onKeyDown = useMenuKeys(menu, trigger, close);
-  return { id, open, setOpen, root, trigger, menu, close, onKeyDown };
+  return { id, open, show, root, trigger, menu, close, onKeyDown };
 }
 
 export interface ActionsMenuCount {
@@ -235,18 +253,7 @@ function menuBadge(
   };
 }
 
-/** The row menu. It has one size, the small control, so it never makes its row taller. */
-export function ActionsMenu({
-  label,
-  items,
-  disabled,
-  working = false,
-  testId,
-  trigger: triggerContent,
-  triggerClassName,
-  triggerVariant,
-  count,
-}: {
+interface ActionsMenuProps {
   readonly label: string;
   readonly items: readonly ActionsMenuItem[];
   readonly disabled: boolean;
@@ -260,8 +267,27 @@ export function ActionsMenu({
   readonly triggerVariant?: ButtonProps["variant"];
   /** How much waits behind the menu, shown on the "⋯" trigger; the description says what. */
   readonly count?: ActionsMenuCount | undefined;
-}): ReactNode {
-  const { id, open, setOpen, root, trigger, menu, close, onKeyDown } = useActionsMenuState();
+}
+
+/** The row menu. It has one size, the small control, so it never makes its row taller. */
+export function ActionsMenu({
+  label,
+  items,
+  disabled,
+  working = false,
+  testId,
+  trigger: triggerContent,
+  triggerClassName,
+  triggerVariant,
+  count,
+}: ActionsMenuProps): ReactNode {
+  const { id, open, show, root, trigger, menu, close, onKeyDown } = useActionsMenuState();
+  const openWithArrow = (event: KeyboardEvent<HTMLButtonElement>): void => {
+    if (disabled || working || open) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    show(event.key === "ArrowUp" ? -1 : 0);
+  };
   const badge = menuBadge(id, count);
   const list = open ? (
     <MenuList {...{ id, label, items, menu, onKeyDown, close, trigger }} />
@@ -279,7 +305,8 @@ export function ActionsMenu({
         disabled={disabled}
         working={working}
         testId={testId}
-        onToggle={() => setOpen((value) => !value && !working)}
+        onKeyDown={openWithArrow}
+        onToggle={() => (open || working ? close() : show(0))}
         describedBy={badge.describedBy}
       />
       {badge.mark}
@@ -297,6 +324,7 @@ interface TriggerProps {
   readonly working: boolean;
   readonly testId: string | undefined;
   readonly onToggle: () => void;
+  readonly onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
   readonly describedBy?: string | undefined;
 }
 
@@ -325,6 +353,7 @@ function MenuTrigger({
     "aria-busy": props.working || undefined,
     disabled: props.disabled,
     onClick: props.onToggle,
+    onKeyDown: props.onKeyDown,
   } as const;
   return variant === undefined ? (
     <button {...button}>{content}</button>
@@ -344,6 +373,7 @@ function DotsTrigger({
   working,
   testId,
   onToggle,
+  onKeyDown,
   describedBy,
 }: TriggerProps): ReactNode {
   return (
@@ -361,6 +391,7 @@ function DotsTrigger({
       working={working}
       data-testid={testId}
       onClick={onToggle}
+      onKeyDown={onKeyDown}
     >
       <DotsIcon size={16} />
     </Button>

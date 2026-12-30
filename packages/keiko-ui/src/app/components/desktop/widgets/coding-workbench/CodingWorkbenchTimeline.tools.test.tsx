@@ -12,6 +12,8 @@ import type { CodingSafeActivityToolPresentation } from "@oscharko-dev/keiko-con
 import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import { getCodingAppSessionToolDetail } from "@/lib/coding-app-session-channel-api";
+import * as toolDetails from "@/lib/useCodingWorkbenchToolDetails";
+import { toolDetailKey } from "@/lib/codingWorkbenchToolDetailReader";
 import { Timeline } from "./CodingWorkbenchTimeline";
 import { toolGroupSummary } from "./CodingWorkbenchToolDetail";
 import { TOOL_DETAIL_READ_CONCURRENCY } from "@/lib/codingWorkbenchToolDetailReader";
@@ -111,6 +113,314 @@ afterEach(() => {
   cleanup();
   detailRequest.mockReset();
   window.localStorage.removeItem(I18N_STORAGE_KEY);
+});
+
+// A refusal origin identifies who stopped the step. Only the closed cause names the remedy.
+// The expected sentences are independent of the translator used to render the row.
+const REFUSED_EDITS = [
+  {
+    cause: "DIRTY",
+    facts: { refusalReason: "DIRTY" },
+    en: "The file has unsaved changes. Save it before continuing.",
+    de: "Die Datei enthält ungespeicherte Änderungen. Speichere sie, bevor du fortfährst.",
+  },
+  {
+    cause: "VERSION_MISMATCH",
+    facts: { refusalReason: "VERSION_MISMATCH" },
+    en: "The file changed since the last read. Ask the agent to read it again.",
+    de: "Die Datei hat sich seit dem Lesen geändert. Bitte den Agenten, sie erneut zu lesen.",
+  },
+  {
+    cause: "CONTENT_HASH_MISMATCH",
+    facts: { refusalReason: "CONTENT_HASH_MISMATCH" },
+    en: "The file changed since the last read. Ask the agent to read it again.",
+    de: "Die Datei hat sich seit dem Lesen geändert. Bitte den Agenten, sie erneut zu lesen.",
+  },
+  {
+    cause: "NO_ACTIVE_SESSION",
+    facts: { refusalReason: "NO_ACTIVE_SESSION" },
+    en: "No Workbench is connected for this run. Reopen this task and keep it open.",
+    de: "Für diesen Lauf ist keine Workbench verbunden. Öffne diese Aufgabe erneut und lass sie geöffnet.",
+  },
+  {
+    cause: "NO_ACTIVE_BRIDGE",
+    facts: { refusalReason: "NO_ACTIVE_BRIDGE" },
+    en: "The Workbench disconnected. Reopen this task and keep it open.",
+    de: "Die Verbindung zur Workbench wurde getrennt. Öffne diese Aufgabe erneut und lass sie geöffnet.",
+  },
+  {
+    cause: "OUT_OF_SCOPE",
+    facts: { refusalReason: "OUT_OF_SCOPE" },
+    en: "This task cannot change the file. Check the selected folder and permissions.",
+    de: "Diese Aufgabe darf die Datei nicht ändern. Prüfe Ordner und Berechtigungen.",
+  },
+  {
+    cause: "POLICY_DENIED",
+    facts: { refusalReason: "POLICY_DENIED" },
+    en: "Keiko blocked this edit. Check the task permissions.",
+    de: "Keiko hat diese Änderung blockiert. Prüfe die Berechtigungen der Aufgabe.",
+  },
+  {
+    cause: "APPROVAL_REQUIRED",
+    facts: { refusalReason: "APPROVAL_REQUIRED" },
+    en: "This edit needs approval. Request a new proposal for review.",
+    de: "Diese Änderung braucht deine Freigabe. Fordere einen neuen Vorschlag zur Prüfung an.",
+  },
+  {
+    cause: "QUEUE_FULL",
+    facts: { refusalReason: "QUEUE_FULL" },
+    en: "The review queue is full. Finish the pending reviews first.",
+    de: "Die Warteschlange ist voll. Schließe zuerst die offenen Prüfungen ab.",
+  },
+  {
+    cause: "LIMIT_EXCEEDED",
+    facts: { refusalReason: "LIMIT_EXCEEDED" },
+    en: "The edit was too large. Request smaller changes.",
+    de: "Die Änderung war zu groß. Bitte um kleinere Änderungen.",
+  },
+  {
+    cause: "DUPLICATE_ACTION",
+    facts: { refusalReason: "DUPLICATE_ACTION" },
+    en: "This edit was already requested. Check the earlier result.",
+    de: "Diese Änderung wurde bereits angefordert. Prüfe das frühere Ergebnis.",
+  },
+  {
+    cause: "MUTATION_IN_FLIGHT",
+    facts: { refusalReason: "MUTATION_IN_FLIGHT" },
+    en: "Another edit is pending. Wait for its result.",
+    de: "Eine andere Änderung steht noch aus. Warte auf ihr Ergebnis.",
+  },
+  {
+    cause: "REDIRECT_BLOCKED",
+    facts: { refusalReason: "REDIRECT_BLOCKED" },
+    en: "Keiko blocked a redirect from the editor. Check the files before continuing.",
+    de: "Keiko hat eine Umleitung des Editors blockiert. Prüfe die Dateien, bevor du fortfährst.",
+  },
+  {
+    cause: "WORKSPACE_ACCESS_LOST",
+    facts: { refusalReason: "WORKSPACE_ACCESS_LOST" },
+    en: "Keiko lost access to the folder. Reconnect it to continue.",
+    de: "Keiko hat den Zugriff auf den Arbeitsordner verloren. Verbinde ihn erneut.",
+  },
+  {
+    cause: "FILE_NOT_UTF8",
+    facts: { refusalReason: "FILE_NOT_UTF8" },
+    en: "The file was left unchanged because it is not saved as UTF-8 text. Check its encoding.",
+    de: "Die Datei blieb unverändert. Prüfe, ob sie als UTF-8-Text gespeichert ist.",
+  },
+  {
+    cause: "ci-observation-required",
+    facts: { refusalReason: "ci-observation-required" },
+    en: "This change needs the latest CI result. Check that result first.",
+    de: "Diese Änderung erfordert das aktuelle CI-Ergebnis. Prüfe zuerst dieses Ergebnis.",
+  },
+  {
+    cause: "EDIT_IDENTITY_MISMATCH",
+    facts: { refusalReason: "EDIT_IDENTITY_MISMATCH" },
+    en: "The edit did not match this run or session. Reopen this task.",
+    de: "Die Änderung passt nicht zum Lauf oder zur Sitzung. Öffne diese Aufgabe erneut.",
+  },
+  {
+    cause: "EDIT_LEASE_REFUSED",
+    facts: { refusalReason: "EDIT_LEASE_REFUSED" },
+    en: "Write permission was missing. Check this task's permissions.",
+    de: "Die Schreibfreigabe fehlte. Prüfe die Berechtigungen der Aufgabe.",
+  },
+  {
+    cause: "EDIT_WORKSPACE_UNAVAILABLE",
+    facts: { refusalReason: "EDIT_WORKSPACE_UNAVAILABLE" },
+    en: "The workspace folder is unavailable. Reconnect it to continue.",
+    de: "Der Arbeitsordner ist nicht verfügbar. Verbinde ihn erneut.",
+  },
+  {
+    cause: "EDIT_OUTSIDE_WORKSPACE",
+    facts: { refusalReason: "EDIT_OUTSIDE_WORKSPACE" },
+    en: "The file is outside the workspace. Check the selected folder.",
+    de: "Die Datei liegt außerhalb des Arbeitsbereichs. Prüfe den gewählten Ordner.",
+  },
+  {
+    cause: "EDIT_REVIEW_REQUIRED",
+    facts: { refusalReason: "EDIT_REVIEW_REQUIRED" },
+    en: "The change needs approval and was not queued. Request a new proposal for review.",
+    de: "Die Änderung braucht deine Freigabe und liegt noch nicht zur Prüfung vor. Fordere einen neuen Vorschlag an.",
+  },
+  {
+    cause: "EDIT_WRITE_BUSY",
+    facts: { refusalReason: "EDIT_WRITE_BUSY" },
+    en: "Another change is still being written. Wait for it to finish.",
+    de: "Eine andere Änderung wird noch gespeichert. Warte, bis sie fertig ist.",
+  },
+  {
+    cause: "EDIT_VALIDATION_FAILED",
+    facts: { refusalReason: "EDIT_VALIDATION_FAILED" },
+    en: "The final check rejected the edit. Review the current files.",
+    de: "Die letzte Prüfung hat die Änderung abgelehnt. Prüfe die aktuellen Dateien.",
+  },
+  {
+    cause: "EDIT_LEASE_ROLLED_BACK",
+    facts: { refusalReason: "EDIT_LEASE_ROLLED_BACK" },
+    en: "Write permission ended. Keiko restored the files. Check access.",
+    de: "Die Schreibfreigabe endete. Keiko hat die Dateien wiederhergestellt. Prüfe den Zugriff.",
+  },
+  {
+    cause: "workspace-access-lost",
+    facts: { refusalReason: "EDIT_PREPARE_FAILED", editPrepareCause: "workspace-access-lost" },
+    en: "Keiko lost access to the folder. Reconnect it to continue.",
+    de: "Keiko hat den Zugriff auf den Arbeitsordner verloren. Verbinde ihn erneut.",
+  },
+  {
+    cause: "guard-denied",
+    facts: { refusalReason: "EDIT_PREPARE_FAILED", editPrepareCause: "guard-denied" },
+    en: "This run can no longer edit files. Check its permissions.",
+    de: "Dieser Lauf darf keine Dateien mehr ändern. Prüfe seine Berechtigungen.",
+  },
+  {
+    cause: "binding-unavailable",
+    facts: { refusalReason: "EDIT_PREPARE_FAILED", editPrepareCause: "binding-unavailable" },
+    en: "Keiko could not link the edit to this run and workspace. Reopen this task.",
+    de: "Keiko konnte die Änderung diesem Lauf und Arbeitsbereich nicht zuordnen. Öffne diese Aufgabe erneut.",
+  },
+  {
+    cause: "editor-context-unavailable",
+    facts: { refusalReason: "EDIT_PREPARE_FAILED", editPrepareCause: "editor-context-unavailable" },
+    en: "Keiko could not link the edit to this run and workspace. Reopen this task.",
+    de: "Keiko konnte die Änderung diesem Lauf und Arbeitsbereich nicht zuordnen. Öffne diese Aufgabe erneut.",
+  },
+  {
+    cause: "lease-unavailable",
+    facts: { refusalReason: "EDIT_PREPARE_FAILED", editPrepareCause: "lease-unavailable" },
+    en: "Keiko could not obtain write permission. Check this task's permissions.",
+    de: "Keiko erhielt keine Schreibfreigabe. Prüfe die Berechtigungen der Aufgabe.",
+  },
+  {
+    cause: "unsupported-platform",
+    facts: {
+      refusalReason: "EDIT_PREPARE_FAILED",
+      editPrepareCause: "replacement-read-failed",
+      editReadReason: "unsupported-platform",
+    },
+    en: "The file reader does not support this platform. Check the file manually.",
+    de: "Der Dateizugriff wird auf diesem System nicht unterstützt. Prüfe die Datei manuell.",
+  },
+  {
+    cause: "workspace-unavailable",
+    facts: {
+      refusalReason: "EDIT_PREPARE_FAILED",
+      editPrepareCause: "replacement-read-failed",
+      editReadReason: "workspace-unavailable",
+    },
+    en: "The folder is unavailable. Reconnect it to continue.",
+    de: "Der Arbeitsordner ist nicht verfügbar. Verbinde ihn erneut.",
+  },
+  {
+    cause: "artifact-unverified",
+    facts: {
+      refusalReason: "EDIT_PREPARE_FAILED",
+      editPrepareCause: "replacement-read-failed",
+      editReadReason: "artifact-unverified",
+    },
+    en: "Keiko could not verify the file reader. Check the installation.",
+    de: "Keiko konnte das Leseprogramm nicht überprüfen. Prüfe die Installation.",
+  },
+  {
+    cause: "busy",
+    facts: {
+      refusalReason: "EDIT_PREPARE_FAILED",
+      editPrepareCause: "replacement-read-failed",
+      editReadReason: "busy",
+    },
+    en: "The file reader was busy. Wait for the current read to finish.",
+    de: "Das Leseprogramm war ausgelastet. Warte, bis der Lesevorgang abgeschlossen ist.",
+  },
+  {
+    cause: "denied",
+    facts: {
+      refusalReason: "EDIT_PREPARE_FAILED",
+      editPrepareCause: "replacement-read-failed",
+      editReadReason: "denied",
+    },
+    en: "Read access to the file was denied. Check its permissions.",
+    de: "Der Lesezugriff auf die Datei wurde verweigert. Prüfe ihre Berechtigungen.",
+  },
+  {
+    cause: "not-text",
+    facts: {
+      refusalReason: "EDIT_PREPARE_FAILED",
+      editPrepareCause: "replacement-read-failed",
+      editReadReason: "not-text",
+    },
+    en: "The file is not UTF-8 text. Check its encoding.",
+    de: "Die Datei enthält keinen gültigen UTF-8-Text. Prüfe die Zeichenkodierung.",
+  },
+  {
+    cause: "too-large",
+    facts: {
+      refusalReason: "EDIT_PREPARE_FAILED",
+      editPrepareCause: "replacement-read-failed",
+      editReadReason: "too-large",
+    },
+    en: "The file exceeds the read limit. Check it manually.",
+    de: "Die Datei überschreitet das Leselimit. Prüfe sie manuell.",
+  },
+  {
+    cause: "unstable",
+    facts: {
+      refusalReason: "EDIT_PREPARE_FAILED",
+      editPrepareCause: "replacement-read-failed",
+      editReadReason: "unstable",
+    },
+    en: "The file changed during the read. Wait until saving finishes.",
+    de: "Die Datei hat sich beim Lesen geändert. Warte, bis sie gespeichert ist.",
+  },
+  {
+    cause: "postflight-refused",
+    facts: {
+      refusalReason: "EDIT_PREPARE_FAILED",
+      editPrepareCause: "replacement-read-failed",
+      editReadReason: "postflight-refused",
+    },
+    en: "The check after reading failed. Check the file and permissions.",
+    de: "Die Prüfung nach dem Lesen ist fehlgeschlagen. Prüfe die Datei und ihre Berechtigungen.",
+  },
+  {
+    cause: "preflight-refused",
+    facts: {
+      refusalReason: "EDIT_PREPARE_FAILED",
+      editPrepareCause: "replacement-read-failed",
+      editReadReason: "preflight-refused",
+    },
+    en: "The check before reading failed. Check the file and permissions.",
+    de: "Die Prüfung vor dem Lesen ist fehlgeschlagen. Prüfe die Datei und ihre Berechtigungen.",
+  },
+] as const;
+
+describe.each(["en", "de"] as const)("blocked edit guidance in %s", (locale) => {
+  it.each(REFUSED_EDITS)(
+    "keeps the reason and next action for $cause when folded",
+    async ({ facts, en, de }) => {
+      await loadLocaleMessages(locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      const container = renderTools([
+        {
+          callId: "refused-edit",
+          tool: "keiko_changeset_edit",
+          state: "failed",
+          occurredAt: AT,
+          presentation: { ...facts, failureOrigin: "keiko-refused" },
+        },
+      ]);
+      const entry = row(container, 0);
+      const text = locale === "en" ? en : de;
+      expect(entry.open).toBe(true);
+      expect(entry).toHaveTextContent(text);
+      expect(entry).not.toHaveTextContent(facts.refusalReason);
+      toggleToolRow(entry, false);
+      expect(entry.querySelector("summary")).toHaveTextContent(text);
+      toggleToolRow(entry, true);
+      expect(entry.querySelector("summary")).not.toHaveTextContent(text);
+      expect(entry).toHaveTextContent(text);
+    },
+  );
 });
 
 it.each(["en", "de"] as const)(
@@ -584,6 +894,30 @@ describe("a failed command's row", () => {
     );
   });
 
+  it("offers a fresh read when the held-call limit drops an open failure", () => {
+    const readToolDetail = vi.fn();
+    const cache = {
+      details: new Map([[toolDetailKey("run-1", "call-held"), { status: "failed" } as const]]),
+      readToolDetail,
+      cancelQueuedToolDetail: vi.fn(),
+      retryToolDetail: vi.fn(),
+    };
+    const hook = vi.spyOn(toolDetails, "useCodingWorkbenchToolDetails").mockReturnValue(cache);
+    try {
+      const feed = [shell("call-held", "failed", { detailOmitted: true, exitCode: 1 })];
+      const view = render(timelineWithTools(feed));
+      expect(screen.getByRole("button", { name: "Load again" })).toBeVisible();
+      hook.mockReturnValue({ ...cache, details: new Map() });
+      view.rerender(timelineWithTools(feed));
+      expect(readToolDetail).toHaveBeenCalledOnce();
+      fireEvent.click(screen.getByRole("button", { name: "Load again" }));
+      expect(readToolDetail).toHaveBeenLastCalledWith("run-1", "call-held", "failed");
+      expect(readToolDetail).toHaveBeenCalledTimes(2);
+    } finally {
+      hook.mockRestore();
+    }
+  });
+
   it("says a shed command is gone, and offers a retry when reading it failed", async () => {
     detailRequest.mockResolvedValueOnce({ schemaVersion: "1", detail: null });
     detailRequest.mockRejectedValueOnce(new Error("offline"));
@@ -981,6 +1315,26 @@ describe("tool rows name what they worked on", () => {
       summary.focus();
       expect(summary).toHaveFocus();
       expect.soft(within(summary).getByText(name)).toHaveAttribute("title", name);
+    }
+  });
+
+  it("distinguishes equal path tails in the title and focus text of each summary", () => {
+    const paths = ["/one/project/src/ui/Row.tsx", "C:\\two\\project\\src\\ui\\Row.tsx"];
+    const container = renderTools(
+      paths.map((filePath) =>
+        native(filePath.startsWith("/") ? "first" : "second", "edit", {
+          input: args({ filePath }),
+        }),
+      ),
+    );
+    for (const [index, path] of paths.entries()) {
+      const summary = row(container, index).querySelector("summary");
+      if (summary === null) throw new Error("Missing tool summary");
+      summary.focus();
+      expect(summary).toHaveFocus();
+      const subject = within(summary).getByTitle(path);
+      expect(within(subject).getByText("…/src/ui/Row.tsx")).toBeInTheDocument();
+      expect(within(subject).getByText(path)).toBeInTheDocument();
     }
   });
 

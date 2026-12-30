@@ -3077,7 +3077,7 @@ function AppShellInner(): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the signature covers id/type/minimized/max/z and workspaceLinkRevision covers cfg — every field Footer renders; geometry-only frames must keep the array identity
     [chromeWindowsSignature, workspaceLinkRevision],
   );
-  const { workbenchAttention, registerWorkbenchAttention, waitingWorkbenchId } =
+  const { workbenchAttention, registerWorkbenchAttention, waitingWorkbenchId, waitingWorkbenches } =
     useWorkbenchAttentionRegistry(active?.id);
   const wsContextValue: WsContextValue = useMemo(
     () => ({ active, winCount, registerWorkbenchAttention }),
@@ -3498,6 +3498,7 @@ function AppShellInner(): ReactNode {
                       <Footer
                         winCount={winCount}
                         windows={footerWindows}
+                        waitingWorkbenches={waitingWorkbenches}
                         windowPaletteOpen={windowPaletteOpen}
                         onToggleWindowPalette={toggleWindowPalette}
                         onSelectWindow={selectFooterWindow}

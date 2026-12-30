@@ -1538,6 +1538,48 @@ function journaledStore(): { store: Store; records: Map<string, WindowsPatchInte
   return { store, records };
 }
 
+it("keeps the durable edit and its cleanup receipt when releasing temporaries throws", () => {
+  const { root, info } = windowsWorkspace();
+  const { store, records } = journaledStore();
+  const settle = vi.fn();
+  const windows = store.windows;
+  if (windows === undefined) throw new Error("expected a Windows journal");
+  const forget = vi.fn(store.forget).mockImplementationOnce(() => {
+    throw new Error("temporary release failed");
+  });
+  const result = applyPatch(info, modifyFile, {
+    ...enabled,
+    cleanupStore: {
+      ...store,
+      forget,
+      windows: {
+        ...windows,
+        run(batch, publish, report) {
+          windows.run(
+            batch,
+            (afterCommit) => {
+              publish((finish) => {
+                afterCommit(() => {
+                  settle();
+                  finish();
+                });
+              });
+            },
+            report,
+          );
+        },
+      },
+    },
+  });
+  expect(result.cleanup?.storeFailureCount).toBe(1);
+  expect(settle).toHaveBeenCalledOnce();
+  expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("after\n");
+  // Only the absent temporary's reservation can survive the failed forget.
+  expect(records.size).toBe(1);
+  expect([...records.values()][0]?.writePid).toBeGreaterThan(0);
+  expect(retainedNames(root)).toEqual([]);
+});
+
 it("settles a journaled Windows change, creation and deletion without a leftover", () => {
   const { root, info } = windowsWorkspace();
   writeFileSync(join(root, "old.txt"), "original\n");

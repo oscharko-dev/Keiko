@@ -1,3 +1,4 @@
+import { requireNormalPriority } from "./lib/measurement-host.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -218,6 +219,7 @@ export function codingPerformanceFailureSummary(stage, error) {
 }
 
 export async function produceCodingPerformanceEvidence({ mode = "measurement" } = {}) {
+  requireNormalPriority();
   const root = ROOT;
   let stage = "inputs";
   try {

@@ -459,11 +459,24 @@ describe("CodingRuntimeEventHub", () => {
     );
   });
 
+  it("resumes after the last evicted frame when every later frame is retained", () => {
+    const hub = new CodingRuntimeEventHub({ maxEvents: 2 });
+    const first = hub.publish(status("run-a", 1));
+    hub.publish(status("run-a", 2));
+    hub.publish(status("run-a", 3));
+    if (!first.ok) throw new Error("expected the first frame");
+    expect(hub.replay("run-a", first.event.cursor)).toMatchObject({
+      ok: true,
+      events: [{ sequence: 1 }, { sequence: 2 }],
+    });
+  });
+
   it("returns deterministic reset results for malformed, future, evicted, and foreign cursors", () => {
     const hub = new CodingRuntimeEventHub({ maxEvents: 2 });
     const one = hub.publish(status("run-a", 1));
     hub.publish(status("run-a", 2));
     hub.publish(status("run-a", 3));
+    hub.publish(status("run-a", 4));
     expect(one.ok).toBe(true);
     if (!one.ok) return;
     expect(hub.replay("run-a", "not-a-cursor")).toMatchObject({

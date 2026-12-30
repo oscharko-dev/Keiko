@@ -475,6 +475,7 @@ describe("Git source changes cancel existing generations", () => {
           return release.promise;
         },
         controller,
+        "test-chat-turn",
       );
       await started.promise;
       try {

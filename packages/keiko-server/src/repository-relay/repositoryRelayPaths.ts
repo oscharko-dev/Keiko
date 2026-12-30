@@ -117,7 +117,6 @@ function npmPath(path: string): RepositoryPathAdmission {
 
 /** What every ecosystem refuses first: an empty, absolute, directory, dotted or oversized path. */
 function pathShapeRefusal(rawPath: string): RepositoryPathRefusal | undefined {
-  if (rawPath.length > REPOSITORY_PATH_MAX_CHARS) return "path-too-long";
   if (rawPath === "" || rawPath.startsWith("/") || rawPath.endsWith("/")) return "path-invalid";
   const segments = rawPath.split("/");
   if (segments.length > REPOSITORY_PATH_MAX_SEGMENTS) return "path-too-long";
@@ -187,6 +186,7 @@ export function admitRepositoryPath(
   upstreamBasePath = "",
   pypiIndexPath = "",
 ): RepositoryPathAdmission {
+  // Count every wire character before PyPI strips the optional index slash.
   if (rawPath.length > REPOSITORY_PATH_MAX_CHARS) return { ok: false, reason: "path-too-long" };
   if (ecosystem === "pypi") return pypiPath(rawPath, pypiIndexPath);
   const refusal = pathShapeRefusal(rawPath);

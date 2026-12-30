@@ -136,7 +136,11 @@ export function parseArgs(argv) {
     if (flag !== undefined) {
       options[flag] = true;
       index += 1;
-    } else if (field !== undefined && argv[index + 1] !== undefined) {
+    } else if (
+      field !== undefined &&
+      argv[index + 1] !== undefined &&
+      !argv[index + 1].startsWith("--")
+    ) {
       options[field] = argv[index + 1];
       index += 2;
     } else {
@@ -1096,15 +1100,23 @@ function assertRequiredChecksPassed(commitSha, repository, branch) {
   }
 }
 
-export function runPortablePrerelease(argv) {
+function publicationOptions(argv) {
   const options = parseArgs(argv);
   if (options === undefined) {
     fail(
       "usage: release-portable-prerelease [--ref dev] [--tag vX.Y.Z-beta.N] [--run-id id] [--plan-only] [--public-release]\n" +
+        "  --plan-only requires --run-id for an existing evaluation build.\n" +
         "  --public-release publishes v<version> on its declared stable channel and takes no --tag.",
     );
-    return;
   }
+  if (options.planOnly && !/^[1-9][0-9]*$/u.test(options.runId ?? "")) {
+    fail("--plan-only requires --run-id with the numeric ID of an existing evaluation build.");
+  }
+  return options;
+}
+
+export function runPortablePrerelease(argv) {
+  const options = publicationOptions(argv);
   const version = rootVersion();
   if (options.publicRelease) publicChannel();
   assertRequestedTagShapeIsMintable(options, version);

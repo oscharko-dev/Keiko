@@ -1,6 +1,6 @@
 // Lexical-relevance primitive. Deterministic Jaccard over the informative words of (body + tags).
 // Document frequency comes only from the caller: `commonWords`, read from the memories weighed
-// together, and for Coding recall the counts of the person's own messages (`backgroundWordsOf`), so
+// together, and for Chat and Coding recall the counts of the person's own messages (`backgroundWordsOf`), so
 // the score stays pure and reproducible for the same inputs (#4205 L5, #4841): no list of any
 // language decides which words carry no topic.
 
@@ -14,7 +14,7 @@ import {
   type MemoryRecord,
 } from "@oscharko-dev/keiko-contracts/memory";
 
-import type { MemoryWordBackground } from "./types.js";
+import type { MemoryRetrievalRequest, MemoryWordBackground } from "./types.js";
 
 export const tokenize = tokenizeMemoryText;
 
@@ -83,13 +83,31 @@ export function sharedInformativeWordCountInText(
   queryText: string | undefined,
   text: string,
   commonWords: CommonWords = NO_COMMON_WORDS,
+  corroborates?: (word: string) => boolean,
 ): number {
   if (queryText === undefined || queryText === "") return 0;
   const recordWords = informativeWords(text, commonWords);
-  if (recordWords.length === 0) return 0;
-  return informativeWords(queryText, commonWords).filter((word) =>
-    recordWords.some((recordWord) => sameMemoryWord(word, recordWord)),
-  ).length;
+  const words = informativeWords(queryText, commonWords).filter((word) =>
+    recordWords.some((candidate) => sameMemoryWord(word, candidate)),
+  );
+  if (corroborates === undefined) return words.length;
+  const anchor = words.find(corroborates);
+  return anchor === undefined ? 0 : independentMatches([anchor, ...words], recordWords);
+}
+
+// Two query inflections can point at one stored root even when the forms do not
+// match one another. Keep independent matches on both sides, starting with the anchor.
+function independentMatches(words: readonly string[], candidates: readonly string[]): number {
+  const queries: string[] = [];
+  const matched: string[] = [];
+  for (const word of words) {
+    if (queries.some((seen) => sameMemoryWord(word, seen))) continue;
+    const match = candidates.find((candidate) => sameMemoryWord(word, candidate));
+    if (match === undefined || matched.some((seen) => sameMemoryWord(match, seen))) continue;
+    queries.push(word);
+    matched.push(match);
+  }
+  return matched.length;
 }
 
 // A word is common when more than half of the memories weighed together state it, and at least
@@ -122,18 +140,25 @@ export function poolWordsOf(texts: readonly string[]): PoolWords {
   return { isCommon: (word) => statedBy(word) >= limit, statedBy };
 }
 
-// Below this many messages the counts say nothing about a word, so a word alone is no evidence:
-// lexical recall fails toward recalling nothing rather than toward an unrelated memory.
+// Below this many messages the counts cannot establish a topic on a single word (#4841).
 export const MIN_BACKGROUND_DOCUMENTS = 50;
 // A word in more than one of every ten of the person's messages is how they write, not a topic:
 // "the", "this", "ist" and "use" are, a tool or a project name is not. A document-frequency
 // threshold over the person's own words, the same for every language (#4205 L5, #4841).
 const BACKGROUND_COMMON_SHARE = 10;
+// Two observations fit the one-in-ten rule for the first time at this sample size.
+const MIN_CORROBORATING_MESSAGES = 2 * BACKGROUND_COMMON_SHARE;
 
 /** What the person's own messages say about the words of a question. */
 export type BackgroundWords =
   | { readonly kind: "none" }
-  | { readonly kind: "too-small" }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "initial" }
+  | {
+      readonly kind: "too-small";
+      readonly isCommon: CommonWords;
+      readonly corroborates: (word: string) => boolean;
+    }
   | { readonly kind: "read"; readonly isCommon: CommonWords };
 
 /**
@@ -143,21 +168,43 @@ export type BackgroundWords =
 export function backgroundWordsOf(
   queryText: string | undefined,
   background: MemoryWordBackground | undefined,
+  profile?: MemoryRetrievalRequest["strictRelevanceProfile"],
 ): BackgroundWords {
   if (background === undefined) return { kind: "none" };
   const { documentCount } = background;
-  if (!Number.isSafeInteger(documentCount) || documentCount < MIN_BACKGROUND_DOCUMENTS) {
-    return { kind: "too-small" };
+  if (!Number.isSafeInteger(documentCount) || documentCount < 0) return { kind: "invalid" };
+  const small = documentCount < MIN_BACKGROUND_DOCUMENTS;
+  if (small && profile !== "chat") {
+    return { kind: "too-small", isCommon: NO_COMMON_WORDS, corroborates: () => false };
   }
+  const evidence = queryWordEvidence(queryText ?? "", background);
+  if (evidence === undefined) return { kind: "invalid" };
+  // At first the vault pool is the only frequency filter Chat had in 1.15.0.
+  if (documentCount < MIN_CORROBORATING_MESSAGES) return { kind: "initial" };
+  return { kind: small ? "too-small" : "read", ...evidence };
+}
+
+// An absent word says nothing about a small sample. An indexed occurrence can corroborate
+// a query only inside the same document-frequency bound used for an established history.
+function queryWordEvidence(
+  queryText: string,
+  background: MemoryWordBackground,
+): { isCommon: CommonWords; corroborates: (word: string) => boolean } | undefined {
+  const { documentCount } = background;
   const common = new Set<string>();
-  for (const [word, written] of writtenWordsOf(queryText ?? "")) {
+  const observed = new Set<string>();
+  for (const [word, written] of writtenWordsOf(queryText)) {
     if (!canNameTopic(word)) continue;
-    const stating = Math.max(...[...written].map((form) => background.documentsStating(form)));
-    if (stating >= COMMON_WORD_MIN_COUNT && stating * BACKGROUND_COMMON_SHARE > documentCount) {
-      common.add(word);
-    }
+    const counts = [...written].map((form) => background.documentsStating(form));
+    if (counts.some((n) => !Number.isSafeInteger(n) || n < 0 || n > documentCount))
+      return undefined;
+    const stating = Math.max(...counts);
+    const frequent = stating * BACKGROUND_COMMON_SHARE > documentCount;
+    if (frequent && stating >= COMMON_WORD_MIN_COUNT) common.add(word);
+    // The current message may already be indexed. One observation can be the query itself.
+    if (!frequent && stating > 1) observed.add(word);
   }
-  return { kind: "read", isCommon: (word) => common.has(word) };
+  return { isCommon: (word) => common.has(word), corroborates: (word) => observed.has(word) };
 }
 
 /** Whether `background` holds enough of the person's messages for a shared word to count. */

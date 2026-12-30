@@ -1163,11 +1163,21 @@ function coverageForScope(scope: LexicalScope, profile: QueryProfile): CoverageO
       const query = ftsGroupQuery(group);
       if (query.length === 0) return 1;
       const held = scope.count(query);
-      const weight = lexicalGroupWeight(held, rows);
+      const weight = lexicalGroupWeight(held, rows, scope.activity);
       if (held === 0) absent += weight;
       return weight;
     });
-    return { groups: weighed, identifying: lexicalGroupWeight(1, rows), absent };
+    return {
+      groups: weighed,
+      identifying: lexicalGroupWeight(1, rows),
+      absent,
+      jointWeight: (matched): number | undefined => {
+        const query = matched.map(ftsGroupQuery).join(" AND ");
+        // The scope memoizes each conjunction across passages and query variants.
+        const hits = scope.countJoint(query);
+        return hits === undefined ? undefined : lexicalGroupWeight(hits, rows, scope.activity);
+      },
+    };
   };
   return (text, heldExactTerms = []): LexicalGroupMatch => {
     if (weights === undefined) {

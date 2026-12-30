@@ -265,6 +265,7 @@
 }
 
 .confirmTitle {
+  margin: 0;
   font-size: 13px;
   font-weight: 700;
 }
@@ -273,6 +274,14 @@
   color: var(--text-secondary);
   font-size: 11px;
   line-height: 1.5;
+}
+
+.confirmBody > :first-child {
+  margin-block-start: 0;
+}
+
+.confirmBody > :last-child {
+  margin-block-end: 0;
 }
 
 .confirmActions {

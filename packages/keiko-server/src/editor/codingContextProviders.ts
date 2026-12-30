@@ -138,7 +138,6 @@ export type GitContextReader = (input: {
 const REPO_SEARCH_MAX_HITS = 6;
 const FILES_FOCUS_MAX_LINES = 240;
 const FILES_FOCUS_MAX_CHANGED_FILES = 4;
-const LOCAL_KNOWLEDGE_MAX_REFERENCES = 8;
 const MEMORY_MAX_ENTRIES = 8;
 const MAX_CITATION_REF_CHARS = 160;
 // A live-state excerpt is intentionally narrower than the 50-file changeset ceiling and the
@@ -814,7 +813,7 @@ function localKnowledgeExcerpts(
   references: readonly RetrievalReference[],
 ): RawExcerpt[] {
   const excerpts: RawExcerpt[] = [];
-  for (const reference of references.slice(0, LOCAL_KNOWLEDGE_MAX_REFERENCES)) {
+  for (const reference of references) {
     if (isAborted(ctx.signal)) {
       break;
     }

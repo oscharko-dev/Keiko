@@ -439,6 +439,7 @@ describe("DiffPane — states", () => {
           "Dieser Diff ist groß und wurde bei 524.288 Bytes oder 400 Dateien gekürzt.",
         ),
       ).toBeInTheDocument();
+      expect(screen.getByText("Geänderte Datei")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Arbeitsverzeichnis" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Vorgemerkt" })).toBeInTheDocument();
     } finally {

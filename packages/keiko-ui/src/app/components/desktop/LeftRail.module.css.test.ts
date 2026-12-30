@@ -57,7 +57,27 @@ describe("LeftRail capped launcher geometry", () => {
     const overhang = -px(declaration(rail, ".cmpBadge", "top"));
     const ring = ringWidth(declaration(rail, ".cmpBadge", "box-shadow"));
     expect(overhang).toBeGreaterThan(0);
-    expect(gap).toBeGreaterThanOrEqual(overhang + ring);
+    expect(gap).toBeGreaterThan(overhang + ring);
+  });
+
+  it("keeps the count and its ring inside the narrowest rail", () => {
+    const side = px(declaration(globals, ".rail-new", "width"));
+    const inset = px(declaration(rail, ".cmpBadge", "right"));
+    const ring = ringWidth(declaration(rail, ".cmpBadge", "box-shadow"));
+    expect(inset + (44 - side) / 2).toBeGreaterThanOrEqual(ring);
+  });
+
+  it("distinguishes an open launcher by shape in forced colours", () => {
+    const borders: string[] = [];
+    rail.walkAtRules("media", (media) => {
+      if (media.params !== "(forced-colors: active)") return;
+      media.walkRules('.cmpOutline[data-open="true"]', (rule) => {
+        rule.walkDecls("border-style", (decl) => {
+          borders.push(decl.value);
+        });
+      });
+    });
+    expect(borders).toContain("dashed");
   });
 
   it("keeps the pair closer to each other than to Files, so it reads as one group", () => {

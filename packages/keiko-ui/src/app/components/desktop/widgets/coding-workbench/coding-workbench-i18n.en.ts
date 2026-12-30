@@ -8,6 +8,7 @@ const EDITS_BLOCKED = `Keiko stopped this run because it could not safely apply 
 export const EN_CODING_WORKBENCH_MESSAGES = {
   ...EN_AUTONOMY_MODE_LABELS,
   "codingWorkbench.progress.review": "Review now",
+  "codingWorkbench.progress.refresh": "Refresh status",
   "codingWorkbench.progress.answer": "Answer question",
   "codingWorkbench.attach.preparing":
     "Your files are still being prepared. Send again in a moment.",
@@ -2017,7 +2018,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.runtime-supervisor-image-path":
     "Keiko could not start the coding run on this Windows computer because the path of Keiko's folder is too long. Move the Keiko folder to a shorter path, for example directly below your user folder, then start Keiko and the task again.",
   "codingWorkbench.event.failure.runtime-supervisor-refused":
-    "Keiko could not start the coding run on this Windows computer because Windows refused the start. Start the task again. If it happens again, ask your administrator.",
+    "Keiko couldn’t start the coding task on this Windows computer. Ask your IT team to check whether application control allows Keiko to start OpenCode, then try again.",
   "codingWorkbench.event.failure.runtime-path-lookup-denied":
     "Windows denied a folder lookup needed to start the coding run on this Windows computer. Create an error report below and share it with your support team.",
   "codingWorkbench.event.failure.generic":

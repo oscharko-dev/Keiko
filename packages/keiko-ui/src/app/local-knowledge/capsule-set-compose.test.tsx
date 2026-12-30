@@ -173,8 +173,9 @@ describe("CapsuleSetComposeDialog — validation", () => {
     await user.click(screen.getByRole("checkbox", { name: /alpha/i }));
     await user.click(screen.getByRole("button", { name: /^create Knowledge Pod Set$/i }));
     const alert = screen.getByRole("alert");
-    const input = screen.getByLabelText(/Knowledge Pod Set name/i);
+    const input = screen.getByRole("textbox", { name: /Knowledge Pod Set name/i });
     expect(alert).toHaveTextContent(/Knowledge Pod Set name is required/i);
+    expect(alert).toHaveAttribute("data-tone", "warn");
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(input).toHaveAccessibleDescription(/Knowledge Pod Set name is required/i);
     expect(createImpl).not.toHaveBeenCalled();

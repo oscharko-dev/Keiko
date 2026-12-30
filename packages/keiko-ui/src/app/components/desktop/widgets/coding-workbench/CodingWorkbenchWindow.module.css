@@ -1836,6 +1836,19 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   flex: 1 1 auto;
 }
 
+.toolMeta:has(> .cmpEditGuidance) {
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+}
+
+.cmpEditGuidance {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: var(--text-secondary);
+}
+
 .toolMeta .timelineTitle {
   flex: 0 0 auto;
   max-inline-size: 100%;
@@ -1863,6 +1876,15 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   text-overflow: ellipsis;
   vertical-align: top;
   white-space: nowrap;
+}
+
+.cmpFullPath,
+.cmpActivitySummary:focus-visible .cmpPathTail {
+  display: none;
+}
+
+.cmpActivitySummary:focus-visible .cmpFullPath {
+  display: inline;
 }
 
 .cmpActivitySummary:focus-visible .toolName {
@@ -1893,6 +1915,20 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   font-variant-numeric: tabular-nums;
 }
 
+/* Reserve the first line for the operation, subject and controls when the transcript narrows. */
+@container (max-width: 520px) {
+  .cmpActivitySummary:has(> .cmpChangeStat) {
+    flex-wrap: wrap;
+    row-gap: var(--space-1);
+  }
+
+  .cmpActivitySummary > .cmpChangeStat {
+    order: 1;
+    flex-basis: 100%;
+    text-align: end;
+  }
+}
+
 .cmpChangeAdded {
   color: var(--accent-text);
 }
@@ -1905,8 +1941,9 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
    Keiko refused states a boundary and is information; one that waits for the person to move a
    leftover file is a warning, because they can act now. */
 .toolCard[data-tool-state="failed"] .toolIcon,
-.toolCard[data-tool-state="exited"] .toolIcon,
-.toolCard[data-failure-origin] .toolIcon {
+.toolCard[data-failure-origin="invalid-arguments"] .toolIcon,
+.toolCard[data-failure-origin="timed-out"] .toolIcon,
+.toolCard[data-failure-origin="tool-error"] .toolIcon {
   color: var(--feedback-danger);
 }
 
@@ -2925,6 +2962,25 @@ fieldset.questionOptions {
       calc(var(--workbench-wrapped-room, var(--control-height)) - var(--space-7))
     );
     overflow-y: auto;
+    /* The covers scroll away from an edge exactly while more controls lie beyond it. */
+    --chip-cover: color-mix(in oklch, var(--card-surface) 92%, var(--surface-overlay));
+    background-image:
+      linear-gradient(
+        to bottom,
+        var(--chip-cover, var(--card-surface)),
+        var(--chip-cover, var(--card-surface))
+      ),
+      linear-gradient(
+        to top,
+        var(--chip-cover, var(--card-surface)),
+        var(--chip-cover, var(--card-surface))
+      ),
+      linear-gradient(to bottom, var(--border-strong), transparent),
+      linear-gradient(to top, var(--border-strong), transparent);
+    background-size: 100% var(--space-2);
+    background-position: top, bottom, top, bottom;
+    background-repeat: no-repeat;
+    background-attachment: local, local, scroll, scroll;
   }
 }
 

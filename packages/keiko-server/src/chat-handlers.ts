@@ -403,23 +403,18 @@ function explicitChatModelId(body: Record<string, unknown>): string | undefined 
   return typeof body.modelId === "string" && body.modelId.length > 0 ? body.modelId : undefined;
 }
 
-function modelFromBody(
-  body: Record<string, unknown>,
-  deps: UiHandlerDeps,
-  correlationId: string | undefined,
-): string | RouteResult {
-  const modelId = explicitChatModelId(body) ?? defaultChatModelId(deps, correlationId);
+function validateChatModelId(modelId: string, deps: UiHandlerDeps): RouteResult | undefined {
   const capability = chatCapability(deps, modelId);
   if (
     capability?.kind !== "chat" ||
     (deps.gatewayConfig !== undefined && currentGatewayConfig(deps) === undefined)
   ) {
-    return asParsedOrRouteResult<string>({
+    return {
       status: 400,
       body: errorBody("BAD_REQUEST", "modelId must be a configured chat model id."),
-    });
+    };
   }
-  return asParsedOrRouteResult<string>(modelId);
+  return undefined;
 }
 
 async function pickProjectPath(
@@ -1679,6 +1674,7 @@ async function retrieveChatMemory(
       // #4228: only memories the question is about. A profile fact the question names is
       // retrieved too and then leaves the profile for this answer (standingProfileWithout).
       strictRelevanceFloor: true,
+      strictRelevanceProfile: "chat",
       wordBackground: deps.store.messageWordCounts(),
       maxIncluded: CHAT_MAX_RETRIEVED_MEMORIES,
       ...(profile.entries.length > 0
@@ -3728,15 +3724,11 @@ export async function handleCreateDesktopChat(
   const explicitModelId = explicitChatModelId(body);
   const replay = await replayDesktopChat(ctx, deps, body, explicitModelId);
   if (replay !== undefined) return replay;
-  const modelId = modelFromBody(body, deps, ctx.correlationId);
-  if (isRouteResult(modelId)) {
-    logChatCreationRejection(
-      ctx,
-      deps,
-      explicitModelId ?? defaultChatModelId(deps, ctx.correlationId),
-      modelId.status,
-    );
-    return modelId;
+  const modelId = explicitModelId ?? defaultChatModelId(deps, ctx.correlationId);
+  const rejection = validateChatModelId(modelId, deps);
+  if (rejection !== undefined) {
+    logChatCreationRejection(ctx, deps, modelId, rejection.status);
+    return rejection;
   }
   return persistDesktopChat(ctx, deps, body, modelId);
 }

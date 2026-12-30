@@ -12,7 +12,15 @@
 // on the existing tokens (#4967).
 // See ADR-0098 for the git-client window conventions (layout contract, vocabulary, seam boundaries).
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   CSSProperties,
   Dispatch,
@@ -87,6 +95,7 @@ import {
 } from "./git-client-ui";
 import {
   beginGitReadRetry,
+  reportAutomaticReadFailure,
   settleGitReadRetry,
   type GitReadRetryReport,
 } from "./git-client-operation-diagnostics";
@@ -1057,7 +1066,7 @@ interface GitReadFetchOptions {
 interface GitReadSpec<T> {
   readonly operation: GitReadOperation;
   // `correlationId` is a manual retry's minted id, sent with its request so the server's lines for
-  // that read join the retry's attempt and settlement lines; an automatic read passes none.
+  // that read join the retry's attempt and settlement lines; an automatic read carries its own request id.
   readonly fetch: (client: GitClientSeam, path: string, options: GitReadFetchOptions) => Promise<T>;
   readonly failureKey: (response: T) => OptionalWidgetMessageKey | null;
   readonly reason: (response: T) => string | undefined;
@@ -1183,6 +1192,7 @@ function takeRetry(
 // stay small extracted functions rather than closures re-capturing `useGitRead`'s own locals — kept
 // under the repo's max-lines-per-function ceiling as its own concern, not a behavioral seam.
 interface GitReadSettleArgs<T> {
+  readonly correlationId: string | undefined;
   readonly spec: GitReadSpec<T>;
   readonly selectedPath: string;
   readonly sequence: number;
@@ -1205,7 +1215,8 @@ function settleGitReadResponse<T>(args: GitReadSettleArgs<T>, response: T): void
   args.setState({ response, projectKey: args.selectedPath, loading: false, error, timedOut });
   args.onLoaded?.(response);
   if (error === null) retried?.recovered();
-  else retried?.failed(undefined, args.spec.reason(response));
+  else if (retried !== undefined) retried.failed(undefined, args.spec.reason(response));
+  else reportAutomaticReadFailure(args.spec.operation, args.correlationId);
 }
 
 // A newer read of the window aborts the older read's request; the rejection that follows is that
@@ -1218,6 +1229,9 @@ function isCancelledRead(error: unknown): boolean {
 
 function settleGitReadFailure<T>(args: GitReadSettleArgs<T>, error: unknown): void {
   const retried = takeRetry(args.retryAttempts, args.sequence);
+  if (retried === undefined && !isCancelledRead(error)) {
+    reportAutomaticReadFailure(args.spec.operation, args.correlationId, error);
+  }
   if (args.sequenceRef.current !== args.sequence) {
     if (isCancelledRead(error)) {
       retried?.superseded();
@@ -1275,8 +1289,42 @@ function readAgain<T>(selectedPath: string) {
   };
 }
 
+function useGitReadRefresh<T>(
+  { spec, redemptions, statusRevision }: GitReadInput<T>,
+  state: GitReadState<T>,
+  load: (manualRetry: boolean) => void,
+): void {
+  // A working-tree refresh can recover a failed remotes read. Reuse a good list and
+  // leave an in-flight attempt alone. A new repository or session always reads.
+  const refresh = useEffectEvent((): void => {
+    if (spec.operation !== "remotes-read" || (state.error !== null && !state.loading)) load(false);
+  });
+  const previous = useRef({ load, redemptions, statusRevision });
+  useEffect(() => {
+    const last = previous.current;
+    previous.current = { load, redemptions, statusRevision };
+    if (
+      last.load === load &&
+      last.redemptions === redemptions &&
+      last.statusRevision !== statusRevision
+    ) {
+      refresh();
+    } else {
+      load(false);
+    }
+  }, [load, redemptions, statusRevision]);
+}
+
+// A prefetched status already has its probe's request. Assign an id only for a new read.
+function gitReadCorrelationId(
+  prefetched: unknown,
+  retry: GitReadRetryReport | undefined,
+): string | undefined {
+  return prefetched === null ? (retry?.correlationId ?? newClientCorrelationId()) : undefined;
+}
+
 function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
-  const { client, selectedPath, spec, optionalT, redemptions, statusRevision, onLoaded } = input;
+  const { client, selectedPath, spec, optionalT, onLoaded } = input;
   const { takePrefetched } = input;
   const [state, setState] = useState<GitReadState<T>>(IDLE_READ);
   const sequenceRef = useRef(0);
@@ -1295,7 +1343,10 @@ function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
       const retried = manualRetry ? beginGitReadRetry(spec.operation) : undefined;
       if (retried !== undefined) retryAttemptsRef.current.set(sequence, retried);
       setState(readAgain<T>(selectedPath));
+      const prefetched = manualRetry ? null : (takePrefetched?.(selectedPath) ?? null);
+      const correlationId = gitReadCorrelationId(prefetched, retried);
       const args: GitReadSettleArgs<T> = {
+        correlationId,
         spec,
         selectedPath,
         sequence,
@@ -1305,10 +1356,9 @@ function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
         setState,
         onLoaded,
       };
-      const prefetched = manualRetry ? null : (takePrefetched?.(selectedPath) ?? null);
       const read =
         prefetched === null
-          ? spec.fetch(client, selectedPath, { correlationId: retried?.correlationId, signal })
+          ? spec.fetch(client, selectedPath, { correlationId, signal })
           : Promise.resolve(prefetched);
       void read.then(
         (response) => settleGitReadResponse(args, response),
@@ -1317,9 +1367,7 @@ function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
     },
     [client, onLoaded, optionalT, selectedPath, spec, takePrefetched],
   );
-  useEffect(() => {
-    load(false);
-  }, [load, redemptions, statusRevision]);
+  useGitReadRefresh(input, state, load);
   const retry = useCallback((): void => {
     load(true);
   }, [load]);
@@ -2024,9 +2072,8 @@ export function GitClientWindow({
   // The repository summary carries upstream/ahead/behind/remotes for the #1576 sync control.
   const summaryRead = useGitRead({ ...readInput, spec: SUMMARY_READ });
   // Dedicated remotes data may contain provider URLs for safe owner/repo inference. The compact
-  // summary remains alias-only so sync state never needs URL metadata. Remotes do not follow the
-  // working tree, so a status refresh does not read them again.
-  const remotesRead = useGitRead({ ...readInput, statusRevision: 0, spec: REMOTES_READ });
+  // summary remains alias-only so sync state never needs URL metadata.
+  const remotesRead = useGitRead({ ...readInput, spec: REMOTES_READ });
   const projectKey = selectedPath ?? "";
   const {
     mutationRepositoryRoot,

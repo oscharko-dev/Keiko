@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   UI_INPUT_PATHS,
   uiInputDigest,
@@ -14,6 +14,15 @@ import {
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const roots = [];
+
+vi.mock("../../packages/keiko-ui/design-tokens.mjs", () => ({ writeProductDesignTokens: vi.fn() }));
+
+it("binds the production Next build id to the static export inputs on every invocation", async () => {
+  const { default: config } = await import("../../packages/keiko-ui/next.config.mjs");
+  const expected = uiInputDigest(repoRoot);
+  expect(await config.generateBuildId()).toBe(expected);
+  expect(await config.generateBuildId()).toBe(expected);
+});
 
 function write(root, path, content) {
   mkdirSync(dirname(join(root, path)), { recursive: true });

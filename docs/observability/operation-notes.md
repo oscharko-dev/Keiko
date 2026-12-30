@@ -1082,6 +1082,13 @@ that a process id is still this Keiko without PowerShell. `process.started` carr
 `cli.lifecycle.stop-escalated` how the process was proven: `identitySource` is `launch-witness` or
 `process-query` (#4944).
 
+On server startup, `process.started` includes `tempRemoved`, `tempRetained` and `tempFailed`.
+These count recovered directories, deferred ownership decisions and failed recovery attempts.
+A live owner, an unknown process status or a changed identity prevents removal. A positive failure
+count can also mean the private journal was unavailable. The counts contain no folder names,
+locations or file contents. `process.heartbeat.tempHandoffFailures` is the cumulative number of child handoffs
+whose ownership evidence could not be restored after spawning. The next start retains those folders.
+
 `cli.lifecycle.provisioned-config` records what `keiko start --provisioned-config` did with an
 administrator's gateway configuration (ADR-0121 D9), under the start's correlation: `adopted` (new
 or changed since the last adoption; it replaces the configuration as a whole), `unchanged`,
@@ -1135,6 +1142,7 @@ path is recorded, and a dry run writes no line.
 `reason=operation-error` and the closed filesystem error code in `failureKind`. Uninstall removes
 the Memory key after the other owned files in its folder. If a Memory database file cannot be
 removed, its key stays available for a retry after the lock or permission issue is cleared.
+
 
 ## Chat citations
 
@@ -1634,6 +1642,8 @@ did on the Coding Workbench page (#3897): a disclosure opened or closed (`sectio
 progress state (`progressState`), the agent picked (`build`, `plan` or `custom`, never a custom
 agent's name), a Start waiting on readiness reads (`start-deferred`) and their completion
 (`start-deferred-ready`), carrying the same client correlation ID as a cancellation of that press.
+Refresh status samples the same closed progress state again on activation, even at the same
+revision. The status and question readers report their own failures.
 A pending Start or Retry cancelled explicitly or by closing its Workbench (`start-cancelled`, with the prepared request ID and a Retry's predecessor as its parent correlation), a jump to a pending decision, the unfinished answer and focus handed to the composer when a question closed during typing (`question-focus-kept`, without the question or the text; FU-1222-04.14), an Enter that composer then ignored because the person had neither clicked into it nor left it (`question-enter-ignored`, once for each time the composer took over), a repository bound for trust (its two body-free ids)
 and a changeset received for review (`fileCount`). It also records a history task of another
 repository or workspace that was not activated (`history-repository-switched`,
@@ -1751,7 +1761,8 @@ is missing when the start had no known correlation, when it is the same as the r
 when the change was recorded before the record kept it. `embedding-migration.started` counts the person's choices
 (`reindexPodCount`, `deletePodCount`, `leavePodCount`). `embedding-migration.pod-settled` records
 each re-embedded pod's closed `podState` with its `chunkCount` and `embeddedCount`, and a failed pod's
-`podErrorKind`. `embedding-migration.waiting` names, by its digest, a pod whose documents are being
+`podErrorKind`. Adapter codes outside the registered set become `unknown`. `embedding-migration.round` records the one-based `round` and `reopenedPodCount`.
+The final round fails changed pods and reopens zero. `embedding-migration.waiting` names, by its digest, a pod whose documents are being
 processed: the change goes on when that run has ended. `embedding-migration.cut-over` counts the pods moved onto the new model and the pods
 left on their old index (`movedPodCount`, `leftPodCount`). `embedding-migration.refused` names one
 closed `reason` (`no-central-model`, `migration-not-needed`, `undecided-pods`, `unknown-pod`,
@@ -2707,7 +2718,8 @@ to fit the model (`trimmed`) or could not fit a single one (`refused`), with the
 the prompt size and the input budget.
 `client.knowledge-catalog.unavailable` records the six counts of a Knowledge Pod picker that offered
 no usable pod (pods, ready pods, sets, bound, missing, not ready), never a name, path or id.
-`search.knowledge-pod.ranked` records one completed Knowledge Pod search, the question's own or a
+`search.knowledge-pod.ranked` counts observed group frequencies above the scope size in
+`excessiveGroupCount` before bounding their weights. It records one completed Knowledge Pod search, the question's own or a
 follow-up one, under the correlation its caller passes: mode, strategy and duration, the admitted and
 refused pods, the candidates of both lanes, and what each ranking rule did (weighted terms and
 passages, rare exact terms, lifted dense leaders, reads that ended at their bound). A search without a

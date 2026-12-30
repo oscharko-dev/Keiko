@@ -7,7 +7,7 @@
 /* global document, window, getComputedStyle, CSS, Node, Element, HTMLElement, SVGSVGElement, requestAnimationFrame, setTimeout */
 
 const FOCUSABLE =
-  'a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable=""], [contenteditable="true"], [tabindex]';
+  'a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [tabindex]';
 const INTERACTIVE_ROLES = [
   "button",
   "link",
@@ -291,7 +291,17 @@ function hasRenderedMapImage(area) {
 
 /** In the Tab order: focusable, rendered and not taken out of it with a negative tabindex. */
 function tabReachable(element) {
-  if (!isFocusable(element) || element.tabIndex < 0) return false;
+  if (!isFocusable(element)) return false;
+  // Browser and DOM implementations disagree about the reflected index of implicit hosts.
+  // Nested editable descendants need their own tabindex to enter the sequential order.
+  if (!element.hasAttribute("tabindex")) {
+    if (element.matches("audio[controls], video[controls]")) return isRendered(element);
+    if (element.hasAttribute("contenteditable")) {
+      const parent = element.parentElement?.closest("[contenteditable]");
+      return (parent == null || parent.matches('[contenteditable="false"]')) && isRendered(element);
+    }
+  }
+  if (element.tabIndex < 0) return false;
   return element.tagName === "AREA" ? hasRenderedMapImage(element) : isRendered(element);
 }
 
@@ -696,6 +706,53 @@ function axisScale(drawn, laidOut) {
   return laidOut > 0 ? drawn / laidOut : 1;
 }
 
+function svgViewBoxBounds(node, width, height) {
+  const view = node.viewBox?.animVal;
+  let left = 0;
+  let top = 0;
+  let w = width;
+  let h = height;
+  if (view?.width > 0 && view.height > 0) {
+    const { align, meetOrSlice } = node.preserveAspectRatio.animVal;
+    const fit = meetOrSlice === 2 ? Math.max : Math.min;
+    const scale = fit(width / view.width, height / view.height);
+    w = align === 1 ? view.width : width / scale;
+    h = align === 1 ? view.height : height / scale;
+    left = view.x + (view.width - w) * (((align - 2) % 3) / 2);
+    top = view.y + (view.height - h) * (Math.floor((align - 2) / 3) / 2);
+  }
+  return { left, top, w, h };
+}
+
+// A nested SVG reports the extent of its artwork. Undo its viewBox fit before mapping
+// the four viewport corners through its own screen transform (including parent transforms).
+function nestedSvgPort(node) {
+  if (!(node instanceof SVGSVGElement) || node.ownerSVGElement === null) return undefined;
+  const matrix = node.getScreenCTM?.();
+  if (!matrix) return undefined;
+  const width = node.width.animVal.value;
+  const height = node.height.animVal.value;
+  if (width <= 0 || height <= 0) return undefined;
+  const { left, top, w, h } = svgViewBoxBounds(node, width, height);
+  const { a, b, c, d, e, f } = matrix;
+  const xs = [];
+  const ys = [];
+  for (const x of [left, left + w]) {
+    for (const y of [top, top + h]) {
+      xs.push(a * x + c * y + e);
+      ys.push(b * x + d * y + f);
+    }
+  }
+  return {
+    left: Math.min(...xs),
+    right: Math.max(...xs),
+    top: Math.min(...ys),
+    bottom: Math.max(...ys),
+    scaleX: Math.hypot(a, b),
+    scaleY: Math.hypot(c, d),
+  };
+}
+
 /** The visible port and the scale of each axis, which can differ under a CSS transform. */
 function scrollPort(node) {
   const { clientWidth, clientHeight } = node;
@@ -703,7 +760,8 @@ function scrollPort(node) {
     return { left: 0, top: 0, right: clientWidth, bottom: clientHeight, scaleX: 1, scaleY: 1 };
   }
   const rect = node.getBoundingClientRect();
-  // An SVG box has no offset size, and a nested one no client size: its drawn box is the port.
+  const viewport = nestedSvgPort(node);
+  if (viewport !== undefined) return viewport;
   if (!(node instanceof HTMLElement)) {
     const { left, top, right, bottom } = rect;
     return { left, top, right, bottom, scaleX: 1, scaleY: 1 };
@@ -738,15 +796,24 @@ function scrollIntoReach(element, shift) {
   }
 }
 
-/** What shows now: the control, a sliver needing review, or no usable centre hit. */
+// A minimum-size hit area can still lose much of a longer label. Review a loss of more
+// than a quarter of either dimension, separately from the pointer target size criterion.
+function clippedAxis(visible, full) {
+  return visible + 0.01 < Math.max(Math.min(full, MIN_TARGET_SIZE), full * 0.75);
+}
+
+/** A clear hit on a fragment still needs review when the whole control's centre is hidden. */
 function shows(element) {
   const box = visibleBox(element);
   if (box.width < 1 || box.height < 1) return "lost";
-  if (!topIsOwn(element, box.left + box.width / 2, box.top + box.height / 2)) return "lost";
-  const { width, height } = element.getBoundingClientRect();
+  const visible = centre(box);
+  if (!topIsOwn(element, visible.x, visible.y)) return "lost";
+  const rect = element.getBoundingClientRect();
+  const middle = centre(rect);
   const cut =
-    box.width + 0.01 < Math.min(width, MIN_TARGET_SIZE) ||
-    box.height + 0.01 < Math.min(height, MIN_TARGET_SIZE);
+    clippedAxis(box.width, rect.width) ||
+    clippedAxis(box.height, rect.height) ||
+    ((middle.x !== visible.x || middle.y !== visible.y) && !topIsOwn(element, middle.x, middle.y));
   return cut ? "clipped" : "reached";
 }
 
@@ -1193,8 +1260,11 @@ const HELPERS = [
   pageScroller,
   scrollsByHand,
   axisScale,
+  svgViewBoxBounds,
+  nestedSvgPort,
   scrollPort,
   scrollIntoReach,
+  clippedAxis,
   shows,
   reachable,
   sidewaysRoom,

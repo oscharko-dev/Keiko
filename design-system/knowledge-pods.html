@@ -391,12 +391,14 @@
       }
       .kp-act {
         display: flex;
+        flex-wrap: wrap;
+        min-width: 0;
         justify-content: flex-end;
         align-items: center;
         gap: 6px;
       }
       .kp-act .c-btn--sm {
-        min-width: 172px;
+        min-width: min(172px, 100%);
         justify-content: center;
         white-space: nowrap;
       }
@@ -614,18 +616,18 @@
         font: 13px/1.5 var(--font-ui);
         color: var(--fg);
       }
-      .kp-dlg h4 {
+      .kp-dlg h3 {
         margin: 0;
         display: flex;
         gap: 10px;
         align-items: center;
         font-size: 15px;
       }
-      .kp-dlg h4 .kp-ico {
+      .kp-dlg h3 .kp-ico {
         width: 30px;
         height: 30px;
       }
-      .kp-dlg h4 .kp-ico--del {
+      .kp-dlg h3 .kp-ico--del {
         color: var(--feedback-danger);
         background: var(--message-danger-icon-surface);
       }
@@ -870,6 +872,20 @@
         color: var(--fg-muted);
       }
       @media (max-width: 860px) {
+        .kp-podhead {
+          grid-template-columns: 40px minmax(0, 1fr);
+        }
+        .kp-podhead > .kp-act {
+          grid-column: 1 / -1;
+          justify-content: flex-start;
+        }
+        .kp-podhead .kp-st,
+        .kp-podhead .kp-name-l,
+        .kp-act .c-btn {
+          white-space: normal;
+          overflow-wrap: anywhere;
+          max-width: 100%;
+        }
         .kp-row,
         .kp-row--src {
           grid-template-columns: 32px minmax(0, 1fr);
@@ -1095,7 +1111,8 @@
           <p>
             One window, one primary button, one list grouped by kind. A group appears only when it
             has a pod. The Jira and GitHub groups also appear when their list could not be read: the
-            group says so and offers Retry. While the list is read again, Retry stays in place,
+            group says so and offers Retry. Mount an empty status beside the failure so it can
+            announce loading when Retry starts. While the list is read again, Retry stays in place,
             inert, and keeps the focus; afterwards the group stays, takes that focus and shows its
             pods or that there are none yet. The same holds for a document pod's row in the list,
             for its Process now, Try again, Continue and Pause; on the pod's page for Pause, Add
@@ -1423,11 +1440,11 @@
           <div>
             <div class="kp-dlg-wrap mock" lang="en">
               <dialog class="kp-dlg" open aria-label="New Knowledge Pod">
-                <h4>
+                <h3>
                   <span class="kp-ico kp-ico--doc"
                     ><svg aria-hidden="true"><use href="#mark-pod" /></svg></span
                   ><span data-copy="dlg.new.t">New Knowledge Pod</span>
-                </h4>
+                </h3>
                 <div class="kp-field">
                   <span class="kp-label" data-copy="dlg.new.l">Name</span>
                   <div class="kp-input kp-input--focus" data-copy="pod.credit">
@@ -1921,6 +1938,10 @@
               <div>
                 <div class="kp-name-l">
                   <span data-copy="pod.credit">Credit guidelines</span>
+                  <button class="c-iconbtn" aria-labelledby="pod-rename-label">
+                    <span class="ico" data-licon="edit" data-size="14" aria-hidden="true"></span>
+                    <span hidden id="pod-rename-label" data-copy="act.rename">Rename</span>
+                  </button>
                 </div>
                 <span class="kp-st kp-st--ok"
                   ><span class="ico" data-licon="success" data-size="14"></span
@@ -1932,9 +1953,6 @@
               <div class="kp-act">
                 <button class="c-btn c-btn--primary c-btn--sm" data-copy="act.use">
                   Use in chat</button
-                ><button class="c-btn c-btn--sm" style="min-width: 0">
-                  <span class="ico" data-licon="edit" data-size="14"></span
-                  ><span data-copy="act.rename">Rename</span></button
                 ><button class="c-btn c-btn--sm c-btn--quiet-destructive" style="min-width: 0">
                   <span class="ico" data-licon="trash" data-size="14"></span
                   ><span data-copy="act.delete">Delete</span></button
@@ -2031,22 +2049,22 @@
         </figure>
         <p class="kp-cap">
           <b>Pod page, ready</b> · one partial problem shown as an amber hint with its reason in
-          words. Red appears only if processing failed as a whole. The header is one row of
-          same-sized buttons: Use in chat, Rename (its form opens on a line of its own below),
-          Delete, ⋯. Use in chat is the primary button when the pod is ready. While a first run
-          processes or is paused, or the pod cannot answer because a run failed or the search model
-          changed, the button stays quiet and inactive. A line under the buttons says why
-          (“Available once processing is done. Until then this pod answers no questions.”). The line
-          is also the button’s description for a screen reader, never only a tooltip. A pod with a
-          complete index keeps answering while it processes or is paused. Use in chat stands beside
-          Pause or Continue as a quiet, active button. While it processes, the note under the
-          progress says “While it processes, this pod keeps answering.” (with a large document also
-          that a closed Keiko continues from this point), and its row ends with “keeps answering”.
-          The page, the row and the chat picker read the same server flag. Each source names its
-          kind in words (Folder, Files, Code repository) and the folder as parent › name; the full
-          path is only its tooltip. Its counts are plain text: processed always, skipped and not
-          readable only when there are any, not readable in amber with its icon, never red. A moved
-          folder is fixed with Choose folder again.
+          words. Red appears only if processing failed as a whole. The pencil beside the name opens
+          the rename form below it. The action row starts with the next step, followed by Delete and
+          ⋯. Use in chat is the primary button when the pod is ready. While a first run processes or
+          is paused, or the pod cannot answer because a run failed or the search model changed, the
+          button stays quiet and inactive. A line under the buttons says why (“Available once
+          processing is done. Until then this pod answers no questions.”). The line is also the
+          button’s description for a screen reader, never only a tooltip. A pod with a complete
+          index keeps answering while it processes or is paused. Use in chat stands beside Pause or
+          Continue as a quiet, active button. While it processes, the note under the progress says
+          “While it processes, this pod keeps answering.” (with a large document also that a closed
+          Keiko continues from this point), and its row ends with “keeps answering”. The page, the
+          row and the chat picker read the same server flag. Each source names its kind in words
+          (Folder, Files, Code repository) and the folder as parent › name; the full path is only
+          its tooltip. Its counts are plain text: processed always, skipped and not readable only
+          when there are any, not readable in amber with its icon, never red. A moved folder is
+          fixed with Choose folder again.
         </p>
 
         <div
@@ -2107,8 +2125,9 @@
           </div>
         </div>
         <p class="kp-cap">
-          <b>Technical details, open</b> · every expert function of today's page lives here, closed
-          by default; the page remembers the choice per person.
+          <b>Technical details, open</b> · every expert function of today's page lives here,
+          remembering the last choice in this workspace and browser profile, initially closed by
+          default; the page remembers the choice per person.
         </p>
       </section>
 
@@ -2544,11 +2563,11 @@
           <div>
             <div class="kp-dlg-wrap mock" lang="en">
               <div class="kp-dlg" role="alertdialog" aria-label="Delete Credit guidelines?">
-                <h4>
+                <h3>
                   <span class="kp-ico kp-ico--del"
                     ><span class="ico" data-licon="trash" data-size="15"></span></span
                   ><span data-copy="del.t">Delete “Credit guidelines”?</span>
-                </h4>
+                </h3>
                 <ul class="kp-cons">
                   <li class="kp-gone">
                     <span class="ico" data-licon="close" data-size="14"></span
@@ -2582,11 +2601,11 @@
           <div>
             <div class="kp-dlg-wrap mock" lang="en">
               <div class="kp-dlg" role="alertdialog" aria-label="Delete Service desk?">
-                <h4>
+                <h3>
                   <span class="kp-ico kp-ico--del"
                     ><span class="ico" data-licon="trash" data-size="15"></span></span
                   ><span data-copy="del.jira.t">Delete “Service desk”?</span>
-                </h4>
+                </h3>
                 <ul class="kp-cons">
                   <li class="kp-gone">
                     <span class="ico" data-licon="close" data-size="14"></span
@@ -2820,14 +2839,14 @@
         <div class="kp-pair">
           <div class="kp-dlg-wrap mock" lang="en">
             <dialog class="kp-dlg" open aria-label="Connect Jira">
-              <h4>
+              <h3>
                 <span class="kp-ico"
                   ><img
                     src="../packages/keiko-ui/public/assets/brands/jira.svg"
                     alt=""
                     style="width: 16px; height: 16px" /></span
                 ><span data-copy="jira.t">Connect Jira</span>
-              </h4>
+              </h3>
               <div class="kp-field">
                 <span class="kp-label" data-copy="f.name">Name</span>
                 <div class="kp-input" data-copy="pod.jira">Service desk</div>
@@ -2854,11 +2873,11 @@
           </div>
           <div class="kp-dlg-wrap mock" lang="en">
             <dialog class="kp-dlg" open aria-label="Connect GitHub">
-              <h4>
+              <h3>
                 <span class="kp-ico kp-ico--gh"
                   ><svg aria-hidden="true"><use href="#mark-github" /></svg></span
                 ><span data-copy="gh.t">Connect GitHub</span>
-              </h4>
+              </h3>
               <div class="kp-field">
                 <span class="kp-label" data-copy="f.name">Name</span>
                 <div class="kp-input" data-copy="pod.gh">Platform docs</div>
@@ -3028,10 +3047,7 @@
                 </tr>
                 <tr>
                   <td class="old">Pod page: Rename (+ description)</td>
-                  <td>
-                    Rename in the header's action row, beside Use in chat and Delete; description in
-                    the same inline editor
-                  </td>
+                  <td>Rename beside the pod name. The same form also edits the description.</td>
                 </tr>
                 <tr>
                   <td class="old">
@@ -3192,20 +3208,20 @@
             "lr.now": "Jetzt",
             "lr.next": "Danach",
             "lr.note":
-              "Du kannst das Fenster schließen und weiterarbeiten. Wird Keiko beendet, machst du beim nächsten Mal an dieser Stelle weiter. Solange eingelesen wird, beantwortet dieser Pod noch keine Fragen.",
+              "Du kannst das Fenster schließen und weiterarbeiten. Beendest du Keiko, geht es beim nächsten Start an dieser Stelle weiter. Solange eingelesen wird, beantwortet dieser Pod noch keine Fragen.",
             "lr.row.run": "Dokument 3 von 5 · noch etwa 25 Min.",
             "lr.row.wait": "Suchmodell antwortet langsam · Keiko wartet weiter",
             "lr.st.wait": "Wartet",
-            "lr.row.paused": "2 von 5 fertig · Stelle in „Geschäftsbericht 2025“ gemerkt",
+            "lr.row.paused": "2 von 5 fertig · Fortschritt gespeichert",
             "lr.st.paused": "Angehalten",
-            "lr.row.int": "Keiko wurde beendet · Stelle gemerkt",
+            "lr.row.int": "Keiko wurde beendet · Fortschritt gespeichert",
             "lr.st.int": "Unterbrochen",
             "lr.row.part": "4 von 5 eingelesen · 1 Dokument nicht lesbar",
             "lr.row.fail": "Gestoppt: Das Suchmodell konnte diesen Pod nicht verarbeiten",
             "lr.row.ready": "5 Dokumente · eingelesen in 47 Min.",
             "lr.rail":
               "Fenster geschlossen: Ein kleiner Ring an „Knowledge Pods“ in der linken Leiste zeigt, dass noch eingelesen wird. Er verschwindet, wenn alle Pods bereit sind.",
-            "act.continue": "Weiterlesen",
+            "act.continue": "Einlesen fortsetzen",
             "act.show": "Ansehen",
             "migration.refused.missingPod":
               "Einen ausgewählten Knowledge Pod gibt es nicht mehr. Prüfe deine Auswahl und starte erneut.",

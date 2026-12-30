@@ -38,3 +38,23 @@ export function withKnowledgeSnapshot<T>(
     throw cause;
   }
 }
+
+/** Hold a WAL snapshot on a dedicated passage reader while the ranking connection is busy.
+ * A deferred reader does not reserve the writer. */
+export async function withKnowledgeReadSnapshot<T>(
+  store: KnowledgeStore,
+  work: () => Promise<T>,
+): Promise<T> {
+  const db = store._internal.db;
+  db.exec("BEGIN DEFERRED");
+  try {
+    // BEGIN alone does not establish a snapshot until the first read.
+    db.prepare("SELECT 1 FROM sqlite_schema LIMIT 1").get();
+    const value = await work();
+    db.exec("COMMIT");
+    return value;
+  } catch (error) {
+    rollBackFailedTransaction(db);
+    throw error;
+  }
+}

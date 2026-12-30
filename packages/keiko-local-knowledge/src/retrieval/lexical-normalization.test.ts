@@ -188,6 +188,16 @@ describe("lexicalGroupCoverage", () => {
     }
   });
 
+  it("reports an impossible hit count once while keeping the bounded weight", () => {
+    const evidence = { excessiveGroupCounts: 0 };
+    const weight = lexicalGroupWeight(11, 10, evidence);
+    expect(weight).toBe(lexicalGroupWeight(10, 10));
+    expect(evidence.excessiveGroupCounts).toBe(1);
+    lexicalGroupWeight(10, 10, evidence);
+    lexicalGroupWeight(0, 0, evidence);
+    expect(evidence.excessiveGroupCounts).toBe(1);
+  });
+
   it("weighs a group by how few passages of the scope hold it", () => {
     const rows = 1000;
     expect(lexicalGroupWeight(1, rows)).toBeGreaterThan(lexicalGroupWeight(10, rows));
@@ -202,6 +212,36 @@ describe("lexicalGroupCoverage", () => {
     for (let held = 1; held < rows; held += 37) {
       expect(lexicalGroupWeight(held, rows)).toBeGreaterThan(lexicalGroupWeight(held + 1, rows));
     }
+  });
+
+  it.each([
+    [4, 2],
+    [81, 20],
+  ])("keeps repeated topical groups below a unique identifier in %i passages", (rows, copies) => {
+    const topics = ["release", "checklist", "deployment", "review", "approval"];
+    const groups = lexicalQueryTermGroups([...topics, "QX7731"]);
+    const weights = {
+      groups: [...topics.map(() => lexicalGroupWeight(copies, rows)), lexicalGroupWeight(1, rows)],
+      identifying: lexicalGroupWeight(1, rows),
+      absent: 0,
+      jointWeight: (): number => lexicalGroupWeight(copies, rows),
+    };
+    const target = lexicalGroupCoverage("QX7731", groups, weights);
+    expect(target).toBe(1);
+    const repeated = lexicalGroupCoverage(topics.join(" "), groups, weights);
+    expect(repeated).toBeLessThan(target);
+    expect(
+      lexicalGroupCoverage(topics.join(" "), groups, {
+        ...weights,
+        jointWeight: (): undefined => undefined,
+      }),
+    ).toBe(repeated);
+    expect(
+      lexicalGroupCoverage(topics.join(" "), groups, {
+        ...weights,
+        jointWeight: (): number => lexicalGroupWeight(1, rows),
+      }),
+    ).toBe(1);
   });
 
   it("lets a rare identifier carry most of a question's coverage", () => {

@@ -18,13 +18,14 @@ import type { RouteContext } from "./routes.js";
 
 function currentSource(
   deps: UiHandlerDeps,
+  correlationId: string | undefined,
   input: KnowledgeCitationEditorTargetRequest,
 ): KnowledgeCitationEditorSource {
   const selected = selectKnowledgeCitationForEditor(deps, input);
   if (selected.kind !== "selected") return selected;
   const session = openStoreForDeps(deps);
   try {
-    return resolveKnowledgeCitationEditorSource(session.store, selected.citation);
+    return resolveKnowledgeCitationEditorSource(session.store, selected.citation, correlationId);
   } finally {
     session.close();
   }
@@ -53,7 +54,7 @@ export async function resolveKnowledgeCitationEditorTarget(
   deps: UiHandlerDeps,
   input: KnowledgeCitationEditorTargetRequest,
 ): Promise<KnowledgeCitationEditorTargetResponse> {
-  const source = currentSource(deps, input);
+  const source = currentSource(deps, ctx.correlationId, input);
   if (source.kind !== "ok") return { outcome: "rejected", reason: source.reason };
   try {
     const root = await resolveRequestRoot(ctx, deps, source.root);
@@ -75,7 +76,7 @@ export async function resolveKnowledgeCitationEditorTarget(
     await resolveRequestRoot(ctx, deps, source.root);
     // Reads await: source rebind/removal, message deletion or conflicting stored provenance
     // must not outlive the current click. There is no cached grant or citation session.
-    const current = currentSource(deps, input);
+    const current = currentSource(deps, ctx.correlationId, input);
     if (current.kind !== "ok") return { outcome: "rejected", reason: current.reason };
     if (!sameVerifiedSource(current, source)) {
       return { outcome: "rejected", reason: "source-modified" };

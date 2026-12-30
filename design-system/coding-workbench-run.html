@@ -254,7 +254,7 @@
               <tr>
                 <td>"Still working — the model is slow to answer"</td>
                 <td>"Waiting for the model, for 1 min"</td>
-                <td>Keiko cannot know what is slow</td>
+                <td>Keiko cannot know what is slow. Pause hides the wait while an admitted call keeps its elapsed time. Resume restores that call’s wait until the next step.</td>
               </tr>
               <tr>
                 <td>German "Anhalten" for Stop</td>
@@ -1521,7 +1521,7 @@
                 person's own request stays pinned, not "Go on from here", and the run before folds
                 to one line with its end and its files. The header counts every file with changes
                 not committed yet, whoever made them and in whichever run: that is what "Review
-                changes" and "Prepare commit" show. The result card counts its own run and names
+                changes" and "Prepare commit" show. The result card counts at least the files its own run lists. It keeps its full height in the scroll area and names
                 what is left from before, "1 more file from the run before, not committed yet"
                 (<span lang="de">1 weitere Datei aus dem Lauf davor, noch ohne Commit</span>). That
                 note speaks of Undo and names the file; the line of

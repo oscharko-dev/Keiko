@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Explicit paired-host migration/refresh. Never changes any reviewed time ceiling.
+import { requireNormalPriority } from "./lib/measurement-host.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -120,6 +121,7 @@ function preparePair(context, deps) {
 
 /** Both processes load this candidate's ruler, but each loads its own built producer/dependencies. */
 export async function measurePortableToolCatalogPair(context, overrides = {}) {
+  requireNormalPriority();
   const { root, baselineRoot } = context;
   const deps = {
     environment: portableHostEnvironment,
@@ -234,6 +236,7 @@ export async function regeneratePortableToolCatalogEvidence(
   root = process.cwd(),
   overrides = {},
 ) {
+  requireNormalPriority();
   const deps = regenerationDependencies(overrides);
   const gitExecutable = deps.resolve("git");
   const git = (args) => deps.run(gitExecutable, args, { cwd: root, encoding: "utf8" }).trim();

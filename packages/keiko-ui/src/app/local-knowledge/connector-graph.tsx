@@ -3,7 +3,13 @@
 // Issue #197 — Connector graph render layer.
 // State lives in connector-graph-state.ts; types in connector-graph-types.ts.
 
-import { Button, type ButtonProps } from "@/app/components/desktop/widgets/shared/Button";
+import { InlineMessage } from "@/app/components/desktop/widgets/shared/InlineMessage";
+import { LevelGlyph } from "./level-glyph";
+import {
+  Button,
+  ghostLinkProps,
+  type ButtonProps,
+} from "@/app/components/desktop/widgets/shared/Button";
 import Link from "next/link";
 import {
   Fragment,
@@ -280,9 +286,14 @@ function CreateCapsuleDialog({
         </label>
         {/* role=alert + field link, matching the Compose dialog (uiux-fix F032, C103). */}
         {validationError !== null ? (
-          <div id={errorId} role="alert" aria-live="assertive" className="mc-dialog-error">
-            {validationError}
-          </div>
+          <InlineMessage
+            compact
+            id={errorId}
+            role="alert"
+            tone="warn"
+            title={validationError}
+            icon={<LevelGlyph level="warn" />}
+          />
         ) : null}
         {validationError === null && error !== null ? (
           <PodErrorNotice id={errorId} failed="create" message={error} />
@@ -1232,7 +1243,7 @@ function GraphPageHeader(props: GraphPageHeaderProps): ReactNode {
           className={`lk-header-actions ${podStyles.cmpPodToolbarActions} ${podRowStyles.cmpOverviewActions}`}
         >
           {props.showBackToWorkspace ? (
-            <Link href="/" className="lk-btn lk-btn-ghost">
+            <Link href="/" {...ghostLinkProps()}>
               {t("localKnowledge.overview.backToWorkspace")}
             </Link>
           ) : null}
@@ -1258,6 +1269,7 @@ function GraphPageHeader(props: GraphPageHeaderProps): ReactNode {
 function catalogAnnouncement(
   { capsules, capsuleSets, loadStatus, loadError }: GraphState,
   connectorCounts: readonly PodCount[],
+  t: I18nTranslate,
 ): string | null {
   if (loadStatus === "loading" || loadError !== null) return null;
   const known = connectorCounts.filter((count) => typeof count === "number");
@@ -1269,7 +1281,12 @@ function catalogAnnouncement(
     capsuleSets.length === 1 ? "" : "s"
   }`;
   const catalog = capsuleSets.length > 0 ? `${base}, ${setBase}` : base;
-  return indexing > 0 ? `${catalog}, ${indexing.toString()} indexing` : catalog;
+  if (indexing === 0) return catalog;
+  const progress = t(
+    indexing === 1 ? "localKnowledge.hub.processing.one" : "localKnowledge.hub.processing.many",
+    { count: indexing },
+  );
+  return `${catalog}, ${progress}`;
 }
 
 type DeleteRequest =
@@ -1509,7 +1526,7 @@ function Overview(props: OverviewProps): ReactNode {
   const [jiraCount, setJiraCount] = useState<PodCount>("reading");
   const [gitHubCount, setGitHubCount] = useState<PodCount>("reading");
   const connectorCounts = [jiraCount, gitHubCount];
-  const announcement = catalogAnnouncement(props.graph, connectorCounts);
+  const announcement = catalogAnnouncement(props.graph, connectorCounts, useTranslate());
   return (
     <>
       {/* Compact live region instead of aria-live on the whole list (C226; S6819; #2721). It stays
@@ -1624,16 +1641,22 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
   const graph = useConnectorGraph({ ...props, onOpenCapsule: handleOpenCapsule });
   const dialogs = useOverviewDialogs();
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const overviewRef = useRef<HTMLDivElement>(null);
   const [overviewRevision, setOverviewRevision] = useState(0);
   const returnFocus = useRef(false);
   useLayoutEffect(() => {
     if (activeCapsuleId !== null || !returnFocus.current) return;
     returnFocus.current = false;
-    if (document.activeElement === document.body) restoreModalTriggerFocus(headingRef.current);
-  }, [activeCapsuleId]);
+    const heading = headingRef.current;
+    if (heading?.closest("[inert]")) restoreModalTriggerFocus(heading);
+    else heading?.focus();
+  }, [activeCapsuleId, overviewRevision]);
 
   function returnToOverview(): void {
-    returnFocus.current = activeCapsuleId !== null;
+    // A reload from within the list keeps its row focus. A page change or a request
+    // from another window hands the keyboard to the overview heading.
+    returnFocus.current =
+      activeCapsuleId !== null || !overviewRef.current?.contains(document.activeElement);
     setOverviewRevision((revision) => revision + 1);
     setActiveCapsuleId(null);
     graph.reload();
@@ -1682,7 +1705,7 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
 
   const isLoading = graph.loadStatus === "loading";
   return (
-    <div className="lk-page">
+    <div ref={overviewRef} className="lk-page">
       <GraphPageHeader
         creating={graph.creating}
         createDialogOpen={dialogs.createDialogOpen}

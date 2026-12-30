@@ -20,6 +20,19 @@ import {
   type I18nTranslate,
 } from "./local-knowledge-i18n";
 
+it.each([
+  ["needed", "Pods still using Old"],
+  ["neededUnconfigured", "Pods still using Old"],
+  ["stopNote", "Stopping keeps each remaining pod on its current model"],
+  ["stopNoteUnconfigured", "Pods still using Old"],
+] as const)("limits %s to affected pods", (key, words) => {
+  const values = { from: "Old", to: "New" };
+  expect(translateLocalKnowledge("en", `localKnowledge.migration.${key}`, values)).toContain(words);
+  expect(translateLocalKnowledge("de", `localKnowledge.migration.${key}`, values)).not.toMatch(
+    /jeder Pod|jeden Pod|Jeder Knowledge Pod/u,
+  );
+});
+
 describe("local knowledge translations", () => {
   it("uses the Knowledge Pods processing glossary across the search model migration", () => {
     const migrationText = (messages: Readonly<Record<string, string>>): string =>
@@ -39,6 +52,20 @@ describe("local knowledge translations", () => {
     expect(translateLocalKnowledge("de", "localKnowledge.migration.choice.reindex")).toBe(
       "Neu einlesen",
     );
+  });
+
+  it("explains where processing resumes after Keiko closes in both run states", () => {
+    for (const key of ["localKnowledge.run.note", "localKnowledge.run.noteAnsweringLarge"] as const) {
+      expect(translateLocalKnowledge("de", key)).toContain(
+        "Beendest du Keiko, geht es beim nächsten Start an dieser Stelle weiter.",
+      );
+    }
+  });
+
+  it("uses the visible German resume action in recovery guidance and its accessible name", () => {
+    const label = translateLocalKnowledge("de", "localKnowledge.pod.action.continue");
+    expect(translateLocalKnowledge("de", "localKnowledge.detail.recovery.resumeAria")).toContain(label);
+    expect(translateLocalKnowledge("de", "localKnowledge.detail.recovery.resumable")).toContain(label);
   });
 
   it("interpolates every named value", () => {
@@ -333,3 +360,13 @@ describe("HTML manual refresh reason copy", () => {
     expect(german).toHaveLength(MANUAL_REFRESH_REASON_CODES.length);
   });
 });
+
+it.each(["en", "de"] as const)(
+  "uses plain language for the empty list and details in %s",
+  (locale) => {
+    const hint = translateLocalKnowledge(locale, "localKnowledge.overview.emptyBody");
+    const help = translateLocalKnowledge(locale, "localKnowledge.detail.help.advanced");
+    expect(hint).toContain("Knowledge Pod");
+    expect(hint + help).not.toMatch(/governed|gesteuerte|embeddings|retrieval/iu);
+  },
+);

@@ -525,6 +525,30 @@ async function runState(page: Page, runId: string): Promise<string | undefined> 
   return ((await snapshot.json()) as { readonly state?: string }).state;
 }
 
+async function checkPendingRun(page: Page, runId: string): Promise<void> {
+  const panel = workbench(page);
+  const refresh = panel.getByTestId("coding-runtime-status").getByRole("button", {
+    name: "Refresh status",
+  });
+  const listing = `/api/coding-workbench/runtime/runs/${runId}/questions`;
+  const [snapshot, questions] = await Promise.all([
+    page.waitForResponse(
+      (reply) => new URL(reply.url()).pathname === "/api/coding-workbench/runtime/status",
+    ),
+    page.waitForResponse((reply) => new URL(reply.url()).pathname === listing),
+    refresh.click(),
+  ]);
+  expect(snapshot.ok()).toBe(true);
+  expect(questions.ok()).toBe(true);
+  expect(await snapshot.json()).toMatchObject({ runId });
+  expect(await questions.json()).toMatchObject({
+    questions: expect.arrayContaining([expect.objectContaining({ id: expect.any(String) })]),
+  });
+  await expect(refresh).toBeEnabled();
+  await expect(panel.getByRole("button", { name: "Stop run" })).toBeEnabled();
+  await awaitApproveQuestion(page);
+}
+
 async function proveLiveActivityTimeline(
   page: Page,
   request: APIRequestContext,
@@ -542,6 +566,7 @@ async function proveLiveActivityTimeline(
   await expect(timeline.getByText(FUNCTIONAL_PLAN_STEP_READ, { exact: true })).toBeVisible();
   if (!realBinaryJourney) await proveScriptedWorkspaceRead(timeline);
   await proveUnpairedClientReadsNoQuestionText(request, new URL(page.url()).origin, runId);
+  await checkPendingRun(page, runId);
   await answerApproveQuestion(page);
   await proveRealBinaryEditApplied(page, runId);
   await openRealBinaryManualEditor(page);

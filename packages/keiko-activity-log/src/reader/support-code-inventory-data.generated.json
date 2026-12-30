@@ -5080,6 +5080,7 @@
     "WindowsProgramProbe",
     "WindowsProgramWorkTimeoutError",
     "WindowsRuntimeCreationFailure",
+    "WindowsRuntimeStartRefused",
     "WindowsShellInvocationError",
     "WindowsStepNpmGrantError",
     "WindowsStepToolchainError",

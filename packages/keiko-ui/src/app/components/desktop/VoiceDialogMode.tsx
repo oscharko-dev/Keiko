@@ -200,10 +200,8 @@ interface VoiceDialogSessionStatusProps {
   readonly state: VoiceDialogState;
 }
 
-const TEXT_FALLBACK_MESSAGE =
-  "Voice dialogue is optional. You can keep chatting with the assistant in text.";
-
 export function VoiceDialogSessionStatus({ state }: VoiceDialogSessionStatusProps): ReactNode {
+  const t = useOptionalWidgetTranslate();
   const isError = state === "error";
   const isLive = voiceDialogStateIsLive(state);
   return (
@@ -216,9 +214,9 @@ export function VoiceDialogSessionStatus({ state }: VoiceDialogSessionStatusProp
     >
       <p className={isError ? "cmp-voice-error-text" : undefined}>
         {isLive ? <span className="cmp-voice-dot" aria-hidden="true" /> : null}
-        {voiceDialogStateHeadline(state)}
+        {voiceDialogStateHeadline(state, t)}
       </p>
-      <span className="sr-only">{TEXT_FALLBACK_MESSAGE}</span>
+      <span className="sr-only">{t("voiceDialog.status.fallback")}</span>
     </div>
   );
 }

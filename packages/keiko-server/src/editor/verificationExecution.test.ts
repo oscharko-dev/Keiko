@@ -945,6 +945,47 @@ describe("planIsolationProbe (#4496)", () => {
     ).toEqual({ available: true, backend: "container-podman" });
   });
 
+  it("passes the Linux bubblewrap choice to steps without probing Docker", () => {
+    const installed = { ...NONE, docker: true, bubblewrap: true };
+    const served = vi.fn(() => false);
+    const probe = planIsolationProbe("/work/repo", installed, "linux", served);
+    expect(probe).toEqual({ available: true, backend: "bubblewrap" });
+    expect(served).not.toHaveBeenCalled();
+    expect(probedStepRunDeps(probe, undefined, installed)).toEqual({
+      enforcedNetworkAvailable: true,
+      sandboxAvailability: { ...installed, docker: false },
+    });
+  });
+
+  it("plans only the final execution root when Docker is unserved", () => {
+    const plan = vi.spyOn(sandbox, "planIsolatedRun");
+    try {
+      const probe = planIsolationProbe(
+        "/work/repo",
+        { ...NONE, docker: true, podman: true },
+        "linux",
+        () => false,
+      );
+      expect(probe).toEqual({ available: true, backend: "container-podman" });
+      expect(plan).toHaveBeenCalledOnce();
+      expect(plan.mock.calls[0]?.[1].docker).toBe(false);
+    } finally {
+      plan.mockRestore();
+    }
+  });
+
+  it("passes the Linux Podman fallback to steps after Docker is unserved", () => {
+    const installed = { ...NONE, docker: true, podman: true };
+    const served = vi.fn(() => false);
+    const probe = planIsolationProbe("/work/repo", installed, "linux", served);
+    expect(probe).toEqual({ available: true, backend: "container-podman" });
+    expect(served).toHaveBeenCalledOnce();
+    expect(probedStepRunDeps(probe, undefined, installed)).toEqual({
+      enforcedNetworkAvailable: true,
+      sandboxAvailability: { ...installed, docker: false },
+    });
+  });
+
   it("refuses a Docker that is not served where no step backend exists, exactly as before", () => {
     expect(planIsolationProbe(cwd, { ...NONE, docker: true }, "win32", () => false)).toEqual({
       available: false,
@@ -952,6 +993,9 @@ describe("planIsolationProbe (#4496)", () => {
     });
     expect(
       planIsolationProbe("/work/repo", { ...NONE, docker: true }, "darwin", () => false),
+    ).toEqual({ available: false, backend: "container-docker" });
+    expect(
+      planIsolationProbe("/work/repo", { ...NONE, docker: true }, "linux", () => false),
     ).toEqual({ available: false, backend: "container-docker" });
   });
 
@@ -1101,6 +1145,40 @@ describe("planIsolationProbe (#4496)", () => {
     expect(
       planIsolationProbe("/work/repo", { ...NONE, seatbelt: true }, "darwin", served, shared),
     ).toEqual({ available: false, backend: "none" });
+  });
+
+  it("reuses a recent scan and Docker answer only for the same root and endpoint", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("darwin");
+    const backends = vi.spyOn(sandbox, "probeBackends").mockReturnValue({ ...NONE, docker: true });
+    const endpoint = vi.spyOn(sandbox, "resolveLocalDockerEndpoint");
+    const ping = vi.spyOn(tools, "localDockerEngineAnswer").mockResolvedValue("answered");
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      endpoint.mockReturnValue({ kind: "available", host: "unix:///first.sock" });
+      await timedNetworkIsolationProbe("/first");
+      clock.mockReturnValue(50);
+      expect((await timedNetworkIsolationProbe("/first")).probe.backend).toBe("container-docker");
+      expect(backends).toHaveBeenCalledTimes(1);
+      expect(ping).toHaveBeenCalledTimes(1);
+      endpoint.mockReturnValue({ kind: "available", host: "unix:///second.sock" });
+      await timedNetworkIsolationProbe("/first");
+      expect(ping).toHaveBeenLastCalledWith("unix:///second.sock");
+      await timedNetworkIsolationProbe("/second");
+      expect(backends).toHaveBeenCalledTimes(2);
+      expect(ping).toHaveBeenCalledTimes(3);
+      clock.mockReturnValue(1050);
+      ping.mockResolvedValue("refused");
+      expect((await timedNetworkIsolationProbe("/second")).probe.available).toBe(false);
+      expect(backends).toHaveBeenCalledTimes(3);
+      ping.mockResolvedValue("answered");
+      expect((await timedNetworkIsolationProbe("/second")).probe.available).toBe(true);
+    } finally {
+      clock.mockRestore();
+      ping.mockRestore();
+      endpoint.mockRestore();
+      backends.mockRestore();
+      platform.mockRestore();
+    }
   });
 
   it("pins a shared Mac probe to Seatbelt when Podman alone is installed", async () => {

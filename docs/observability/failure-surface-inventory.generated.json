@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "cf532407eb55b1fdbb845dc1c69e46e566a0d8898d5ff5251703c52983ec418a"
+    "catalogDigest": "615628e680cd7f43c051652e7d80bb08af4b46d7710a91b9b8fe2a56ddaa45eb"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 920,
-    "proofCount": 953,
-    "resolvedProofCount": 953,
+    "operationCount": 921,
+    "proofCount": 955,
+    "resolvedProofCount": 955,
     "failureClassCount": 470,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -699,6 +699,7 @@
         "embedding-migration.cut-over",
         "embedding-migration.pod-settled",
         "embedding-migration.refused",
+        "embedding-migration.round",
         "embedding-migration.run-failed",
         "embedding-migration.started",
         "embedding-migration.waiting",
@@ -2708,6 +2709,9 @@
     "embedding-migration.refused.line": [
       "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
     ],
+    "embedding-migration.round.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
     "embedding-migration.run-failed.line": [
       "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
     ],
@@ -3802,6 +3806,7 @@
     "process.heartbeat.event-loop": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
     "process.started.runtime": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
     "process.started.configuration": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
+    "process.started.temp-recovery": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
     "project.launch-directory.seeded.outcome": ["packages/keiko-server/src/deps-activity.test.ts"],
     "project.removal.outcome": ["packages/keiko-server/src/store-handlers.test.ts"],
     "project.workspace.reconnect.outcome": ["packages/keiko-server/src/store-handlers.test.ts"],

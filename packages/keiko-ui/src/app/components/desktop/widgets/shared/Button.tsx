@@ -49,6 +49,14 @@ function buttonClassName(
     .join(" ");
 }
 
+/** Native navigation keeps the same target size and focus ring as the adjacent actions. */
+export function ghostLinkProps(): { readonly className: string; readonly "data-variant": "ghost" } {
+  return {
+    className: buttonClassName("ghost", "md", false, false, undefined),
+    "data-variant": "ghost",
+  };
+}
+
 const WORKING: ButtonHTMLAttributes<HTMLButtonElement> = {
   "aria-disabled": true,
   "aria-busy": true,

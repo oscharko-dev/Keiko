@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { lendTempDirectories, makeGitSocketDirectory } from "@oscharko-dev/keiko-security";
+import { rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,7 +98,7 @@ function channelErrorOf(error: unknown): GitHubCredentialChannelError {
 
 /** Creates the private directory before Git can learn the endpoint; an existing one is refused. */
 function prepareEndpoint(endpoint: Endpoint): void {
-  if (endpoint.directory !== undefined) mkdirSync(endpoint.directory, { mode: 0o700 });
+  if (endpoint.directory !== undefined) makeGitSocketDirectory(endpoint.directory);
 }
 
 function removeEndpoint(endpoint: Endpoint): void {
@@ -244,10 +245,12 @@ function spawnAttached(
       removeEndpoint(endpoint);
     };
     try {
+      const record = lendTempDirectories([endpoint.directory]);
       child = spawn(command, args, {
         ...settings,
         env: { ...settings.env, [NONCE_VARIABLE]: nonce },
       });
+      record(child.pid);
       child.once("close", release);
       child.once("error", release);
       return child;

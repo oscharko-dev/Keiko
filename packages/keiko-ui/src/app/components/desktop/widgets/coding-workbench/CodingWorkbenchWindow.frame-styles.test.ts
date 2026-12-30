@@ -13,6 +13,14 @@ function cssBlock(selector: string, sheet = css): string {
 }
 
 describe("Coding Workbench window frame styles", () => {
+  it("signals more composer controls at either scroll edge in a short frame", () => {
+    const compact = css.slice(css.indexOf("@container (max-width: 720px) or (max-height: 30rem)"));
+    const controls = cssBlock(".cmpComposerConfiguration", compact);
+    expect(controls).toContain("overflow-y: auto;");
+    expect(controls).toContain("background-attachment: local, local, scroll, scroll;");
+    expect(controls).toContain("background-position: top, bottom, top, bottom;");
+  });
+
   it("wraps actions before squeezing a long task name into isolated letters", () => {
     const history = readFileSync(join(import.meta.dirname, "CodingHistory.module.css"), "utf8");
     expect(cssBlock(".cmpSessionBar", history)).toContain("flex-wrap: wrap;");
@@ -50,6 +58,13 @@ describe("Coding Workbench window frame styles", () => {
     expect(css).not.toMatch(
       /\.cmpCmdCard\[data-(?:failure-origin="command-failed"|tool-state="exited")\][^{]*\{[^}]*--feedback-danger/u,
     );
+    expect(css).not.toContain('.toolCard[data-tool-state="exited"] .toolIcon');
+    expect(css).not.toContain(".toolCard[data-failure-origin] .toolIcon");
+    for (const origin of ["invalid-arguments", "timed-out", "tool-error"]) {
+      const selector = `.toolCard[data-failure-origin="${origin}"] .toolIcon`;
+      expect(css).toContain(selector);
+      expect(css.slice(css.indexOf(selector)).split("}")[0]).toContain("--feedback-danger");
+    }
     expect(cssBlock('.cmpCmdExit[data-exit="non-zero"]')).not.toContain("--feedback-danger");
     for (const failed of [
       'data-tool-state="failed"',
@@ -60,6 +75,24 @@ describe("Coding Workbench window frame styles", () => {
         new RegExp(`\\.cmpCmdCard\\[${failed}\\][^{}]*\\{[^}]*--feedback-danger`, "u"),
       );
     }
+  });
+
+  it("reveals the full path in place of its tail when a tool summary gains keyboard focus", () => {
+    const focus = ".cmpActivitySummary:focus-visible";
+    expect(cssBlock(`.cmpFullPath,\n${focus} .cmpPathTail`)).toContain("display: none;");
+    expect(cssBlock(`${focus} .cmpFullPath`)).toContain("display: inline;");
+    expect(cssBlock(`${focus} .toolName`)).toContain("overflow-wrap: anywhere;");
+  });
+
+  it("gives changed-line counts a full row only in narrow summaries", () => {
+    const narrow = css.slice(css.indexOf("@container (max-width: 520px)"));
+    expect(cssBlock(".cmpActivitySummary:has(> .cmpChangeStat)", narrow)).toContain(
+      "flex-wrap: wrap",
+    );
+    const counts = cssBlock(".cmpActivitySummary > .cmpChangeStat", narrow);
+    expect(counts).toContain("flex-basis: 100%");
+    expect(counts).toContain("order: 1");
+    expect(cssBlock(".cmpChangeStat")).toContain("flex: none");
   });
 
   it("warns on a refused step the person can free by moving a leftover file", () => {

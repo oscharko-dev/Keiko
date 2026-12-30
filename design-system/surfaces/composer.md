@@ -28,7 +28,7 @@ ComposerShell exists. Slot wrapping, code editing, file rejection, speed reading
 - [MarkdownEditor.module.css](../../packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditor.module.css)
 - [MarkdownEditor.tsx](../../packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditor.tsx)
 - [MarkdownEditorToolbar.tsx](../../packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditorToolbar.tsx)
-- [ModelSpeed.module.css](../../packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeed.module.css)
+- [ModelWait.module.css](../../packages/keiko-ui/src/app/components/desktop/model-speed/ModelWait.module.css)
 - [ModelSpeedGauge.module.css](../../packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedGauge.module.css)
 - [ModelSpeedGauge.tsx](../../packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedGauge.tsx)
 - [ModelSpeedIndicator.tsx](../../packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedIndicator.tsx)

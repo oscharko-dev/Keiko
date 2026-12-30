@@ -1590,10 +1590,9 @@ describe("pinned native OpenCode session tree: questions", () => {
           const [question] = await pending(owners);
           const refusedAt = Date.now();
           await expect(owners.questions.reject(question?.id ?? "")).resolves.toBe(true);
-          // The runtime interrupts the turn, and since 2.5.1 records one idle message for it: Keiko
-          // settles it from the runtime's own interruption, in a fraction of a second, not at the
-          // run's deadline, and the idle message settles nothing a second time (the single
-          // `native-turn.interrupted` line below).
+          // Rejection interrupts the turn. Since 2.5.1 the runtime also emits one idle
+          // message. Both observations must produce just one interruption event and
+          // leave no active turn for the next message.
           await expect(turn.settled).resolves.toBe("interrupted");
           expect((turn.at() ?? Infinity) - refusedAt).toBeLessThan(5_000);
           expect(await idleTimes(run)).toHaveLength(1);

@@ -48,17 +48,23 @@ export const DEFAULT_INDEXING_CONCURRENCY = 4;
 // Closed enumeration of failure reasons surfaced via `IndexingJobError.code`. Downstream
 // surfaces branch on this code rather than free-form messages. The strings line up with the
 // scope's BLOCKER taxonomy (`INCOMPATIBLE_EMBEDDING_IDENTITY` is the identity-drift gate).
-export type IndexingErrorCode =
-  | "INCOMPATIBLE_EMBEDDING_IDENTITY"
-  | "EMBEDDING_ADAPTER_FAILED"
-  | "DISCOVERY_FAILED"
-  | "CHUNKING_FAILED"
-  | "CONTEXTUAL_RETRIEVAL_FAILED"
-  | "POLICY_DENIED"
-  | "CANCELLED"
-  | "CAPSULE_NOT_FOUND"
-  | "INVALID_OPTIONS"
-  | "PERSISTENCE_FAILED";
+const INDEXING_ERROR_CODES = [
+  "INCOMPATIBLE_EMBEDDING_IDENTITY",
+  "EMBEDDING_ADAPTER_FAILED",
+  "DISCOVERY_FAILED",
+  "CHUNKING_FAILED",
+  "CONTEXTUAL_RETRIEVAL_FAILED",
+  "POLICY_DENIED",
+  "CANCELLED",
+  "CAPSULE_NOT_FOUND",
+  "INVALID_OPTIONS",
+  "PERSISTENCE_FAILED",
+] as const;
+export type IndexingErrorCode = (typeof INDEXING_ERROR_CODES)[number];
+
+export function isIndexingErrorCode(value: unknown): value is IndexingErrorCode {
+  return INDEXING_ERROR_CODES.some((code) => code === value);
+}
 
 // Distinct from KnowledgeStoreError so a test asserting "indexing failed" cannot
 // accidentally accept any other store error. Extends KnowledgeStoreError so callers that
@@ -333,6 +339,12 @@ export interface EmbedBatchOptions {
   // Most inputs one embedding request carries; the batcher's own item cap still applies.
   // Absent → the batcher's cap alone.
   readonly maxItemsPerRequest?: number;
+  // Final array request outcomes in submission order, after transport retries and before flattening.
+  readonly onRequestSettled?: (
+    chunks: number,
+    vectors: number,
+    errors: readonly IndexingJobError[],
+  ) => void;
   readonly signal?: AbortSignal;
   readonly now: () => number;
   readonly idSource: () => string;

@@ -54,13 +54,25 @@ export function changesetFiles(tool: CodingSafeActivityTool): readonly string[] 
 
 /** The call's subject from its arguments, or undefined when it names none Keiko can read. */
 export function toolArgumentSubject(tool: CodingSafeActivityTool): string | undefined {
+  return toolArgumentLabels(tool)?.summary;
+}
+
+interface ArgumentLabels {
+  readonly summary: string;
+  readonly full: string;
+}
+
+/** Preserve the projected path before compacting it for the resting row. */
+export function toolArgumentLabels(tool: CodingSafeActivityTool): ArgumentLabels | undefined {
   const files = changesetFiles(tool);
-  if (files.length === 1 && files[0] !== undefined) return shortPath(files[0]);
+  if (files.length === 1 && files[0] !== undefined)
+    return { summary: shortPath(files[0]), full: files[0] };
   const text = readableArguments(tool);
   if (text === undefined) return undefined;
   for (const key of subjectKeys(tool.tool)) {
     const value = topLevelString(text, key)?.trim();
-    if (value !== undefined && value !== "") return isPathKey(key) ? shortPath(value) : value;
+    if (value !== undefined && value !== "")
+      return { summary: isPathKey(key) ? shortPath(value) : value, full: value };
   }
   return undefined;
 }

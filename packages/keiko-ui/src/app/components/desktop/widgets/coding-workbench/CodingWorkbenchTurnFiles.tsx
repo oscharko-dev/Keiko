@@ -51,7 +51,7 @@ function requestFiles(revert: CodingWorkbenchRuntimeRevertState): TurnFileList {
     path,
     lines: { additions, deletions },
   }));
-  return { kind: "request", files, count: revert.fileCount };
+  return { kind: "request", files, count: Math.max(revert.fileCount, files.length) };
 }
 
 /**

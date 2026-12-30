@@ -62,6 +62,9 @@ test("reference inputs paint their own checkbox, progress and disclosure surface
       await summary.evaluate((node) => getComputedStyle(node, "::before").maskImage),
       "none",
     );
+    assert.ok(await page.locator("#foundation[open]").count());
+    await summary.press("Space");
+    assert.ok(await page.locator("#foundation:not([open])").count());
     await summary.press("Space");
     assert.ok(await page.locator("#foundation[open]").count());
   });

@@ -1,6 +1,5 @@
-// The Windows runtime supervisor's closed refusal reasons (`NativeRuntimeTree.failureReason`), as the
-// closed run failure codes a refused launch settles with (#4068). Before this mapping the reason fed
-// only the exit diagnostic, and a launch the supervisor refused read as the internal `runtime-failed`.
+// The Windows backend reports a refused direct start or a closed supervisor step.
+// The Workbench has one general Windows refusal and specific codes for known supervisor steps.
 // The codes carry no path, identifier or Windows error text; the Workbench words each one.
 //
 // Only the Windows supervisor's words start with `supervisor-`. The macOS and Linux supervisors

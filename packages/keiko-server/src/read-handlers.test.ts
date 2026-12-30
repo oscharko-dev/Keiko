@@ -183,6 +183,20 @@ describe("GET /api/config", () => {
     expect(result.body).toMatchObject({ configPresent: true });
   });
 
+  it("redacts credential-shaped names in the unavailable model list", () => {
+    const [working] = SAMPLE_CONFIG.providers;
+    if (working === undefined) throw new Error("Missing sample provider");
+    const config = {
+      ...SAMPLE_CONFIG,
+      modelsMissingCredentials: ["incomplete-chat", working.apiKey],
+    };
+    const result = handleConfig(ctx("/api/config"), depsWith({ config, configPresent: true }));
+    expect(result.body).toMatchObject({
+      config: { modelsMissingCredentials: ["incomplete-chat", expect.any(String)] },
+    });
+    expect(JSON.stringify(result.body)).not.toContain(working.apiKey);
+  });
+
   it("returns effectiveGroundingLimits with defaults when no config is resolved", () => {
     const result = handleConfig(ctx("/api/config"), depsWith({}));
     const body = result.body as { effectiveGroundingLimits: typeof DEFAULT_GROUNDING_LIMITS };

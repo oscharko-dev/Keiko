@@ -60,6 +60,7 @@ interface PreviewStatusSeed {
 }
 
 export interface PdfCitationPreviewAuthority {
+  readonly correlationId?: string | undefined;
   readonly citation: StoredPdfCitationPreviewCitation;
   readonly current?: CurrentPdfCitationPreviewSnapshot;
 }
@@ -260,6 +261,7 @@ function storedSpanMatchesCurrentSnapshot(
 function evaluateStoredCitation(
   store: ReturnType<typeof openStoreForDeps>["store"],
   stored: StoredPdfCitationPreviewCitation,
+  correlationId?: string,
 ): PreviewOutcome {
   const storedDisplay = citationDisplay(stored);
   const initialFailure = storedCitationPrecheck(stored, storedDisplay);
@@ -272,7 +274,7 @@ function evaluateStoredCitation(
   const display = citationDisplay(stored, current);
   const currentFailure = currentSnapshotPrecheck(stored, current, display);
   if (currentFailure !== undefined) return currentFailure;
-  const authority = { citation: stored, current };
+  const authority = { citation: stored, current, correlationId };
   const source = probePdfPreviewSourceAvailability(store, authority);
   if (source.kind !== "ok") {
     return reject(source.reason, display);
@@ -420,12 +422,17 @@ export function selectKnowledgeCitationForEditor(
 export function resolveKnowledgeCitationEditorSource(
   store: ReturnType<typeof openStoreForDeps>["store"],
   citation: StoredPdfCitationPreviewCitation,
+  correlationId?: string,
 ): KnowledgeCitationEditorSource {
   const lookup = lookupCitationPreviewSnapshotForStoredCitation(store, citation);
   if (lookup.kind !== "ok") return { kind: "rejected", reason: "lineage-missing" };
   const failure = currentSnapshotPrecheck(citation, lookup.snapshot, citationDisplay(citation));
   if (failure !== undefined) return failure;
-  return probeKnowledgeCitationEditorSource(store, { citation, current: lookup.snapshot });
+  return probeKnowledgeCitationEditorSource(store, {
+    citation,
+    current: lookup.snapshot,
+    correlationId,
+  });
 }
 
 function localKnowledgeEvidenceCitations(
@@ -518,6 +525,7 @@ function loadFailureStatus(
 export function getPdfCitationPreviewStatus(
   deps: UiHandlerDeps,
   input: PdfCitationPreviewStatusRequest,
+  correlationId?: string,
 ): PdfCitationPreviewStatusResponse {
   const loaded = loadMessageContext(deps, input.chatId, input.assistantMessageId);
   if ("kind" in loaded) {
@@ -536,7 +544,7 @@ export function getPdfCitationPreviewStatus(
       citations: selected.citations.map((citation) => {
         const status = passiveCitationStatus(
           citation,
-          evaluateStoredCitation(session.store, citation),
+          evaluateStoredCitation(session.store, citation, correlationId),
         );
         if (status.state !== "not-applicable") return status;
         const sameSelection = selectedCitations(
@@ -547,7 +555,7 @@ export function getPdfCitationPreviewStatus(
         const unambiguous =
           sameSelection.kind === "selected" && sameSelection.citations.length === 1;
         return unambiguous &&
-          resolveKnowledgeCitationEditorSource(session.store, citation).kind === "ok"
+          resolveKnowledgeCitationEditorSource(session.store, citation, correlationId).kind === "ok"
           ? { ...status, editorOpenAvailable: true as const }
           : status;
       }),
@@ -585,6 +593,7 @@ function emitAuthorizationAuditIfPossible(
 export function authorizePdfCitationPreview(
   deps: UiHandlerDeps,
   input: PdfCitationPreviewSelection,
+  correlationId?: string,
 ): PdfCitationPreviewAuthorizationResult {
   const loaded = loadMessageContext(deps, input.chatId, input.assistantMessageId);
   if ("kind" in loaded) {
@@ -616,7 +625,7 @@ export function authorizePdfCitationPreview(
   }
   const session = openStoreForDeps(deps);
   try {
-    const outcome = evaluateStoredCitation(session.store, citation);
+    const outcome = evaluateStoredCitation(session.store, citation, correlationId);
     emitPreviewAudit(session.store, [citation], outcome);
     return outcome.kind === "available"
       ? {

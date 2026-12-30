@@ -9,6 +9,7 @@ const EDITS_BLOCKED = `Keiko hat diesen Lauf beendet, weil sich eine Änderung n
 export const DE_CODING_WORKBENCH_MESSAGES = {
   ...DE_AUTONOMY_MODE_LABELS,
   "codingWorkbench.progress.review": "Jetzt prüfen",
+  "codingWorkbench.progress.refresh": "Status aktualisieren",
   "codingWorkbench.progress.answer": "Frage beantworten",
   "codingWorkbench.attach.preparing":
     "Deine Dateien werden noch vorbereitet. Sende gleich noch einmal.",
@@ -2097,7 +2098,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.runtime-supervisor-image-path":
     "Keiko konnte den Coding-Lauf auf diesem Windows-Computer nicht starten, weil der Pfad des Keiko-Ordners zu lang ist. Verschiebe den Keiko-Ordner an einen kürzeren Pfad, zum Beispiel direkt unter deinen Benutzerordner, und starte Keiko und die Aufgabe dann erneut.",
   "codingWorkbench.event.failure.runtime-supervisor-refused":
-    "Keiko konnte den Coding-Lauf auf diesem Windows-Computer nicht starten, weil Windows den Start verweigert hat. Starte die Aufgabe erneut. Tritt es wieder auf, bitte deine Administration um Hilfe.",
+    "Keiko konnte die Aufgabe auf diesem Windows-Computer nicht starten. Bitte dein IT-Team zu prüfen, ob die Anwendungssteuerung Keiko erlaubt, OpenCode zu starten. Versuche es danach erneut.",
   "codingWorkbench.event.failure.runtime-path-lookup-denied":
     "Windows hat eine Ordnerabfrage verweigert, die Keiko zum Start des Coding-Laufs auf diesem Windows-Computer benötigt. Erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.event.failure.generic":

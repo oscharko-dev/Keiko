@@ -11,6 +11,8 @@
 
 import { useEffect, useEffectEvent, useRef, type ReactNode, type RefObject } from "react";
 import type { LocalKnowledgeSourceConfirmation } from "@oscharko-dev/keiko-contracts";
+import { formatCount } from "@/lib/format";
+import { useLocale, type Locale } from "@/lib/i18n";
 import { Icons } from "@/app/components/desktop/Icons";
 import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import { InlineMessage } from "@/app/components/desktop/widgets/shared/InlineMessage";
@@ -42,7 +44,11 @@ function broadFolderTitle(
   return t(key, { folder });
 }
 
-function broadFolderText(confirmation: LocalKnowledgeSourceConfirmation, t: I18nTranslate): string {
+function broadFolderText(
+  confirmation: LocalKnowledgeSourceConfirmation,
+  t: I18nTranslate,
+  locale: Locale,
+): string {
   if (confirmation.reason === "location" && confirmation.capped && confirmation.fileCount === 0) {
     return t("localKnowledge.add.broad.text.location");
   }
@@ -58,7 +64,7 @@ function broadFolderText(confirmation: LocalKnowledgeSourceConfirmation, t: I18n
     ? "localKnowledge.add.broad.text.exact.one"
     : "localKnowledge.add.broad.text.exact";
   return t(confirmation.capped ? partial : exact, {
-    count: confirmation.fileCount,
+    count: formatCount(confirmation.fileCount, locale),
   });
 }
 
@@ -118,6 +124,7 @@ function BroadFolderQuestion(
   props: BroadFolderConfirmProps & { readonly confirmation: LocalKnowledgeSourceConfirmation },
 ): ReactNode {
   const { confirmation, t } = props;
+  const locale = useLocale();
   const questionRef = useRef<HTMLElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -131,7 +138,7 @@ function BroadFolderQuestion(
     <InlineMessage
       ref={questionRef}
       title={title}
-      body={broadFolderText(confirmation, t)}
+      body={broadFolderText(confirmation, t, locale)}
       icon={<FolderIcon size={16} />}
       data-docs-wide="true"
       actions={

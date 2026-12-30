@@ -6740,7 +6740,10 @@ describe("coding sidecar gateway turn failure projection", () => {
     // A turn the model ended without a usable answer is its answer, not a server fault: no
     // error-level diagnostic, so no support incident for it. Every other cause keeps the diagnostic.
     const modelAnswer =
-      code === "empty-answer" || code === "output-exhausted" || code === "invalid-tool-call";
+      code === "empty-answer" ||
+      code === "output-exhausted" ||
+      code === "invalid-tool-call" ||
+      code === "context-overflow";
     expect(diagnostics.record).toHaveBeenCalledTimes(modelAnswer ? 0 : 1);
   });
 

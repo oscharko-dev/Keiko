@@ -1,5 +1,6 @@
 // ADR-0043 D21: Keiko's own copy of an installed npm for a confined Windows step.
 
+import { startTempRecovery, sweepNpmCopies } from "@oscharko-dev/keiko-security";
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
@@ -89,7 +90,6 @@ function machine(overrides: Partial<NpmCopyHost> = {}): Machine {
     makeDirectory: (prefix) => Promise.resolve(mkdtempSync(prefix)),
     grantable: () => true,
     processId: 4242,
-    processAlive: () => false,
     now: () => (clock += 5),
     ...overrides,
   };
@@ -110,6 +110,35 @@ function machine(overrides: Partial<NpmCopyHost> = {}): Machine {
 
 function extra(line: Line | undefined): Line {
   return (line?.extra ?? {}) as Line;
+}
+
+function abandonedCopies(pc: Machine): [string, string] {
+  vi.stubEnv("TEMP", pc.parent);
+  vi.stubEnv("TMPDIR", pc.parent);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  startTempRecovery(pc.home);
+  const child = execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+     import {startTempRecovery,makeTempDirectory} from "@oscharko-dev/keiko-security";
+     startTempRecovery(process.argv[1]);
+     const first=makeTempDirectory("keiko-step-npm-99-");
+     const second=makeTempDirectory("keiko-step-npm-4242-");
+     process.stdout.write(JSON.stringify([first,second]));
+   `,
+      pc.home,
+    ],
+    { encoding: "utf8" },
+  );
+  const copies: unknown = JSON.parse(child);
+  if (!Array.isArray(copies) || typeof copies[0] !== "string" || typeof copies[1] !== "string")
+    throw new Error("missing copies");
+  return [copies[0], copies[1]];
 }
 
 function required(directory: string | undefined): string {
@@ -225,28 +254,35 @@ describe("the npm copy of a confined Windows step", () => {
   });
 
   it("removes what an ended Keiko left, complete or half made, and nothing else", async () => {
-    const pc = machine({ processAlive: (id) => id === 77 });
+    const pc = machine();
+    const [first, second] = abandonedCopies(pc);
     const abandoned = ["keiko-step-npm-99-aaaaaa", "keiko-step-npm-4242-bbbbbb"];
     const kept = ["keiko-step-npm-77-cccccc", "keiko-step-npm-99-notes", "keiko-step-node-x"];
     for (const name of [...abandoned, ...kept]) mkdirSync(join(pc.parent, name));
     const directory = required(await pc.copy());
     const left = readdirSync(pc.parent);
     expect(left).toEqual(expect.arrayContaining(kept));
-    expect(left).toHaveLength(kept.length + 1);
+    expect(left).toEqual(expect.arrayContaining(abandoned));
+    expect(left).toHaveLength(kept.length + abandoned.length + 1);
+    expect([first, second].map((directory) => existsSync(directory))).toEqual([false, false]);
     expect(directory).toContain("keiko-step-npm-4242-");
     expect(extra(pc.lines[0]).removedCopyCount).toBe(2);
   });
 
   // Root removes a folder whatever its rights are.
   it.skipIf(process.getuid?.() === 0)("counts a folder that cannot be removed now", async () => {
-    const pc = machine({ processAlive: () => false });
-    const kept = join(pc.parent, "keiko-step-npm-99-aaaaaa");
+    const pc = machine();
+    const [kept, other] = abandonedCopies(pc);
+    rmSync(other, { recursive: true });
     mkdirSync(join(kept, "locked"), { recursive: true });
     writeFileSync(join(kept, "locked", "file"), "");
     chmodSync(join(kept, "locked"), 0o500);
     expect(await pc.copy()).toBeDefined();
     expect(extra(pc.lines[0])).toMatchObject({ removedCopyCount: 0, retainedCopyCount: 1 });
-    chmodSync(join(kept, "locked"), 0o700);
+    const journal = join(pc.home, ".keiko-temp-owners-v1");
+    const held = readdirSync(journal).find((entry) => entry.endsWith(".held"));
+    chmodSync(join(held === undefined ? kept : join(journal, held), "locked"), 0o700);
+    expect(sweepNpmCopies(pc.parent).removed).toBe(1);
   });
 
   it("never uses the copy of an earlier process, however complete", async () => {

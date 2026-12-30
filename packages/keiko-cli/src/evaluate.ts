@@ -7,6 +7,7 @@
 // error; 2 on usage error (unknown flag, mutual exclusion, unknown suite/fixture name).
 
 import { writeFileSync } from "node:fs";
+import { passedOverEngineNotice } from "./container-engine-notice.js";
 import type { EnvSource, GatewayConfig, ModelCapability } from "@oscharko-dev/keiko-model-gateway";
 import { keikoApiKeySecretValues } from "@oscharko-dev/keiko-security";
 import type {
@@ -270,6 +271,7 @@ async function runSuite(
         now: Date.now,
         configLoader: runtime.configLoader,
         gatewayLogSink: runtime.gatewayLogSink,
+        onContainerEnginePassedOver: passedOverEngineNotice(io),
         surfaceParity: {
           runGenTestsCli,
           runInvestigateCli,

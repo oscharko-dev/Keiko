@@ -102,7 +102,8 @@ mode uses the modern Explorer Common Item Dialog (`IFileOpenDialog`,
 embedded C# helper compiled via `Add-Type`, so PowerShell only hosts stdin/stdout.
 
 For #5051 the helpers sample startup before the blocking native call. Windows also samples
-the visibility of the enabled popup of the existing owner during the modal loop. The server
+the visibility of the enabled popup of the existing owner on a worker timer while the shell
+thread runs the modal loop. Disposal synchronizes with the last sample before owner teardown. The server
 accepts fixed-length integer samples, discards inconsistent clock readings and projects only
 elapsed milliseconds on the correlated selection event (including cancellation). See the
 [operation notes](../observability/operation-notes.md#native-file-dialog) for the phase boundaries.

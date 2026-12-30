@@ -6,6 +6,7 @@
 
 import {
   getCapsule,
+  withKnowledgeReadSnapshot,
   QualityIntelligenceHandoff,
   readCappedCitationExcerpt,
   type CappedExcerpt,
@@ -28,6 +29,7 @@ import type {
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { effectiveContextWindow } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
+import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { excerptRedactor } from "./content-redactor.js";
 import type { GroundingLimits } from "./deps.js";
 import {
@@ -92,8 +94,6 @@ const NEXT_STEP = {
   shortened:
     " Passages marked shortened were shortened to fit. Read the corresponding documents before saying they lack the answer.",
   stale:
-    "No passage you had not seen. Answer from what you have, or search once more with clearly different words: one more search without new passages ends the searches of this turn.",
-  staleInRun:
     "No passage you had not seen. Answer from what you have, or search with clearly different words.",
   none: "No passage matched. Search again with other words, or say that the attached documents do not contain it.",
   noneByKeyword:
@@ -430,19 +430,31 @@ export function searchUnavailable(search: GroupSearch): boolean {
   );
 }
 
-function staleStep(turn: KnowledgeRetrievalTurn): string {
-  return turn.longTask ? NEXT_STEP.staleInRun : NEXT_STEP.stale;
-}
-
-// A Chat turn has one budget of searches and stops after two without a new passage. A Coding run's
-// message can be a long task: only searches in a row without a new passage spend its budget, which
-// keeps the guard against a runaway loop and lets a task that keeps finding go on.
+// A Chat turn spends a fixed budget even when it reformulates. A long Coding task counts
+// consecutive searches without new passages and recovers its budget on a fresh result.
 function spentSearches(turn: KnowledgeRetrievalTurn): number {
   return (turn.longTask ? turn.emptyStreak : turn.searches) + turn.inFlight;
 }
 
-function stoppedWithoutNewPassages(turn: KnowledgeRetrievalTurn): boolean {
-  return !turn.longTask && turn.emptyStreak >= EMPTY_SEARCH_STREAK_MAX;
+function recordSearchProgress(
+  turn: KnowledgeRetrievalTurn,
+  fresh: number,
+  listingChanged: boolean,
+  queryKey: string,
+): void {
+  if (fresh > 0) {
+    turn.emptyStreak = 0;
+    turn.emptyQueries.clear();
+  } else if (!listingChanged) {
+    turn.emptyStreak += 1;
+    if (!turn.longTask) turn.emptyQueries.add(queryKey);
+  }
+}
+
+function stoppedWithoutNewPassages(turn: KnowledgeRetrievalTurn, queryKey: string): boolean {
+  return (
+    !turn.longTask && turn.emptyStreak >= EMPTY_SEARCH_STREAK_MAX && turn.emptyQueries.has(queryKey)
+  );
 }
 
 // What is left once this result is delivered: in a run a new passage gives the whole budget back,
@@ -470,7 +482,7 @@ function nextStep(turn: KnowledgeRetrievalTurn, search: SettledSearch): string {
   const { returned, fresh, remaining, mode } = search;
   if (remaining === 0) return NEXT_STEP.spent;
   if (returned === 0) return mode === "hybrid" ? NEXT_STEP.none : NEXT_STEP.noneByKeyword;
-  if (fresh === 0) return staleStep(turn);
+  if (fresh === 0) return NEXT_STEP.stale;
   // Only a turn a grounded answer owns gives passages a cite marker to name.
   return turn.citationBase === undefined ? NEXT_STEP.found : NEXT_STEP.foundCitable;
 }
@@ -492,15 +504,30 @@ function queryOf(args: CatalogJsonObject): string | undefined {
   return query.length === 0 ? undefined : query.slice(0, QUERY_CHARS_MAX);
 }
 
-function admitSearch(turn: KnowledgeRetrievalTurn): KnowledgeToolRead | undefined {
+function admitSearch(
+  turn: KnowledgeRetrievalTurn,
+  queryKey: string,
+): KnowledgeToolRead | undefined {
   // Searches of one round run side by side: the running ones hold their place in the budget.
   if (spentSearches(turn) >= KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX)
     return {
       data: { ...knowledgeToolFailure("retrieval-budget-spent").data, nextStep: NEXT_STEP.spent },
     };
-  if (stoppedWithoutNewPassages(turn))
+  if (stoppedWithoutNewPassages(turn, queryKey))
     return { data: { ...knowledgeToolFailure("no-new-evidence").data, nextStep: NEXT_STEP.stale } };
   return undefined;
+}
+
+// Embedded callers can execute several searches with the same context. A weak
+// key gives those calls one reservation ledger without retaining a completed context.
+const implicitTurns = new WeakMap<KnowledgeToolEnvironment["context"], KnowledgeRetrievalTurn>();
+
+function retrievalTurn(context: KnowledgeToolEnvironment["context"]): KnowledgeRetrievalTurn {
+  const turn = context.knowledgeRetrievalTurn ?? implicitTurns.get(context);
+  if (turn !== undefined) return turn;
+  const fresh = createKnowledgeRetrievalTurn();
+  implicitTurns.set(context, fresh);
+  return fresh;
 }
 
 /** `knowledge.documents` view `retrieve`: ranked passages for the model's own question. */
@@ -510,8 +537,9 @@ export async function retrieveView(
 ): Promise<KnowledgeToolRead> {
   const query = queryOf(args);
   if (query === undefined) return knowledgeToolFailure("query-required");
-  const turn = environment.context.knowledgeRetrievalTurn ?? createKnowledgeRetrievalTurn();
-  const refused = admitSearch(turn);
+  const turn = retrievalTurn(environment.context);
+  const queryKey = sha256Hex(query.toLowerCase().replace(/\s+/gu, " "));
+  const refused = admitSearch(turn, queryKey);
   if (refused !== undefined) return refused;
   turn.inFlight += 1;
   const releaseReservation = (): void => {
@@ -520,7 +548,7 @@ export async function retrieveView(
   try {
     // The place is held until the search is counted or refused: given back here, a search started
     // in between would find neither the place taken nor the search counted.
-    return { ...(await settledRetrieve(environment, turn, query)), releaseReservation };
+    return { ...(await settledRetrieve(environment, turn, query, queryKey)), releaseReservation };
   } catch (error) {
     releaseReservation();
     throw error;
@@ -777,6 +805,7 @@ async function rankedPage(
   environment: KnowledgeToolEnvironment,
   turn: KnowledgeRetrievalTurn,
   search: Awaited<ReturnType<typeof searchForTurn>>,
+  texts: KnowledgeStore,
 ): Promise<Page | KnowledgeAdmissionLost> {
   const { LOCAL_KNOWLEDGE_RETRIEVAL_CANDIDATES, currentGroundingLimits } =
     await groundedAnswerModule();
@@ -795,7 +824,7 @@ async function rankedPage(
   const config = await currentModelConfig(environment);
   const count = passageCount(environment, turn, limits, config);
   const window = modelWindowTokens(environment, turn, config);
-  return nextPage(environment, turn, ranked, {
+  return nextPage({ ...environment, store: texts }, turn, ranked, {
     count,
     window,
     passageChars: limits.maxExcerptChars,
@@ -813,6 +842,7 @@ function retrieveResult(
   page: Page,
   outcomes: readonly SearchOutcome[],
   listingChanged: boolean,
+  queryKey: string,
 ): NonNullable<KnowledgeToolRead["whenListingChanged"]> {
   const { references, items } = page;
   const bounded = page.passageReadProofs.filter((proof) => proof.passage !== undefined).length;
@@ -844,8 +874,7 @@ function retrieveResult(
     // The turn counts the search and its passages only once the result reached the model.
     confirmModelOperation: (): void => {
       turn.searches += 1;
-      if (fresh > 0) turn.emptyStreak = 0;
-      else if (!listingChanged) turn.emptyStreak += 1;
+      recordSearchProgress(turn, fresh, listingChanged, queryKey);
       for (const reference of references) turn.seen.add(passageId(reference));
       recordDeliveredPassages(turn, items);
     },
@@ -863,18 +892,59 @@ async function settledRetrieve(
   environment: KnowledgeToolEnvironment,
   turn: KnowledgeRetrievalTurn,
   query: string,
+  queryKey: string,
 ): Promise<KnowledgeToolRead> {
-  const search = await searchForTurn(environment, turn, query);
+  // Keep the passage reader on the WAL snapshot from before ranking. Ranking owns its own
+  // connection because it can publish vector cache metadata. Only the returned text proofs
+  // are rechecked on the live connection at admission.
+  const texts = openKnowledgeStoreForDeps(environment.deps, { recover: false });
+  try {
+    return await withKnowledgeReadSnapshot(texts.store, async () => {
+      const search = await searchForTurn(environment, turn, query);
+      return projectSearch(environment, turn, search, texts.store, queryKey);
+    });
+  } finally {
+    texts.close();
+  }
+}
+
+async function projectSearch(
+  environment: KnowledgeToolEnvironment,
+  turn: KnowledgeRetrievalTurn,
+  search: Awaited<ReturnType<typeof searchForTurn>>,
+  texts: KnowledgeStore,
+  queryKey: string,
+): Promise<KnowledgeToolRead> {
   const { outcomes } = search;
   if (refusedForReindex(outcomes)) return knowledgeToolFailure("pods-need-reindex");
   // A failed search is not a search without evidence: it neither counts nor ends the searching.
   if (searchUnavailable(search)) return knowledgeToolFailure("retrieval-unavailable");
-  const page = await rankedPage(environment, turn, search);
+  // Reserve markers only for the admitted attempt. A replacement can keep the same file hash.
+  const staged = { ...turn, citable: [...turn.citable], repeated: new Map(turn.repeated) };
+  const cached = turnProjections.get(turn);
+  if (cached !== undefined) turnProjections.set(staged, new Map(cached));
+  const page = await rankedPage(environment, staged, search, texts);
   if (page instanceof KnowledgeAdmissionLost) return knowledgeToolFailure(page.reason);
+  const result = (changed: boolean): NonNullable<KnowledgeToolRead["whenListingChanged"]> => {
+    const prepared = retrieveResult(turn, page, outcomes, changed, queryKey);
+    return {
+      ...prepared,
+      confirmModelOperation: (): void => {
+        const projections = turnProjections.get(staged);
+        if (projections !== undefined) turnProjections.set(turn, projections);
+        turn.citable.push(...staged.citable.slice(turn.citable.length));
+        for (const [marker, entry] of staged.repeated) turn.repeated.set(marker, entry);
+        prepared.confirmModelOperation?.();
+      },
+    };
+  };
   return {
-    ...retrieveResult(turn, page, outcomes, false),
+    ...result(false),
+    discardProjection: (): void => {
+      turnProjections.delete(turn);
+    },
     passageReadProofs: page.passageReadProofs,
-    whenListingChanged: retrieveResult(turn, page, outcomes, true),
+    whenListingChanged: result(true),
     assertEvidenceCurrent: (): void => {
       assertKnowledgeEmbeddingEpoch(environment.deps, environment.store, search.epoch);
     },

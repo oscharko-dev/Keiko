@@ -148,7 +148,7 @@ describe("AC4 — dialogue accessibility checks", () => {
   });
 
   it("color-independent-status: every session state has a distinct text headline and a state attribute", () => {
-    const headlines = ALL_STATES.map(voiceDialogStateHeadline);
+    const headlines = ALL_STATES.map((state) => voiceDialogStateHeadline(state));
     expect(new Set(headlines).size).toBe(ALL_STATES.length);
     for (const state of ALL_STATES) {
       const { container } = render(<VoiceDialogSessionStatus state={state} />);
@@ -208,7 +208,8 @@ describe("AC4 — dialogue accessibility checks", () => {
     );
     record(
       "color-independent-status",
-      new Set(ALL_STATES.map(voiceDialogStateHeadline)).size === ALL_STATES.length,
+      new Set(ALL_STATES.map((state) => voiceDialogStateHeadline(state))).size ===
+        ALL_STATES.length,
     );
 
     const results = scoreDialogueAccessibility(observations);

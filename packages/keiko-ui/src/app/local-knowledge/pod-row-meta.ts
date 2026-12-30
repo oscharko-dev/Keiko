@@ -21,8 +21,9 @@ function processingMeta(
   if (wait !== undefined && Number.isSafeInteger(wait) && wait >= 10000) {
     return t("localKnowledge.pod.meta.searchModelWait", { seconds: Math.floor(wait / 1000) });
   }
-  if (run.totalDocuments <= 0) return undefined;
-  const current = currentDocumentNumber(finishedDocuments(run), run.totalDocuments);
+  const finished = finishedDocuments(run);
+  if (finished >= run.totalDocuments) return undefined;
+  const current = currentDocumentNumber(finished, run.totalDocuments);
   const line = t("localKnowledge.pod.meta.runDocument", { current, total: run.totalDocuments });
   const parts = [line];
   if (input.remainingMs !== undefined) {
@@ -34,10 +35,13 @@ function processingMeta(
 }
 
 function pausedMeta(run: LocalKnowledgeCapsuleRunSummary, t: I18nTranslate): string {
-  const done = t("localKnowledge.pod.meta.pausedDone", {
-    done: finishedDocuments(run),
-    total: run.totalDocuments,
-  });
+  const done =
+    run.totalDocuments === 1
+      ? t("localKnowledge.pod.meta.documents.one")
+      : t("localKnowledge.pod.meta.pausedDone", {
+          done: finishedDocuments(run),
+          total: run.totalDocuments,
+        });
   return run.resumableDocuments > 0 ? `${done} · ${t("localKnowledge.pod.meta.placeKept")}` : done;
 }
 

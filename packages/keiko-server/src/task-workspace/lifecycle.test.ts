@@ -28,6 +28,7 @@ import { TaskWorkspaceError, type TaskWorkspaceErrorCode } from "./errors.js";
 import type {
   WorkspaceActivateResult,
   WorkspaceLifecycleService,
+  WorkspaceLifecycleServiceDeps,
   WorkspaceProvisioningService,
 } from "./types.js";
 import { createWorkspaceMutexRegistry, workspaceKey } from "./mutex.js";
@@ -125,6 +126,7 @@ function lifecycleWith(
   evidenceStore: EvidenceStore = capturingEvidence(),
   identityDrift: (instance: WorkspaceInstance) => ManagedIdentityDrift = (): ManagedIdentityDrift =>
     "matches",
+  repositoryRegistered?: WorkspaceLifecycleServiceDeps["repositoryRegistered"],
 ): WorkspaceLifecycleService {
   return createWorkspaceLifecycleService({
     store,
@@ -137,6 +139,7 @@ function lifecycleWith(
     newId: (): string => `id-${String(idCounter++)}`,
     mutex: __twMutex,
     identityDrift,
+    repositoryRegistered,
     ...(activityLog === undefined ? {} : { activityLog }),
   });
 }
@@ -376,6 +379,32 @@ describe("setActive (atomic switch)", () => {
     expect(view.binding.activeRoot).toBe(inst.managedWorktreePath);
     expect(pointerStore.get()?.workspaceId).toBe(inst.workspaceId);
     expect(service.getActive()?.binding.activeRoot).toBe(inst.managedWorktreePath);
+  });
+
+  it("checks registration at activation before changing the workspace or pointer", async () => {
+    const current = store.upsert(instance("a"));
+    const next = store.upsert(instance("b", { lifecycleState: "paused" }));
+    await service.setActive({
+      workspaceId: current.workspaceId,
+      requestedBy: "op",
+      acquireLock: false,
+    });
+    const registered = vi.fn(() => false);
+    const guarded = lifecycleWith(fakeProvisioning(), undefined, undefined, undefined, registered);
+
+    await rejectsWithCode(
+      () =>
+        guarded.setActive({
+          workspaceId: next.workspaceId,
+          requestedBy: "op",
+          acquireLock: false,
+          correlationId: "switch",
+        }),
+      "MISSING_REPOSITORY",
+    );
+    expect(registered).toHaveBeenCalledWith(next.repositoryRoot, "switch");
+    expect(store.getById(next.workspaceId)?.lifecycleState).toBe("paused");
+    expect(pointerStore.get()?.workspaceId).toBe(current.workspaceId);
   });
 
   it("switching to a different workspace re-points atomically", async () => {

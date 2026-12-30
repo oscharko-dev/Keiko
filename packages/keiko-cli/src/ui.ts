@@ -4,6 +4,7 @@ import {
   currentProcessScopeKind,
   currentProcessScopeObservation,
 } from "@oscharko-dev/keiko-security/process-scope";
+import { startTempRecovery, tempHandoffFailures } from "@oscharko-dev/keiko-security";
 import { createNativeProcessScope } from "@oscharko-dev/keiko-security/native-process-scope";
 // `keiko ui` — launches the local Wave 1 UI BFF (ADR-0011). It resolves the packaged static export
 // (dist/ui/static) and the precomputed CSP hashes (dist/ui/csp-hashes.json) relative to this
@@ -105,6 +106,7 @@ const PROCESS_HEARTBEAT_OPERATION = defineActivityLogOperation({
   owner: "keiko-cli",
   emitter: "ui.writeHeartbeat",
   fields: {
+    tempHandoffFailures: { type: "integer", dataClass: "count", required: false },
     rssBytes: { type: "integer", dataClass: "count", required: true },
     heapUsedBytes: { type: "integer", dataClass: "count", required: true },
     heapTotalBytes: { type: "integer", dataClass: "count", required: true },
@@ -133,6 +135,9 @@ const PROCESS_STARTED_OPERATION = defineActivityLogOperation({
   owner: "keiko-cli",
   emitter: "ui.reportProcessStarted",
   fields: {
+    tempRemoved: { type: "integer", dataClass: "count", required: false },
+    tempRetained: { type: "integer", dataClass: "count", required: false },
+    tempFailed: { type: "integer", dataClass: "count", required: false },
     nodeVersion: { type: "string", dataClass: "safe-version", required: true, maxLength: 64 },
     platform: {
       type: "string",
@@ -245,7 +250,11 @@ const PROCESS_STARTED_OPERATION = defineActivityLogOperation({
   lifecycle: "start",
   analyzerProjection: "process-lifecycle",
   failureClasses: ["process-startup", "install-mode-probe-failed"],
-  proofIds: ["process.started.runtime", "process.started.configuration"],
+  proofIds: [
+    "process.started.runtime",
+    "process.started.configuration",
+    "process.started.temp-recovery",
+  ],
   releaseImpact: "patch",
 });
 
@@ -317,6 +326,7 @@ interface RawUiOptions {
 // Test seam: inject a server factory and the resolved asset paths so unit tests never bind a real
 // socket or require a built dist/. Defaults resolve the packaged assets relative to this module.
 export interface UiCliDeps {
+  readonly recoverTemp?: (() => ReturnType<typeof startTempRecovery>) | undefined;
   /** Runs once, before this server accepts its first request; a start that never does skips it. */
   readonly onServing?: (() => void) | undefined;
   // Process-local harness seam. Production callers leave this undefined and retain the default
@@ -1285,6 +1295,7 @@ function writeHeartbeat(activityLog: ServerLogSink, histogram: EventLoopHistogra
       PROCESS_HEARTBEAT_OPERATION,
       { level: "info" },
       {
+        tempHandoffFailures: tempHandoffFailures(),
         rssBytes: memory.rss,
         heapUsedBytes: memory.heapUsed,
         heapTotalBytes: memory.heapTotal,
@@ -1367,6 +1378,7 @@ async function probeInstallModeKind(
 }
 
 interface ProcessStartedContext {
+  readonly recovery?: ReturnType<typeof startTempRecovery> | undefined;
   readonly activityLog: ServerLogSink | undefined;
   readonly isRealLaunch: boolean;
   readonly parsed: UiCliArgs;
@@ -1421,6 +1433,11 @@ async function reportProcessStarted(
       PROCESS_STARTED_OPERATION,
       { level: "info" },
       {
+        ...(context.recovery && {
+          tempRemoved: context.recovery.removed,
+          tempRetained: context.recovery.retained,
+          tempFailed: context.recovery.failed,
+        }),
         nodeVersion: process.version,
         nodeSupport: currentNodeSupport(process.env),
         platform: process.platform,
@@ -1629,6 +1646,7 @@ interface LaunchEvidenceHooks {
 }
 
 interface ReportStartedInput {
+  readonly recovery?: ReturnType<typeof startTempRecovery> | undefined;
   readonly server: Server;
   readonly options: StartUiServerOptions;
   readonly activityLog: ServerLogSink | undefined;
@@ -1664,6 +1682,7 @@ async function reportStartedAndWaitForShutdown(input: ReportStartedInput): Promi
     stateDirSource,
     logLevel,
     installModeProbe: deps.installModeProbe,
+    recovery: input.recovery,
     onHeartbeat: input.hooks.onHeartbeat,
   });
   // The server listens and has answered its own start-up probes: the launcher's health check takes
@@ -1776,6 +1795,7 @@ function launchEvidenceHooks(
 }
 
 interface LaunchActivityLog {
+  readonly recovery?: ReturnType<typeof startTempRecovery> | undefined;
   readonly loadedServer: LoadedServerModule | undefined;
   readonly activityLog: ServerLogSink | undefined;
   readonly closeActivityLog: LoadedServerModule["closeFileServerLogSinks"] | undefined;
@@ -1794,9 +1814,13 @@ async function launchActivityLog(
   isRealLaunch: boolean,
 ): Promise<LaunchActivityLog> {
   const loadedServer = isRealLaunch ? await loadServerModule() : undefined;
+  const activityLog =
+    options.deps.activityLog ?? loadedServer?.createActivityLogSink(options.stateDir);
+  const recover = options.deps.recoverTemp ?? (isRealLaunch ? startTempRecovery : undefined);
   return {
+    recovery: recover?.(),
     loadedServer,
-    activityLog: options.deps.activityLog ?? loadedServer?.createActivityLogSink(options.stateDir),
+    activityLog,
     closeActivityLog: loadedServer?.closeFileServerLogSinks,
   };
 }
@@ -1901,6 +1925,7 @@ async function startUiServer(options: StartUiServerOptions): Promise<void> {
   // Block only in the real CLI path (no injected factory). Injected-server tests skip blocking so
   // they don't hang; the real process must stay alive until signalled.
   await reportStartedAndWaitForShutdown({
+    recovery: launch.recovery,
     server,
     options,
     activityLog,

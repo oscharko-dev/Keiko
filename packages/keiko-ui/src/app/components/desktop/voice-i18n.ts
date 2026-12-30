@@ -17,14 +17,18 @@ const VOICE_EN_MESSAGES = {
     "Audio is sent only to your configured speech-to-text endpoint and is not stored.",
   "voice.dictation.error.permission":
     "Microphone access was denied. Allow microphone access in your browser to dictate.",
-  "voice.dictation.error.unsupported": "This browser does not support microphone dictation.",
+  "voice.dictation.error.unsupported":
+    "This browser does not support microphone dictation. Type your message instead.",
   "voice.dictation.error.unavailable": "Speech-to-text dictation is not available right now.",
   "voice.dictation.error.negotiationFailed":
     "Live dictation could not connect. Try again to use standard dictation.",
   "voice.dictation.error.connectionFailed":
     "The live dictation connection was interrupted. Try again to use standard dictation.",
   "voice.dictation.error.supportId": "Support ID: {correlationId}",
-  "voice.dictation.error.failed": "Dictation could not be completed.",
+  "voice.dictation.error.failed":
+    "Dictation could not be completed. Try again or type your message.",
+  "voice.dictation.error.capture":
+    "Recording failed. Check your microphone and browser access, then try again or type your message.",
   "voice.dictation.error.draftTooLong":
     "Your message is too long. Shorten it, then click the microphone to insert the retained dictation.",
   "voice.dictation.preparingMic": "Preparing mic…",
@@ -93,14 +97,18 @@ const VOICE_DE_MESSAGES: VoiceMessageCatalog = {
     "Audio wird nur an deinen konfigurierten Speech-to-Text-Endpunkt gesendet und nicht gespeichert.",
   "voice.dictation.error.permission":
     "Der Zugriff auf das Mikrofon wurde verweigert. Erlaube den Mikrofonzugriff im Browser, um diktieren zu können.",
-  "voice.dictation.error.unsupported": "Dieser Browser unterstützt kein Mikrofondiktat.",
+  "voice.dictation.error.unsupported":
+    "Dieser Browser unterstützt kein Mikrofondiktat. Tippe deine Nachricht ein.",
   "voice.dictation.error.unavailable": "Speech-to-Text-Diktat ist gerade nicht verfügbar.",
   "voice.dictation.error.negotiationFailed":
     "Live-Diktat konnte keine Verbindung herstellen. Versuche es erneut, um das Standarddiktat zu verwenden.",
   "voice.dictation.error.connectionFailed":
     "Die Live-Diktat-Verbindung wurde unterbrochen. Versuche es erneut, um das Standarddiktat zu verwenden.",
   "voice.dictation.error.supportId": "Support-ID: {correlationId}",
-  "voice.dictation.error.failed": "Das Diktat konnte nicht abgeschlossen werden.",
+  "voice.dictation.error.failed":
+    "Das Diktat konnte nicht abgeschlossen werden. Versuche es erneut oder tippe deine Nachricht.",
+  "voice.dictation.error.capture":
+    "Die Aufnahme ist fehlgeschlagen. Prüfe dein Mikrofon und den Mikrofonzugriff im Browser. Versuche es erneut oder tippe deine Nachricht.",
   "voice.dictation.error.draftTooLong":
     "Deine Nachricht ist zu lang. Kürze sie und klicke dann auf das Mikrofon, um das aufbewahrte Diktat einzufügen.",
   "voice.dictation.preparingMic": "Mikrofon wird vorbereitet…",

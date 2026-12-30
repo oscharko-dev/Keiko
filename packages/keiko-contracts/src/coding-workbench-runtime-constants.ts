@@ -156,8 +156,9 @@ export type CodingWorkbenchRuntimeFailureCode =
   // admit the run. `runtime-supervisor-no-desktop` (#4495): Keiko runs without a signed-in desktop
   // session (over SSH or as a service), where Windows starts no confined process.
   // `runtime-supervisor-image-path` (#4495): Keiko's folder path is too long for the runtime to be
-  // started from it. `runtime-supervisor-refused`: the supervisor refused at a step with no sentence
-  // of its own. Each carries no path, identifier or Windows error text.
+  // started from it. `runtime-supervisor-refused`: Windows refused direct runtime creation or the
+  // supervisor refused at a step with no sentence of its own. Each carries no path, identifier or
+  // Windows error text.
   // `runtime-path-lookup-denied` (#4774): the confined runtime started, but Windows refused its first
   // path lookup, so it ended before it was ready. It names the symptom, not the missing permission.
   | "runtime-supervisor-grants-acl"

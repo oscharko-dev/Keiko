@@ -279,6 +279,14 @@ embedding model is configured. `knowledge.documents.operation` records `operatio
 `newPassageCount`, `remainingSearchCount` and `retrievalMode`. When bounded citations reach the
 model, it also records their `boundedPassageCount`. It records no query or passage text.
 
+On the first search for a broad question, Chat asks the selected model for short search variants.
+The original question and its deterministic parts always take priority. If the rewrite reaches
+its 750 ms deadline, Chat searches those terms directly and skips the optional call for that
+model on that connection for one minute. The next eligible question then tries again. Cancelling
+a turn or receiving an earlier error leaves the next question eligible. The Activity Log records
+the number of distinct searches in `search.knowledge-pod.ranked` as `queryVariantCount`, including
+the original question and any deterministic parts.
+
 A model without a knowledge tool turn (no verified tool calling) gets the same second chance in
 plain text, as long as the chat asks Knowledge Pods only: with a folder connected beside them, an MCP
 server switched on, or a Jira Pod or GitHub Pod bound, the turn needs tools, and such a model is

@@ -965,6 +965,40 @@ describe("referring to a changed line in the next message", () => {
     );
   }
 
+  it("observes the diff only while its changed lines can receive comments", () => {
+    const observe = vi.spyOn(MutationObserver.prototype, "observe");
+    const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+    const files = parse(PATCH).files;
+    const show = (
+      readOnly: boolean,
+      unnamed?: ReadonlySet<(typeof files)[number]>,
+    ): React.JSX.Element => (
+      <CodingWorkbenchLineCommentProvider value={vi.fn()}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={files}
+          idPrefix="passive"
+          labels={labels}
+          readOnly={readOnly}
+          {...(unnamed === undefined ? {} : { unnamed })}
+        />
+      </CodingWorkbenchLineCommentProvider>
+    );
+    try {
+      const { rerender } = render(show(true));
+      expect(observe).not.toHaveBeenCalled();
+      rerender(show(false, new Set(files)));
+      expect(observe).not.toHaveBeenCalled();
+      rerender(show(false));
+      expect(observe).toHaveBeenCalledOnce();
+      rerender(show(true));
+      expect(disconnect).toHaveBeenCalledOnce();
+    } finally {
+      observe.mockRestore();
+      disconnect.mockRestore();
+    }
+  });
+
   it("adds a reference to an added line by its new number and to a removed one by its old", async () => {
     const user = userEvent.setup();
     const add = vi.fn<(reference: string) => void>();

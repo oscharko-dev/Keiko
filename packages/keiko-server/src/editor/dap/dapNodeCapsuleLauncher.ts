@@ -1,3 +1,4 @@
+import { lendTempDirectories } from "@oscharko-dev/keiko-security";
 import { createHash } from "node:crypto";
 import {
   spawn,
@@ -6,7 +7,7 @@ import {
   type SpawnOptions,
 } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, type Stats } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import {
   deriveCanonicalDebugProvisioningDigest,
   type DebugSpawnArtifactIdentity,
@@ -558,6 +559,7 @@ export function createProductionDebugCapsuleLauncher(
 ): DebugCapsuleLauncher {
   return async (envelope, signal): Promise<QualifiedDebugCapsuleHandle> => {
     const endpoint = assertCurrent(deps, envelope, signal);
+    lendTempDirectories([dirname(endpoint.hostSocketPath)]);
     const child = (deps.spawnProcess ?? spawn)(
       envelope.capsuleCommand,
       [...envelope.capsuleArgs],

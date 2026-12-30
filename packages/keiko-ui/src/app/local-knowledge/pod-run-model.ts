@@ -17,10 +17,12 @@ import type {
 export function podKeepsAnswering(
   lifecycleState: CapsuleHealth["lifecycleState"],
   health: {
+    readonly documentCount?: number | undefined;
     readonly answersWhileIndexing?: boolean | undefined;
     readonly vectorCompatible?: boolean | undefined;
   },
 ): boolean {
+  if (health.documentCount === 0 && health.answersWhileIndexing !== true) return false;
   const answers = lifecycleState === "ready" || health.answersWhileIndexing === true;
   return answers && (health.vectorCompatible ?? true);
 }
