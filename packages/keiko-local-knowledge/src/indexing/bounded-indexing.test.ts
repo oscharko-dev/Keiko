@@ -1084,6 +1084,34 @@ describe("bounded large-document indexing", () => {
     },
   );
 
+  it("accounts for one planned batch when its first dispatch needs a retry", async () => {
+    const happy = happyAdapter();
+    let attempts = 0;
+    const events = await drain(
+      runIndexingJob(
+        options(syntheticDoc(6, 12), {
+          batchSize: 1,
+          largeDocumentPolicy: { ...policy(), maxEmbeddingBatchCount: 1 },
+          embedRetry: { maxRetries: 1, baseDelayMs: 1, sleep: () => Promise.resolve() },
+          embeddingAdapter: {
+            ...happy,
+            request: async (request): Promise<OpenAIEmbeddingOutcome> => {
+              if (!/^[A-Z]{12}$/u.test(request.input)) return happy.request(request);
+              attempts += 1;
+              if (attempts === 1) return { ok: false, kind: "rate-limited" };
+              return happy.request(request);
+            },
+          },
+        }),
+      ),
+    );
+    expect(attempts).toBe(2);
+    expect(countVectorsForDocument(store._internal.db, capsuleId, documentId)).toBe(1);
+    expect(events.find((event) => event.kind === "document-failed")).toMatchObject({
+      error: { code: "RESOURCE_POLICY_EXCEEDED" },
+    });
+  });
+
   it("fails with a controlled checkpoint when the embedding batch policy is exceeded", async () => {
     const content = syntheticDoc(6, 12);
     const events = await drain(
@@ -1618,7 +1646,7 @@ describe("a large document whose first index a model interrupts", () => {
     expect(stored().chunks).toBe(0);
   });
 
-  // The cap bounds the embedding requests of one run, not those of the document.
+  // Each run gets a fresh allowance of planned batches for the same document.
   it("gets on by the batch cap with every run and spends no retry", async () => {
     const capped = { largeDocumentPolicy: { ...policy(), maxEmbeddingBatchCount: 1 } };
     const runs = policy().maxRetryCount + 2;

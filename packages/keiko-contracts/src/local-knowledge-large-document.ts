@@ -30,7 +30,8 @@ export interface LargeDocumentResourcePolicy {
   readonly maxParserUnits: number;
   readonly maxParserObjects: number;
   readonly maxChunkCount: number;
-  // Embedding batches one run may issue for one document. The next run goes on behind them.
+  // Planned batches of missing passages per document per run, before deduplication,
+  // transport splitting and retries. A new run gets a fresh allowance.
   readonly maxEmbeddingBatchCount: number;
   // Longest time one unit of work may run without finishing: a whole standard-path document, or
   // one page window of a progressive document. It catches a stalled parser; it never ends a
