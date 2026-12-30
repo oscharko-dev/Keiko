@@ -933,3 +933,15 @@ The captures and records that run wrote are the committed ones.
 
 All four original producers were run again on the merged sources on Linux x64 with Node 26 and passed.
 The captures and records that run wrote are the committed ones.
+
+## Window availability input — 2026-12-30 (#4887)
+
+The browser fixture reads the set of available windows from `interfaceOffer.ts`. That module calls
+`isMemoriaVivaOffered()` in `packages/keiko-contracts/src/bff-wire.ts`. The four records now pin
+that source so changing the offer invalidates the evidence.
+
+Before extending the input list, all four records matched the 32 declared inputs. Compared with
+the browser manifest revision `061996cee`, the contract gained three optional interface fields.
+TypeScript emitted identical JavaScript for both revisions with comments removed. Each record now
+contains the contract digest and the revised list digest. The original captures and measurements
+retain their provenance under the input-list precedent in #4809. No producer ran for this update.

@@ -61,11 +61,15 @@
     },
     {
       "path": "docs/design-system/evidence/1300/source-inputs.json",
-      "sha256": "6ca6167b861744a2186454a16ee60289d76825bbe47139018460290607fd52fc"
+      "sha256": "e234702e6063fb208621c11f74f1583414335f006888f73cfbdcd1dd85920c98"
     },
     {
       "path": "package-lock.json",
       "sha256": "0af1bed9397f6d6e3dea199682c3eed2838de0fcdc9860b7bb5eb419cd2cc488"
+    },
+    {
+      "path": "packages/keiko-contracts/src/bff-wire.ts",
+      "sha256": "6eab85d5b0388a9750451cfb019a89461d2b6fd9e5c957657e2c5dad4eb772bc"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",

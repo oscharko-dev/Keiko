@@ -15,6 +15,7 @@
   "docs/design-system/evidence/1300/equivalence-harness.mjs",
   "docs/design-system/evidence/1300/source-inputs.json",
   "package-lock.json",
+  "packages/keiko-contracts/src/bff-wire.ts",
   "packages/keiko-ui/design-tokens.mjs",
   "packages/keiko-ui/next.config.mjs",
   "packages/keiko-ui/package.json",
