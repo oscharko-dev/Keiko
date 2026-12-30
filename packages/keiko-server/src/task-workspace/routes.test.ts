@@ -950,22 +950,36 @@ describe("POST /api/task-workspaces/local", () => {
     expect(fixture.sink.events.map((event) => event.op)).not.toContain("task-workspace.lifecycle");
   });
 
-  // A managed worktree has its own activation: re-selecting it is never answered as a no-op.
-  it("still activates an already active managed worktree through its own admission", async () => {
+  it("keeps Undo on a managed repeat and still admits lock changes", async () => {
     const fixture = await localRouteFixture();
     const created = (await (await provision("t1")).json()) as ProvisionBody;
-    const activate = (): Promise<Response> =>
+    const workspaceId = created.instance.workspaceId;
+    const activate = (requestedBy = "u", acquireLock = false): Promise<Response> =>
       browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
         method: "POST",
         headers: csrfHeaders(),
-        body: JSON.stringify({ workspaceId: created.instance.workspaceId, requestedBy: "u" }),
+        body: JSON.stringify({ workspaceId, requestedBy, acquireLock }),
       });
-    await activate();
+    expect((await activate()).status).toBe(200);
+    const pointer = fixture.pointer.get();
     fixture.admitWorkspaceSelection.mockClear();
+    fixture.setUndoWindowOpen(true);
 
+    const repeat = await activate("second");
+    expect(repeat.status).toBe(200);
+    expect(await repeat.json()).toMatchObject({ instance: { workspaceId } });
+    expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+    expect(fixture.pointer.get()).toEqual(pointer);
+    expect(fixture.undoWindowOpen()).toBe(true);
+
+    expect((await activate("u", true)).status).toBe(200);
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    expect(fixture.undoWindowOpen()).toBe(false);
+    expect((await activate("second")).status).toBe(409);
     expect((await activate()).status).toBe(200);
 
-    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    deps.store.deleteProject(repoRoot);
+    expect((await activate()).status).toBe(400);
   });
 
   it("still admits a selection of another branch of the active checkout", async () => {

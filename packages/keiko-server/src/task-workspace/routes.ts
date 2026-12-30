@@ -540,10 +540,15 @@ function assertRepositoryRegistered(
   correlationId: string | undefined,
 ): void {
   const instance = deps.workspaceProvisioning?.getInstance(workspaceId);
-  if (
-    instance !== undefined &&
-    !isRegisteredLocalRoot(deps.store, instance.repositoryRoot, correlationId)
-  ) {
+  if (instance !== undefined) assertRegisteredRoot(deps, instance.repositoryRoot, correlationId);
+}
+
+function assertRegisteredRoot(
+  deps: UiHandlerDeps,
+  root: string,
+  correlationId: string | undefined,
+): void {
+  if (!isRegisteredLocalRoot(deps.store, root, correlationId)) {
     throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered repository.");
   }
 }
@@ -658,12 +663,8 @@ function recordUnchangedSelection(
   );
 }
 
-/**
- * The active view when a switch names the in-place (Local or folder) workspace that already is the
- * active, running one; a managed worktree always goes through its own activation:
- * nothing changes, so no undo window ends and no activity is purged (U-3). A request that takes
- * the workspace lock is never a repeat.
- */
+// The live active read proves the binding for both Local and managed selections. A managed
+// activation can acquire or release a lock, so only a lock-free repeat leaves Undo intact.
 function alreadyActiveWorkspace(
   deps: UiHandlerDeps,
   guard: WorkspaceLifecycleService,
@@ -675,10 +676,12 @@ function alreadyActiveWorkspace(
   const current = activeForRepeatCheck(guard, ctx.correlationId);
   if (
     current?.instance.workspaceId !== workspaceId ||
-    current.instance.executionLocation !== "local" ||
-    current.instance.lifecycleState !== "active"
+    current.instance.lifecycleState !== "active" ||
+    current.instance.lock !== null
   )
     return undefined;
+  if (current.instance.executionLocation !== "local")
+    assertRegisteredRoot(deps, current.instance.repositoryRoot, ctx.correlationId);
   recordUnchangedSelection(deps, current, ctx.correlationId);
   return {
     status: 200,
