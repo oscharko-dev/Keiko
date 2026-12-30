@@ -92,7 +92,9 @@ it("keeps skipped script tests independent of the reviewed workspace sources", (
   const selected = new Set(scopedScriptGuards([]));
   const owners = globSync("scripts/__tests__/**/*.mjs")
     .filter((file) => !selected.has(file.replaceAll("\\", "/")))
-    .flatMap((file) => reads(readFileSync(file, "utf8"), paths).map((source) => ({ file, source })));
+    .flatMap((file) =>
+      reads(readFileSync(file, "utf8"), paths).map((source) => ({ file, source })),
+    );
   expect(owners).toEqual([]);
 });
 
