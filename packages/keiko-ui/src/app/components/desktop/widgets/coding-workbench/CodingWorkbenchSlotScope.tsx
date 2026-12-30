@@ -113,6 +113,10 @@ interface AnswerClose {
   readonly ready: () => boolean;
 }
 
+export function useWorkbenchWindowId(): string | undefined {
+  return useContext(PendingAnswers)?.windowId;
+}
+
 export function useAnswerClose(): AnswerClose {
   const { edits, windowId } = useContext(PendingAnswers) ?? {};
   const t = useCodingWorkbenchTranslate();

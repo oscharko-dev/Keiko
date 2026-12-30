@@ -5,6 +5,10 @@ The canvas study omits multi-session limits, restore, zoom, clipboard and unavai
 [Usage, cautions and accessibility](../guide.html#shell) · [Shared states](../controls.html#matrix) · [Tokens](../tokens.html) · [Source index](../inventory/shell.txt)
 
 - Window frame and rails
+  - The Workbench launcher always opens another session within the limit. A pending decision adds
+    a separate bell button beside the launcher. Mouse, Enter and Space restore the next waiting
+    Workbench in registration order. Repeated activation cycles through waiting windows. The
+    button disappears after the last decision clears.
 - Canvas and connections
 - Workspace switcher, gates and restoration
 - Lazy windows and selection

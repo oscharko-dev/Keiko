@@ -3077,7 +3077,8 @@ function AppShellInner(): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the signature covers id/type/minimized/max/z and workspaceLinkRevision covers cfg — every field Footer renders; geometry-only frames must keep the array identity
     [chromeWindowsSignature, workspaceLinkRevision],
   );
-  const { workbenchAttention, registerWorkbenchAttention } = useWorkbenchAttentionRegistry();
+  const { workbenchAttention, registerWorkbenchAttention, waitingWorkbenchId } =
+    useWorkbenchAttentionRegistry(active?.id);
   const wsContextValue: WsContextValue = useMemo(
     () => ({ active, winCount, registerWorkbenchAttention }),
     [active, winCount, registerWorkbenchAttention],
@@ -3310,6 +3311,9 @@ function AppShellInner(): ReactNode {
     [viewZoom, canFitView, ws.api],
   );
   const onOpenFiles = useCallback((): void => pick("files"), [pick]);
+  const onWaitingWorkbench = useCallback((): void => {
+    if (waitingWorkbenchId !== undefined) selectFooterWindow(waitingWorkbenchId);
+  }, [selectFooterWindow, waitingWorkbenchId]);
   // The rail's Workbench launcher opens one more Workbench per click, like New chat: the first in
   // slot 0, each further one in the lowest free slot, and past the limit the type-limit notice.
   const onNewWorkbench = useCallback((): void => {
@@ -3451,6 +3455,9 @@ function AppShellInner(): ReactNode {
                             chatCount={railCounts.chat}
                             workbenchCount={railCounts.coding}
                             workbenchAttention={workbenchAttention}
+                            onWaitingWorkbench={
+                              waitingWorkbenchId === undefined ? undefined : onWaitingWorkbench
+                            }
                             theme={theme}
                             onToggleTheme={toggleTheme}
                           />

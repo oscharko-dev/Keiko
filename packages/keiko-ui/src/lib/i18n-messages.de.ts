@@ -88,6 +88,7 @@ export const DE_MESSAGES = {
   "rail.quality": "Quality Intelligence",
   "rail.promptEnhancer": "Prompt Enhancer",
   "rail.coding": "Coding Workbench",
+  "rail.waitingWorkbench": "Zur ausstehenden Workbench-Entscheidung",
   "rail.localKnowledge": "Knowledge Pods",
   "rail.localKnowledge.processing": "{label}, wird eingelesen",
   "rail.editor": "Editor",

@@ -24,28 +24,35 @@ const ATTENTION = "A Workbench needs your attention";
 function DecisionReporter({
   waiting,
   message = ATTENTION,
+  id,
 }: {
   readonly waiting: boolean;
+  readonly id: string;
   readonly message?: string | undefined;
 }): null {
-  useReportWorkbenchAttention(waiting, message);
+  useReportWorkbenchAttention(waiting, message, id);
   return null;
 }
 
 function WorkbenchAttentionRail({
+  restore,
+  activeId,
   first,
   second,
   message,
 }: {
+  readonly restore?: (id: string) => void;
+  readonly activeId?: string;
   readonly first: boolean | null;
   readonly second: boolean;
   readonly message?: string;
 }): ReactNode {
-  const { workbenchAttention, registerWorkbenchAttention } = useWorkbenchAttentionRegistry();
+  const { workbenchAttention, registerWorkbenchAttention, waitingWorkbenchId } =
+    useWorkbenchAttentionRegistry(activeId);
   return (
     <WsContext.Provider value={{ active: null, winCount: 2, registerWorkbenchAttention }}>
-      {first === null ? null : <DecisionReporter waiting={first} />}
-      <DecisionReporter waiting={second} message={message} />
+      {first === null ? null : <DecisionReporter id="first" waiting={first} />}
+      <DecisionReporter id="second" waiting={second} message={message} />
       <LeftRail
         memoryAllowed
         openTools={new Set(["coding"])}
@@ -56,6 +63,9 @@ function WorkbenchAttentionRail({
         chatCount={NO_LAUNCHED}
         workbenchCount={{ open: 2, limit: 5 }}
         workbenchAttention={workbenchAttention}
+        onWaitingWorkbench={
+          waitingWorkbenchId === undefined ? undefined : (): void => restore?.(waitingWorkbenchId)
+        }
         theme="dark"
         onToggleTheme={vi.fn()}
       />
@@ -81,6 +91,26 @@ function renderRail(openTools: ReadonlySet<string> = new Set()): void {
 }
 
 describe("LeftRail — workspace tool buttons", () => {
+  it("visits waiting Workbenches in order without changing the launcher", async () => {
+    const user = userEvent.setup();
+    const restore = vi.fn();
+    const view = render(<WorkbenchAttentionRail first second restore={restore} />);
+    const action = { name: "Go to pending Workbench decision" };
+    await user.click(screen.getByRole("button", action));
+    expect(restore).toHaveBeenLastCalledWith("first");
+    view.rerender(<WorkbenchAttentionRail first second activeId="first" restore={restore} />);
+    const next = screen.getByRole("button", action);
+    next.focus();
+    await user.keyboard("{Enter}");
+    expect(restore).toHaveBeenLastCalledWith("second");
+    view.rerender(<WorkbenchAttentionRail first second activeId="second" restore={restore} />);
+    await user.click(screen.getByRole("button", action));
+    expect(restore).toHaveBeenLastCalledWith("first");
+    view.rerender(<WorkbenchAttentionRail first={null} second={false} restore={restore} />);
+    expect(screen.queryByRole("button", action)).toBeNull();
+    expect(screen.getByRole("button", { name: "Coding Workbench" })).toBeEnabled();
+  });
+
   it("keeps the count and clears the attention dot only after the last open decision is gone", () => {
     const view = render(<WorkbenchAttentionRail first second />);
     const button = screen.getByRole("button", { name: "Coding Workbench" });
