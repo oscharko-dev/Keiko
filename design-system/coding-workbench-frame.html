@@ -148,8 +148,8 @@
                     crash.</span
                   >
                 </div>
-                <div class="wf-plan">
-                  <div class="hd">
+                <details class="wf-plan" open>
+                  <summary class="hd">
                     <span data-de="Plan">Plan</span
                     ><span data-only="running"
                       ><span data-de="Schritt 3 von 4">Step 3 of 4</span></span
@@ -158,7 +158,7 @@
                     ><span class="wf-hidden" data-only="done"
                       ><span data-de="4 von 4 erledigt">4 of 4 done</span></span
                     >
-                  </div>
+                  </summary>
                   <div class="s done">
                     <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span>
                     <span data-de="Formatierer und Aufrufer lesen"
@@ -191,7 +191,7 @@
                     <span class="ico" data-licon="check" data-size="14" aria-hidden="true"></span>
                     <span data-de="Zusammenfassen">Summarize</span>
                   </div>
-                </div>
+                </details>
                 <div class="wf-think">
                   <b data-de="Überlegung">Thought</b>
                   <i data-de="Der Formatierer liegt in src/format/duration.ts …"
@@ -717,8 +717,9 @@
             <tr>
               <td>Height below 520 px</td>
               <td>
-                The pinned request folds to one line; below 600 px the composer folds to its input
-                line while a decision waits
+                The frame has a minimum height of 418 px. The pinned request folds to one line and a
+                finished plan folds to its count. Expand it to read the steps. Below 600 px the
+                composer folds to its input line while a decision waits
               </td>
               <td>The answers of a decision and the primary button in view</td>
             </tr>
@@ -5421,6 +5422,8 @@ received &quot;1.0 s&quot;</pre>
         });
         function apply(root, state) {
           root.dataset.state = state;
+          var plan = root.querySelector(".wf-plan");
+          if (plan) plan.open = state !== "done" || root.clientHeight > 520;
           root.querySelectorAll("[data-only], [data-only-not], [data-show]").forEach(function (n) {
             var alone = n.dataset.only ? n.dataset.only === state : n.dataset.onlyNot !== state;
             var shown = n.dataset.show ? n.dataset.show.split(" ").includes(state) : alone;
