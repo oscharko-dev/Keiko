@@ -989,7 +989,7 @@ interface ParallelNativeRuns {
   readonly base: string;
   readonly snapshots: UiHandlerDeps["codingRuntimeSnapshotStore"];
   readonly log: BufferedServerLogSink;
-  readonly observedReads: ReadonlyMap<number, readonly string[]>;
+  readonly observedReads: Map<number, readonly string[]>;
 }
 
 function parallelTestRoot(): string {
@@ -1230,8 +1230,16 @@ async function proveParallelNativeRuns(
   if (first === undefined) throw new Error("native-parallel-run-missing");
   await answerParallelQuestion(base, first);
   await waitForParallelSuccess(base, [first]);
-  await Promise.all(peers.map((runId) => answerParallelQuestion(base, runId)));
-  await waitForParallelSuccess(base, peers);
+  const checkout = checkouts[0];
+  if (checkout === undefined) throw new Error("native-parallel-checkout-missing");
+  observedReads.delete(checkout.slot);
+  const successor = await startParallelRun(base, checkout);
+  expect(runIds).not.toContain(successor);
+  await vi.waitFor(() => parallelQuestion(base, successor), { timeout: 60_000 });
+  expect(observedReads.get(checkout.slot)).toEqual([checkout.marker]);
+  const active = [...peers, successor];
+  await Promise.all(active.map((runId) => answerParallelQuestion(base, runId)));
+  await waitForParallelSuccess(base, active);
 }
 
 interface WindowsSignedCandidate {
