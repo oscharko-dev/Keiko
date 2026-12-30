@@ -916,7 +916,9 @@ export class MemoryLearningRuntime {
     if (ask.kind !== "asked") return ask.kind;
     const learned = new Map<number, LearnedItem>();
     windows.current = {
-      turnIds: members.map((member) => member.request.sourceMessageId ?? ""),
+      turnIds: members
+        .slice(0, ask.answer.turns.length)
+        .map((member) => member.request.sourceMessageId ?? ""),
       answer: ask.answer,
       learned,
     };

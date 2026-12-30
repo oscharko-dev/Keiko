@@ -106,7 +106,10 @@ beyond two minutes, where most turns wait for the next pause or for a change of 
 
 One learner call reads a window of up to eight consecutive waiting turns of a Chat
 (`MAX_WINDOW_TURNS`), at most 24,000 characters of their words (`MAX_WINDOW_TEXT_CHARS`), so a
-backlog no longer costs one serial model call per turn (#4844). A window holds only turns that may
+backlog no longer costs one serial model call per turn (#4844). The configured model's input budget
+also bounds the full prompt, including the schema. A smaller call leaves later turns for the next
+window. A single turn can shed optional context. A statement that still cannot fit follows the
+failed-turn path without sending a fragment. A window holds only turns that may
 reach the model on their own: a turn written with memory off, a clear statement (D4b) or a turn the
 secret floor keeps back ends the window and is handled alone, so a window never carries words a
 single-turn call would not. Each turn is shown with its date; the assistant's answer is marked as

@@ -8,7 +8,11 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { createMemoryVault, MemoryStorageError, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import {
+  createMemoryVault,
+  MemoryStorageError,
+  type MemoryVaultStore,
+} from "@oscharko-dev/keiko-memory-vault";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { CodingWorkbenchMode, NormalizedResponse } from "@oscharko-dev/keiko-contracts";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
@@ -18,6 +22,7 @@ import type {
   ProjectId,
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
+import { createDefaultChatCapability } from "@oscharko-dev/keiko-model-gateway";
 import type {
   OpenAIEmbeddingOutcome,
   OpenAIEmbeddingRequest,
@@ -254,6 +259,7 @@ function writeTurn(
   text: string,
   memoryOn = true,
   mode?: CodingWorkbenchMode,
+  assistantText = "Noted.",
 ): { readonly userId: string; readonly assistantId: string } {
   clock += 1_000;
   const user = deps.store.createMessage({
@@ -267,7 +273,7 @@ function writeTurn(
     ...NO_RUN,
     chatId: chat.chatId,
     role: "assistant",
-    content: "Noted.",
+    content: assistantText,
     timestamp: clock + 1,
   });
   if (memoryOn) {
@@ -1306,7 +1312,7 @@ describe("memory learning passes", () => {
       vaultOf(deps).updateMemory(original.id, { body: edit }, original.updatedAt + 1);
       return salienceAnswer(prompt);
     });
-    const changed = { ...deps, modelPortFactory: () => learner.port };
+    const changed = { ...deps, modelPortFactory: (): ModelPort => learner.port };
     writeTurn(changed, chat, "I write Atlas in Swift.");
     writeTurn(changed, chat, "I live in Berlin.");
     await memoryLearningRuntime(changed).runPass("inactivity", undefined);
@@ -1328,6 +1334,36 @@ describe("memory learning passes", () => {
     expect(learner.prompts).toHaveLength(2);
     expect(bodies(deps, chat)).toEqual(["I write Atlas in Kotlin."]);
     expect(learned(deps, chat, ["superseded"])).toHaveLength(2);
+  });
+
+  it("drops optional context under the character limit when the routed model has little room", async () => {
+    const learner = promptLearner();
+    const deps = makeDeps({
+      env: { KEIKO_MEMORY_SALIENCE_MODEL_ID: "small" },
+      config: {
+        providers: [],
+        circuitBreaker: { failureThreshold: 3, cooldownMs: 1_000, halfOpenProbes: 1 },
+        capabilities: [
+          { ...createDefaultChatCapability("small"), contextWindow: 8_192, maxOutputTokens: 1_024 },
+        ],
+      },
+      modelPortFactory: () => learner.port,
+    });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I use Vim.", true, undefined, "ContextOnly: 知識".repeat(1_500));
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(learner.prompts[0]).not.toContain("ContextOnly");
+    expect(bodies(deps, chat)).toEqual(["I use Vim."]);
+  });
+
+  it("omits oversized first-turn assistant context without losing the user statement", async () => {
+    const learner = promptLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I use Vim.", true, undefined, "ContextOnly".repeat(4_000));
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(learner.prompts[0]).not.toContain("ContextOnly");
+    expect(bodies(deps, chat)).toEqual(["I use Vim."]);
   });
 
   it("uses the committed revision for a new fact referenced by an earlier item", async () => {

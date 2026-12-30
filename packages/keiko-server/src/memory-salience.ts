@@ -22,13 +22,17 @@ import {
   type MemoryScope,
   type MemoryStructuredPayload,
 } from "@oscharko-dev/keiko-contracts/memory";
+import { deriveContextProfileFromCapability } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
+import { countGatewayPromptTokens } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import { findConfiguredCapability, type ResponseFormat } from "@oscharko-dev/keiko-model-gateway";
 import {
   callSalienceWindow,
   extractSalientMemories,
   isExplicitMemoryStatement,
   learnFromSalienceTurnAnswer,
+  MAX_WINDOW_TEXT_CHARS,
   planSalienceWindow,
+  windowTextChars,
   salienceTurnAnswer,
   splitSalienceWindowAnswer,
   memoryTextSecretEgressRejectionReason,
@@ -1616,6 +1620,42 @@ function windowTurnOf(deps: UiHandlerDeps, turn: StoredLearningTurn): SalienceWi
   };
 }
 
+function boundedWindowPlan(
+  deps: UiHandlerDeps,
+  modelId: string,
+  turns: readonly SalienceWindowTurn[],
+  facts: readonly KnownFact[],
+  previous: string | undefined,
+  responseFormat: ResponseFormat | undefined,
+): ReturnType<typeof planSalienceWindow> | undefined {
+  const config = currentGatewayConfig(deps);
+  const capability = config === undefined ? undefined : findConfiguredCapability(config, modelId);
+  const profile =
+    capability === undefined ? undefined : deriveContextProfileFromCapability(capability);
+  const fits = (plan: ReturnType<typeof planSalienceWindow>): boolean => {
+    if (plan.turns.reduce((sum, turn) => sum + windowTextChars(turn), 0) > MAX_WINDOW_TEXT_CHARS)
+      return false;
+    return (
+      profile === undefined ||
+      countGatewayPromptTokens(
+        { messages: plan.messages, responseFormat },
+        profile.tokenAccounting,
+      ) <= profile.effectiveInputBudget
+    );
+  };
+  // Keep the person's own words intact. Shrink the batch first, then drop optional context.
+  for (let count = turns.length; count > 0; count -= 1) {
+    const plan = planSalienceWindow(turns.slice(0, count), facts, previous);
+    if (fits(plan)) return plan;
+  }
+  const first = turns[0];
+  if (first === undefined) return undefined;
+  const alone = planSalienceWindow([{ ...first, assistantText: "" }], facts);
+  if (fits(alone)) return alone;
+  const statementOnly = planSalienceWindow([{ ...first, assistantText: "" }], []);
+  return fits(statementOnly) ? statementOnly : undefined;
+}
+
 async function windowAnswer(
   deps: UiHandlerDeps,
   turns: readonly [StoredLearningTurn, ...StoredLearningTurn[]],
@@ -1633,11 +1673,15 @@ async function windowAnswer(
   if (vault === undefined || call === null) return { kind: "unavailable" };
   const policy = memoryCapturePolicyForDeps(deps);
   const snapshot = gatherKnownFacts(vault, first.context);
-  const plan = planSalienceWindow(
+  const plan = boundedWindowPlan(
+    deps,
+    salienceModelId,
     turns.map((turn) => windowTurnOf(deps, turn)),
     snapshot.facts,
     previousUserText(deps, first.request, first.context, policy),
+    responseFormat,
   );
+  if (plan === undefined) return { kind: "failed" };
   const answer = splitSalienceWindowAnswer(
     await callSalienceWindow(plan, { callModel: unusedLegacyCall, callModelMessages: call }),
     plan,
