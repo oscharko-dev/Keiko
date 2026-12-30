@@ -5,12 +5,27 @@
 // the input), and -- when the question allows it -- that question's own "Custom answer for <header>"
 // field, whose non-empty value REPLACES the picked option of a single-choice question. Two questions
 // in one form may legitimately offer the same option text. This reproduces that markup exactly.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  clickWhenActionable,
   directChoiceLabels,
   planQuestionAnswers,
   questionFieldFacts,
 } from "./coding-issue-journey-live.js";
+
+describe("runtime question clicks", () => {
+  it.each(["hidden", "disabled", "detached", "clicked"])("reports a %s control", async (state) => {
+    const control = {
+      isVisible: async () => state !== "hidden",
+      isEnabled: async () => state !== "disabled",
+      click: vi.fn(async () => {
+        if (state === "detached") throw new Error("detached");
+      }),
+    };
+    expect(await clickWhenActionable(control)).toBe(state === "clicked");
+    expect(control.click).toHaveBeenCalledTimes(state === "hidden" || state === "disabled" ? 0 : 1);
+  });
+});
 
 interface RenderedQuestion {
   readonly header: string;
