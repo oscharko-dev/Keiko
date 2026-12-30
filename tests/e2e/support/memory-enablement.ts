@@ -4,6 +4,15 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { artifactUnderTest } from "./artifact-under-test.js";
 
+function isDecisionModule(value: unknown): value is { isMemoriaVivaOffered: () => unknown } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "isMemoriaVivaOffered" in value &&
+    typeof value.isMemoriaVivaOffered === "function"
+  );
+}
+
 // A release-lab install bundles its own contracts inside the CLI package. Loading its exact file
 // keeps a missing contract from resolving up the directory tree into the checkout.
 async function releaseOffersMemory(): Promise<boolean> {
@@ -18,15 +27,10 @@ async function releaseOffersMemory(): Promise<boolean> {
     "dist",
     "bff-wire.js",
   );
-  const bundledDecision: unknown = await import(pathToFileURL(contract).href);
-  if (
-    typeof bundledDecision !== "object" ||
-    bundledDecision === null ||
-    !("isMemoriaVivaOffered" in bundledDecision) ||
-    typeof bundledDecision.isMemoriaVivaOffered !== "function"
-  )
+  const installed: unknown = await import(pathToFileURL(contract).href);
+  if (!isDecisionModule(installed))
     throw new Error("Missing memory decision in the installed contracts.");
-  const offered: unknown = bundledDecision.isMemoriaVivaOffered();
+  const offered: unknown = installed.isMemoriaVivaOffered();
   if (typeof offered !== "boolean") throw new Error("Invalid installed memory decision.");
   return offered;
 }
