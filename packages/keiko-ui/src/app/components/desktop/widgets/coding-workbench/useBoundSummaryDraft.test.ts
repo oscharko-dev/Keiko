@@ -165,7 +165,7 @@ describe("a summary request across a reload", () => {
 
   interface FieldProps {
     readonly held: boolean;
-    readonly target?: string;
+    readonly target?: string | null;
   }
   // The window's own text as the composer keeps it; `held` is the person being in the composer.
   function renderField(
@@ -179,7 +179,7 @@ describe("a summary request across a reload", () => {
     return renderHook(
       ({ held: inField, target = first }: FieldProps) => {
         const [text, setText] = useState(saved);
-        return useOwnedSummaryDraft(target, text, setText, vi.fn(), inField);
+        return useOwnedSummaryDraft(target ?? undefined, text, setText, vi.fn(), inField);
       },
       { initialProps: { held } as FieldProps },
     );
@@ -220,6 +220,21 @@ describe("a summary request across a reload", () => {
       expect(result.current).toMatchObject({ active: false, text: "restored follow-up" });
       act(() => result.current.change(" "));
       expect(result.current).toMatchObject({ active: true, text: "Prepare a commit" });
+    },
+  );
+
+  it.each(["run-2/main", null])(
+    "keeps text visible after a history switch or a new task (target %s)",
+    (other) => {
+      const { result, rerender } = renderField("", false, "run-19/main");
+      act(() => result.current.insert("Prepare a commit"));
+      act(() => result.current.change("Prepare a focused commit"));
+      rerender({ held: false, target: other });
+      act(() => result.current.change("New follow-up"));
+      rerender({ held: false, target: "run-19/main" });
+      expect(result.current).toMatchObject({ active: false, text: "New follow-up" });
+      act(() => result.current.change(""));
+      expect(result.current).toMatchObject({ active: true, text: "Prepare a focused commit" });
     },
   );
 
