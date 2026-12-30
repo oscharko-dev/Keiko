@@ -30,7 +30,9 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const failures = [];
 const APPROVED_ROOT_SRC_FILES = ["src/cli/index.ts", "src/index.ts"];
 const APPROVED_ROOT_SRC_SHA256 = new Map([
-  ["src/index.ts", "751c1c0fae45a8bf68ba099ecd0706a74d64661f8fc1b9bd7f05d4abd1beb20b"],
+  // The verification list pins the same 73 names and leaves the workspace audit alias in place
+  // (#5002). The root surface contract checks both runtime and declaration exports independently.
+  ["src/index.ts", "8b47a76ab5fc532a719056ca22a3947ce9ad7837c227026e0183c8dab92162ff"],
   // The bin facade owns installation-dependent paths and the final process disposition. It binds
   // those paths to the executing package through the CLI's tested normalization/evidence helper,
   // and its natural exit lets late detached-helper security events finish their activity-log
