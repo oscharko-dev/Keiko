@@ -1752,7 +1752,8 @@ async function embedChunkBatches(
   let lastChunkId: ChunkId | null = null;
   let evidence: GatewayEvidence | undefined;
   // Each window is sized when it starts, so a document fills every slot once the gateway answers.
-  for (let offset = 0; offset < chunks.length;) {
+  let offset = 0;
+  while (offset < chunks.length) {
     if (cancellationRequested(state)) break;
     const batch = chunks.slice(offset, offset + embeddingWindow(state));
     offset += batch.length;
@@ -2179,11 +2180,9 @@ async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingE
   // Whatever ends this flush early (cancellation, a stop after a yielded event, a thrown error)
   // returns every document not yet settled to its pre-run state.
   try {
-    for (
-      let group = nextFlushGroup(unsettled, embeddingWindow(state));
-      group.length > 0;
-      group = nextFlushGroup(unsettled, embeddingWindow(state))
-    ) {
+    while (unsettled.length > 0) {
+      const group = nextFlushGroup(unsettled, embeddingWindow(state));
+      if (group.length === 0) return;
       if (cancellationRequested(state) || embeddingStopped(state) !== undefined) return;
       const events = await settleFlushGroup(state, group).catch(settlementFailed);
       if (events === undefined) return;
