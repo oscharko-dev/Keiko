@@ -28,13 +28,14 @@ export function ConnectorMessage({
   readonly subject?: string;
 }): ReactNode {
   const Mark = GLYPH[tone];
+  const spoken = tone === "danger" || urgent ? "now" : announce;
   return (
     <InlineMessage
       compact
       tone={tone}
       title={children}
       icon={<Mark />}
-      announce={hiddenFromReader ? false : tone === "danger" || urgent ? "now" : announce}
+      announce={hiddenFromReader ? false : spoken}
       aria-hidden={hiddenFromReader}
       aria-label={subject === undefined ? undefined : `${subject}: ${children}`}
       data-testid={testId}

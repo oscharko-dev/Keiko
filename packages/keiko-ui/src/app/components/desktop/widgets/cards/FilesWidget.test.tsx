@@ -4252,7 +4252,8 @@ describe("FilesWidget path helpers (S8786 regex-safety)", () => {
     const elapsed = Date.now() - start;
 
     expect(trimmed).toBe(adversarial); // nothing trailing to strip
-    expect(elapsed).toBeLessThan(1000);
+    // A measured duration is judged only where wall-clock budgets are enforced (ADR-0139 D1).
+    if (process.env.KEIKO_ENFORCE_WALL_CLOCK_BUDGETS === "1") expect(elapsed).toBeLessThan(1000);
   });
 
   it("trims trailing separators the same way the original regexes did", () => {

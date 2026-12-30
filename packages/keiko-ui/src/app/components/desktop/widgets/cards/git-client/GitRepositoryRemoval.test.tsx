@@ -193,7 +193,7 @@ describe("Git window — closing the repository", () => {
 
     const heading = await screen.findByRole("heading", { name: START_PAGE });
     expect(screen.queryByRole("combobox", { name: "Repository" })).not.toBeInTheDocument();
-    expect(heading).toHaveFocus();
+    await waitFor(() => expect(heading).toHaveFocus());
     // Closing takes nothing off the list and asks the server for nothing.
     expect(await screen.findByRole("button", { name: /^beta/u })).toBeInTheDocument();
     expect(deleteProject).not.toHaveBeenCalled();
@@ -311,7 +311,7 @@ describe("Git window — removing a repository from Keiko", () => {
     await user.click(await screen.findByRole("combobox", { name: "Repository" }));
     await user.keyboard("{ArrowDown}");
     const row = await screen.findByRole("option", { name: /^gone/u });
-    expect(row).toHaveFocus();
+    await waitFor(() => expect(row).toHaveFocus());
     expect(row).toHaveAttribute("aria-disabled", "true");
     await user.keyboard("{Enter}");
     expect(client.reconnectRepository).not.toHaveBeenCalled();
