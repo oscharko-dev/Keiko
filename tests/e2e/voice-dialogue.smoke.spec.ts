@@ -28,7 +28,12 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Chat, ChatMessage, GroundedAnswer } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  isMemoriaVivaOffered,
+  type Chat,
+  type ChatMessage,
+  type GroundedAnswer,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import { evidenceScreenshotPath } from "./support/evidence.js";
 import { openReadyChatComposer } from "./support/ready-chat-composer.js";
 import { fakeDictationMediaInit } from "./support/dictation-media.js";
@@ -1013,6 +1018,13 @@ async function dialogueTurnFlow(page: Page, request: APIRequestContext): Promise
   await expect.poll(() => canonicalTtsPlays(page)).toBe(1);
   await expect(composer).toHaveText("");
   await expect(dialogSwitch).toHaveAttribute("aria-checked", "true");
+
+  if (!isMemoriaVivaOffered()) {
+    await expect(page.getByLabel("MemoriaViva voice memory")).toHaveCount(0);
+    const voice = page.locator('[data-composer-layer="voice"]');
+    await expect(voice).toBeVisible();
+    await expect(voice).not.toContainText(/MemoriaViva|recalled memor(?:y|ies) active/iu);
+  }
 
   // Leaving is the same Keiko-logo switch: no separate Stop / Leave panel exists.
   await dialogSwitch.click();
