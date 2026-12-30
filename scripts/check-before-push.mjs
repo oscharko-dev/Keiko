@@ -121,6 +121,7 @@ export const OTHER_STEPS = Object.freeze({
   ],
   "GitHub only: it judges results of other jobs or GitHub's own event": [
     "release-files/Refuse an unreviewed replacement for the release pull request root",
+    "stage/Validate stable tag and governed release authority",
     "protected-branch-gate/Confirm dev branch gate",
     "coverage-sonar/Require every coverage suite to have executed",
     "coverage-sonar/Verify every package coverage shard delivered its evidence",
