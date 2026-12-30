@@ -1,6 +1,6 @@
 // quick-check: guard
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,12 @@ import { describe, expect, it } from "vitest";
 //   1. every expensive job is actually gated, and can resolve the gate it is asked about;
 //   2. the aggregator still fails closed — reuse is accepted ONLY with complete evidence, and
 //      never covers a gate that ran and failed on this run.
+
+function writeBlobs(directory, count, content) {
+  mkdirSync(directory);
+  for (let index = 1; index <= count; index++)
+    writeFileSync(join(directory, `blob-${index}-6.json`), content);
+}
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const workflow = YAML.parse(readFileSync(join(repoRoot, ".github", "workflows", "ci.yml"), "utf8"));
@@ -504,6 +510,50 @@ describe("complete test coverage on the sole Node 26 baseline", () => {
       "Coverage shard (packages 6/6)",
     ]);
   });
+
+  it.each([
+    ["[]", 0, 6, true],
+    ['["unit"]', 6, 6, true],
+    ["[]", 1, 6, false],
+    ["[]", 0, 5, false],
+    ['["unit"]', 5, 6, false],
+    ['["unit"]', 6, 7, false],
+  ])(
+    "checks %s with %i supplement blobs (%i from PR, accepted %s)",
+    (plan, count, proven, valid) => {
+      const work = mkdtempSync(join(tmpdir(), "keiko-merge-coverage-"));
+      const target = join(work, ".vitest-reports");
+      const scoped = join(work, ".vitest-reports-pr");
+      try {
+        if (count > 0) writeBlobs(target, count, "supplement");
+        writeBlobs(scoped, proven, "scoped");
+        const steps = jobs["coverage-sonar"].steps;
+        const check = steps.find(
+          (step) => step.name === "Verify every package coverage shard delivered its evidence",
+        );
+        const merge = steps.find(
+          (step) => step.name === "Add proven scoped package blobs to the complement",
+        );
+        expect(check).toBeDefined();
+        expect(merge).toBeDefined();
+        const outcome = spawnSync("bash", ["-eu", "-c", [check.run, merge.run].join("\n")], {
+          cwd: work,
+          env: { PATH: process.env.PATH, TEST_PACKAGE_COMPLEMENT: plan },
+        });
+        expect(outcome.status).toBe(valid ? 0 : 1);
+        if (valid) {
+          expect(readdirSync(target)).toHaveLength(count + proven);
+          for (let index = 1; index <= proven; index++) {
+            expect(readFileSync(join(target, `pr-blob-${index}-6.json`), "utf8")).toBe("scoped");
+            if (count > 0)
+              expect(readFileSync(join(target, `blob-${index}-6.json`), "utf8")).toBe("supplement");
+          }
+        }
+      } finally {
+        rmSync(work, { force: true, recursive: true });
+      }
+    },
+  );
 
   it("covers exactly the same package and integration files with a scoped PR and its complement", () => {
     const code = `
