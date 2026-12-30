@@ -287,6 +287,7 @@ it("adds separate review comments to a single composer draft without sending fro
   await waitFor(() =>
     expect(receive).toHaveBeenCalledExactlyOnceWith(
       "`src/file-000.ts:1` What if this value is empty?\n`src/file-000.ts` (removed line 1) Keep the old case.\nAdd a test.",
+      "review",
     ),
   );
   expect((await openReview()).queryByRole("textbox")).toBeNull();
@@ -357,7 +358,7 @@ it("cancels a new line without queuing a blank second reference", async () => {
   fireEvent.click(review.getByRole("button", { name: "Cancel" }));
   fireEvent.click(review.getByRole("button", { name: "Add to draft (1)" }));
   await waitFor(() =>
-    expect(receive).toHaveBeenCalledExactlyOnceWith("`src/file-000.ts:1` First note"),
+    expect(receive).toHaveBeenCalledExactlyOnceWith("`src/file-000.ts:1` First note", "review"),
   );
 });
 
