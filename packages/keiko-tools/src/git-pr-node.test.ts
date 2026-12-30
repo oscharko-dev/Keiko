@@ -851,17 +851,20 @@ describe("node PR adapter — markPullRequestReady (#3389)", () => {
 });
 
 describe("node PR adapter — output parsing edge cases", () => {
-  it("fails the create when exit is 0 but stdout is not a PR number", async () => {
-    // A "created" PR the caller cannot reference is a contract breach, not a success: `--jq
-    // .number` emits `null` when the response shape is unexpected, and the UI would render a
-    // successful outcome pointing at nothing.
-    const spawn = scriptedSpawn([MATCHING_HEAD, { stdout: "not-a-number\n", exit: 0 }]);
-    const result = await makeAdapter(spawn).createPullRequest(CREATE);
-    expect(result.outcome).toBe("failed");
-    expect(result.errorCode).toBe("internal-error");
-    expect(result.failureClass).toBe("number-unparsable");
-    expect(result.createdPrExternalId).toBeUndefined();
-  });
+  it.each(["not-a-number", "0", "01", "10000000000"])(
+    "rejects a successful create with invalid pull number %s",
+    async (number) => {
+      // A "created" PR the caller cannot reference is a contract breach, not a success: `--jq
+      // .number` emits `null` when the response shape is unexpected, and the UI would render a
+      // successful outcome pointing at nothing.
+      const spawn = scriptedSpawn([MATCHING_HEAD, { stdout: `${number}\n`, exit: 0 }]);
+      const result = await makeAdapter(spawn).createPullRequest(CREATE);
+      expect(result.outcome).toBe("failed");
+      expect(result.errorCode).toBe("internal-error");
+      expect(result.failureClass).toBe("number-unparsable");
+      expect(result.createdPrExternalId).toBeUndefined();
+    },
+  );
 
   it("fails the create when the response number is jq null", async () => {
     const spawn = scriptedSpawn([MATCHING_HEAD, { stdout: "null\n", exit: 0 }]);

@@ -23,6 +23,7 @@ import {
   classifyGitPullRequestRejection,
   gitPrRejectionToErrorCode,
   isGithubNodeId,
+  isPrNumber,
   type GitPrCreateExecRequest,
   type GitPrExecResult,
   type GitPrMarkReadyExecRequest,
@@ -159,8 +160,8 @@ async function runPullRequestOperation(
 
 // A noncanonical create returns the provider's numeric pull request ID.
 function parsePrNumber(stdout: string): string | undefined {
-  const match = /^\s*(\d{1,10})\s*$/.exec(stdout);
-  return match?.[1];
+  const number = stdout.trim();
+  return isPrNumber(number) ? number : undefined;
 }
 
 function parseNodeId(stdout: string): string | undefined {
