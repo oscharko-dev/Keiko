@@ -451,16 +451,21 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
     await waitFor(() => expect(result.current.gitRefusal).toBe("git-error"));
     const retry = await screen.findByRole("button", { name: "Retry" });
     // The selector and the window read on their own, so one answer may arrive after the other.
+    let answerFirst = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      answerFirst = resolve;
+    });
     let calls = 0;
     listBranches.mockImplementation(async () => {
       calls += 1;
-      if (calls === 1) await new Promise((done) => setTimeout(done, 20));
+      if (calls === 1) await held;
       return branchList(["main"]);
     });
     fireEvent.click(retry);
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    await waitFor(() => expect(result.current.response?.available).toBe(true));
     expect(calls).toBe(2);
+    answerFirst();
+    await waitFor(() => expect(result.current.response?.available).toBe(true));
   });
 
   it("explains a failed Git command and retries without switching to folder mode", async () => {
