@@ -32,7 +32,10 @@ function revision(index: number): string {
   ].join("\n");
 }
 
-function recover(item: JiraDraftItem, candidates: readonly Record<string, unknown>[]) {
+function recover(
+  item: JiraDraftItem,
+  candidates: readonly Record<string, unknown>[],
+): ReturnType<typeof reconcileJiraDraftItem> {
   const metadata = parseJiraFieldMetadata([LABEL_FIELD]);
   if (!metadata.ok) throw new Error("Missing labels field");
   const request: JiraMutationRequest = (path) => {
@@ -58,9 +61,8 @@ it.each([{ labels: [] }, { labels: ["user-label"] }])(
 );
 
 it("allows differently described work with no identity markers", async () => {
-  expect(await recover(reviewedItem(), [{ labels: [], description: "Independent work" }])).toEqual({
-    kind: "absent",
-  });
+  const result = await recover(reviewedItem(), [{ labels: [], description: "Independent work" }]);
+  expect(result).toEqual({ kind: "absent" });
 });
 
 it("refuses an over-budget revision set even if its first position matches", async () => {
@@ -80,4 +82,29 @@ it("recovers a matching position from an earlier revision", async () => {
   const old = reviewedItem({ fields: { summary, description } });
   const hit = { labels: [currentMarker(old)], description, issuelinks: [] };
   expect(await recover(item, [hit])).toMatchObject({ kind: "existing" });
+});
+
+const links = [{ type: "Blocks", direction: "outward", issueKey: "SYN-7" }];
+
+it.each([
+  { name: "a verified empty scope", stored: [] },
+  { name: "an omitted field with a verified plain approval", stored: undefined },
+])("recognizes an earlier footer with $name", async ({ stored }) => {
+  const submitted = reviewedItem({ links, fields: { summary, description: revision(2) } });
+  const description = revision(1);
+  const old = reviewedItem({ fields: { summary, description } });
+  const fields = {
+    labels: [currentMarker(old)],
+    description: description.replaceAll("\n", "\r\n"),
+    issuelinks: stored,
+  };
+  expect(await recover(submitted, [fields])).toMatchObject({ kind: "absent" });
+});
+
+it("keeps the approved issue when its live links have since been removed", async () => {
+  const description = revision(1);
+  const former = reviewedItem({ fields: { summary, description }, links });
+  const issue = { labels: [currentMarker(former)], description, issuelinks: [] };
+  const retry = reviewedItem({ fields: { summary, description: revision(2) }, links });
+  expect(await recover(retry, [issue])).toMatchObject({ kind: "existing" });
 });

@@ -1328,6 +1328,27 @@ function matchesScopeDigest(labels: readonly string[], signature: string): boole
   return false;
 }
 
+// A prior trace revision may have changed the signed text. Only replay the exact
+// stored approval when the trace writer explains the entire difference.
+function verifiesScopeText(
+  candidate: Candidate,
+  scoped: JiraDraftItem,
+  relations: ReadonlyMap<string, string>,
+  labels: readonly string[],
+): boolean {
+  if (labels.length === 0) return false;
+  const submitted = draftDescription(scoped);
+  if (matchesScopeDigest(labels, identitySignature(scoped, relations, submitted))) return true;
+  const stored = candidate.fields.description;
+  if (typeof stored !== "string") return false;
+  const text = stored.replaceAll("\r\n", "\n");
+  return (
+    text !== submitted &&
+    matchesTracedDescription(text, submitted) &&
+    matchesScopeDigest(labels, identitySignature(scoped, relations, text))
+  );
+}
+
 /** An omitted field says nothing about live links. A versioned digest can
  * still prove the original approval had no links, independently of that field. */
 function confirmedPlainApproval(
@@ -1337,8 +1358,7 @@ function confirmedPlainApproval(
 ): boolean {
   const marked = currentLabels(candidate.fields);
   if (item.links.length === 0 || marked.length !== 1) return false;
-  const signature = identitySignature({ ...item, links: [] }, relations, draftDescription(item));
-  return matchesScopeDigest(marked, signature);
+  return verifiesScopeText(candidate, { ...item, links: [] }, relations, marked);
 }
 
 function otherLinkScope(
@@ -1356,16 +1376,10 @@ function otherLinkScope(
   const signature = identitySignature(stored, relations, "");
   if (signature === identitySignature(item, relations, "")) return false;
   const marked = currentLabels(candidate.fields);
-  if (marked.length > 0)
-    return matchesScopeDigest(marked, identitySignature(stored, relations, draftDescription(item)));
+  if (marked.length > 0) return verifiesScopeText(candidate, stored, relations, marked);
   const labels = legacyLabels(candidate.fields);
-  if (matchesScopeDigest(labels, signature)) return true;
-  // A bare digest can also include the description. Verify it only against
-  // the exact submitted text, with the same resolved parent and stored links.
-  const description = draftDescription(item);
   return (
-    description !== "" &&
-    matchesScopeDigest(labels, identitySignature(stored, relations, description))
+    matchesScopeDigest(labels, signature) || verifiesScopeText(candidate, stored, relations, labels)
   );
 }
 
