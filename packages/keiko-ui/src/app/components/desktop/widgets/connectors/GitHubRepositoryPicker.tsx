@@ -367,9 +367,9 @@ export function GitHubRepositoryPicker({
       {catalog.loading ? <output>{t("githubPods.loading")}</output> : null}
       <EmptyRepositories catalog={catalog} selectedCount={selected.length} />
       {selected.length >= MAX_GITHUB_POD_REPOSITORIES ? (
-        <output className={styles.cmpFieldMessage}>
+        <ConnectorMessage tone="warn" announce>
           {t("githubPods.repositoryLimit", { limit: MAX_GITHUB_POD_REPOSITORIES })}
-        </output>
+        </ConnectorMessage>
       ) : null}
       <div className={styles.cmpRepositoryRows}>
         <RepositoryList

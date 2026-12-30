@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { alternateModelCatalog, readinessFor } from "./support/settings-model-responses.js";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
 
 // The activation journeys exercise Settings > Models through the real stack (browser -> BFF -> gateway -> loopback provider,
@@ -215,7 +216,7 @@ test("Models retries a failed read and opens setup for an unconfigured gateway @
       });
     else await route.fulfill({ json: { config: null, configPresent: false } });
   });
-  await page.route(/\/api\/models(?:\?.*)?$/u, async (route) => {
+  await page.route(MODEL_CATALOG, async (route) => {
     await route.fulfill({ json: { models: [] } });
   });
   const settings = await openSettingsRegion(page);
@@ -230,35 +231,11 @@ test("Models retries a failed read and opens setup for an unconfigured gateway @
   await expect(page.getByRole("dialog").getByText("Replace model gateway settings")).toHaveCount(0);
 });
 
-const TOOL_MODEL = {
-  id: E2E_CHAT_MODEL_ID,
-  kind: "chat",
-  contextWindow: 4096,
-  maxOutputTokens: 1024,
-  toolCalling: true,
-  structuredOutput: false,
-  streaming: true,
-  supportsImageInput: false,
-  supportsDocumentInput: false,
-  workflowEligible: false,
-  costClass: "low",
-  latencyClass: "fast",
-  throughputHint: "fixture",
-  preferredUseCases: ["Chat"],
-  knownLimitations: [],
-} as const;
+const MODEL_CATALOG = /\/api\/models(?:\?.*)?$/u;
+const [TOOL_MODEL, voice] = alternateModelCatalog().models;
 
 test("Models opens audio setup for an unmapped output voice @smoke", async ({ page }) => {
-  const voice = {
-    ...TOOL_MODEL,
-    id: "fixture-speech",
-    kind: "voice",
-    toolCalling: false,
-    streaming: false,
-    voiceProviderLocality: "azure-foundry",
-    supportsSpeechOutput: true,
-  };
-  await page.route(/\/api\/models(?:\?.*)?$/u, async (route) => {
+  await page.route(MODEL_CATALOG, async (route) => {
     await route.fulfill({ json: { models: [TOOL_MODEL, voice] } });
   });
   const settings = await openModelSettings(page);
@@ -274,7 +251,7 @@ test("Models applies only the verified difference after explicit confirmation @s
   page,
 }) => {
   const writes: unknown[] = [];
-  await page.route(/\/api\/models(?:\?.*)?$/u, async (route) => {
+  await page.route(MODEL_CATALOG, async (route) => {
     await route.fulfill({
       json: { models: [{ ...TOOL_MODEL, toolCalling: writes.length === 0 }] },
     });
@@ -320,4 +297,46 @@ test("Models applies only the verified difference after explicit confirmation @s
   await expect(confirm).toBeHidden();
   await expect(note).toHaveCount(0);
   expect(writes).toEqual([{ fields: { toolCalling: false } }]);
+});
+
+test("Models applies the verified window only after confirmation @smoke", async ({ page }) => {
+  const endpoint = `/api/gateway/capabilities/${encodeURIComponent(E2E_CHAT_MODEL_ID)}`;
+  let catalog = alternateModelCatalog();
+  const writes: unknown[] = [];
+  await page.route(MODEL_CATALOG, (route) => route.fulfill({ json: catalog }));
+  await page.route("**/api/gateway/readiness", async (route) => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toMatchObject({
+      modelId: E2E_CHAT_MODEL_ID,
+      options: { includeDeepProbes: true },
+    });
+    await route.fulfill({ json: readinessFor(E2E_CHAT_MODEL_ID) });
+  });
+  await page.route(`**${endpoint}`, async (route) => {
+    const body: unknown = route.request().postDataJSON();
+    writes.push(body);
+    if (route.request().method() !== "PATCH") {
+      await route.fulfill({ status: 405 });
+      return;
+    }
+    catalog = alternateModelCatalog({ contextWindow: 32_000 });
+    await route.fulfill({ json: { ok: true, model: catalog.models[0] } });
+  });
+
+  const row = chatRow(await openModelSettings(page));
+  const menu = await openRowMenu(page, row);
+  await menu.getByRole("menuitem", { name: "Check thoroughly (takes longer)" }).click();
+  const differences = row.getByTestId("capability-disagreements");
+  await expect(differences).toContainText(/configured 4,096; verified 32,000/u);
+  const apply = differences.getByRole("button", { name: "Apply verified values" });
+  const dialog = page.getByRole("alertdialog", { name: "Apply verified model capabilities?" });
+  await apply.click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(writes).toEqual([]);
+  await apply.click();
+  await dialog.getByRole("button", { name: "Apply values" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(differences).toHaveCount(0);
+  expect(writes).toEqual([{ fields: { contextWindow: 32_000 } }]);
 });

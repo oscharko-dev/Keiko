@@ -165,9 +165,11 @@ describe("UI startup launch-bound health admission", () => {
     expect(Object.keys(event.extra ?? {}).sort()).toEqual([
       "completeness",
       "launchBound",
+      "lifeSigns",
       "loss",
       "outcome",
       "phase",
+      "unreadableSigns",
     ]);
   });
 });

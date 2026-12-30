@@ -1,6 +1,6 @@
 "use client";
 
-import { isGitReadTimeout } from "@/lib/http";
+import { isFailedGitRead, isGitReadTimeout } from "@/lib/http";
 import { GitReadNotice } from "./git-client-ui";
 import { InlineMessage } from "../../shared/InlineMessage";
 import { formatMediumDateTime } from "@/lib/format";
@@ -58,9 +58,7 @@ const InfoIcon = Icons.info;
 
 /** A history answer that says the read itself failed, so it can be asked for again. */
 export function isFailedHistory(history: GitHistoryResponse | null): boolean {
-  return (
-    history?.available === false && (history.reason === "git-error" || isGitReadTimeout(history))
-  );
+  return history?.available === false && isFailedGitRead(history.reason);
 }
 
 function historyPageNotice(

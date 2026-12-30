@@ -348,9 +348,12 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
     const one = await screen.findByRole("checkbox", { name: "fixture/one" });
     const two = screen.getByRole("checkbox", { name: "fixture/two" });
     await user.click(one);
-    expect(
-      screen.getByText(new RegExp(`${labels.limit}.*${String(MAX_GITHUB_POD_REPOSITORIES)}`, "u")),
-    ).toBeVisible();
+    const limit = screen.getByText(
+      new RegExp(`${labels.limit}.*${String(MAX_GITHUB_POD_REPOSITORIES)}`, "u"),
+    );
+    expect(limit).toBeVisible();
+    expect(limit.closest("output")).toHaveRole("status");
+    expect(limit.closest("section")).toHaveAttribute("data-tone", "warn");
     expect(two).toBeDisabled();
     expect(one).toBeEnabled();
     expect(await axe(container)).toHaveNoViolations();

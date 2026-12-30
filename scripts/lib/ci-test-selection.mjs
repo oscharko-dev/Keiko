@@ -44,6 +44,18 @@ const SCOPABLE_SOURCES = new Map([
   ],
 ]);
 
+// Give the consumer guard a snapshot. Mutating it must never change the selector.
+export function scopedSourcePaths() {
+  return [...SCOPABLE_SOURCES].flatMap(([directory, paths]) =>
+    [...paths].map((path) => `packages/${directory}/src/${path}`),
+  );
+}
+
+// The same immutable-base plan decides which producers an undeclared edge could affect.
+export function isScopableWorkspace(directory) {
+  return SCOPABLE_SOURCES.has(directory);
+}
+
 // Tests, their folders, and helper files named for test support or test fixtures.
 const TEST_CODE = [
   /\.test\.|\/(?:tests?|__tests__|test-support|testing)\//u,

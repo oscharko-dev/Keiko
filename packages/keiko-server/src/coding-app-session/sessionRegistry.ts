@@ -128,6 +128,8 @@ export interface SessionRegistry {
   ) => SessionMint | undefined;
   readonly revoke: (sessionId: string) => void;
   readonly revokeApproval: (approvalId: string) => number;
+  /** Disable durable expiry observations for this graph before its stores close. */
+  readonly detachApprovalStore: () => void;
   /** Share an expiry observed by the browser-approval owner with every associated live session. */
   readonly expireApprovalsAt: (observedAtMs: number) => number;
   /** Whether an explicit operation that is work is running right now. */
@@ -210,7 +212,7 @@ interface IssuedSession {
 
 interface RegistryState {
   readonly activityLog?: ServerLogSink | undefined;
-  readonly observeApprovalExpiry?: ((observedAtMs: number) => void) | undefined;
+  observeApprovalExpiry?: ((observedAtMs: number) => void) | undefined;
   readonly sessions: Map<string, StoredSession>;
   /** The sessions this process issued (no secrets in clear), bounded, oldest forgotten first. */
   readonly issuedSessionIds: Map<string, IssuedSession>;
@@ -807,6 +809,20 @@ function createRegistryState(deps: SessionRegistryDeps): RegistryState {
   };
 }
 
+function inspectOperationCount(
+  state: RegistryState,
+  cookieToken: Parameters<SessionRegistry["inspectOperationCount"]>[0],
+  observation: Parameters<SessionRegistry["inspectOperationCount"]>[1],
+): number | undefined {
+  const session = verifySession(state, cookieToken, false, {
+    ...observation,
+    purpose: observation?.purpose ?? "inspection",
+  });
+  return session === undefined
+    ? undefined
+    : state.sessions.get(session.sessionId)?.operations.count;
+}
+
 export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRegistry {
   const state = createRegistryState(deps);
   return {
@@ -822,15 +838,8 @@ export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRe
       }),
     inspectSession: (sessionId: string): AppSession | undefined =>
       inspectOwnedSession(state, sessionId),
-    inspectOperationCount: (cookieToken, observation): number | undefined => {
-      const session = verifySession(state, cookieToken, false, {
-        ...observation,
-        purpose: observation?.purpose ?? "inspection",
-      });
-      return session === undefined
-        ? undefined
-        : state.sessions.get(session.sessionId)?.operations.count;
-    },
+    inspectOperationCount: (cookieToken, observation): number | undefined =>
+      inspectOperationCount(state, cookieToken, observation),
     verifyForCookieRepair: (cookieToken, observation): number | undefined =>
       verifyForCookieRepair(state, cookieToken, observation),
     beginOperation: (cookieToken, observation): (() => void) | undefined =>
@@ -848,6 +857,9 @@ export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRe
       endSession(state, sessionId);
     },
     revokeApproval: (approvalId: string): number => revokeApprovalSessions(state, approvalId),
+    detachApprovalStore: (): void => {
+      state.observeApprovalExpiry = undefined;
+    },
     expireApprovalsAt: (observedAtMs: number): number =>
       expireApprovalSessions(state, observedAtMs),
     hasActiveOperation: (): boolean => state.workOperations > 0,

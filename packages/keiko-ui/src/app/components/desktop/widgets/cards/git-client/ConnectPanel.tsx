@@ -6,12 +6,14 @@
 // window into the connected Changes view. Styles compose existing globals.css tokens (ADR-0051).
 // See ADR-0098 for the git-client window conventions.
 
-import { useId, type ReactNode } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 
 import {
   useOptionalWidgetTranslate,
   useOptionalWidgetTranslate as useTranslate,
 } from "@/lib/optional-widget-i18n";
+import { formatI18nMessage } from "@/lib/i18n";
+import { useRepositoryMessages } from "./git-repository-i18n";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { unreadableLocation } from "../../../windows/listedRegistration";
 import { Icons } from "../../../Icons";
@@ -25,6 +27,7 @@ const ChevronRIcon = Icons.chevronR;
 const BranchIcon = Icons.branch;
 const LinkIcon = Icons.link;
 const SparkIcon = Icons.spark;
+const CloseIcon = Icons.close;
 
 interface ConnectPanelProps {
   readonly repositories: readonly ProjectWithAvailability[];
@@ -33,6 +36,10 @@ interface ConnectPanelProps {
   readonly onSelect: (path: string) => void;
   readonly onConnect: () => void;
   readonly onClone: () => void;
+  /** Asks to take a repository off Keiko's list; its folder stays on disk. */
+  readonly onRemove: (path: string) => void;
+  /** Takes the focus when the window returns here after its repository was closed or removed. */
+  readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
   // #3652: a transient repository-list failure previously had no way back short of an unrelated
   // re-pair or a successful add-repository flow, stranding the normal selection path.
   readonly onRetry: () => void;
@@ -43,6 +50,7 @@ interface RecentRepositoriesProps {
   readonly loading: boolean;
   readonly error: string | null;
   readonly onSelect: (path: string) => void;
+  readonly onRemove: (path: string) => void;
   readonly onRetry: () => void;
 }
 
@@ -79,6 +87,7 @@ export function RepositoryErrorNotice({
  */
 function UnavailableRepositoryRow({ repo }: { readonly repo: ProjectWithAvailability }): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const messages = useRepositoryMessages();
   // Not the path: a path with a space would split into two id references.
   const noteId = useId();
   return (
@@ -96,7 +105,7 @@ function UnavailableRepositoryRow({ repo }: { readonly repo: ProjectWithAvailabi
         <span className={styles.cmpRepositoryName}>{repo.name}</span>
         <span className={styles.cmpRepositoryPath}>{repo.path}</span>
         <span id={noteId} className={`${styles.cmpText} ${styles.cmpTextSmall}`}>
-          {t("gitClientWindow.ui.repositoryUnreadableNote")}
+          {messages["gitClientWindow.ui.repositoryUnavailableHelp"]}
         </span>
       </span>
       <span className={styles.cmpUnavailable}>{t("gitClientWindow.ui.repositoryUnavailable")}</span>
@@ -130,19 +139,48 @@ function AvailableRepositoryRow({
   );
 }
 
+// Beside the row's own button, not inside it: a button cannot hold another one.
+function RemoveRepositoryButton({
+  repo,
+  onRemove,
+}: {
+  readonly repo: ProjectWithAvailability;
+  readonly onRemove: (path: string) => void;
+}): ReactNode {
+  const messages = useRepositoryMessages();
+  const label = formatI18nMessage(messages["gitClientWindow.ui.removeRepository"], {
+    name: repo.name,
+  });
+  return (
+    <Button
+      iconOnly
+      size="sm"
+      variant="quiet-destructive"
+      className={styles.cmpRepositoryRemove}
+      aria-label={label}
+      title={label}
+      onClick={() => onRemove(repo.path)}
+    >
+      <CloseIcon size={13} />
+    </Button>
+  );
+}
+
 function RepositoryList({
   repositories,
   onSelect,
-}: Pick<RecentRepositoriesProps, "repositories" | "onSelect">): ReactNode {
+  onRemove,
+}: Pick<RecentRepositoriesProps, "repositories" | "onSelect" | "onRemove">): ReactNode {
   return (
     <ul className={`${styles.cmpList} ${styles.cmpRepositories}`}>
       {repositories.map((repo) => (
-        <li key={repo.path}>
+        <li key={repo.path} className={styles.cmpRepositoryItem}>
           {unreadableLocation(repo) ? (
             <UnavailableRepositoryRow repo={repo} />
           ) : (
             <AvailableRepositoryRow repo={repo} onSelect={onSelect} />
           )}
+          <RemoveRepositoryButton repo={repo} onRemove={onRemove} />
         </li>
       ))}
     </ul>
@@ -154,6 +192,7 @@ function RecentRepositories({
   loading,
   error,
   onSelect,
+  onRemove,
   onRetry,
 }: RecentRepositoriesProps): ReactNode {
   const t = useOptionalWidgetTranslate();
@@ -164,7 +203,7 @@ function RecentRepositories({
       <div className={styles.cmpStackWide}>
         <RepositoryErrorNotice error={error} busy={loading} onRetry={onRetry} />
         {repositories.length > 0 ? (
-          <RepositoryList repositories={repositories} onSelect={onSelect} />
+          <RepositoryList repositories={repositories} onSelect={onSelect} onRemove={onRemove} />
         ) : null}
       </div>
     );
@@ -175,7 +214,7 @@ function RecentRepositories({
   if (repositories.length === 0) {
     return <p className={styles.cmpText}>{t("gitClientWindow.ui.noReposYet")}</p>;
   }
-  return <RepositoryList repositories={repositories} onSelect={onSelect} />;
+  return <RepositoryList repositories={repositories} onSelect={onSelect} onRemove={onRemove} />;
 }
 
 export function ConnectPanel({
@@ -185,6 +224,8 @@ export function ConnectPanel({
   onSelect,
   onConnect,
   onClone,
+  onRemove,
+  headingRef,
   onRetry,
 }: ConnectPanelProps): ReactNode {
   const tUi = useTranslate();
@@ -195,7 +236,9 @@ export function ConnectPanel({
         <div aria-hidden="true" className={styles.cmpMedallion}>
           <BranchIcon size={28} />
         </div>
-        <h2 className={styles.cmpConnectTitle}>{t("gitClientWindow.ui.noRepoConnected")}</h2>
+        <h2 ref={headingRef} tabIndex={-1} className={styles.cmpConnectTitle}>
+          {t("gitClientWindow.ui.noRepoConnected")}
+        </h2>
         <p className={styles.cmpConnectHint}>{t("gitClientWindow.ui.connectHint")}</p>
 
         <div className={styles.cmpConnectActions}>
@@ -214,6 +257,7 @@ export function ConnectPanel({
             loading={loading}
             error={error}
             onSelect={onSelect}
+            onRemove={onRemove}
             onRetry={onRetry}
           />
         </div>

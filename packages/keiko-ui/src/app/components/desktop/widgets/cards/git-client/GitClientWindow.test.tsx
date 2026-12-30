@@ -792,8 +792,8 @@ async function readyAction(name: string | RegExp): Promise<HTMLElement> {
 describe("GitClientWindow — repository list", () => {
   it("lists multiple repos in the connect panel after load", async () => {
     render(<GitClientWindow client={makeClient()} />);
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /beta/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^beta/ })).toBeInTheDocument();
   });
 
   // ADR-0121 D9: a root the read surface refuses (Keiko's own program files) has no Git view, so
@@ -804,7 +804,7 @@ describe("GitClientWindow — repository list", () => {
       listRepositories: vi.fn(async () => ({ projects: [REPO_A, program] })),
     });
     render(<GitClientWindow client={client} />);
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /app/ })).not.toBeInTheDocument();
   });
 
@@ -822,11 +822,11 @@ describe("GitClientWindow — repository list", () => {
     });
     const user = userEvent.setup();
     render(<GitClientWindow client={client} />);
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
     // It reads as unavailable, says where it is removed, and choosing it reconnects nothing.
-    const row = screen.getByRole("button", { name: /locked/ });
+    const row = screen.getByRole("button", { name: /^locked/ });
     expect(row).toHaveAttribute("aria-disabled", "true");
-    expect(row).toHaveAccessibleDescription(/remove the repository in the Coding Workbench/u);
+    expect(row).toHaveAccessibleDescription(/remove the repository from this list/u);
     expect(row).toHaveTextContent("Unavailable");
     await user.click(row);
     expect(client.reconnectRepository).not.toHaveBeenCalled();
@@ -845,9 +845,9 @@ describe("GitClientWindow — repository list", () => {
       listRepositories: vi.fn(() => Promise.resolve({ projects: [REPO_A, spaced] })),
     });
     render(<GitClientWindow client={client} />);
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /My Repo/ })).toHaveAccessibleDescription(
-      /remove the repository in the Coding Workbench/u,
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^My Repo/ })).toHaveAccessibleDescription(
+      /remove the repository from this list/u,
     );
   });
 
@@ -868,7 +868,7 @@ describe("GitClientWindow — repository list", () => {
     render(<GitClientWindow client={client} />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("repository list unavailable");
-    expect(screen.queryByRole("button", { name: /alpha/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^alpha/ })).not.toBeInTheDocument();
 
     const retry = screen.getByRole("button", { name: /^Retry/ });
     await user.click(retry);
@@ -881,8 +881,8 @@ describe("GitClientWindow — repository list", () => {
       finishRetry({ projects: [REPO_A, REPO_B] });
     });
 
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /beta/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^beta/ })).toBeInTheDocument();
   });
 
   it("keeps the repository list Retry focused across session reinspection", async () => {
@@ -918,7 +918,7 @@ describe("GitClientWindow — repository list", () => {
     await act(async () => {
       finishReplacement({ projects: [REPO_A] });
     });
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
     expect(retry).not.toBeInTheDocument();
   });
 
@@ -928,7 +928,7 @@ describe("GitClientWindow — repository list", () => {
     let projects = [REPO_A, REPO_B];
     const client = makeClient({ listRepositories: vi.fn(() => Promise.resolve({ projects })) });
     render(<GitClientWindow client={client} />);
-    expect(await screen.findByRole("button", { name: /beta/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^beta/ })).toBeInTheDocument();
 
     projects = [REPO_A];
     act(() => {
@@ -936,18 +936,18 @@ describe("GitClientWindow — repository list", () => {
     });
 
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: /beta/ })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("button", { name: /^beta/ })).not.toBeInTheDocument(),
     );
-    expect(screen.getByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^alpha/ })).toBeInTheDocument();
   });
 
   it("revalidates a repo without registering it again before persisting the path", async () => {
     const updateCfg = vi.fn();
     const client = makeClient();
     render(<GitClientWindow client={client} updateCfg={updateCfg} />);
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /alpha/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^alpha/ }));
 
     await waitFor(() => expect(client.reconnectRepository).toHaveBeenCalledWith(REPO_A.path));
     expect(client.registerRepository).not.toHaveBeenCalled();
@@ -971,8 +971,8 @@ describe("GitClientWindow — repository list", () => {
     });
     render(<GitClientWindow client={client} updateCfg={updateCfg} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /alpha/ }));
-    fireEvent.click(screen.getByRole("button", { name: /beta/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^alpha/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^beta/ }));
     act((): void => resolveBeta(makeProjectResponse(REPO_B)));
     await waitFor((): void => {
       expect(updateCfg).toHaveBeenCalledWith({ projectPath: REPO_B.path });
@@ -1002,8 +1002,8 @@ describe("GitClientWindow — repository list", () => {
     });
     render(<GitClientWindow client={client} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /alpha/ }));
-    fireEvent.click(screen.getByRole("button", { name: /beta/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^alpha/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^beta/ }));
     act((): void => resolveBeta(makeProjectResponse(REPO_B)));
     await waitFor((): void => {
       expect(screen.getByRole("combobox", { name: "Repository" })).toHaveTextContent("beta");
@@ -1038,7 +1038,7 @@ describe("GitClientWindow — repository list", () => {
         reconnectRepository: vi.fn(async () => makeProjectResponse(project)),
       });
       render(<GitClientWindow client={client} updateCfg={updateCfg} />);
-      fireEvent.click(await screen.findByRole("button", { name: /alpha/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /^alpha/ }));
 
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "This repository is not currently connected to a workspace.",
@@ -1055,7 +1055,7 @@ describe("GitClientWindow — repository list", () => {
       reconnectRepository: vi.fn(async () => makeProjectResponse({ ...REPO_A, available: false })),
     });
     render(<GitClientWindow client={client} updateCfg={updateCfg} />);
-    fireEvent.click(await screen.findByRole("button", { name: /alpha/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^alpha/ }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "This local repository is unavailable. Choose another repository.",
@@ -1067,9 +1067,9 @@ describe("GitClientWindow — repository list", () => {
   it("selecting a repo triggers a branch and status load for the chosen path", async () => {
     const client = makeClient();
     render(<GitClientWindow client={client} />);
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /alpha/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^alpha/ }));
 
     await waitFor(() =>
       expect(client.listBranches).toHaveBeenCalledWith(REPO_A.path, expect.anything()),
@@ -1221,7 +1221,7 @@ describe("GitClientWindow — repository list", () => {
 
     expect(summary).toHaveValue("fix: repository alpha only");
     await user.click(screen.getByRole("combobox", { name: "Repository" }));
-    await user.click(await screen.findByRole("option", { name: /beta/ }));
+    await user.click(await screen.findByRole("option", { name: /^beta/ }));
 
     await waitFor(() => expect(screen.getByLabelText("Summary")).toHaveValue(""));
     expect(diagnostics).toContain(
@@ -1459,7 +1459,7 @@ describe("GitClientWindow — repository list", () => {
     expect(await screen.findByText("No changes")).toBeInTheDocument();
 
     await user.click(screen.getByRole("combobox", { name: "Repository" }));
-    await user.click(await screen.findByRole("option", { name: /beta/ }));
+    await user.click(await screen.findByRole("option", { name: /^beta/ }));
     await waitFor((): void => expect(getStatus).toHaveBeenCalledWith(REPO_B.path, SIGNAL_OPTIONS));
     expect(await screen.findByText("Loading changes…")).toBeInTheDocument();
     const readsAfterSwitch = getStatus.mock.calls.length;
@@ -1489,7 +1489,7 @@ describe("GitClientWindow — repository list", () => {
 
     // Switch to repo B via the toolbar repository selector.
     await user.click(screen.getByRole("combobox", { name: "Repository" }));
-    await user.click(await screen.findByRole("option", { name: /beta/ }));
+    await user.click(await screen.findByRole("option", { name: /^beta/ }));
 
     await waitFor(() => expect(client.getStatus).toHaveBeenCalledWith(REPO_B.path, SIGNAL_OPTIONS));
     expect(screen.queryByLabelText("Stage README.md")).not.toBeInTheDocument();
@@ -1520,7 +1520,7 @@ describe("GitClientWindow — repository list", () => {
     await screen.findByRole("button", { name: "Branch: main" });
 
     await user.click(screen.getByRole("combobox", { name: "Repository" }));
-    await user.click(await screen.findByRole("option", { name: /beta/ }));
+    await user.click(await screen.findByRole("option", { name: /^beta/ }));
 
     await waitFor(() =>
       expect(client.listBranches).toHaveBeenCalledWith(REPO_B.path, expect.anything()),
@@ -1567,16 +1567,16 @@ describe("GitClientWindow — repository list", () => {
 
     const second = makeClient({ listRepositories: vi.fn(async () => ({ projects: [REPO_B] })) });
     rerender(<GitClientWindow client={second} />);
-    await screen.findByRole("button", { name: /beta/ });
-    expect(screen.queryByRole("button", { name: /alpha/ })).not.toBeInTheDocument();
+    await screen.findByRole("button", { name: /^beta/ });
+    expect(screen.queryByRole("button", { name: /^alpha/ })).not.toBeInTheDocument();
 
     await act(async () => {
       resolveOlder({ projects: [REPO_A] });
       await Promise.resolve();
     });
 
-    expect(screen.getByRole("button", { name: /beta/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /alpha/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^beta/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^alpha/ })).not.toBeInTheDocument();
   });
 
   // PR #3452 review: the guard covers BOTH callbacks, so the rejection half needs its own proof — a
@@ -1592,15 +1592,15 @@ describe("GitClientWindow — repository list", () => {
 
     const second = makeClient({ listRepositories: vi.fn(async () => ({ projects: [REPO_B] })) });
     rerender(<GitClientWindow client={second} />);
-    await screen.findByRole("button", { name: /beta/ });
+    await screen.findByRole("button", { name: /^beta/ });
 
     await act(async () => {
       rejectOlder(new Error("stale listing failure"));
       await Promise.resolve();
     });
 
-    expect(screen.getByRole("button", { name: /beta/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /alpha/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^beta/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^alpha/ })).not.toBeInTheDocument();
     expect(screen.queryByText("stale listing failure")).not.toBeInTheDocument();
   });
 
@@ -1895,7 +1895,7 @@ describe("GitClientWindow — repository list", () => {
     });
     render(<GitClientWindow projectId={projectId} client={client} />);
     if (projectId === undefined) {
-      await user.click(await screen.findByRole("button", { name: /beta/ }));
+      await user.click(await screen.findByRole("button", { name: /^beta/ }));
     } else {
       await waitFor(() =>
         expect(vi.mocked(client.getStatus).mock.calls.at(-1)?.[0]).toBe(REPO_A.path),
@@ -1999,7 +1999,7 @@ describe("GitClientWindow — repository list", () => {
       }),
     });
     render(<GitClientWindow client={client} />);
-    await user.click(await screen.findByRole("button", { name: /beta/ }));
+    await user.click(await screen.findByRole("button", { name: /^beta/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Repository reconnection failed: folder moved",
     );
@@ -2013,7 +2013,7 @@ describe("GitClientWindow — repository list", () => {
       expect(vi.mocked(client.listRepositories).mock.calls).toHaveLength(listReads + 1),
     );
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: /alpha/ })).toBeInTheDocument(),
+      expect(screen.queryByRole("button", { name: /^alpha/ })).toBeInTheDocument(),
     );
 
     const removed = kept ? /gamma/ : /beta/;
@@ -2408,7 +2408,7 @@ describe("GitClientWindow — repository list", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("This local repository is unavailable."),
     );
 
-    await user.click(screen.getByRole("button", { name: /beta/ }));
+    await user.click(screen.getByRole("button", { name: /^beta/ }));
 
     await waitFor(() => expect(client.getStatus).toHaveBeenCalledWith(REPO_B.path, SIGNAL_OPTIONS));
     expect(statusReadPaths(client)).not.toContain(REPO_A.path);
@@ -2708,10 +2708,10 @@ describe("GitClientWindow — repository list", () => {
 
   it("renders recent repositories as focusable buttons", async () => {
     render(<GitClientWindow client={makeClient()} />);
-    const alpha = await screen.findByRole("button", { name: /alpha/ });
+    const alpha = await screen.findByRole("button", { name: /^alpha/ });
     alpha.focus();
     expect(alpha).toHaveFocus();
-    expect(screen.getByRole("button", { name: /beta/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^beta/ })).toBeInTheDocument();
   });
 });
 
@@ -2828,7 +2828,7 @@ describe("GitClientWindow — add-repository dialog", () => {
   it("opens the dialog when the connect-repository button is clicked", async () => {
     const user = userEvent.setup();
     render(<GitClientWindow client={makeClient()} />);
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Clone from URL" }));
 
@@ -2841,7 +2841,7 @@ describe("GitClientWindow — add-repository dialog", () => {
     const user = userEvent.setup();
     const client = makeClient();
     render(<GitClientWindow client={client} />);
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Clone from URL" }));
     const dialog = screen.getByRole("dialog");
@@ -2879,7 +2879,7 @@ describe("GitClientWindow — add-repository dialog", () => {
       }),
     });
     render(<GitClientWindow client={client} />);
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Connect repository" }));
     const dialog = screen.getByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Open local repository" }));
@@ -2914,7 +2914,7 @@ describe("GitClientWindow — add-repository dialog", () => {
       }),
     });
     render(<GitClientWindow client={client} />);
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Connect repository" }));
     const dialog = screen.getByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Open local repository" }));
@@ -2957,7 +2957,7 @@ describe("GitClientWindow — add-repository dialog", () => {
       paths: ["/home/me/existing-repo"],
     });
     render(<GitClientWindow client={client} />);
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Connect repository" }));
     const dialog = screen.getByRole("dialog");
@@ -3039,7 +3039,7 @@ describe("GitClientWindow — add-repository dialog", () => {
   it("closes the dialog on Escape", async () => {
     const user = userEvent.setup();
     render(<GitClientWindow client={makeClient()} />);
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Clone from URL" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -4031,7 +4031,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     await waitFor(() => expect(client.branchSwitch).toHaveBeenCalled());
 
     fireEvent.click(screen.getByRole("combobox", { name: "Repository" }));
-    fireEvent.click(await screen.findByRole("option", { name: /beta/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /^beta/ }));
     await waitFor(() => expect(client.getStatus).toHaveBeenCalledWith(REPO_B.path, SIGNAL_OPTIONS));
 
     await act(async () => {
@@ -4178,7 +4178,8 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     const client = makeClient({ getSummary });
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
 
-    expect(await screen.findByText("Could not read the sync state.")).toBeInTheDocument();
+    const failure = await screen.findByText("Could not read the sync state.");
+    expect(failure).toHaveAttribute("role", "alert");
     const syncButton = screen.getByRole("button", { name: /Run sync/ });
     expect(syncButton).toBeDisabled();
 
@@ -4692,29 +4693,34 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     );
   });
 
-  it("keeps the Pull outcome beside a timed-out summary and retries the read only", async () => {
-    const user = userEvent.setup();
-    const client = makeClient({
-      getSummary: vi
-        .fn<GitClientSeam["getSummary"]>()
-        .mockResolvedValueOnce(makeSummary({ behind: 2 }))
-        .mockResolvedValueOnce(
-          makeSummary({ available: false, state: "unavailable", reason: "timeout" }),
-        )
-        .mockResolvedValue(makeSummary()),
-      syncPreview: vi.fn<GitClientSeam["syncPreview"]>(async (input) =>
-        makeSyncPreview(input.operation, { behind: 2 }),
-      ),
-    });
-    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
-    await user.click(await screen.findByRole("button", { name: "Run sync: Pull" }));
-    await user.click(screen.getByRole("button", { name: "Pull changes" }));
-    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
-    expect(screen.getByRole("status", { name: /Pull: succeeded/ })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^Retry/ }));
-    expect(client.getSummary).toHaveBeenCalledTimes(3);
-    expect(client.syncExecute).toHaveBeenCalledOnce();
-  });
+  it.each([
+    ["timeout", "Git took too long, so Keiko stopped.", "status"],
+    ["git-error", "Could not read the sync state.", "alert"],
+  ] as const)(
+    "keeps the Pull outcome beside a %s summary and retries the read only",
+    async (reason, message, role) => {
+      const user = userEvent.setup();
+      const client = makeClient({
+        getSummary: vi
+          .fn<GitClientSeam["getSummary"]>()
+          .mockResolvedValueOnce(makeSummary({ behind: 2 }))
+          .mockResolvedValueOnce(makeSummary({ available: false, state: "unavailable", reason }))
+          .mockResolvedValue(makeSummary()),
+        syncPreview: vi.fn<GitClientSeam["syncPreview"]>(async (input) =>
+          makeSyncPreview(input.operation, { behind: 2 }),
+        ),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+      await user.click(await screen.findByRole("button", { name: "Run sync: Pull" }));
+      await user.click(screen.getByRole("button", { name: "Pull changes" }));
+      expect(await screen.findByText(message)).toHaveRole(role);
+      expect(screen.getByRole("status", { name: /Pull: succeeded/ })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /^Retry/ }));
+      expect(client.getSummary).toHaveBeenCalledTimes(3);
+      expect(client.syncExecute).toHaveBeenCalledOnce();
+      await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+    },
+  );
 
   const remotesFailure = (reason: "timeout" | "git-error"): GitRemotesResponse => ({
     schemaVersion: "1",
@@ -5289,7 +5295,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     await user.click(await screen.findByRole("button", { name: "Run sync: Fetch" }));
     await waitFor(() => expect(client.syncExecute).toHaveBeenCalledTimes(1));
     await user.click(screen.getByRole("combobox", { name: "Repository" }));
-    await user.click(await screen.findByRole("option", { name: /beta/ }));
+    await user.click(await screen.findByRole("option", { name: /^beta/ }));
     await waitFor(() => expect(client.getStatus).toHaveBeenCalledWith(REPO_B.path, SIGNAL_OPTIONS));
     await act(async () => {
       resolveSync({
@@ -6063,7 +6069,7 @@ describe("GitClientWindow — Changes/History tabs", () => {
     await user.click(await screen.findByRole("tab", { name: "History" }));
     await user.click(await screen.findByRole("button", { name: "Load more commits" }));
     await user.click(screen.getByRole("combobox", { name: "Repository" }));
-    await user.click(await screen.findByRole("option", { name: /beta/ }));
+    await user.click(await screen.findByRole("option", { name: /^beta/ }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /commit 500/ })).toBeInTheDocument(),
     );
@@ -6843,6 +6849,31 @@ function makeUnmergedStatus(mixed = false): GitRepositoryStatusResponse {
 }
 
 describe("GitClientWindow — unresolved conflict controls (#4445)", () => {
+  it.each([
+    ["git-error", "Could not read the sync state.", "alert"],
+    ["timeout", "Git took too long, so Keiko stopped.", "status"],
+  ] as const)(
+    "keeps conflict guidance separate from a %s summary",
+    async (reason, message, role) => {
+      const client = makeClient({
+        getStatus: vi.fn(async () => makeUnmergedStatus(true)),
+        getSummary: vi.fn(async () =>
+          makeSummary({ available: false, state: "unavailable", reason }),
+        ),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+      const sync = await screen.findByRole("button", { name: "Run sync: Resolve conflicts" });
+      expect(sync).toBeDisabled();
+      expect(await screen.findByText(message)).toHaveRole(role);
+      const guidance = document.getElementById(sync.getAttribute("aria-describedby") ?? "");
+      expect(guidance).toHaveRole("status");
+      await userEvent.click(screen.getByRole("button", { name: /^Retry: /u }));
+      await waitFor(() => expect(client.getSummary).toHaveBeenCalledTimes(2));
+      expect(client.syncPreview).not.toHaveBeenCalled();
+      expect(client.syncExecute).not.toHaveBeenCalled();
+    },
+  );
+
   it("blocks sync when the current status conflicts with an older clean summary", async () => {
     const client = makeClient({
       getStatus: vi.fn(async () => makeUnmergedStatus(true)),
@@ -7219,7 +7250,7 @@ describe("GitClientWindow — staging controls (Issue #1575)", () => {
     // Begin staging in repo A (in flight), then switch to repo B before it resolves.
     fireEvent.click(screen.getByLabelText("Stage README.md"));
     fireEvent.click(screen.getByRole("combobox", { name: "Repository" }));
-    fireEvent.click(await screen.findByRole("option", { name: /beta/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /^beta/ }));
     await waitFor(() => expect(client.getStatus).toHaveBeenCalledWith(REPO_B.path, SIGNAL_OPTIONS));
 
     await act(async () => {
@@ -7251,7 +7282,7 @@ describe("GitClientWindow — staging controls (Issue #1575)", () => {
 
     fireEvent.click(screen.getByLabelText("Stage README.md"));
     fireEvent.click(screen.getByRole("combobox", { name: "Repository" }));
-    fireEvent.click(await screen.findByRole("option", { name: /beta/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /^beta/ }));
     await waitFor(() => expect(client.getStatus).toHaveBeenCalledWith(REPO_B.path, SIGNAL_OPTIONS));
     await user.click(await screen.findByRole("button", { name: "Generate with Keiko" }));
     await waitFor(() =>

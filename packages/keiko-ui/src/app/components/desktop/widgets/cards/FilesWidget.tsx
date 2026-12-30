@@ -65,7 +65,7 @@ import { FilesRootBar } from "./FilesRootBar";
 import { BrowserSessionWait } from "../../BrowserSessionWait";
 import { SupportReportButton } from "../../SupportReportButton";
 import { correlationIdOf } from "@/lib/client-error-summary";
-import { isGitReadTimeout } from "@/lib/http";
+import { isFailedGitRead, isGitReadTimeout } from "@/lib/http";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportFilesScopeDecision } from "@/lib/client-diagnostics";
 import { useFilesNavigation } from "./useFilesNavigation";
@@ -264,8 +264,19 @@ function loadingDiff(current: GitDiffState | null, path: string, retry: boolean)
   return { path, loading: true, response: null, error: null };
 }
 
+function diffReadError(
+  response: GitRepositoryDiffResponse | null,
+  error: unknown,
+  t: I18nTranslate,
+  tGit: FilesWidgetTranslate,
+): string | null {
+  if (response === null) return isGitReadTimeout(error) ? null : errorMessage(error, t);
+  return !response.available && response.reason === "git-error" ? tGit("git.diff.failed") : null;
+}
+
 /** Only the pending read that still owns the viewer may publish its result. */
 function useGitDiffViewer(root: string | null, t: I18nTranslate): GitDiffViewerState {
+  const tGit = useFilesWidgetTranslate();
   const [diff, setDiff] = useState<GitDiffState | null>(null);
   const pending = useRef<AbortController | null>(null);
   const release = useCallback((): void => {
@@ -306,7 +317,7 @@ function useGitDiffViewer(root: string | null, t: I18nTranslate): GitDiffViewerS
         path,
         loading: false,
         response: failed ? null : response,
-        error: response === null && !isGitReadTimeout(error) ? errorMessage(error, t) : null,
+        error: diffReadError(response, error, t, tGit),
         retry: failed ? { gitPath, timedOut: isGitReadTimeout(response ?? error) } : undefined,
       });
     };
@@ -704,7 +715,7 @@ function handleMenuNavKey(container: HTMLElement, event: ReactKeyboardEvent): vo
 }
 
 function isFailedGitStatus(status: GitStatusState["status"]): boolean {
-  return status?.available === false && (status.reason === "git-error" || isGitReadTimeout(status));
+  return status?.available === false && isFailedGitRead(status.reason);
 }
 
 function hasFailedStatusRead(state: GitStatusState): boolean {
@@ -735,6 +746,13 @@ function settledStatusRead(
   return { loading: retrying, retrying };
 }
 
+// Waiting for a connected browser is no failed read: it stays calm and is never announced as one.
+function gitStatusTone(state: GitStatusState): string {
+  if (state.timedOut === true || isBrowserSessionWait(state.error)) return "unavailable";
+  if (hasFailedStatusRead(state)) return "error";
+  return state.status?.state ?? "loading";
+}
+
 function gitStatusSummary(
   state: GitStatusState,
   t: I18nTranslate,
@@ -744,15 +762,17 @@ function gitStatusSummary(
     return t("filesWidget.gitStatus.loading");
   if (state.timedOut) return tGit("git.status.timedOut");
   if (state.error !== null) return t("filesWidget.gitStatus.unavailable");
+  if (isFailedGitStatus(state.status)) return tGit("git.status.failed");
   const status = state.status;
   if (status === null) return null;
-  if (!status.available) {
-    if (status.reason === "not-a-repository") return null;
-    return status.state === "unsafe"
-      ? t("filesWidget.gitStatus.unsafe")
-      : t("filesWidget.gitStatus.repoUnavailable");
-  }
-  return availableGitSummary(status, t);
+  return status.available ? availableGitSummary(status, t) : refusedGitSummary(status, t);
+}
+
+function refusedGitSummary(status: GitRepositoryStatusResponse, t: I18nTranslate): string | null {
+  if (status.reason === "not-a-repository") return null;
+  return status.state === "unsafe"
+    ? t("filesWidget.gitStatus.unsafe")
+    : t("filesWidget.gitStatus.repoUnavailable");
 }
 
 function availableGitSummary(status: GitRepositoryStatusResponse, t: I18nTranslate): string {
@@ -2852,13 +2872,13 @@ export function FilesWidget({
   );
 
   const renderGitSummary = (): ReactNode => {
-    const state =
-      gitStatusState.status?.state ?? (gitStatusState.error === null ? "loading" : "error");
+    const state = gitStatusTone(gitStatusState);
     return (
       // A non-repository result removes the message, while retaining its line prevents an
       // asynchronous status response from moving the folder under an in-flight pointer press.
       <output
-        className="files-git-status"
+        className={`files-git-status ${presentationStyles.cmpGitStatus}`}
+        role={state === "error" ? "alert" : undefined}
         data-state={state}
         aria-hidden={gitSummary === null ? true : undefined}
         style={{

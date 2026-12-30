@@ -307,7 +307,7 @@ describe("GitClientWindow — axe no-violations", () => {
   it("empty state (no repo selected) has no axe violations", async () => {
     const { container } = render(<GitClientWindow client={makeClient()} />);
     // Wait for repos to load so the connect panel's recent list is rendered
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
     expect(await axe(container)).toHaveNoViolations();
   });
 
@@ -343,7 +343,7 @@ describe("GitClientWindow — axe no-violations", () => {
   it("add-repository dialog open has no axe violations", async () => {
     const user = userEvent.setup();
     const { container } = render(<GitClientWindow client={makeClient()} />);
-    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Clone from URL" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -441,8 +441,8 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
   describe("connect panel repository list", () => {
     it("lists recent repositories as buttons in the connect panel", async () => {
       render(<GitClientWindow client={makeClient()} />);
-      expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /beta/ })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^beta/ })).toBeInTheDocument();
     });
 
     it("exposes the toolbar repository options with aria-selected when connected", async () => {
@@ -462,11 +462,11 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
       });
       await user.click(trigger);
 
-      expect(screen.getByRole("option", { name: /alpha/ })).toHaveAttribute(
+      expect(screen.getByRole("option", { name: /^alpha/ })).toHaveAttribute(
         "aria-selected",
         "true",
       );
-      expect(screen.getByRole("option", { name: /beta/ })).toHaveAttribute(
+      expect(screen.getByRole("option", { name: /^beta/ })).toHaveAttribute(
         "aria-selected",
         "false",
       );
@@ -877,7 +877,7 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
     it("dialog has role=dialog and accessible name 'Add repository'", async () => {
       const user = userEvent.setup();
       render(<GitClientWindow client={makeClient()} />);
-      expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "Clone from URL" }));
 
@@ -888,7 +888,7 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
     it("dialog has aria-modal='true'", async () => {
       const user = userEvent.setup();
       render(<GitClientWindow client={makeClient()} />);
-      expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "Clone from URL" }));
 
@@ -898,7 +898,7 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
     it("focus is initially on the first input inside the dialog", async () => {
       const user = userEvent.setup();
       render(<GitClientWindow client={makeClient()} />);
-      expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "Clone from URL" }));
 
@@ -911,7 +911,7 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
     it("Tab key wraps focus within the dialog (focus trap)", async () => {
       const user = userEvent.setup();
       render(<GitClientWindow client={makeClient()} />);
-      expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "Clone from URL" }));
       const dialog = screen.getByRole("dialog");
@@ -930,7 +930,7 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
     it("Escape key closes the dialog", async () => {
       const user = userEvent.setup();
       render(<GitClientWindow client={makeClient()} />);
-      expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "Clone from URL" }));
       expect(screen.getByRole("dialog")).toBeInTheDocument();

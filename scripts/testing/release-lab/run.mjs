@@ -24,6 +24,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { playwrightEnvironment } from "./playwright-environment.mjs";
 import { dirname, join, resolve } from "node:path";
@@ -31,7 +32,7 @@ import { fileURLToPath } from "node:url";
 import { isLabEntryPoint } from "./entry-point.mjs";
 import { namesConcreteTitle } from "./journey-match.mjs";
 import { parseArgs as parsePrepareArgs, prepareArtifact } from "./prepare-artifact.mjs";
-import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
+import { assertCmdQuotable } from "./windows-command.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const CATALOGUE = join(repoRoot, "tests", "e2e", "journeys", "catalogue.json");
@@ -157,8 +158,9 @@ function summaryMarkdown(result) {
 }
 
 export function runPlaywright(run, jsonPath, spawn = spawnSync, host = process.env) {
-  const npx = hostCommand("npx", [
-    "playwright",
+  // Invoke the installed runner directly so npm cannot add startup options.
+  const args = [
+    createRequire(import.meta.url).resolve("@playwright/test/cli"),
     "test",
     "--config",
     "tests/e2e/config/playwright.config.ts",
@@ -166,16 +168,13 @@ export function runPlaywright(run, jsonPath, spawn = spawnSync, host = process.e
     "--grep",
     run.grep,
     "--reporter=line,json",
-  ]);
+  ];
   const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-release-"));
   try {
     const record = join(run.out, "artifact", "artifact.json");
-    return spawn(npx.command, npx.args, {
+    return spawn(process.execPath, args, {
       cwd: repoRoot,
       stdio: "inherit",
-      // SECURITY-SHELL-OK: true on win32 only, to run npx.cmd; hostCommand quotes every argument
-      // and refuses one that a quoted cmd.exe argument cannot carry literally.
-      shell: npx.shell,
       env: playwrightEnvironment(root, record, jsonPath, host),
     });
   } finally {

@@ -327,6 +327,11 @@ export function bffCodeErrorKind(code: string | undefined): ActivityLogErrorKind
 
 const GIT_READ_TIMEOUT = "GIT_READ_TIMEOUT";
 
+/** A failed Git process or a spent deadline can recover on Retry. */
+export function isFailedGitRead(reason: string | undefined): boolean {
+  return reason === "git-error" || reason === "timeout";
+}
+
 /** A Git deadline can arrive in an unavailable read, a correlated HTTP failure,
  * or the browser's own deadline while waiting for the server. */
 export function isGitReadTimeout(value: unknown): boolean {

@@ -1081,7 +1081,7 @@ async function expectJiraPodSection(page: Page, healthy: boolean, width: number)
   await expect(card.getByText("jira.example.invalid", { exact: true })).toBeVisible();
   await expect(card.getByTestId("acx-pod-state")).toHaveText("Connected");
   // Include guidance hidden from assistive technology by the card's single announcement.
-  await expect(card.locator('section[data-compact][role="note"]')).toHaveCount(0);
+  await expect(card.locator("section[data-compact]")).toHaveCount(0);
   // Drag identity, Use in chat, a visible Delete, and More: the same four as a Knowledge Pod row.
   await expect(card.getByRole("button")).toHaveCount(4);
   await expect(

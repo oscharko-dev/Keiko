@@ -1,4 +1,4 @@
-import { cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { createRef, type ReactElement } from "react";
@@ -388,7 +388,9 @@ describe("closing a Workbench during an answer", () => {
     await user.tab();
     expect(close?.isReady?.()).toBe(false);
     expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(false);
-    await expect(close?.prepare?.()).resolves.toBe(false);
+    await act(async () => {
+      expect(await close?.prepare?.()).toBe(false);
+    });
     expect(save).not.toHaveBeenCalled();
     expect(field).toHaveValue("Unsent words");
     expect(field).toHaveFocus();
@@ -398,6 +400,52 @@ describe("closing a Workbench during an answer", () => {
     expect(close?.isReady?.()).toBe(true);
     expect(save).toHaveBeenCalledOnce();
     expect(JSON.stringify(reportInteraction.mock.calls)).not.toContain("Unsent words");
+  });
+
+  it("explains a cancelled close next to Send and clears the notice with the answer", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const save = vi.fn(async () => false);
+    const field = mountQuestionWindow(save);
+    const close = windowClosePreparation("coding");
+    const submit = screen.getByRole("button", { name: "Send answer" });
+    fireEvent.change(field, { target: { value: "Only this window" } });
+    fireEvent.blur(field);
+    await act(async () => {
+      expect(await close?.prepare?.()).toBe(false);
+    });
+    const notice = screen.getByText(/before closing this window/u);
+    // The shared compact message, in the row of the Send button.
+    expect(notice.closest("section")?.parentElement).toBe(submit.parentElement);
+    expect(notice.closest("output")).toHaveRole("status");
+    expect(field).toHaveValue("Only this window");
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "" } });
+    expect(notice).not.toBeInTheDocument();
+    await expect(close?.prepare?.()).resolves.toBe(false);
+    expect(save).toHaveBeenCalledOnce();
+    fireEvent.change(field, { target: { value: "A new answer" } });
+    expect(screen.queryByText(/before closing this window/u)).toBeNull();
+  });
+
+  it("keeps the answer hold in its own window and releases it on unmount", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const save = vi.fn(async () => true);
+    const first = mountQuestionWindow(save);
+    fireEvent.change(first, { target: { value: "Only in the first window" } });
+    render(
+      <I18nProvider>
+        <CodingWorkbenchSlotScope slot={1} windowId="coding-old">
+          <QuestionWindow legacy save={save} />
+        </CodingWorkbenchSlotScope>
+      </I18nProvider>,
+    );
+    await expect(windowClosePreparation("coding-old")?.prepare?.()).resolves.toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(windowClosePreparation("coding")?.isReady?.()).toBe(false);
+    expect(first).toHaveValue("Only in the first window");
+    cleanup();
+    expect(windowClosePreparation("coding")).toBeUndefined();
+    expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(true);
   });
 
   it("blocks a late edit during draft save and stops guarding a cleared field", async () => {

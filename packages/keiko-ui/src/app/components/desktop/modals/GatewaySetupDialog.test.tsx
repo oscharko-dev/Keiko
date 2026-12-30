@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, checkGatewayCertificate, setupGateway } from "@/lib/api";
+import { ApiError, checkGatewayCertificate, fetchModels, setupGateway } from "@/lib/api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import type { ModelCapability } from "@/lib/types";
 import { GatewaySetupDialog } from "./GatewaySetupDialog";
@@ -26,6 +26,7 @@ vi.mock("@/lib/api", () => ({
     }
   },
   setupGateway: vi.fn(),
+  fetchModels: vi.fn().mockResolvedValue({ models: [] }),
   checkGatewayCertificate: vi.fn(),
   fetchGatewayCertificate: vi.fn().mockResolvedValue({ added: false }),
 }));
@@ -629,7 +630,7 @@ describe("GatewaySetupDialog", () => {
 
     expect(screen.getByRole("button", { name: /^continue$/i })).toBeInTheDocument();
     expect(held).toHaveBeenCalledOnce();
-    expect(screen.getByRole("status")).toHaveTextContent(/Search model: None/u);
+    expect(screen.getByRole("status")).toHaveTextContent(/Search model: Needs setup/u);
   });
 
   const savedWith = (findings: object): Awaited<ReturnType<typeof setupGateway>> => ({
@@ -699,12 +700,18 @@ describe("GatewaySetupDialog", () => {
     vi.mocked(setupGateway).mockResolvedValueOnce(
       savedWith({ models: [modelCapability("chat"), modelCapability("indexer", "embedding")] }),
     );
+    vi.mocked(fetchModels).mockResolvedValueOnce({
+      models: [],
+      newChatModelId: "picked",
+      embeddingModelId: "active-index",
+    });
     render(<GatewaySetupDialog onAwaitingContinue={held} />);
     await saveAcrossReloadDeadline();
 
     const result = screen.getByRole("status");
     expect(result).toHaveTextContent(/Verified 1 workflow chat model: chat/u);
-    expect(result).toHaveTextContent(/Search model: indexer/u);
+    expect(result).toHaveTextContent(/New chats: picked/u);
+    expect(result).toHaveTextContent(/Search model: active-index/u);
     expect(result).toHaveTextContent(/Reranker: Off/u);
     expect(held).toHaveBeenCalledOnce();
     const next = screen.getByRole("button", { name: /^continue$/i });

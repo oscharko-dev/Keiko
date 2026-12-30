@@ -4400,6 +4400,7 @@ function useWorkbenchColumnDraft(
 interface WorkbenchDecisionDock {
   readonly pendingReview: ReturnType<typeof useCodingWorkbenchEditorBridge>["pendingReview"];
   readonly questionCount: number;
+  readonly questionOrReviewPending: boolean;
   /** What the dock waits for: a decision card, a message that asks the person, or nothing. */
   readonly dockDecision: "true" | "notice" | "false";
   readonly decisionKey: string;
@@ -4436,8 +4437,8 @@ function useWorkbenchDecisionDock({
   const canWaitForDecision = runCanAwaitDecision(state.run.value?.state);
   const pendingReview = canWaitForDecision ? editorBridge.pendingReview : null;
   const questionCount = canWaitForDecision ? questions.questions.length : 0;
-  const pendingDecision =
-    runPendingPermission(state) !== undefined || questionCount > 0 || pendingReview !== null;
+  const questionOrReviewPending = questionCount > 0 || pendingReview !== null;
+  const pendingDecision = runPendingPermission(state) !== undefined || questionOrReviewPending;
   // A start that waits for its answer has no run yet, so this one counts whatever the run does.
   const unprotected = openUnprotectedQuestion(state);
   useReportWorkbenchAttention(
@@ -4457,7 +4458,15 @@ function useWorkbenchDecisionDock({
     unprotected,
   );
   const dockEnd = useDockEnd(waitingKey);
-  return { pendingReview, questionCount, dockDecision, decisionKey, dock, dockEnd };
+  return {
+    pendingReview,
+    questionCount,
+    questionOrReviewPending,
+    dockDecision,
+    decisionKey,
+    dock,
+    dockEnd,
+  };
 }
 
 function useWorkbenchColumnStop({
@@ -4673,15 +4682,22 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     active: runWorks(state),
     runRoot: runBoundRoot,
   });
-  const { pendingReview, questionCount, dockDecision, decisionKey, dock, dockEnd } =
-    useWorkbenchDecisionDock({
-      state,
-      questions,
-      editorBridge,
-      actionNotice: props.actionNotice,
-      asksWhereToWork: asksForPlace(locationState.question),
-      t,
-    });
+  const {
+    pendingReview,
+    questionCount,
+    questionOrReviewPending,
+    dockDecision,
+    decisionKey,
+    dock,
+    dockEnd,
+  } = useWorkbenchDecisionDock({
+    state,
+    questions,
+    editorBridge,
+    actionNotice: props.actionNotice,
+    asksWhereToWork: asksForPlace(locationState.question),
+    t,
+  });
   const sessionStreamRef = useRef<HTMLDivElement>(null);
   const freshSessionNoticeId = useId();
   const freshSessionNotice = useRef<HTMLParagraphElement>(null);
@@ -4936,7 +4952,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     snapshot: state.run.value,
     feed: activity.feed,
     events: state.events,
-    pendingDecision: questionCount > 0 || pendingReview !== null,
+    pendingDecision: questionOrReviewPending,
   });
   const runStatus = (
     <CodingWorkbenchRunStatus

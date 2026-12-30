@@ -19,6 +19,7 @@ import { replaceGroundingScopeList } from "@/lib/chat-grounding-mutation";
 //  - stable keys derived from kind+id, not array indices
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useTranslate } from "@/lib/i18n";
 import { updateChatLocalKnowledgeScopes } from "@/lib/api";
 import {
   useLocalKnowledgeTranslate,
@@ -195,9 +196,11 @@ export function ConnectorScopePill({
   labelsSettled = true,
 }: ConnectorScopePillProps): ReactNode {
   const t = useLocalKnowledgeTranslate();
+  const translate = useTranslate();
   const { error, setError } = useScopePillError(chat);
   const scopes = effectiveLocalKnowledgeScopes(chat);
   const signature = connectorScopesSignature(scopes);
+  const missing = labelsSettled && scopes.some((scope) => !labels.get(scopeKey(scope)));
 
   // GEN-UI-STATE-001 (WCAG 4.1.3): ONE always-mounted sr-only polite region announces a genuine
   // binding change. It stays empty until the connector signature actually changes after mount, so a
@@ -224,9 +227,7 @@ export function ConnectorScopePill({
     <span className="scope-pill-group scope-pill-group--connector">
       {announcer}
       <ScopePillError error={error} />
-      {labelsSettled && scopes.some((scope) => !labels.get(scopeKey(scope))) ? (
-        <output>{t("localKnowledge.picker.label")}</output>
-      ) : null}
+      {missing ? <output>{translate("chat.grounding.chooseSource")}</output> : null}
       {scopes.map((scope) => (
         <ConnectorPillItem
           key={scopeKey(scope)}

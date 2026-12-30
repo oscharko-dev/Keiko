@@ -1,5 +1,5 @@
-// #4358: the Windows UI process records its startup progress for the launcher that waits on it.
-// The suite is hermetic: the clock and the module-load hook are injected, nothing waits on time.
+// #4358: the UI process records its startup progress for the launcher that waits on it.
+// Both the clock and the load hook are injected.
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

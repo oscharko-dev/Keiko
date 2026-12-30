@@ -10,7 +10,8 @@ The transcript study leaves frame, long-session navigation, disclosures, interru
 - When the Git command to list branches fails, show a failure with Retry in setup and in the task.
   Keep the folder selected. A failed read cannot establish a new workspace binding.
 - If a custom answer still contains text, closing that Workbench asks whether to discard the
-  unsent answers. Cancel leaves the answers in their fields. Browser navigation uses the draft
+  unsent answers. Cancel returns focus to the first unsent answer and explains beside Send how
+  to finish or clear it. Browser navigation uses the draft
   warning. Clearing an answer releases its hold.
 - Thinking, agent and tool rows
 - Progress, retry and trust

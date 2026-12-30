@@ -800,6 +800,25 @@ describe("CodingWorkbenchChanges", () => {
     expect(changesClient.getDiff).not.toHaveBeenCalled();
   });
 
+  it("keeps the selected file and Retry in place when the Git process fails", async () => {
+    const changesClient = client();
+    vi.mocked(changesClient.getDiff).mockResolvedValueOnce({
+      ...diff(),
+      available: false,
+      state: "unavailable",
+      reason: "git-error",
+      diff: "",
+    });
+    renderChanges(changesClient);
+    await expandChanges();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Git could not compare this file.");
+    const retry = screen.getByRole("button", { name: "Retry: Compare changes" });
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    expect(changesClient.getStatus).toHaveBeenCalledOnce();
+    expect(changesClient.getDiff).toHaveBeenCalledTimes(2);
+  });
+
   it("clears content and offers a retry after a bounded-read error", async () => {
     const changesClient = client({
       getStatus: vi.fn(() => Promise.reject(new Error("redacted transport failure"))),

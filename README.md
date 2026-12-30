@@ -66,6 +66,18 @@ Desktop downloads include Node.js. Keiko's own programs in them have no Apple no
 
 For an unpacked installation, see the [standalone folder package](https://github.com/oscharko-dev/Keiko/blob/dev/docs/release/standalone-folder-package.md). With a supported Node.js installation you can also [install with npm](https://github.com/oscharko-dev/Keiko/blob/dev/docs/install-with-npm.md).
 
+## Set up helpers and models for the Coding Workbench
+
+The Coding Workbench reads your OpenCode settings from your user folder and from the project you work on. Neither is inside the Keiko installation, so an update or a new installation of Keiko does not touch them.
+
+| Applies to        | Windows                                               | Mac                                |
+| ----------------- | ----------------------------------------------------- | ---------------------------------- |
+| All your projects | `C:\Users\<your name>\.config\opencode\opencode.json` | `~/.config/opencode/opencode.json` |
+| One project       | `opencode.json` in the top folder of the project      | the same                           |
+| Your own helpers  | `.opencode\agents\<name>.md` in the project           | `.opencode/agents/<name>.md`       |
+
+If a folder does not exist yet, create it. See [examples and limits](https://github.com/oscharko-dev/Keiko/blob/dev/docs/coding-workbench-opencode-settings.md).
+
 ## For administrators
 
 - [Administrator controls](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/administrator-controls.md) cover the autonomy ceiling, update controls, Chat redaction, proxies and trusted certificate authorities.

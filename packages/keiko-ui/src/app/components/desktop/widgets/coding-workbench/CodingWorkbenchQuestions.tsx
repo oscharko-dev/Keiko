@@ -29,8 +29,10 @@ import {
 } from "@/lib/useCodingWorkbenchQuestions";
 import { PanelTitle } from "./CodingWorkbenchPanelTitle";
 import { Icons } from "../../Icons";
+import { InlineMessage } from "../shared/InlineMessage";
 import { isTextInputTarget } from "../../interactionGuards";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
+import { useTranslate } from "@/lib/i18n";
 import { usePendingAnswers } from "./CodingWorkbenchSlotScope";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
@@ -42,6 +44,8 @@ import { holdEnter } from "./codingWorkbenchEnterHold";
 import { actionFailureAlert, cx } from "./codingWorkbenchLabels";
 import { activateDecisionKey } from "./CodingWorkbenchFrameActions";
 import styles from "./CodingWorkbenchWindow.module.css";
+
+const WaitingIcon = Icons.alert;
 
 const TERMINAL_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set([
   "succeeded",
@@ -373,7 +377,10 @@ function QuestionRequestForm({
 }: QuestionRequestFormProps): ReactNode {
   const [selections, setSelections] = useState<string[][]>(() => request.questions.map(() => []));
   const [customValues, setCustomValues] = useState<string[]>(() => request.questions.map(() => ""));
-  const form = usePendingAnswers(customValues);
+  const [closeHeld, setCloseHeld] = useState(false);
+  const explainClose = useCallback(() => setCloseHeld(true), []);
+  const form = usePendingAnswers(customValues, explainClose);
+  const translate = useTranslate();
   const latestCustomValues = useRef(customValues);
   const [validationVisible, setValidationVisible] = useState(false);
   const answers = useMemo(
@@ -425,6 +432,7 @@ function QuestionRequestForm({
             setCustomValue={(value): void => {
               const next = replaceAt(latestCustomValues.current, index, value);
               latestCustomValues.current = next;
+              setCloseHeld(false);
               setCustomValues(next);
             }}
             choose={direct === undefined ? undefined : choose}
@@ -434,6 +442,15 @@ function QuestionRequestForm({
         ))}
         {/* Answer buttons of their own scroll as a list; a form's Send stays in view with its message. */}
         <div className={cx(styles.controls, direct === undefined && styles.cmpDecisionAnswers)}>
+          {closeHeld ? (
+            <InlineMessage
+              compact
+              announce
+              tone="warn"
+              icon={<WaitingIcon />}
+              title={translate("window.answerRetained")}
+            />
+          ) : null}
           {validationVisible ? <p role="alert">{t("codingWorkbench.questions.required")}</p> : null}
           {direct !== undefined ? null : (
             <button className={styles.button} type="submit" disabled={busy}>

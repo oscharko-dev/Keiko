@@ -103,7 +103,11 @@ workspace and every reverse dependency, including imports discovered in workspac
 their helpers. The scoped root integration test registers the Activity Log, operation catalogue drift and
 tool catalogue conformance tests listed in `SCOPED_GUARDS`. Their script coverage still comes
 from the full scripts lane. Root integration tests still run because npm
-workspace dependencies do not describe them. Browser journeys and platform qualification
+workspace dependencies do not describe them. The remaining script tests
+must have no direct input among the reviewed source paths. The
+`ci-scoped-test-inputs.test.mjs` check looks for named reads and imports in the skipped
+tests. A guard that starts enumerating sources dynamically needs a full plan or an
+explicit change to the selection policy. Browser journeys and platform qualification
 keep their existing owning lanes. Full Vitest coverage for a verified documentation
 or back-end change preserves the existing platform and browser classification.
 The gate applies every existing package, file and release floor for the measured

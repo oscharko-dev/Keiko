@@ -63,6 +63,7 @@ interface ApprovalState {
   readonly challenges: Map<string, BrowserApprovalChallenge>;
   readonly now: () => number;
   readonly windows: WindowGrants;
+  disposed: boolean;
   lastObservedAtMs: number;
 }
 
@@ -92,6 +93,8 @@ const NO_COOKIES: PresentedCookies = { named: () => undefined };
 
 /** Extends the existing app-session owner; no task, mode, or tool authority is granted. */
 export interface BrowserApprovalService {
+  /** Retire the graph's process-local authority before the stores it observes close. */
+  readonly dispose: () => void;
   readonly request: (input: unknown, origin: string) => BrowserApprovalRequestResult;
   readonly snapshot: (
     cookie: string | undefined,
@@ -153,6 +156,7 @@ function usableKey(key: BrowserApprovalPublicKey): boolean {
 }
 
 function observedTime(state: ApprovalState): number | undefined {
+  if (state.disposed) return undefined;
   const now = state.now();
   if (
     !Number.isSafeInteger(now) ||
@@ -277,7 +281,7 @@ function approveRequest(
   input: unknown,
   observation?: SessionProofObservation,
 ): boolean {
-  if (state.registry.verify(cookie, observation) === undefined) return false;
+  if (state.disposed || state.registry.verify(cookie, observation) === undefined) return false;
   const parsed = validateBrowserApprovalDecisionInput(input);
   const now = observedTime(state);
   if (!parsed.ok || now === undefined) return false;
@@ -532,6 +536,7 @@ function adoptWindow(
   key: unknown,
   origin: string,
 ): WindowRenewalCookie | undefined {
+  if (state.disposed) return undefined;
   if (!isBrowserApprovalPublicKey(key) || !isBrowserApprovalOrigin(origin) || !usableKey(key))
     return undefined;
   return grantWindow(state, windowApprovalId(key), { x: key.x, y: key.y }, origin, mint);
@@ -576,6 +581,7 @@ function managementSnapshot(
   observation?: SessionProofObservation,
 ): BrowserApprovalManagementSnapshot | undefined {
   if (
+    state.disposed ||
     state.registry.inspect(cookie, observation) === undefined ||
     observedTime(state) === undefined
   )
@@ -645,13 +651,45 @@ function revokeApproval(
   id: string,
   observation?: SessionProofObservation,
 ): boolean {
-  if (state.registry.verify(cookie, observation) === undefined || observedTime(state) === undefined)
+  if (
+    state.disposed ||
+    state.registry.verify(cookie, observation) === undefined ||
+    observedTime(state) === undefined
+  )
     return false;
   const removed = state.store.remove(id);
   const endedWindow = revokeWindow(state, id);
   const revokedSessions = state.registry.revokeApproval(id);
   const forgottenRequests = forgetApprovalRequests(state, id);
   return removed || endedWindow || revokedSessions > 0 || forgottenRequests > 0;
+}
+
+function createApprovalState(deps: {
+  readonly registry: SessionRegistry;
+  readonly store: BrowserApprovalStore;
+  readonly now?: () => number;
+  /** Whether anything in this process is working; open windows do not go quiet meanwhile. */
+  readonly isWorking?: () => boolean;
+  readonly activityLog?: ServerLogSink | undefined;
+}): ApprovalState {
+  const now = deps.now ?? Date.now;
+  return {
+    registry: deps.registry,
+    store: deps.store,
+    now,
+    windows: createWindowGrants({
+      now,
+      isWorking: deps.isWorking ?? ((): boolean => false),
+      maxGrants: BROWSER_APPROVAL_MAX_RECORDS,
+      activityLog: deps.activityLog,
+    }),
+    disposed: false,
+    lastObservedAtMs: 0,
+    installationId: deps.store.installationId(),
+    serverInstanceId: randomBytes(16).toString("hex"),
+    requests: new Map(),
+    challenges: new Map(),
+  };
 }
 
 export function createBrowserApprovalService(deps: {
@@ -662,24 +700,15 @@ export function createBrowserApprovalService(deps: {
   readonly isWorking?: () => boolean;
   readonly activityLog?: ServerLogSink | undefined;
 }): BrowserApprovalService {
-  const now = deps.now ?? Date.now;
-  const state: ApprovalState = {
-    registry: deps.registry,
-    store: deps.store,
-    now,
-    windows: createWindowGrants({
-      now,
-      isWorking: deps.isWorking ?? ((): boolean => false),
-      maxGrants: BROWSER_APPROVAL_MAX_RECORDS,
-      activityLog: deps.activityLog,
-    }),
-    lastObservedAtMs: 0,
-    installationId: deps.store.installationId(),
-    serverInstanceId: randomBytes(16).toString("hex"),
-    requests: new Map(),
-    challenges: new Map(),
-  };
+  const state = createApprovalState(deps);
   return {
+    dispose: (): void => {
+      state.disposed = true;
+      state.registry.detachApprovalStore();
+      state.windows.dispose();
+      state.requests.clear();
+      state.challenges.clear();
+    },
     request: (input, origin): BrowserApprovalRequestResult => requestApproval(state, input, origin),
     snapshot: (cookie, observation): BrowserApprovalManagementSnapshot | undefined =>
       managementSnapshot(state, cookie, observation),

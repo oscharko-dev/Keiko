@@ -24,7 +24,7 @@ import {
 } from "../testing/release-lab/run.mjs";
 import { hostCommand } from "../testing/release-lab/windows-command.mjs";
 
-// On Windows the lab runs npm.cmd and npx.cmd through cmd.exe, which receives the arguments joined
+// On Windows the lab prepares the artifact through npm.cmd. The shell receives the arguments joined
 // with spaces. Each argument is quoted, and a value a quoted cmd.exe argument cannot carry
 // literally is refused before any command runs (#4857).
 describe("release lab commands", () => {

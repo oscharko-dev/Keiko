@@ -28,7 +28,7 @@ import {
   type GitBranchListResponse,
 } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
-import { isGitReadTimeout, newClientCorrelationId } from "@/lib/http";
+import { isFailedGitRead, isGitReadTimeout, newClientCorrelationId } from "@/lib/http";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import type { GitPersonPushReview } from "@oscharko-dev/keiko-contracts/runtime/git-person-send";
 import type { ClientGitRetryOperation } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
@@ -97,6 +97,13 @@ import { RepositoryToolbar } from "./RepositoryToolbar";
 import { ConnectPanel, RepositoryErrorNotice } from "./ConnectPanel";
 import { ConnectToChatDialog } from "./ConnectToChatDialog";
 import { AddRepositoryDialog } from "./AddRepositoryDialog";
+import {
+  CLOSED_REPOSITORY_CFG,
+  requestStartPageFocus,
+  takeStartPageFocus,
+} from "./closed-repository";
+import type { RepositoryRemoval } from "../../coding-workbench/CodingWorkbenchRepositoryRemove";
+import { GitRepositoryRemoveDialog, useGitRepositoryRemoval } from "./GitRepositoryRemoval";
 import { ChangesPane } from "./ChangesPane";
 import type { ChangesTab } from "./ChangesPane";
 import { InitializeRepositoryAction } from "./InitializeRepositoryAction";
@@ -298,7 +305,7 @@ function useRightPaneFocus(
         heading.focus();
       }
     });
-    return () => window.cancelAnimationFrame(frame);
+    return (): void => window.cancelAnimationFrame(frame);
   }, [rightPaneMode, rightPaneRef]);
 }
 
@@ -493,7 +500,7 @@ function blockedOutcome(message: string): SyncOutcomeView {
 }
 
 function recordGitPresentation(
-  stageName: "git sync outcome" | "git conflict controls blocked",
+  stageName: "git sync outcome" | "git conflict controls blocked" | "git repository closed",
 ): void {
   const correlationId = newClientCorrelationId();
   const stage = { stage: stageName, ordinal: 1 } as const;
@@ -839,18 +846,13 @@ function syncViewForDisplay(
   hasActiveConflicts: boolean,
 ): SyncView {
   if (summaryError === null || hasActiveConflicts) return syncView;
+  if (syncView.readFailed === true) return syncView;
   return {
     action: "blocked",
     label: t("gitClientWindow.sync.unavailable"),
     description: summaryError,
     disabled: true,
   };
-}
-
-// A timeout or process failure can recover on Retry. Structural refusals (including
-// an unknown session authority) are explained by the changes pane instead.
-function isFailedGitRead(reason: GitRepositoryStatusResponse["reason"]): boolean {
-  return reason === "git-error" || reason === "timeout";
 }
 
 function readFailureKey(
@@ -1630,6 +1632,21 @@ function pullRequestSteps(
     : steps;
 }
 
+function reviewPushStep(
+  projectId: string | null,
+  branch: string | undefined,
+  returnFocus: RefObject<HTMLElement | null>,
+  runSync: (request: SyncRequest) => void,
+): Pick<PersonSendSteps, "push"> {
+  if (projectId === null || branch === undefined) return {};
+  return {
+    push: (): void => {
+      returnFocus.current = document.activeElement as HTMLElement | null;
+      runSync(reviewOriginPush(projectId, branch));
+    },
+  };
+}
+
 function reviewOriginPush(projectId: string, branch: string): SyncRequest {
   return {
     kind: "review",
@@ -1747,6 +1764,87 @@ function useCheckoutDraft(
         unverified={selectedPath !== null && !statusRead.loading}
       />
     ),
+  };
+}
+
+interface RepositoryClosing {
+  /** Missing where the window is bound to one repository or keeps no configuration to say so in. */
+  readonly closeRepository: (() => void) | undefined;
+  readonly removal: RepositoryRemoval;
+  readonly startPageHeadingRef: RefObject<HTMLHeadingElement | null>;
+}
+
+// Both closing and confirming removal can unmount the checkout. Reuse the same save barrier
+// as repository switching, and discard a delayed answer after cancellation or a newer selection.
+function useGuardedDeparture(
+  leaveCheckout: () => Promise<boolean>,
+  sequence: { current: number },
+  selectedPath: string | null,
+  removal: RepositoryRemoval,
+): (action: () => void) => void {
+  const mounted = useMountedRef();
+  const latest = useCommittedValueRef({ selectedPath, state: removal.state });
+  const pending = useRef(false);
+  return (action): void => {
+    if (pending.current) return;
+    pending.current = true;
+    const request = sequence.current;
+    void leaveCheckout().then((ready) => {
+      pending.current = false;
+      if (!mounted.current || sequence.current !== request) return;
+      if (latest.current.selectedPath !== selectedPath || latest.current.state !== removal.state)
+        return;
+      if (ready) action();
+      else removal.cancel();
+    });
+  };
+}
+
+// The window's configuration owns which repository it shows, so closing one only changes that: the
+// desktop then mounts this window anew on its start page and nothing of the closed one is left.
+function useRepositoryClosing({
+  leaveCheckout,
+  sequence,
+  configuredPath,
+  lockedToActiveRoot,
+  repositories,
+  selectedPath,
+  updateCfg,
+}: {
+  readonly leaveCheckout: () => Promise<boolean>;
+  readonly sequence: { current: number };
+  readonly configuredPath: string | null | undefined;
+  readonly lockedToActiveRoot: boolean;
+  readonly repositories: readonly ProjectWithAvailability[];
+  readonly selectedPath: string | null;
+  readonly updateCfg: GitClientWindowProps["updateCfg"];
+}): RepositoryClosing {
+  const startPageHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  useEffect((): void => {
+    if (takeStartPageFocus()) startPageHeadingRef.current?.focus();
+  }, []);
+  const close = useCallback((): void => {
+    if (updateCfg === undefined) return;
+    requestStartPageFocus();
+    updateCfg(CLOSED_REPOSITORY_CFG);
+    recordGitPresentation("git repository closed");
+  }, [updateCfg]);
+  const removal = useGitRepositoryRemoval(repositories, (removed): void => {
+    if (removed === selectedPath || removed === configuredPath) close();
+    // The row that asked is gone with its repository; the start page keeps the focus.
+    else if (selectedPath === null) restoreModalTriggerFocus(startPageHeadingRef.current);
+  });
+  const depart = useGuardedDeparture(leaveCheckout, sequence, selectedPath, removal);
+  const confirm = (): void => {
+    const target = removal.state?.target;
+    if (target === selectedPath || target === configuredPath) depart(removal.confirm);
+    else removal.confirm();
+  };
+  return {
+    closeRepository:
+      lockedToActiveRoot || updateCfg === undefined ? undefined : (): void => depart(close),
+    removal: { ...removal, confirm },
+    startPageHeadingRef,
   };
 }
 
@@ -2031,6 +2129,7 @@ export function GitClientWindow({
   useEffect(
     () =>
       subscribeProjectRemoved((removedPath) => {
+        setRepositories((current) => current.filter((project) => project.path !== removedPath));
         readRepositoryList(removedPath);
       }),
     [readRepositoryList],
@@ -2154,7 +2253,7 @@ export function GitClientWindow({
         setHistoryError(optionalT("gitClientWindow.history.loadFailed"));
       },
     );
-    return () => {
+    return (): void => {
       cancelled = true;
       if (historyRequestSequenceRef.current === requestSequence) {
         historyRequestSequenceRef.current += 1;
@@ -2321,10 +2420,20 @@ export function GitClientWindow({
   const applyRepositorySelection = useCallback(
     (path: string): void => {
       setSelectedPath(path);
-      updateCfg?.({ projectPath: path });
+      updateCfg?.({ projectPath: path, repositoryClosed: undefined });
     },
     [updateCfg],
   );
+
+  const { closeRepository, removal, startPageHeadingRef } = useRepositoryClosing({
+    leaveCheckout,
+    sequence: repositoryConnectSeqRef,
+    configuredPath,
+    lockedToActiveRoot: lockedToActiveRoot || reposConnectionLoading,
+    repositories,
+    selectedPath,
+    updateCfg,
+  });
 
   const applyConnectedRepository = useCallback(
     (project: ProjectWithAvailability, switchPath: string): boolean => {
@@ -3047,14 +3156,7 @@ export function GitClientWindow({
     {
       createBranch: openNewBranchDialog,
       fetch: () => runSync({ kind: "fetch", remoteAlias: "origin" }),
-      ...(selectedPath === null || currentBranch === undefined
-        ? {}
-        : {
-            push: (): void => {
-              pushReturnFocusRef.current = document.activeElement as HTMLElement | null;
-              runSync(reviewOriginPush(selectedPath, currentBranch));
-            },
-          }),
+      ...reviewPushStep(selectedPath, currentBranch, pushReturnFocusRef, runSync),
     },
   );
   return (
@@ -3093,7 +3195,10 @@ export function GitClientWindow({
         onOpenFiles={onOpenFiles}
         onConnectToChat={() => setConnectToChatOpen(true)}
         onAddRepository={() => openRepositoryDialog("open")}
+        onCloseRepository={closeRepository}
+        onRemoveRepository={reposConnectionLoading ? undefined : removal.startFor}
       />
+      <GitRepositoryRemoveDialog removal={removal} repositories={repositories} />
       <RemotesReadNotice
         failure={readFailureForDisplay(remotesRead, activeStatus)}
         onRetry={remotesRead.retry}
@@ -3131,6 +3236,8 @@ export function GitClientWindow({
             onSelect={reconnectRepository}
             onConnect={() => openRepositoryDialog("open")}
             onClone={() => openRepositoryDialog("clone")}
+            onRemove={removal.startFor}
+            headingRef={startPageHeadingRef}
             onRetry={retryRepositoryError}
           />
         ) : (
@@ -3180,6 +3287,7 @@ export function GitClientWindow({
               min={SIDEBAR_MIN_WIDTH}
               max={SIDEBAR_MAX_WIDTH}
               value={Math.round(sidebarWidth)}
+              className={styles.cmpResizer}
               style={panes.resizer}
               onChange={(event) => resizeSidebar(event.currentTarget.valueAsNumber)}
               onPointerDown={beginSidebarResize}

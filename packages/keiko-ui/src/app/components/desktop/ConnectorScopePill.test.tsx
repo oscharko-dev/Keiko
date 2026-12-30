@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
-import { clearKnowledgeCatalogCacheForTests, useKnowledgeCatalog } from "./knowledge-catalog";
+import {
+  clearKnowledgeCatalogCacheForTests,
+  loadKnowledgeCatalog,
+  useKnowledgeCatalog,
+} from "./knowledge-catalog";
 import { deleteCapsule } from "@/lib/local-knowledge-api";
 // Epic #189 Slice 3 M4 — unit tests for the connector-scope pills (mixed N).
 
@@ -162,25 +166,42 @@ describe("ConnectorScopePill", () => {
       );
     }
     const pod = { id: scope.capsuleId, displayName: "Original", lifecycleState: "ready" };
+    let finishRead: () => void = () => {
+      throw new Error("Read did not start");
+    };
+    const late = new Promise<Response>((resolve) => {
+      finishRead = (): void => resolve(Response.json({ capsules: [pod] }));
+    });
     const responses = [
       { capsules: [pod] },
+      { capsuleSets: [] },
       { capsuleSets: [] },
       { ok: true },
       { capsules: [] },
       { capsuleSets: [] },
     ];
     clearKnowledgeCatalogCacheForTests();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.resolve(Response.json(responses.shift()))),
-    );
+    const fetch = vi.fn(() => Promise.resolve(Response.json(responses.shift())));
+    vi.stubGlobal("fetch", fetch);
     try {
       render(<BoundSource />);
       expect(await screen.findByText("Original")).toBeVisible();
+      fetch.mockRejectedValueOnce(new Error("Delete failed"));
+      await expect(deleteCapsule(scope.capsuleId)).rejects.toThrow();
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(screen.queryByText("Choose a source")).toBeNull();
+
+      // The list requested before deletion must not win when it answers last.
+      fetch.mockReturnValueOnce(late);
+      const previous = loadKnowledgeCatalog(0);
       await act(async () => {
         await deleteCapsule(scope.capsuleId);
       });
-      expect(await screen.findByText("Select Knowledge Pod source")).toBeVisible();
+      expect(await screen.findByText("Choose a source")).toBeVisible();
+      finishRead();
+      expect((await previous).capsules).toHaveLength(0);
+      expect(screen.getByText("Knowledge Pod (unavailable)")).toBeVisible();
+      expect(screen.getByRole("button", { name: /disconnect knowledge pod/i })).toBeEnabled();
       expect(screen.queryByText("Original")).toBeNull();
       expect(updateScopes).not.toHaveBeenCalled();
     } finally {
@@ -214,10 +235,10 @@ describe("ConnectorScopePill", () => {
       );
       expect(screen.getByText("Old")).toBeVisible();
       rerender(view(LABELS, false));
-      expect(screen.queryByText("Select Knowledge Pod source")).toBeNull();
+      expect(screen.queryByText("Choose a source")).toBeNull();
       rerender(view(LABELS, true));
       const action = screen.getByRole("button", { name: `Disconnect ${label} from chat` });
-      expect(screen.getByText("Select Knowledge Pod source")).toBeVisible();
+      expect(screen.getByText("Choose a source")).toBeVisible();
       expect(screen.getByText(label)).toBeVisible();
       expect(screen.queryByText("Old")).toBeNull();
       expect(updateScopes).not.toHaveBeenCalled();

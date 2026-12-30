@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OPTIONAL_WIDGET_DE_MESSAGES } from "@/lib/i18n-messages.optional.de";
+import { REPOSITORY_DE_MESSAGES } from "./git-repository-i18n";
 
 // The German Git window addresses a person with du; the formal Sie and Ihr never appear in it.
 const FORMAL =
@@ -16,6 +17,7 @@ describe("the German Git window texts", () => {
       FORMAL.test(OPTIONAL_WIDGET_DE_MESSAGES[key as keyof typeof OPTIONAL_WIDGET_DE_MESSAGES]),
     );
     expect(offenders).toEqual([]);
+    for (const text of Object.values(REPOSITORY_DE_MESSAGES)) expect(text).not.toMatch(FORMAL);
   });
 
   it.each([

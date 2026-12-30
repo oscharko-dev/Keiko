@@ -26,6 +26,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import {
   ApiError,
+  fetchModels,
   setupGateway,
   type GatewaySetupInput,
   type GatewaySetupResponse,
@@ -43,6 +44,7 @@ import { Icons } from "../Icons";
 import KeikoSelect from "../KeikoSelect";
 import { useTheme } from "../hooks/useTheme";
 import { restoreModalTriggerFocus } from "../hooks/useModalInteractionLock";
+import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { NATIVE_BLOCK_STYLE } from "../native-element-styles";
 import dynamic from "next/dynamic";
 import { notifyGatewayConfigUpdated } from "../widgets/shared/gatewaySetupBus";
@@ -1071,7 +1073,12 @@ function resolveSuccessMessage(input: ResolveSuccessMessageInput): string {
 type GatewaySubmissionOutcome =
   | { readonly kind: "validation-error"; readonly message: string }
   | { readonly kind: "embedding-preview"; readonly preview: GatewaySetupEmbeddingChangePreview }
-  | { readonly kind: "success"; readonly message: string; readonly waitForContinue: boolean };
+  | {
+      readonly kind: "success";
+      readonly message: string;
+      readonly waitForContinue: boolean;
+      readonly rerankerId: string | undefined;
+    };
 
 function sendGatewaySetup(
   body: GatewaySetupInput,
@@ -1126,7 +1133,6 @@ async function performGatewaySubmission(
   fields: GatewayFormFields,
   t: GatewaySetupTranslate,
   revision: string | undefined,
-  roleText: ReturnType<typeof useSettingsTranslate>,
   gatewayCertificate?: string,
 ): Promise<GatewaySubmissionOutcome> {
   const parsedDeploymentNames = deploymentNamesFromInput(fields.deploymentNames);
@@ -1178,38 +1184,64 @@ async function performGatewaySubmission(
   );
   const verifiedModelSummary =
     count === 0 ? verified : `${verified}: ${result.testedModelIds.join(", ")}`;
-  const roles = fields.preserveExisting ? "" : setupRoles(result, roleText);
   return {
     kind: "success",
-    message:
-      resolveSuccessMessage({
-        t,
-        submittedFigmaCredential,
-        submittedGatewaySettings,
-        submittedGatewayCredentials,
-        mode: successMode,
-        verifiedModelSummary,
-        skippedSummary:
-          skippedModelSummary(result.skippedModelIds ?? []) + unusableModelSummary(t, result),
-      }) + roles,
+    message: resolveSuccessMessage({
+      t,
+      submittedFigmaCredential,
+      submittedGatewaySettings,
+      submittedGatewayCredentials,
+      mode: successMode,
+      verifiedModelSummary,
+      skippedSummary:
+        skippedModelSummary(result.skippedModelIds ?? []) + unusableModelSummary(t, result),
+    }),
+    rerankerId: result.config.reranker?.modelId,
     waitForContinue: !fields.preserveExisting || reportedModelCount(result) > 0,
   };
 }
 
-// List configured search models separately from the chat probes. Only Settings can
-// identify the active search model among multiple configured deployments.
-function setupRoles(
-  result: GatewaySetupResponse,
-  t: ReturnType<typeof useSettingsTranslate>,
-): string {
-  const search = result.models
-    .filter((model) => model.kind === "embedding")
-    .map((model) => model.id);
-  const label = t(
-    search.length > 1 ? "settings.models.searchModels" : "settings.models.roleEmbedding",
+async function savedModelCatalog(signal: AbortSignal): ReturnType<typeof fetchModels> {
+  // A pre-save request may still be shared by the shell. Read the newly saved selection.
+  const catalog = await fetchModels(newClientCorrelationId());
+  if (signal.aborted || !catalog.startupReadinessPending) return catalog;
+  return fetchModels(undefined, false, { waitForStartup: true, signal });
+}
+
+// Use the saved catalog's selections. A model that answered a probe need not be the selected one.
+function SetupRoles({ rerankerId }: { readonly rerankerId: string | undefined }): ReactNode {
+  const t = useGatewaySetupTranslate();
+  const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof fetchModels>> | null>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void savedModelCatalog(controller.signal).then(
+      (models) => {
+        if (!controller.signal.aborted) setCatalog(models);
+      },
+      () => {
+        if (!controller.signal.aborted) setCatalog(null);
+      },
+    );
+    return (): void => controller.abort();
+  }, []);
+  if (catalog === undefined) {
+    return <span style={NATIVE_BLOCK_STYLE}>{t("gatewaySetup.roles.checking")}</span>;
+  }
+  if (catalog === null) {
+    return <span style={NATIVE_BLOCK_STYLE}>{t("gatewaySetup.roles.unavailable")}</span>;
+  }
+  const chat = catalog.newChatModelId ?? t("gatewaySetup.roles.noChat");
+  const search = catalog.embeddingModelId ?? t("gatewaySetup.roles.noSearch");
+  const reranker = rerankerId ?? t("gatewaySetup.roles.off");
+  return (
+    <>
+      <span style={NATIVE_BLOCK_STYLE}>{t("gatewaySetup.roles.chat", { model: chat })}</span>
+      <span style={NATIVE_BLOCK_STYLE}>{t("gatewaySetup.roles.search", { model: search })}</span>
+      <span style={NATIVE_BLOCK_STYLE}>
+        {t("gatewaySetup.roles.reranker", { model: reranker })}
+      </span>
+    </>
   );
-  const reranker = result.config.reranker?.modelId ?? t("settings.models.roleOff");
-  return ` ${label}: ${search.join(", ") || t("settings.models.roleNone")}. ${t("settings.models.roleReranker")}: ${reranker}.`;
 }
 
 function reportedModelCount(result: GatewaySetupResponse): number {
@@ -2727,6 +2759,7 @@ function FigmaSection({
 }
 
 interface GatewaySetupStatusProps {
+  readonly children?: ReactNode;
   readonly error: string | undefined;
   readonly errorCode: string | undefined;
   readonly success: string | undefined;
@@ -2734,6 +2767,7 @@ interface GatewaySetupStatusProps {
 }
 
 function GatewaySetupStatus({
+  children,
   error,
   errorCode,
   success,
@@ -2751,6 +2785,7 @@ function GatewaySetupStatus({
       {success !== undefined ? (
         <output className="gw-success" style={{ ...NATIVE_BLOCK_STYLE, overflowWrap: "anywhere" }}>
           {success}
+          {children}
         </output>
       ) : null}
       {busy ? (
@@ -2928,7 +2963,6 @@ export function GatewaySetupDialog({
   const figmaAccessTokenRef = useRef<HTMLInputElement>(null);
   const draftTriggerRef = useRef<HTMLElement | null>(null);
   const restoreDraftFocus = useRef(false);
-  const roleText = useSettingsTranslate();
   const reloadTimerRef = useRef<number | undefined>(undefined);
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -3051,6 +3085,7 @@ export function GatewaySetupDialog({
   const [error, setError] = useState<string | undefined>();
   const [errorCode, setErrorCode] = useState<string | undefined>();
   const [success, setSuccess] = useState<string | undefined>();
+  const [rerankerId, setRerankerId] = useState<string | undefined>();
   const [onContinue, setOnContinue] = useState<() => void>();
   const storedVoiceProviderExists = storedVoiceModels(storedModels).length > 0;
   const realtimeIdentityRef = useRef<ProviderIdentity | undefined>(
@@ -3261,7 +3296,7 @@ export function GatewaySetupDialog({
     } else {
       baseUrlRef.current?.focus();
     }
-    return () => {
+    return (): void => {
       if (reloadTimerRef.current !== undefined) {
         window.clearTimeout(reloadTimerRef.current);
       }
@@ -3607,7 +3642,6 @@ export function GatewaySetupDialog({
         },
         t,
         embeddingChange?.revision,
-        roleText,
         certificateRef.current?.baseUrl === baseUrl ? certificateRef.current.id : undefined,
       );
       if (outcome.kind === "validation-error") {
@@ -3621,6 +3655,7 @@ export function GatewaySetupDialog({
         return;
       }
       setApiKey("");
+      setRerankerId(outcome.rerankerId);
       setSuccess(outcome.message);
       setEmbeddingChange(undefined);
       // Said before the announcement: the catalog refresh it starts may unmount this dialog.
@@ -3878,12 +3913,9 @@ export function GatewaySetupDialog({
             disabled={busy}
             onConnect={connectWithCertificate}
             status={
-              <GatewaySetupStatus
-                error={error}
-                errorCode={errorCode}
-                success={success}
-                busy={busy}
-              />
+              <GatewaySetupStatus error={error} errorCode={errorCode} success={success} busy={busy}>
+                {!preserveExisting && <SetupRoles rerankerId={rerankerId} />}
+              </GatewaySetupStatus>
             }
           />
           {/* FE-03: visually-hidden description tells AT users what is required

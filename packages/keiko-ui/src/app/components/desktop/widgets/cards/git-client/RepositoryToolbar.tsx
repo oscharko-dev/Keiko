@@ -7,6 +7,8 @@ import {
   useOptionalWidgetTranslate,
   useOptionalWidgetTranslate as useTranslate,
 } from "@/lib/optional-widget-i18n";
+import { formatI18nMessage } from "@/lib/i18n";
+import { useRepositoryMessages } from "./git-repository-i18n";
 import type { GitRepositoryStatusResponse, ProjectWithAvailability } from "@/lib/types";
 import { Icons } from "../../../Icons";
 import KeikoSelect, { type KeikoSelectProps } from "../../../KeikoSelect";
@@ -25,6 +27,7 @@ const CodeIcon = Icons.code;
 const FilesIcon = Icons.files;
 const PlusIcon = Icons.plus;
 const ChatIcon = Icons.newChat;
+const CloseIcon = Icons.close;
 
 export interface RepositoryToolbarProps {
   readonly repositories: readonly ProjectWithAvailability[];
@@ -59,6 +62,10 @@ export interface RepositoryToolbarProps {
    * repository was bound: an operator with one connected repository had no way to add another
    * local checkout the desktop had not registered yet. */
   readonly onAddRepository?: (() => void) | undefined;
+  /** Closes the shown repository and returns the window to its start page. */
+  readonly onCloseRepository?: (() => void) | undefined;
+  /** Asks to take a repository of the menu off Keiko's list; its folder stays on disk. */
+  readonly onRemoveRepository?: ((path: string) => void) | undefined;
 }
 
 /** The value of the Repository menu's one action entry. Every repository option's value is an
@@ -103,6 +110,7 @@ function repositorySections(
             : repo.path,
         // A repository whose location Keiko cannot read cannot be opened (#4667).
         ...(unreadableLocation(repo) ? { disabled: true, badge: labels.unavailable } : {}),
+        ...(labels.remove === undefined ? {} : { removeLabel: labels.remove(repo.name) }),
       })),
     },
   ];
@@ -146,6 +154,7 @@ interface ToolbarActionsProps {
   readonly onOpenFiles: ((root: string) => void) | undefined;
   readonly onConnectToChat: (() => void) | undefined;
   readonly connectToChatLabel: string;
+  readonly onCloseRepository: (() => void) | undefined;
 }
 
 // One icon-only toolbar action button. Extracted so each of the three optional actions in
@@ -174,11 +183,12 @@ function ToolbarActions({
   onOpenFiles,
   onConnectToChat,
   connectToChatLabel,
+  onCloseRepository,
 }: ToolbarActionsProps): ReactNode {
   const t = useTranslate();
-  if (onOpenEditor === undefined && onOpenFiles === undefined && onConnectToChat === undefined) {
-    return null;
-  }
+  const messages = useRepositoryMessages();
+  const actions = [onOpenEditor, onOpenFiles, onConnectToChat, onCloseRepository];
+  if (actions.every((action) => action === undefined)) return null;
   return (
     <div className={styles.cmpActions}>
       {onConnectToChat !== undefined ? (
@@ -204,6 +214,13 @@ function ToolbarActions({
           onClick={() => {
             if (selectedPath !== null) onOpenFiles(selectedPath);
           }}
+        />
+      ) : null}
+      {onCloseRepository !== undefined ? (
+        <ToolbarIconButton
+          label={messages["gitClientWindow.ui.closeRepository"]}
+          icon={<CloseIcon size={15} />}
+          onClick={onCloseRepository}
         />
       ) : null}
     </div>
@@ -259,6 +276,7 @@ interface ConnectedToolbarCellsProps {
   readonly summaryBusy: boolean;
   readonly onSelectRepository: (path: string) => void;
   readonly addRepository: AddRepositoryEntry | undefined;
+  readonly onRemoveRepository: ((path: string) => void) | undefined;
   readonly onSwitchBranch: (branchName: string, trigger: HTMLButtonElement) => void;
   readonly onCreateBranch: (trigger: HTMLButtonElement) => void;
   readonly onRetryBranches: () => void;
@@ -274,7 +292,6 @@ interface ConnectedToolbarCellsProps {
 const REPOSITORY_TRIGGER_STYLE: NonNullable<KeikoSelectProps["triggerStyle"]> = {
   minWidth: 0,
   border: "none",
-  background: "transparent",
   padding: 0,
   height: "auto",
   font: "var(--weight-semibold) var(--text-body) var(--font-ui)",
@@ -284,13 +301,19 @@ const REPOSITORY_TRIGGER_STYLE: NonNullable<KeikoSelectProps["triggerStyle"]> = 
 interface RepositoryOptionLabels {
   readonly boundWorkspace: string;
   readonly unavailable: string;
+  readonly remove: ((name: string) => string) | undefined;
 }
 
-function useRepositoryOptionLabels(): RepositoryOptionLabels {
+function useRepositoryOptionLabels(canRemove: boolean): RepositoryOptionLabels {
   const t = useTranslate();
+  const messages = useRepositoryMessages();
   return {
     boundWorkspace: t("gitClientWindow.ui.boundWorkspace"),
     unavailable: t("gitClientWindow.ui.repositoryUnavailable"),
+    remove: canRemove
+      ? (name: string): string =>
+          formatI18nMessage(messages["gitClientWindow.ui.removeRepository"], { name })
+      : undefined,
   };
 }
 
@@ -300,12 +323,14 @@ function RepositoryCell({
   repositorySelectionLocked,
   addRepository,
   onSelectRepository,
+  onRemoveRepository,
 }: {
   readonly repositories: readonly ProjectWithAvailability[];
   readonly selectedPath: string | null;
   readonly repositorySelectionLocked: boolean;
   readonly addRepository: AddRepositoryEntry | undefined;
   readonly onSelectRepository: (path: string) => void;
+  readonly onRemoveRepository: ((path: string) => void) | undefined;
 }): ReactNode {
   const t = useTranslate();
   // The Repository menu is disabled in the locked state, so the "Add repository" option it
@@ -313,7 +338,7 @@ function RepositoryCell({
   // when locked, `LockedAddRepositoryButton` below exposes the action as a separate control that
   // stays clickable without changing the bound project.
   const menuAddRepositoryLabel = repositorySelectionLocked ? undefined : addRepository?.label;
-  const labels = useRepositoryOptionLabels();
+  const labels = useRepositoryOptionLabels(onRemoveRepository !== undefined);
   return (
     <ToolbarCell label={t("gitClientWindow.ui.repository")} className={styles.cmpCellRepository}>
       <span className={styles.cmpCellRow}>
@@ -336,6 +361,7 @@ function RepositoryCell({
             if (value === ADD_REPOSITORY_OPTION) addRepository?.onSelect();
             else if (value !== selectedPath) onSelectRepository(value);
           }}
+          onRemoveOption={onRemoveRepository}
         />
         {repositorySelectionLocked && addRepository !== undefined ? (
           <LockedAddRepositoryButton addRepository={addRepository} />
@@ -459,6 +485,7 @@ function ConnectedToolbarCells(props: ConnectedToolbarCellsProps): ReactNode {
         repositorySelectionLocked={props.repositorySelectionLocked}
         addRepository={props.addRepository}
         onSelectRepository={props.onSelectRepository}
+        onRemoveRepository={props.onRemoveRepository}
       />
       <BranchCell
         branches={props.branches}
@@ -507,6 +534,7 @@ function connectedToolbarCellsProps(
     repositorySelectionLocked: derived.repositorySelectionLocked,
     branchValue: derived.branchValue,
     addRepository: derived.addRepository,
+    onRemoveRepository: props.onRemoveRepository,
     t: derived.t,
   };
 }
@@ -521,6 +549,7 @@ function toolbarActionsProps(
     onOpenFiles: props.onOpenFiles,
     onConnectToChat: props.onConnectToChat,
     connectToChatLabel,
+    onCloseRepository: props.onCloseRepository,
   };
 }
 

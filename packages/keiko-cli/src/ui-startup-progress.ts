@@ -1,4 +1,4 @@
-// The Windows UI process's startup progress, for the launcher that waits on it (#4358).
+// The UI process's startup progress, for the launcher that waits on it (#4358).
 //
 // `keiko start` gave a UI process 20 seconds to answer its health check and ended it otherwise. On
 // Windows the first start after an installation or update needs far longer: Node reads thousands of
@@ -11,16 +11,15 @@
 //
 //   - PROGRESS comes from the main thread only, at real startup steps: every module the process
 //     loads (a load hook) and every startup phase the UI command completes. A main thread that
-//     hangs, in a wait or in a loop, advances nothing, and the launcher ends it one window later.
+//     hangs, in a wait or in a loop, contributes no further steps to the launcher.
 //   - Before a step that legitimately blocks the whole process for a known bound (an inbox
 //     PowerShell program, bounded by keiko-security), the main thread ANNOUNCES that bound, so the
 //     launcher waits that long for the next record instead of one window. There is no heartbeat.
 //
 // The record is one fixed-width line in `<stateDir>/ui.starting`, written through one descriptor
 // opened once without following a link. It carries the launch id, a counter and the announced
-// bound: no path, no account, no content. The launcher only ever uses it to wait LONGER on a live
-// process; it can never make a start succeed or shorten a wait. Only the Windows launcher reads
-// it and only a Windows UI process writes it: other platforms keep their start path unchanged.
+// bound: no path, no account, no content. The record can extend the wait for a live process.
+// It never confirms health or authorizes a signal.
 import {
   closeSync,
   constants as fsConstants,
@@ -226,7 +225,7 @@ function once(progress: UiStartupProgress): UiStartupProgress {
 /**
  * Starts recording this UI process's startup progress for the launcher that waits on `launchId`.
  * Never throws: when the record cannot be created the start proceeds without it and the launcher
- * waits one window, as it did before this report existed.
+ * uses its bounded wait for the first sign.
  */
 export function beginUiStartupProgress(
   stateDir: string,
@@ -245,7 +244,7 @@ export function beginUiStartupProgress(
 
 // No record is the ordinary case before the UI process wrote its first one. A record that cannot
 // be opened without following a link, or that is not a regular single-link file, also reads as "no
-// progress" (the launcher then waits one window) and is handed to the caller as unreadable.
+// progress" and is handed to the caller as unreadable.
 function readRecord(
   path: string,
   recordFailure: UiStartupProgressFailureRecorder,

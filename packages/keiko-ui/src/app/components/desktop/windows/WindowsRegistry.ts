@@ -139,6 +139,8 @@ export type WindowCfgByType = {
     readonly rootBinding?: "coding-repository";
     /** One-shot: `projectPath` was handed off by the Files window's Git button (#4103 F2). */
     readonly connectRepository?: boolean;
+    /** The person closed the shown repository: the window stays on its start page. */
+    readonly repositoryClosed?: boolean;
     readonly gitChangeBaseRef?: string;
     readonly gitChangeHeadRef?: string;
   };

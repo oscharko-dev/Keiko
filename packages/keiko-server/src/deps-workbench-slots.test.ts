@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
@@ -1055,6 +1055,37 @@ describe("parallel Coding Workbench slots", () => {
     expect(graphs).toHaveLength(3);
     expect(ports[0]).toBeDefined();
     expect(new Set(ports).size).toBe(1);
+  });
+
+  it("retires the shared window sampler before closing the runtime database", async () => {
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-quiet-window-"),
+      env: { [PARALLEL_SESSION_LIMIT_ENV]: "2" },
+      uiDbPath: join(tmp("ui-quiet-window-"), "keiko-ui.db"),
+      sessionPairingPort: createFakeSessionPairingPort(),
+    });
+    open.push(deps);
+    const primary = deps.codingAppSessionChannel;
+    const peer = requireWorkbenchDeps(deps, 1).codingAppSessionChannel;
+    const { x, y } = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey.export({
+      format: "jwk",
+    });
+    if (peer === undefined || x === undefined || y === undefined)
+      throw new Error("Missing pairing fixture");
+    expect(peer.browserApproval).toBe(primary?.browserApproval);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const session = peer.pair(fakePairingRequestBody(), undefined, {
+        key: { x, y },
+        origin: "http://127.0.0.1:1983",
+      });
+      expect(session.paired && session.windowRenewal !== undefined).toBe(true);
+      await disposeComposedWorkbench(deps);
+      expect(() => vi.advanceTimersByTime(60_000)).not.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("bounds the live activity streams of all Workbenches together, not per Workbench", () => {

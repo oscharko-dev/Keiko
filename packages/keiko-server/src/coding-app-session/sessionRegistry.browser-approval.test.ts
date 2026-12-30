@@ -19,6 +19,20 @@ function fixture(): {
 }
 
 describe("approval-bound sessions", () => {
+  it("expires sessions in memory without touching a detached approval store", () => {
+    const observations: number[] = [];
+    const registry = createSessionRegistry({
+      now: () => 0,
+      observeApprovalExpiry: (time): void => {
+        observations.push(time);
+      },
+    });
+    registry.mintForApproval("browser", { approvalId: FIRST_APPROVAL, expiresAtMs: 100 });
+    registry.detachApprovalStore();
+    expect(registry.expireApprovalsAt(100)).toBe(1);
+    expect(observations).toEqual([]);
+  });
+
   it("counts bulk approval expiry exactly during capacity cleanup", () => {
     let now = 0;
     const registry = createSessionRegistry({ now: (): number => now, maxSessions: 3 });

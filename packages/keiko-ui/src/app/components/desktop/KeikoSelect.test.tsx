@@ -1,5 +1,5 @@
 import { expectDiagnosticWireAccepted } from "@/test-utils/diagnostic-wire";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -597,12 +597,12 @@ describe("KeikoSelect interactions", () => {
 
     fireEvent.keyDown(screen.getByRole("option", { name: "Model only" }), { key: "ArrowDown" });
     const filesOption = screen.getByRole("option", { name: "Live Files context" });
-    expect(filesOption).toHaveFocus();
+    await waitFor(() => expect(filesOption).toHaveFocus());
 
     fireEvent.keyDown(filesOption, { key: "Enter" });
     expect(onValueChange).toHaveBeenCalledWith("files");
     expect(screen.queryByRole("option", { name: "Live Files context" })).toBeNull();
-    expect(trigger).toHaveFocus();
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   // The release smoke caught this: with focus still on the trigger, the workspace's Escape shortcut
@@ -834,7 +834,7 @@ describe("KeikoSelect interactions", () => {
     // until an explicit Enter, Space, or pointer commit changes the controlled value.
     fireEvent.keyDown(modelOption, { key: "ArrowDown" });
     const filesOption = screen.getByRole("option", { name: "Live Files context" });
-    expect(filesOption).toHaveFocus();
+    await waitFor(() => expect(filesOption).toHaveFocus());
     expect(filesOption).toHaveClass("ksel-option-active");
     expect(filesOption).toHaveAttribute("aria-selected", "false");
     expect(modelOption).toHaveAttribute("aria-selected", "true");
@@ -1121,4 +1121,73 @@ it("keeps an ordinary menu open when the control turns disabled", async () => {
   view.rerender(<KeikoSelect {...props} disabled />);
 
   expect(screen.getByRole("listbox")).toBeVisible();
+});
+
+describe("KeikoSelect option removal", () => {
+  function renderRepositories(onRemoveOption?: (value: string) => void): {
+    readonly onValueChange: ReturnType<typeof vi.fn>;
+  } {
+    const onValueChange = vi.fn();
+    render(
+      <KeikoSelect
+        ariaLabel="Repository"
+        menuTitle="Repository"
+        value="alpha"
+        onValueChange={onValueChange}
+        onRemoveOption={onRemoveOption}
+        sections={[
+          {
+            options: [
+              { value: "alpha", label: "alpha", removeLabel: "Remove alpha" },
+              { value: "add", label: "Add repository" },
+            ],
+          },
+        ]}
+      />,
+    );
+    return { onValueChange };
+  }
+
+  it("removes with the pointer without choosing, and hands the focus to the trigger", async () => {
+    const user = userEvent.setup();
+    const removed = vi.fn();
+    const { onValueChange } = renderRepositories(removed);
+    const trigger = screen.getByRole("combobox", { name: "Repository" });
+    await user.click(trigger);
+    const control = document.querySelector<HTMLElement>('[data-option-remove="alpha"]');
+    if (control === null) throw new Error("no remove control");
+    // A listbox owns only options: the control stays out of the accessibility tree.
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(control).toHaveAttribute("aria-hidden", "true");
+    await user.click(control);
+    expect(removed).toHaveBeenCalledExactlyOnceWith("alpha");
+    expect(onValueChange).not.toHaveBeenCalled();
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("removes the focused option with Delete, and only one that can be removed", async () => {
+    const user = userEvent.setup();
+    const removed = vi.fn();
+    renderRepositories(removed);
+    await user.click(screen.getByRole("combobox", { name: "Repository" }));
+    const add = screen.getByRole("option", { name: "Add repository" });
+    expect(add).not.toHaveAttribute("aria-keyshortcuts");
+    act(() => add.focus());
+    await user.keyboard("{Delete}");
+    expect(removed).not.toHaveBeenCalled();
+    const alpha = screen.getByRole("option", { name: "alpha" });
+    expect(alpha).toHaveAttribute("aria-keyshortcuts", "Delete");
+    act(() => alpha.focus());
+    await user.keyboard("{Delete}");
+    expect(removed).toHaveBeenCalledExactlyOnceWith("alpha");
+  });
+
+  it("offers nothing to remove without a handler", async () => {
+    const user = userEvent.setup();
+    renderRepositories();
+    await user.click(screen.getByRole("combobox", { name: "Repository" }));
+    expect(document.querySelector("[data-option-remove]")).toBeNull();
+    expect(screen.getByRole("option", { name: "alpha" })).not.toHaveAttribute("aria-keyshortcuts");
+  });
 });

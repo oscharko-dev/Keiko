@@ -318,6 +318,7 @@ describe("every non-zero exit of a start records its closed reason", () => {
       spawnFn: () => child,
       fetchImpl: () => Promise.reject(new Error("connection refused")),
       isProcessAlive: () => true,
+      verifyLaunchIdentity: () => false,
       killProcess,
     });
 
@@ -326,7 +327,7 @@ describe("every non-zero exit of a start records its closed reason", () => {
     // The sentence a clerk can act on (#4358): it goes on starting, where it will open, what to do.
     expect(killProcess).not.toHaveBeenCalled();
     expect(result.err).toContain(
-      "Keiko is still starting (process id 24680) and was left running.",
+      "Keiko could not confirm readiness (process id 24680) and was left running.",
     );
     expect(result.err).toContain("Run `keiko start` again in a few minutes");
     expect(result.err).toContain("If that does not help, run `keiko stop` first.");

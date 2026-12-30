@@ -659,7 +659,9 @@ describe("FilesWidget", () => {
 
     expect(retry).toHaveFocus();
     expect(retry).toHaveAttribute("aria-busy", "true");
-    expect(screen.getByText("Git unavailable")).toBeInTheDocument();
+    const failure = screen.getByText("Git could not read the status.").closest("output");
+    expect(failure).toHaveAttribute("data-state", "error");
+    expect(failure).toHaveRole("alert");
     expect(fetchGitStatus).toHaveBeenLastCalledWith(
       "/retry-repo",
       expect.objectContaining({ correlationId: expect.any(String) }),
@@ -830,13 +832,15 @@ describe("FilesWidget", () => {
         );
       render(<FilesWidget root="/diff-repo" />);
       const failed =
-        reason === "timeout" ? "Git took too long, so Keiko stopped." : "Git unavailable";
+        reason === "timeout"
+          ? "Git took too long, so Keiko stopped."
+          : "Git could not read the status.";
       expect(await screen.findByText(failed)).toBeInTheDocument();
 
       window.dispatchEvent(new Event("focus"));
 
       expect(await screen.findByText("Git status loading")).toBeInTheDocument();
-      expect(screen.queryByText("Git unavailable")).toBeNull();
+      expect(screen.queryByText(failed)).toBeNull();
       await act(async () => {
         answer(availableGitStatus([]));
         await Promise.resolve();
@@ -1610,6 +1614,25 @@ describe("FilesWidget", () => {
     render(<FilesWidget root="/diff-repo" />);
     await userEvent.click(await findDiffButton("first.ts"));
     expect(await screen.findByText("Git took too long, so Keiko stopped.")).toHaveRole("status");
+  });
+
+  it("reports a Git process failure in the file diff as an error with Retry", async () => {
+    mockDiffFiles();
+    vi.mocked(fetchGitDiff)
+      .mockResolvedValueOnce({
+        ...diffResponse("first.ts", ""),
+        available: false,
+        state: "unavailable",
+        reason: "git-error",
+      })
+      .mockResolvedValueOnce(diffResponse("first.ts", "+recovered"));
+    render(<FilesWidget root="/diff-repo" />);
+    await userEvent.click(await findDiffButton("first.ts"));
+    const viewer = within(screen.getByTestId("files-diff-viewer"));
+    expect(await viewer.findByRole("alert")).toHaveTextContent("Git could not read the changes.");
+    await userEvent.click(viewer.getByRole("button", { name: /^Retry: / }));
+    expect(await viewer.findByText("+recovered")).toBeInTheDocument();
+    expect(viewer.queryByRole("alert")).toBeNull();
   });
 
   it("names an unavailable or failed Files diff instead of showing an empty one", async () => {
@@ -3269,14 +3292,12 @@ describe("FilePreview", () => {
 
     await screen.findByRole("region", { name: "File preview: package.json" });
     await userEvent.click(screen.getByRole("button", { name: "Copy file name" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("package.json"));
-    expect(screen.getByText("File name copied")).toBeInTheDocument();
+    expect(await screen.findByText("File name copied")).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith("package.json");
 
     await userEvent.click(screen.getByRole("button", { name: "Copy file path" }));
-    await waitFor(() =>
-      expect(writeText).toHaveBeenCalledWith("C:\\repo space\\src\\package.json"),
-    );
-    expect(screen.getByText("File path copied")).toBeInTheDocument();
+    expect(await screen.findByText("File path copied")).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith("C:\\repo space\\src\\package.json");
 
     if (clipboardDescriptor === undefined) {
       Reflect.deleteProperty(navigator, "clipboard");
@@ -3873,13 +3894,15 @@ describe("FilesWidget file operations", () => {
 
     const menu = screen.getByRole("menu", { name: "File actions" });
     fireEvent.keyDown(menu, { key: "ArrowDown" });
-    expect(screen.getByRole("menuitem", { name: "Duplicate" })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Duplicate" })).toHaveFocus());
     fireEvent.keyDown(menu, { key: "ArrowUp" });
-    expect(rename).toHaveFocus();
+    await waitFor(() => expect(rename).toHaveFocus());
     fireEvent.keyDown(menu, { key: "End" });
-    expect(screen.getByRole("menuitem", { name: "New Folder…" })).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole("menuitem", { name: "New Folder…" })).toHaveFocus(),
+    );
     fireEvent.keyDown(menu, { key: "Home" });
-    expect(rename).toHaveFocus();
+    await waitFor(() => expect(rename).toHaveFocus());
   });
 
   // GEN-UI-TEST-GAP-006 (#16) — the file tree plus an open delete dialog must be axe-clean.
@@ -4229,7 +4252,8 @@ describe("FilesWidget path helpers (S8786 regex-safety)", () => {
     const elapsed = Date.now() - start;
 
     expect(trimmed).toBe(adversarial); // nothing trailing to strip
-    expect(elapsed).toBeLessThan(1000);
+    // A measured duration is judged only where wall-clock budgets are enforced (ADR-0139 D1).
+    if (process.env.KEIKO_ENFORCE_WALL_CLOCK_BUDGETS === "1") expect(elapsed).toBeLessThan(1000);
   });
 
   it("trims trailing separators the same way the original regexes did", () => {
@@ -4311,6 +4335,25 @@ describe("Files reads refused while the session was gone", () => {
       notifyCodingAppSessionActive();
     });
   };
+
+  it("never shows the wait for a browser as a failed Git read", async () => {
+    vi.mocked(fetchFilesTree).mockResolvedValue({
+      root: "/repo",
+      path: "",
+      entries: [],
+      truncated: false,
+    });
+    vi.mocked(fetchGitStatus).mockRejectedValue(refused);
+    const { container } = render(<FilesWidget root="/repo" />);
+
+    await waitFor(() =>
+      expect(container.querySelector(".files-git-status")).toHaveAttribute(
+        "data-state",
+        "unavailable",
+      ),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 
   it("lists the folder once the window has its session", async () => {
     vi.mocked(fetchFilesTree)
