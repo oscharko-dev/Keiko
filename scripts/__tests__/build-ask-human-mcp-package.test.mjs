@@ -1,13 +1,14 @@
 import { Buffer } from "node:buffer";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { URL, fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
   askHumanPackageManifest,
   assertAskHumanModuleGraph,
   buildAskHumanPackage,
+  runAskHumanBuild,
   writeAskHumanCandidate,
 } from "../build-ask-human-mcp-package.mjs";
 import { isBrowserEngineRelevantChange } from "../lib/browser-engine-relevant-change.mjs";
@@ -115,4 +116,27 @@ it("rejects a standalone candidate missing the shared request owner", () => {
   expect(() =>
     assertAskHumanModuleGraph([chunk("fixture/packages/keiko-ask-human-mcp/dist/entry.js")]),
   ).toThrow("shared request owner");
+});
+
+it("packs only into the working directory, the home folder or the temporary folder", async () => {
+  const destinations = [];
+  const errors = [];
+  const io = { log: () => undefined, error: (line) => errors.push(line) };
+  const build = async (destination) => {
+    destinations.push(destination);
+    return { filename: "candidate.tgz", integrity: "sha512-fixture" };
+  };
+  const outside = join(parse(process.cwd()).root, "keiko-outside-every-root", "candidate");
+
+  expect(await runAskHumanBuild(["node", "script", outside], io, build)).toBe(1);
+  expect(destinations).toEqual([]);
+  expect(errors).toEqual([expect.stringContaining("build-ask-human-mcp-package: FAIL")]);
+
+  const inside = join(tmpdir(), "ask-human-destination");
+  expect(await runAskHumanBuild(["node", "script", inside], io, build)).toBe(0);
+  expect(await runAskHumanBuild(["node", "script"], io, build)).toBe(0);
+  expect(destinations).toEqual([
+    join(await realpath(tmpdir()), "ask-human-destination"),
+    undefined,
+  ]);
 });

@@ -6,6 +6,7 @@ import { rolldown } from "rolldown";
 import { connectorShrinkwrap, emittedDependencies } from "./build-connector-mcp-package.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
+import { permittedNewPath } from "./lib/json-argument.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const bin = "keiko-mcp-ask-human";
@@ -169,7 +170,24 @@ export async function buildAskHumanPackage(
   }
 }
 
+/**
+ * The command-line entry: the destination argument is untrusted input and must lie in the working
+ * directory, the home folder or the temporary folder (SonarCloud jssecurity:S8707).
+ */
+export async function runAskHumanBuild(argv, io, build = buildAskHumanPackage) {
+  const argument = argv[2];
+  const destination = argument === undefined ? undefined : permittedNewPath(argument);
+  if (argument !== undefined && destination === undefined) {
+    io.error(
+      "build-ask-human-mcp-package: FAIL the destination must lie in the working directory, the home folder or the temporary folder",
+    );
+    return 1;
+  }
+  const artifact = await build(destination);
+  io.log(`Packed ${artifact.filename} (SHA-512 integrity ${artifact.integrity}).`);
+  return 0;
+}
+
 if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  const artifact = await buildAskHumanPackage(process.argv[2]);
-  process.stdout.write(`Packed ${artifact.filename} (SHA-512 integrity ${artifact.integrity}).\n`);
+  process.exitCode = await runAskHumanBuild(process.argv, console);
 }

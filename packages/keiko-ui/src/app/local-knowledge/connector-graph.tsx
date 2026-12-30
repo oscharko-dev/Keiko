@@ -1156,11 +1156,8 @@ function CreatePodMenu({
 // GraphPageHeader — title, one line on what the window is for, Create pod, alert banners
 // ---------------------------------------------------------------------------
 
-interface GraphPageHeaderProps {
-  readonly creating: boolean;
+interface PageBannersProps {
   readonly createDialogOpen: boolean;
-  readonly collectionDisabled: boolean;
-  readonly showBackToWorkspace: boolean;
   readonly loadStatus: string;
   readonly loadError: string | null;
   readonly actionErrors: ReadonlyMap<KnowledgeCapsuleId, ActionFailure>;
@@ -1168,13 +1165,19 @@ interface GraphPageHeaderProps {
   readonly createError: string | null;
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
   readonly reload: () => void;
-  readonly createHandlers: CreatePodHandlers;
   readonly onDismissCreateError: () => void;
   readonly onDismissActionError: (id: KnowledgeCapsuleId) => void;
 }
 
+interface GraphPageHeaderProps extends PageBannersProps {
+  readonly creating: boolean;
+  readonly collectionDisabled: boolean;
+  readonly showBackToWorkspace: boolean;
+  readonly createHandlers: CreatePodHandlers;
+}
+
 /** What went wrong on the page, each with its way on. */
-function PageBanners(props: GraphPageHeaderProps): ReactNode {
+function PageBanners(props: PageBannersProps): ReactNode {
   const { loadError, actionErrors, createError, headingRef } = props;
   return (
     <>
