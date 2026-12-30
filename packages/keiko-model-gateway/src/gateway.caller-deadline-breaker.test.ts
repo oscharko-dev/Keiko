@@ -176,6 +176,38 @@ describe("caller deadlines and the circuit breaker", () => {
     expect(gateway.circuitStatus(MODEL)).toMatchObject({ state: "closed", consecutiveFailures: 0 });
   });
 
+  it("counts only provider failures when a caller leaves the same wave of requests", async () => {
+    const caller = callerDeadline();
+    const providerTimeout = new AbortController();
+    let dispatched = 0;
+    const gateway = gatewayWith({
+      call: (request) => {
+        dispatched += 1;
+        if (dispatched > PARALLEL) return Promise.reject(new TransportError("refused"));
+        return timeoutOnAbort(
+          dispatched === 1 ? request.cancellationSignal : providerTimeout.signal,
+        );
+      },
+    });
+    const abandoned = gateway.chat({ ...REQUEST, cancellationSignal: caller.signal });
+    await waitFor(() => dispatched === 1);
+    const failures = Array.from({ length: PARALLEL - 1 }, () => gateway.chat(REQUEST));
+    await waitFor(() => dispatched === PARALLEL);
+    const settled = Promise.allSettled([abandoned, ...failures]);
+    providerTimeout.abort(new DOMException("provider silent", "TimeoutError"));
+    await Promise.allSettled(failures);
+    expireCallerDeadline(caller);
+    for (const outcome of await settled) {
+      expect(outcome).toMatchObject({ status: "rejected" });
+    }
+    expect(gateway.circuitStatus(MODEL)).toMatchObject({
+      state: "closed",
+      consecutiveFailures: PARALLEL - 1,
+    });
+    await expect(gateway.chat(REQUEST)).rejects.toBeInstanceOf(TransportError);
+    expect(gateway.circuitStatus(MODEL)).toMatchObject({ state: "open" });
+  });
+
   it("negative control: five parallel provider timeouts the caller did not cause still open it", async () => {
     let dispatched = 0;
     const providerDeadline = new AbortController();
