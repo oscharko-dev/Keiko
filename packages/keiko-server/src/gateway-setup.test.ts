@@ -14633,6 +14633,25 @@ describe("gateway setup says what to do next", () => {
     },
   );
 
+  it("keeps a request failure distinct from an unknown Azure deployment", async () => {
+    vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0]) => {
+      const listed = fetchInputUrl(url).endsWith("/openai/v1/models");
+      const body = listed ? { data: [{ id: "base-model" }] } : { error: { param: "messages" } };
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: listed ? 200 : 400,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+    const deps = await freshSetupDeps("keiko-gw-azure-request");
+    const result = await handleGatewaySetup(
+      ctx({ baseUrl: "https://lab.openai.azure.com/openai/v1", apiKey: "azure-token" }),
+      deps,
+    );
+    expect(result.body).toMatchObject({ error: { code: "GATEWAY_SETUP_FAILED" } });
+  });
+
   // Each step of the walk is its own probe round: an earlier failure must not be lost behind a
   // later rejection.
   it("names no missing deployments when one model failed otherwise before the rejections", async () => {
