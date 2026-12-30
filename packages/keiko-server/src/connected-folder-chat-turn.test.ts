@@ -1222,6 +1222,7 @@ describe("grounded guidance of a folder tool turn", () => {
       .filter((message) => message.role === "system")
       .map((message) => message.content);
     expect(system).toContain(GROUNDED_FOLDER_TOOL_TURN_GUIDANCE);
+    expect(system.join(" ")).not.toContain("ask_human");
     expect(system.join("\n")).not.toContain("label Jira tool results");
     // A Git result has no file reference: the shared rule asking for one on every repository claim
     // made the lab's local model cite Git answers with markers such as [git_write:stage] (#4615).

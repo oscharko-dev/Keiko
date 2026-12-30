@@ -1,3 +1,4 @@
+import { ASK_HUMAN_CHAT_TOOL_ID } from "./ask-human/chat-catalog.js";
 import { currentOwnAssessmentPolicy, type UiHandlerDeps } from "./deps.js";
 import { connectedSearchNoEvidenceAnswer } from "./grounded-faithfulness.js";
 import { logGroundedToolRound } from "./chat-activity.js";
@@ -298,6 +299,33 @@ function bindSentEvidence(
   if (sources !== undefined) toolTurn.bindEvidenceSources(sources);
 }
 
+const ASK_HUMAN_GUIDANCE =
+  "After checking the available sources, if a required fact can only be obtained from a source you cannot access, call ask_human before giving a partial answer or declaring missing evidence. Ask only for that fact. Never use ask_human for clarification, choices, approval or secrets.";
+
+/** Only the bound offer for this round can authorize naming the information tool in guidance. */
+function groundedModel(
+  model: ModelPort,
+  guidance: GatewayCallRequest["messages"][number],
+): ModelPort {
+  return {
+    ...model,
+    call: (round, signal): Promise<NormalizedResponse> => {
+      const catalog = round.toolCatalog;
+      if (
+        catalog?.kind !== "bound" ||
+        !catalog.offered.toolRefs.some((ref) => ref.canonicalId === ASK_HUMAN_CHAT_TOOL_ID)
+      )
+        return model.call(round, signal);
+      const messages = round.messages.map((message) =>
+        message === guidance
+          ? { ...message, content: `${message.content} ${ASK_HUMAN_GUIDANCE}` }
+          : message,
+      );
+      return model.call({ ...round, messages }, signal);
+    },
+  };
+}
+
 /** Productive answers offer tools; citation repair only inserts markers through the same model port. */
 export async function callGroundedSynthesisModel(
   model: ModelPort,
@@ -326,15 +354,13 @@ export async function callGroundedSynthesisModel(
   }
   if (toolTurn === undefined) return model.call(request, signal);
   bindSentEvidence(toolTurn, options?.evidenceSources);
-  const messages = [
-    ...withFolderToolClause(request.messages, toolTurn),
-    {
-      role: "system" as const,
-      content: groundedToolTurnGuidance(toolTurn) + requirementCoverageNote(options?.coverage),
-    },
-  ];
+  const guidance = {
+    role: "system" as const,
+    content: groundedToolTurnGuidance(toolTurn) + requirementCoverageNote(options?.coverage),
+  };
+  const messages = [...withFolderToolClause(request.messages, toolTurn), guidance];
   const result = await toolTurn.call(
-    model,
+    groundedModel(model, guidance),
     { ...request, messages },
     signal,
     (response) => {

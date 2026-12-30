@@ -1,3 +1,8 @@
+import { callGroundedSynthesisModel } from "../grounded-plural-synthesis.js";
+import {
+  createGroundedSynthesisAttemptAdmission,
+  createGroundedSynthesisCallBudget,
+} from "../grounded-answer.js";
 import { CHAT_REVIEW_AUTHORITY_LOST } from "../chat-tool-turn-deadline.js";
 import { chatExecutionTime } from "./execution-clock.js";
 import {
@@ -342,10 +347,17 @@ it.each([
           const offered = request.toolCatalog;
           if (offered?.kind !== "bound") throw new Error("Missing tool offer.");
           expect(offered.projection.tools.map(({ alias }) => alias)).toContain(ASK_HUMAN_TOOL_NAME);
+          const instructions = request.messages.filter(({ role }) => role === "system");
+          expect(instructions.at(-1)?.content).toContain("call ask_human");
+          expect(instructions.at(-1)?.content).toContain("Never use ask_human for clarification");
           return Promise.resolve({ ...modelResponse(request, false), content: text });
         },
       };
-      const result = await turn.call(
+      const tracker = createGroundedSynthesisAttemptAdmission(createGroundedSynthesisCallBudget(), {
+        inputTokensMax: 4000,
+        outputTokensMax: 1000,
+      });
+      const result = await callGroundedSynthesisModel(
         turn.meter(model),
         {
           modelId: MODEL,
@@ -355,6 +367,8 @@ it.each([
           ],
         },
         signal,
+        tracker,
+        turn,
       );
       expect(result.content).toBe(text);
       expect(await product.store.cards({ surface: "chat", scopeId: message.chatId })).toEqual([]);
