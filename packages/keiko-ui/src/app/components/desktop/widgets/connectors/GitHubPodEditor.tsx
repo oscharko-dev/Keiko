@@ -27,7 +27,6 @@ import {
   useUnusedConnectionCleanup,
   type NewGitHubConnection,
 } from "./GitHubPodConnectionFields";
-import { ConnectorMessage } from "./ConnectorMessage";
 import { TextField } from "./TextField";
 import { GitHubRepositoryPicker, repositoryLabel } from "./GitHubRepositoryPicker";
 import {

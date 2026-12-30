@@ -635,16 +635,6 @@
       "count": 3
     }
   },
-  "src/app/components/desktop/widgets/cards/EditorDiffSurface.test.ts": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 3
-    }
-  },
-  "src/app/components/desktop/widgets/cards/EditorDiffSurface.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    }
-  },
   "src/app/components/desktop/widgets/cards/EditorEmptyState.tsx": {
     "max-lines-per-function": {
       "count": 1
