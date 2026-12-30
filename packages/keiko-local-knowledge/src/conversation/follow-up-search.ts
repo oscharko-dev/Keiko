@@ -78,14 +78,21 @@ function searchLine(text: string): string {
 
 /** A reply that is one line asking for a search, whatever its words: it is never an answer. */
 export function isFollowUpSearchShaped(text: string): boolean {
+  return requestedLine(text) !== undefined;
+}
+
+function requestedLine(text: string): string | undefined {
   const line = searchLine(text);
-  return !LINE_TERMINATOR.test(line) && SEARCH_SHAPED.test(line);
+  return !LINE_TERMINATOR.test(line) && SEARCH_SHAPED.test(line) ? line : undefined;
 }
 
 /** The search words of a reply that is exactly one `SEARCH:` line, or undefined. */
 export function parseFollowUpSearchRequest(text: string): string | undefined {
-  const line = searchLine(text);
-  if (LINE_TERMINATOR.test(line)) return undefined;
+  const line = requestedLine(text);
+  return line === undefined ? undefined : searchWords(line);
+}
+
+function searchWords(line: string): string | undefined {
   const unmarked = line.replace(/^(search\s*:)[*_]+/iu, "$1");
   const prefix = SEARCH_SHAPED.exec(unmarked)?.[0];
   if (prefix === undefined) return undefined;
@@ -359,8 +366,10 @@ async function nextStep(
   progress: FollowUpProgress,
   text: string,
 ): Promise<SearchStep | undefined> {
-  if (ports.aborted() || !isFollowUpSearchShaped(text)) return undefined;
-  const words = parseFollowUpSearchRequest(text);
+  if (ports.aborted()) return undefined;
+  const line = requestedLine(text);
+  if (line === undefined) return undefined;
+  const words = searchWords(line);
   if (words === undefined) return { stopped: "search-rejected", progress };
   return searchedFurther(ports, progress, words);
 }
