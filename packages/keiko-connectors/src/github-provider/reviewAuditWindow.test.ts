@@ -985,6 +985,46 @@ describe("windowed review audit", () => {
       return last as Record<string, number | boolean>;
     }
 
+    it.each([
+      ["2026-10-10T11:59:00Z", 401, 1],
+      ["unknown", 401, 1],
+      ["2026-10-10T11:59:00Z", 1301, 6],
+    ] as const)(
+      "checks a new pull after an unchanged page boundary at %s among %i rows after %i calls",
+      async (updated, count, calls) => {
+        const rows = Array.from({ length: count }, (_, index) => ({
+          number: index + 1,
+          author: "bob",
+          updated,
+        }));
+        const { tool, requested, observe } = setup({
+          rows: () => rows,
+          now: () => Date.UTC(2026, 9, 10, 12),
+        });
+        const args = { since: "2026-10-10", author: "alice", mergedOnly: true };
+        let result = await tool.execute(args, context);
+        for (let call = 1; call < calls; call += 1) {
+          requested.length = 0;
+          result = await tool.execute({ ...args, cursor: nextCursorOf(result) }, context);
+        }
+        expect(requested.filter((path) => path.includes("/pulls?"))).toHaveLength(
+          GITHUB_AUDIT_WINDOW_READS_PER_CALL,
+        );
+        rows.splice(GITHUB_AUDIT_LIST_PAGE_SIZE, 0, {
+          number: 9000,
+          author: "alice",
+          updated,
+          merged: "2026-10-10T11:58:00Z",
+        });
+        const rest = await drain(tool, args, nextCursorOf(result));
+        expect(windowOf(rest)).toMatchObject({ scanned: 1, pulls: 1, complete: true });
+        expect(observe).toHaveBeenLastCalledWith(
+          "window-correlation",
+          expect.objectContaining({ windowed: true, merged: 1, complete: true }),
+        );
+      },
+    );
+
     /** The page and index a cursor carries, without its token. */
     function positionOf(cursor: unknown): string | undefined {
       return typeof cursor === "string" ? /-(\d+-\d+)$/u.exec(cursor)?.[1] : undefined;
