@@ -64,9 +64,36 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
   return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
 }
 
+const MAPPED_WINDOWS = {
+  status: "ready",
+  error: null,
+  value: {
+    schemaVersion: "1",
+    requestedMode: "governed-assist",
+    deploymentCeiling: "supervised-coding",
+    effectiveMode: "governed-assist",
+    runtimeAvailable: true,
+    runtimeEvidenceClass: "platform-qualified",
+    selectableAgents: ["build"],
+    toolProfile: "mapped",
+  },
+} as const;
+
+const NATIVE_WINDOWS = {
+  ...MAPPED_WINDOWS,
+  value: { ...MAPPED_WINDOWS.value, toolProfile: "native", windowsNativeCommands: true },
+} as const;
+
 function status(
   run: Partial<CodingWorkbenchRuntimeSnapshot>,
-  extra: { readonly starting?: boolean; readonly showReadiness?: boolean } = {},
+  {
+    runtime,
+    ...extra
+  }: {
+    readonly runtime?: ReturnType<typeof createInitialCodingWorkbenchRuntimeState>["runtime"];
+    readonly starting?: boolean;
+    readonly showReadiness?: boolean;
+  } = {},
 ): React.JSX.Element {
   const value = {
     schemaVersion: "1",
@@ -76,8 +103,10 @@ function status(
     runId: "run-1",
     ...run,
   } as CodingWorkbenchRuntimeSnapshot;
+  const initial = createInitialCodingWorkbenchRuntimeState();
   const state = {
-    ...createInitialCodingWorkbenchRuntimeState(),
+    ...initial,
+    runtime: runtime ?? initial.runtime,
     run: { status: "ready", value, error: null } as const,
   };
   return <CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} {...extra} />;
@@ -417,12 +446,13 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
 
   it("waits while a new Start is pending and returns with the displayed run", async () => {
     const failed = { ...WINDOWS, state: "failed" } as const;
-    const { rerender } = render(status(failed));
+    const runtime = MAPPED_WINDOWS;
+    const { rerender } = render(status(failed, { runtime }));
     await screen.findByTestId(NOTICE);
-    rerender(status(failed, { starting: true }));
+    rerender(status(failed, { runtime, starting: true }));
     expect(screen.queryByTestId(NOTICE)).toBeNull();
     expect(screen.queryByTestId("coding-runtime-protection")).toBeNull();
-    rerender(status(failed));
+    rerender(status(failed, { runtime }));
     expect(await screen.findByTestId(NOTICE)).toBeVisible();
     await settled();
   });
@@ -437,6 +467,60 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
 });
 
 describe("native Windows project commands", () => {
+  it("shows one installation notice while a previous Windows run is still in view (N317)", async () => {
+    const history = { ...WINDOWS, state: "succeeded" } as const;
+    const view = render(
+      status(history, { runtime: { status: "loading", value: null, error: null } }),
+    );
+    await settled();
+    expect(keiko.requests).toEqual([]);
+    view.rerender(status(history, { runtime: NATIVE_WINDOWS }));
+    const notice = await screen.findByTestId(NOTICE);
+    expect(notice).toHaveAccessibleName("Commands run without a sandbox on Windows");
+    expect(notice).not.toHaveTextContent("keiko-runtime-supervisor.exe");
+    expect(screen.getByTestId("coding-runtime-protection")).toHaveTextContent(
+      "This run works without the Windows sandbox.",
+    );
+    fireEvent.click(closeButton());
+    for (const phase of ["idle", "loading", "unavailable", "error"] as const) {
+      view.rerender(status(history, { runtime: { status: phase, value: null, error: null } }));
+      await settled();
+      expect(screen.queryByTestId(NOTICE)).toBeNull();
+    }
+    view.rerender(status(CHOSEN, { runtime: NATIVE_WINDOWS }));
+    view.rerender(status(history, { runtime: NATIVE_WINDOWS }));
+    await settled();
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(keiko.requests).toEqual(["commands"]);
+  });
+
+  it("keeps a live run's actual failure visible even if readiness describes native commands", async () => {
+    render(status(WINDOWS, { runtime: NATIVE_WINDOWS }));
+    const notice = await screen.findByTestId(NOTICE);
+    expect(notice).toHaveAccessibleName("This run works without the Windows sandbox");
+    expect(keiko.requests).toEqual(["GET"]);
+  });
+
+  it("uses the German installation notice even with a stored Windows probe timeout", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    await loadLocaleMessages("de");
+    render(
+      <I18nProvider>
+        {status(
+          { ...WINDOWS, state: "failed", processGuardUnanswered: true },
+          { runtime: NATIVE_WINDOWS },
+        )}
+      </I18nProvider>,
+    );
+    const notice = await screen.findByTestId(NOTICE);
+    await waitFor(() =>
+      expect(notice).toHaveAccessibleName("Unter Windows laufen Befehle ohne Sandbox"),
+    );
+    expect(notice).toHaveTextContent("Rechten deines Windows-Kontos");
+    expect(notice).toHaveTextContent("wann Keiko um Freigabe fragt");
+    expect(keiko.requests).toEqual(["commands"]);
+  });
+
   it("keeps the mode and account explanation after the one-time notice closes", async () => {
     render(status(CHOSEN));
     const notice = await screen.findByTestId(NOTICE);

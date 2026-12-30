@@ -126,7 +126,10 @@ function feedWithBlankAgentMessage(): AvailableCodingSafeActivityFeed {
   };
 }
 
-function feedWithMarkdownAnswer(role: "assistant" | "user"): AvailableCodingSafeActivityFeed {
+function feedWithMarkdownAnswer(
+  role: "assistant" | "user",
+  text = "Uses **TypeScript `~6.0.3`**.\n\n- Read `package.json`",
+): AvailableCodingSafeActivityFeed {
   return {
     schemaVersion: "1",
     availability: "available",
@@ -143,7 +146,7 @@ function feedWithMarkdownAnswer(role: "assistant" | "user"): AvailableCodingSafe
             segments: [
               {
                 kind: "text",
-                text: "Uses **TypeScript `~6.0.3`**.\n\n- Read `package.json`",
+                text,
                 truncated: false,
               },
             ],
@@ -1435,6 +1438,20 @@ describe("CodingWorkbenchTimeline", () => {
 
     expect(container.querySelectorAll('[data-timeline-kind="message"]')).toHaveLength(1);
     expect(container).toHaveTextContent("Visible answer");
+  });
+
+  it("keeps a model's sandbox report in the answer, even when it resembles a notice (N317)", () => {
+    const report = "I could not find the sandbox. The command finished.";
+    const { container } = render(
+      <Timeline
+        events={[]}
+        activity={activityLike(feedWithMarkdownAnswer("assistant", report))}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    expect(container.querySelector('[data-message-role="assistant"]')).toHaveTextContent(report);
+    expect(container.querySelector('[data-message-origin="keiko"]')).toBeNull();
+    expect(screen.queryByTestId("coding-runtime-process-guard")).toBeNull();
   });
 
   it("renders assistant activity messages with the safe markdown renderer", () => {

@@ -11,6 +11,7 @@ import {
   OPENCODE_NATIVE_PROFILE_CONTEXT_ADDENDUM,
   OPENCODE_RESPONSE_LANGUAGE_RULE,
   openCodeNativeContextFacts,
+  openCodeNativeContextGuidance,
 } from "./opencodeNativeContext.js";
 import { createHash } from "node:crypto";
 
@@ -142,6 +143,11 @@ describe("native OpenCode context interface", () => {
     const guidance = (isolation?: "standalone" | "sandbox"): string =>
       createGeneratedOpenCodeV2Plugins("native", false, false, isolation).keiko_native_context ??
       "";
+    // N317: the installation notice belongs to the Workbench. Check the actual addendum
+    // and its binding in the generated plugin, independently of any provider or task text.
+    const windows = openCodeNativeContextGuidance("native-windows");
+    expect(guidance("standalone")).toContain(JSON.stringify(windows));
+    expect(windows).not.toMatch(/sandbox/iu);
     for (const command of ["npm.cmd", "npx.cmd"]) {
       expect(guidance("standalone")).toContain(command);
       expect(guidance()).not.toContain(command);
