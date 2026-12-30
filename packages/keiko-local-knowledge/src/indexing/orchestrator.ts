@@ -1962,7 +1962,7 @@ async function settleFailedFlush(
       const errors = fatal.length > 0 ? fatal : batch.errors;
       results.push({ ...own, errors, evidence: NO_GATEWAY_EVIDENCE });
     } else {
-      const result = await retryAlone(state, entry, flush, outage); // NOSONAR typescript:S9382 -- a batch-wide error of one document stops the calls for the rest
+      const result = await retryAlone(state, entry, flush, outage, vectors); // NOSONAR typescript:S9382 -- a batch-wide error of one document stops the calls for the rest
       results.push(result);
       fatal = result.errors.filter(isBatchWideError);
     }
@@ -1995,14 +1995,28 @@ async function retryAlone(
   entry: PendingEmbeddingDocument,
   flush: EmbeddingFlushInfo,
   outage: RetryOutage,
+  vectors: VectorsByDocument,
 ): Promise<EmbedDocumentResult> {
+  const stored = vectors.get(entry.documentId) ?? [];
   if (breakerReachedDuringRetries(outage)) {
-    return { ...NO_CHUNKS_EMBEDDED, errors: outage.errors, evidence: NO_GATEWAY_EVIDENCE };
+    return {
+      ...documentResultFrom(vectors, entry.documentId),
+      errors: outage.errors,
+      evidence: NO_GATEWAY_EVIDENCE,
+    };
   }
   const alone = { ...flush, isolationRetry: true };
-  const result = await embedDocumentChunks(state, entry.documentId, entry.chunks, alone);
+  const answered = new Set(stored.map((vector) => vector.chunkId));
+  const missing = entry.chunks.filter((chunk) => !answered.has(chunk.id));
+  const result = await embedDocumentChunks(state, entry.documentId, missing, alone);
+  // Only the isolated request is new evidence for the breaker. The shared one was counted already.
   noteRetryOutcome(outage, result);
-  return result;
+  const vectorCount = stored.length + result.vectorCount;
+  const lastChunkId =
+    vectorCount === entry.chunks.length
+      ? (entry.chunks.at(-1)?.id ?? null)
+      : (result.lastChunkId ?? lastChunkIdOfBatch(stored));
+  return { ...result, vectorCount, lastChunkId };
 }
 
 // The retries alone of one group, counted here so the breaker stops them before they settle

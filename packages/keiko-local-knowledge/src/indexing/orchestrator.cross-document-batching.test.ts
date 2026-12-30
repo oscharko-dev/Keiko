@@ -613,6 +613,31 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
         .map((line) => line.extra?.consecutiveTransientEmbedFailures);
     }
 
+    it("retries only the missing passages of a partly answered shared flush", async () => {
+      const retried: string[] = [];
+      const recorded = recordingAdapter((inputs) => {
+        if (inputs.length === 1) retried.push(...inputs);
+        if (inputs.length > 1 && inputs.some((input) => input.includes("LOST"))) {
+          return { ok: false, kind: "invalid-response" };
+        }
+        return undefined;
+      });
+      const run = await indexFiles(
+        {
+          "0-warm-up.txt": passages("warm-up", ["KEPT", "KEPT"]),
+          "a.txt": passages("long", ["KEPT", "KEPT", "LOST"]),
+          "b.txt": passages("short", ["LOST"]),
+        },
+        recorded.adapter,
+        slots,
+      );
+      expect(recorded.calls).toEqual([2, 2, 2, 1, 1]);
+      expect(retried.filter((input) => input.includes("LOST"))).toHaveLength(2);
+      expect(run.vectorsOf("a.txt")).toBe(3);
+      expect(run.vectorsOf("b.txt")).toBe(1);
+      expect(run.failedInJobRow).toBe(0);
+    });
+
     it.each([
       // [a1 a2] answered, [a3 b1] lost: the partly answered document settles first.
       { order: "before", long: ["KEPT", "KEPT", "LOST"], longName: "a", shortName: "b" },
