@@ -22,8 +22,9 @@ export const LARGEST_CANVAS_FACTOR = 1 / MIN_WORKSPACE_ZOOM;
 /** The part of the canvas that a screen shows through a view. */
 export function viewportOf(screen: CanvasSize, view: View): ViewportWorld {
   return {
-    x: -view.x / view.zoom,
-    y: -view.y / view.zoom,
+    // Subtracting from zero keeps an unmoved view at 0 and never at -0.
+    x: 0 - view.x / view.zoom,
+    y: 0 - view.y / view.zoom,
     w: screen.w / view.zoom,
     h: screen.h / view.zoom,
   };
