@@ -152,12 +152,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-cli/src/launcher.ts",
-      "owner": "writeAtomicExcl",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-cli/src/lifecycle.ts",
       "owner": "clearStaleShutdownRequest",
       "kind": "unregistered-catch",

@@ -194,7 +194,9 @@ describe("installed live runtime model catalog", (): void => {
     "keeps Chat configured while the Workbench reports %s",
     async (modelBlocker): Promise<void> => {
       const handler = await installedRuntimeHandler({ modelBlocker });
-      const profile = capturedApiRoute("/api/coding-sidecar/gateway/profile?modelId=e2e-chat-model");
+      const profile = capturedApiRoute(
+        "/api/coding-sidecar/gateway/profile?modelId=e2e-chat-model",
+      );
       const catalog = capturedApiRoute("/api/models?refresh=1");
       await handler(profile.route);
       await handler(catalog.route);

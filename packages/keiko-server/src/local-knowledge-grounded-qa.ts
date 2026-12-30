@@ -1954,9 +1954,12 @@ function answerOnlyReason(
 }
 
 // An unsuccessful last search takes priority over an earlier successful one.
-export function followUpSearchNotice(
-  { followUpSearch }: Pick<ScopedGroundedResult, "followUpSearch">,
-): Pick<LocalKnowledgeGroundedAnswer, "followUpSearchFailed" | "followUpSearchAddedPassages"> {
+export function followUpSearchNotice({
+  followUpSearch,
+}: Pick<ScopedGroundedResult, "followUpSearch">): Pick<
+  LocalKnowledgeGroundedAnswer,
+  "followUpSearchFailed" | "followUpSearchAddedPassages"
+> {
   if (followUpSearch?.outcome === "search-failed") return { followUpSearchFailed: true };
   return followUpSearch !== undefined && followUpSearch.addedReferenceCount > 0
     ? { followUpSearchAddedPassages: true }

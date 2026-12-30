@@ -98,7 +98,9 @@ describe("source deliveries of a buffered grounded request", () => {
 
   it("marks a second search for its own request without inventing a delivery", () => {
     const deps = { store: {} } as unknown as UiHandlerDeps;
-    const req = { headers: { [CHAT_MODEL_STATUS_KEY_HEADER]: STREAM_ID } } as IncomingMessage;
+    const req = {
+      headers: { [CHAT_MODEL_STATUS_KEY_HEADER]: STREAM_ID },
+    } as unknown as IncomingMessage;
     const active = withSourceDeliveryRequest(deps, { req, correlationId: undefined });
     const read = (): unknown => readBufferedChatModelStatus(deps.store, STREAM_ID);
     expect(read()).toEqual({ state: "waiting" });

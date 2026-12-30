@@ -152,10 +152,7 @@ describe.each(["en", "de"] as const)("Knowledge source refusal in %s", (locale) 
     const call = { ...failed.call, arguments: { view: "retrieve", query: "private query" } };
     const saved: ChatToolTranscript = {
       schemaVersion: 1,
-      exchanges: [
-        { call: { ...call, id: "first" } },
-        { ...failed, call },
-      ],
+      exchanges: [{ call: { ...call, id: "first" } }, { ...failed, call }],
     };
     const steps = chatProcessingSteps(saved, "completed", false);
     const { container } = render(

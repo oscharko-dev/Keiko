@@ -69,8 +69,9 @@ describe("server.diagnostic.failure activity log proof (#3532)", () => {
       readPersistedActivityLog(stateDir),
       "server.diagnostic.failure",
     );
-    expect(expectActivityLogProof("server.diagnostic.failure.activity-log-line", line ?? ""))
-      .toMatchObject({ correlationId: "edit-bridge-proof", code, errorKind });
+    expect(
+      expectActivityLogProof("server.diagnostic.failure.activity-log-line", line ?? ""),
+    ).toMatchObject({ correlationId: "edit-bridge-proof", code, errorKind });
   });
 
   it("keeps the failed edit operation in the support line without either file name", () => {

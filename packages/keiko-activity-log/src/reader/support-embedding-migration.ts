@@ -3,7 +3,7 @@ import { CURRENT_SUPPORT_REGISTRY } from "./support-registry.js";
 
 // The reader knows only these phases. A partial log is still useful, but a missing end never
 // implies success or failure. Each ordinal points back into this same ordered correlation.
-export interface EmbeddingMigrationStep {
+interface EmbeddingMigrationStep {
   readonly ordinal: number;
   readonly phase: string;
   readonly fields: Readonly<Record<string, string | number>>;
@@ -79,9 +79,7 @@ export function renderEmbeddingMigration(view: MigrationProjection): string | un
   return ["embeddingMigration:", ...view.embeddingMigration.map(describeStep)].join("\n");
 }
 
-export function embeddingMigrationFields(
-  lines: readonly ServerLogLineView[],
-): MigrationProjection {
+export function embeddingMigrationFields(lines: readonly ServerLogLineView[]): MigrationProjection {
   const steps: EmbeddingMigrationStep[] = [];
   for (const [index, line] of lines.entries()) {
     if (line.category !== "indexing") continue;

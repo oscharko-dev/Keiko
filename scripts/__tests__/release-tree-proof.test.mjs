@@ -129,7 +129,10 @@ describe("release qualifications proven on the publication commit", () => {
 
   it("finds the second qualification after a full page of checks", () => {
     const checks = [...firstPage(), check(CUSTOMER, 0)];
-    expect(proven(fakeGithub({ checks }))).toStrictEqual([CUSTOMER.releaseJob, BOUNDARY.releaseJob]);
+    expect(proven(fakeGithub({ checks }))).toStrictEqual([
+      CUSTOMER.releaseJob,
+      BOUNDARY.releaseJob,
+    ]);
   });
 
   it("refuses a second occurrence on the next page even when both were successful", () => {

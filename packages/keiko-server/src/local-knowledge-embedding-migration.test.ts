@@ -1058,9 +1058,7 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(inStore(tmp, (store) => listEmbeddingMigrationPods(store))).toEqual(pending);
     recoverEmbeddingMigrationAtStartup(changed, "corr-recover");
     recoverEmbeddingMigrationAtStartup(changed, "corr-recover-again");
-    const settlements = sink.events.filter(
-      (line) => line.op === "embedding-migration.pod-settled",
-    );
+    const settlements = sink.events.filter((line) => line.op === "embedding-migration.pod-settled");
     expect(settlements).toHaveLength(1);
     const before = statusOf(
       await handleGetEmbeddingMigration(ctx("GET", {}, "corr-status-after"), changed),

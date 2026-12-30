@@ -193,7 +193,9 @@ async function handleFoundationRoute(
   }
   if (pathname === "/api/coding-sidecar/gateway/profile") {
     const profile =
-      modelBlocker === undefined ? sourceProfile() : { status: "unavailable", reason: modelBlocker };
+      modelBlocker === undefined
+        ? sourceProfile()
+        : { status: "unavailable", reason: modelBlocker };
     await fulfillJson(route, profile);
     return true;
   }

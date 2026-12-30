@@ -61,7 +61,10 @@ function edit(root: string, actionId: string, paths: readonly string[]): EditorA
   };
 }
 
-function openRun(path: string, root: string): {
+function openRun(
+  path: string,
+  root: string,
+): {
   readonly ui: ReturnType<typeof buildUiStoreOverDatabase>;
   readonly owner: CodingRuntimeSnapshotStore;
   readonly bound: BoundWorkspaceView;
@@ -125,7 +128,10 @@ interface PreparedEdit {
   readonly apply: () => Promise<{ readonly status: string }>;
 }
 
-function edits(path: string, root: string): {
+function edits(
+  path: string,
+  root: string,
+): {
   readonly coordinator: CodingRuntimeEditorMutationLeaseCoordinator;
   readonly signal: AbortSignal;
   readonly owner: CodingRuntimeSnapshotStore;
@@ -173,7 +179,11 @@ function edits(path: string, root: string): {
       workspaceId: projectRuntimeAuthorityValue("workspace", privateWorkspaceId(workspaceId)),
       workspaceRootDigest: editorAgentWorkspaceRootDigest(root),
     });
-    const registration = { ...leaseRequest, requiresReview: false, mutationGuard: (): true => true };
+    const registration = {
+      ...leaseRequest,
+      requiresReview: false,
+      mutationGuard: (): true => true,
+    };
     expect(coordinator.register(registration)).toBe(true);
     return {
       receipt: coordinator.waitForMutation(leaseRequest, signal),

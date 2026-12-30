@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { createRepositoryCredentialRelay } from "../repository-relay/repositoryCredentialRelay.js";
-import { prepareNativeBuildSettings, type NativeBuildSettingsResult } from "./nativeBuildSettings.js";
+import {
+  prepareNativeBuildSettings,
+  type NativeBuildSettingsResult,
+} from "./nativeBuildSettings.js";
 
 const origin = "http://127.0.0.1:41999";
 
@@ -14,7 +17,9 @@ function prepare(
 ): { readonly result: NativeBuildSettingsResult; readonly root: string } {
   const root = mkdtempSync(join(tmpdir(), "keiko-uv-config-"));
   const runId = "run-uv-source";
-  const relay = createRepositoryCredentialRelay({ activityLog: () => ({ write: () => undefined }) });
+  const relay = createRepositoryCredentialRelay({
+    activityLog: () => ({ write: () => undefined }),
+  });
   onTestFinished(() => {
     relay.releaseRun(runId);
     rmSync(root, { recursive: true, force: true });

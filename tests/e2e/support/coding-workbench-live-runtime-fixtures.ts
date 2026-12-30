@@ -82,9 +82,9 @@ export function fulfillJson(route: Route, body: unknown): Promise<void> {
   });
 }
 
-export function modelCatalog(
-  blocker?: LiveRuntimeFixtureOptions["modelBlocker"],
-): { models: ModelCapability[] } {
+export function modelCatalog(blocker?: LiveRuntimeFixtureOptions["modelBlocker"]): {
+  models: ModelCapability[];
+} {
   // The missing connection is the Workbench's. Chat still needs a configured model,
   // otherwise the first-run gateway dialog prevents opening the Workbench.
   // This ready-runtime fixture simulates the current catalog probe as well as the source profile.

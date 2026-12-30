@@ -42,7 +42,10 @@ import {
 } from "./windowsProcessTable.js";
 
 import { ProcessTableHost } from "./windowsProcessTableHost.js";
-import { hasUnlinkedProcess, WindowsForeignProcessEvidence } from "./windowsForeignProcessEvidence.js";
+import {
+  hasUnlinkedProcess,
+  WindowsForeignProcessEvidence,
+} from "./windowsForeignProcessEvidence.js";
 
 export { parseProcessTable, type UnguardedProcessEntry } from "./windowsProcessTable.js";
 

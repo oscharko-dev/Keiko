@@ -1,7 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  validateCodingAppSessionChannelSnapshot,
-} from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
+import { validateCodingAppSessionChannelSnapshot } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { activeTaskFeed, paceWorkbenchActivity } from "./workbench-speed-stream.js";
 import { FIXTURE_RUN_ID } from "./coding-workbench-live-runtime-fixtures.js";
 
