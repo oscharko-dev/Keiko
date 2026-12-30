@@ -1,4 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { createOpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gateway.js";
+import { scriptedFunctionalPortable } from "./opencodeFunctionalHarness/_support.js";
+import { createProductionOpenCodeBackend } from "./productionOpenCodeBackend.js";
+import * as host from "./hostMemoryPressure.js";
 import { darwinMemoryPressure, readSysctl } from "./hostMemoryPressure.js";
 
 describe("macOS memory pressure", () => {
@@ -38,3 +46,48 @@ describe("macOS memory pressure", () => {
     });
   });
 });
+
+it.each(["darwin", "win32"] as const)(
+  "consults macOS pressure only on a Darwin host (%s)",
+  async (platform) => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-host-admission-"));
+    const original = Object.getOwnPropertyDescriptor(process, "platform");
+    if (original === undefined) throw new Error("Missing host platform");
+    const pressure = vi.spyOn(host, "darwinMemoryPressure").mockReturnValue("normal");
+    const available = vi.spyOn(process, "availableMemory").mockReturnValue(1);
+    const controller = new AbortController();
+    try {
+      const portable = scriptedFunctionalPortable(root);
+      Object.defineProperty(process, "platform", { value: platform });
+      const backend = createProductionOpenCodeBackend({
+        portable,
+        runtimeStateRoot: root,
+        gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
+        toolFacadeUrl: "http://127.0.0.1:1983/api/coding-sidecar/tool",
+        resolveGatewayRunMetadata: () => ({
+          maxPromptTokens: 128_000,
+          maxOutputTokens: 4_096,
+          maxInputMessages: 512,
+          maxRequestBytes: 1_048_576,
+        }),
+        runtimeEvidence: { observe: (): void => undefined },
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry(),
+        activityLog: createBufferedServerLogSink(),
+      });
+      const gate = backend.startupMemoryAdmission;
+      if (gate === undefined) throw new Error("Missing startup admission");
+      const start = gate.acquire("run-pressure", controller.signal);
+      controller.abort();
+      const release = await start;
+      release?.();
+      expect(pressure).toHaveBeenCalledTimes(platform === "darwin" ? 1 : 0);
+      expect(release !== undefined).toBe(platform === "darwin");
+    } finally {
+      Object.defineProperty(process, "platform", original);
+      controller.abort();
+      pressure.mockRestore();
+      available.mockRestore();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
