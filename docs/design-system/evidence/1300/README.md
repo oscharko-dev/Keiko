@@ -945,3 +945,10 @@ the browser manifest revision `061996cee`, the contract gained three optional in
 TypeScript emitted identical JavaScript for both revisions with comments removed. Each record now
 contains the contract digest and the revised list digest. The original captures and measurements
 retain their provenance under the input-list precedent in #4809. No producer ran for this update.
+
+## Lockfile closure and contract input — 2026-12-30 (#4887)
+
+A later change to the shared Node declarations moved the render closure in `package-lock.json`, and
+the merged `bff-wire.ts` carries the recall-evidence fields. All four producers were run again on
+these sources on Linux x64 with Node 26 and passed. The captures and records that run wrote are the
+committed ones.
