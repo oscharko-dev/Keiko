@@ -38,6 +38,13 @@ J02, J03, J04 and J06 share the Chromium model lifetime case. Its private instan
 against the same data directory. Each start checks the served shell against the installed package.
 The loopback model serves a paced reply so the case can cancel it and send another message.
 
+Run the Knowledge Pod migration separately with
+`npm run test:e2e:local-knowledge -- --grep @pod-migration` using its isolated server and corpus.
+Each of the English and German cases captures the per-Pod decision in light and dark
+mode, then submits the selection through the UI. Check all four `pod-migration-*.png`
+captures under the configured evidence root. The test checks the accepted request,
+the active model, the indexed document count and the return of the Chat action.
+
 For J39, start on a supported host with neither Docker nor Podman on the search path.
 Prepare the checkout with `npm ci` and `npm run build:packages` so the journey can read the
 host capability probe. Install Chromium with `npx playwright install chromium` on a fresh lab.
