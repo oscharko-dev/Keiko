@@ -6849,6 +6849,31 @@ function makeUnmergedStatus(mixed = false): GitRepositoryStatusResponse {
 }
 
 describe("GitClientWindow — unresolved conflict controls (#4445)", () => {
+  it.each([
+    ["git-error", "Could not read the sync state.", "alert"],
+    ["timeout", "Git took too long, so Keiko stopped.", "status"],
+  ] as const)(
+    "keeps conflict guidance separate from a %s summary",
+    async (reason, message, role) => {
+      const client = makeClient({
+        getStatus: vi.fn(async () => makeUnmergedStatus(true)),
+        getSummary: vi.fn(async () =>
+          makeSummary({ available: false, state: "unavailable", reason }),
+        ),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+      const sync = await screen.findByRole("button", { name: "Run sync: Resolve conflicts" });
+      expect(sync).toBeDisabled();
+      expect(await screen.findByText(message)).toHaveRole(role);
+      const guidance = document.getElementById(sync.getAttribute("aria-describedby") ?? "");
+      expect(guidance).toHaveRole("status");
+      await userEvent.click(screen.getByRole("button", { name: /^Retry: /u }));
+      await waitFor(() => expect(client.getSummary).toHaveBeenCalledTimes(2));
+      expect(client.syncPreview).not.toHaveBeenCalled();
+      expect(client.syncExecute).not.toHaveBeenCalled();
+    },
+  );
+
   it("blocks sync when the current status conflicts with an older clean summary", async () => {
     const client = makeClient({
       getStatus: vi.fn(async () => makeUnmergedStatus(true)),

@@ -99,7 +99,10 @@ export function deriveSyncView(
   t: OptionalWidgetTranslate = englishSyncTranslate,
   hasActiveConflicts = false,
 ): GitSyncView {
-  if (hasActiveConflicts) return conflictedSyncView(t);
+  if (hasActiveConflicts) {
+    // Conflicts own the action, but the independent summary still owns its failure.
+    return { ...conflictedSyncView(t), readFailed: summary?.reason === "git-error" };
+  }
   if (loading && summary === null) {
     return blockedView(t("gitClientWindow.sync.sync"), t("gitClientWindow.sync.checking"));
   }
@@ -292,8 +295,9 @@ export function SyncControl({
   const syncLabelId = useId();
   // A settled-but-failed outcome is a failure, not a status: it must not be announced with role=status
   // and must not be painted in the neutral colour just because the request itself did not throw.
-  const failed = error !== null || (outcome?.failed ?? view.readFailed ?? false);
   const message = syncMessage(view, outcome, error);
+  const failed =
+    error !== null || (outcome?.failed ?? (view.readFailed && message === summaryError));
   return (
     <div className={styles.cmpSync}>
       <Button
