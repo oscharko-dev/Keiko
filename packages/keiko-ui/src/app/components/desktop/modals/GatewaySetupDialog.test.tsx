@@ -630,7 +630,7 @@ describe("GatewaySetupDialog", () => {
 
     expect(screen.getByRole("button", { name: /^continue$/i })).toBeInTheDocument();
     expect(held).toHaveBeenCalledOnce();
-    expect(screen.getByRole("status")).toHaveTextContent(/Search model: None/u);
+    expect(screen.getByRole("status")).toHaveTextContent(/Search model: Needs setup/u);
   });
 
   const savedWith = (findings: object): Awaited<ReturnType<typeof setupGateway>> => ({
