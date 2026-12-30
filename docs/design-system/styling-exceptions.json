@@ -471,7 +471,6 @@
         ".acx-error",
         ".acx-field",
         ".acx-form",
-        ".acx-hint",
         ".acx-input",
         ".acx-input",
         ".acx-input[aria-invalid=\"true\"]",

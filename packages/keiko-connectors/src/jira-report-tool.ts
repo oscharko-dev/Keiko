@@ -111,6 +111,10 @@ export interface JiraReportToolDeps<Context extends ManagedMcpInvocationContext>
   readonly store: JiraReportStore;
   /** Binds a report to the Chat and authority that started it. */
   readonly owner: (context: Context) => string;
+  /** Trusted lifetime shared by calls of one Chat turn or Workbench run. */
+  readonly commentScope?: ((context: Context) => object) | undefined;
+  /** Server-side Chat request, never supplied by a tool call. */
+  readonly commentRequest?: ((context: Context) => string | undefined) | undefined;
   /** An explicit checker wins; otherwise the connection's template source feeds the check. */
   readonly checker?: JiraReportCheckerPort | undefined;
   /** Lists the Chat's requirement ids for `requirementsFromPods`; absent where no Pod can exist. */
@@ -430,6 +434,23 @@ function scopeDifferences(args: JiraReportArgs, session: JiraReportSession): rea
     .sort(compareCodePoints);
 }
 
+function reportCommentScope<Context extends ManagedMcpInvocationContext>(
+  deps: JiraReportToolDeps<Context>,
+  context: Context,
+): object {
+  return deps.commentScope?.(context) ?? context.signal;
+}
+
+// An expired session must still stop a write. Retain only the id until the turn ends.
+const REPORT_FOR_COMMENT = new WeakMap<object, string>();
+
+export function reportForComment<Context extends ManagedMcpInvocationContext>(
+  deps: JiraReportToolDeps<Context>,
+  context: Context,
+): string | undefined {
+  return REPORT_FOR_COMMENT.get(reportCommentScope(deps, context));
+}
+
 /** `jira.report`: start a report, resume one that is still reading, or page a finished one. */
 export async function executeJiraReportTool<Context extends ManagedMcpInvocationContext>(
   rawArgs: CatalogJsonObject,
@@ -467,5 +488,6 @@ export async function executeJiraReportTool<Context extends ManagedMcpInvocation
   const different = scopeDifferences(args, admitted);
   if (different.length > 0)
     return refuse(deps, context, "invalid-input", startedAt, different, CONTINUATION_HINT);
+  REPORT_FOR_COMMENT.set(reportCommentScope(deps, context), admitted.id);
   return runSession(admitted, args, context, connection, deps);
 }

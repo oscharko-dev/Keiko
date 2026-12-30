@@ -72,6 +72,7 @@
     ".github/workflows/release.yml:authorize",
     ".github/workflows/release.yml:mac-admission",
     ".github/workflows/release.yml:publish",
+    ".github/workflows/release.yml:qualify-customer-shape",
     ".github/workflows/release.yml:request",
     ".github/workflows/secret-scanning-queue.yml:triage-queue",
     ".github/workflows/sonar-dev-analysis.yml:analyze",
@@ -94,7 +95,7 @@
   "governedRuntimePins": {
     ".github/workflows/ci.yml": 22,
     ".github/workflows/e2e-extended.yml": 2,
-    ".github/workflows/release.yml": 4,
+    ".github/workflows/release.yml": 5,
     ".github/workflows/portable-assets.yml": 10,
     ".github/workflows/release-candidate.yml": 2,
     ".github/workflows/release-advance.yml": 1,

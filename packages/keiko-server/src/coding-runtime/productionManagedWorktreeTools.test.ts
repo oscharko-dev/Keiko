@@ -5125,8 +5125,10 @@ describe("production managed worktree tools", () => {
     const commitProposal: VerifiedCommitProposal = {
       binding: approvalRequiredResult,
       checked: {
+        checkout: DIGEST,
         runId: "run-1",
         candidate: {
+          checkout: DIGEST,
           head: { kind: "born", sha: approvalRequiredResult.parentSha },
           base: { kind: "born", sha: approvalRequiredResult.baseSha },
           stagedTreeDigest: approvalRequiredResult.stagedTreeDigest,

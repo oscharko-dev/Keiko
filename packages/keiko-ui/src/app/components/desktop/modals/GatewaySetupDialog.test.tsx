@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, checkGatewayCertificate, setupGateway } from "@/lib/api";
@@ -472,8 +472,7 @@ describe("GatewaySetupDialog", () => {
   // F-02 (review of #2847): the panels that remember observations about the gateway cannot see a
   // credential replacement — the safe config projection they read is credential-free, so nothing
   // about it changes when a key is rotated. The write is therefore announced, and it must be
-  // announced BEFORE the page reload the dialog schedules, because for that second the Settings
-  // panel is still mounted and still holding readiness verdicts about the replaced gateway.
+  // announced while the Settings panel still holds verdicts about the replaced gateway.
   it("announces the configuration update as soon as the write succeeded", async () => {
     vi.mocked(setupGateway).mockResolvedValueOnce({
       ok: true,
@@ -630,6 +629,7 @@ describe("GatewaySetupDialog", () => {
 
     expect(screen.getByRole("button", { name: /^continue$/i })).toBeInTheDocument();
     expect(held).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status")).toHaveTextContent(/Search model: None/u);
   });
 
   const savedWith = (findings: object): Awaited<ReturnType<typeof setupGateway>> => ({
@@ -651,33 +651,67 @@ describe("GatewaySetupDialog", () => {
     await userEvent.click(screen.getByRole("button", { name: /test & save/i }));
   }
 
-  it("reloads once on Continue, and not before, when setup has findings", async () => {
+  async function saveAcrossReloadDeadline(): Promise<void> {
+    fireEvent.change(screen.getByLabelText(/base url/i), {
+      target: { value: "https://llm-gateway.example.com/v1" },
+    });
+    fireEvent.change(screen.getByLabelText(/api token/i), { target: { value: "example-token" } });
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /test & save/i }));
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it.each([true, false])("waits for Continue with findings (editing %s)", async (editing) => {
     const reload = vi.fn();
     vi.stubGlobal("location", { ...window.location, reload });
     vi.mocked(setupGateway).mockResolvedValueOnce(
       savedWith({ unverifiedChatModelIds: ["silent-chat"] }),
     );
-    render(<GatewaySetupDialog />);
-    await saveGateway();
-    const continueButton = await screen.findByRole("button", { name: /^continue$/i });
-
-    // Longer than the reload a clean result waits for.
-    await new Promise((resolve) => window.setTimeout(resolve, 1_000));
+    render(<GatewaySetupDialog preserveExisting={editing} />);
+    await saveAcrossReloadDeadline();
+    const continueButton = screen.getByRole("button", { name: /^continue$/i });
     expect(reload).not.toHaveBeenCalled();
     await userEvent.click(continueButton);
     expect(reload).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
   });
 
-  it("reloads by itself when setup has no findings", async () => {
+  it("still reloads after a clean edit", async () => {
     const reload = vi.fn();
     vi.stubGlobal("location", { ...window.location, reload });
     vi.mocked(setupGateway).mockResolvedValueOnce(savedWith({}));
-    render(<GatewaySetupDialog />);
-    await saveGateway();
+    render(<GatewaySetupDialog preserveExisting />);
+    await saveAcrossReloadDeadline();
+    expect(reload).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+  });
 
-    await waitFor(() => expect(reload).toHaveBeenCalledOnce(), { timeout: 3_000 });
-    expect(screen.queryByRole("button", { name: /^continue$/i })).not.toBeInTheDocument();
+  it("keeps a clean first setup open with the verified roles until Continue", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    const held = vi.fn();
+    vi.mocked(setupGateway).mockResolvedValueOnce(
+      savedWith({ models: [modelCapability("chat"), modelCapability("indexer", "embedding")] }),
+    );
+    render(<GatewaySetupDialog onAwaitingContinue={held} />);
+    await saveAcrossReloadDeadline();
+
+    const result = screen.getByRole("status");
+    expect(result).toHaveTextContent(/Verified 1 workflow chat model: chat/u);
+    expect(result).toHaveTextContent(/Search model: indexer/u);
+    expect(result).toHaveTextContent(/Reranker: Off/u);
+    expect(held).toHaveBeenCalledOnce();
+    const next = screen.getByRole("button", { name: /^continue$/i });
+    expect(next).toHaveFocus();
+    expect(reload).not.toHaveBeenCalled();
+    await userEvent.click(next);
+    expect(reload).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
   });
 

@@ -58,6 +58,7 @@ export type EmbeddingMigrationPodErrorCode =
   | "chunk-text-unavailable"
   | "incomplete"
   | "changed-during-migration"
+  | "shadow-identity-mismatch"
   | "cancelled"
   | "interrupted"
   | "policy-denied"
@@ -689,6 +690,70 @@ function movePodOntoTarget(
   db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c });
 }
 
+// Match the three fields enforced by vectors_identity_bi before the first live row moves.
+// Only the rejected rows need another embedding. The others still belong to this target.
+function rejectMismatchedShadow(
+  db: Db,
+  capsuleId: KnowledgeCapsuleId,
+  identity: EmbeddingModelIdentity,
+): boolean {
+  const result = db
+    .prepare(
+      `DELETE FROM vectors_shadow WHERE capsule_id = :c AND (
+        embedding_model_provider <> :provider OR embedding_model_id <> :model
+        OR vector_dimensions <> :dimensions
+      )`,
+    )
+    .run({
+      c: String(capsuleId),
+      provider: identity.provider,
+      model: identity.modelId,
+      dimensions: identity.vectorDimensions,
+    });
+  return result.changes !== 0;
+}
+
+// Equal row counts can hide one missing chunk behind two vectors for a neighbour.
+// Remove all ambiguous copies so a retry embeds just the affected chunks. The
+// shadow's foreign keys check the source, document and chunk independently.
+function rejectInvalidChunkLinks(db: Db, capsuleId: KnowledgeCapsuleId): boolean {
+  const result = db
+    .prepare(
+      `DELETE FROM vectors_shadow AS shadow WHERE capsule_id = :c AND (
+        NOT EXISTS (
+          SELECT 1 FROM chunks AS chunk WHERE chunk.capsule_id = :c
+            AND chunk.id = shadow.chunk_id AND chunk.document_id = shadow.document_id
+            AND chunk.source_id = shadow.source_id
+        ) OR chunk_id IN (
+          SELECT chunk_id FROM vectors_shadow WHERE capsule_id = :c
+          GROUP BY chunk_id HAVING COUNT(*) > 1
+        )
+      )`,
+    )
+    .run({ c: String(capsuleId) });
+  return result.changes !== 0;
+}
+
+function readyToPublish(
+  store: KnowledgeStore,
+  pods: readonly EmbeddingMigrationPod[],
+  identity: EmbeddingModelIdentity,
+): boolean {
+  if (!pods.every((pod) => podIsReady(store._internal.db, pod))) return false;
+  let ready = true;
+  for (const pod of pods) {
+    if (pod.choice !== "reindex") continue;
+    if (rejectInvalidChunkLinks(store._internal.db, pod.capsuleId)) {
+      settlePod(store, pod, "pending", POD_CONTENT_CHANGED);
+      ready = false;
+    } else if (rejectMismatchedShadow(store._internal.db, pod.capsuleId, identity)) {
+      settlePod(store, pod, "failed", "shadow-identity-mismatch");
+      ready = false;
+    }
+  }
+  return ready;
+}
+
 function precheckCutover(
   store: KnowledgeStore,
 ):
@@ -703,7 +768,7 @@ function precheckCutover(
   if (pods.some((pod) => pod.choice === "reindex" && isPodBeingIndexed(pod.capsuleId))) {
     return { ok: false, reason: "pods-being-indexed" };
   }
-  const ready = pods.every((pod) => podIsReady(db, pod));
+  const ready = readyToPublish(store, pods, target.identity);
   return ready ? { ok: true, target } : { ok: false, reason: "pods-not-ready" };
 }
 
@@ -811,6 +876,12 @@ function publishReplacement(
   return inTransaction(db, (): PodIndexReplacement => {
     const code = replacementBlocked(store, replacement.modelEpoch);
     if (code !== undefined) return { ok: false, code };
+    if (
+      rejectInvalidChunkLinks(db, capsuleId) ||
+      rejectMismatchedShadow(db, capsuleId, replacement.identity)
+    ) {
+      return { ok: false, code: POD_INDEX_INCOMPLETE_CODE };
+    }
     const movedVectorCount = countRows(db, COUNT_SHADOW_SQL, capsuleId);
     movePodOntoTarget(db, capsuleId, replacement.identity, store._internal.now());
     // Without vectors now, so they are on record as failed even if this run does not read them.
@@ -830,7 +901,9 @@ export async function replacePodIndexModel(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   replacement: PodModelReplacement,
-  options: Omit<ReembedPodIntoShadowOptions, "ownsShadow">,
+  options: Omit<ReembedPodIntoShadowOptions, "ownsShadow"> & {
+    readonly requireAllDocuments?: boolean;
+  },
 ): Promise<PodIndexReplacement> {
   const ownsShadow = (): boolean => readEmbeddingMigrationTarget(store) === undefined;
   const dropShadow = (): void => {
@@ -853,6 +926,9 @@ export async function replacePodIndexModel(
     );
     const overtaken = replacementBlocked(store, replacement.modelEpoch);
     if (overtaken !== undefined) return { ok: false, code: overtaken };
+    if (options.requireAllDocuments === true && refused.documents.size > 0) {
+      return { ok: false, code: POD_INDEX_INCOMPLETE_CODE };
+    }
     const complete = round.ok && shadowIsComplete(store, capsuleId, refused.documents);
     if (!complete || options.signal?.aborted === true) {
       return { ok: false, code: replacementFailureCode(round, refused, options.signal) };

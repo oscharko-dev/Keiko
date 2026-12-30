@@ -50,6 +50,7 @@ export interface VerifiedCommitRunContext {
 }
 
 export interface VerifiedCommitFacts {
+  readonly checkout: string;
   /** The commit HEAD names, or the unborn branch whose first commit is a root commit (#4491). */
   readonly head: GitHeadState;
   /** The base the candidate is compared with; an unborn branch is its own base. */
@@ -68,6 +69,7 @@ export interface VerifiedCommitProposal {
   readonly expiresAtMs: number;
   /** The state whose red checks the commit is judged on, up to the ref update. */
   readonly checked: {
+    readonly checkout: string;
     readonly runId: string;
     readonly candidate: VerifiedCommitFacts;
     readonly editRevision: number | undefined;

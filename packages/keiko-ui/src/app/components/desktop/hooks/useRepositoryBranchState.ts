@@ -41,13 +41,13 @@ export interface RepositoryBranchState extends BranchReadState {
 }
 
 /** "unsafe-repository": the repository belongs to another account, so Git leaves it alone. */
-export type GitRefusal = "unsafe-repository" | "git-unreadable";
+export type GitRefusal = "git-error" | "unsafe-repository" | "git-unreadable";
 
 const EMPTY_BRANCHES: readonly GitBranchListEntry[] = [];
 
 const GIT_REFUSALS: Readonly<Record<string, GitRefusal>> = {
   "unsafe-repository": "unsafe-repository",
-  "git-error": "git-unreadable",
+  "git-error": "git-error",
   // Git found a repository around the folder, or gave no reason: neither says that there is none.
   "repository-root-outside-root": "git-unreadable",
   unknown: "git-unreadable",

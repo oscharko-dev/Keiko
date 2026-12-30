@@ -1827,6 +1827,10 @@
     "en": "Last used chat model",
     "de": "Zuletzt verwendetes Chat-Modell"
   },
+  "settings.models.searchModels": {
+    "en": "Configured search models",
+    "de": "Eingerichtete Suchmodelle"
+  },
   "settings.models.roleEmbedding": {
     "en": "Search model",
     "de": "Suchmodell"

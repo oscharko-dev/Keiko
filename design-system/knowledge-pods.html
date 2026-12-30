@@ -1517,26 +1517,27 @@
               the keyboard focus, files could not be picked and Open returned the shown folder. A
               whole top-level folder (home, its direct folders, a drive) or a folder with more than
               500 files asks once before it is added: a neutral hint “„Desktop“ ist ein ganzer
-              Hauptordner · Er enthält 40 Dateien. Sollen alle in diesen Pod?” with Cancel (focused)
-              and Add all; never red, nothing failed. It scrolls into sight whole where it would
-              open below the window's edge. A partial count keeps the same hint. For a folder called
-              Records the title is “Keiko could only check part of ‘Records’” /
+              Hauptordner · Den ganzen Ordner mit allen Unterordnern hinzufügen?“ with Cancel
+              (focused) and Add all; never red, nothing failed. It scrolls into sight whole where it
+              would open below the window's edge. A partial count keeps the same hint. For a folder
+              called Records the title is “Keiko could only check part of ‘Records’” /
               <span lang="de">„Keiko konnte ‚Records‘ nur teilweise prüfen“</span>. The count says
               “at least 1 file” / <span lang="de">„mindestens 1 Datei“</span> when only one file was
-              found. Change folder asks the same. Drag and drop is not offered: a browser hands over
-              file contents without their location, and a pod reads documents where they are. Path
-              entry appears only where no system dialog exists, inside the same card: one field
-              "Folder or file" with Add as the single step, while only some documents, display name
-              and code repository wait closed behind "More options". No raw path or code example as
-              a placeholder. On a pod that already has documents it stays closed behind the one Add
-              documents button and opens on demand. The field takes a folder or one file: a typed
-              file becomes the same single-file source the Files… dialog makes, and a credential
-              file (such as .env) is refused for both: the message says that a selected file is not
-              allowed, not that its folder is. A single file is listed by its own name, with its
-              folder and count as the second line; a name the person gave it stays. While the field,
-              the broad-folder question, a note or a problem is open, the add area takes the full
-              width under the Documents heading, so the description beside the button never shrinks
-              to a narrow column.
+              found. For a known top-level location the question appears before any count. For a
+              folder selected by size it shows the observed count. Change folder asks the same. Drag
+              and drop is not offered: a browser hands over file contents without their location,
+              and a pod reads documents where they are. Path entry appears only where no system
+              dialog exists, inside the same card: one field "Folder or file" with Add as the single
+              step, while only some documents, display name and code repository wait closed behind
+              "More options". No raw path or code example as a placeholder. On a pod that already
+              has documents it stays closed behind the one Add documents button and opens on demand.
+              The field takes a folder or one file: a typed file becomes the same single-file source
+              the Files… dialog makes, and a credential file (such as .env) is refused for both: the
+              message says that a selected file is not allowed, not that its folder is. A single
+              file is listed by its own name, with its folder and count as the second line; a name
+              the person gave it stays. While the field, the broad-folder question, a note or a
+              problem is open, the add area takes the full width under the Documents heading, so the
+              description beside the button never shrinks to a narrow column.
             </p>
           </div>
           <div>

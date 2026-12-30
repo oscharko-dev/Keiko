@@ -924,12 +924,18 @@ function parseStartRequest(body: unknown): EmbeddingMigrationStartRequest {
 // Every pod in the store needs exactly one choice; a choice for a pod that does not exist is
 // refused, so the cutover can never strand an undecided pod.
 function choicesRefusal(
-  store: KnowledgeStore,
+  status: EmbeddingMigrationStatusResponse,
   choices: readonly EmbeddingMigrationPodRequest[],
 ): AnsweredRefusal | undefined {
-  const known = new Set(listCapsules(store).map((capsule) => String(capsule.id)));
+  const known = new Map(status.pods.map((pod) => [pod.capsuleId, pod]));
   if (choices.some((choice) => !known.has(choice.capsuleId))) return "unknown-pod";
-  return choices.length === known.size ? undefined : "undecided-pods";
+  if (choices.length !== known.size) return "undecided-pods";
+  // As in the dialog, withdrawing permission invalidates a previous reindex choice.
+  const withdrawn = choices.some(
+    (choice) =>
+      choice.choice === "reindex" && known.get(choice.capsuleId)?.externalEmbeddingsDenied === true,
+  );
+  return withdrawn ? "undecided-pods" : undefined;
 }
 
 function applyChoices(
@@ -1082,7 +1088,7 @@ function startRefusal(
   ) {
     return { refusal: "target-changed" };
   }
-  const refusal = repairRefusal(status, choices) ?? choicesRefusal(env.store, choices);
+  const refusal = repairRefusal(status, choices) ?? choicesRefusal(status, choices);
   if (refusal !== undefined) return { refusal };
   const provider = targetProvider(deps, status.target.modelId);
   return provider === undefined ? { refusal: "no-central-model" } : { provider };
@@ -1100,7 +1106,7 @@ function lateRefusal(
   // A full re-index can move a pod left behind onto the active model meanwhile: a repair then
   // never deletes or re-embeds it on the strength of the stale dialog.
   const status = embeddingMigrationStatus(deps, env.store, env.dbPath, reservation.correlationId);
-  return repairRefusal(status, choices) ?? choicesRefusal(env.store, choices);
+  return repairRefusal(status, choices) ?? choicesRefusal(status, choices);
 }
 
 // The verified model must still be the central one, on the same endpoint: a configuration change

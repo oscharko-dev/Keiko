@@ -164,9 +164,13 @@ jobs:
     name: Qualify the selected npm runtimes on their native targets
     needs: [release-inputs, stage-npm-root]
     if: ${{ !cancelled() && needs.release-inputs.result == 'success' && needs.stage-npm-root.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+    # A ceiling only: each called job declares its own scopes. The two extra ones belong to the
+    # published audit, which this call skips but GitHub still checks before it starts anything.
     permissions:
       contents: read
       actions: read
+      attestations: read
+      pull-requests: read
     uses: ./.github/workflows/coding-workbench-customer-shape.yml
     with:
       qualify_npm_runtime: true

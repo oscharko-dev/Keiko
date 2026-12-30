@@ -1,7 +1,11 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse } from "postcss";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 
+import styles from "./PaneResizer.module.css";
 import { PaneResizer, paneResizerRatio, type PaneResizerProps } from "./PaneResizer";
 
 function renderResizer(overrides: Partial<PaneResizerProps> = {}): {
@@ -50,6 +54,28 @@ function boxAt(container: HTMLElement, rect: Partial<DOMRect>): void {
 }
 
 describe("PaneResizer", () => {
+  it.each(["vertical", "horizontal"] as const)(
+    "gives a %s divider a forced-colors focus outline",
+    (orientation) => {
+      const { separator } = renderResizer({ orientation, className: "caller" });
+      expect(separator).toHaveAttribute("aria-orientation", orientation);
+      expect(separator).toHaveClass("caller", styles.cmpPaneResizer ?? "missing");
+      const css = parse(readFileSync(join(import.meta.dirname, "PaneResizer.module.css"), "utf8"));
+      const focus: Record<string, string> = {};
+      css.walkAtRules("media", (media) => {
+        if (media.params !== "(forced-colors: active)") return;
+        media.walkRules((rule) => {
+          if (rule.selector !== ".cmpPaneResizer[aria-orientation]:focus-visible") return;
+          rule.walkDecls((decl) => {
+            focus[decl.prop] = decl.value;
+          });
+        });
+      });
+      expect(focus.outline).toBe("var(--focus-w) solid Highlight");
+      expect(focus["outline-offset"]).toBe("calc(-1 * var(--focus-w))");
+    },
+  );
+
   it("exposes the WAI-ARIA window-splitter values and stays clean under axe", async () => {
     const { separator } = renderResizer({ value: 33.6 });
     expect(separator.tagName).toBe("HR");

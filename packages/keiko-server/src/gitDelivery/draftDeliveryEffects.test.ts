@@ -127,7 +127,9 @@ describe("a change between the approval and the remote effect", () => {
         fixture.targetReason = "remote-drift";
       });
       duringExecutionRead(2, drifted);
-      expect(await execute(proposal)).toMatchObject({ record: { phase: "recovery-required" } });
+      expect(await execute(proposal)).toMatchObject({
+        record: { phase: "recovery-required", reason: "remote-drift" },
+      });
       expect(drifted).toHaveBeenCalledOnce();
       expect(fixture.pushCount).toBe(0);
     },
@@ -143,7 +145,9 @@ describe("a change between the approval and the remote effect", () => {
         fixture.targetReason = "remote-drift";
       });
       duringExecutionRead(2, drifted);
-      expect(await execute(proposal)).toMatchObject({ record: { phase: "recovery-required" } });
+      expect(await execute(proposal)).toMatchObject({
+        record: { phase: "recovery-required", reason: "remote-drift" },
+      });
       expect(drifted).toHaveBeenCalledOnce();
       expect(fixture.createCount).toBe(0);
     },

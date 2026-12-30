@@ -1195,6 +1195,7 @@ export interface CodingWorkbenchRuntimeRevertRequest {
   readonly requestId: string;
   readonly expectedRevision: number;
   readonly action: CodingWorkbenchRuntimeRevertAction;
+  readonly includePaths?: readonly string[] | undefined;
 }
 
 /** Upper bound on a revert file or line count; matches the approval-review count bound. */
@@ -1214,7 +1215,7 @@ export interface CodingWorkbenchRuntimeTurnFile {
 /**
  * Files of the newest turn that somebody besides the turn's own edits may have changed while it
  * ran: a command, an agent, another run or a program outside Keiko. Keiko cannot tell which, and an
- * undo takes them back as well, so the question before it names them. `count` is the whole number;
+ * undo leaves them alone unless the person explicitly selects them. `count` is the whole number;
  * `paths` leaves out those past the bound and those a list cannot show.
  */
 export interface CodingWorkbenchRuntimeUnattributedFiles {

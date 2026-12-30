@@ -45,7 +45,6 @@ import { persistConnectedContextEvidence } from "@oscharko-dev/keiko-evidence";
 import {
   readCappedRedactedCitationExcerpt,
   type CappedExcerpt,
-  capExcerpt,
   resolveScopeModelUsePolicy,
   runLocalKnowledgeRetrieval,
   type KnowledgeStore,
@@ -131,6 +130,7 @@ import {
 import { shortenedKnowledgeCapsules } from "./knowledge-retrieval-turn.js";
 import {
   ANSWER_PASSAGE_CHARS_MIN,
+  capPromptPassage,
   passagePromptLabel,
   shortenedAnswerIsGerman,
   SHORTENED_PASSAGES_PROMPT_RULE,
@@ -538,7 +538,7 @@ function connectorRerankInput(
   // The external reranker needs every preliminary candidate's text, but decrypting EVERY raw
   // candidate up front (up to maxLocalKnowledgeSources * topK, before the shared budget below has
   // truncated anything) is the cost this estimate removes: rank/truncate on the cheap proxy first,
-  // then hydrateConnectorSelections fills in real text for the survivors only.
+  // then only the survivors need their real text.
   const estimatedBytes = estimateConnectorExcerptBytes(reference, maxExcerptChars);
   if (estimatedBytes !== undefined) return { ...shared, redactedText: "", estimatedBytes };
   const excerpt = connectorRedactedText(store, reference, redact, maxExcerptChars);
@@ -635,37 +635,39 @@ function hydrateConnectorSelection(
   return {
     ...candidate,
     redactedText: excerpt.text,
-    bytes: Buffer.byteLength(excerpt.text, "utf8"),
     payload: { ...candidate.payload, shortened: excerpt.shortened },
   };
 }
 
-function hydrateConnectorSelections(
-  store: KnowledgeStore,
-  selected: readonly SelectedCandidate<HybridPayload>[],
-  redact: ExcerptRedactor,
-  maxExcerptChars: number,
-): readonly SelectedCandidate<HybridPayload>[] {
-  return selected.map((candidate) =>
-    hydrateConnectorSelection(store, candidate, redact, maxExcerptChars),
-  );
-}
-
-interface HybridRerankedSelection {
-  readonly selected: readonly SelectedCandidate<HybridPayload>[];
+interface HybridRerankedSelection<P = HybridPayload> {
+  readonly selected: readonly SelectedCandidate<P>[];
   readonly diagnostics: GroundedRerankerDiagnostics;
 }
 
-async function rerankHybridSelection(
-  ctx: HybridGroundedAskCtx,
-  preliminary: readonly SelectedCandidate<HybridPayload>[],
-  limits: ReturnType<typeof currentGroundingLimits>,
+export async function rerankHybridSelection<P>(
+  ctx: Pick<
+    HybridGroundedAskCtx,
+    "deps" | "content" | "signal" | "retrievalContent" | "assertEvidenceCurrent" | "correlationId"
+  >,
+  preliminary: readonly SelectedCandidate<P>[],
+  limits: Pick<
+    ReturnType<typeof currentGroundingLimits>,
+    "maxPromptReferences" | "hybridMaxExcerptBytes"
+  >,
   externalRerankingDenied: boolean,
-): Promise<HybridRerankedSelection> {
-  const result = await rerankSelection({
+  hydrate: (candidate: SelectedCandidate<P>) => SelectedCandidate<P>,
+): Promise<HybridRerankedSelection<P>> {
+  // Only hydrated passages may reach the reranker. Local-only selection defers
+  // reading until after top-N and continuity, then uses the same byte check.
+  const fit = (pool: readonly SelectedCandidate<P>[]): readonly SelectedCandidate<P>[] => {
+    ensureNotCancelled(ctx.signal);
+    ctx.assertEvidenceCurrent?.();
+    return withFinalMarkers(pool.map(hydrate), limits.hybridMaxExcerptBytes);
+  };
+  return rerankSelection<SelectedCandidate<P>>({
     deps: ctx.deps,
     query: ctx.retrievalContent ?? ctx.content,
-    candidates: preliminary,
+    candidates: externalRerankingDenied ? preliminary : fit(preliminary),
     documentFor: (candidate) => candidate.redactedText,
     topN: limits.maxPromptReferences,
     signal: ctx.signal,
@@ -678,8 +680,8 @@ async function rerankHybridSelection(
     applyScore: withModelRerankScore,
     fallbackMode: "slice-topN",
     requiredCandidateKey: (candidate) => candidate.continuityReferenceKey,
+    finalizeSelection: externalRerankingDenied ? fit : withFinalMarkers,
   });
-  return { selected: withFinalMarkers(result.selected), diagnostics: result.diagnostics };
 }
 
 function connectorsDenyExternalReranking(connectors: readonly RetrievedConnector[]): boolean {
@@ -1096,7 +1098,7 @@ function withPassageChars(
   return selected.map((candidate) => {
     if (!isConnectorCandidate(candidate) || candidate.redactedText.length <= passageChars)
       return candidate;
-    const cut = capExcerpt(candidate.redactedText, passageChars);
+    const cut = capPromptPassage(candidate.redactedText, passageChars);
     return {
       ...candidate,
       redactedText: cut.text,
@@ -2817,38 +2819,17 @@ async function selectHybridPromptCandidates(
     store,
     !externalRerankingDenied,
   );
-  // The external reranker below scores every preliminary candidate's TEXT, so any candidate whose
-  // hydration connectorRerankInput deferred to a cheap byte estimate must be filled in first —
-  // hydrateConnectorSelection is a no-op for candidates that were already eagerly hydrated. The
-  // policy-denied path skips this: it never calls the external reranker, so hydration stays
-  // deferred until the final prompt-sized `selected` below (unchanged from before).
-  const rerankable = externalRerankingDenied
-    ? preliminary
-    : hydrateConnectorSelections(
-        store,
-        preliminary,
-        providerExcerptRedactor(ctx.deps),
-        limits.maxExcerptChars,
-      );
-  const { selected, diagnostics } = await rerankHybridSelection(
+  const redact = providerExcerptRedactor(ctx.deps);
+  const result = await rerankHybridSelection(
     ctx,
-    rerankable,
+    preliminary,
     limits,
     externalRerankingDenied,
+    (candidate) => hydrateConnectorSelection(store, candidate, redact, limits.maxExcerptChars),
   );
   ensureNotCancelled(ctx.signal);
   ctx.assertEvidenceCurrent?.();
-  return {
-    selected: externalRerankingDenied
-      ? hydrateConnectorSelections(
-          store,
-          selected,
-          providerExcerptRedactor(ctx.deps),
-          limits.maxExcerptChars,
-        )
-      : selected,
-    diagnostics,
-  };
+  return result;
 }
 
 async function answerAndAssemble(

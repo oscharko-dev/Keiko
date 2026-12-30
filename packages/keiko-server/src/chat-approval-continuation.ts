@@ -1,3 +1,11 @@
+import {
+  pendingChatInformationExpiry,
+  retireStoppedChatInformation,
+} from "./ask-human/chat-lifecycle.js";
+import {
+  informationDeadlineReason,
+  CHAT_TURN_STOPPED_BY_PERSON,
+} from "./chat-tool-turn-deadline.js";
 import type { UiHandlerDeps } from "./deps.js";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
 import type { ChatMessage } from "./store/index.js";
@@ -9,8 +17,10 @@ import { isCurrentJiraChatWriteApproval } from "./atlassian/jiraChatWriteApprova
 import { sameWriteAction } from "./atlassian/chatWriteApprovalState.js";
 import {
   admitsChatReviewCaller,
+  chatApprovalContinuationIsLive,
   continuations,
   entriesFor,
+  expireContinuation,
   recordContinuation,
   recordResumedReview,
   recordStopRequest,
@@ -59,15 +69,20 @@ function isPendingJiraApproval(
     approval.expiresAt > Date.now()
   );
 }
-function pendingExpiry(deps: UiHandlerDeps, entry: Continuation): number | undefined {
+interface Expiry {
+  readonly expiresAt: number;
+  readonly information: boolean;
+}
+function pendingExpiry(deps: UiHandlerDeps, entry: Continuation): Expiry | undefined {
   if (!entry.live() || entry.controller.signal.aborted) return undefined;
   const message = deps.store.findMessageById(entry.message.id);
   if (message?.turnState !== "pending") return undefined;
   for (const exchange of message.toolTranscript?.exchanges ?? []) {
     const expiresAt = currentPendingExpiry(deps, entry, exchange.approval);
-    if (expiresAt !== undefined) return expiresAt;
+    if (expiresAt !== undefined) return { expiresAt, information: false };
   }
-  return undefined;
+  const expiresAt = pendingChatInformationExpiry(deps, message, entry.correlationId);
+  return expiresAt === undefined ? undefined : { expiresAt, information: true };
 }
 
 export interface ChatApprovalContinuation {
@@ -112,16 +127,17 @@ class ApprovalContinuation implements ChatApprovalContinuation {
   public retainOnClose(): boolean {
     if (this.entry === undefined) return false;
     try {
-      const expiresAt = pendingExpiry(this.deps, this.entry);
-      if (expiresAt === undefined) return false;
+      const pending = pendingExpiry(this.deps, this.entry);
+      if (!pending) return false;
+      const { expiresAt } = pending;
       recordContinuation(this.entry, "detached");
       const retained = this.entry;
       retained.expiresAt = expiresAt;
+      if (pending.information) retained.informationDeadline = informationDeadlineReason();
       // A held worker never keeps the process alive: shutdown must not wait for a review.
       this.expiryTimer = setTimeout(
         () => {
-          this.controller.abort("approval continuation expired");
-          recordContinuation(retained, "expired");
+          expireContinuation(retained);
         },
         Math.max(0, expiresAt - Date.now()),
       );
@@ -225,24 +241,30 @@ export async function handleCancelDesktopChat(
   const session = resolveAppSessionReadAuthority(deps, ctx.req);
   if (session === undefined)
     return { status: 404, body: errorBody("NOT_FOUND", "Chat turn not found.") };
-  const cancelled = cancelOwnedEntry(deps, session, identity);
+  const stopped = cancelOwnedEntry(deps, session, identity);
+  const correlationId = ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
   recordStopRequest(
-    ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
+    correlationId,
     identity.canonicalTurnRef,
-    cancelled,
+    stopped !== undefined,
     session.sessionId,
   );
-  return { status: 200, body: { cancelled } };
+  if (stopped !== undefined) await retireStoppedChatInformation(deps, stopped, correlationId);
+  return { status: 200, body: { cancelled: stopped !== undefined } };
 }
 function cancelOwnedEntry(
   deps: UiHandlerDeps,
   session: Parameters<typeof admitsChatReviewCaller>[1],
   identity: { readonly chatId: string; readonly canonicalTurnRef: string },
-): boolean {
+): ChatMessage | undefined {
   const entry = continuations.get(deps.store)?.get(identity.canonicalTurnRef);
-  if (entry?.message.chatId !== identity.chatId || !admitsChatReviewCaller(entry, session))
-    return false;
-  return cancelEntry(deps, entry, session);
+  if (
+    entry?.message.chatId !== identity.chatId ||
+    !admitsChatReviewCaller(entry, session) ||
+    !chatApprovalContinuationIsLive(deps.store, entry.message.id)
+  )
+    return undefined;
+  return cancelEntry(deps, entry, session) ? entry.message : undefined;
 }
 function cancelEntry(
   deps: UiHandlerDeps,
@@ -254,7 +276,7 @@ function cancelEntry(
     !entry.controller.signal.aborted;
   if (active) {
     recordResumedReview(entry, caller);
-    entry.controller.abort("human stopped Chat turn");
+    entry.controller.abort(CHAT_TURN_STOPPED_BY_PERSON);
     recordContinuation(entry, "cancelled");
   }
   return active;

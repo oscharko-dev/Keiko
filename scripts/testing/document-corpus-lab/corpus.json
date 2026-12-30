@@ -1,0 +1,654 @@
+{
+  "schemaVersion": 1,
+  "documents": [
+    {
+      "id": "irs-p17-2005",
+      "url": "https://www.irs.gov/pub/irs-prior/p17--2005.pdf",
+      "sha256": "f15d227d97cc428e5f12cb54e4208303342a537274b2459da9e88215b9c162e2",
+      "sizeBytes": 1970709,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["linearized", "plain-text-pdf"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a linearized 296-page book with a text layer; linearization only reorders objects, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 296 pages; 418090 text characters in the first 60 pages; 1 image XObject; linearization dictionary; no object streams; startxref table-ok"
+    },
+    {
+      "id": "pdfjs-prefilled-f1040",
+      "url": "https://raw.githubusercontent.com/mozilla/pdf.js/7204814331937410c6ba1b45f4fdc4c9aace24f9/test/pdfs/prefilled_f1040.pdf",
+      "sha256": "899edb271684d2451337e225268003324a583a7d3429e23efd69f1654adf9bf9",
+      "sizeBytes": 306416,
+      "licence": "Public domain, a US federal government form (IRS Form 1040); the sample entries were filled in by the pdf.js project",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["acroform", "linearized", "object-streams"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "an AcroForm with a static text layer; form fields do not hide the page text, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 2 pages; 9160 text characters in the first 60 pages; AcroForm with 1 top-level fields; linearization dictionary; object streams; startxref stream-ok"
+    },
+    {
+      "id": "epa-xfa-pathway-tool",
+      "url": "https://nepis.epa.gov/Exe/ZyPDF.cgi/P100KUFI.PDF?Dockey=P100KUFI.PDF",
+      "sha256": "87c882290189d9514101443c9df8cb218bdc48f183a5c603cc1a830b7e970762",
+      "sizeBytes": 2691752,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105): EPA publication EPA-420-B-14-063 (September 2014), written by the EPA Office of Transportation and Air Quality",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["xfa", "object-streams"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a dynamic XFA form: the fields live only in the XFA data, and the one static page carries a placeholder text (\"Please wait...\") in a text layer, which the PDF parser reads, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 1 page; 698 text characters in the first 60 pages; no top-level AcroForm fields; XFA in the AcroForm; NeedsRendering true; object streams; startxref stream-ok"
+    },
+    {
+      "id": "qpdf-user-password-r6-linearized",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/enc-XI-R6,V5,U=view,O=master.pdf",
+      "sha256": "96b9262bfacf1358c7a68ab46c11563677e858888950237fdac8f3a227210edf",
+      "sizeBytes": 15670,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["encrypted-user-password", "linearized", "object-streams"],
+      "expected": {
+        "outcome": "failed",
+        "cause": "DISCOVERY_FAILED:ENCRYPTED_DOCUMENT"
+      },
+      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a password-protected file as ENCRYPTED_DOCUMENT, apart from a parser that failed",
+      "verifiedBy": "pypdf 6.21.4 scan: encrypted, empty user password does not open; linearization dictionary; object streams; startxref stream-ok"
+    },
+    {
+      "id": "qpdf-user-password-r6",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/enc-XI-R6,V5,U=wwwww,O=wwwww.pdf",
+      "sha256": "94ce7ecade61858c0c0cf8b20b92fdf639550a50aa5a1b6bde767d713544e376",
+      "sizeBytes": 13642,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["encrypted-user-password", "object-streams"],
+      "expected": {
+        "outcome": "failed",
+        "cause": "DISCOVERY_FAILED:ENCRYPTED_DOCUMENT"
+      },
+      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a password-protected file as ENCRYPTED_DOCUMENT, apart from a parser that failed",
+      "verifiedBy": "pypdf 6.21.4 scan: encrypted, empty user password does not open; object streams; startxref stream-ok"
+    },
+    {
+      "id": "qpdf-user-password-40-bit",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/encrypted-40-bit-R3.pdf",
+      "sha256": "221b17165d2c807500165c7890f6f8f355b6cf62ecdb430d9bae71cec17b8369",
+      "sizeBytes": 1041,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["encrypted-user-password"],
+      "expected": {
+        "outcome": "failed",
+        "cause": "DISCOVERY_FAILED:ENCRYPTED_DOCUMENT"
+      },
+      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a password-protected file as ENCRYPTED_DOCUMENT, apart from a parser that failed",
+      "verifiedBy": "pypdf 6.21.4 scan: encrypted, empty user password does not open; startxref table-ok"
+    },
+    {
+      "id": "qpdf-owner-password-r6",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/enc-XI-R6,V5,O=master.pdf",
+      "sha256": "63c99503fc9c6b44c47df124ce040d005e26d2c5d8d0999ad59c48b31a426863",
+      "sizeBytes": 10933,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["encrypted-owner-password-only", "object-streams"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "AES-256 with an owner password only: the empty user password opens it, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: encrypted, empty user password opens; 30 pages; 260 text characters in the first 60 pages; object streams; startxref stream-ok"
+    },
+    {
+      "id": "qpdf-owner-password-aes128",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/V4-aes.pdf",
+      "sha256": "1d8a812844b8d8c7ba085a627eb3b7ab52aa651c6143ca07315084220a113240",
+      "sizeBytes": 16474,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["encrypted-owner-password-only"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "AES-128 with an owner password only: the empty user password opens it, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: encrypted, empty user password opens; 30 pages; 260 text characters in the first 60 pages; startxref table-ok"
+    },
+    {
+      "id": "qpdf-owner-password-rc4",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/V4.pdf",
+      "sha256": "d82598d67a99b412c19f3a841a23b69bb74c4e4db716ed21f4f61b90ee7d05e7",
+      "sizeBytes": 14781,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["encrypted-owner-password-only"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "RC4 with an owner password only: the empty user password opens it, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: encrypted, empty user password opens; 30 pages; 260 text characters in the first 60 pages; startxref table-ok"
+    },
+    {
+      "id": "qpdf-linearized",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/c-linearized.pdf",
+      "sha256": "135cee6bd018c06d40c8c46c4a0230b2799adb90f502e214a347b3855039a24e",
+      "sizeBytes": 11325,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["linearized", "object-streams"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "linearized with object streams; both only change how objects are stored, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 30 pages; 260 text characters in the first 60 pages; linearization dictionary; object streams; startxref stream-ok"
+    },
+    {
+      "id": "qpdf-xref-stream",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/compress-objstm-xref.pdf",
+      "sha256": "7aa4aea24328616ce247cc4132efa3b8f53d2844179d17b51383f8771d2de358",
+      "sizeBytes": 743,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["object-streams"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "objects and the cross-reference table compressed into streams; the text stays readable, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 1 page; 6 text characters in the first 60 pages; object streams; startxref stream-ok"
+    },
+    {
+      "id": "qpdf-rotated-pages",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/rotated.pdf",
+      "sha256": "698f6e15b2ac77e17a9677977ac1b4d657d1c7c29fde69cd46f4702ecf19c911",
+      "sizeBytes": 7319,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["rotated-pages"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "20 pages, 11 of them rotated by 90, 180 or 270 degrees, all with a text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 20 pages; 311 text characters in the first 60 pages; 11 rotated pages; startxref table-ok"
+    },
+    {
+      "id": "qpdf-bad-xref-entry",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/bad-xref-entry.pdf",
+      "sha256": "1d3b6ed9362c92c3f24f6ee7650e1768387204b1bbb66327a4eba226ce801bb4",
+      "sizeBytes": 1113,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["broken-xref"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a wrong offset in one cross-reference entry; a reader that rebuilds the table recovers the page (an independent reader does), so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 1 page; 6 text characters in the first 60 pages; startxref table-ok; byte check: 1 of 7 in-use cross-reference entries points at no object"
+    },
+    {
+      "id": "qpdf-xref-loop",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/append-xref-loop.pdf",
+      "sha256": "7c67daccc433f574fbaf815d0d376cc79f40f95082ef1b231af436e9f7d27091",
+      "sizeBytes": 17370,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["broken-xref"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "an appended cross-reference section whose /Prev chain loops; a reader that refuses the loop and rebuilds recovers the pages (an independent reader does), so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 30 pages; 264 text characters in the first 60 pages; startxref table-ok; byte check: the trailers of the sections at 13801 and 16940 name themselves as /Prev, so the chain loops"
+    },
+    {
+      "id": "qpdf-bad-xref",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/bad-xref.pdf",
+      "sha256": "5895dfedf978f600b12e29643617dbb111869b60526d957878e349571e1467d1",
+      "sizeBytes": 819,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["broken-xref"],
+      "expected": {
+        "outcome": "undecided"
+      },
+      "rationale": "the cross-reference table is broken and an independent reader cannot open the file at all; whether a rebuilding reader recovers any text is open",
+      "verifiedBy": "pypdf 6.21.4 scan: pypdf cannot open it (PdfReadError); startxref table-ok; strict parse fails"
+    },
+    {
+      "id": "qpdf-field-types",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/field-types.pdf",
+      "sha256": "94e367a11f60bae31a430d7426d2c9ebd27363191622ed863ff88f3b151191f1",
+      "sizeBytes": 66773,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["acroform"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "an AcroForm with eleven field types and a static text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 1 page; 202 text characters in the first 60 pages; AcroForm with 11 top-level fields; startxref table-ok"
+    },
+    {
+      "id": "qpdf-fields-two-pages",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/fields-two-pages.pdf",
+      "sha256": "359810e6da7852e9bee7532b47293a44ae4f6a8a8f1a83140b334c77452c11c2",
+      "sizeBytes": 42592,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["acroform"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "an AcroForm spread over two pages with a static text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 2 pages; 461 text characters in the first 60 pages; AcroForm with 14 top-level fields; startxref table-ok"
+    },
+    {
+      "id": "nasa-docx-h4rg-21319",
+      "url": "https://ntrs.nasa.gov/api/citations/20205004300/downloads/WFIRST_Report_Acceptance_Test_H4RG_21319_v2.docx",
+      "sha256": "01be277aab9f57304cfa0da94d153a0292069c9e49d55bbc2bb983faf62d054c",
+      "sizeBytes": 9393748,
+      "licence": "Public domain, a NASA work of the US federal government; NTRS copyright determination GOV_PUBLIC_USE_PERMITTED, no third-party material declared",
+      "termsUrl": "https://ntrs.nasa.gov/citations/20205004300",
+      "properties": ["large-docx"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a 9 MB detector test report with many figures; a large Office file within the product limits (1 GiB raw, 256 MiB extracted text), so it indexes",
+      "verifiedBy": "ZIP listing: word/document.xml present, 34 media parts; inflated word/document.xml under 1 MiB (parser cap 16 MiB): large by its figures, small text"
+    },
+    {
+      "id": "nasa-docx-h4rg-20828",
+      "url": "https://ntrs.nasa.gov/api/citations/20205004278/downloads/WFIRST_Report_Acceptance_Test_H4RG_20828_v2.docx",
+      "sha256": "5f8d4d0deaccb5ccd110b33d8f2a1ada987de1b4342912ad2d95f380e8089ec0",
+      "sizeBytes": 8872591,
+      "licence": "Public domain, a NASA work of the US federal government; NTRS copyright determination GOV_PUBLIC_USE_PERMITTED, no third-party material declared",
+      "termsUrl": "https://ntrs.nasa.gov/citations/20205004278",
+      "properties": ["large-docx"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a 9 MB report of the same series; a large Office file within the product limits (1 GiB raw, 256 MiB extracted text), so it indexes",
+      "verifiedBy": "ZIP listing: word/document.xml present, 40 media parts; inflated word/document.xml under 1 MiB (parser cap 16 MiB): large by its figures, small text"
+    },
+    {
+      "id": "uk-xlsx-iod2025-indicators",
+      "url": "https://assets.publishing.service.gov.uk/media/691dec012c6b98ecdbc500d4/File_8_IoD2025_Underlying_Indicators.xlsx",
+      "sha256": "cbc9ba7072bd4afb1f90897a872210ada7f20165fe400ef40d9417c238fb6ae0",
+      "sizeBytes": 14500506,
+      "licence": "Open Government Licence v3.0 (UK Crown copyright)",
+      "termsUrl": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+      "properties": ["large-xlsx"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a 14 MB statistics workbook; a large Office file within the product limits (1 GiB raw, 256 MiB extracted text), so it indexes",
+      "verifiedBy": "ZIP listing: 8 worksheets, 0 media parts; inflated XML 104 MiB in all, largest sheet 22 MiB (parser caps 32 MiB per sheet, 256 MiB in all)"
+    },
+    {
+      "id": "uk-xlsx-iod2019-indicators",
+      "url": "https://assets.publishing.service.gov.uk/media/5d8b3cd740f0b609909b590a/File_8_-_IoD2019_Underlying_Indicators.xlsx",
+      "sha256": "50feffcc05b640e18dfcd2f7159692cd2dbd13cd8a80ef77c6981551b7e90cb5",
+      "sizeBytes": 11092401,
+      "licence": "Open Government Licence v3.0 (UK Crown copyright)",
+      "termsUrl": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+      "properties": ["large-xlsx"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "an 11 MB statistics workbook; a large Office file within the product limits (1 GiB raw, 256 MiB extracted text), so it indexes",
+      "verifiedBy": "ZIP listing: 7 worksheets, 1 media part; inflated XML 71 MiB in all, largest sheet 18 MiB (parser caps 32 MiB per sheet, 256 MiB in all)"
+    },
+    {
+      "id": "nasa-pptx-gmat-training",
+      "url": "https://ntrs.nasa.gov/api/citations/20250002235/downloads/GMAT_Training_Slides_2023.pptx",
+      "sha256": "f5c11ef2580868111118d32facd6564721dff6dc0eced57363ef630825fc640e",
+      "sizeBytes": 23757882,
+      "licence": "Public use permitted: NTRS copyright determination PUBLIC_USE_PERMITTED, distribution PUBLIC, no third-party material declared; written by NASA contractors, so not by itself a work of the US federal government",
+      "termsUrl": "https://ntrs.nasa.gov/citations/20250002235",
+      "properties": ["large-pptx"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a 24 MB training deck; a large Office file within the product limits (1 GiB raw, 256 MiB extracted text), so it indexes",
+      "verifiedBy": "ZIP listing: 376 slides, 221 media parts; inflated XML 3 MiB in all, no part over 1 MiB (parser caps 16 MiB per part, 128 MiB per package)"
+    },
+    {
+      "id": "nasa-pptx-swift-study",
+      "url": "https://ntrs.nasa.gov/api/citations/20230015920/downloads/SWIFT_Study_Products_no_copyrights.pptx",
+      "sha256": "cb802ade5344277ea1f1ff8bbb5357c10c7b200a7381fb5b52eb621a52dcce3f",
+      "sizeBytes": 30435407,
+      "licence": "Public use permitted: NTRS copyright determination PUBLIC_USE_PERMITTED, distribution PUBLIC, no third-party material declared; written by NASA and contractor staff together",
+      "termsUrl": "https://ntrs.nasa.gov/citations/20230015920",
+      "properties": ["large-pptx"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a 30 MB study deck; a large Office file within the product limits (1 GiB raw, 256 MiB extracted text), so it indexes",
+      "verifiedBy": "ZIP listing: 137 slides, 113 media parts; inflated XML 2 MiB in all, no part over 1 MiB (parser caps 16 MiB per part, 128 MiB per package)"
+    },
+    {
+      "id": "irs-p17-russian-2023",
+      "url": "https://www.irs.gov/pub/irs-prior/p17ru--2023.pdf",
+      "sha256": "415b77553565fb192b0fcc7a140eca1fe1dd6ca964292115f76441a9631f0e87",
+      "sizeBytes": 3258190,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["multilingual-cyrillic", "repeated-headings", "plain-text-pdf"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "174 pages of Russian with a Cyrillic text layer; its outline repeats the heading «Введение» (Introduction) under 15 chapters, the #4834 shape with non-ASCII text in the document itself; the product finds sections by its own layout heading detection, not the outline, which public exports do not show, so the indexed outcome is what is judged; since #4834 repeated section paths are kept apart, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 174 pages; 460631 text characters in the first 60 pages; scripts: cyrillic 347127; linearization dictionary; object streams; startxref stream-ok; outline: 123 titles, «Введение» 15 times"
+    },
+    {
+      "id": "census-guide-ukrainian",
+      "url": "https://www2.census.gov/programs-surveys/decennial/2020/resources/language-materials/guides/Ukrainian-Guide.pdf",
+      "sha256": "4062481397ed88a4550bdf63be419fac2613b6f9b740d9d66f409ae47fa01ef2",
+      "sizeBytes": 1716544,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["multilingual-cyrillic"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "an eight-page Ukrainian guide with a Cyrillic text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 8 pages; 11582 text characters in the first 60 pages; scripts: cyrillic 7108; 13 image XObjects; linearization dictionary; object streams; startxref table-ok"
+    },
+    {
+      "id": "census-guide-russian",
+      "url": "https://www2.census.gov/programs-surveys/decennial/2020/resources/language-materials/guides/Russian-Guide.pdf",
+      "sha256": "3ea473279ae2762d40bdea8ee0821e5df3c5172998bb3df32f37859da143ec8a",
+      "sizeBytes": 1723385,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["multilingual-cyrillic"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a Russian guide with a Cyrillic text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 8 pages; 12488 text characters in the first 60 pages; scripts: cyrillic 8027; 13 image XObjects; linearization dictionary; object streams; startxref table-ok"
+    },
+    {
+      "id": "uk-maib-leaflet-ukrainian",
+      "url": "https://assets.publishing.service.gov.uk/media/61c064c1e90e070449d4a036/2021-WitnessesLeaflet-UKR.pdf",
+      "sha256": "640acd735c4efe33216f34f13eb9bface11d01b25d98b074be2857804280e76c",
+      "sizeBytes": 267792,
+      "licence": "Open Government Licence v3.0 (UK Crown copyright)",
+      "termsUrl": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+      "properties": ["multilingual-cyrillic"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a Ukrainian leaflet with a Cyrillic text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 2 pages; 9355 text characters in the first 60 pages; scripts: cyrillic 7250; linearization dictionary; startxref table-ok"
+    },
+    {
+      "id": "census-language-id-card",
+      "url": "https://www2.census.gov/programs-surveys/decennial/2020/resources/language-materials/language-identification-card_D-ID.pdf",
+      "sha256": "812a007e97a374f765060f2d95eb95e5de2a5c6144774d452ae3857b121484d5",
+      "sizeBytes": 1077857,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["mixed-scripts"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "one card with Latin, Cyrillic, Indic, Arabic, Hebrew, CJK, Greek, Ethiopic, Armenian, Lao, Thai and Khmer in its text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 6 pages; 11853 text characters in the first 60 pages; scripts: cyrillic 839, greek 161, arabic 460, hebrew 295, cjk 346, devanagari 4, thai 154; linearization dictionary; object streams; startxref stream-ok"
+    },
+    {
+      "id": "irs-schedule-lep-2024",
+      "url": "https://www.irs.gov/pub/irs-prior/f1040lep--2024.pdf",
+      "sha256": "8234fbbc829430f2421b80dfe767b31ef971ab3c9af2d21aa5068062e95adbe9",
+      "sizeBytes": 190961,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["mixed-scripts", "acroform", "xfa"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a fillable form whose text layer names languages in their own scripts, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 2 pages; 5092 text characters in the first 60 pages; scripts: cyrillic 6, arabic 6, cjk 14; AcroForm with 1 top-level fields; XFA in the AcroForm; linearization dictionary; object streams; startxref stream-ok"
+    },
+    {
+      "id": "govinfo-cna-manual-2010",
+      "url": "https://www.govinfo.gov/content/pkg/GOVPUB-S-PURL-gpo187/pdf/GOVPUB-S-PURL-gpo187.pdf",
+      "sha256": "ad1cc05f54ed016a5a1c3afdc1918cd817e695a82c22efbe4bdad5f823da2943",
+      "sizeBytes": 3507082,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["repeated-headings"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "the same statement heading repeats once under each language version (the #4834 shape in the document's own text, counted by line); the product finds sections by its own layout heading detection, which public exports do not show, so the indexed outcome is what is judged; since #4834 repeated section paths are kept apart, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 144 pages; 193246 text characters in the first 60 pages; AcroForm with 1 top-level fields; 3 image XObjects; linearization dictionary; object streams; startxref table-ok; line count: the heading \"For All Foreign Nationals Except Those from\" appears 18 times and \"Mandatory Notification Countries\" 29 times"
+    },
+    {
+      "id": "nara-scan-124-10200-10218",
+      "url": "https://www.archives.gov/files/research/jfk/releases/2025/0318/124-10200-10218.pdf",
+      "sha256": "85772cb1aec4959092e99d2e56f73829744edc1c3c0604d8ff9adca262cf9d46",
+      "sizeBytes": 1321777,
+      "licence": "Public domain, a US federal record released by the National Archives, whose reproduction guidance says that government records are in general in the public domain and may be freely used",
+      "termsUrl": "https://www.archives.gov/faqs",
+      "properties": ["image-only-pages"],
+      "expected": {
+        "outcome": "skipped-unsupported"
+      },
+      "rationale": "22 scanned pages, each one image, no fonts and no text layer; with OCR off the product has no text and reports it as unsupported",
+      "verifiedBy": "pypdf 6.21.4 scan: 22 pages; 0 text characters in the first 60 pages; 22 image XObjects; linearization dictionary; object streams; startxref stream-ok"
+    },
+    {
+      "id": "nara-scan-104-10004-10143",
+      "url": "https://www.archives.gov/files/research/jfk/releases/2025/0318/104-10004-10143.pdf",
+      "sha256": "6998a39c4cc2f537750edbbc49cd0dee1457ba0f3695c9c7a61985d441499b39",
+      "sizeBytes": 415346,
+      "licence": "Public domain, a US federal record released by the National Archives, whose reproduction guidance says that government records are in general in the public domain and may be freely used",
+      "termsUrl": "https://www.archives.gov/faqs",
+      "properties": ["image-only-pages"],
+      "expected": {
+        "outcome": "skipped-unsupported"
+      },
+      "rationale": "two scanned pages without a text layer; with OCR off it is reported as unsupported",
+      "verifiedBy": "pypdf 6.21.4 scan: 2 pages; 0 text characters in the first 60 pages; 2 image XObjects; startxref stream-ok"
+    },
+    {
+      "id": "irs-f1040-2023",
+      "url": "https://www.irs.gov/pub/irs-prior/f1040--2023.pdf",
+      "sha256": "a410ce39e1f9b75ab3ddd8c314b9e7dce022ed6e3aebde5418a58b88f1e0213c",
+      "sizeBytes": 160747,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["acroform", "xfa"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a real federal form with 152 AcroForm fields and a static text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 2 pages; 8288 text characters in the first 60 pages; AcroForm with 1 top-level fields; XFA in the AcroForm; linearization dictionary; object streams; startxref stream-ok"
+    },
+    {
+      "id": "irs-fw4-2024",
+      "url": "https://www.irs.gov/pub/irs-prior/fw4--2024.pdf",
+      "sha256": "e60e3af7512073bffbd7ef3c4f3a2fc9593d2aed2e420718d4ccf17659e2c3ed",
+      "sizeBytes": 189925,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["acroform", "xfa"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a real federal form with AcroForm fields and a static text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 4 pages; 21025 text characters in the first 60 pages; AcroForm with 1 top-level fields; 1 image XObject; XFA in the AcroForm; linearization dictionary; object streams; startxref stream-ok"
+    },
+    {
+      "id": "faa-handbook-8083-15b",
+      "url": "https://www.faa.gov/sites/faa.gov/files/regulations_policies/handbooks_manuals/aviation/FAA-H-8083-15B.pdf",
+      "sha256": "15cbf13fef6bf9810ad38d1f5bbff318133554a6ca118c4474bc1760ad9059d5",
+      "sizeBytes": 68414993,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["large-pdf", "plain-text-pdf"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "a 68 MB handbook with a text layer, above the 64 MiB large-file threshold, so it takes the progressive page-windowed path and indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 371 pages; 160169 text characters in the first 60 pages; 27 image XObjects; object streams; startxref stream-ok; 68,414,993 bytes, above the 64 MiB large-file threshold and under the 1 GiB raw-file limit"
+    },
+    {
+      "id": "qpdf-rotated-form-xobjects",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/form-xobjects-out.pdf",
+      "sha256": "596fe70aaac7f86bd2cea929a5a785a7680e704aa8a0fdfe90a2f9445a02a811",
+      "sizeBytes": 24276,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["rotated-pages"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "16 pages, 12 of them rotated, with a text layer drawn through form XObjects; rotation changes only how a page is shown, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 16 pages; 299 text characters in the first 60 pages; 12 rotated pages; startxref table-ok"
+    },
+    {
+      "id": "qpdf-user-password-aes128",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/c-r4.pdf",
+      "sha256": "e2fed5c4fd32106eb46b70aec896471d4acda0799c7d9a5d5e590e2411021cf6",
+      "sizeBytes": 10892,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["encrypted-user-password"],
+      "expected": {
+        "outcome": "failed",
+        "cause": "DISCOVERY_FAILED:ENCRYPTED_DOCUMENT"
+      },
+      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a password-protected file as ENCRYPTED_DOCUMENT, apart from a parser that failed",
+      "verifiedBy": "pypdf 6.21.4 scan: encrypted, empty user password does not open; object streams; startxref stream-ok"
+    },
+    {
+      "id": "qpdf-user-password-rc4-40",
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/007cd91a12f33407b403da68f8610afaf9eefca5/qpdf/qtest/qpdf/enc-R2,V1,U=view,O=master.pdf",
+      "sha256": "cbd0396c5af37a326cc829b3a031223accf5ea093119eaaa78bf4a386108ed14",
+      "sizeBytes": 17134,
+      "licence": "Apache-2.0: a test file the qpdf project made for its own test suite, covered by the repository licence",
+      "termsUrl": "https://github.com/qpdf/qpdf/blob/007cd91a12f33407b403da68f8610afaf9eefca5/LICENSE.txt",
+      "properties": ["encrypted-user-password"],
+      "expected": {
+        "outcome": "failed",
+        "cause": "DISCOVERY_FAILED:ENCRYPTED_DOCUMENT"
+      },
+      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a password-protected file as ENCRYPTED_DOCUMENT, apart from a parser that failed",
+      "verifiedBy": "pypdf 6.21.4 scan: encrypted, empty user password does not open; linearization dictionary; startxref table-ok"
+    },
+    {
+      "id": "census-guide-arabic",
+      "url": "https://www2.census.gov/programs-surveys/decennial/2020/resources/language-materials/guides/Arabic-Guide.pdf",
+      "sha256": "b514347693be8c199648bc66410ec36a67c02fc77d8b7751f5b4165302418157",
+      "sizeBytes": 1515804,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["right-to-left-script"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "an eight-page Arabic guide with a text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 8 pages; 10138 text characters in the first 60 pages; scripts: arabic 4705; 8 image XObjects; linearization dictionary; object streams; startxref stream-ok"
+    },
+    {
+      "id": "census-guide-hebrew",
+      "url": "https://www2.census.gov/programs-surveys/decennial/2020/resources/language-materials/guides/Hebrew-Guide.pdf",
+      "sha256": "b41eee18e0ab3cef31e4a2015c5e1ed1566e3c53407cab1a8778c6a66b9dd949",
+      "sizeBytes": 1684948,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["right-to-left-script"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "an eight-page Hebrew guide with a text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 8 pages; 8826 text characters in the first 60 pages; scripts: hebrew 4546; 13 image XObjects; linearization dictionary; object streams; startxref stream-ok"
+    },
+    {
+      "id": "census-guide-chinese-simplified",
+      "url": "https://www2.census.gov/programs-surveys/decennial/2020/resources/language-materials/guides/Chinese-Simplified-Guide.pdf",
+      "sha256": "c174435752d89486e7be3cf0a3d7ecbb4e4d6e297a92caa62bd5fc9ac0b05b85",
+      "sizeBytes": 1609003,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["cjk-script"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "an eight-page Simplified Chinese guide with a text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 8 pages; 5806 text characters in the first 60 pages; scripts: cjk 2070; 8 image XObjects; linearization dictionary; object streams; startxref stream-ok"
+    },
+    {
+      "id": "census-guide-japanese",
+      "url": "https://www2.census.gov/programs-surveys/decennial/2020/resources/language-materials/guides/Japanese-Guide.pdf",
+      "sha256": "349c026df7a124fa337aca97c409244a65c429bc917324aa9af2fa096fef5401",
+      "sizeBytes": 1797041,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["cjk-script"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "an eight-page Japanese guide with a text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 8 pages; 6314 text characters in the first 60 pages; scripts: cjk 2990; 13 image XObjects; linearization dictionary; object streams; startxref stream-ok"
+    },
+    {
+      "id": "census-guide-hindi",
+      "url": "https://www2.census.gov/programs-surveys/decennial/2020/resources/language-materials/guides/Hindi-Guide.pdf",
+      "sha256": "d513904fb696103e2ae01a513504680bd7963236dc9194105c15956dd2be495c",
+      "sizeBytes": 1754448,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
+      "properties": ["indic-script"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "an eight-page Hindi guide with a Devanagari text layer, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 8 pages; 10514 text characters in the first 60 pages; scripts: devanagari 5608; 8 image XObjects; linearization dictionary; object streams; startxref table-ok"
+    },
+    {
+      "id": "nara-scan-104-10414-10124",
+      "url": "https://www.archives.gov/files/research/jfk/releases/2025/0318/104-10414-10124.pdf",
+      "sha256": "cc4ffdbefc529de4f0066cf87e5f928f3b39800af9f584a3298e41d3ee9ca26d",
+      "sizeBytes": 7575602,
+      "licence": "Public domain, a US federal record released by the National Archives, whose reproduction guidance says that government records are in general in the public domain and may be freely used",
+      "termsUrl": "https://www.archives.gov/faqs",
+      "properties": ["image-only-pages"],
+      "expected": {
+        "outcome": "skipped-unsupported"
+      },
+      "rationale": "248 scanned pages, each one image, no fonts and no text layer; with OCR off the product has no text to index and reports the document as unsupported",
+      "verifiedBy": "pypdf 6.21.4 scan: 248 pages; 0 text characters in the first 60 pages; 60 image XObjects; startxref table-ok; all 248 pages: 0 text characters and no fonts"
+    },
+    {
+      "id": "pdfjs-noembed-identity-h",
+      "url": "https://raw.githubusercontent.com/mozilla/pdf.js/7204814331937410c6ba1b45f4fdc4c9aace24f9/test/pdfs/noembed-identity.pdf",
+      "sha256": "b9bdcc78758415331a3f94c0d05a45fd605c462f907da38ec1e79be1fe37517b",
+      "sizeBytes": 3054,
+      "licence": "Apache-2.0: a test file a pdf.js contributor made for the project's own test suite (commit bff75fa629), covered by the repository licence",
+      "termsUrl": "https://github.com/mozilla/pdf.js/blob/7204814331937410c6ba1b45f4fdc4c9aace24f9/LICENSE",
+      "properties": ["identity-h-without-tounicode"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "the page draws text with a font that is not embedded, uses Identity-H and has no ToUnicode map; its Adobe-Japan1 character collection still fixes the Unicode value of every code, so the page has a readable text layer and must index",
+      "verifiedBy": "pypdf: 1 page, 1 Identity-H font, none with a ToUnicode map, 15 text characters; the descendant font (Ryumin-Light) names the collection Adobe-Japan1 and has no embedded font file"
+    },
+    {
+      "id": "pdfjs-noembed-identity-h-2",
+      "url": "https://raw.githubusercontent.com/mozilla/pdf.js/7204814331937410c6ba1b45f4fdc4c9aace24f9/test/pdfs/noembed-identity-2.pdf",
+      "sha256": "457ee3ddbb36b2c42ac3f7bad8d595694d606a31cf0e925cff53c22969eb731f",
+      "sizeBytes": 2147,
+      "licence": "Apache-2.0: a test file a pdf.js contributor made for the project's own test suite (commit 0df411a3da), covered by the repository licence",
+      "termsUrl": "https://github.com/mozilla/pdf.js/blob/7204814331937410c6ba1b45f4fdc4c9aace24f9/LICENSE",
+      "properties": ["identity-h-without-tounicode"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "the page draws text with a font that is not embedded, uses Identity-H and has no ToUnicode map; its Adobe-Japan1 character collection still fixes the Unicode value of every code, so the page has a readable text layer and must index",
+      "verifiedBy": "pypdf: 1 page, 1 Identity-H font (MS-PGothic, Adobe-Japan1), none with a ToUnicode map, no embedded font file, 12 text characters"
+    }
+  ]
+}

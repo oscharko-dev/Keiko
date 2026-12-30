@@ -1071,7 +1071,7 @@ function resolveSuccessMessage(input: ResolveSuccessMessageInput): string {
 type GatewaySubmissionOutcome =
   | { readonly kind: "validation-error"; readonly message: string }
   | { readonly kind: "embedding-preview"; readonly preview: GatewaySetupEmbeddingChangePreview }
-  | { readonly kind: "success"; readonly message: string; readonly skippedModelCount: number };
+  | { readonly kind: "success"; readonly message: string; readonly waitForContinue: boolean };
 
 function sendGatewaySetup(
   body: GatewaySetupInput,
@@ -1083,10 +1083,50 @@ function sendGatewaySetup(
   return setupGateway(payload);
 }
 
+function voiceModelValidationError(
+  fields: GatewayFormFields,
+  t: GatewaySetupTranslate,
+): string | undefined {
+  if (
+    realtimeTranscriptionRequired(fields) &&
+    fields.voiceRealtimeTranscriptionModelId.trim() === ""
+  ) {
+    return t("gatewaySetup.voice.realtimeTranscriptionRequired");
+  }
+  if (
+    fields.voiceSpeechOutputModelId.trim() !== "" &&
+    (!fields.voiceOutputVoiceIdConfigured || fields.voiceOutputVoiceId.trim() === "")
+  ) {
+    return t("gatewaySetup.voice.outputVoiceRequired");
+  }
+  return undefined;
+}
+
+function voiceRoleValidationError(
+  fields: GatewayFormFields,
+  t: GatewaySetupTranslate,
+): string | undefined {
+  if (
+    fields.voiceRealtimeTranscriptionModelId.trim() !== "" &&
+    fields.voiceRealtimeModelId.trim() === ""
+  ) {
+    return t("gatewaySetup.voice.realtimeRequired");
+  }
+  if (
+    !fields.preserveExisting &&
+    hasVoiceCredentialInput(fields) &&
+    !hasExplicitVoiceDeployment(fields)
+  ) {
+    return t("gatewaySetup.voice.deploymentRequired");
+  }
+  return voiceModelValidationError(fields, t);
+}
+
 async function performGatewaySubmission(
   fields: GatewayFormFields,
   t: GatewaySetupTranslate,
   revision: string | undefined,
+  roleText: ReturnType<typeof useSettingsTranslate>,
   gatewayCertificate?: string,
 ): Promise<GatewaySubmissionOutcome> {
   const parsedDeploymentNames = deploymentNamesFromInput(fields.deploymentNames);
@@ -1098,42 +1138,9 @@ async function performGatewaySubmission(
   if (endpointMigrationError !== undefined) {
     return { kind: "validation-error", message: endpointMigrationError };
   }
-  if (
-    fields.voiceRealtimeTranscriptionModelId.trim() !== "" &&
-    fields.voiceRealtimeModelId.trim() === ""
-  ) {
-    return {
-      kind: "validation-error",
-      message: t("gatewaySetup.voice.realtimeRequired"),
-    };
-  }
-  if (
-    !fields.preserveExisting &&
-    hasVoiceCredentialInput(fields) &&
-    !hasExplicitVoiceDeployment(fields)
-  ) {
-    return {
-      kind: "validation-error",
-      message: t("gatewaySetup.voice.deploymentRequired"),
-    };
-  }
-  if (
-    realtimeTranscriptionRequired(fields) &&
-    fields.voiceRealtimeTranscriptionModelId.trim() === ""
-  ) {
-    return {
-      kind: "validation-error",
-      message: t("gatewaySetup.voice.realtimeTranscriptionRequired"),
-    };
-  }
-  if (
-    fields.voiceSpeechOutputModelId.trim() !== "" &&
-    (!fields.voiceOutputVoiceIdConfigured || fields.voiceOutputVoiceId.trim() === "")
-  ) {
-    return {
-      kind: "validation-error",
-      message: t("gatewaySetup.voice.outputVoiceRequired"),
-    };
+  const voiceError = voiceRoleValidationError(fields, t);
+  if (voiceError !== undefined) {
+    return { kind: "validation-error", message: voiceError };
   }
   const timeoutsResult = parseSubmitTimeouts(fields.timeoutMs, fields.voiceTimeoutMs, t);
   if (!timeoutsResult.ok) {
@@ -1165,27 +1172,44 @@ async function performGatewaySubmission(
   );
   if (!result.ok) return { kind: "embedding-preview", preview: result.embeddingChange };
   const count = result.testedModelIds.length;
-  const verifiedModelSummary = t(
+  const verified = t(
     count === 1 ? "gatewaySetup.ui.verifiedModels.one" : "gatewaySetup.ui.verifiedModels.other",
     { count },
   );
+  const verifiedModelSummary =
+    count === 0 ? verified : `${verified}: ${result.testedModelIds.join(", ")}`;
+  const roles = fields.preserveExisting ? "" : setupRoles(result, roleText);
   return {
     kind: "success",
-    message: resolveSuccessMessage({
-      t,
-      submittedFigmaCredential,
-      submittedGatewaySettings,
-      submittedGatewayCredentials,
-      mode: successMode,
-      verifiedModelSummary,
-      skippedSummary:
-        skippedModelSummary(result.skippedModelIds ?? []) + unusableModelSummary(t, result),
-    }),
-    // Holds the reload, so it must count EVERY diagnostic the message carries. Counting
-    // only skippedModelIds reloaded after 800 ms over a message that also named unsupported,
-    // dropped or unverified models — long enough to render, too short to read.
-    skippedModelCount: reportedModelCount(result),
+    message:
+      resolveSuccessMessage({
+        t,
+        submittedFigmaCredential,
+        submittedGatewaySettings,
+        submittedGatewayCredentials,
+        mode: successMode,
+        verifiedModelSummary,
+        skippedSummary:
+          skippedModelSummary(result.skippedModelIds ?? []) + unusableModelSummary(t, result),
+      }) + roles,
+    waitForContinue: !fields.preserveExisting || reportedModelCount(result) > 0,
   };
+}
+
+// List configured search models separately from the chat probes. Only Settings can
+// identify the active search model among multiple configured deployments.
+function setupRoles(
+  result: GatewaySetupResponse,
+  t: ReturnType<typeof useSettingsTranslate>,
+): string {
+  const search = result.models
+    .filter((model) => model.kind === "embedding")
+    .map((model) => model.id);
+  const label = t(
+    search.length > 1 ? "settings.models.searchModels" : "settings.models.roleEmbedding",
+  );
+  const reranker = result.config.reranker?.modelId ?? t("settings.models.roleOff");
+  return ` ${label}: ${search.join(", ") || t("settings.models.roleNone")}. ${t("settings.models.roleReranker")}: ${reranker}.`;
 }
 
 function reportedModelCount(result: GatewaySetupResponse): number {
@@ -2725,7 +2749,7 @@ function GatewaySetupStatus({
         </div>
       ) : null}
       {success !== undefined ? (
-        <output className="gw-success" style={NATIVE_BLOCK_STYLE}>
+        <output className="gw-success" style={{ ...NATIVE_BLOCK_STYLE, overflowWrap: "anywhere" }}>
           {success}
         </output>
       ) : null}
@@ -2744,19 +2768,19 @@ interface GatewaySetupActionsProps {
   readonly busy: boolean;
   readonly success: string | undefined;
   readonly canSubmit: boolean;
-  /** Set while a saved result with findings waits to be read. */
+  /** Set while a saved result waits to be read. */
   readonly onContinue: (() => void) | undefined;
 }
 
-// Findings wait for the person; a clean result moves on by itself, to the migration view it owes
+// First setup and findings wait for Continue. A clean edit moves on, to the migration view it owes
 // or to a reload. Returns the pending reload.
-function moveOnUnlessFindings(
-  findingCount: number,
+function advanceGatewaySetup(
+  waitForContinue: boolean,
   openMigration: (() => void) | undefined,
   hold: (onContinue: () => void) => void,
 ): number | undefined {
   const reload = (): void => window.location.reload();
-  if (findingCount > 0) {
+  if (waitForContinue) {
     hold(openMigration ?? reload);
     return undefined;
   }
@@ -2886,7 +2910,7 @@ export function GatewaySetupDialog({
   onAwaitingContinue,
 }: {
   readonly onCancel?: (() => void) | undefined;
-  /** A saved result has findings to read: a host that would unmount the dialog keeps it. */
+  /** A saved result awaits Continue: a host that would unmount the dialog keeps it. */
   readonly onAwaitingContinue?: (() => void) | undefined;
   readonly preserveExisting?: boolean | undefined;
   readonly storedApiKeyHeaderName?: string | undefined;
@@ -2904,6 +2928,7 @@ export function GatewaySetupDialog({
   const figmaAccessTokenRef = useRef<HTMLInputElement>(null);
   const draftTriggerRef = useRef<HTMLElement | null>(null);
   const restoreDraftFocus = useRef(false);
+  const roleText = useSettingsTranslate();
   const reloadTimerRef = useRef<number | undefined>(undefined);
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -3582,6 +3607,7 @@ export function GatewaySetupDialog({
         },
         t,
         embeddingChange?.revision,
+        roleText,
         certificateRef.current?.baseUrl === baseUrl ? certificateRef.current.id : undefined,
       );
       if (outcome.kind === "validation-error") {
@@ -3598,13 +3624,11 @@ export function GatewaySetupDialog({
       setSuccess(outcome.message);
       setEmbeddingChange(undefined);
       // Said before the announcement: the catalog refresh it starts may unmount this dialog.
-      if (outcome.skippedModelCount > 0) onAwaitingContinue?.();
-      // The stored configuration is now a different one. Announce it before the reload window opens:
-      // for the ~1s the success message is on screen the Settings panel is still mounted, and every
-      // readiness verdict it remembers describes the gateway that was just replaced.
+      if (outcome.waitForContinue) onAwaitingContinue?.();
+      // Invalidate the previous gateway's readiness verdicts even while the result stays open.
       notifyGatewayConfigUpdated();
-      reloadTimerRef.current = moveOnUnlessFindings(
-        outcome.skippedModelCount,
+      reloadTimerRef.current = advanceGatewaySetup(
+        outcome.waitForContinue,
         owedMigration(embeddingChange, onCancel),
         (next) => setOnContinue(() => next),
       );

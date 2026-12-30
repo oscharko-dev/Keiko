@@ -20,7 +20,7 @@ import { addSourceToCapsule } from "../source-lifecycle.js";
 import { DEFAULT_EMBEDDING, freshStore, sampleCapsuleInput } from "../_support.js";
 import { folderScope, memoryFs } from "../discovery/test-support.js";
 import { documentIdFor } from "../discovery/index.js";
-import { disambiguateSectionPaths } from "../discovery/persist.js";
+import { disambiguateSectionPaths, resolveDocumentStructure } from "../discovery/persist.js";
 import {
   createDefaultParserRegistry,
   createParserRegistry,
@@ -139,6 +139,22 @@ describe("runIndexingJob — job closure", () => {
       expect(events.at(-1)?.kind).toBe("job-completed");
       expect(selectJobById(store._internal.db, "job-repeated")?.status).toBe("succeeded");
       expect(sectionCount(store)).toBe(2);
+      const { db, contentCipher } = store._internal;
+      const passages = db
+        .prepare(
+          `SELECT s.section_path_json AS heading, u.section_path_json AS passage
+           FROM sections s JOIN parsed_units u
+           ON s.capsule_id = u.capsule_id AND s.document_id = u.document_id
+           AND s.character_start = u.character_start AND s.character_end = u.character_end
+           WHERE u.kind = 'section' ORDER BY s.character_start`,
+        )
+        .all();
+      const names = passages.map(({ heading, passage }) => {
+        const path = contentCipher.openText(String(passage));
+        expect(path).toBe(contentCipher.openText(String(heading)));
+        return path;
+      });
+      expect(names).toEqual([JSON.stringify([HEADING]), JSON.stringify([`${HEADING} (2)`])]);
     } finally {
       cleanup();
     }
@@ -422,6 +438,34 @@ describe("disambiguateSectionPaths", () => {
       ["(2)"],
       ["A (3)"],
     ]);
+  });
+
+  it("keeps unit positions across reordered spans, equal intervals and a real numbered title", () => {
+    const first = section(["Notes"]);
+    const second = { ...first, characterStart: 10, characterEnd: 20 };
+    const other: ParsedUnit = {
+      kind: "page",
+      documentId,
+      pageNumber: 1,
+      characterStart: 0,
+      characterEnd: 20,
+    };
+    const passage = (item: SectionRecord): ParsedUnit => ({ ...item, kind: "section" });
+    const detached = passage(section(["Unrelated"]));
+    const input = [passage(second), other, passage(first), detached, passage(second)];
+    const { units } = resolveDocumentStructure(
+      [first, second, section(["Notes (2)"]), { ...second }],
+      input,
+    );
+    expect(units).toEqual([
+      { ...passage(second), sectionPath: ["Notes (3)"] },
+      other,
+      passage(first),
+      detached,
+      { ...passage(second), sectionPath: ["Notes (4)"] },
+    ]);
+    expect(input[0]).toEqual(passage(second));
+    expect(units[3]).toBe(detached);
   });
 
   it("never reuses a path a real heading already holds", () => {

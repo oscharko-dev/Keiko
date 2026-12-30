@@ -1744,6 +1744,18 @@ describe("production runtime manager", () => {
     expect(stopped.dispose).toHaveBeenCalledTimes(1);
   });
 
+  it("forwards the app shutdown's stop origin through the production manager", async () => {
+    const stop = vi.fn(() => Promise.resolve({ ok: true as const, status: "stopped" as const }));
+    const runs = new Map([["run-1", managedRecord("run-1", fakeManager({ stop }))]]);
+    const manager = createProductionRuntimeManager(runs, fakeAuthority());
+    await manager.start(launch("run-1"));
+
+    await expect(manager.stop("run-1", "cancelled", "app-shutdown")).resolves.toMatchObject({
+      ok: true,
+    });
+    expect(stop).toHaveBeenCalledExactlyOnceWith("run-1", "cancelled", "app-shutdown");
+  });
+
   it("stops a runtime whose manager cannot hold it", async () => {
     const stop = vi.fn(() => Promise.resolve({ ok: true as const, status: "stopped" as const }));
     const runs = new Map([["run-1", managedRecord("run-1", fakeManager({ stop }))]]);
@@ -3068,9 +3080,13 @@ describe("turn revert admission (B3, S04)", () => {
       new Map([["run-r", revertRecord("run-r", { revertTurn })]]),
     );
 
-    await expect(dispatcher.revert?.(revertRequest("run-r", "req-1", 4))).resolves.toEqual(APPLIED);
+    await expect(
+      dispatcher.revert?.({ ...revertRequest("run-r", "req-1", 4), includePaths: ["picked.ts"] }),
+    ).resolves.toEqual(APPLIED);
 
-    expect(revertTurn).toHaveBeenCalledExactlyOnceWith("run-r", "undo", "corr-revert-0001");
+    expect(revertTurn).toHaveBeenCalledExactlyOnceWith("run-r", "undo", "corr-revert-0001", [
+      "picked.ts",
+    ]);
   });
 
   it("revalidates the live authority first: an expired envelope reverts nothing", async () => {

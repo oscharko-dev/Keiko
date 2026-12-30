@@ -15,6 +15,7 @@ import { Icons } from "../../Icons";
 import { SupportReportButton } from "../../SupportReportButton";
 import { Button } from "../shared/Button";
 import { InlineMessage } from "../shared/InlineMessage";
+import type { RestartChoice } from "../../ask-human/useRestartDraft";
 import type { ComposerHandle } from "./CodingWorkbenchSections";
 import { toolName } from "./CodingWorkbenchTimeline";
 import {
@@ -176,6 +177,9 @@ function shownRunNote(
 }
 
 interface ShownRunContext {
+  readonly savedAnswer?:
+    import("@oscharko-dev/keiko-contracts/runtime/ask-human").AskHumanWindowCard | undefined;
+  readonly restartChoice?: RestartChoice | undefined;
   readonly state: CodingWorkbenchRuntimeState;
   readonly actions: Pick<RuntimeMutationActions, "retry" | "cancelStart">;
   readonly lastAction: LastRunAction;
@@ -301,6 +305,18 @@ function useRetryControls(
   return { button, cancel: pending ? cancel : undefined };
 }
 
+function retryMode(run: EndedRun): RestartChoice | "ordinary" | "editing" {
+  if (run.savedAnswer?.runId !== run.snapshot.runId || run.savedAnswer === undefined)
+    return "ordinary";
+  if (run.savedAnswer.restart === "draft") return "editing";
+  return run.restartChoice ?? "ordinary";
+}
+
+function retryAction(run: EndedRun, mode: RestartChoice | "ordinary"): void {
+  if (mode === "ordinary") retryWithComposer(run);
+  else void mode.prepare();
+}
+
 function RetryButton({
   run,
   button,
@@ -311,7 +327,10 @@ function RetryButton({
   const { state, taskIntent, snapshot } = run;
   const t = useCodingWorkbenchTranslate();
   const busy = state.mutation.status === "pending";
-  const startable = state.canRetry && taskIntent.trim().length > 0 && run.expectedRoot !== null;
+  const mode = retryMode(run);
+  if (mode === "editing") return null;
+  const ready = mode === "ordinary" ? taskIntent.trim().length > 0 : !mode.busy;
+  const startable = state.canRetry && ready && run.expectedRoot !== null;
   return (
     <Button
       ref={button}
@@ -320,7 +339,7 @@ function RetryButton({
       aria-busy={busy}
       aria-describedby={retryAccessId(snapshot)}
       onClick={() => {
-        retryWithComposer(run);
+        retryAction(run, mode);
       }}
     >
       {t("codingWorkbench.recovery.retry")}

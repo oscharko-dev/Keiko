@@ -149,7 +149,12 @@ describe("release orchestration integration (#3548, ADR-0177 D9)", () => {
     expect(start.action).toBe("dispatch");
     expect(authorized).toMatchObject({ runAttempt: 1, runId: 42 });
     expect(release.on).toStrictEqual({ workflow_dispatch: null });
-    expect(release.jobs.publish.needs).toStrictEqual(["authorize", "mac-admission"]);
+    expect(release.jobs.publish.needs).toStrictEqual([
+      "authorize",
+      "mac-admission",
+      "qualify-customer-shape",
+      "native-boundary",
+    ]);
     // The stable Linux and Windows qualification is independent of the portable release.
     expect(
       parse(readFileSync(resolve(workflows, "npm-qualification.yml"), "utf8")).jobs[

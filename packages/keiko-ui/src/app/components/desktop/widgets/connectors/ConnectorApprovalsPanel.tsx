@@ -1,5 +1,6 @@
 "use client";
 
+import { ConnectorMessage } from "./ConnectorMessage";
 import { Button } from "../shared/Button";
 
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
@@ -113,6 +114,16 @@ function ApprovalResultNotice({
         testId="acx-approval-denied"
         labelKey="atlassianConnectors.denied.title"
         body={t(deniedReasonCopyKey(result.reasonCode))}
+      />
+    );
+  }
+  if (result.result?.status === "succeeded-unconfirmed") {
+    return (
+      <Notice
+        tone="warning"
+        testId="acx-approval-result"
+        labelKey="atlassianConnectors.result.unconfirmedTitle"
+        body={t("atlassianConnectors.result.unconfirmed")}
       />
     );
   }
@@ -308,9 +319,7 @@ export function ConnectorApprovalsPanel({
         {t("atlassianConnectors.approvals.title")}
       </h3>
       {ctrl.error !== undefined ? (
-        <p className="acx-error" role="alert">
-          {ctrl.error}
-        </p>
+        <ConnectorMessage tone="danger">{ctrl.error}</ConnectorMessage>
       ) : null}
       {ctrl.loading ? <p className="acx-muted">{t("atlassianConnectors.loading")}</p> : null}
       {!ctrl.loading && ctrl.approvals.length === 0 ? (

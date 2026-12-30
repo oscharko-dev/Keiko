@@ -22,6 +22,7 @@ import type {
 // ─── Mock the local-knowledge-api module ──────────────────────────────────────
 
 vi.mock("@/lib/local-knowledge-api", () => ({
+  KNOWLEDGE_SOURCE_REMOVED_EVENT: "keiko:knowledge-source-removed",
   capsulesForKnowledgePodUi: vi.fn((response: CapsulesResponse) => response.capsules),
   capsuleSetsForKnowledgePodUi: vi.fn((response: CapsuleSetsResponse) => response.capsuleSets),
   fetchCapsules: vi.fn(),
@@ -725,7 +726,7 @@ describe("ConnectorPickerWidget — connector node follows the shared catalog", 
     await waitFor(() => {
       expect(mockFetchCapsules).toHaveBeenCalledTimes(1);
     });
-    expect(screen.getByText("Old name")).toBeInTheDocument();
+    expect(await screen.findByText("Old name")).toBeInTheDocument();
     expect(screen.queryByText("Ready")).not.toBeInTheDocument();
     expect(screen.queryByText("Unavailable")).toBeNull();
   });

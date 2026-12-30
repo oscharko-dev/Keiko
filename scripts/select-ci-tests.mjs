@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { collectWorkspacePackages } from "./workspace-graph.mjs";
 
@@ -9,6 +9,7 @@ import { forcedMatrix } from "./lib/ci-test-concept.mjs";
 import { isReleasePullRequest } from "./check-release-pr-evidence.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 import {
+  isTestCode,
   keepPlatformClassification,
   selectPackages,
   skippedTestPaths,
@@ -80,7 +81,18 @@ async function readWorkspaceGraph(cwd) {
     }
     return [directory, workspace];
   });
-  return workspaceGraph(entries);
+  const files = git(cwd, "ls-files", "-z", "packages/*")
+    .split("\0")
+    .filter((path) => /\.[cm]?[jt]sx?$/u.test(path) && isTestCode(path))
+    .map((path) => ({
+      path,
+      source: () => {
+        const file = join(cwd, path);
+        if (!lstatSync(file).isFile()) throw new Error("Unrecognized workspace test");
+        return readFileSync(file, "utf8");
+      },
+    }));
+  return workspaceGraph(entries, files);
 }
 
 // Only the checked-in records are data. A sibling script, deletion or unknown

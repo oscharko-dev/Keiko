@@ -34,7 +34,11 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
-import { mockRequest, mockResponse } from "../_support.js";
+import { deferred, mockRequest, mockResponse } from "../_support.js";
+import { productAskHuman } from "../ask-human/product.js";
+import { handleCancelDesktopChat } from "../chat-approval-continuation.js";
+import { continuations } from "../chat-approval-continuation-state.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { jiraChatActorDigest } from "../atlassian/jiraPodAccess.js";
 import { chatConnectorTools } from "../chat-context-connectors.js";
 import { installMcpChatCatalogRuntime } from "../mcp/mcpChatCatalogRuntime.js";
@@ -51,6 +55,7 @@ import { handleSendDesktopChatStream } from "../chat-stream-handlers.js";
 import { createChatToolTurn } from "../chat-tool-runtime.js";
 import { handleGroundedAsk } from "../grounded-qa.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
+import { bindRequestStreamAuthority } from "../sse-write.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import { buildUiHandlerDeps, currentContextProfileForModel, type UiHandlerDeps } from "../deps.js";
 import { createGitHubChatCatalogRuntime } from "./chatCatalogRuntime.js";
@@ -70,8 +75,16 @@ const GITHUB_UPSTREAM_DETAIL = "synthetic private GitHub upstream detail";
 const REPOSITORY = { id: 101, owner: "fixture-organization", name: "primary" };
 const SECOND_REPOSITORY = { ...REPOSITORY, id: 102, name: "secondary" };
 const cleanups: (() => Promise<void>)[] = [];
+const informationTool = vi.hoisted(() => ({ enabled: false }));
+vi.mock("@oscharko-dev/keiko-contracts/runtime/ask-human", async (load) => ({
+  ...(await load<typeof import("@oscharko-dev/keiko-contracts/runtime/ask-human")>()),
+  get ASK_HUMAN_PRODUCT_ENABLED(): boolean {
+    return informationTool.enabled;
+  },
+}));
 
 afterEach(async () => {
+  informationTool.enabled = false;
   for (const close of cleanups.splice(0)) await close();
   resetServerLogger();
   vi.useRealTimers();
@@ -478,20 +491,23 @@ function send(
   content: string,
   clientTurnId = "github-chat-human-turn",
   requestOptions: Readonly<Record<string, unknown>> = {},
+  paired = false,
 ): ReturnType<typeof handleSendDesktopChat> {
+  const req = mockRequest({
+    body: JSON.stringify({
+      chatId: f.chatId,
+      projectPath: f.root,
+      modelId: MODEL,
+      content,
+      clientTurnId,
+      ...requestOptions,
+      memory: { enabled: false, budgetTokens: 0, mode: "governed-assist", context: {} },
+    }),
+  });
+  if (paired) bindRequestStreamAuthority(req, () => true, "fixture-browser");
   return handleSendDesktopChat(
     {
-      req: mockRequest({
-        body: JSON.stringify({
-          chatId: f.chatId,
-          projectPath: f.root,
-          modelId: MODEL,
-          content,
-          clientTurnId,
-          ...requestOptions,
-          memory: { enabled: false, budgetTokens: 0, mode: "governed-assist", context: {} },
-        }),
-      }),
+      req,
       res: mockResponse().res,
       params: {},
       url: new URL("http://127.0.0.1/api/desktop/chat"),
@@ -611,6 +627,200 @@ async function sendOn(
     ? handleGroundedAsk(context, f.deps)
     : handleSendDesktopChatStream(context, streamable(f, streamResponse !== undefined));
 }
+
+async function expectManualInformation(
+  product: NonNullable<ReturnType<typeof productAskHuman>>,
+  chatId: string,
+  lease: string,
+): Promise<void> {
+  const [expired] = await product.store.cards({ surface: "chat", scopeId: chatId });
+  if (lease !== "expired") {
+    expect(expired?.restart).not.toBe("manual");
+    return;
+  }
+  expect(expired).toMatchObject({ state: "ended", restart: "manual" });
+  if (expired === undefined) throw new Error("Missing expired card.");
+  expect(
+    await product.respond(
+      {
+        surface: "chat",
+        scopeId: chatId,
+        requestId: expired.requestId,
+        correlationId: CORRELATION,
+      },
+      { action: "answer", text: "Version 8." },
+      () => true,
+    ),
+  ).toEqual({ accepted: true });
+  expect(await product.store.cards({ surface: "chat", scopeId: chatId })).toMatchObject([
+    { restart: "saved", information: "Version 8." },
+  ]);
+}
+
+async function expectExpiredInformationLease(
+  deps: UiHandlerDeps,
+  canonicalTurnRef: string | undefined,
+  cancel: () => ReturnType<typeof handleCancelDesktopChat>,
+): Promise<void> {
+  const expiry = continuations.get(deps.store)?.get(canonicalTurnRef ?? "")?.expiresAt;
+  if (expiry === undefined) throw new Error("Expected a detached lease deadline.");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(expiry);
+  try {
+    expect(await cancel()).toMatchObject({ status: 200, body: { cancelled: false } });
+  } finally {
+    clock.mockRestore();
+  }
+}
+
+async function testRetainedStop({
+  lease,
+  product,
+  deps,
+  chatId,
+  turnRef,
+  cancel,
+  cookie,
+  mintCookie,
+}: {
+  lease: string;
+  product: NonNullable<ReturnType<typeof productAskHuman>>;
+  deps: UiHandlerDeps;
+  chatId: string;
+  turnRef: string | undefined;
+  cancel: (session: string) => ReturnType<typeof handleCancelDesktopChat>;
+  cookie: string;
+  mintCookie: () => string;
+}): Promise<void> {
+  if (lease === "revoked") {
+    expect(await cancel(mintCookie())).toMatchObject({
+      status: 200,
+      body: { cancelled: false },
+    });
+    expect(await product.store.cards({ surface: "chat", scopeId: chatId })).toMatchObject([
+      { state: "open" },
+    ]);
+  } else if (lease === "current") {
+    expect(await cancel(cookie)).toMatchObject({ status: 200, body: { cancelled: true } });
+  } else {
+    await expectExpiredInformationLease(deps, turnRef, () => cancel(mintCookie()));
+  }
+}
+
+it.each([
+  { transport: "stream", lease: "current" },
+  { transport: "buffered", lease: "current" },
+  { transport: "buffered", lease: "revoked" },
+  { transport: "stream", lease: "revoked at expiry" },
+  { transport: "buffered", lease: "expired" },
+] as const)(
+  "keeps Ask Human Stop scoped to the paired $transport turn after disconnect (lease=$lease)",
+  async ({ transport, lease }) => {
+    informationTool.enabled = true;
+    const f = await fixture({
+      actions: [
+        {
+          name: "ask_human",
+          arguments: {
+            kind: "needs_source",
+            question: "What version does the private handbook require?",
+            why: "The compatibility check needs the edition.",
+          },
+        },
+      ],
+    });
+    const { channel, cookie, mintCookie } = createPairedBrowserFixture();
+    const model = f.deps.modelPortFactory(MODEL);
+    if (model === undefined) throw new Error("Missing fixture model.");
+    const modelPortFactory: UiHandlerDeps["modelPortFactory"] = () => ({
+      ...model,
+      async *callStream(request, signal): ReturnType<NonNullable<ModelPort["callStream"]>> {
+        yield { type: "done", response: await model.call(request, signal) };
+      },
+    });
+    let originalLive = true;
+    const deps = {
+      ...f.deps,
+      codingAppSessionChannel: {
+        ...channel,
+        isSessionLive: (id: string): boolean =>
+          originalLive && channel.isSessionLive?.(id) === true,
+      },
+      modelPortFactory,
+    };
+    const product = productAskHuman(deps);
+    if (product === undefined) throw new Error("Missing Ask Human composition.");
+    const ready = deferred<undefined>();
+    const dispose = product.observe((): void => {
+      ready.resolve(undefined);
+    });
+    const res = mockResponse().res;
+    const url = new URL("http://127.0.0.1/api/desktop/chat");
+    const req = mockRequest({
+      headers: { cookie, "x-keiko-chat-pending-lease": "bounded" },
+      body: JSON.stringify({
+        chatId: f.chatId,
+        projectPath: f.root,
+        modelId: MODEL,
+        content: "Check the handbook.",
+        clientTurnId: `information-stop-${transport}`,
+        memory: { enabled: false, budgetTokens: 0, mode: "governed-assist", context: {} },
+      }),
+    });
+    bindRequestStreamAuthority(req, () => true, "fixture-browser");
+    const context = { req, res, params: {}, url, correlationId: CORRELATION };
+    const handle = transport === "stream" ? handleSendDesktopChatStream : handleSendDesktopChat;
+    const running = handle(context, deps);
+    try {
+      await Promise.race([
+        ready.promise,
+        running.then((outcome) => {
+          throw new Error(`The Chat ended before asking: ${JSON.stringify(outcome)}`);
+        }),
+      ]);
+      const message = deps.store.listMessages(f.chatId).find(({ role }) => role === "user");
+      const body = JSON.stringify({
+        chatId: f.chatId,
+        canonicalTurnRef: message?.canonicalTurnRef,
+      });
+      const cancel = (session: string): ReturnType<typeof handleCancelDesktopChat> =>
+        handleCancelDesktopChat(
+          { ...context, req: mockRequest({ body, headers: { cookie: session } }) },
+          deps,
+        );
+      expect(await cancel(mintCookie())).toMatchObject({ status: 200, body: { cancelled: false } });
+      res.emit("close");
+      originalLive = !lease.startsWith("revoked");
+      await testRetainedStop({
+        deps,
+        product,
+        chatId: f.chatId,
+        lease,
+        cookie,
+        mintCookie,
+        cancel,
+        turnRef: message?.canonicalTurnRef,
+      });
+      await running;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(await product.store.cards({ surface: "chat", scopeId: f.chatId })).toMatchObject([
+        { state: "ended" },
+      ]);
+      await expectManualInformation(product, f.chatId, lease);
+      expect(f.calls).toHaveLength(1);
+    } finally {
+      dispose();
+      const [card] = await product.store.cards({ surface: "chat", scopeId: f.chatId });
+      if (card?.state === "open")
+        await product.endRun({
+          surface: "chat",
+          scopeId: f.chatId,
+          runId: card.runId,
+          correlationId: CORRELATION,
+        });
+      await Promise.allSettled([running]);
+    }
+  },
+);
 
 const SUMMARY_CHECK_LINK =
   "https://github.com/fixture-organization/primary/pull/7/checks?check_run_id=42";
@@ -1284,36 +1494,42 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     }
   });
 
-  it("reads the default repository in Ask for approval mode without a read or write prompt", async () => {
-    const f = await fixture({ actions: [READ_GITHUB] });
-    const response = await send(f, "Read pull request 7");
-    expect(response.status, JSON.stringify(response.body)).toBe(200);
-    expect(firstCall(f).toolCatalog?.kind).toBe("bound");
-    expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
-      "/repositories/101/pulls/7",
-    ]);
-    expect(
-      f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user")?.toolTranscript,
-    ).toMatchObject({
-      exchanges: [
-        {
-          call: { name: "github_pull_request" },
-          result: {
-            status: "completed",
-            data: {
-              operation: "github.pull-request",
-              items: [{ number: 7, title: "Synthetic pull request" }],
+  it.each([false, true])(
+    "reads the default repository without a read or write prompt with Ask Human at %s",
+    async (enabled) => {
+      informationTool.enabled = enabled;
+      const f = await fixture({ actions: [READ_GITHUB] });
+      const response = await send(f, "Read pull request 7", undefined, {}, true);
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      const offered = firstCall(f).toolCatalog;
+      if (offered?.kind !== "bound") throw new Error("Expected a bound GitHub catalog.");
+      expect(offered.projection.tools.some(({ alias }) => alias === "ask_human")).toBe(enabled);
+      expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
+        "/repositories/101/pulls/7",
+      ]);
+      expect(
+        f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user")?.toolTranscript,
+      ).toMatchObject({
+        exchanges: [
+          {
+            call: { name: "github_pull_request" },
+            result: {
+              status: "completed",
+              data: {
+                operation: "github.pull-request",
+                items: [{ number: 7, title: "Synthetic pull request" }],
+              },
             },
           },
-        },
-      ],
-    });
-    const transcript = f.deps.store
-      .listMessages(f.chatId)
-      .find(({ role }) => role === "user")?.toolTranscript;
-    expect(transcript?.readGrant).toBeUndefined();
-    expect(transcript?.exchanges[0]?.approval).toBeUndefined();
-  });
+        ],
+      });
+      const transcript = f.deps.store
+        .listMessages(f.chatId)
+        .find(({ role }) => role === "user")?.toolTranscript;
+      expect(transcript?.readGrant).toBeUndefined();
+      expect(transcript?.exchanges[0]?.approval).toBeUndefined();
+    },
+  );
 
   it("advertises no expected head for the file list and reads its page 150 through the compact read", async () => {
     const files = `${PRIMARY_ROUTE}/pulls/7/files`;

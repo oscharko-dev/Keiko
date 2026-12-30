@@ -190,6 +190,20 @@ describe("workspace windows", () => {
     ]);
   });
 
+  it("continues past a setup result that the dialog keeps on screen", async () => {
+    let open = true;
+    const { page, log } = fakePage((method, path, args) => {
+      if (method === "click" && path.endsWith("button:Continue")) open = false;
+      if (method === "waitFor" && args[0]?.state === "hidden" && open)
+        return new Error("still open");
+      return undefined;
+    });
+    await ui.setupGateway(page, { baseUrl: "http://127.0.0.1:9/v1", token: "t" });
+    expect(has(log, "click dialog:Connect Keiko to your internal LLMs > button:Continue")).toBe(
+      true,
+    );
+  });
+
   it("fills the gateway dialog and waits for the workspace", async () => {
     const { page, log } = fakePage();
     await ui.setupGateway(page, { baseUrl: "http://127.0.0.1:9/v1", token: "t" });

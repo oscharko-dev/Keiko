@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, join, matchesGlob } from "node:path";
 
 import { collectWorkspacePackages } from "../workspace-graph.mjs";
-import { workspaceGraph } from "./ci-test-selection.mjs";
+import { isTestCode, workspaceGraph } from "./ci-test-selection.mjs";
 import { compareStrings } from "./compare-strings.mjs";
 
 /** A change to one of these can break the tests of any package. */
@@ -23,11 +23,6 @@ const EVERY_PACKAGE = [
 const TEST_SETUP = ["ci-test-selection.mjs", "vitest-workers.mjs", "vitest-duration-sequencer.mjs"];
 /** It has a test configuration of its own, so the other packages' run does not hold its tests. */
 const UI_PACKAGE = "keiko-ui";
-// Tests, their folders, and helper files named for test support or test fixtures.
-const TEST_CODE = [
-  /\.test\.|\/(?:tests?|__tests__|test-support|testing)\//u,
-  /(?:\/|[.-])test-(?:support|fixtures|helpers?)\.|\/(?:_support|testing)\./u,
-];
 const RELATIVE_IMPORT = /(?:from|import\(?)\s*["'](\.[^"']+)["']/gu;
 
 const packageOf = (path) => /^packages\/([^/]+)\//u.exec(path)?.[1];
@@ -77,8 +72,7 @@ export function readerPackages(files, { changed, named }) {
     const reader = packageOf(path);
     if (readers.has(reader)) continue;
     const text = source();
-    const imports =
-      TEST_CODE.some((kind) => kind.test(path)) && patterns.some((pattern) => pattern.test(text));
+    const imports = isTestCode(path) && patterns.some((pattern) => pattern.test(text));
     if (imports || names.some((name) => text.includes(name))) readers.add(reader);
   }
   return readers;
@@ -99,7 +93,10 @@ export async function affectedIn(cwd, paths, tracked) {
   const manifest = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
   if (manifest.workspaces === undefined) return { packages: [], total: 0 };
   const workspaces = await collectWorkspacePackages(cwd, { includeDevDependencies: true });
-  const graph = workspaceGraph(workspaces.map((workspace) => [basename(workspace.dir), workspace]));
+  const graph = workspaceGraph(
+    workspaces.map((workspace) => [basename(workspace.dir), workspace]),
+    sourcesIn(cwd, tracked.code),
+  );
   const named = namedFiles(paths, sourcesIn(cwd, tracked.scripts));
   const everything = TEST_SETUP.some((name) => named.has(name));
   const declared = everything ? [...graph.keys()] : affectedPackages(graph, paths);

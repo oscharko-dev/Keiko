@@ -1,3 +1,4 @@
+import { informationWaitClock, type InformationWait } from "../ask-human/execution-clock.js";
 import {
   isolationWithholdsShell,
   type OpenCodeRunProject,
@@ -250,6 +251,7 @@ export interface ProductionRuntimeBackendInput {
   readonly projectScripts?: ProjectScriptTrustPort | undefined;
   /** The time this run has been paused so far (FU-1214-13.1). */
   readonly pausedMs?: (() => number) | undefined;
+  readonly awaitAskHuman?: InformationWait | undefined;
 }
 
 export interface QualifiedProductionRuntimeRun {
@@ -1873,10 +1875,17 @@ function runFacts(
   context: CodingRuntimeTrustedContext,
   authority: CodingRuntimeAuthorityService,
   minted: MintedRuntime,
-): ReturnType<typeof verificationPreviewFor> & { readonly pausedMs: () => number } {
+): ReturnType<typeof verificationPreviewFor> & {
+  readonly pausedMs: () => number;
+  readonly awaitAskHuman: InformationWait;
+} {
+  const normalPause = (): number => authority.pausedMs(minted.authorityRef.runId);
+  const information = informationWaitClock(() => runtimeNow(input).getTime() - normalPause());
   return {
     ...verificationPreviewFor(input, context),
-    pausedMs: () => authority.pausedMs(minted.authorityRef.runId),
+    // Execution credit must never move the runtime envelope or renew an action capability.
+    awaitAskHuman: information,
+    pausedMs: () => normalPause() + information.pausedMs(),
   };
 }
 

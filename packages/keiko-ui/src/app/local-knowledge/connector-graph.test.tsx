@@ -2297,7 +2297,7 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     );
 
     await waitFor(() => expect(fetchCapsulesImpl).toHaveBeenCalledTimes(2));
-    expect(screen.getByText("Steady Cap")).toBeInTheDocument();
+    expect(await screen.findByText("Steady Cap")).toBeInTheDocument();
     expect(screen.queryByText(/Loading Knowledge Pods/iu)).toBeNull();
   });
 
@@ -2454,6 +2454,104 @@ describe("ConnectorGraph — error states", () => {
     expect(await screen.findByText("network error")).toBeInTheDocument();
     expect(screen.getByText("Cached Pod")).toBeInTheDocument();
     expect(screen.queryByTestId("empty-state")).toBeNull();
+  });
+
+  it("keeps each pod busy and its failure visible through other actions and retries", async () => {
+    const first = makeCapsule({ displayName: "First", lifecycleState: "draft" });
+    const second = makeCapsule({
+      id: makeCapsuleId("2"),
+      displayName: "Second",
+      lifecycleState: "draft",
+    });
+    const a = holdRead<CapsuleActionResponse>();
+    const b = holdRead<CapsuleActionResponse>();
+    const start = vi
+      .fn()
+      .mockReturnValueOnce(a.promise)
+      .mockReturnValueOnce(b.promise)
+      .mockImplementation(okAction);
+    render(
+      <ConnectorGraph fetchCapsulesImpl={fetchWith([first, second])} startIndexingImpl={start} />,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Process now: First" }));
+    await user.click(screen.getByRole("button", { name: "Process now: Second" }));
+    const firstRow = screen.getByText("First").closest("li");
+    if (!firstRow) throw new Error("Missing pod row");
+    expect(within(firstRow).getByRole("article")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: "Delete First" })).toBeDisabled();
+    await act(async () => b.reject(new Error("second failed")));
+    expect(screen.getByText(/second failed/)).toBeVisible();
+    expect(within(firstRow).getByRole("article")).toHaveAttribute("aria-busy", "true");
+    await act(async () => a.reject(new Error("first failed")));
+    expect(screen.getByText(/first failed/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Process now: First" }));
+    expect(screen.queryByText(/first failed/)).toBeNull();
+    expect(screen.getByText(/second failed/)).toBeVisible();
+  });
+
+  it("keeps a pause failure when the earlier Continue answers late", async () => {
+    const running = makeCapsule({ displayName: "Reporting", lifecycleState: "indexing" });
+    const interrupted = {
+      ...running,
+      latestRun: {
+        status: "running" as const,
+        startedAt: 1_000,
+        totalDocuments: 2,
+        processedDocuments: 0,
+        failedDocuments: 0,
+        skippedDocuments: 0,
+        resumeJobId: "job",
+        resumableDocuments: 1,
+      },
+    };
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ capsules: [interrupted] })
+      .mockResolvedValue({ capsules: [running] });
+    const resume = holdRead<CapsuleActionResponse>();
+    render(
+      <ConnectorGraph
+        fetchCapsulesImpl={list}
+        resumeCapsuleImpl={() => resume.promise}
+        cancelIndexingImpl={vi.fn().mockRejectedValue(new Error("pause failed"))}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Continue: Reporting" }));
+    await user.click(await screen.findByRole("button", { name: "Pause: Reporting" }));
+    expect(await screen.findByText(/pause failed/)).toBeVisible();
+    await act(async () => resume.reject(new Error("late reply")));
+    expect(screen.getByText(/pause failed/)).toBeVisible();
+    expect(screen.queryByText(/late reply/)).toBeNull();
+  });
+
+  it("keeps simultaneous collection deletes independent of each other", async () => {
+    const first = makeCapsuleSet({ displayName: "March" });
+    const second = makeCapsuleSet({ id: makeCapsuleSetId("2"), displayName: "June" });
+    const a = holdRead<CapsuleSetActionResponse>();
+    const b = holdRead<CapsuleSetActionResponse>();
+    const remove = vi.fn().mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
+    render(
+      <ConnectorGraph
+        fetchCapsulesImpl={fetchWith([makeCapsule()])}
+        fetchCapsuleSetsImpl={fetchSetsWith([first, second])}
+        deleteCapsuleSetImpl={remove}
+      />,
+    );
+    const user = userEvent.setup();
+    for (const name of ["March", "June"]) {
+      await user.click(await screen.findByRole("button", { name: `Delete ${name}` }));
+      await user.click(screen.getByRole("button", { name: "Delete collection" }));
+    }
+    const trash = screen.getByRole("button", { name: "Delete June" });
+    expect(screen.getByRole("button", { name: "Delete March" })).toBeDisabled();
+    await act(async () => a.reject(new Error("March failed")));
+    expect(trash).toBeDisabled();
+    await act(async () => b.reject(new Error("June failed")));
+    expect(screen.getByText(/March failed/)).toBeVisible();
+    expect(screen.getByText(/June failed/)).toBeVisible();
+    expect(trash).toBeEnabled();
   });
 
   it("renders an alert when an action rejects", async () => {

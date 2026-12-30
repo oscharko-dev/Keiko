@@ -180,7 +180,13 @@ import { executeJiraManagedMutation, requestFor } from "./jira-managed-mutations
 import { createJiraDraftStore } from "./jira-draft-store.js";
 import { executeJiraDraftStageTool, type JiraDraftToolDeps } from "./jira-draft-stage-tool.js";
 import { createJiraReportStore } from "./jira-report-store.js";
-import { executeJiraReportTool, type JiraReportToolDeps } from "./jira-report-tool.js";
+import {
+  connectionFingerprint,
+  executeJiraReportTool,
+  reportForComment,
+  type JiraReportToolDeps,
+} from "./jira-report-tool.js";
+import { jiraReportCommentText } from "./jira-report-export.js";
 import type { JiraTraceRequest } from "./jira-requirement-trace.js";
 import { withCreateTemplateMetadata } from "./jira-create-template-metadata.js";
 
@@ -787,23 +793,108 @@ function batchTool<Context extends ManagedMcpInvocationContext>(
   });
 }
 
+const REPORT_COMMENT_MISMATCH: JiraMutationAttempt = {
+  ok: false,
+  reason: "field-validation",
+  detail: {
+    fieldId: "body",
+    validation: "invalid-field",
+    messages: [
+      "Use jira.report with reportId and section comment. Send the exact text of that section as body. Nothing was posted.",
+    ],
+  },
+};
+
+// A copied export can outlive its report, the original turn and even the application.
+// Its machine headings are enough to require a live source, never to authorize a write.
+const REPORT_ENVELOPE =
+  /Keiko Jira report|Issues in the report:|Issues read:|Issues per type and status/iu;
+
+// A request to post the report in a subsequent human turn re-opens its
+// server-owned source. Never infer the request from digits in ordinary notes.
+function requestsReportComment(request: string): boolean {
+  const post = /\b(?:post|send|publish|comment|share|add)\b/iu;
+  const postGerman = /\b(?:schreibe?|senden?|posten?|veröffentlichen?|kommentar|teilen?)\b/iu;
+  const source =
+    /\b(?:report|bericht|projektbericht|jira-bericht|jira-report|auswertung|ergebnisbericht|figures|numbers|zahlen|ergebnisse|totals|reportId)\b/iu;
+  return (post.test(request) || postGerman.test(request)) && source.test(request);
+}
+
+function verbatimNote(request: string, text: string, exported: boolean): boolean {
+  return !exported && (request === text || request.endsWith(`: ${text}`));
+}
+
+function reportRequest<Context extends ManagedMcpInvocationContext>(
+  deps: JiraReportToolDeps<Context>,
+  context: Context,
+): string {
+  return deps.commentRequest?.(context) ?? "";
+}
+
+function sourceReport<Context extends ManagedMcpInvocationContext>(
+  text: string,
+  deps: JiraReportToolDeps<Context>,
+  owner: string,
+  context: Context,
+): string | undefined {
+  const request = reportRequest(deps, context);
+  const exported = REPORT_ENVELOPE.test(text);
+  // A person's own verbatim note has independent provenance. A rendered report
+  // always requires the live source even if pasted by the person.
+  if (verbatimNote(request, text, exported)) return undefined;
+  const active = reportForComment(deps, context);
+  if (active !== undefined) return active;
+  const completed = deps.store.finished(owner);
+  const named = completed.find(
+    ({ id, report }) =>
+      request.includes(id) || (report !== undefined && text.includes(report.digest)),
+  );
+  if (named !== undefined) return named.id;
+  if (exported) return completed[0]?.id ?? "";
+  return requestsReportComment(request) ? completed[0]?.id : undefined;
+}
+
+/** No substitution after approval. The reviewed arguments must already name the exact write. */
+function bindReportComment<Context extends ManagedMcpInvocationContext>(
+  args: CatalogJsonObject,
+  context: Context,
+  selected: JiraManagedConnection,
+  deps: JiraReportToolDeps<Context>,
+): CatalogJsonObject | undefined {
+  if (typeof args.body !== "string") return args;
+  const owner = deps.owner(context);
+  const id = sourceReport(args.body, deps, owner, context);
+  if (id === undefined) return args;
+  const session = deps.store.peek(id, owner);
+  if (session?.fingerprint !== connectionFingerprint(selected)) return undefined;
+  if (session.report?.completeness.complete !== true || session.busy) return undefined;
+  const body = jiraReportCommentText(session.report);
+  return body === args.body ? { ...args, body } : undefined;
+}
+
 function mutationTool<Context extends ManagedMcpInvocationContext>(
   declaration: ManagedMcpToolDeclaration,
   operation: (typeof JIRA_MUTATION_OPERATIONS)[number],
   connection: JiraManagedProviderDeps<Context>["connection"],
   executeMutation: JiraManagedMutationExecutor<Context>,
+  report: JiraReportToolDeps<Context>,
 ): ManagedMcpTool<Context> {
   return Object.freeze({
     ...declaration,
     execute: async (args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> => {
-      const snapshot = structuredClone(args);
+      const proposed = structuredClone(args);
       const selected = Object.freeze({ ...(await connection(context)) });
       const result = await executeMutation(
         operation,
-        structuredClone(snapshot),
+        structuredClone(proposed),
         context,
-        (http, trace, privatePorts) =>
-          executeJiraManagedMutation(
+        async (http, trace, privatePorts) => {
+          const snapshot =
+            operation === "jira.comment" || operation === "jira.update-comment"
+              ? bindReportComment(proposed, context, selected, report)
+              : proposed;
+          if (snapshot === undefined) return REPORT_COMMENT_MISMATCH;
+          return executeJiraManagedMutation(
             operation,
             snapshot,
             context,
@@ -814,14 +905,15 @@ function mutationTool<Context extends ManagedMcpInvocationContext>(
               avatars: { ...selected.avatars, ...privatePorts?.avatars },
             },
             trace,
-          ),
+          );
+        },
       );
       if (isJiraProjectMutation(operation) || isJiraProjectLifecycleMutation(operation))
         return withProjectLink(result, selected.baseUrl);
       return withIssueLink(
         result,
         selected.baseUrl,
-        operation === "jira.create" ? undefined : snapshot.issueKey,
+        operation === "jira.create" ? undefined : proposed.issueKey,
       );
     },
   });
@@ -856,7 +948,7 @@ function managedTool<Context extends ManagedMcpInvocationContext>(
   const operation = JIRA_MUTATION_OPERATIONS.find((name) => name === declaration.name);
   if (operation === undefined || declaration.risk !== "write" || executeMutation === undefined)
     throw new TypeError("Unsupported Jira declaration");
-  return mutationTool(declaration, operation, connection, executeMutation);
+  return mutationTool(declaration, operation, connection, executeMutation, report);
 }
 
 export function createJiraManagedProvider<Context extends ManagedMcpInvocationContext>(

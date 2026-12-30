@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
 
-// Settings > Models through the real stack (browser -> BFF -> gateway -> loopback provider,
+// The activation journeys exercise Settings > Models through the real stack (browser -> BFF -> gateway -> loopback provider,
 // tests/e2e/support/model-mock-server.mjs), with no route mocks for the surface under test. The
 // journey clicks every control of the page the way a person does and proves that each click
 // reaches the server: Activate, Check again, the row menu (thorough check, copy report,
@@ -27,7 +27,7 @@ function collectPageErrors(page: Page): () => void {
   };
 }
 
-let activeBefore = false;
+let activeBefore: boolean | undefined;
 
 async function deactivateOnServer(request: APIRequestContext): Promise<void> {
   // A fresh journey starts from "Not active" whatever an earlier journey in this server did.
@@ -48,8 +48,7 @@ async function serverSaysActive(request: APIRequestContext): Promise<boolean> {
 
 async function openModelSettings(page: Page): Promise<Locator> {
   await page.goto("/");
-  await page.getByRole("button", { name: "Settings" }).click();
-  const settings = page.getByRole("region", { name: /^Settings/u });
+  const settings = await openSettingsRegion(page);
   await expect(settings.getByRole("heading", { name: "Connection" })).toBeVisible();
   return settings;
 }
@@ -67,10 +66,12 @@ async function openRowMenu(page: Page, row: Locator): Promise<Locator> {
 
 // The suite shares one server: leave the model as the journey found it.
 test.afterEach(async ({ request }): Promise<void> => {
-  if (activeBefore) await activateChatModel(request);
+  const restore = activeBefore;
+  activeBefore = undefined;
+  if (restore) await activateChatModel(request);
 });
 
-test("Settings > Models: every control reaches the server and shows its result @smoke", async ({
+test("Settings > Models: activation, checks and deactivation reach the server @smoke", async ({
   page,
   request,
   browserName,
@@ -184,4 +185,139 @@ test("a new chat without an active model opens Settings > Models from its hint @
   await chatRow(settings).getByRole("button", { name: "Activate" }).click();
   await expect.poll(() => serverSaysActive(request), { timeout: 30_000 }).toBe(true);
   assertNoPageErrors();
+});
+
+// These states depend on provider behaviour that the shared happy-path gateway cannot
+// reproduce. Keep the responses local to this page, including every readiness mutation.
+async function openSettingsRegion(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  return page.getByRole("region", { name: /^Settings/u });
+}
+
+test("Models retries a failed read and opens setup for an unconfigured gateway @smoke", async ({
+  page,
+}) => {
+  // Wait for the shell's shared configuration read to settle before simulating a panel failure.
+  const loading = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/config",
+  );
+  await page.goto("/");
+  const response = await loading;
+  expect(response.ok()).toBe(true);
+  await response.finished();
+  await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
+  let failed = true;
+  await page.route("**/api/config", async (route) => {
+    if (failed)
+      await route.fulfill({
+        status: 503,
+        json: { error: { code: "INTERNAL", message: "HTTP 503" } },
+      });
+    else await route.fulfill({ json: { config: null, configPresent: false } });
+  });
+  await page.route(/\/api\/models(?:\?.*)?$/u, async (route) => {
+    await route.fulfill({ json: { models: [] } });
+  });
+  const settings = await openSettingsRegion(page);
+  await expect(settings.getByRole("alert")).toContainText("Could not load gateway settings");
+  const hint = settings.getByTestId("models-connect-hint");
+  await expect(hint).toHaveCount(0);
+  failed = false;
+  await settings.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(settings.getByRole("alert")).toHaveCount(0);
+  await hint.getByRole("button", { name: "Connect gateway" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("Replace model gateway settings")).toHaveCount(0);
+});
+
+const TOOL_MODEL = {
+  id: E2E_CHAT_MODEL_ID,
+  kind: "chat",
+  contextWindow: 4096,
+  maxOutputTokens: 1024,
+  toolCalling: true,
+  structuredOutput: false,
+  streaming: true,
+  supportsImageInput: false,
+  supportsDocumentInput: false,
+  workflowEligible: false,
+  costClass: "low",
+  latencyClass: "fast",
+  throughputHint: "fixture",
+  preferredUseCases: ["Chat"],
+  knownLimitations: [],
+} as const;
+
+test("Models opens audio setup for an unmapped output voice @smoke", async ({ page }) => {
+  const voice = {
+    ...TOOL_MODEL,
+    id: "fixture-speech",
+    kind: "voice",
+    toolCalling: false,
+    streaming: false,
+    voiceProviderLocality: "azure-foundry",
+    supportsSpeechOutput: true,
+  };
+  await page.route(/\/api\/models(?:\?.*)?$/u, async (route) => {
+    await route.fulfill({ json: { models: [TOOL_MODEL, voice] } });
+  });
+  const settings = await openModelSettings(page);
+  await expect(settings.getByTestId("voice-elig-setup")).toHaveText("Needs setup");
+  await settings.getByRole("button", { name: "Set up audio" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Replace model gateway settings")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("Models applies only the verified difference after explicit confirmation @smoke", async ({
+  page,
+}) => {
+  const writes: unknown[] = [];
+  await page.route(/\/api\/models(?:\?.*)?$/u, async (route) => {
+    await route.fulfill({
+      json: { models: [{ ...TOOL_MODEL, toolCalling: writes.length === 0 }] },
+    });
+  });
+  await page.route("**/api/gateway/readiness", async (route) => {
+    await route.fulfill({
+      json: {
+        modelId: E2E_CHAT_MODEL_ID,
+        checkedAt: "2026-08-02T08:00:00.000Z",
+        overallStatus: "partial",
+        probes: [
+          { name: "chat", status: "passed", latencyMs: 12, evidence: "Chat succeeded." },
+          {
+            name: "tool_calling",
+            status: "unsupported",
+            latencyMs: 9,
+            evidence: "Tool calls were rejected.",
+            capabilityObservation: false,
+          },
+        ],
+        verifiedCapabilities: {},
+      },
+    });
+  });
+  await page.route(`**/api/gateway/capabilities/${E2E_CHAT_MODEL_ID}`, async (route) => {
+    expect(route.request().method()).toBe("PATCH");
+    writes.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, model: { ...TOOL_MODEL, toolCalling: false } } });
+  });
+  const settings = await openModelSettings(page);
+  const row = chatRow(settings);
+  await row.getByRole("button", { name: "Activate" }).click();
+  const note = row.getByTestId("capability-disagreements");
+  await expect(note).toContainText(/Tools: configured yes; verified no/iu);
+  const apply = note.getByRole("button", { name: "Apply verified values" });
+  const confirm = page.getByRole("alertdialog", { name: "Apply verified model capabilities?" });
+  await apply.click();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toBeHidden();
+  expect(writes).toEqual([]);
+  await apply.click();
+  await confirm.getByRole("button", { name: "Apply values" }).click();
+  await expect(confirm).toBeHidden();
+  await expect(note).toHaveCount(0);
+  expect(writes).toEqual([{ fields: { toolCalling: false } }]);
 });

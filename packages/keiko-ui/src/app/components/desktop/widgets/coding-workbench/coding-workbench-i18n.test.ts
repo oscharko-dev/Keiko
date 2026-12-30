@@ -576,6 +576,37 @@ describe("Coding Workbench translations", () => {
     expect(de).toContain("kann deine IT es über den Hash der Datei freigeben");
   });
 
+  it.each(["en", "de"] as const)(
+    "explains retained new folders on either side of publication in %s",
+    (locale) => {
+      const keys = [
+        "codingWorkbench.activity.editRefusal.CANCELLED",
+        "codingWorkbench.activity.editRefusal.EDIT_CANCELLED_ROLLED_BACK",
+        "codingWorkbench.event.failure.edits-blocked",
+        "codingWorkbench.alert.startRefusedEditsBlocked",
+      ] as const;
+      for (const key of keys) {
+        const guidance = translateCodingWorkbench(locale, key, {
+          code: "CODING_RUNTIME_EDITS_BLOCKED",
+        });
+        expect(guidance).toContain(
+          locale === "en"
+            ? "Keiko removes only empty folders it created for this edit"
+            : "Keiko entfernt nur leere Ordner, die es für diese Änderung angelegt hat",
+        );
+        expect(guidance).toContain(
+          locale === "en"
+            ? "Keep any files added in the meantime."
+            : "Behalte Dateien, die inzwischen dazugekommen sind.",
+        );
+        expect(guidance).not.toMatch(/delete the folder|Ordner löschen/iu);
+      }
+      expect(
+        translateCodingWorkbench(locale, "codingWorkbench.activity.editRead.cancelled"),
+      ).not.toMatch(/folders|Ordner/u);
+    },
+  );
+
   it("distinguishes a single incomplete rollback from repeated refusals before any retry", () => {
     const key = "codingWorkbench.event.failure.edits-blocked";
     const en = translateCodingWorkbench("en", key);

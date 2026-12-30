@@ -9,6 +9,7 @@ export const OPENCODE_TURN_ORIGIN_METADATA = "keikoTurnOriginV1";
 export const KEIKO_CONTINUATION_ORIGINS = [
   "verification-continuation",
   "delivery-continuation",
+  "ask-human-continuation",
 ] as const;
 
 export type KeikoContinuationOrigin = (typeof KEIKO_CONTINUATION_ORIGINS)[number];

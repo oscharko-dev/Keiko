@@ -2,6 +2,10 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  GIT_REPOSITORY_STATE_INVALIDATED_EVENT,
+  gitRepositoryStateInvalidationRoots,
+} from "../cards/git-repository-state-events";
 import { I18nProvider, I18N_STORAGE_KEY, resetLoadedMessageCatalogs } from "@/lib/i18n";
 import {
   LocationBindingNotices,
@@ -105,6 +109,35 @@ it.each([
   if (question === "unsupported") return;
   render(<Notices locationState={locationState} />);
   expect(screen.getByText(text)).toBeVisible();
+});
+
+it("treats a failed Git command as a failure and retries the read", () => {
+  const retrySelection = vi.fn();
+  const locationState = state({ error: true, reason: "git-error", retrySelection });
+  const read = vi.fn((event: Event) => gitRepositoryStateInvalidationRoots(event));
+  window.addEventListener(GIT_REPOSITORY_STATE_INVALIDATED_EVENT, read, { once: true });
+  render(<Notices locationState={locationState} />);
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveAttribute("data-tone", "danger");
+  expect(alert).toHaveTextContent("The Git command to read branches failed.");
+  expect(translateCodingWorkbench("de", locationBlockerKey(locationState))).toMatch(
+    /Git-Befehl.*fehlgeschlagen/u,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(read).toHaveReturnedWith(["/repo"]);
+  expect(retrySelection).toHaveBeenCalledOnce();
+});
+
+it("falls back to location recovery without a repository to invalidate", () => {
+  const retrySelection = vi.fn();
+  render(
+    <Notices
+      repositoryRoot={null}
+      locationState={state({ error: true, reason: "git-error", retrySelection })}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(retrySelection).toHaveBeenCalledOnce();
 });
 
 // #4404: a closed server code with one plain cause replaces the generic sentence and its guess.

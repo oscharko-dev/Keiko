@@ -42,6 +42,7 @@ import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-cont
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 
+import { useAnswerClose } from "./CodingWorkbenchSlotScope";
 import type { CodingTaskHandoff } from "./useCodingTaskSession";
 
 /** A draft another window handed to the Workbench (a Chat answer), with the id of that handoff. */
@@ -203,12 +204,15 @@ interface WorkbenchDraftClose extends Pick<ChatDraftPersistence, "prepareClose" 
 }
 
 function useTaskSeedClosePreparation(
-  windowId: string | undefined,
+  draftWindowId: string | undefined,
   latest: RefObject<TaskSeedOwner>,
   handled: RefObject<string | null>,
   { pending, submit }: Pick<ReturnType<typeof useDurableSeedResolution>, "pending" | "submit">,
   drafts: WorkbenchDraftClose | undefined,
 ): void {
+  const answers = useAnswerClose();
+  // Restored windows can have local-only ids. They still participate in Close without acquiring a draft key.
+  const windowId = draftWindowId ?? answers.windowId;
   const { prepareClose, isCloseReady } = drafts ?? {};
   useLayoutEffect(() => {
     if (windowId === undefined) return;
@@ -217,6 +221,7 @@ function useTaskSeedClosePreparation(
       return seed?.draft?.windowId !== windowId || seed.id === handled.current;
     };
     const prepare = async (): Promise<boolean> => {
+      if (!answers.approve()) return false;
       if (prepareClose !== undefined && !(await prepareClose())) return false;
       if (seedReady()) return true;
       const owner = latest.current;
@@ -231,10 +236,10 @@ function useTaskSeedClosePreparation(
     return registerWindowClosePreparation(
       windowId,
       prepare,
-      () => (isCloseReady?.() ?? true) && seedReady(),
+      () => answers.ready() && (isCloseReady?.() ?? true) && seedReady(),
       acceptsConfig,
     );
-  }, [handled, isCloseReady, latest, pending, prepareClose, submit, windowId]);
+  }, [answers, handled, isCloseReady, latest, pending, prepareClose, submit, windowId]);
 }
 
 function canUseSeed(seed: CodingWorkbenchTaskSeed | undefined): boolean {

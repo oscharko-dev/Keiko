@@ -18,6 +18,9 @@ import type {
   RerankerConfig,
 } from "@oscharko-dev/keiko-model-gateway";
 
+import { rerankHybridSelection } from "./grounded-qa-hybrid.js";
+import { rerankAndSelect } from "./grounded-rerank.js";
+import { capPromptPassage } from "./knowledge-passage-budget.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { buildRedactor, createRunRegistry } from "./index.js";
 import {
@@ -106,6 +109,51 @@ function expectUnboundedRerankEvidence(sink: BufferedServerLogSink): void {
 }
 
 describe("rerankSelection", () => {
+  it.each([false, true])(
+    "fits hydrated hybrid evidence and final prompt markers with external denial %s",
+    async (denied) => {
+      const sent: string[][] = [];
+      const hydrated: string[] = [];
+      const deps = depsWith(gatewayConfig(), (request) => {
+        sent.push([...request.documents]);
+        return Promise.resolve(successfulOutcome([{ index: 0 }]));
+      });
+      const limit = 901;
+      const preliminary = rerankAndSelect(
+        ["界".repeat(301), "a".repeat(limit), "x"].map((payload, i) => ({
+          kind: "connector" as const,
+          engineScore: 1 - i / 10,
+          redactedText: "",
+          estimatedBytes: denied ? 0 : 1,
+          sourceLabel: "pod",
+          tieKey: String(i),
+          payload,
+        })),
+        { maxCandidates: 3, maxExcerptBytes: limit },
+      );
+      expect(preliminary).toHaveLength(3);
+      const result = await rerankHybridSelection(
+        { deps, content: "query", signal: new AbortController().signal },
+        preliminary,
+        { maxPromptReferences: 2, hybridMaxExcerptBytes: limit },
+        denied,
+        (candidate) => {
+          hydrated.push(candidate.payload);
+          return { ...candidate, redactedText: candidate.payload };
+        },
+      );
+      expect(hydrated).toHaveLength(denied ? 2 : 3);
+      expect(sent).toEqual(denied ? [] : [["a".repeat(limit)]]);
+      expect(result.diagnostics.keptCount).toBe(1);
+      expect(result.selected.map((candidate) => [candidate.marker, candidate.bytes])).toEqual([
+        [1, limit],
+      ]);
+      const prompt = result.selected.map((item) => capPromptPassage(item.redactedText, 900).text);
+      expect(Buffer.byteLength(prompt.join(""))).toBeLessThanOrEqual(limit);
+      deps.store.close();
+    },
+  );
+
   it("refuses a paid batch without a verified aggregate bound before any provider dispatch", async () => {
     const directory = mkdtempSync(join(tmpdir(), "keiko-rerank-batch-spend-"));
     const request = vi.fn(() => Promise.resolve(successfulOutcome([{ index: 0 }])));

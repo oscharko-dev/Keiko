@@ -93,7 +93,8 @@ export function InlineMessage({
       className={styles.cmpMessage}
       data-tone={tone}
       data-compact={compact || undefined}
-      aria-labelledby={titleId}
+      // A caller that names the landmark itself keeps its name.
+      aria-labelledby={attributes["aria-label"] === undefined ? titleId : undefined}
     >
       <span className={styles.cmpIcon} aria-hidden="true">
         {icon}

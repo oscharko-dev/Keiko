@@ -1,0 +1,126 @@
+.cmpCard {
+  min-inline-size: 0;
+  padding-inline: var(--space-5);
+  color: var(--text-primary);
+}
+
+.cmpSummary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: var(--control-height);
+  inline-size: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-body-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.cmpSummary:hover {
+  background: var(--surface-secondary);
+}
+
+.cmpSummary:focus-visible,
+.cmpInput:focus-visible {
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: var(--space-1);
+}
+
+.cmpMark,
+.cmpChevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.cmpMark[data-level="warn"] {
+  color: var(--feedback-warning);
+}
+
+.cmpMark[data-level="ok"] {
+  color: var(--feedback-success);
+}
+
+.cmpMark[data-level="info"] {
+  color: var(--feedback-info);
+}
+
+.cmpSummary[aria-expanded="true"] .cmpChevron {
+  rotate: 90deg;
+}
+
+.cmpState {
+  margin-inline-start: auto;
+  font-size: var(--text-label);
+  color: var(--text-secondary);
+}
+
+.cmpContent {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  margin: 0 0 var(--space-3) var(--space-4);
+  border-inline-start: 1px solid var(--border-default);
+  font-size: var(--text-body-sm);
+}
+
+.cmpContent[hidden] {
+  display: none;
+}
+
+.cmpKind,
+.cmpContent h3,
+.cmpFacts,
+.cmpFacts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.cmpKind,
+.cmpFacts dd {
+  color: var(--text-secondary);
+}
+
+.cmpFacts,
+.cmpForm {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.cmpFacts dt,
+.cmpForm label {
+  font-weight: var(--weight-semibold);
+}
+
+.cmpSource,
+.cmpActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.cmpInput {
+  inline-size: 100%;
+  resize: vertical;
+  min-block-size: var(--control-height-lg);
+  padding: var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+@media (forced-colors: active) {
+  .cmpMark {
+    color: CanvasText;
+  }
+}

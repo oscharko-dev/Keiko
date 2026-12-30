@@ -69,6 +69,8 @@ export {
   readActiveCentralEmbeddingEpoch,
   readEmbeddingMigrationTarget,
   reembedPodIntoShadow,
+  replacePodIndexModel,
+  POD_INDEX_TEXT_UNAVAILABLE_CODE,
   reopenChangedPods,
   resolveActiveCentralEmbedding,
   SEARCH_MODEL_CHANGE_RUNNING_CODE,

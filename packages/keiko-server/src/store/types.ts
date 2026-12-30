@@ -210,6 +210,7 @@ export interface InterruptedChatAnswer {
 }
 
 export interface UiStore {
+  readonly askHuman?: import("../ask-human/store.js").UiAskHumanStore;
   readonly patchCleanup?: ApplyDeps["cleanupStore"];
   readonly jiraReportExports?: JiraReportExportStore;
   readonly chatToolReadGrants?: ChatReadGrantStore;

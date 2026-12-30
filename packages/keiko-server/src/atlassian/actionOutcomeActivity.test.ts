@@ -17,6 +17,38 @@ import {
   JIRA_MANAGED_READ_TOOLS,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 
+it("records an accepted write with no receipt as a body-free warning", () => {
+  const sink = createBufferedServerLogSink();
+  recordAtlassianActionOutcome(
+    { activityLog: sink },
+    {
+      schemaVersion: "1",
+      activityId: "unconfirmed-attempt",
+      occurredAt: 0,
+      connectorId: "private-connector",
+      provider: "confluence",
+      actionType: "add-page-comment",
+      actionClass: ATLASSIAN_CONNECTOR_ACTION_CLASS["add-page-comment"],
+      disposition: "allowed",
+      outcome: "succeeded-unconfirmed",
+      correlationId: "unconfirmed-comment",
+      durationMs: 1,
+    },
+    "autonomous-delivery",
+  );
+  expect(sink.events).toHaveLength(1);
+  const event = sink.events[0];
+  if (event === undefined) throw new Error("Missing acknowledgement");
+  const line = formatActivityLogProofLine(event);
+  expect(expectActivityLogProof("atlassian.action.outcome.line", line)).toMatchObject({
+    outcome: "succeeded-unconfirmed",
+    correlationId: "unconfirmed-comment",
+    level: "warn",
+    failureReason: "none",
+  });
+  expect(line).not.toContain("private-connector");
+});
+
 function partial(
   reasonCode: AtlassianConnectorActivityReasonCode,
 ): AtlassianConnectorActivityRecord {

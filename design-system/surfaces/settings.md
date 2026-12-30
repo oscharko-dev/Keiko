@@ -11,6 +11,7 @@ The generic settings study lacks model role, verification, import and authorizat
 
 ## Migration package 4
 
+- [AskHumanMcpSettings.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/AskHumanMcpSettings.tsx)
 - [AutonomySettings.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/AutonomySettings.module.css)
 - [AutonomySettings.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/AutonomySettings.tsx)
 - [EditorProfilePortability.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/EditorProfilePortability.tsx)

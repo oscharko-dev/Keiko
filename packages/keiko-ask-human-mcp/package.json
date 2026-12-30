@@ -1,0 +1,31 @@
+{
+  "name": "@oscharko-dev/keiko-ask-human-mcp",
+  "version": "1.14.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Standalone MCP composition for the Ask Human request channel.",
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json",
+    "test": "vitest run",
+    "test:qualification": "tsc -p qualification/tsconfig.json && vitest run --config vitest.qualification.config.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=26.13.1 <27"
+  },
+  "dependencies": {
+    "@oscharko-dev/keiko-activity-log": "1.14.0",
+    "@oscharko-dev/keiko-ask-human": "1.14.0",
+    "@oscharko-dev/keiko-contracts": "1.14.0",
+    "@oscharko-dev/keiko-mcp": "1.14.0",
+    "@oscharko-dev/keiko-security": "1.14.0"
+  },
+  "devDependencies": {
+    "axe-core": "4.14.0",
+    "jsdom": "31.0.1"
+  }
+}

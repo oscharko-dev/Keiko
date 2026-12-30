@@ -23,7 +23,11 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
-import { CodingWorkbenchTurnFiles, type TurnChanges } from "./CodingWorkbenchTurnFiles";
+import {
+  CodingWorkbenchTurnFiles,
+  type TurnChanges,
+  type TurnFileSelection,
+} from "./CodingWorkbenchTurnFiles";
 import styles from "./CodingWorkbenchRevert.module.css";
 
 export interface CodingWorkbenchRevertBarProps {
@@ -42,7 +46,10 @@ export interface CodingWorkbenchRevertBarProps {
    * mutation, a new turn's start for one, only waits the control and never reads "Applying…".
    */
   readonly applying?: boolean;
-  readonly onRevert: (action: CodingWorkbenchRuntimeRevertAction) => void;
+  readonly onRevert: (
+    action: CodingWorkbenchRuntimeRevertAction,
+    includePaths?: readonly string[],
+  ) => void;
   /** The last send was refused as an invalid intent; while a revert is unsettled this is why. */
   readonly sendRefused?: boolean;
   /** LEGACY-WINDOWS-TOOLS: the route-wide reason for a changed turn on the direct profile. */
@@ -350,13 +357,16 @@ function RevertControl({
     );
   return (
     <RevertConfirmation
+      key={JSON.stringify(revert.unattributed?.paths)}
       action={open}
       text={confirmationText(open, revert, settled, t)}
       unattributed={open === "undo" ? revert.unattributed : undefined}
       busy={busy}
-      onConfirm={() => {
+      requiresChoice={revert.fileCount === revert.unattributed?.count}
+      onConfirm={(paths) => {
         close();
-        onRevert(open);
+        if (paths.length > 0) onRevert(open, paths);
+        else onRevert(open);
       }}
       onCancel={close}
       t={t}
@@ -416,7 +426,10 @@ function confirmationText(
   t: CodingWorkbenchTranslate,
 ): string {
   if (action === "restore") return t("codingWorkbench.revert.restore.confirm");
-  const lead = undoLead(revert, t);
+  const lead =
+    revert.unattributed === undefined
+      ? undoLead(revert, t)
+      : t("codingWorkbench.revert.undo.selection");
   // No promise of a Restore beside files Keiko may not be able to restore.
   if (revert.unattributed !== undefined)
     return settled ? lead : `${lead} ${t("codingWorkbench.revert.undo.confirm.stops")}`;
@@ -427,12 +440,14 @@ function confirmationText(
 // The question only names the files; the lists around it open them.
 const NOTHING_TO_OPEN: TurnChanges = { status: "idle", files: [], totalFiles: 0 };
 
-/** Named before the undo, because it may take the person's own work along (FU-1224-09.12). */
+/** Only an explicit choice on this confirmation can include an uncertain path. */
 function UnattributedFiles({
+  selection,
   files,
   textId,
   listId,
 }: {
+  readonly selection: TurnFileSelection;
   readonly files: CodingWorkbenchRuntimeUnattributedFiles;
   readonly textId: string;
   readonly listId: string;
@@ -449,6 +464,7 @@ function UnattributedFiles({
           t("codingWorkbench.turnSummary.files.unlisted", { count })
         ) : (
           <CodingWorkbenchTurnFiles
+            selection={selection}
             list={{ kind: "request", files: paths.map((path) => ({ path })), count }}
             changes={NOTHING_TO_OPEN}
             onOpen={() => undefined}
@@ -464,24 +480,24 @@ interface RevertConfirmationProps {
   readonly text: string;
   readonly unattributed: CodingWorkbenchRuntimeUnattributedFiles | undefined;
   readonly busy: boolean;
-  readonly onConfirm: () => void;
+  readonly requiresChoice: boolean;
+  readonly onConfirm: (paths: readonly string[]) => void;
   readonly onCancel: () => void;
   readonly t: CodingWorkbenchTranslate;
 }
 
-function RevertConfirmation({
-  action,
-  text,
-  unattributed,
-  busy,
-  onConfirm,
-  onCancel,
-  t,
-}: RevertConfirmationProps): ReactNode {
-  const textId = useId();
-  const namedId = useId();
-  const listId = useId();
-  const named = unattributed !== undefined;
+function useRevertSelection(onCancel: () => void): {
+  readonly paths: readonly string[];
+  readonly toggle: (path: string) => void;
+  readonly cancelRef: RefObject<HTMLButtonElement | null>;
+  readonly onKeyDown: (event: KeyboardEvent<HTMLFieldSetElement>) => void;
+} {
+  const [paths, setPaths] = useState<readonly string[]>([]);
+  function toggle(path: string): void {
+    setPaths((previous) =>
+      previous.includes(path) ? previous.filter((file) => file !== path) : [...previous, path],
+    );
+  }
   const cancelRef = useRef<HTMLButtonElement>(null);
   // The safe choice takes focus, so a stray Enter or Space never rewrites the workspace.
   useEffect(() => {
@@ -492,6 +508,24 @@ function RevertConfirmation({
     event.stopPropagation();
     onCancel();
   };
+  return { paths, toggle, cancelRef, onKeyDown };
+}
+
+function RevertConfirmation({
+  action,
+  text,
+  unattributed,
+  busy,
+  requiresChoice,
+  onConfirm,
+  onCancel,
+  t,
+}: RevertConfirmationProps): ReactNode {
+  const textId = useId();
+  const namedId = useId();
+  const listId = useId();
+  const named = unattributed !== undefined;
+  const { paths, toggle, cancelRef, onKeyDown } = useRevertSelection(onCancel);
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape cancels from any control inside the group; the buttons are the interactive elements.
     <fieldset
@@ -503,12 +537,22 @@ function RevertConfirmation({
       <p id={textId} className={styles.cmpRevertConfirmText}>
         {text}
       </p>
-      {named ? <UnattributedFiles files={unattributed} textId={namedId} listId={listId} /> : null}
+      {named ? (
+        <UnattributedFiles
+          selection={{ paths, toggle }}
+          files={unattributed}
+          textId={namedId}
+          listId={listId}
+        />
+      ) : null}
       <div className={styles.cmpRevertActions}>
         <Button ref={cancelRef} onClick={onCancel}>
           {t("codingWorkbench.revert.cancel")}
         </Button>
-        <Button disabled={busy} onClick={onConfirm}>
+        <Button
+          disabled={busy || (requiresChoice && paths.length === 0)}
+          onClick={() => onConfirm(paths)}
+        >
           {t(`codingWorkbench.revert.${action}.confirmAction`)}
         </Button>
       </div>

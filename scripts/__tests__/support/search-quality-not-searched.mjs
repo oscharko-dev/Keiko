@@ -65,6 +65,7 @@ export const NOT_SEARCH = [
   "packages/keiko-server/src/chat-activity.ts",
   "packages/keiko-server/src/chat-approval-continuation.ts",
   "packages/keiko-server/src/chat-authentication-interruption.ts",
+  "packages/keiko-server/src/chat-browser-session-authority.ts",
   "packages/keiko-server/src/chat-buffered-model-status.ts",
   "packages/keiko-server/src/chat-compaction-evidence.ts",
   "packages/keiko-server/src/chat-continuity-checkpoint.ts",

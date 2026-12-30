@@ -1,3 +1,4 @@
+import * as askHumanGateway from "./ask-human/workbench-gateway.js";
 import { MODEL_MISTAKE_ROUND_BOUND } from "./coding-sidecar-model-mistakes.js";
 import {
   boundGatewayToolCatalog,
@@ -110,6 +111,7 @@ import {
   type CodingRunPauseEnter,
 } from "./coding-runtime/codingRunPauseHold.js";
 import {
+  deferred,
   mockRequest,
   mockResponse,
   probeVerifiedGatewayConfig,
@@ -1450,6 +1452,147 @@ describe("coding-sidecar gateway", () => {
     expect(chat).toHaveBeenCalledOnce();
     expect(run.gate.places).toBe(0);
   });
+
+  it.each([false, true])(
+    "holds a local Ask Human reply at a late Pause (SSE %s)",
+    async (stream) => {
+      const run = controllablePauseGate();
+      run.resume();
+      const reached = deferred<"held">();
+      const authenticate = vi.fn(() => ({
+        ok: true,
+        binding: { runId: "run-paused", modelProfileId: "coding" },
+      }));
+      const provider = vi.fn(() => Promise.reject(new Error("Unexpected productive call.")));
+      const base = runtimeGatewayDeps(authenticate, () => provider);
+      const enterPause: CodingRunPauseEnter = (...args) => {
+        const pass = run.enterPause(...args);
+        if (pass === undefined) return undefined;
+        return {
+          ...pass,
+          waitSend: (signal): ReturnType<typeof pass.waitSend> => {
+            reached.resolve("held");
+            return pass.waitSend(signal);
+          },
+        };
+      };
+      const deps = {
+        ...base,
+        runtimeCapabilityAuthenticator: { ...base.runtimeCapabilityAuthenticator, enterPause },
+      } as unknown as UiHandlerDeps;
+      vi.spyOn(askHumanGateway, "workbenchAskHumanGateway").mockImplementationOnce(
+        async (
+          _product,
+          _runId,
+          _messages,
+          current,
+          afterRead,
+        ): Promise<askHumanGateway.WorkbenchGatewayDisposition> => {
+          expect(await afterRead?.()).toBe(true);
+          run.pause();
+          return { kind: "stop-step", current: current ?? ((): boolean => false) };
+        },
+      );
+      const response = mockResponse({ captureBody: true });
+      const request = authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content: "Check the handbook." }],
+        tools: modelVisibleTools(),
+        stream,
+      });
+      const task = handleCodingSidecarGatewayChatCompletions(
+        { ...request, res: response.res },
+        deps,
+      );
+      try {
+        const boundary = await Promise.race([reached.promise, task.then(() => "replied")]);
+        expect(boundary).toBe("held");
+        expect(response.body()).toBe("");
+      } finally {
+        run.resume();
+        await task;
+      }
+      expect(response.statusCode()).toBe(200);
+      expect(response.body()).toContain('"finish_reason":"stop"');
+      expect(response.body()).toContain('"content":"Ask Human"');
+      expect(response.body()).toContain('"completion_tokens":0');
+      expect(provider).not.toHaveBeenCalled();
+    },
+  );
+
+  it("writes a large local status reply before releasing its guarded route", async () => {
+    const model = "\u6f22".repeat(200);
+    const authenticate = vi.fn(() => ({
+      ok: true,
+      binding: { runId: "run-ask-human", modelProfileId: "coding" },
+    }));
+    const providerCall = vi.fn(() => Promise.reject(new Error("Unexpected productive call.")));
+    const base = runtimeGatewayDeps(authenticate, () => providerCall);
+    const config = configValue(provider({ modelId: model }), capability({ id: model }));
+    const deps = { ...base, config, gatewayConfig: freshServingHolder(config) };
+    vi.spyOn(askHumanGateway, "workbenchAskHumanGateway").mockResolvedValueOnce({
+      kind: "status-step",
+      current: () => true,
+      call: {
+        id: `call_msg_${"1".repeat(26)}`,
+        name: "keiko_ask_human_ask_human_status",
+        arguments: { requestId: "00000000-0000-0000-0000-000000000000" },
+      },
+    });
+    const response = mockResponse({ captureBody: true });
+    const request = authenticatedContext({
+      model: "coding",
+      messages: [{ role: "user", content: "Check the handbook." }],
+      tools: modelVisibleTools(),
+    });
+    request.req.headers["accept-encoding"] = "gzip";
+    await handleCodingSidecarGatewayChatCompletions({ ...request, res: response.res }, deps);
+    expect(response.headers.has("content-encoding")).toBe(false);
+    expect(response.res.writableEnded).toBe(true);
+    expect(Buffer.byteLength(response.body())).toBeGreaterThan(1024);
+    expect(JSON.parse(response.body())).toMatchObject({
+      model,
+      choices: [{ finish_reason: "tool_calls" }],
+    });
+    expect(providerCall).not.toHaveBeenCalled();
+  });
+
+  it.each(["hold", "aborted"] as const)(
+    "keeps an unconfirmed Ask Human %s response from ending the native step successfully",
+    async (state) => {
+      const authenticate = vi.fn(() => ({
+        ok: true,
+        binding: { runId: "run-ask-human", modelProfileId: "coding" },
+      }));
+      const providerCall = vi.fn(() => Promise.reject(new Error("Unexpected productive call.")));
+      const deps = runtimeGatewayDeps(authenticate, () => providerCall);
+      const response = mockResponse({ captureBody: true });
+      const context = authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content: "Check the handbook." }],
+        tools: modelVisibleTools(),
+      });
+      vi.spyOn(askHumanGateway, "workbenchAskHumanGateway").mockImplementationOnce(
+        (
+          _product,
+          _runId,
+          _messages,
+          current,
+        ): Promise<askHumanGateway.WorkbenchGatewayDisposition> => {
+          if (state === "hold") return Promise.resolve({ kind: "hold" });
+          context.req.emit("aborted");
+          return Promise.resolve({ kind: "stop-step", current: current ?? ((): boolean => false) });
+        },
+      );
+      const result = await handleCodingSidecarGatewayChatCompletions(
+        { ...context, res: response.res },
+        deps,
+      );
+      expect(result).toMatchObject({ status: state === "hold" ? 409 : 403 });
+      expect(response.body()).toBe("");
+      expect(providerCall).not.toHaveBeenCalled();
+    },
+  );
 
   // #4698 review: a call that waited for its gate place met the pause, so after Resume it is
   // admitted afresh (its run, live profile and route), never on what it read before the pause.

@@ -72,6 +72,23 @@ describe("journey catalogue (#4857)", () => {
       expect(Number.isInteger(issue) && issue > 0).toBe(true);
   });
 
+  it("binds the installed verification proof to a host without containers", () => {
+    const journey = catalogue.journeys.find(({ id }) => id === "J39");
+    expect(journey?.cases).toEqual([
+      {
+        spec: "editor-run-verification-2215.spec.ts",
+        title:
+          "installed Editor runs a clean check and reports a lint failure without Docker or Podman @installed-verification",
+      },
+    ]);
+    const source = readFileSync(join(E2E_ROOT, "editor-run-verification-2215.spec.ts"), "utf8");
+    expect(source).toContain("artifactUnderTest()");
+    expect(source).toContain("probeBackends()");
+    expect(source).toContain("Verification: passed");
+    expect(source).toContain("Verification: failed");
+    expect(source).toContain('"Open Problems"');
+  });
+
   it("resolves only full, active test titles (negative controls)", () => {
     const source = [
       'test("sends a chat message and streams a reply @smoke", async () => {});',

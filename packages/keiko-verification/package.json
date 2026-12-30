@@ -33,7 +33,7 @@
     "@oscharko-dev/keiko-security": "1.14.0",
     "@oscharko-dev/keiko-tools": "1.14.0",
     "@oscharko-dev/keiko-workspace": "1.14.0",
-    "minimatch": "11.0.10"
+    "minimatch": "11.0.25"
   },
   "private": true
 }

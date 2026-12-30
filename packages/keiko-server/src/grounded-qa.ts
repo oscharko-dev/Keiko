@@ -37,6 +37,7 @@ import {
 } from "./content-redactor.js";
 import { withChatOutageWindow } from "./chat-model-wait.js";
 import { bufferedChatRequestDeps } from "./chat-buffered-model-status.js";
+import { withChatTurnBrowserSession } from "./chat-browser-session-authority.js";
 import { releaseSourceDeliveryReporter } from "./chat-source-delivery-store.js";
 import { folderDeliveryObserver, withSourceDeliveryRequest } from "./chat-source-delivery.js";
 import { promptFitRedactor } from "./grounded-prompt-redactor.js";
@@ -4166,7 +4167,10 @@ export async function handleGroundedAsk(
 ): Promise<RouteResult> {
   // Every grounded answer resolves its model through `modelPortFactory`, so the window's status
   // key reaches the synthesis and repair calls of every grounded path (Codex review #4).
-  const deps = withSourceDeliveryRequest(bufferedChatRequestDeps(ctx, requestDeps), ctx);
+  const deps = withSourceDeliveryRequest(
+    withChatTurnBrowserSession(bufferedChatRequestDeps(ctx, requestDeps), ctx.req),
+    ctx,
+  );
   const cancellation = createChatApprovalRequest(ctx, deps, "grounded request cancelled");
   try {
     const prepared = await prepareGroundedAsk(ctx, deps, cancellation.signal);

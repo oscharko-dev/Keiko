@@ -302,6 +302,98 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
     expect(onPlanned).toHaveBeenLastCalledWith(0);
   });
 
+  it("exposes each active wait once above the conversation without opening the task menu", async () => {
+    listed([
+      schedule({ name: "First", wait: "run-active" }),
+      schedule({ id: "aut_2", name: "Second", wait: "run-active" }),
+      schedule({ id: "aut_3", wait: "workspace-inactive" }),
+      schedule({ id: "aut_4", wait: "retrying" }),
+      schedule({ id: "aut_5", status: "paused", wait: "unprotected-choice" }),
+    ]);
+    const view = (open: boolean): JSX.Element => (
+      <CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={{ ...closed, open }} />
+    );
+    const { rerender } = render(view(false));
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent("Scheduled continuations");
+    expect(status).toHaveTextContent("Waiting for the task to become available.");
+    expect(status).toHaveTextContent("Waiting for this task’s workspace.");
+    expect(status).toHaveTextContent("Keiko will try again shortly.");
+    expect(status).not.toHaveTextContent(/sandbox|First|Second/u);
+    expect(screen.getAllByText(/Waiting for the task to become available/u)).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Pause:/u })).toBeNull();
+    rerender(view(true));
+    expect(screen.queryByText(/Waiting for the current run to finish/u)).toBeNull();
+    expect(screen.getByText("First · due, waits for the current run")).toBeVisible();
+  });
+
+  it("removes the closed wait after a successful read and lets a failed read take priority", async () => {
+    const waiting = schedule({ wait: "unprotected-choice" });
+    listed([waiting]);
+    const view = (runActive: boolean): JSX.Element => (
+      <CodingWorkbenchSchedules taskId="task-7" runActive={runActive} panel={closed} />
+    );
+    const { rerender, container } = render(view(false));
+    expect(await screen.findByRole("status")).toHaveTextContent(/sandbox/u);
+    vi.mocked(fetchCodingSchedules).mockRejectedValueOnce(new Error("offline"));
+    rerender(view(true));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not be read/u);
+    expect(screen.queryByText(/sandbox/u)).toBeNull();
+    listed([schedule()]);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
+  it("holds a wait behind the pairing state and then explains it in German", async () => {
+    await loadLocaleMessages("de");
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      listed([schedule({ wait: "workspace-inactive" })]);
+      const onPlanned = vi.fn();
+      const view = (unpaired: boolean): JSX.Element => (
+        <I18nProvider>
+          <CodingWorkbenchPairingHold unpaired={unpaired}>
+            <CodingWorkbenchSchedules
+              taskId="task-7"
+              runActive={false}
+              panel={closed}
+              onPlanned={onPlanned}
+            />
+          </CodingWorkbenchPairingHold>
+        </I18nProvider>
+      );
+      const { rerender } = render(view(true));
+      await waitFor(() => expect(onPlanned).toHaveBeenLastCalledWith(1));
+      expect(screen.queryByRole("status")).toBeNull();
+      rerender(view(false));
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Wartet auf den Workspace dieser Aufgabe.",
+      );
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+      resetLoadedMessageCatalogs();
+    }
+  });
+
+  it("keeps a confirmed wait outside a failed change after the list answers again", async () => {
+    listed([schedule({ name: "One", wait: "retrying" })]);
+    vi.mocked(controlCodingSchedule).mockRejectedValue(new Error("refused"));
+    const view = (open: boolean): JSX.Element => (
+      <CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={{ ...closed, open }} />
+    );
+    const { rerender } = render(view(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete: One" }));
+    await screen.findByRole("alert");
+    await waitFor(() => expect(fetchCodingSchedules).toHaveBeenCalledTimes(2));
+    rerender(view(false));
+    expect(screen.getByRole("status")).toHaveTextContent(/try again shortly/u);
+    expect(screen.queryByRole("alert")).toBeNull();
+    rerender(view(true));
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not be read or changed/u);
+    expect(screen.getByText("One · due, tries again shortly")).toBeVisible();
+  });
+
   it("holds the failed read while the window is unpaired", async () => {
     vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
     render(
@@ -363,7 +455,7 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
     await waitFor(() => {
       expect(fetchCodingSchedules).toHaveBeenCalledTimes(2);
     });
-    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await act(async () => {
       refuseList(lost);

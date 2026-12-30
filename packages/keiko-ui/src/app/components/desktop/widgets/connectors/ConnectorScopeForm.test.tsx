@@ -38,12 +38,25 @@ describe("ConnectorScopeForm — Confluence", () => {
     const onChange = vi.fn();
     render(<ConnectorScopeForm provider="confluence" onChange={onChange} />);
     await addKey(user, "Confluence space keys", "bad key!");
+    const field = screen.getByLabelText("Confluence space keys");
     expect(screen.getByRole("alert")).toHaveTextContent(/not valid for this provider/i);
+    expect(field).toHaveAccessibleDescription(/not valid for this provider/i);
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("alert")).toHaveAttribute("data-tone", "warn");
 
     await user.clear(screen.getByLabelText("Confluence space keys"));
     await addKey(user, "Confluence space keys", "ENG");
     await addKey(user, "Confluence space keys", "ENG");
     expect(screen.getByRole("alert")).toHaveTextContent(/already added/i);
+    await user.click(screen.getByRole("button", { name: "Remove key ENG" }));
+    expect(field).toHaveAttribute("aria-invalid", "false");
+    expect(field).toHaveAccessibleDescription(/Add one key at a time/u);
+    await user.clear(field);
+    await addKey(user, "Confluence space keys", "bad key!");
+    await user.clear(field);
+    await user.type(field, "TEAM");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(field).toHaveAccessibleDescription(/Add one key at a time/u);
   });
 
   it("does not render the JQL field for Confluence", () => {

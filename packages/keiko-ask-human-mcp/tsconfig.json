@@ -1,0 +1,20 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": true,
+    "rootDir": "src",
+    "outDir": "dist",
+    "tsBuildInfoFile": "dist/.tsbuildinfo"
+  },
+  "include": ["src"],
+  "exclude": ["dist", "node_modules", "**/*.test.ts", "src/_support.ts"],
+  "references": [
+    { "path": "../keiko-activity-log/tsconfig.json" },
+    { "path": "../keiko-ask-human/tsconfig.json" },
+    { "path": "../keiko-contracts/tsconfig.json" },
+    { "path": "../keiko-mcp/tsconfig.json" },
+    { "path": "../keiko-security/tsconfig.json" }
+  ]
+}

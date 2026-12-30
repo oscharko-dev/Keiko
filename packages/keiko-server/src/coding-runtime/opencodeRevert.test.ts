@@ -231,11 +231,14 @@ function subject(
         ? Promise.reject(new Error(`diff failed ${SECRET}`))
         : Promise.resolve(files);
     }),
-    stageRevert: vi.fn((_session: string, messageId: string) => {
-      order.push("stage");
-      if (input.stage !== undefined) return input.stage();
-      return Promise.resolve({ messageId, files: input.staged ?? files });
-    }),
+    stageRevert: vi.fn(
+      (_session: string, messageId: string, _signal?: AbortSignal, writeFiles = true) => {
+        order.push("stage");
+        if (!writeFiles) return Promise.resolve({ messageId, files: [] });
+        if (input.stage !== undefined) return input.stage();
+        return Promise.resolve({ messageId, files: input.staged ?? files });
+      },
+    ),
     clearRevert: vi.fn(() => {
       order.push("clear");
       return input.clear === undefined ? Promise.resolve() : input.clear();
@@ -405,7 +408,7 @@ describe("undo of the newest turn", () => {
       root: workspace({ "a.txt": "x", "b.txt": "y" }),
     });
 
-    await expect(port.revertTurn(RUN_ID, "undo", CORRELATION_ID)).resolves.toEqual({
+    await expect(port.revertTurn(RUN_ID, "undo", CORRELATION_ID, ["a.txt"])).resolves.toEqual({
       ok: true,
       fileCount: 2,
       additions: 3,
@@ -499,7 +502,7 @@ describe("undo of the newest turn", () => {
     await settled;
     writeFileSync(join(root, "a.txt"), "a human edited this after the turn\n");
 
-    await expect(port.revertTurn(RUN_ID, "undo", CORRELATION_ID)).resolves.toEqual({
+    await expect(port.revertTurn(RUN_ID, "undo", CORRELATION_ID, ["a.txt"])).resolves.toEqual({
       ok: false,
       reason: "workspace-changed",
     });
@@ -531,7 +534,13 @@ describe("undo of the newest turn", () => {
     const { port, run, settled } = subject({
       root,
       image: false,
-      files: [diff("a.txt"), diff("b.txt")],
+      files: [
+        {
+          ...diff("a.txt"),
+          patch: "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-before\n+this turn's edit\n",
+        },
+        diff("b.txt"),
+      ],
       stage: restoring(root, ["a.txt", "b.txt"]),
     });
     beginOpenCodeTurnImages(run);
@@ -543,10 +552,13 @@ describe("undo of the newest turn", () => {
     recordOpenCodeTurnImage(run, createBufferedServerLogSink());
     await settled;
     await run.turnImage;
+    expect(readFileSync(join(root, "b.txt"), "utf8")).toBe("the other window's work\n");
+    writeFileSync(join(root, "b.txt"), "newer save\n");
     const outcome = await port.revertTurn(RUN_ID, "undo");
 
-    expect(readFileSync(join(root, "b.txt"), "utf8")).toBe("the other window's work\n");
-    expect(outcome).toEqual({ ok: false, reason: "workspace-changed" });
+    expect(readFileSync(join(root, "b.txt"), "utf8")).toBe("newer save\n");
+    expect(outcome).toMatchObject({ ok: true, fileCount: 1 });
+    expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("before\n");
   });
 
   it.each([
@@ -566,7 +578,9 @@ describe("undo of the newest turn", () => {
     recordOpenCodeTurnImage(run, createBufferedServerLogSink());
     await run.turnImage;
     endOpenCodeTurn(other);
-    await expect(port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: undone });
+    await expect(port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"])).resolves.toMatchObject({
+      ok: undone,
+    });
   });
 
   it("counts what was saved between a turn and the step that continues it", async () => {
@@ -594,7 +608,10 @@ describe("undo of the newest turn", () => {
     function begun(contents: Readonly<Record<string, string>>): Subject & { root: string } {
       const root = workspace(contents);
       const names = Object.keys(contents);
-      const files = names.map((name) => diff(name));
+      const files = names.map((name) => ({
+        ...diff(name),
+        patch: `--- a/${name}\n+++ b/${name}\n@@ -1,1 +1,1 @@\n-before\n+keiko's edit\n`,
+      }));
       const made = subject({ root, image: false, files, stage: restoring(root, names) });
       beginOpenCodeTurnImages(made.run);
       noteOpenCodeUnnamedWrite(made.run);
@@ -637,6 +654,95 @@ describe("undo of the newest turn", () => {
       await run.turnImage;
     }
 
+    it("keeps an outside save unless its file is explicitly selected", async () => {
+      const made = begun({ "keiko.txt": "before\n", "mine.txt": "before\n" });
+      await edit(made, "keiko.txt", "keiko's edit\n");
+      savedOutsideDuringTurn(made, "mine.txt");
+      await settle(made.run);
+      await made.port.revertTurn(RUN_ID, "undo");
+      expect(readFileSync(join(made.root, "mine.txt"), "utf8")).toBe("saved in another editor\n");
+      expect(readFileSync(join(made.root, "keiko.txt"), "utf8")).toBe("before\n");
+      expect(made.client.stageRevert).toHaveBeenCalledWith(
+        SESSION_ID,
+        "msg_turn_user",
+        undefined,
+        false,
+      );
+      expect(made.run.revert?.files).toEqual(["keiko.txt"]);
+      writeFileSync(join(made.root, "mine.txt"), "my next change\n");
+      await expect(made.port.revertTurn(RUN_ID, "restore")).resolves.toMatchObject({ ok: true });
+      expect(readFileSync(join(made.root, "mine.txt"), "utf8")).toBe("my next change\n");
+      expect(readFileSync(join(made.root, "keiko.txt"), "utf8")).toBe("keiko's edit\n");
+    });
+
+    it("undoes only opted-in uncertain paths and keeps a second outside edit through commit", async () => {
+      const made = begun({
+        "first.txt": "before\n",
+        "second.txt": "before\n",
+        "skip.txt": "before\n",
+      });
+      for (const name of ["first.txt", "second.txt", "skip.txt"])
+        writeFileSync(join(made.root, name), "keiko's edit\n");
+      await settle(made.run);
+      await expect(
+        made.port.revertTurn(RUN_ID, "undo", undefined, ["missing.txt"]),
+      ).resolves.toMatchObject({ ok: false });
+      await expect(made.port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: false });
+      expect(made.client.stageRevert).not.toHaveBeenCalled();
+      await expect(
+        made.port.revertTurn(RUN_ID, "undo", undefined, ["first.txt", "second.txt"]),
+      ).resolves.toMatchObject({ ok: true, fileCount: 2 });
+      expect(readFileSync(join(made.root, "first.txt"), "utf8")).toBe("before\n");
+      expect(readFileSync(join(made.root, "second.txt"), "utf8")).toBe("before\n");
+      expect(readFileSync(join(made.root, "skip.txt"), "utf8")).toBe("keiko's edit\n");
+      await expect(made.port.commitStagedRevert(RUN_ID)).resolves.toBe("committed");
+      expect(readFileSync(join(made.root, "skip.txt"), "utf8")).toBe("keiko's edit\n");
+    });
+
+    it("refuses an unsafe scoped patch without falling back to whole-session undo", async () => {
+      const made = begun({ "a.txt": "before\n", "b.txt": "before\n" });
+      await edit(made, "a.txt", "keiko's edit\n");
+      savedOutsideDuringTurn(made, "b.txt");
+      await settle(made.run);
+      const unexpected = {
+        ...diff("a.txt"),
+        patch: "--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-before\n+saved in another editor\n",
+      };
+      made.client.sessionDiff.mockResolvedValue([unexpected, diff("b.txt")]);
+      await expect(made.port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: false });
+      expect(made.client.stageRevert).not.toHaveBeenCalled();
+      expect(readFileSync(join(made.root, "b.txt"), "utf8")).toBe("saved in another editor\n");
+    });
+
+    it("keeps a selective Undo retryable when the runtime refuses to clear its history", async () => {
+      const made = begun({ "a.txt": "before\n", "b.txt": "before\n" });
+      await edit(made, "a.txt", "keiko's edit\n");
+      savedOutsideDuringTurn(made, "b.txt");
+      await settle(made.run);
+      await expect(made.port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+      scripted(made.client.clearRevert).mockImplementationOnce(() =>
+        Promise.reject(new RefusedRequest("busy")),
+      );
+      await expect(made.port.revertTurn(RUN_ID, "restore")).resolves.toMatchObject({ ok: false });
+      expect(made.run.revert?.files).toEqual(["a.txt"]);
+      expect(readFileSync(join(made.root, "a.txt"), "utf8")).toBe("before\n");
+      await expect(made.port.revertTurn(RUN_ID, "restore")).resolves.toMatchObject({ ok: true });
+      expect(made.client.clearRevert).toHaveBeenCalledTimes(2);
+      expect(readFileSync(join(made.root, "a.txt"), "utf8")).toBe("keiko's edit\n");
+    });
+
+    it("blocks a stale selected revision before staging", async () => {
+      const made = begun({ "a.txt": "before\n", "b.txt": "before\n" });
+      savedOutsideDuringTurn(made, "a.txt");
+      savedOutsideDuringTurn(made, "b.txt");
+      await settle(made.run);
+      writeFileSync(join(made.root, "a.txt"), "later\n");
+      await expect(
+        made.port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]),
+      ).resolves.toMatchObject({ ok: false, reason: "workspace-changed" });
+      expect(made.client.stageRevert).not.toHaveBeenCalled();
+    });
+
     it("names one no edit of the turn wrote, and not the one Keiko edited", async () => {
       const made = begun({ "keiko.txt": "before\n", "mine.txt": "before\n" });
       await edit(made, "keiko.txt", "keiko's edit\n");
@@ -646,7 +752,7 @@ describe("undo of the newest turn", () => {
       await expect(made.port.revertState(RUN_ID)).resolves.toMatchObject({
         unattributed: { count: 1, paths: ["mine.txt"] },
       });
-      await made.port.revertTurn(RUN_ID, "undo");
+      await made.port.revertTurn(RUN_ID, "undo", undefined, ["mine.txt"]);
       expect(eventsOf(made.log.events, "coding-runtime.revert.applied")).toMatchObject([
         { extra: { action: "undo", fileCount: 2, unattributedCount: 1 } },
       ]);
@@ -661,7 +767,9 @@ describe("undo of the newest turn", () => {
       await expect(made.port.revertState(RUN_ID)).resolves.toMatchObject({
         unattributed: { count: 1, paths: ["a.txt"] },
       });
-      await expect(made.port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+      await expect(
+        made.port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]),
+      ).resolves.toMatchObject({ ok: true });
     });
 
     it("reports an intervening edit and restores the turn's final file content", async () => {
@@ -674,7 +782,9 @@ describe("undo of the newest turn", () => {
       await expect(made.port.revertState(RUN_ID)).resolves.toMatchObject({
         unattributed: { count: 1, paths: ["a.txt"] },
       });
-      await expect(made.port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+      await expect(
+        made.port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]),
+      ).resolves.toMatchObject({ ok: true });
       const path = join(made.root, "a.txt");
       expect(readFileSync(path, "utf8")).toBe("before\n");
       scripted(made.client.clearRevert).mockImplementationOnce(() => {
@@ -954,16 +1064,20 @@ describe("undo of the newest turn", () => {
   it("undoes, restores and undoes again while the files stay as the turn left them", async () => {
     const { port, client } = subject();
 
-    await expect(port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+    await expect(port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"])).resolves.toMatchObject({
+      ok: true,
+    });
     await expect(port.revertTurn(RUN_ID, "restore")).resolves.toMatchObject({ ok: true });
-    await expect(port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+    await expect(port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"])).resolves.toMatchObject({
+      ok: true,
+    });
     expect(client.stageRevert).toHaveBeenCalledTimes(2);
     expect(client.clearRevert).toHaveBeenCalledOnce();
   });
 
   it("refuses a second undo while one is staged and does not touch the runtime", async () => {
     const { port, client } = subject();
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     client.sessionDiff.mockClear();
 
     await expect(port.revertTurn(RUN_ID, "undo")).resolves.toEqual({
@@ -991,7 +1105,7 @@ describe("undo of the newest turn", () => {
   it("refuses an undo the run's teardown overtook as run-unavailable, without a revert-failed warning", async () => {
     const { port, log } = subject({ disposedDuringDiff: true });
 
-    await expect(port.revertTurn(RUN_ID, "undo", CORRELATION_ID)).resolves.toEqual({
+    await expect(port.revertTurn(RUN_ID, "undo", CORRELATION_ID, ["a.txt"])).resolves.toEqual({
       ok: false,
       reason: "run-unavailable",
     });
@@ -1011,7 +1125,7 @@ describe("undo of the newest turn", () => {
       stage: () => Promise.reject(new RefusedRequest(`stage failed ${SECRET}`)),
     });
 
-    await expect(port.revertTurn(RUN_ID, "undo", CORRELATION_ID)).resolves.toEqual({
+    await expect(port.revertTurn(RUN_ID, "undo", CORRELATION_ID, ["a.txt"])).resolves.toEqual({
       ok: false,
       reason: "revert-failed",
     });
@@ -1033,7 +1147,7 @@ describe("undo of the newest turn", () => {
   it("falls back to the run id as the correlation key when the request carries none", async () => {
     const { port, log } = subject();
 
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
 
     expect(log.events).toMatchObject([{ correlationId: RUN_ID }]);
   });
@@ -1042,7 +1156,7 @@ describe("undo of the newest turn", () => {
 describe("restore of an undo", () => {
   it("clears the staged revert and reports what it brought back", async () => {
     const { port, run, client, log } = subject({ staged: [diff("a.txt", 4, 2)] });
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     log.events.length = 0;
 
     await expect(port.revertTurn(RUN_ID, "restore", CORRELATION_ID)).resolves.toEqual({
@@ -1078,7 +1192,7 @@ describe("restore of an undo", () => {
   it("refuses to write the turn's files over a file a human changed after the undo", async () => {
     const root = workspace({ "a.txt": "as the undo left it\n" });
     const { port, run, client, log } = subject({ root });
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     writeFileSync(join(root, "a.txt"), "a human edited this after the undo\n");
     log.events.length = 0;
 
@@ -1100,7 +1214,7 @@ describe("restore of an undo", () => {
     // Whole seconds, so the timestamp put back is exactly the one the undo saw, to the nanosecond.
     utimesSync(target, 1_700_000_000, 1_700_000_000);
     const { port, client } = subject({ root });
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     const before = statSync(target, { bigint: true });
     writeFileSync(target, "diff size\n");
     utimesSync(target, 1_700_000_000, 1_700_000_000);
@@ -1119,7 +1233,7 @@ describe("restore of an undo", () => {
       "copy.txt": "as the undo left it\n",
     });
     const { port, client } = subject({ root });
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     rmSync(join(root, "a.txt"));
     plantSymlinkOrSkip(context, join(root, "copy.txt"), join(root, "a.txt"));
 
@@ -1133,7 +1247,7 @@ describe("restore of an undo", () => {
   it("never proves a file a directory redirection replaced", async () => {
     const root = workspace({ "a.txt": "as the undo left it\n", "elsewhere/b.txt": "b\n" });
     const { port, client } = subject({ root });
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     rmSync(join(root, "a.txt"));
     plantDirectoryRedirect(join(root, "elsewhere"), join(root, "a.txt"));
 
@@ -1149,7 +1263,7 @@ describe("restore of an undo", () => {
       root,
       staged: [diff("kept.txt"), { file: "gone.txt", status: "added", additions: 1, deletions: 0 }],
     });
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     writeFileSync(join(root, "gone.txt"), "a human recreated it\n");
 
     await expect(port.revertTurn(RUN_ID, "restore")).resolves.toMatchObject({
@@ -1167,7 +1281,7 @@ describe("restore of an undo", () => {
     const root = workspace();
     const gone = { file: "gone.txt", status: "added" as const, additions: 1, deletions: 0 };
     const { port, client } = subject({ root, files: [gone], staged: [gone] });
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["gone.txt"]);
 
     await expect(port.revertTurn(RUN_ID, "restore")).resolves.toMatchObject({ ok: true });
     expect(client.clearRevert).toHaveBeenCalledOnce();
@@ -1177,7 +1291,7 @@ describe("restore of an undo", () => {
     "never proves a path outside the portable workspace grammar (%j)",
     async (file) => {
       const { port, client } = subject({ staged: [{ ...diff("a.txt"), file }] });
-      await port.revertTurn(RUN_ID, "undo");
+      await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
 
       await expect(port.revertTurn(RUN_ID, "restore")).resolves.toMatchObject({
         reason: "workspace-changed",
@@ -1190,7 +1304,7 @@ describe("restore of an undo", () => {
     const { port, run, log } = subject({
       clear: () => Promise.reject(new RefusedRequest(`clear failed ${SECRET}`)),
     });
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     log.events.length = 0;
 
     await expect(port.revertTurn(RUN_ID, "restore")).resolves.toEqual({
@@ -1260,6 +1374,15 @@ describe("revert state", () => {
     );
   });
 
+  it("rejects a stale choice before interrupting a working task", async () => {
+    const { run, port, abortTask } = subject({ busy: true });
+    await agentWrote(run, ["a.txt"]);
+    await expect(port.revertTurn(RUN_ID, "undo", undefined, ["gone.txt"])).resolves.toMatchObject({
+      ok: false,
+    });
+    expect(abortTask).not.toHaveBeenCalled();
+  });
+
   it("stages the undo at the human's request across Keiko's continuation", async () => {
     const { port, run, client } = subject({
       messages: [
@@ -1286,7 +1409,7 @@ describe("revert state", () => {
 
   it("reports the staged counts without asking the runtime again", async () => {
     const { port, client } = subject({ staged: [diff("a.txt", 4, 2)] });
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     client.sessionDiff.mockClear();
 
     await expect(port.revertState(RUN_ID)).resolves.toEqual({
@@ -1554,7 +1677,9 @@ describe("revert state", () => {
 
     expect(log.events).toMatchObject([{ extra: { undoRecord: state } }]);
     expect(JSON.stringify(log.events)).not.toContain(SECRET);
-    await expect(port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject(undo);
+    await expect(port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"])).resolves.toMatchObject(
+      undo,
+    );
   });
 
   it("matches the reported case variant only when it names the same filesystem entry", async () => {
@@ -1649,7 +1774,7 @@ describe("the staged-undo turn guard", () => {
   it("blocks a new turn exactly while an undo is staged", async () => {
     const { port, run } = subject();
     expect(openCodeRevertBlocksTurn(run)).toBe(false);
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     expect(openCodeRevertBlocksTurn(run)).toBe(true);
     await port.revertTurn(RUN_ID, "restore");
     expect(openCodeRevertBlocksTurn(run)).toBe(false);
@@ -1677,7 +1802,7 @@ describe("the staged-undo turn guard", () => {
 describe("commit of a staged undo when the undo window closes", () => {
   it("commits the staged undo, forgets it and records what it made final", async () => {
     const { run, port, client, log } = subject();
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     log.events.length = 0;
 
     await expect(port.commitStagedRevert(RUN_ID)).resolves.toBe("committed");
@@ -1707,7 +1832,7 @@ describe("commit of a staged undo when the undo window closes", () => {
     const { run, port, log } = subject({
       commit: () => Promise.reject(new Error(`commit failed ${SECRET}`)),
     });
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     log.events.length = 0;
 
     await expect(port.commitStagedRevert(RUN_ID)).resolves.toBe("failed");
@@ -1726,7 +1851,7 @@ describe("commit of a staged undo when the undo window closes", () => {
 describe("registered Activity Log proofs", () => {
   it("proves coding-runtime.revert.applied", async () => {
     const { port, log } = subject();
-    await port.revertTurn(RUN_ID, "undo", CORRELATION_ID);
+    await port.revertTurn(RUN_ID, "undo", CORRELATION_ID, ["a.txt"]);
     const [line] = log.events;
     if (line === undefined) throw new Error("expected revert.applied line");
 
@@ -1742,7 +1867,7 @@ describe("registered Activity Log proofs", () => {
     const { port, log } = subject({
       stage: () => Promise.reject(new RefusedRequest("stage failed")),
     });
-    await port.revertTurn(RUN_ID, "undo", CORRELATION_ID);
+    await port.revertTurn(RUN_ID, "undo", CORRELATION_ID, ["a.txt"]);
     const [line] = log.events;
     if (line === undefined) throw new Error("expected revert.refused line");
 
@@ -1831,7 +1956,7 @@ describe("a turn that continued (U-34)", () => {
       "msg_turn_user",
       "msg_continue",
     );
-    await port.revertTurn(RUN_ID, "undo", CORRELATION_ID);
+    await port.revertTurn(RUN_ID, "undo", CORRELATION_ID, ["a.txt"]);
 
     expect(client.stageRevert).toHaveBeenCalledExactlyOnceWith(SESSION_ID, "msg_turn_user");
     expect(log.events).toMatchObject([
@@ -1843,7 +1968,7 @@ describe("a turn that continued (U-34)", () => {
     const { port, client, log } = subject();
 
     await port.revertState(RUN_ID);
-    await port.revertTurn(RUN_ID, "undo", CORRELATION_ID);
+    await port.revertTurn(RUN_ID, "undo", CORRELATION_ID, ["a.txt"]);
 
     expect(client.sessionDiff).toHaveBeenCalledWith(SESSION_ID, undefined, "msg_turn_user");
     expect(log.events).toMatchObject([{ extra: { stepCount: 1 } }]);
@@ -2504,7 +2629,9 @@ describe("the runtime's own file write is gated and settled from the files (#449
       Promise.resolve({ messageId, files: [diff("a.txt"), diff("extra.txt")] }),
     );
 
-    await expect(port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+    await expect(port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"])).resolves.toMatchObject({
+      ok: true,
+    });
 
     expect(run.revert?.witness?.get("a.txt")).toMatch(/^sha256:/u);
     expect(run.revert?.witness?.get("extra.txt")).toBe("unverifiable");
@@ -2665,7 +2792,7 @@ describe("the Undo's native write is gated and settled from the files (#4491)", 
       writeFileSync(join(root, "a.txt"), UNDONE);
       return Promise.reject(new Error(`connection reset ${SECRET}`));
     });
-    await expect(made.port.revertTurn(RUN_ID, "undo", CORRELATION_ID)).resolves.toEqual({
+    await expect(made.port.revertTurn(RUN_ID, "undo", CORRELATION_ID, ["a.txt"])).resolves.toEqual({
       ok: false,
       reason: "outcome-uncertain",
     });
@@ -2733,7 +2860,9 @@ describe("the Undo's native write is gated and settled from the files (#4491)", 
       return Promise.resolve({ messageId, files: [diff("a.txt")] });
     });
 
-    await expect(port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+    await expect(port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"])).resolves.toMatchObject({
+      ok: true,
+    });
     expect(run.revert?.uncertain).toBeUndefined();
     // Nothing says what the runtime must leave in a file only a shell command changed, so a later
     // Restore refuses it rather than writing the turn's content over what may be a person's edit.
@@ -2757,7 +2886,7 @@ describe("the Undo's native write is gated and settled from the files (#4491)", 
       Promise.resolve({ messageId, files: [{ ...diff("a.txt"), status: "added" }] }),
     );
 
-    await expect(port.revertTurn(RUN_ID, "undo")).resolves.toEqual({
+    await expect(port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"])).resolves.toEqual({
       ok: false,
       reason: "outcome-uncertain",
     });
@@ -2771,7 +2900,7 @@ describe("the Undo's native write is gated and settled from the files (#4491)", 
     scripted(client.stageRevert).mockImplementationOnce((_session: string, messageId: string) =>
       Promise.resolve({ messageId, files: [added] }),
     );
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     expect(run.revert?.uncertain).toMatchObject({ runtimeStaged: true });
     log.events.length = 0;
 
@@ -2799,7 +2928,7 @@ describe("the Undo's native write is gated and settled from the files (#4491)", 
     scripted(client.stageRevert).mockImplementationOnce((_session: string, messageId: string) =>
       Promise.resolve({ messageId, files: [added] }),
     );
-    await port.revertTurn(RUN_ID, "undo");
+    await port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]);
     scripted(client.clearRevert).mockImplementationOnce(() => Promise.reject(new Error("reset")));
     log.events.length = 0;
 
@@ -2872,7 +3001,9 @@ describe("the Undo's native write is gated and settled from the files (#4491)", 
         Promise.resolve({ messageId, files: [diff("a.txt")] }),
       );
 
-      await expect(port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+      await expect(port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"])).resolves.toMatchObject({
+        ok: true,
+      });
       expect(run.revert?.witness?.get("a.txt")).toBe("unverifiable");
       await expect(port.revertState(RUN_ID)).resolves.toMatchObject({
         staged: true,
@@ -2994,7 +3125,7 @@ describe("the Undo's native write is gated and settled from the files (#4491)", 
       Promise.reject(new RefusedRequest("refused")),
     );
 
-    await expect(port.revertTurn(RUN_ID, "undo")).resolves.toEqual({
+    await expect(port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"])).resolves.toEqual({
       ok: false,
       reason: "revert-failed",
     });

@@ -272,14 +272,28 @@
 }
 
 .scope :global(.acx-input[aria-invalid="true"]) {
-  border-color: var(--feedback-danger);
+  border-color: var(--feedback-warning);
 }
 
-.scope :global(.acx-hint) {
+.cmpFieldMessage,
+.cmpTokenGuide {
   margin: 0;
-  font-size: 11px;
-  color: var(--text-tertiary, var(--text-secondary));
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
   line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cmpFieldMessage[data-tone="warn"] {
+  color: var(--text-primary);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.cmpFieldMessage svg {
+  flex: none;
+  color: var(--feedback-warning);
 }
 
 .cmpTokenGuide summary {

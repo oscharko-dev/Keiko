@@ -117,6 +117,8 @@ export interface RerankSelectionInput<T> {
   readonly fallbackMode: RerankFallbackMode;
   /** An already-admitted candidate identity; this never adds provider-visible documents. */
   readonly requiredCandidateKey?: (candidate: T) => string | undefined;
+  /** Apply deferred text limits after continuity retention, before logging the final count. */
+  readonly finalizeSelection?: (selected: readonly T[]) => readonly T[];
   /**
    * Pins the gateway-config generation this call reports against. `currentGatewayConfig` is a live
    * accessor whose backing closure is replaced by the gateway-setup save route, so a caller that
@@ -536,14 +538,13 @@ export async function rerankSelection<T>(
     input,
     retainUnsubmittedCandidates(input, await resolveRerankSelection(input)),
   );
-  logRerankOutcome(
-    selection.diagnostics,
-    input.fallbackMode,
-    input.topN,
-    input.correlationId,
-    elapsed(),
-  );
-  return selection;
+  const selected = input.finalizeSelection?.(selection.selected) ?? selection.selected;
+  const diagnostics =
+    selected === selection.selected
+      ? selection.diagnostics
+      : withKeptCount(selection.diagnostics, selected.length);
+  logRerankOutcome(diagnostics, input.fallbackMode, input.topN, input.correlationId, elapsed());
+  return { selected, diagnostics };
 }
 
 function retainRequiredCandidates<T>(

@@ -10,6 +10,10 @@ Streaming and tool examples lack a unified draft, history selection, interrupted
 
 ## Migration package 2
 
+- [AskHumanCard.module.css](../../packages/keiko-ui/src/app/components/desktop/ask-human/AskHumanCard.module.css)
+- [AskHumanCard.tsx](../../packages/keiko-ui/src/app/components/desktop/ask-human/AskHumanCard.tsx)
+- [AskHumanWindow.tsx](../../packages/keiko-ui/src/app/components/desktop/ask-human/AskHumanWindow.tsx)
+- [SavedCard.tsx](../../packages/keiko-ui/src/app/components/desktop/ask-human/SavedCard.tsx)
 - [ChatProcessingPipeline.module.css](../../packages/keiko-ui/src/app/components/desktop/ChatProcessingPipeline.module.css)
 - [ChatProcessingPipeline.tsx](../../packages/keiko-ui/src/app/components/desktop/ChatProcessingPipeline.tsx)
 - [ChatWindow.module.css](../../packages/keiko-ui/src/app/components/desktop/ChatWindow.module.css)

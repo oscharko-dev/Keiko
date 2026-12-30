@@ -15,17 +15,53 @@ function report(kind: VerificationKind, status: VerificationStatus): Verificatio
 
 const at = (editRevision: number, runId = "run-1"): CheckState => ({
   runId,
+  checkout: "A",
   candidate: undefined,
   editRevision,
 });
 
 describe("a red check of another run on the same candidate", () => {
-  const candidate = (tree: string): CheckState["candidate"] => ({
+  const candidate = (tree: string): NonNullable<CheckState["candidate"]> => ({
     head: { kind: "unborn", branch: "main", objectIdLength: 40 },
     base: { kind: "unborn", branch: "main", objectIdLength: 40 },
     stagedTreeDigest: tree,
+    checkout: "A",
     repositoryDigest: "repository",
     clean: true,
+  });
+
+  it("keeps both holds and releases local across equal staged trees", () => {
+    const ledger = new OpenFailedChecks();
+    const a = { ...at(1), candidate: candidate("same") };
+    const b = { ...a, checkout: "B", candidate: { ...a.candidate, checkout: "B" }, runId: "run-2" };
+    const again = { ...a, runId: "run-3" };
+    ledger.recordRed(report("test", "failed"), { packageDir: "app" }, a, 10);
+    expect(ledger.open(again)).toEqual(["test"]);
+    expect(ledger.openPackages(b)).toEqual([]);
+    expect(ledger.openTargets(b)).toEqual([]);
+    ledger.recordPassed(report("test", "passed"), { admittedAtMs: 20 }, b);
+    expect(ledger.open(a)).toEqual(["test"]);
+    ledger.recordPassed(report("test", "passed"), { admittedAtMs: 20 }, again);
+    expect(ledger.open(a)).toEqual([]);
+  });
+
+  it("bounds the shared detail ledger while keeping overflow with its checkout", () => {
+    const ledger = new OpenFailedChecks(1);
+    const other = { ...at(1), checkout: "B" };
+    ledger.recordRed(report("test", "failed"), {}, at(1), 10);
+    ledger.recordRed(report("lint", "failed"), {}, other, 11);
+    expect(ledger.openTargets(other)).toEqual(["lint"]);
+    expect(ledger.openTargets(at(1))).toEqual(["dropped:test"]);
+  });
+
+  it("isolates revision-only results and overflow in two checkouts", () => {
+    const ledger = new OpenFailedChecks(1);
+    const other = { ...at(1), checkout: "B" };
+    ledger.recordRed(report("test", "failed"), {}, at(1), 10);
+    ledger.recordRed(report("lint", "failed"), {}, at(1), 12);
+    expect(ledger.open(other)).toEqual([]);
+    ledger.recordPassed(report("lint", "passed"), { admittedAtMs: 20 }, other);
+    expect(ledger.open(at(1))).toEqual(["lint", "test"]);
   });
 
   it("leaves the first run's hold on its revision", () => {
@@ -124,6 +160,7 @@ describe("a candidate's red check", () => {
         head: { kind: "unborn", branch: "main", objectIdLength: 40 },
         base: { kind: "unborn", branch: "main", objectIdLength: 40 },
         stagedTreeDigest: "a",
+        checkout: "A",
         repositoryDigest: "repository",
         clean: true,
       },

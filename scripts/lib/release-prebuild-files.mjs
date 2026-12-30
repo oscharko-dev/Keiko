@@ -60,7 +60,7 @@ export async function assertFilesMatchList(root, listPath) {
 
 // The certificate names the run that signed. Another run can copy the files and the list, but the
 // manifests inside them name the run that built them.
-function attestedMergeCommits({ runGh, repository, listPath, number, runId, runAttempt }) {
+function verifiedCertificates({ runGh, repository, listPath, number }) {
   const result = runGh([
     "attestation",
     "verify",
@@ -77,11 +77,33 @@ function attestedMergeCommits({ runGh, repository, listPath, number, runId, runA
   if (result?.status !== 0) {
     throw new Error("the file list carries no attestation of the pull request's run");
   }
+  return JSON.parse(String(result.stdout)).map(
+    (entry) => entry?.verificationResult?.signature?.certificate,
+  );
+}
+
+function attestedMergeCommits(selected) {
+  const { repository, runId, runAttempt } = selected;
   const signer = `https://github.com/${repository}/actions/runs/${String(runId)}/attempts/${String(runAttempt)}`;
-  return JSON.parse(String(result.stdout))
-    .map((entry) => entry?.verificationResult?.signature?.certificate)
+  return verifiedCertificates(selected)
     .filter((certificate) => certificate?.runInvocationURI === signer)
     .map((certificate) => certificate.sourceRepositoryDigest);
+}
+
+/** For an audit long after the upload expired: the bytes themselves must carry the attestation. */
+export function assertRootAttested({ runGh, repository, path, number, headSha, releasedSha }) {
+  const certificates = verifiedCertificates({ runGh, repository, listPath: path, number });
+  const proven = certificates.some((certificate) =>
+    mergesHeadIntoReleasedCode({
+      runGh,
+      repository,
+      mergeSha: certificate?.sourceRepositoryDigest,
+      headSha,
+      releasedSha,
+    }),
+  );
+  if (!proven)
+    throw new Error("the attested run did not merge the released head into reviewed code");
 }
 
 // A pull_request run takes its workflow file from the merge commit, so that commit has to merge the

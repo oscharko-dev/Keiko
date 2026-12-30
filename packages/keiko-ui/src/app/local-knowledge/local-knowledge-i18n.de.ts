@@ -140,6 +140,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Mit allen Unterordnern sind das mindestens {count} Dateien. Soll der ganze Ordner in diesen Pod? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
   "localKnowledge.add.broad.text.more.one":
     "Mit allen Unterordnern ist das mindestens {count} Datei. Soll der ganze Ordner in diesen Pod? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
+  "localKnowledge.add.broad.text.location":
+    "Den ganzen Ordner mit allen Unterordnern zu diesem Pod hinzufügen? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
   "localKnowledge.add.broad.text.unknown":
     "Der Ordner ist zu groß, um seine Dateien schnell zu zählen. Soll der ganze Ordner in diesen Pod? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
   "localKnowledge.add.broad.confirm": "Ordner hinzufügen",
@@ -1095,6 +1097,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.state.currentAfterChange":
     "Bereits mit {to} eingelesen: antwortet, sobald die Änderung abgeschlossen ist",
   "localKnowledge.migration.reason.incomplete": "einige Abschnitte konnten nicht eingelesen werden",
+  "localKnowledge.migration.reason.indexMismatch":
+    "der neue Index passte nicht zum gewählten Suchmodell. Keiko hat den bisherigen Index beibehalten. Versuche es erneut",
   "localKnowledge.migration.reason.changed":
     "der Pod hat sich während des Einlesens geändert. Versuche es erneut, um ihn einzubeziehen",
   "localKnowledge.migration.reason.interrupted":

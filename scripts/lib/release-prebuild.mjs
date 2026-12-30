@@ -241,7 +241,7 @@ function artifactIds(runGh, repository, run, names) {
   });
 }
 
-function releasedPull({ runGh, repository, sha }) {
+export function releasedPull({ runGh, repository, sha }) {
   if (!REPOSITORY.test(String(repository)) || !COMMIT_SHA.test(String(sha))) {
     refuse("the repository or the commit is malformed");
   }

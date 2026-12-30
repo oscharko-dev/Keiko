@@ -1,8 +1,10 @@
 import { DE_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 import type { CodingWorkbenchMessageCatalog } from "./coding-workbench-i18n.en";
 
-const EDITS_BLOCKED =
-  "Keiko hat diesen Lauf beendet, weil sich eine Änderung nicht sicher anwenden ließ. Wenn eine Änderung nicht vollständig rückgängig gemacht wurde, prüfe den Arbeitsbereich vor jedem neuen Versuch. Änderungen können mehrmals hintereinander abgelehnt werden, wenn keine Coding Workbench für diesen Arbeitsbereich verbunden ist, der Zugriff fehlt oder eine Richtlinie den Pfad schützt. Behebe die Ursache und starte die Aufgabe erneut.";
+const FOLDER_CLEANUP =
+  "Keiko entfernt nur leere Ordner, die es für diese Änderung angelegt hat und noch eindeutig erkennt. Behalte Dateien, die inzwischen dazugekommen sind.";
+
+const EDITS_BLOCKED = `Keiko hat diesen Lauf beendet, weil sich eine Änderung nicht sicher anwenden ließ. Wenn eine Änderung nicht vollständig rückgängig gemacht wurde, prüfe den Arbeitsbereich vor jedem neuen Versuch. Änderungen können mehrmals hintereinander abgelehnt werden, wenn keine Coding Workbench für diesen Arbeitsbereich verbunden ist, der Zugriff fehlt oder eine Richtlinie den Pfad schützt. Behebe die Ursache und starte die Aufgabe erneut. ${FOLDER_CLEANUP}`;
 
 export const DE_CODING_WORKBENCH_MESSAGES = {
   ...DE_AUTONOMY_MODE_LABELS,
@@ -50,6 +52,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.paused": "{label} · pausiert",
   "codingWorkbench.schedules.done": "{label} · erledigt",
   "codingWorkbench.schedules.removed": "{label} · durch das Laufzeit-Update entfernt",
+  "codingWorkbench.schedules.hold.run-active": "Wartet, bis die Aufgabe wieder frei ist.",
+  "codingWorkbench.schedules.hold.workspace-inactive": "Wartet auf den Workspace dieser Aufgabe.",
+  "codingWorkbench.schedules.hold.retrying": "Keiko versucht es gleich erneut.",
+  "codingWorkbench.schedules.hold.unprotected-choice":
+    "Wartet auf die Sandbox. Starte einen Lauf und entscheide, ob Keiko ohne sie fortfahren darf.",
   "codingWorkbench.schedules.wait.run-active": "{label} · fällig, wartet auf den laufenden Lauf",
   "codingWorkbench.schedules.wait.workspace-inactive":
     "{label} · fällig, wartet auf den Workspace dieser Aufgabe",
@@ -867,6 +874,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Das Ablehnen der Frage wurde nicht angenommen ({code}). Die Frage ist weiterhin offen — versuche es erneut.",
   "codingWorkbench.questions.retry": "Erneut prüfen",
   "codingWorkbench.questions.requestTitle": "Die Laufzeit benötigt deine Eingabe",
+  "codingWorkbench.questions.closeUnsent":
+    "Diese Workbench schließen und deine noch nicht gesendeten Antworten verwerfen?",
   "codingWorkbench.questions.required": "Beantworte jede Frage vor dem Senden.",
   "codingWorkbench.questions.answer": "Antwort senden",
   "codingWorkbench.questions.reject": "Frage ablehnen",
@@ -917,6 +926,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Ein Coding-Lauf ist noch aktiv, in diesem oder in einem anderen Repository. Öffne diesen Lauf in der Coding Workbench und wähle „Lauf anhalten“, dann „Erneut versuchen“.",
   "codingWorkbench.repository.locationUnbound":
     "Verbinde dieses Repository in Git erneut und wähle dann „Erneut versuchen“.",
+  "codingWorkbench.repository.gitCommandFailed":
+    "Der Git-Befehl zum Lesen der Branches ist fehlgeschlagen. Versuche es erneut.",
   "codingWorkbench.repository.locationGitUnreadable":
     "Git konnte diesen Checkout nicht öffnen. Prüfe, ob Git installiert ist und ob du den obersten Ordner des Repositorys gewählt hast, und versuche es dann erneut.",
   "codingWorkbench.repository.locationUnsafe":
@@ -1161,6 +1172,19 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.goToFile": "Zur Datei",
   "codingWorkbench.changes.viewed": "Angesehen",
   "codingWorkbench.changes.addReferences": "Zum Entwurf hinzufügen ({count})",
+  "codingWorkbench.changes.selected": "Ausgewählte Zeilen",
+  "codingWorkbench.changes.editComment": "Kommentar bearbeiten",
+  "codingWorkbench.changes.notesTooLong":
+    "Kürze die Kommentare oder füge weniger Zeilen zum Entwurf hinzu.",
+  "codingWorkbench.changes.commentOn": "Kommentar zu {reference}",
+  "codingWorkbench.changes.keepComment": "Kommentar übernehmen",
+  "codingWorkbench.changes.removeLine": "Diese Zeile entfernen",
+  "codingWorkbench.changes.cancelComment": "Abbrechen",
+  "codingWorkbench.changes.commentHint":
+    "Kommentare bleiben in dieser Ansicht, bis du sie zum Aufgabenentwurf hinzufügst.",
+  "codingWorkbench.changes.discardPrompt": "Kommentare und Auswahl verwerfen?",
+  "codingWorkbench.changes.discardAll": "Alle verwerfen",
+  "codingWorkbench.changes.keepEditing": "Weiter bearbeiten",
   "codingWorkbench.changes.clearReferences": "Auswahl leeren",
   "codingWorkbench.changes.diff.fileRegion": "Diff für {path}",
   "codingWorkbench.changes.idle": "Starte einen Lauf, um seine Workspace-Änderungen zu prüfen.",
@@ -2187,8 +2211,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Editor hat nicht rechtzeitig geantwortet. Prüfe die Dateien, bevor du fortfährst.",
   "codingWorkbench.activity.editRefusal.QUEUE_FULL":
     "Die Warteschlange ist voll. Schließe zuerst die offenen Prüfungen ab.",
-  "codingWorkbench.activity.editRefusal.CANCELLED":
-    "Die Änderung wurde abgebrochen. Prüfe die Dateien, bevor du fortfährst.",
+  "codingWorkbench.activity.editRefusal.CANCELLED": `Die Änderung wurde abgebrochen. Prüfe die Dateien, bevor du fortfährst. ${FOLDER_CLEANUP}`,
   "codingWorkbench.activity.editRefusal.PROVIDER_UNAVAILABLE":
     "Der Editor ist nicht verfügbar. Öffne diese Aufgabe erneut und prüfe die Dateien.",
   "codingWorkbench.activity.editRefusal.UNSUPPORTED_OPERATION":
@@ -2249,8 +2272,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Keiko hat keine Datei geändert. Prüfe den Ordnerzugriff und ob eine andere App eine Datei sperrt.",
   "codingWorkbench.activity.editRefusal.EDIT_LEASE_ROLLED_BACK":
     "Die Schreibfreigabe endete. Keiko hat die Dateien wiederhergestellt. Prüfe den Zugriff.",
-  "codingWorkbench.activity.editRefusal.EDIT_CANCELLED_ROLLED_BACK":
-    "Änderung abgebrochen. Keiko hat die Dateien wiederhergestellt. Prüfe die Dateien.",
+  "codingWorkbench.activity.editRefusal.EDIT_CANCELLED_ROLLED_BACK": `Änderung abgebrochen. Keiko hat die Dateien wiederhergestellt. Prüfe die Dateien. ${FOLDER_CLEANUP}`,
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_ROLLED_BACK":
     "Das Schreiben ist fehlgeschlagen. Keiko hat die Dateien wiederhergestellt. Prüfe sie, bevor du fortfährst.",
   "codingWorkbench.activity.editRefusal.EDIT_COMMIT_FAILED":
@@ -2705,8 +2727,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.undo.confirm.settled":
     "Bis zu deiner nächsten Anfrage kannst du die Änderungen wiederherstellen, höchstens 30 Minuten nach dem Lauf.",
   "codingWorkbench.revert.undo.confirm.stops": "Arbeitet Keiko noch, hält es zuerst an.",
+  "codingWorkbench.revert.undo.selection": "Änderungen von Keiko rückgängig machen.",
   "codingWorkbench.revert.undo.unattributed":
-    "Sieh dir zuerst diese Dateien an. Keiko weiß nicht, ob nur seine eigenen Änderungen darin stehen: Auch ein Befehl, ein Agent, ein anderer Lauf oder du können sie geändert haben. Rückgängig machen nimmt auch diese Änderungen zurück, und danach lässt sich vielleicht nichts wiederherstellen.",
+    "Diese Dateien können auch deine Änderungen enthalten. Wähle jede Datei aus, die du zurücksetzen möchtest. Nicht ausgewählte und nicht aufgeführte Dateien bleiben wie sie sind. Wenn du eine Datei auswählst, lässt sich danach vielleicht nichts wiederherstellen.",
   "codingWorkbench.revert.undo.confirmAction": "Jetzt rückgängig machen",
   "codingWorkbench.revert.restore": "Änderungen wiederherstellen",
   "codingWorkbench.revert.restore.confirm":

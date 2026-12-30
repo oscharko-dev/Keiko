@@ -1,5 +1,6 @@
 "use client";
 
+import { ConnectorMessage } from "./ConnectorMessage";
 import { Button } from "../shared/Button";
 
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
@@ -195,9 +196,7 @@ export function ConnectorSyncPanel({
         ) : null}
       </div>
       {ctrl.error !== undefined ? (
-        <p className="acx-error" role="alert">
-          {ctrl.error}
-        </p>
+        <ConnectorMessage tone="danger">{ctrl.error}</ConnectorMessage>
       ) : null}
       <div role="status" aria-live="polite" data-testid="acx-sync-live">
         {ctrl.job !== undefined ? <SyncJobView job={ctrl.job} /> : null}

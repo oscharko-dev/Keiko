@@ -155,8 +155,8 @@ type FixtureRouteHandler = (route: Route) => Promise<void>;
 async function installedRuntimeHandler(): Promise<FixtureRouteHandler> {
   let handler: FixtureRouteHandler | undefined;
   const page = {
-    route: (_pattern: string, installed: FixtureRouteHandler): Promise<void> => {
-      handler = installed;
+    route: (pattern: string, installed: FixtureRouteHandler): Promise<void> => {
+      if (pattern === "**/api/**") handler = installed;
       return Promise.resolve();
     },
   } as unknown as Page;

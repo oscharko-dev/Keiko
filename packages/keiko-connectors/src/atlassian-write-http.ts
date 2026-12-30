@@ -73,6 +73,7 @@ export interface AtlassianWriteHttpRequest {
   readonly url: string;
   // Serialized JSON request body (POST/PUT only).
   readonly bodyJson?: string | undefined;
+  readonly expectsCreationReceipt?: true | undefined;
   // One governed multipart upload (POST only, #4176); never combined with `bodyJson`.
   readonly upload?: AtlassianHttpUpload | undefined;
   /** Closed native opt-in; never a caller-provided header map. */
@@ -304,6 +305,7 @@ async function issueOnce(
   // This closed projection preserves absence and never forwards arbitrary request properties.
   for (const field of [
     "bodyJson",
+    "expectsCreationReceipt",
     "upload",
     "jiraExperimental",
     "jiraPermissionAttribute",

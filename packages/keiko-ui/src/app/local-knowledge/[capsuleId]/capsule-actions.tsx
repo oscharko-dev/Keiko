@@ -1395,27 +1395,32 @@ interface PartProps {
 }
 
 function DocumentsPart({
-  props,
-  run,
-  actionDisabled,
-  nextStepRef,
-}: Pick<PartProps, "props" | "run" | "actionDisabled" | "nextStepRef">): ReactNode {
+  part: { props, run, actionDisabled, nextStepRef },
+  processing,
+}: {
+  readonly part: PartProps;
+  readonly processing: boolean;
+}): ReactNode {
   const t = useTranslate();
   const added = useAddedDocuments(props, run.start, nextStepRef);
   const needsInitialDocuments = props.sourceCount === 0 && props.connectorAuthRef === undefined;
+  const connectOverride =
+    props.connectCapsuleSourceImpl === undefined
+      ? {}
+      : { connectImpl: props.connectCapsuleSourceImpl };
   return (
     <>
-      <AddDocuments
-        key={props.capsuleId}
-        capsuleId={props.capsuleId}
-        empty={needsInitialDocuments}
-        disabled={actionDisabled}
-        onAdded={added.handleAdded}
-        onAddStart={added.handleAddStart}
-        {...(props.connectCapsuleSourceImpl !== undefined
-          ? { connectImpl: props.connectCapsuleSourceImpl }
-          : {})}
-      />
+      {!processing ? (
+        <AddDocuments
+          key={props.capsuleId}
+          capsuleId={props.capsuleId}
+          empty={needsInitialDocuments}
+          disabled={actionDisabled}
+          onAdded={added.handleAdded}
+          onAddStart={added.handleAddStart}
+          {...connectOverride}
+        />
+      ) : null}
       {added.addedSource !== null ? (
         <p role="status" aria-live="polite" className={detailStyles.sourceSetupDescription}>
           {t("localKnowledge.detail.connect.connected", { source: added.addedSource })}
@@ -1576,8 +1581,8 @@ export function CapsuleActions(props: CapsuleActionsProps): ReactNode {
   useEffect(() => {
     followRun.current = run.follow;
   });
-  const actionDisabled =
-    actions.busy || run.indexBusy || props.lifecycleState === "indexing" || sync?.running === true;
+  const processing = run.indexBusy || props.lifecycleState === "indexing" || sync?.running === true;
+  const actionDisabled = actions.busy || processing;
   const nextStepRef = useRef<HTMLButtonElement>(null);
   const part: PartProps = { props, actions, run, progress, sync, actionDisabled, nextStepRef };
   const liveDetail = run.indexBusy ? (progress?.detail ?? null) : null;
@@ -1588,7 +1593,7 @@ export function CapsuleActions(props: CapsuleActionsProps): ReactNode {
     liveDetail,
     headerActions: <HeaderPart part={part} liveDetail={liveDetail} />,
     run: <RunPart {...part} />,
-    documents: <DocumentsPart {...part} />,
+    documents: <DocumentsPart part={part} processing={processing} />,
     maintenance: <MaintenancePart {...part} />,
     dialogs: <DialogsPart {...part} />,
   };

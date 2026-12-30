@@ -453,6 +453,7 @@ describe("CapsuleDetail — the pod page header", () => {
     const remove = screen.getByRole("button", { name: "Delete Knowledge Pod Fresh Pod" });
     // The next step sits where Use in chat sits when ready, and Delete stays reachable.
     expect(pause.parentElement).toBe(remove.parentElement);
+    expect(screen.queryByRole("region", { name: "Connect a source" })).toBeNull();
     const chat = screen.getByRole("button", { name: "Use in chat: Fresh Pod" });
     expect(chat).toHaveAttribute("aria-disabled", "true");
     expect(chat).toHaveAccessibleDescription(/Available once processing is done/u);
@@ -476,6 +477,7 @@ describe("CapsuleDetail — the pod page header", () => {
     const resume = await screen.findByRole("button", { name: "Continue" });
     expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Paused/u);
     expect(resume).toHaveAttribute("data-variant", "primary");
+    expect(screen.getByRole("region", { name: "Connect a source" })).toBeVisible();
     const chat = screen.getByRole("button", { name: "Use in chat: Fresh Pod" });
     expect(chat).not.toHaveAttribute("aria-disabled");
     expect(chat).toHaveAttribute("data-variant", "ghost");
@@ -596,6 +598,7 @@ describe("CapsuleDetail — the documents' state follows the page's state", () =
     await waitFor(() => {
       expect(stay ? pause : outside).toHaveFocus();
     });
+    expect(screen.queryByRole("region", { name: "Connect a source" })).toBeNull();
   });
 
   it("moves focus to the Pod name if no next step remains", async () => {

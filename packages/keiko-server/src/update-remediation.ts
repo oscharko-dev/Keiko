@@ -8,10 +8,13 @@ import type {
   UpdateRemediationStatusRequest,
   UpdateRemediationStatus as RuntimeRemediationStatus,
   UpdateRuntimeEventType,
-  UpdateRuntimeWarningCode,
+  UpdateRemediationActionState,
 } from "@oscharko-dev/keiko-contracts";
 import { UPDATE_REMEDIATION_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/update-remediation";
-import type { LocalKnowledgeRemediationPort } from "./local-knowledge-remediation.js";
+import type {
+  LocalKnowledgeRemediationPort,
+  LocalKnowledgeRemediationRunResult,
+} from "./local-knowledge-remediation.js";
 import { FEATURE_LABELS, draftsForImpact, type ActionDraft } from "./update-remediation-drafts.js";
 import type { UpdateLocalStateManager } from "./update-local-state.js";
 import {
@@ -191,7 +194,7 @@ function upsertRuntimeAction(input: {
   readonly draft: ActionDraft;
   readonly status: RuntimeRemediationStatus;
   readonly now: () => number;
-  readonly warningCode?: UpdateRuntimeWarningCode | undefined;
+  readonly warningCode?: UpdateRemediationActionState["warningCode"];
   readonly correlationId?: string | undefined;
 }): void {
   const current = input.localState.readRuntimeState();
@@ -275,20 +278,33 @@ function statusFor(
   };
 }
 
+type DraftOutcome = Pick<UpdateRemediationActionState, "status" | "warningCode">;
+
+function reindexOutcome(result: LocalKnowledgeRemediationRunResult | undefined): DraftOutcome {
+  if (result === undefined) return { status: "failed" };
+  if (result.status === "completed") return { status: "completed" };
+  const blocked = result.blockedByModelChange ?? 0;
+  const needsSync = result.needsConnectorSync ?? 0;
+  if (blocked + needsSync === 0) return { status: "failed" };
+  return {
+    status: blocked + needsSync === result.failedCapsules ? "pending" : "failed",
+    // The change owns the staged vectors, so it must finish before a sync can publish.
+    warningCode: blocked > 0 ? "search-model-change-open" : "connector-sync-required",
+  };
+}
+
 async function executeDraft(
   options: UpdateRemediationManagerOptions,
   draft: ActionDraft,
-): Promise<RuntimeRemediationStatus> {
+): Promise<DraftOutcome> {
   if (draft.kind === "local-state-repair") {
-    return options.localState.repairStores([draft.store]).status === "completed"
-      ? "completed"
-      : "failed";
+    const repaired = options.localState.repairStores([draft.store]);
+    return { status: repaired.status === "completed" ? "completed" : "failed" };
   }
   if (draft.kind === "local-knowledge-reindex") {
-    const result = await options.localKnowledge?.reindexAll();
-    return result?.status === "completed" ? "completed" : "failed";
+    return reindexOutcome(await options.localKnowledge?.reindexAll());
   }
-  return "failed";
+  return { status: "failed" };
 }
 
 // `correlationId` is always the ONE id minted (or supplied) at the start of the enclosing
@@ -316,12 +332,12 @@ async function executeDraftStatus(
   options: UpdateRemediationManagerOptions,
   draft: ActionDraft,
   correlationId: string,
-): Promise<RuntimeRemediationStatus> {
+): Promise<DraftOutcome> {
   try {
     return await executeDraft(options, draft);
   } catch (error) {
     recordDraftFailure(options, correlationId, error);
-    return "failed";
+    return { status: "failed" };
   }
 }
 
@@ -373,9 +389,10 @@ function persistDraftStatusSafely(
   now: () => number,
   request: UpdateRemediationActionRequest,
   draft: ActionDraft,
-  status: RuntimeRemediationStatus,
+  outcome: DraftOutcome,
   correlationId: string,
 ): boolean {
+  const { status, warningCode } = outcome;
   try {
     upsertRuntimeAction({
       localState: options.localState,
@@ -384,7 +401,8 @@ function persistDraftStatusSafely(
       draft,
       status,
       now,
-      ...(status === "failed" ? { warningCode: "remediation-execution-failed" } : {}),
+      warningCode:
+        warningCode ?? (status === "failed" ? "remediation-execution-failed" : undefined),
     });
   } catch (error) {
     recordDraftFailure(options, correlationId, error, "update-remediation.persistDraftStatus");

@@ -1064,6 +1064,21 @@ describe("validateAtlassianConnectorActionExecutionResult (Issue #2244 wire resu
     expect(detailed).toMatchObject({ status: "succeeded", targetRef: "PROJ-9", version: 4 });
   });
 
+  it("accepts only a closed acknowledgement without a confirmed receipt", () => {
+    const status = "succeeded-unconfirmed";
+    expect(validateAtlassianConnectorActionExecutionResult({ status, httpStatus: 201 }).ok).toBe(
+      true,
+    );
+    for (const httpStatus of [undefined, 199, 300, 201.5, "201"])
+      expect(validateAtlassianConnectorActionExecutionResult({ status, httpStatus }).ok).toBe(
+        false,
+      );
+    expect(
+      validateAtlassianConnectorActionExecutionResult({ status, httpStatus: 201, body: "private" })
+        .ok,
+    ).toBe(false);
+  });
+
   it("accepts failed results with every closed write failure reason", () => {
     for (const reason of ATLASSIAN_CONNECTOR_WRITE_FAILURE_REASONS) {
       const value = expectOk(
@@ -1079,7 +1094,7 @@ describe("validateAtlassianConnectorActionExecutionResult (Issue #2244 wire resu
 
   it("rejects unknown statuses, free-text reasons, and body-like extra keys", () => {
     expect(errorsOf(validateAtlassianConnectorActionExecutionResult({ status: "ok" }))).toEqual([
-      "executionResult.status must be succeeded or failed",
+      "executionResult.status must be succeeded, succeeded-unconfirmed or failed",
     ]);
     expect(
       errorsOf(

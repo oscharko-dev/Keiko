@@ -156,7 +156,7 @@ const RECALL_COUNT = /"contentTrust":"untrusted-memory-text","memoryCount":(\d{1
 
 function recalledMemoryCount(state: Readonly<Record<string, unknown>>): number | undefined {
   if (state.status !== "completed") return undefined;
-  const digits = RECALL_COUNT.exec(contentText(state) ?? "")?.[1];
+  const digits = RECALL_COUNT.exec(openCodeToolContentText(state) ?? "")?.[1];
   return digits === undefined ? undefined : Number(digits);
 }
 
@@ -258,7 +258,8 @@ function toolResult(
   state: Readonly<Record<string, unknown>>,
 ): CodingSafeActivityToolOutput | undefined {
   const diff = record(state.metadata)?.diff;
-  const shown = typeof diff === "string" && diff.trim() !== "" ? diff : contentText(state);
+  const shown =
+    typeof diff === "string" && diff.trim() !== "" ? diff : openCodeToolContentText(state);
   return shown === undefined ? undefined : toolOutputPreview(shown);
 }
 
@@ -444,7 +445,9 @@ function toolErrorText(error: unknown): CodingSafeActivityToolText | undefined {
     : undefined;
 }
 
-function contentText(state: Readonly<Record<string, unknown>>): string | undefined {
+export function openCodeToolContentText(
+  state: Readonly<Record<string, unknown>>,
+): string | undefined {
   const content = state.content;
   if (!Array.isArray(content)) return undefined;
   return content
@@ -461,7 +464,7 @@ function contentText(state: Readonly<Record<string, unknown>>): string | undefin
 function toolOutput(
   state: Readonly<Record<string, unknown>>,
 ): CodingSafeActivityToolOutput | undefined {
-  const text = contentText(state);
+  const text = openCodeToolContentText(state);
   const streamed = record(state.metadata)?.output;
   const shown = text === undefined || text.trim() === "" ? streamed : text;
   return typeof shown === "string" ? toolOutputPreview(shown) : undefined;
@@ -477,7 +480,7 @@ export function shortenedOutput(
   state: Readonly<Record<string, unknown>>,
 ): CodingSafeActivityOutputShortened | undefined {
   if (record(state.metadata)?.truncated !== true) return undefined;
-  const text = contentText(state) ?? "";
+  const text = openCodeToolContentText(state) ?? "";
   const marker = SHORTENING_MARKER.exec(text);
   const keptBytes = Buffer.byteLength(marker === null ? text : text.slice(0, marker.index), "utf8");
   if (marker === null) return { keptBytes };

@@ -6,6 +6,8 @@ import {
   type WindowsSupervisorAbsence,
 } from "./windowsHelperAvailability.js";
 import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
+import type { ProductAskHuman } from "../ask-human/product.js";
+import { createWorkbenchAskHumanRun, workbenchAskHumanTurn } from "../ask-human/workbench-run.js";
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import {
   GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS,
@@ -363,6 +365,7 @@ export interface ProductionOpenCodeBackendInput {
   readonly codingKnowledgePods?: CodingKnowledgePods | undefined;
   /** MemoriaViva's mid-run recall, served through the same managed relay. */
   readonly codingMemoryRecall?: CodingMemoryRecall | undefined;
+  readonly codingAskHuman?: (() => ProductAskHuman | undefined) | undefined;
   /** Pulls the operator's remote skill sources for a Full access native run (#3903 AC3). */
   readonly remoteSkills?: RemoteSkillsPort | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
@@ -958,8 +961,7 @@ function composeOpenCodeRun(
     toolIsolation: run.toolIsolation,
     ripgrepVerified: input.ripgrep.outcome === "verified",
     ...(input.processEnv === undefined ? {} : { processEnv: input.processEnv }),
-    ...nativeRunInputs(input, run, toolProfile, contextGeometry),
-    ...mappedMcpInputs(input, run, contextGeometry),
+    ...runtimeToolInputs(input, run, toolProfile, contextGeometry),
     portable: compositionPortableInput(input),
     stateBaseRoot: openCodeStateBaseRoot(input.runtimeStateRoot, run),
     contextGeometry,
@@ -993,6 +995,49 @@ function composeOpenCodeRun(
     onSandboxAttestation: observeOpenCodeSandboxAttestation(input, run),
     ...runtimeLaunchSafety(run),
   });
+}
+
+function runtimeToolInputs(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+  toolProfile: OpenCodeToolProfile,
+  contextGeometry: OpenCodeRuntimeCompositionInput["contextGeometry"],
+): ReturnType<typeof nativeRunInputs> &
+  ReturnType<typeof askHumanRunInputs> &
+  ReturnType<typeof mappedMcpInputs> {
+  const native = nativeRunInputs(input, run, toolProfile, contextGeometry);
+  return {
+    ...native,
+    ...askHumanRunInputs(input, run, native),
+    ...mappedMcpInputs(input, run, contextGeometry),
+  };
+}
+
+function askHumanRunInputs(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+  nativeInputs: ReturnType<typeof nativeRunInputs>,
+): Pick<
+  OpenCodeRuntimeCompositionInput,
+  "askHuman" | "mcpServers" | "mcpGrantedServers" | "mcpRelay"
+> {
+  const relay = nativeInputs.mcpRelay;
+  const authority = run.jiraAuthority;
+  if (relay === undefined || authority === undefined) return {};
+  const product = input.codingAskHuman?.();
+  if (product?.isEnabled() !== true || input.sessionContinuity === undefined) return {};
+  const runId = run.minted.authorityRef.runId;
+  const askHuman = createWorkbenchAskHumanRun(
+    product,
+    workbenchAskHumanTurn(runId, input.sessionContinuity),
+    authority,
+    run.awaitAskHuman,
+  );
+  return {
+    askHuman,
+    ...withPodServer(nativeInputs, askHuman.mcp.definition, runId),
+    mcpRelay: { ...relay, managed: askHuman.mcp.wrap(relay.managed) },
+  };
 }
 
 /**

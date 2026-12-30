@@ -47,6 +47,8 @@ export const ACTIVITY_LOG_FAILURE_MODES = ["rejection", "dependency-failure", "c
 // must be mapped deliberately, and until it is, generation fails with `surface-unmapped`.
 export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-mcp", emitterPrefix: "", surface: "tools-workflows" },
+  { owner: "keiko-ask-human", emitterPrefix: "", surface: "tools-workflows" },
+  { owner: "keiko-ask-human-mcp", emitterPrefix: "activity", surface: "tools-workflows" },
   { owner: "keiko-cli", emitterPrefix: "audit", surface: "runtime-packages" },
   { owner: "keiko-cli", emitterPrefix: "gateway-service", surface: "runtime-packages" },
   {
@@ -88,6 +90,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   // ADR-0179: this package owns the one writer/store implementation and its reader engine. Its
   // registered lifecycle evidence remains one closed surface regardless of module filename.
   { owner: "keiko-activity-log", emitterPrefix: "", surface: "lifecycle-crash" },
+  { owner: "keiko-server", emitterPrefix: "ask-human", surface: "tools-workflows" },
   { owner: "keiko-server", emitterPrefix: "atlassian", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "bff-route-authority", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "bounded-request-body", surface: "bff" },
@@ -328,6 +331,8 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
 // port from the server (AGENTS.md §8).
 export const ACTIVITY_LOG_OWNER_PORTS = {
   "keiko-mcp": { port: "ManagedMcpLogPort", declaredIn: "keiko-contracts" },
+  "keiko-ask-human": { port: "AskHumanLogSink", declaredIn: "keiko-ask-human" },
+  "keiko-ask-human-mcp": { port: "ServerLogSink", declaredIn: "keiko-activity-log" },
   "keiko-activity-log": { port: "ServerLogSink", declaredIn: "keiko-activity-log" },
   "keiko-cli": { port: "ServerLogSink", declaredIn: "keiko-activity-log" },
   "keiko-connector-runtime": { port: "ModelGatewayLogSink", declaredIn: "keiko-model-gateway" },

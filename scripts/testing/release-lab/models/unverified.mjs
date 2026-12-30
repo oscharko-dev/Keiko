@@ -853,6 +853,11 @@ async function watchSetupWarning(dialog, modelIds) {
   return key;
 }
 
+// The first connection keeps its result on screen until the person continues.
+async function continueSetup(page) {
+  await setupDialog(page).getByRole("button", { name: "Continue", exact: true }).click();
+}
+
 async function visibleSetupWarning(page, { warningKey }) {
   check(warningKey, "setup-unverified-warning-observer");
   try {
@@ -865,7 +870,7 @@ async function visibleSetupWarning(page, { warningKey }) {
   } catch (cause) {
     check(false, "setup-unverified-warning-missing", { cause });
   }
-  await setupDialog(page).getByRole("button", { name: "Continue", exact: true }).click();
+  await continueSetup(page);
   await expect(setupDialog(page)).toBeHidden();
   await expect(page.locator("main.workspace")).toBeVisible();
   const cleared = await page.waitForFunction(
@@ -1450,6 +1455,7 @@ async function checkNamedSetup(desktop, gateway, configPath) {
     deployments: NAMED_DEPLOYMENTS,
   });
   verifiedSetup(result, NAMED_MODELS, []);
+  await continueSetup(page);
   await expect(setupDialog(page)).toBeHidden();
   await expect(page.locator("main.workspace")).toBeVisible();
   const catalog = await assertSetupCatalog(page, gateway, NAMED_MODELS, []);
@@ -1660,6 +1666,7 @@ export async function verifyTrustedSetup({ desktop, configPath }, gateway, proxy
   const { page } = desktop;
   const result = await submitSetup(page, gateway, `${gateway.origin}/v1`);
   verifiedSetup(result, [SETUP_DEFAULT], []);
+  await continueSetup(page);
   await expect(setupDialog(page)).toBeHidden();
   await assertSetupCatalog(page, gateway, [SETUP_DEFAULT], []);
   assertSealedSetup(configPath, gateway, [SETUP_DEFAULT]);

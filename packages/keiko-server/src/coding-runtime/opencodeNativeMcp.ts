@@ -34,7 +34,8 @@ import type { OpenCodeNativeMcpGrants } from "./opencodeNativePolicy.js";
  *    (`mcpCredentialRelay.ts`): its binding names the relay's address with a capability for this
  *    run and this server, and Keiko adds the credential, which the run never holds. A server whose
  *    relay could not be bound (its secret unset or invalid) is left out with its tools.
- *  - Its tools reach the model through Code Mode (the runtime's default) and every call reaches the
+ *  - By default tools reach the model through Code Mode. The built-in Ask Human relay needs a
+ *    direct tool call so its native receipt identifies one question. Every call reaches the
  *    native policy as `<server>_<tool>`, which classifies exactly the tools the registry names.
  */
 export const OPENCODE_NATIVE_MCP_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -172,11 +173,15 @@ function remoteOAuthConfig(admitted: AdmittedMcpOAuthServer | undefined): unknow
  */
 const MCP_SERVER_POOL = false;
 
-function relayedConfig(relay: OpenCodeNativeMcpRelayEndpoint): Readonly<Record<string, unknown>> {
+function relayedConfig(
+  relay: OpenCodeNativeMcpRelayEndpoint,
+  direct: boolean,
+): Readonly<Record<string, unknown>> {
   return {
     type: "remote",
     pool: MCP_SERVER_POOL,
     url: relay.url,
+    ...(direct ? { codemode: false } : {}),
     oauth: false,
     headers: {
       [OPENCODE_NATIVE_MCP_RELAY_HEADERS.csrf]: "1",
@@ -190,9 +195,10 @@ function serverConfig(
   home: string,
   admitted: AdmittedMcpOAuthServer | undefined,
   relay: OpenCodeNativeMcpRelayEndpoint | undefined,
+  direct: boolean,
 ): Readonly<Record<string, unknown>> {
   const transport = server.transport;
-  if (relay !== undefined) return relayedConfig(relay);
+  if (relay !== undefined) return relayedConfig(relay, direct);
   if (transport.kind === "remote")
     return {
       type: "remote",
@@ -254,6 +260,19 @@ function localServerRefusal(
   };
 }
 
+function grantedOAuthServers(
+  admitted: readonly McpServerDefinition[],
+  relays: ReadonlyMap<string, OpenCodeNativeMcpRelayEndpoint>,
+  validations: ReadonlyMap<string, McpOAuthIssuerValidation>,
+): ReadonlyMap<string, AdmittedMcpOAuthServer> {
+  return new Map(
+    admitted.flatMap((server) => {
+      const entry = relays.has(server.name) ? undefined : oauthServer(server, validations);
+      return entry === undefined ? [] : [[server.name, entry] as const];
+    }),
+  );
+}
+
 /** The binding and the policy grants for one native run, from the operator's registry. */
 export function openCodeNativeMcpAdmission(input: {
   readonly managed?: boolean | undefined;
@@ -269,6 +288,8 @@ export function openCodeNativeMcpAdmission(input: {
    * choice is the grant of their read tools. Absent, no server is granted anything.
    */
   readonly grantedServers?: ReadonlySet<string> | undefined;
+  /** Only the definition bound by this run's owner can use direct Ask Human receipts. */
+  readonly askHumanServer?: McpServerDefinition | undefined;
   /** The platform the runtime is launched on; absent, this process's. */
   readonly platform?: NodeJS.Platform | undefined;
   /**
@@ -289,18 +310,19 @@ export function openCodeNativeMcpAdmission(input: {
   ).length;
   const candidates = base.filter((server) => !refusesLocal(server));
   const admitted = admittedServers(candidates, input.mode, validations, relays, input.managed);
-  const oauth = new Map(
-    admitted.flatMap((server) => {
-      const entry = relays.has(server.name) ? undefined : oauthServer(server, validations);
-      return entry === undefined ? [] : [[server.name, entry] as const];
-    }),
-  );
+  const oauth = grantedOAuthServers(admitted, relays, validations);
   return {
     config: {
       servers: Object.fromEntries(
         admitted.map((server) => [
           server.name,
-          serverConfig(server, input.home, oauth.get(server.name), relays.get(server.name)),
+          serverConfig(
+            server,
+            input.home,
+            oauth.get(server.name),
+            relays.get(server.name),
+            input.managed === true && server === input.askHumanServer,
+          ),
         ]),
       ),
     },

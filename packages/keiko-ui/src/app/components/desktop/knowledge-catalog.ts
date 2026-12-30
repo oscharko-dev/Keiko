@@ -36,6 +36,7 @@ import {
   capsuleSetsForKnowledgePodUi,
   fetchCapsules,
   fetchCapsuleSets,
+  KNOWLEDGE_SOURCE_REMOVED_EVENT,
   type CapsuleListEntry,
   type CapsuleSetListEntry,
 } from "@/lib/local-knowledge-api";
@@ -293,6 +294,11 @@ export function loadKnowledgeCatalog(
   ) {
     return pendingLoad.promise;
   }
+  // The cache outlives its readers. The same listener registers once across overlapping loads.
+  // Removing it before dispatch lets the replacement load arm it for the next deletion.
+  if (typeof window !== "undefined") {
+    window.addEventListener(KNOWLEDGE_SOURCE_REMOVED_EVENT, refreshAfterRemoval, { once: true });
+  }
   const epoch = cacheEpoch;
   const promise: Promise<KnowledgeCatalogSnapshot> = boundedCatalogLoad().then((snapshot) => {
     // Replaced meanwhile: the callers of this load get the newer answer, if there is one.
@@ -313,6 +319,14 @@ export function loadKnowledgeCatalog(
 // share the in-flight request.
 function reloadKnowledgeCatalog(): Promise<KnowledgeCatalogSnapshot> {
   return loadKnowledgeCatalog(0);
+}
+
+const openCatalogs = new Set<() => void>();
+
+function refreshAfterRemoval(): void {
+  discardKnowledgeCatalogCache();
+  for (const refresh of openCatalogs) refresh();
+  if (selectionListeners.size > 0) void loadKnowledgeCatalog();
 }
 
 // The previous server's pods must not be offered to a person on a new session or a new server
@@ -608,6 +622,22 @@ function useDiscardOnSessionChange(
   }, [redemptions, applyForeground, setSnapshot]);
 }
 
+function useRefreshOnRemoval(
+  applyForeground: (load: () => Promise<KnowledgeCatalogSnapshot>) => void,
+  setSnapshot: (snapshot: KnowledgeCatalogSnapshot) => void,
+): void {
+  useEffect(() => {
+    const readAfterRemoval = (): void => {
+      setSnapshot(EMPTY_KNOWLEDGE_CATALOG);
+      applyForeground(loadKnowledgeCatalog);
+    };
+    openCatalogs.add(readAfterRemoval);
+    return (): void => {
+      openCatalogs.delete(readAfterRemoval);
+    };
+  }, [applyForeground, setSnapshot]);
+}
+
 function useCatalogSnapshotState(): CatalogSnapshotState {
   const seed = useRef(catalogSeed()).current;
   const mountedRef = useRef(true);
@@ -645,6 +675,7 @@ function useCatalogSnapshotState(): CatalogSnapshotState {
   }, [applyForeground, refreshInBackground, seed]);
 
   useDiscardOnSessionChange(applyForeground, setSnapshot);
+  useRefreshOnRemoval(applyForeground, setSnapshot);
 
   useEffect(() => {
     mountedRef.current = true;

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { isNoEvidenceAnswerText } from "@oscharko-dev/keiko-contracts/runtime/no-evidence-answer";
 
 import {
+  capPromptPassage,
   passagePromptLabel,
   longestPassageChars,
   qualifiedShortenedRefusal,
@@ -19,6 +20,20 @@ describe("longestPassageChars", () => {
   it("stays at the floor when not even that fits", () => {
     expect(longestPassageChars(() => false, 900, 12_288)).toBe(900);
   });
+});
+
+describe("capPromptPassage", () => {
+  it.each(["x", "é", "界", "🙂"])(
+    "fits a passage ending in %s without growing its bytes",
+    (end) => {
+      const raw = "a".repeat(900) + end;
+      const cut = capPromptPassage(raw, 900);
+      expect(cut.shortened).toBe(true);
+      expect(cut.text.endsWith("…")).toBe(true);
+      expect(cut.text.length).toBeLessThanOrEqual(900);
+      expect(Buffer.byteLength(cut.text)).toBeLessThanOrEqual(Buffer.byteLength(raw));
+    },
+  );
 });
 
 describe("passagePromptLabel", () => {

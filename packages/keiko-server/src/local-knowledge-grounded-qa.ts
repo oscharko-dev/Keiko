@@ -207,7 +207,7 @@ import { requirementCoverage } from "./requirement-coverage-note.js";
 import { contentRedact } from "./requirement-inventory.js";
 import {
   citableReferencesFor,
-  followUpCitations,
+  deliveredCitationEvidence,
   shortenedKnowledgeCapsules,
 } from "./knowledge-retrieval-turn.js";
 import { withRefusedSources } from "./local-knowledge-source-access.js";
@@ -865,11 +865,12 @@ function deliveredNumericEvidence(
   reference: RetrievalReference,
   excerpt: string,
   redactExcerpt: (value: string) => string,
+  shortened = false,
 ): SentCitationEvidence {
   const label = renderCitationLabel(reference.citation, (value) =>
     redactExcerpt(stripUnsafeFormatChars(value)),
   );
-  return evidenceBlock(marker, label, { text: stripUnsafeFormatChars(excerpt), shortened: false });
+  return evidenceBlock(marker, label, { text: stripUnsafeFormatChars(excerpt), shortened });
 }
 
 // Keep framing inside the citation judge's allowance even for a source made of backticks.
@@ -1227,20 +1228,18 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
    * claim citing one of those is judged too instead of passing without evidence.
    */
   public numericEntailmentEvidence(): readonly SentCitationEvidence[] {
-    const followUp = followUpCitations(
-      this.sentReferences.length,
+    return deliveredCitationEvidence(
+      this.renderedNumericEvidence,
+      this.sentReferences,
       this.context.deps.chatToolTurn?.knowledgeCitations,
-    ).map(({ marker, reference, excerpt }) =>
-      deliveredNumericEvidence(marker, reference, excerpt, this.redactExcerpt),
+      ({ marker, reference, excerpt, shortened }) =>
+        deliveredNumericEvidence(marker, reference, excerpt, this.redactExcerpt, shortened),
     );
-    return [...this.renderedNumericEvidence, ...followUp];
   }
 
   /** Lexical attachment and numeric judgment both use the evidence the answer saw. */
   public sentCitationEvidence(marker: number): string {
-    const sent =
-      this.renderedNumericEvidence[marker - 1] ??
-      this.numericEntailmentEvidence().find((entry) => entry.marker === marker);
+    const sent = this.numericEntailmentEvidence().find((entry) => entry.marker === marker);
     return sent === undefined || sent.text.length === 0 ? "" : `${sent.label}\n${sent.text}`;
   }
 
@@ -1428,7 +1427,10 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     this.sentReferences = input.references.slice(0, fitted.referenceCount);
     // Follow-up passages are numbered after every reference this input could ever put into a
     // prompt, so no re-fitted or repair prompt numbers one of its own references the same way.
-    this.context.deps.chatToolTurn?.knowledgeCitations?.open(input.references.length);
+    this.context.deps.chatToolTurn?.knowledgeCitations?.open(
+      input.references.length,
+      this.sentReferences,
+    );
     this.sent = {
       passageChars: fitted.passageChars,
       shortened: fitted.prompt.shortened,

@@ -4,10 +4,24 @@ The transcript study leaves frame, long-session navigation, disclosures, interru
 
 [Usage, cautions and accessibility](../guide.html#workbench) · [Shared states](../controls.html#matrix) · [Tokens](../tokens.html) · [Source index](../inventory/workbench.txt)
 
-- Frame and dock
+- Frame and dock. The task menu counts active scheduled continuations. While it is closed, the
+  scrollable notice above the transcript gives each distinct reason for waiting once. A failed
+  list read takes precedence. Opening the panel puts the explanation beside each continuation.
+- When the Git command to list branches fails, show a failure with Retry in setup and in the task.
+  Keep the folder selected. A failed read cannot establish a new workspace binding.
+- If a custom answer still contains text, closing that Workbench asks whether to discard the
+  unsent answers. Cancel leaves the answers in their fields. Browser navigation uses the draft
+  warning. Clearing an answer releases its hold.
 - Thinking, agent and tool rows
 - Progress, retry and trust
-- Completion and handover
+- Review. Selecting a changed line opens a comment field beside the diff. Keiko keeps the words
+  with that line in the open task's review. Add to draft inserts all the marked lines and comments
+  once. Cancel restores the previous comment or removes a new selection. Remove this line
+  drops just that selection. If the combined draft is too long, the reviewer can shorten the
+  comments or select fewer lines. The person checks the composer and chooses Send there.
+- Completion and handover. After a cancelled edit or a blocked run, explain that cleanup
+  removes only newly created folders that are still empty and identifiable. Anyone who saved a
+  file there during the edit keeps that file. Ask the person to review the workspace before retrying.
 
 ## Migration package 3
 

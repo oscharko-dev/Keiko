@@ -530,6 +530,7 @@ export interface OpenCodeLifecycleAdapter {
  */
 export interface OpenCodeLifecycleSettlement {
   readonly terminalStatus: CodingRuntimeTerminalStatus;
+  readonly stopOrigin?: "app-shutdown" | undefined;
 }
 
 /**
@@ -700,7 +701,11 @@ export interface CodingRuntimeManager {
    * ends every call that entered until then. Absent, or `undefined`, for a run without a gate.
    */
   keepPauseHold?(runId: string): CodingRunPauseKeep | undefined;
-  stop(runId: string, resultStatus?: CodingRuntimeTerminalStatus): Promise<CodingRuntimeStopResult>;
+  stop(
+    runId: string,
+    resultStatus?: CodingRuntimeTerminalStatus,
+    origin?: OpenCodeLifecycleSettlement["stopOrigin"],
+  ): Promise<CodingRuntimeStopResult>;
   /**
    * Ends a settled healthy run without terminating its native runtime (#3904 AC3): every run
    * authority is revoked exactly as for a stop, and the process tree stays for the undo window until
@@ -799,6 +804,7 @@ interface ActiveRuntime {
   stopResultStatus: CodingRuntimeTerminalStatus;
   /** The first teardown was a `stop()` call, not an unexpected exit or a reconcile. */
   orderlyStop?: boolean;
+  stopOrigin?: OpenCodeLifecycleSettlement["stopOrigin"];
   stopRequested: boolean;
   /**
    * Set synchronously by the FIRST teardown initiator (stop/takeover/reconcile OR handleExit) so
@@ -1099,6 +1105,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   public stop(
     runId: string,
     resultStatus: CodingRuntimeTerminalStatus = "cancelled",
+    origin?: OpenCodeLifecycleSettlement["stopOrigin"],
   ): Promise<CodingRuntimeStopResult> {
     const active = this.active;
     if (this.pendingStart !== undefined && !this.hasActiveTree())
@@ -1120,6 +1127,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     // over a live one.
     if (active.stopPromise !== undefined) return active.stopPromise;
     active.orderlyStop = !active.tearingDown;
+    if (active.orderlyStop) active.stopOrigin = origin;
     active.tearingDown = true;
     const stopping = this.stopActive(active);
     active.stopPromise = stopping;
@@ -2359,6 +2367,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
           (signal): boolean | Promise<boolean> =>
             active.openCodeLifecycleAdapter?.dispose?.(active.context.runId, signal, {
               terminalStatus: active.orderlyStop === true ? active.stopResultStatus : "failed",
+              ...(active.stopOrigin === undefined ? {} : { stopOrigin: active.stopOrigin }),
             }) ?? false,
           active.shutdownTimeoutMs,
           (error): void => {

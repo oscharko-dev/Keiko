@@ -177,7 +177,7 @@ describe.each(ENTRY_PATHS)("the broad-folder question after %s", (_name, ask, en
 
     const question = await screen.findByRole("region", { name: QUESTION });
     const cancel = within(question).getByRole("button", { name: "Cancel" });
-    expect(cancel).toHaveFocus();
+    await waitFor(() => expect(cancel).toHaveFocus());
     expect(podWindow.shows(question)).toBe(true);
     expect(podWindow.shows(cancel)).toBe(true);
   });
@@ -189,7 +189,7 @@ describe.each(ENTRY_PATHS)("the broad-folder question after %s", (_name, ask, en
 
     const question = await screen.findByRole("region", { name: QUESTION });
     const cancel = within(question).getByRole("button", { name: "Cancel" });
-    expect(cancel).toHaveFocus();
+    await waitFor(() => expect(cancel).toHaveFocus());
     expect(podWindow.shows(cancel)).toBe(true);
     // Only the focus can have done that: scrolled to the question alone, the window cuts Cancel off.
     podWindow.scrollTo(0);
@@ -243,6 +243,38 @@ describe("the broad-folder question", () => {
     expect(onCancel).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      "en",
+      "“Records” is a whole top-level folder",
+      "Include the whole folder and its subfolders",
+      "Cancel",
+    ],
+    [
+      "de",
+      "„Records“ ist ein ganzer Hauptordner",
+      "Den ganzen Ordner mit allen Unterordnern",
+      "Abbrechen",
+    ],
+  ] as const)(
+    "asks about a location without claiming a count in %s",
+    (locale, title, copy, cancel) => {
+      render(
+        <BroadFolderConfirm
+          folderPath="/fixtures/Records"
+          confirmation={{ reason: "location", fileCount: 0, capped: true }}
+          busy={false}
+          onCancel={vi.fn()}
+          onConfirm={vi.fn()}
+          returnFocus={() => null}
+          t={(key, values) => translateLocalKnowledge(locale, key, values)}
+        />,
+      );
+      const question = screen.getByRole("region", { name: title });
+      expect(question).toHaveTextContent(copy);
+      expect(within(question).getByRole("button", { name: cancel })).toHaveFocus();
+    },
+  );
   it.each([
     ["en", "Keiko could only check part of “Records”", "at least 1 file.", "Cancel"],
     ["de", "Keiko konnte „Records“ nur teilweise prüfen", "mindestens 1 Datei.", "Abbrechen"],

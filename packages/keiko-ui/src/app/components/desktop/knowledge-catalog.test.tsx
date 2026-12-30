@@ -6,7 +6,7 @@ import { deferred } from "@/app/memoriaviva/components/__tests__/test-support";
 import { act, renderHook } from "@testing-library/react";
 import { useCodingWorkbenchKnowledgePods } from "./widgets/coding-workbench/useCodingWorkbenchKnowledgePods";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+import type { CapsuleSetId, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { LOCAL_KNOWLEDGE_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge";
 import {
   resolveKnowledgePodModelUsePolicy,
@@ -21,6 +21,8 @@ import { translateOptionalWidget as translate } from "@/lib/optional-widget-i18n
 import { recordResponseCorrelationId } from "@/lib/bff-correlation";
 import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
 import {
+  deleteCapsule,
+  deleteCapsuleSet,
   fetchCapsules,
   fetchCapsuleSets,
   type CapsuleListEntry,
@@ -184,6 +186,33 @@ const readyPodResponse: CapsulesResponse = {
     },
   ],
 };
+
+it("refreshes open chats after deletion, even while the old catalog is fresh", async () => {
+  fetchCapsulesMock.mockResolvedValueOnce(readyPodResponse);
+  await loadKnowledgeCatalog();
+  const chat = renderHook(() => useKnowledgeCatalog([capsuleScope(readyPod.id)]));
+  const other = renderHook(() => useKnowledgeCatalog([capsuleScope(readyPod.id)]));
+  expect(chat.result.current.capsules).toHaveLength(1);
+  const request = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ ok: true })));
+  vi.stubGlobal("fetch", request);
+  try {
+    await act(async () => {
+      await deleteCapsule(readyPod.id);
+    });
+    expect(chat.result.current.capsules).toEqual([]);
+    expect(other.result.current.capsules).toEqual([]);
+    expect(fetchCapsulesMock).toHaveBeenCalledTimes(2);
+    expect(diagnostics.some(({ meta }) => meta?.knowledgeCatalog?.missingCount === 1)).toBe(true);
+    await act(async () => {
+      await deleteCapsuleSet("s1" as CapsuleSetId);
+    });
+    expect(fetchCapsuleSetsMock).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(diagnostics)).not.toContain(readyPod.displayName);
+    expect(JSON.stringify(diagnostics)).not.toContain(readyPod.id);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it("blocks a new Workbench pick while a sibling refreshes and after the Pod is removed", async () => {
   fetchCapsulesMock.mockResolvedValueOnce(readyPodResponse);

@@ -6203,6 +6203,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.remediation.failedTitle": "Follow-up failed",
   "updates.remediation.failedBody":
     "The follow-up action did not complete. Run it again before continuing.",
+  "updates.remediation.connectorSync":
+    "A connected Pod is missing saved text. Use the same connection to sync a new Pod. Check its answers before removing the old Pod.",
+  "updates.remediation.searchModelChange":
+    "Finish, retry or discard the search model change in Knowledge Pods, then run this action again.",
   "updates.remediation.failedActionHelp": "Retry this action to finish the follow-up.",
   "updates.remediation.canComplete": "All required follow-up work is complete.",
   "updates.remediation.needsAction": "Run or defer this action before finishing.",
@@ -6847,6 +6851,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "This mode requires approval before the action runs.",
   "atlassianConnectors.reviewReason.deterministic-risk-approval-required":
     "This high-risk action always requires approval.",
+  "atlassianConnectors.result.unconfirmedTitle": "Change not confirmed",
+  "atlassianConnectors.result.unconfirmed":
+    "Confluence accepted the request. Check the page before trying again.",
   "atlassianConnectors.result.succeededTitle": "Completed",
   "atlassianConnectors.result.succeeded": "The action completed successfully.",
   "atlassianConnectors.result.succeededTarget": "Result: {target}",

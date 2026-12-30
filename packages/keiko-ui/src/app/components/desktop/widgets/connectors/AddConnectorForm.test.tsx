@@ -127,6 +127,15 @@ describe("AddConnectorForm — validation", () => {
     await user.type(screen.getByLabelText("Access token"), TOKEN);
     await user.click(screen.getByRole("button", { name: "Save connector" }));
     expect(screen.getByText(/HTTPS address with no embedded credentials/i)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveAttribute("data-tone", "warn");
+    expect(screen.getByLabelText("Address")).toHaveAccessibleDescription(
+      /HTTPS address with no embedded credentials/iu,
+    );
+    const address = screen.getByLabelText("Address");
+    await user.clear(address);
+    await user.type(address, "https://jira.example.com");
+    expect(address).toHaveAttribute("aria-invalid", "false");
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(vi.mocked(client.createConnector)).not.toHaveBeenCalled();
   });
 
@@ -161,7 +170,7 @@ describe("AddConnectorForm — inline verify after save", () => {
     await user.click(screen.getByRole("button", { name: "Save connector" }));
     await user.click(await screen.findByRole("button", { name: "Verify connection" }));
     const status = await screen.findByTestId("acx-verify-status");
-    expect(status).toHaveAttribute("data-status", "forbidden");
+    await waitFor(() => expect(status).toHaveAttribute("data-status", "forbidden"));
     expect(vi.mocked(client.verifyConnector)).toHaveBeenCalledWith(METADATA.authRef);
   });
 
@@ -229,7 +238,7 @@ describe("Jira Pod creation that cannot succeed says why (#4905)", () => {
       }),
     );
     const status = await screen.findByTestId("acx-verify-status");
-    expect(status).toHaveAttribute("data-status", "auth-unverified");
+    await waitFor(() => expect(status).toHaveAttribute("data-status", "auth-unverified"));
     expect(close).not.toHaveBeenCalled();
   });
 });

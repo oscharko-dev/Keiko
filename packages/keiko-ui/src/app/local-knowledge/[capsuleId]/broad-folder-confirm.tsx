@@ -43,7 +43,10 @@ function broadFolderTitle(
 }
 
 function broadFolderText(confirmation: LocalKnowledgeSourceConfirmation, t: I18nTranslate): string {
-  // A walk that stopped before its first file (a folder too large to read quickly) has no count.
+  if (confirmation.reason === "location" && confirmation.capped && confirmation.fileCount === 0) {
+    return t("localKnowledge.add.broad.text.location");
+  }
+  // An interrupted estimate can also have no count.
   if (confirmation.capped && confirmation.fileCount === 0) {
     return t("localKnowledge.add.broad.text.unknown");
   }

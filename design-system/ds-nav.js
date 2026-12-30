@@ -16,6 +16,7 @@
         ["guide.html", "Surface guide", "knowledge pods settings launch sources"],
         ["controls.html", "Control states", "forms disabled focus"],
         ["workspace.html", "Chat &amp; Workbench", "composer attachment dictate"],
+        ["ask-human.html", "Ask Human", "source information question answer"],
         ["tokens.html", "Token reference", "colour color type spacing radius density"],
       ],
     },

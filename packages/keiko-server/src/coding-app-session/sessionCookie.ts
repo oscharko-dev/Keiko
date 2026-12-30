@@ -11,6 +11,11 @@ import type { IncomingMessage } from "node:http";
 
 /** Cookie name for the app session. Kept stable so it can be cleared reliably. */
 export const APP_SESSION_COOKIE_NAME = "keiko_coding_app_session";
+
+/** Masks a session credential in pasted text, even when it has no Cookie header or name. */
+export function redactAppSessionProof(text: string): string {
+  return text.replaceAll(/sess_[a-f0-9]{24}\.[A-Za-z0-9_-]{43}/gu, "[REDACTED]");
+}
 /** Advisory browser hygiene only; server-side expiry in the registry is the authoritative bound. */
 export const APP_SESSION_COOKIE_MAX_AGE_SECONDS = 12 * 60 * 60;
 /**

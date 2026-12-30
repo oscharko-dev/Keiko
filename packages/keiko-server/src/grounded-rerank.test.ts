@@ -8,6 +8,7 @@ import {
   applyModelRerankResults,
   rerankAndSelect,
   selectTopPromptCandidates,
+  withFinalMarkers,
   type RerankBudget,
   type RerankInput,
   type SelectedCandidate,
@@ -196,6 +197,34 @@ describe("rerankAndSelect — maxExcerptBytes", () => {
 // candidate is hydrated (grounded-qa-hybrid.ts's connectorRerankInput does exactly this).
 
 describe("rerankAndSelect — estimatedBytes (deferred hydration)", () => {
+  it.each([0, 1])("rechecks UTF-8 bytes after hydration with a %i byte estimate", (estimate) => {
+    const preliminary = rerankAndSelect(
+      [
+        { ...connector("wide", 1, ""), estimatedBytes: estimate },
+        folder("follow-up", 1, "abc"),
+        { ...connector("exact", 0.9, ""), estimatedBytes: estimate },
+        { ...connector("last", 0.8, ""), estimatedBytes: estimate },
+      ],
+      { maxCandidates: 4, maxExcerptBytes: 7 },
+    );
+    expect(preliminary).toHaveLength(4);
+    const excerpts = new Map([
+      ["connector-wide", "一二三"],
+      ["connector-exact", "🦊"],
+      ["connector-last", "x"],
+    ]);
+    const hydrated = preliminary.map((candidate) => ({
+      ...candidate,
+      redactedText: excerpts.get(candidate.sourceLabel) ?? candidate.redactedText,
+    }));
+
+    expect(withFinalMarkers(hydrated, 7)).toEqual([
+      expect.objectContaining({ marker: 1, redactedText: "abc", bytes: 3 }),
+      expect.objectContaining({ marker: 2, redactedText: "🦊", bytes: 4 }),
+    ]);
+    expect(withFinalMarkers(hydrated, 0)).toEqual([]);
+  });
+
   it("uses estimatedBytes instead of redactedText.length for the byte budget when text is deferred", () => {
     const deferred: RerankInput<string> = {
       kind: "connector",

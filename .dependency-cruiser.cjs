@@ -73,7 +73,7 @@ module.exports = {
         "injected log ports and may not import its implementation.",
       severity: "error",
       from: {
-        path: "^(packages/keiko-(contracts|git|security|mcp|model-gateway|workspace|tools|harness|workflows|verification|evaluations|evidence|quality-intelligence|connectors|connector-runtime|local-knowledge|memory-vault|memory-capture|memory-consolidation|memory-governance|memory-retrieval|sandbox|sdk|tool-catalog|editor)/src/|tests/architecture/fixtures/(activity-log-domain|editor-browser)/)",
+        path: "^(packages/keiko-(contracts|git|security|mcp|model-gateway|workspace|tools|harness|workflows|verification|evaluations|evidence|quality-intelligence|connectors|connector-runtime|local-knowledge|memory-vault|memory-capture|memory-consolidation|memory-governance|memory-retrieval|sandbox|sdk|tool-catalog|editor|ask-human)/src/|tests/architecture/fixtures/(activity-log-domain|editor-browser)/)",
         pathNot: PRODUCTION_SOURCE_PATH_NOT,
       },
       to: {
@@ -252,6 +252,48 @@ module.exports = {
             "mcp",
             "security",
             "tool-catalog",
+          ]) +
+          ")",
+      },
+    },
+    {
+      name: "adr-0188-ask-human-only-contracts-security",
+      comment:
+        "ADR-0188 D1: the Ask Human owner depends only on keiko-contracts and keiko-security. It " +
+        "never imports the server, the UI, the Activity Log implementation, a database or an MCP " +
+        "SDK; compositions bind its store, channel and log ports.",
+      severity: "error",
+      from: {
+        path: "^(packages/keiko-ask-human/src/|tests/architecture/fixtures/ask-human/)",
+        pathNot: PRODUCTION_SOURCE_PATH_NOT,
+      },
+      to: {
+        path:
+          "^((\\.\\./)*packages/keiko-(?!(ask-human|contracts|security)(/|$))|" +
+          "(node_modules/)?@oscharko-dev/keiko-(?!(ask-human|contracts|security)(/|$))|" +
+          siblingPackageSourcePattern(["contracts", "security"]) +
+          ")",
+      },
+    },
+    {
+      name: "adr-0188-standalone-ask-human-boundary",
+      comment:
+        "The standalone Ask Human composition uses the owner, contracts, log, MCP host and security through their package exports.",
+      severity: "error",
+      from: {
+        path: "^(packages/keiko-ask-human-mcp/src/|tests/architecture/fixtures/ask-human-mcp/)",
+        pathNot: PRODUCTION_SOURCE_PATH_NOT,
+      },
+      to: {
+        path:
+          "^((\\.\\./)*packages/keiko-(?!(ask-human-mcp|ask-human|activity-log|contracts|mcp|security)(/|$))|" +
+          "(node_modules/)?@oscharko-dev/keiko-(?!(ask-human-mcp|ask-human|activity-log|contracts|mcp|security)(/|$))|" +
+          siblingPackageSourcePattern([
+            "ask-human",
+            "activity-log",
+            "contracts",
+            "mcp",
+            "security",
           ]) +
           ")",
       },
@@ -783,7 +825,7 @@ module.exports = {
       name: "adr-0019-direction-6a-server-only-contracts-security-model-gateway-workspace-tools-harness-workflows-evidence",
       comment:
         "ADR-0019 direction rule 6 (server boundary): keiko-server may depend on " +
-        "keiko-activity-log, keiko-contracts, keiko-git, keiko-security, keiko-mcp (ADR-0181), keiko-model-gateway, " +
+        "keiko-activity-log, keiko-ask-human (ADR-0188), keiko-contracts, keiko-git, keiko-security, keiko-mcp (ADR-0181), keiko-model-gateway, " +
         "keiko-workspace, keiko-sandbox, keiko-tools, keiko-harness, keiko-workflows, " +
         "keiko-verification, keiko-evidence, " +
         "keiko-sdk, keiko-local-knowledge, keiko-memory-vault, keiko-memory-governance, " +
@@ -817,9 +859,9 @@ module.exports = {
       },
       to: {
         path:
-          "^((\\.\\./)*packages/keiko-(?!activity-log|contracts|security|mcp|model-gateway|workspace|sandbox|tools|harness|workflows|verification|evidence|sdk|local-knowledge|memory-vault|memory-governance|memory-retrieval|memory-capture|memory-consolidation|quality-intelligence|server|git|connectors|connector-runtime|tool-catalog)|" +
-          "node_modules/@oscharko-dev/keiko-(?!activity-log|contracts|security|mcp|model-gateway|workspace|sandbox|tools|harness|workflows|verification|evidence|sdk|local-knowledge|memory-vault|memory-governance|memory-retrieval|memory-capture|memory-consolidation|quality-intelligence|server|git|connectors|connector-runtime|tool-catalog)|" +
-          "@oscharko-dev/keiko-(?!activity-log|contracts|security|mcp|model-gateway|workspace|sandbox|tools|harness|workflows|verification|evidence|sdk|local-knowledge|memory-vault|memory-governance|memory-retrieval|memory-capture|memory-consolidation|quality-intelligence|server|git|connectors|connector-runtime|tool-catalog)|" +
+          "^((\\.\\./)*packages/keiko-(?!activity-log|ask-human(?:/|$)|contracts|security|mcp|model-gateway|workspace|sandbox|tools|harness|workflows|verification|evidence|sdk|local-knowledge|memory-vault|memory-governance|memory-retrieval|memory-capture|memory-consolidation|quality-intelligence|server|git|connectors|connector-runtime|tool-catalog)|" +
+          "node_modules/@oscharko-dev/keiko-(?!activity-log|ask-human(?:/|$)|contracts|security|mcp|model-gateway|workspace|sandbox|tools|harness|workflows|verification|evidence|sdk|local-knowledge|memory-vault|memory-governance|memory-retrieval|memory-capture|memory-consolidation|quality-intelligence|server|git|connectors|connector-runtime|tool-catalog)|" +
+          "@oscharko-dev/keiko-(?!activity-log|ask-human(?:/|$)|contracts|security|mcp|model-gateway|workspace|sandbox|tools|harness|workflows|verification|evidence|sdk|local-knowledge|memory-vault|memory-governance|memory-retrieval|memory-capture|memory-consolidation|quality-intelligence|server|git|connectors|connector-runtime|tool-catalog)|" +
           "src/(ui|cli|evaluations|gateway|workspace|tools|harness|workflows|audit|verification))",
       },
     },

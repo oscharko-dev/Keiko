@@ -137,6 +137,17 @@ import {
 } from "../../context/ActiveWorkspaceContext";
 
 const runtimeHookMock = vi.hoisted(() => vi.fn());
+const askHumanSimulation = vi.hoisted(() => ({ enabled: false, read: vi.fn() }));
+vi.mock("@oscharko-dev/keiko-contracts/runtime/ask-human", async (load) => ({
+  ...(await load<typeof import("@oscharko-dev/keiko-contracts/runtime/ask-human")>()),
+  get ASK_HUMAN_PRODUCT_ENABLED(): boolean {
+    return askHumanSimulation.enabled;
+  },
+}));
+vi.mock("../../ask-human/api", () => ({
+  windowCard: askHumanSimulation.read,
+  sendDecision: vi.fn(),
+}));
 const taskSessionHookMock = vi.hoisted(() => vi.fn());
 const questionsHookMock = vi.hoisted(() => vi.fn());
 const activityHookMock = vi.hoisted(() => vi.fn());
@@ -1340,6 +1351,129 @@ describe("CodingWorkbenchWindow", () => {
       expect(liveActions.start).not.toHaveBeenCalled();
     });
 
+    it("withholds the other conversation's information while recovery still shows this run", async () => {
+      askHumanSimulation.enabled = true;
+      try {
+        const session = restoredSession();
+        taskSessionHookMock.mockReturnValue({ ...session, visibleRun: true });
+        askHumanSimulation.read.mockResolvedValue(undefined);
+        const snapshotA = snapshot({
+          state: "recovery-required",
+          failureCode: "recovery-required",
+          runId: "recovery-a",
+          conversationId: "conversation-a",
+        });
+        renderWorkbench(liveState({ run: { status: "ready", error: null, value: snapshotA } }));
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(askHumanSimulation.read).not.toHaveBeenCalled();
+      } finally {
+        askHumanSimulation.enabled = false;
+        askHumanSimulation.read.mockReset();
+      }
+    });
+
+    it("keeps parked information drafts when another task's history cannot take the workspace", async () => {
+      askHumanSimulation.enabled = true;
+      try {
+        const actual =
+          await vi.importActual<typeof import("./useCodingTaskSession")>("./useCodingTaskSession");
+        taskSessionHookMock.mockImplementation(actual.useCodingTaskSession);
+        const current = restoredSession().detail;
+        if (current === null) throw new TypeError("Missing current task");
+        const other = {
+          ...current,
+          task: {
+            ...current.task,
+            id: "other-task",
+            workspaceId: "other-workspace",
+            projectPath: "/elsewhere",
+          },
+        };
+        vi.spyOn(codingHistoryApi, "fetchCodingTask").mockImplementation((id) =>
+          Promise.resolve(id === current.task.id ? current : other),
+        );
+        let workspace = activeWorkspaceWithBinding("/repo", "/repo/work", {
+          workspaceId: current.task.workspaceId,
+        });
+        vi.mocked(workspace.switchTo).mockImplementation((id) =>
+          Promise.resolve(id === current.task.workspaceId),
+        );
+        runtimeHookMock.mockReturnValue({ state: restoredRun(), actions: actions() });
+        askHumanSimulation.read.mockImplementation((_surface, scope) =>
+          Promise.resolve(
+            scope === current.task.id
+              ? {
+                  requestId: "parked-request",
+                  runId: "run-7",
+                  kind: "needs_source",
+                  question: "Which edition is required?",
+                  why: "The specification is incomplete.",
+                  state: "open",
+                }
+              : undefined,
+          ),
+        );
+        const handled = vi.fn();
+        let selectedRoot = "/repo";
+        function workbench(selection?: string): ReactElement {
+          return (
+            <ActiveWorkspaceProvider value={workspace}>
+              <CodingWorkbenchWindow
+                selectedRoot={selectedRoot}
+                onSelectRepository={(root): void => {
+                  selectedRoot = root;
+                }}
+                historySelection={selection}
+                onHistorySelectionHandled={handled}
+              />
+            </ActiveWorkspaceProvider>
+          );
+        }
+        const view = render(workbench(current.task.id));
+        view.rerender(workbench());
+        const options = { name: "Paste the information" };
+        const text = "Use edition 8.";
+        const reader = userEvent.setup();
+        await reader.click(await screen.findByRole("textbox", options));
+        expect(current.task.id).not.toBe(current.task.taskId);
+        expect(askHumanSimulation.read).toHaveBeenCalledWith(
+          "workbench",
+          current.task.id,
+          expect.any(AbortSignal),
+          current.task.latestRunId,
+        );
+        await reader.paste(text);
+        expect(screen.getByRole("textbox", options)).toHaveValue(text);
+        selectedRoot = other.task.projectPath;
+        view.rerender(workbench(other.task.id));
+        view.rerender(workbench());
+        expect(await screen.findByText(/read-only/iu)).toBeVisible();
+        expect(screen.queryByRole("textbox", options)).toBeNull();
+        await userEvent.click(screen.getByRole("button", { name: "Back to Workbench" }));
+        view.rerender(workbench(current.task.id));
+        view.rerender(workbench());
+        expect(await screen.findByRole("textbox", options)).toHaveValue(text);
+
+        workspace = activeWorkspaceWithBinding("/repo", "/repo/other", {
+          workspaceId: "accepted-other-workspace",
+        });
+        vi.mocked(workspace.switchTo).mockResolvedValue(false);
+        view.rerender(workbench());
+        askHumanSimulation.read.mockClear();
+        view.rerender(workbench(other.task.id));
+        view.rerender(workbench());
+        expect(await screen.findByText(/read-only/iu)).toBeVisible();
+        expect(
+          askHumanSimulation.read.mock.calls.some(([, scope]) => scope === current.task.id),
+        ).toBe(false);
+      } finally {
+        askHumanSimulation.enabled = false;
+        askHumanSimulation.read.mockReset();
+      }
+    });
+
     // Seen in a real-model walk on 2026-11-24: a task opened from Coding History rendered its stored
     // conversation scrolled to the first message, so the newest answer, where the person continues,
     // stayed out of view. The stored transcript never reached the stream's growth key.
@@ -2508,7 +2642,7 @@ describe("CodingWorkbenchWindow", () => {
     await user.click(screen.getByRole("button", { name: "New task" }));
 
     const notice = await screen.findByTestId("coding-new-place-unready");
-    expect(notice).toHaveTextContent("The new worktree is not ready yet");
+    await waitFor(() => expect(notice).toHaveTextContent("The new worktree is not ready yet"));
     await user.type(screen.getByRole("textbox", { name: "Task instructions" }), "Second task");
     const start = screen.getByRole("button", { name: "Start coding run" });
     await user.click(start);
@@ -14633,8 +14767,10 @@ describe("CodingWorkbenchWindow in an ordinary folder", () => {
     ]);
     runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
     render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    expect(await screen.findByTestId("coding-workbench-folder-hint")).toHaveTextContent(
-      /^Git is not installed/u,
+    await waitFor(() =>
+      expect(screen.getByTestId("coding-workbench-folder-hint")).toHaveTextContent(
+        /^Git is not installed/u,
+      ),
     );
     expect(screen.queryByText(/not a Git repository|no Git repository/iu)).toBeNull();
   });

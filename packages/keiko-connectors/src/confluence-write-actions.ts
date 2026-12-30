@@ -98,12 +98,17 @@ function composeBody(
   };
 }
 
+// The transport rejects unreadable JSON. The executor rejects missing receipt fields.
+// In either case the same 2xx acknowledgement rules out treating the write as rejected.
 function failureOf(outcome: AtlassianWriteHttpOutcome): AtlassianWriteActionFailure {
-  if (outcome.ok) return { ok: false, reason: "malformed-payload" };
+  const httpStatus = outcome.ok ? outcome.status : outcome.httpStatus;
   return {
     ok: false,
-    reason: outcome.reason,
-    ...(outcome.httpStatus === undefined ? {} : { httpStatus: outcome.httpStatus }),
+    reason: outcome.ok ? "malformed-payload" : outcome.reason,
+    ...(httpStatus === undefined ? {} : { httpStatus }),
+    ...(httpStatus !== undefined && httpStatus >= 200 && httpStatus < 300
+      ? { outcome: "succeeded-unconfirmed" }
+      : {}),
   };
 }
 
@@ -153,6 +158,7 @@ export async function createConfluencePage(
   if (!body.ok) return body;
   const outcome = await executeAtlassianWriteRequest(deps, {
     method: "POST",
+    expectsCreationReceipt: true,
     url: pagesUrl(deps, "pages"),
     bodyJson: JSON.stringify({
       spaceId: input.spaceId,
@@ -166,7 +172,7 @@ export async function createConfluencePage(
   if (!outcome.ok) return failureOf(outcome);
   const created = createdPageOf(outcome);
   if (created === undefined) {
-    return { ok: false, reason: "malformed-payload", httpStatus: outcome.status };
+    return failureOf(outcome);
   }
   return { ok: true, ...created };
 }
@@ -214,6 +220,7 @@ export async function addConfluencePageComment(
   if (!body.ok) return body;
   const outcome = await executeAtlassianWriteRequest(deps, {
     method: "POST",
+    expectsCreationReceipt: true,
     url: pagesUrl(deps, "footer-comments"),
     bodyJson: JSON.stringify({ pageId: input.pageId, body: storageBody(body.xhtml) }),
     expect: "json",
@@ -221,7 +228,7 @@ export async function addConfluencePageComment(
   if (!outcome.ok) return failureOf(outcome);
   const commentId = asString(outcome.body?.id);
   if (commentId === undefined || !NUMERIC_ID_PATTERN.test(commentId)) {
-    return { ok: false, reason: "malformed-payload", httpStatus: outcome.status };
+    return failureOf(outcome);
   }
   return { ok: true, commentId };
 }

@@ -4,7 +4,7 @@ Provider pickers, approval and sync need a consistent distinction between saved,
 
 [Usage, cautions and accessibility](../guide.html#connections) · [Shared states](../controls.html#matrix) · [Tokens](../tokens.html) · [Source index](../inventory/connections.txt)
 
-- Connection card and editors
+- Connection card and editors. Card hints and failed actions use the compact [inline message](../messages.html#inline). A field correction replaces the hint below the control, with a warning glyph and the same accessible description link ([validation](../messages.html#validation)).
 - Repository and scope picker
 - Approvals, sync and row menu
 
@@ -19,6 +19,7 @@ Provider pickers, approval and sync need a consistent distinction between saved,
 - [ConnectDialog.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectDialog.tsx)
 - [ConnectorApprovalsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorApprovalsPanel.tsx)
 - [ConnectorCard.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorCard.tsx)
+- [ConnectorMessage.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorMessage.tsx)
 - [ConnectorScopeForm.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorScopeForm.tsx)
 - [ConnectorSyncPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorSyncPanel.tsx)
 - [ConnectorUpdateForm.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorUpdateForm.tsx)

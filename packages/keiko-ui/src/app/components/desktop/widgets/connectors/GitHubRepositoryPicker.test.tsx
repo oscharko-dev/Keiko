@@ -310,10 +310,14 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
     await user.type(field, "only-an-owner");
     await user.click(screen.getByRole("button", { name: labels.add }));
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.invalidName);
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveAccessibleDescription(labels.invalidName);
+    expect(screen.getByRole("alert")).toHaveAttribute("data-tone", "warn");
     expect(lookup).not.toHaveBeenCalled();
     await user.clear(field);
     await user.type(field, "fixture/hidden{Enter}");
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.unavailable);
+    expect(field).not.toHaveAttribute("aria-invalid", "true");
     expect(field).toHaveValue("fixture/hidden");
     expect(await axe(container)).toHaveNoViolations();
     await user.click(screen.getByRole("button", { name: labels.add }));

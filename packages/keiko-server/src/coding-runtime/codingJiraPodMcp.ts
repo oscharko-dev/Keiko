@@ -619,6 +619,7 @@ class CodingJiraPodService implements CodingJiraPods {
         {
           store: this.#reports,
           owner: () => this.key(binding),
+          commentScope: () => privateLifetime,
           activity: (activity, context) => {
             recordJiraReportActivity(this.log, context.correlationId, activity);
           },

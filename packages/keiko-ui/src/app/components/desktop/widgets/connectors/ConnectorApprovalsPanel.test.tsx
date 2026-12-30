@@ -45,11 +45,13 @@ describe("ConnectorApprovalsPanel — rendering", () => {
   it("renders a pending action with its disposition context", async () => {
     render(<ConnectorApprovalsPanel client={makeClient()} />);
     const row = await screen.findByTestId("acx-approval");
-    expect(row).toHaveTextContent("Create Confluence page");
-    expect(row).toHaveTextContent("4711");
-    expect(row).toHaveTextContent("High");
-    expect(row).toHaveTextContent("Review required");
-    expect(row).toHaveTextContent(/high-risk action always requires approval/i);
+    await waitFor(() => {
+      expect(row).toHaveTextContent("Create Confluence page");
+      expect(row).toHaveTextContent("4711");
+      expect(row).toHaveTextContent("High");
+      expect(row).toHaveTextContent("Review required");
+      expect(row).toHaveTextContent(/high-risk action always requires approval/i);
+    });
   });
 
   it("shows the empty state when nothing is pending", async () => {
@@ -70,8 +72,10 @@ describe("ConnectorApprovalsPanel — content preview (KEIKO-0186)", () => {
     render(<ConnectorApprovalsPanel client={client} />);
     const row = await screen.findByTestId("acx-approval");
     const preview = await screen.findByTestId("acx-content-preview");
-    expect(preview).toHaveTextContent("Content: Fix the flaky gate");
-    expect(preview).toHaveTextContent("Fails on retries");
+    await waitFor(() => {
+      expect(preview).toHaveTextContent("Content: Fix the flaky gate");
+      expect(preview).toHaveTextContent("Fails on retries");
+    });
     // Before the Approve/Reject buttons, not after: the preview text precedes "Approve" in the
     // row's reading order.
     const rowText = row.textContent ?? "";
@@ -122,7 +126,9 @@ describe("ConnectorApprovalsPanel — content preview character count (KEIKO-018
     const row = await screen.findByTestId("acx-approval");
     const preview = await screen.findByTestId("acx-content-preview");
     const count = await screen.findByTestId("acx-content-preview-count");
-    expect(count).toHaveTextContent(`${String(Array.from(previewText).length)} characters`);
+    await waitFor(() =>
+      expect(count).toHaveTextContent(`${String(Array.from(previewText).length)} characters`),
+    );
     // "Next to the preview": adjacent in the row's reading order, between the preview text and
     // the Approve/Reject buttons -- not merged into the preview paragraph itself.
     const rowText = row.textContent ?? "";
@@ -132,7 +138,7 @@ describe("ConnectorApprovalsPanel — content preview character count (KEIKO-018
     expect(previewIndex).toBeGreaterThanOrEqual(0);
     expect(countIndex).toBeGreaterThan(previewIndex);
     expect(approveIndex).toBeGreaterThan(countIndex);
-    expect(preview).not.toHaveTextContent("characters");
+    await waitFor(() => expect(preview).not.toHaveTextContent("characters"));
   });
 
   it("counts Unicode code points, not UTF-16 code units: an astral character (a surrogate pair) counts as one character", async () => {
@@ -149,7 +155,7 @@ describe("ConnectorApprovalsPanel — content preview character count (KEIKO-018
     });
     render(<ConnectorApprovalsPanel client={client} />);
     const count = await screen.findByTestId("acx-content-preview-count");
-    expect(count).toHaveTextContent("5 characters");
+    await waitFor(() => expect(count).toHaveTextContent("5 characters"));
   });
 
   it("renders no count for the unavailable branch: the server has already said plainly that nothing could be previewed", async () => {
@@ -199,7 +205,7 @@ describe("ConnectorApprovalsPanel — content preview unavailable (KEIKO-0186 P1
     render(<ConnectorApprovalsPanel client={client} />);
     const row = await screen.findByTestId("acx-approval");
     const unavailable = await screen.findByTestId("acx-content-preview-unavailable");
-    expect(unavailable).toHaveTextContent(/could not be safely previewed/i);
+    await waitFor(() => expect(unavailable).toHaveTextContent(/could not be safely previewed/i));
     // Never the ordinary preview element -- the two states are mutually exclusive.
     expect(screen.queryByTestId("acx-content-preview")).not.toBeInTheDocument();
     const rowText = row.textContent ?? "";
@@ -232,8 +238,27 @@ describe("ConnectorApprovalsPanel — approve outcomes", () => {
     await user.click(await screen.findByRole("button", { name: "Approve" }));
     const result = await screen.findByTestId("acx-approval-result");
     expect(result).toHaveAttribute("data-tone", "ok");
-    expect(result).toHaveTextContent(/Result: 4711/);
+    await waitFor(() => expect(result).toHaveTextContent(/Result: 4711/));
     expect(vi.mocked(client.approveAction)).toHaveBeenCalledWith("ap1");
+  });
+
+  it("asks the person to check Confluence before sending again", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      approveAction: vi.fn(async () => ({
+        disposition: "review-required" as const,
+        result: { status: "succeeded-unconfirmed" as const, httpStatus: 201 },
+      })),
+    });
+    render(<ConnectorApprovalsPanel client={client} />);
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    const result = await screen.findByTestId("acx-approval-result");
+    expect(result).toHaveAttribute("data-tone", "warning");
+    await waitFor(() => {
+      expect(result).toHaveTextContent(/not confirmed/i);
+      expect(result).toHaveTextContent(/check the page/i);
+    });
+    expect(vi.mocked(client.approveAction)).toHaveBeenCalledOnce();
   });
 
   it("shows a closed write-failure reason on a failed execution", async () => {
@@ -248,7 +273,7 @@ describe("ConnectorApprovalsPanel — approve outcomes", () => {
     await user.click(await screen.findByRole("button", { name: "Approve" }));
     const result = await screen.findByTestId("acx-approval-result");
     expect(result).toHaveAttribute("data-tone", "danger");
-    expect(result).toHaveTextContent(/changed since it was read/i);
+    await waitFor(() => expect(result).toHaveTextContent(/changed since it was read/i));
   });
 
   it("renders the content-free denied reason when the envelope re-check denies", async () => {
@@ -262,7 +287,7 @@ describe("ConnectorApprovalsPanel — approve outcomes", () => {
     render(<ConnectorApprovalsPanel client={client} />);
     await user.click(await screen.findByRole("button", { name: "Approve" }));
     const denied = await screen.findByTestId("acx-approval-denied");
-    expect(denied).toHaveTextContent(/authority for this action has expired/i);
+    await waitFor(() => expect(denied).toHaveTextContent(/authority for this action has expired/i));
   });
 });
 
@@ -272,8 +297,8 @@ describe("ConnectorApprovalsPanel — reject and keyboard", () => {
     const client = makeClient();
     render(<ConnectorApprovalsPanel client={client} />);
     await user.click(await screen.findByRole("button", { name: "Reject" }));
-    expect(await screen.findByTestId("acx-approval-rejected")).toHaveTextContent(
-      /was not executed/i,
+    await waitFor(() =>
+      expect(screen.getByTestId("acx-approval-rejected")).toHaveTextContent(/was not executed/i),
     );
     expect(vi.mocked(client.rejectAction)).toHaveBeenCalledWith("ap1");
     expect(vi.mocked(client.approveAction)).not.toHaveBeenCalled();

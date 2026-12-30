@@ -474,6 +474,11 @@ function syntheticModel(
   bodies?: readonly string[],
 ): ModelPort {
   let operationRound = 0;
+  function nextOperation(): string {
+    return bodies?.[0] === "report-first" && operationRound === 0
+      ? "keiko.jira.report"
+      : offeredTool(mutation, draft);
+  }
   const respond = (request: GatewayCallRequest): NormalizedResponse => {
     calls.push(request);
     const reservation = request.attemptAdmission?.({
@@ -497,11 +502,11 @@ function syntheticModel(
     reservation?.settle(base.usage, true, "observed");
     if (request.toolCatalog?.kind !== "bound") return answerWithoutCatalog(request, base);
     expect(reservation).toBeDefined();
+    const target = nextOperation();
     const tool = request.toolCatalog.projection.tools.find(
-      (entry) => entry.toolRef.canonicalId === offeredTool(mutation, draft),
+      (entry) => entry.toolRef.canonicalId === target,
     );
-    if (tool === undefined)
-      return describeFixtureOperation(request, base, offeredTool(mutation, draft));
+    if (tool === undefined) return describeFixtureOperation(request, base, target);
     operationRound++;
     if (endsTurn(repeatTools, operationRound)) return finalAnswer(base);
     const bridge = createGatewayToolCatalogBridge({ ...request, stream: false }, Date.now);
@@ -514,12 +519,15 @@ function syntheticModel(
         bridge.bind({
           id: `call-${String(calls.length)}`,
           name: tool.alias,
-          arguments: toolArguments(
-            mutation,
-            draft,
-            bodies?.[operationRound - 1],
-            commentKeysByRound[operationRound - 1],
-          ),
+          arguments:
+            target === "keiko.jira.report"
+              ? { projectKey: "SYN" }
+              : toolArguments(
+                  mutation,
+                  draft,
+                  bodies?.[operationRound - 1],
+                  commentKeysByRound[operationRound - 1],
+                ),
         }),
       ],
     };
@@ -1576,6 +1584,32 @@ describe("normal buffered Chat through the owned Jira catalog", () => {
     expect((await send(f, "human-turn-two")).status).toBe(200);
     expect(f.requests()).toBe(2);
   });
+  it("blocks invented report figures in Full access before sending a comment", async () => {
+    const f = fixture(
+      true,
+      undefined,
+      true,
+      2,
+      false,
+      {
+        bodies: ["report-first", "Progress: 99 issues done"],
+        refusal: { status: 201, bodyText: '{"id":"10001","body":"Progress: 99 issues done"}' },
+      },
+      true,
+    );
+    await send(f, "report-write");
+    const exchanges = f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges;
+    const [report, comment] = exchanges ?? [];
+    expect(report?.result?.data).toHaveProperty("reportId");
+    expect(comment?.approval).toBeUndefined();
+    expect(f.writes()).toBe(0);
+    expect(comment?.mutationOutcome).toBe("rejected");
+    expect(comment?.result?.data).toMatchObject({
+      outcome: "rejected",
+      reason: "field-validation",
+    });
+  });
+
   it("resolves Full access for a Chat without a mode and writes without an approval", async () => {
     const f = fixture(true, undefined, true, false, false, undefined, true);
     expect(f.deps.store.findChatById(f.chatId)?.toolMode).toBe("autonomous-delivery");

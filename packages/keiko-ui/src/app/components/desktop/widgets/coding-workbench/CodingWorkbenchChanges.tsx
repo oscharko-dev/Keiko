@@ -28,7 +28,6 @@ import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import { Icons } from "../../Icons";
 import { VIEWER_SCROLL_REGION, ViewerDialog } from "../../modals/ViewerDialog";
 import { ViewerFileJump } from "../../modals/ViewerFileJump";
-import { Button } from "../shared/Button";
 import { InlineMessage } from "../shared/InlineMessage";
 import { GitReadNotice } from "../cards/git-client/git-client-ui";
 import {
@@ -39,6 +38,11 @@ import {
   WorkbenchReviewHandoff,
   type useWorkbenchReviewHandoff,
 } from "./codingWorkbenchReviewHandoff";
+import {
+  ReviewDraftActions,
+  useReviewReferences,
+  type ReviewReferences,
+} from "./CodingWorkbenchReviewComments";
 import { PaneResizer } from "../shared/PaneResizer";
 import {
   CHANGES_SPLIT_LARGE_STEP,
@@ -60,28 +64,6 @@ const DiffIcon = Icons.diff;
 const InfoIcon = Icons.info;
 const ErrorIcon = Icons.error;
 type DiffViewerReturnFocus = () => HTMLElement | null;
-
-function ReviewDraftActions({
-  references,
-  addReferences,
-  clear,
-}: {
-  readonly references: readonly string[];
-  readonly addReferences: () => void;
-  readonly clear: () => void;
-}): ReactNode {
-  const t = useCodingWorkbenchTranslate();
-  return (
-    <div className={styles.cmpReviewFooter}>
-      <Button variant="ghost" onClick={clear}>
-        {t("codingWorkbench.changes.clearReferences")}
-      </Button>
-      <Button onClick={addReferences}>
-        {t("codingWorkbench.changes.addReferences", { count: references.length })}
-      </Button>
-    </div>
-  );
-}
 
 // #3610 (W11): "1 changed file", never "1 changed files".
 function changedFilesText(count: number, t: CodingWorkbenchTranslate, total = count): string {
@@ -183,32 +165,6 @@ export function CodingWorkbenchChangesView({
   );
 }
 
-interface ReviewReferences {
-  readonly items: readonly string[];
-  readonly collect: AddLineReference;
-  readonly clear: () => void;
-}
-
-const NO_REFERENCES: readonly string[] = [];
-
-/**
- * The lines marked in a review, kept for as long as the window shows the same work: closing the
- * review to look something up must not throw them away. They live outside the review for that.
- */
-function useReviewReferences(scope: string): ReviewReferences {
-  const [marked, setMarked] = useState({ scope, items: NO_REFERENCES });
-  const items = marked.scope === scope ? marked.items : NO_REFERENCES;
-  return {
-    items,
-    collect: (reference): void =>
-      setMarked((current) => {
-        const known = current.scope === scope ? current.items : NO_REFERENCES;
-        return { scope, items: known.includes(reference) ? known : [...known, reference] };
-      }),
-    clear: (): void => setMarked({ scope, items: NO_REFERENCES }),
-  };
-}
-
 interface CodingWorkbenchReviewProps {
   readonly references: ReviewReferences;
   readonly onClose: () => void;
@@ -231,11 +187,7 @@ function CodingWorkbenchReview({
   const title = t("codingWorkbench.changes.title");
   const footer =
     references.items.length > 0 && addReferences ? (
-      <ReviewDraftActions
-        references={references.items}
-        addReferences={addReferences}
-        clear={references.clear}
-      />
+      <ReviewDraftActions references={references} addReferences={addReferences} />
     ) : null;
   return (
     <ViewerDialog
@@ -249,6 +201,7 @@ function CodingWorkbenchReview({
     >
       <section
         {...VIEWER_SCROLL_REGION}
+        ref={references.region}
         className={styles.cmpReviewViewerBody}
         aria-label={title}
         tabIndex={0}
@@ -279,7 +232,11 @@ interface WorkbenchReviewLayerProps {
   readonly handoff: ReturnType<typeof useWorkbenchReviewHandoff>;
 }
 
-export function WorkbenchReviewLayer({
+export function WorkbenchReviewLayer(props: WorkbenchReviewLayerProps): ReactNode {
+  return <ScopedReviewLayer key={props.scope} {...props} />;
+}
+
+function ScopedReviewLayer({
   scope,
   open,
   pairing,
@@ -295,7 +252,7 @@ export function WorkbenchReviewLayer({
   useEffect(() => {
     deliver.current = (): void => {
       if (addLineReference === null || references.items.length === 0) return;
-      addLineReference(references.items.join("\n"));
+      addLineReference(references.text);
       references.clear();
     };
   });

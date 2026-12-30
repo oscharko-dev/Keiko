@@ -6,6 +6,8 @@ import type { ReactNode } from "react";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import type { WidgetMessageKey as MessageKey } from "@/lib/optional-widget-i18n";
 
+import { FieldMessage } from "./ConnectorMessage";
+
 export interface TextFieldProps {
   readonly id: string;
   readonly labelKey: MessageKey;
@@ -13,7 +15,7 @@ export interface TextFieldProps {
   readonly onChange: (value: string) => void;
   readonly type?: "text" | "password" | "email";
   readonly placeholderKey?: MessageKey;
-  readonly hintKey?: MessageKey;
+  readonly hintKey?: MessageKey | undefined;
   readonly errorKey?: MessageKey | undefined;
   readonly autoComplete?: string;
   readonly disabled?: boolean;
@@ -22,9 +24,7 @@ export interface TextFieldProps {
 export function TextField(props: TextFieldProps): ReactNode {
   const t = useTranslate();
   const { id, value, onChange, errorKey, hintKey } = props;
-  const hintId = hintKey === undefined ? undefined : `${id}-hint`;
-  const errorId = errorKey === undefined ? undefined : `${id}-error`;
-  const describedBy = [errorId, hintId].filter((entry) => entry !== undefined).join(" ");
+  const messageId = hintKey === undefined && errorKey === undefined ? undefined : `${id}-message`;
   return (
     <div className="acx-field">
       <label className="acx-label" htmlFor={id}>
@@ -38,21 +38,18 @@ export function TextField(props: TextFieldProps): ReactNode {
         disabled={props.disabled ?? false}
         autoComplete={props.autoComplete ?? "off"}
         aria-invalid={errorKey !== undefined}
-        {...(describedBy.length > 0 ? { "aria-describedby": describedBy } : {})}
+        aria-describedby={messageId}
         {...(props.placeholderKey === undefined ? {} : { placeholder: t(props.placeholderKey) })}
         onChange={(event) => {
           onChange(event.target.value);
         }}
       />
-      {errorKey !== undefined ? (
-        <p className="acx-error" id={errorId} role="alert">
-          {t(errorKey)}
-        </p>
-      ) : null}
-      {hintKey !== undefined ? (
-        <p className="acx-hint" id={hintId}>
-          {t(hintKey)}
-        </p>
+      {messageId !== undefined ? (
+        <FieldMessage
+          id={messageId}
+          hint={hintKey === undefined ? undefined : t(hintKey)}
+          error={errorKey === undefined ? undefined : t(errorKey)}
+        />
       ) : null}
     </div>
   );

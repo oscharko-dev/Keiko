@@ -23,7 +23,10 @@ import {
   addSourceToCapsule,
   createCapsule,
   getCapsule,
+  holdPodForIndexing,
+  isPodBeingIndexed,
   openKnowledgeStore,
+  persistConnectorSourceMetadata,
   readActiveCentralEmbeddingEpoch,
   resolveKnowledgeStorePath,
   startEmbeddingMigration,
@@ -34,6 +37,7 @@ import type {
   OpenAIEmbeddingBatchOutcome,
   OpenAIEmbeddingBatchRequest,
 } from "@oscharko-dev/keiko-model-gateway";
+import { DEFAULT_ATLASSIAN_SYNC_BOUNDS } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
@@ -175,6 +179,28 @@ function completeSearchModelChange(runtimeStateDir: string): void {
   });
 }
 
+function repairPort(
+  runtimeStateDir: string,
+  dimensions: number,
+  onProbe?: () => void,
+): ReturnType<typeof createLocalKnowledgeRemediationPort> {
+  const answer = (input: string): { vector: Float32Array; modelId: string } => ({
+    vector: vectorFor(input).slice(0, dimensions),
+    modelId: MODEL_ID,
+  });
+  return createLocalKnowledgeRemediationPort({
+    runtimeStateDir,
+    currentConfig: () => config(),
+    env: {},
+    embeddingRequest: (request) =>
+      Promise.resolve({ ok: true as const, value: answer(request.input) }),
+    embeddingBatchRequest: (request) => {
+      onProbe?.();
+      return Promise.resolve({ ok: true as const, value: request.inputs.map(answer) });
+    },
+  });
+}
+
 function capture(): BufferedServerLogSink {
   const sink = createBufferedServerLogSink();
   setServerLogger(createServerLogger({ sink, level: "info" }));
@@ -231,6 +257,61 @@ describe("local knowledge remediation wires the process activity log", () => {
     expect(embeddingLines.length).toBeGreaterThan(0);
   });
 
+  it.each([false, true])(
+    "repairs a connector only from stored text and keeps its last index if unreadable (%s)",
+    async (missing) => {
+      const { runtimeStateDir, docsRoot } = seedWorkspace();
+      const port = repairPort(runtimeStateDir, DIMENSIONS);
+      const initial = await port.reindexAll();
+      expect(initial.scope.vectors).toBeGreaterThan(0);
+      rmSync(docsRoot, { recursive: true });
+      inRemediationStore(runtimeStateDir, (store) => {
+        persistConnectorSourceMetadata(
+          store,
+          "cap-remediation" as KnowledgeCapsuleId,
+          "src-remediation" as KnowledgeSourceId,
+          {
+            provider: "confluence",
+            connectorId: "cred-remediation",
+            baseUrl: "https://tenant.example",
+            scopeKeys: ["DOCS"],
+            bounds: DEFAULT_ATLASSIAN_SYNC_BOUNDS,
+          },
+        );
+        if (missing) {
+          store._internal.db.exec("UPDATE chunks SET augmented_text = NULL, context_prefix = NULL");
+          store._internal.db.exec("DELETE FROM document_texts");
+        }
+      });
+      const before = port.inspect();
+      expect(before.vectors).toBe(initial.scope.vectors);
+      const model = remediatedPod(runtimeStateDir);
+      const capsuleId = "cap-remediation" as KnowledgeCapsuleId;
+      const release = holdPodForIndexing(capsuleId);
+      try {
+        expect((await port.reindexAll()).status).toBe("failed");
+        expect(port.inspect()).toEqual(before);
+      } finally {
+        release();
+      }
+      const held: boolean[] = [];
+      const result = await repairPort(runtimeStateDir, 768, () => {
+        held.push(isPodBeingIndexed(capsuleId));
+      }).reindexAll();
+      expect(isPodBeingIndexed(capsuleId)).toBe(false);
+      if (!missing) expect(held).toContain(true);
+      expect(result.scope).toEqual(before);
+      expect(result.status).toBe(missing ? "failed" : "completed");
+      if (missing) {
+        expect(result.message).toMatch(/sync a new pod/iu);
+        expect(result.needsConnectorSync).toBe(1);
+        expect(remediatedPod(runtimeStateDir)).toEqual(model);
+      } else {
+        expect(remediatedPod(runtimeStateDir)?.vectorDimensions).toBe(768);
+      }
+    },
+  );
+
   it("renews the index from stored text without rereading the file", async () => {
     const { runtimeStateDir } = seedWorkspace();
     const port = createLocalKnowledgeRemediationPort({
@@ -259,24 +340,8 @@ describe("local knowledge remediation wires the process activity log", () => {
   // run. A change of the search model that completes while the repair checks its model wins over it.
   it("publishes the verified identity, unless the search model changed during the check", async () => {
     const { runtimeStateDir } = seedWorkspace();
-    const repair = async (dimensions: number, onProbe: () => void): Promise<string> => {
-      const answer = (input: string): { vector: Float32Array; modelId: string } => ({
-        vector: vectorFor(input).slice(0, dimensions),
-        modelId: MODEL_ID,
-      });
-      const port = createLocalKnowledgeRemediationPort({
-        runtimeStateDir,
-        currentConfig: () => config(),
-        env: {},
-        embeddingRequest: (request) =>
-          Promise.resolve({ ok: true as const, value: answer(request.input) }),
-        embeddingBatchRequest: (request) => {
-          onProbe();
-          return Promise.resolve({ ok: true as const, value: request.inputs.map(answer) });
-        },
-      });
-      return (await port.reindexAll()).status;
-    };
+    const repair = async (dimensions: number, onProbe: () => void): Promise<string> =>
+      (await repairPort(runtimeStateDir, dimensions, onProbe).reindexAll()).status;
 
     expect(await repair(DIMENSIONS, () => undefined)).toBe("completed");
     const verified = remediatedPod(runtimeStateDir);
@@ -401,7 +466,10 @@ describe("local knowledge remediation wires the process activity log", () => {
       };
       if (changeOpen) openChange();
 
-      expect((await port.reindexAll()).status).toBe(changeOpen ? "failed" : "completed");
+      const result = await port.reindexAll();
+      expect(result.status).toBe(changeOpen ? "failed" : "completed");
+      expect(result.blockedByModelChange).toBe(changeOpen ? 1 : undefined);
+      if (changeOpen) expect(result.message).toMatch(/finish.*search model/iu);
       expect(remediatedPod(runtimeStateDir)?.modelId).toBe(changeOpen ? MODEL_ID : central);
       expect(skipped).toEqual(changeOpen ? ["SearchModelChangeOpen"] : []);
     },

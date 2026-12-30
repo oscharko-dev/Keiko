@@ -1717,7 +1717,25 @@ function releaseJob(name, attempt, overrides) {
   return npmQualificationJob(name, attempt, overrides, npmReleaseRunId);
 }
 
+// What the release run shows on the hosted route: both Mac checks ran, the admission did not.
+function hostedReleaseQualificationJobs(options) {
+  return [
+    releaseJob("Authorize the publish of this tag", 1, options.jobs?.authorization),
+    releaseJob("Verify the three signed Mac release checks", 1, {
+      conclusion: "skipped",
+      ...options.jobs?.signedMac,
+    }),
+    releaseJob("Qualify staged Coding Workbench on customer shape", 1, options.jobs?.shape),
+    releaseJob(
+      "Prove the macOS native boundary / macOS native boundary from the model's shell",
+      1,
+      options.jobs?.boundary,
+    ),
+  ];
+}
+
 function fixtureReleaseQualificationJobs(options) {
+  if (options.macEvidence === "hosted") return hostedReleaseQualificationJobs(options);
   const jobs = [
     releaseJob("Authorize the publish of this tag", 1, options.jobs?.authorization),
     releaseJob("Verify the three signed Mac release checks", 1, options.jobs?.signedMac),
@@ -1896,7 +1914,8 @@ function qualifiedNpmRootFixture(root, receiptOverrides, qualificationOptions) {
       packageFacts,
       receiptOverrides[target],
     );
-    if (target === "windows-x64") receipts[target] = receipt;
+    if (target === "windows-x64" || qualificationOptions.macEvidence === "hosted")
+      receipts[target] = receipt;
     writeFileSync(join(targetDirectory, "npm-runtime-receipt.json"), receipt);
   }
   const qualification = writeNpmQualificationFixture(

@@ -12,6 +12,7 @@ import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { ApiError } from "@/lib/api";
+import { useRepositoryBranchState } from "../../hooks/useRepositoryBranchState";
 import { notifyProjectRemoved } from "../../hooks/useChatSession";
 import { notifyGitRepositoryStateInvalidated } from "../cards/git-repository-state-events";
 
@@ -358,8 +359,10 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
     });
     renderSelector();
 
-    expect(await screen.findByTestId("coding-workbench-folder-hint")).toHaveTextContent(
-      "Not a Git repository",
+    await waitFor(() =>
+      expect(screen.getByTestId("coding-workbench-folder-hint")).toHaveTextContent(
+        "Not a Git repository",
+      ),
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open Git" })).not.toBeInTheDocument();
@@ -434,6 +437,54 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
     expect(screen.queryByTestId("coding-workbench-folder-hint")).not.toBeInTheDocument();
   });
 
+  it("retries the composer and readiness branch reads for the same root together", async () => {
+    const root = "/repos/plain-folder";
+    selectableRepositories.mockResolvedValue([project(root)]);
+    listBranches.mockResolvedValue({
+      available: false,
+      state: "unavailable",
+      reason: "git-error",
+      branches: [],
+    });
+    const { result } = renderHook(useRepositoryBranchState, { initialProps: root });
+    renderSelector({ placement: "composer", root });
+    await waitFor(() => expect(result.current.gitRefusal).toBe("git-error"));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    // The selector and the window read on their own, so one answer may arrive after the other.
+    const held = deferred<undefined>();
+    let calls = 0;
+    listBranches.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) await held.promise;
+      return branchList(["main"]);
+    });
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(calls).toBe(2);
+    held.resolve(undefined);
+    await waitFor(() => expect(result.current.response?.available).toBe(true));
+  });
+
+  it("explains a failed Git command and retries without switching to folder mode", async () => {
+    selectableRepositories.mockResolvedValue([project("/repos/plain-folder")]);
+    listBranches
+      .mockResolvedValueOnce({
+        available: false,
+        state: "unavailable",
+        reason: "git-error",
+        branches: [],
+      })
+      .mockResolvedValue(branchList(["main"]));
+    renderSelector();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveAttribute("data-tone", "danger");
+    expect(alert).toHaveTextContent("The Git command to read branches failed.");
+    expect(screen.queryByTestId("coding-workbench-folder-hint")).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(listBranches).toHaveBeenCalledTimes(2);
+  });
+
   it("names a repository of another account instead of guessing an ordinary folder", async () => {
     selectableRepositories.mockResolvedValue([project("/repos/plain-folder")]);
     listBranches.mockResolvedValue({
@@ -489,7 +540,7 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
     renderSelector({ root: null, onOpenGit });
 
     const hint = await screen.findByTestId("coding-workbench-no-project");
-    expect(hint).toHaveTextContent("No project chosen yet: choose a folder.");
+    await waitFor(() => expect(hint).toHaveTextContent("No project chosen yet: choose a folder."));
     expect(hint).toHaveAttribute("data-tone", "hint");
     expect(hint.tagName).toBe("OUTPUT");
     expect(hint.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
@@ -841,7 +892,9 @@ describe("CodingWorkbenchRepositorySelector reconnect of a changed folder (U-16)
     await user.click(screen.getByRole("option", { name: /cloned, Changed since it was added/u }));
     expect(await screen.findByText("Reconnecting…")).toBeInTheDocument();
     expect(screen.getByRole("status")).toBe(region);
-    expect(screen.getByRole("combobox", { name: "Choose coding repository" })).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Choose coding repository" })).toHaveFocus(),
+    );
   });
 
   it("treats a reconnect that leaves the workspace unavailable as a failure", async () => {

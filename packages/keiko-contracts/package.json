@@ -123,6 +123,10 @@
       "types": "./dist/answer-language.d.ts",
       "import": "./dist/answer-language.js"
     },
+    "./runtime/ask-human": {
+      "types": "./dist/ask-human.d.ts",
+      "import": "./dist/ask-human.js"
+    },
     "./runtime/citation-markers": {
       "types": "./dist/citation-markers.d.ts",
       "import": "./dist/citation-markers.js"

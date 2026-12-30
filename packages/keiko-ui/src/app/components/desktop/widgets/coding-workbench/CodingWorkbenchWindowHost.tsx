@@ -484,7 +484,7 @@ export function CodingWorkbenchWindowHost({
   readonly context: WindowRenderContext;
 }): ReactNode {
   return (
-    <CodingWorkbenchSlotScope slot={codingWindowSlot({ cfg })}>
+    <CodingWorkbenchSlotScope slot={codingWindowSlot({ cfg })} windowId={context.windowId}>
       <CodingWorkbenchSlotWindow cfg={cfg} context={context} />
     </CodingWorkbenchSlotScope>
   );

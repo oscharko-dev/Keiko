@@ -555,6 +555,20 @@
         }
       ],
       "userFindings": [4587, 4756]
+    },
+    {
+      "id": "J39",
+      "goal": "Run governed editor checks on an installed host without Docker or Podman",
+      "surface": "editor",
+      "status": "partial",
+      "gap": "Run the installed verification selection on a clean host and keep its receipt with the host qualification.",
+      "cases": [
+        {
+          "spec": "editor-run-verification-2215.spec.ts",
+          "title": "installed Editor runs a clean check and reports a lint failure without Docker or Podman @installed-verification"
+        }
+      ],
+      "userFindings": []
     }
   ]
 }

@@ -1,4 +1,6 @@
 import { createPatchCleanupStore } from "./patchCleanup.js";
+import { ASK_HUMAN_PRODUCT_ENABLED } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
+import { createUiAskHumanStore } from "../ask-human/store.js";
 import { chatToolTranscriptSize, updateChatToolTranscript } from "./chatToolTranscript.js";
 import { readTurnImages, recordTurnImages, type ChatTurnImage } from "./chatTurnImages.js";
 import { readContinuityCheckpoint, writeContinuityCheckpoint } from "./chatContinuity.js";
@@ -1021,6 +1023,7 @@ function messageBatchWriter(
 function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore {
   const stagedTurnAssistants: StagedTurnAssistants = new Map();
   const store: UiStore = {
+    ...(ASK_HUMAN_PRODUCT_ENABLED ? { askHuman: createUiAskHumanStore(db) } : {}),
     patchCleanup: createPatchCleanupStore(db),
     chatToolReadGrants: createChatReadGrantStore(db),
     memoryLearning: createChatMemoryLearningStore(db),

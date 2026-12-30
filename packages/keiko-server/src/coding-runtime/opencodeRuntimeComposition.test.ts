@@ -446,6 +446,7 @@ interface OpenCodeRuntimeComposition {
           runId: string,
           action: "restore" | "undo",
           correlationId?: string,
+          includePaths?: readonly string[],
         ) => Promise<
           | {
               readonly ok: true;
@@ -512,6 +513,7 @@ interface OpenCodeRuntimeCompositionModule {
     body: string | undefined,
   ) => number;
   createOpenCodeRuntimeComposition(input: {
+    readonly askHuman?: OpenCodeRuntimeCompositionInput["askHuman"];
     readonly scheduleWorkspacePatchCleanup?: OpenCodeRuntimeCompositionInput["scheduleWorkspacePatchCleanup"];
     readonly activityLog?: ServerLogSink;
     readonly canSpawnRuntime?: (request: Parameters<CodingRuntimeManager["start"]>[0]) => boolean;
@@ -873,6 +875,7 @@ type FixtureSafeActivity = NonNullable<
 type ReadinessChallengePhase = "before-prompt" | "prompt-pending" | "aborted";
 
 interface StartBridgeControl {
+  readonly askHuman?: OpenCodeRuntimeCompositionInput["askHuman"];
   readonly toolIsolation?: "sandbox" | "standalone";
   readonly stateDirectory?: string;
   readonly projectScripts?: OpenCodeRuntimeCompositionInput["projectScripts"];
@@ -2050,6 +2053,7 @@ async function startBridgeFixture(
   }) as unknown as typeof globalThis.fetch;
   const runtime = (await compositionModule()).createOpenCodeRuntimeComposition({
     ...windowsBoundary(control),
+    askHuman: control?.askHuman,
     get toolProfile(): "direct" | "code-mode" | "native" | undefined {
       return control?.readToolProfile?.();
     },
@@ -13378,6 +13382,9 @@ describe("turn revert on the run port (B3, S04)", () => {
   const CHANGED = [
     { file: "a.txt", patch: "SECRET-PATCH", additions: 3, deletions: 1, status: "modified" },
   ];
+  // No edit of Keiko's wrote a.txt in these fixtures, so Undo takes it back only when the person
+  // ticks it in the question before Undo, as CodingWorkbenchRevert sends it.
+  const CHOSEN = ["a.txt"];
 
   function revertControl(
     profile: "native" | "direct" | "code-mode" = "native",
@@ -13469,6 +13476,24 @@ describe("turn revert on the run port (B3, S04)", () => {
     }
   });
 
+  it("writes nothing for a file no edit of Keiko's wrote until the person ticks it", async () => {
+    const { control, revert } = revertControl();
+    const fixture = await startBridgeFixture(revertFacade, undefined, control);
+    try {
+      const port = fixture.runtime.runPort;
+      revert.messages = TURN;
+      await port.waitForTerminal(FIXTURE_RUN_ID, AbortSignal.abort());
+      revert.requests.length = 0;
+      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo")).resolves.toMatchObject({
+        ok: false,
+        reason: "nothing-to-undo",
+      });
+      expect(revert.requests.every(({ method }) => method === "GET")).toBe(true);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("keeps held undo available after monitor quiescence while productive turns stay closed", async () => {
     const { control, revert, promptBodies } = revertControl();
     const fixture = await startBridgeFixture(revertFacade, undefined, control);
@@ -13483,7 +13508,9 @@ describe("turn revert on the run port (B3, S04)", () => {
       await expect(port.submitTask(FIXTURE_RUN_ID, "no new productive turn")).resolves.toBe(false);
       expect(promptBodies).toEqual([]);
       await expect(port.revertState?.(FIXTURE_RUN_ID)).resolves.toMatchObject({ fileCount: 1 });
-      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+      await expect(
+        port.revertTurn?.(FIXTURE_RUN_ID, "undo", undefined, CHOSEN),
+      ).resolves.toMatchObject({ ok: true });
       revert.messages = [];
       await expect(port.revertTurn?.(FIXTURE_RUN_ID, "restore")).resolves.toMatchObject({
         ok: true,
@@ -13560,7 +13587,9 @@ describe("turn revert on the run port (B3, S04)", () => {
         expect(revert.requests).toEqual([{ method: "GET", path: "/api/session/ses_tool/diff" }]);
       });
       revert.requests.length = 0;
-      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo", "corr-revert-0001")).resolves.toEqual({
+      await expect(
+        port.revertTurn?.(FIXTURE_RUN_ID, "undo", "corr-revert-0001", CHOSEN),
+      ).resolves.toEqual({
         ok: true,
         fileCount: 1,
         additions: 3,
@@ -13616,7 +13645,9 @@ describe("turn revert on the run port (B3, S04)", () => {
       revert.messages = TURN;
       await port.waitForTerminal(FIXTURE_RUN_ID, AbortSignal.abort());
       // Healthy control: while the file is as the turn left it, undo and restore both apply.
-      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+      await expect(
+        port.revertTurn?.(FIXTURE_RUN_ID, "undo", undefined, CHOSEN),
+      ).resolves.toMatchObject({ ok: true });
       revert.messages = [];
       await expect(port.revertTurn?.(FIXTURE_RUN_ID, "restore")).resolves.toMatchObject({
         ok: true,
@@ -13624,7 +13655,7 @@ describe("turn revert on the run port (B3, S04)", () => {
       revert.messages = TURN;
       revert.requests.length = 0;
       writeFileSync(join(workspaceRoot, "a.txt"), "a human edit after the turn\n");
-      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo")).resolves.toEqual({
+      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo", undefined, CHOSEN)).resolves.toEqual({
         ok: false,
         reason: "workspace-changed",
       });
@@ -13646,7 +13677,7 @@ describe("turn revert on the run port (B3, S04)", () => {
       runControl.statusResponses.splice(0, runControl.statusResponses.length, { ses_tool: {} }, {});
       revert.messages = TURN;
       // Nothing proves who changed the file while the turn runs: the undo is refused, unstopped.
-      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo")).resolves.toEqual({
+      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo", undefined, CHOSEN)).resolves.toEqual({
         ok: false,
         reason: "workspace-changed",
       });
@@ -13676,7 +13707,9 @@ describe("turn revert on the run port (B3, S04)", () => {
     ): ReturnType<NonNullable<OpenCodeRuntimeComposition["runPort"]["revertTurn"]>> {
       const revert = fixture.runtime.runPort.revertTurn;
       if (revert === undefined) throw new Error("expected native Undo and Restore");
-      return revert(fixture.preparation.runId, action);
+      return action === "undo"
+        ? revert(fixture.preparation.runId, action, undefined, [CONFLICT_PATH])
+        : revert(fixture.preparation.runId, action);
     }
 
     async function nativePolicy(
@@ -18130,4 +18163,130 @@ describe("the program card follows the verified runtime's pin (#4359)", () => {
       await expect(runProgram(mode, true)).resolves.toEqual({ answered: false, asked: true });
     },
   );
+});
+
+type FixtureAskHuman = NonNullable<OpenCodeRuntimeCompositionInput["askHuman"]>;
+
+function fixtureAskHuman(close: FixtureAskHuman["close"]): FixtureAskHuman {
+  return {
+    mcp: { definition: OAUTH_SERVER, wrap: vi.fn(), close: vi.fn() },
+    bind: vi.fn(),
+    wait: vi.fn(),
+    beforeWake: () => true,
+    interrupt: vi.fn(),
+    close,
+  };
+}
+
+it("retries Ask Human retirement before dropping composed runtime state", async () => {
+  const close = vi.fn<NonNullable<OpenCodeRuntimeCompositionInput["askHuman"]>["close"]>();
+  close.mockRejectedValueOnce(new Error("Fixture retirement failed.")).mockResolvedValue(undefined);
+  const fixture = await startBridgeFixture(
+    { execute: () => Promise.resolve({ status: "observed", evidence: [] }) },
+    undefined,
+    {
+      askHuman: fixtureAskHuman(close),
+    },
+  );
+  try {
+    const { manager } = fixture.runtime;
+    const root = join(fixture.stateBaseRoot, FIXTURE_RUN_ID);
+    expect(await manager.stop(FIXTURE_RUN_ID)).toMatchObject({ ok: true });
+    expect(manager.health()).toMatchObject({ cleanupPending: true });
+    expect(existsSync(root)).toBe(true);
+    expect(await manager.reconcile(FIXTURE_RUN_ID)).toMatchObject({ ok: true });
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(existsSync(root)).toBe(false);
+  } finally {
+    await fixture.stop();
+  }
+});
+
+it("keeps the native root when the disposal deadline expires after the Ask Human channel closes", async () => {
+  const awaitingClose = deferred<undefined>();
+  const closeCompleted = deferred<undefined>();
+  const released = vi.fn<(runId: string) => void>();
+  const fixture = await startBridgeFixture(
+    { execute: () => Promise.resolve({ status: "observed", evidence: [] }) },
+    undefined,
+    {
+      askHuman: fixtureAskHuman(() => {
+        awaitingClose.resolve(undefined);
+        return closeCompleted.promise;
+      }),
+      onRelease: released,
+    },
+  );
+  const root = join(fixture.stateBaseRoot, FIXTURE_RUN_ID);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
+  try {
+    await awaitingClose.promise;
+    closeCompleted.resolve(undefined);
+    queueMicrotask(() => {
+      vi.advanceTimersByTime(fixtureShutdownTimeout(undefined));
+    });
+    await stopping;
+    expect(fixture.runtime.manager.health()).toMatchObject({ cleanupPending: true });
+    expect(released).not.toHaveBeenCalled();
+    expect(existsSync(root)).toBe(true);
+  } finally {
+    closeCompleted.resolve(undefined);
+    vi.useRealTimers();
+    await fixture.runtime.manager.reconcile(FIXTURE_RUN_ID);
+    await fixture.stop();
+  }
+});
+
+it.each([
+  { name: "person stops first", first: undefined, second: "app-shutdown", preserve: false },
+  { name: "app shutdown stops first", first: "app-shutdown", second: undefined, preserve: true },
+] as const)(
+  "uses the original lifecycle intent when $name",
+  async ({ first, second, preserve }) => {
+    const close = vi.fn<FixtureAskHuman["close"]>().mockResolvedValue(undefined);
+    const fixture = await startBridgeFixture(
+      { execute: () => Promise.resolve({ status: "observed", evidence: [] }) },
+      undefined,
+      { askHuman: fixtureAskHuman(close) },
+    );
+    try {
+      const { manager } = fixture.runtime;
+      const owner = manager.stop(FIXTURE_RUN_ID, "cancelled", first);
+      const follower = manager.stop(FIXTURE_RUN_ID, "cancelled", second);
+      await expect(owner).resolves.toMatchObject({ ok: true });
+      await expect(follower).resolves.toMatchObject({ ok: true });
+      expect(close).toHaveBeenCalledExactlyOnceWith(preserve);
+    } finally {
+      await fixture.stop();
+    }
+  },
+);
+
+it("starts native interruption while retiring the Ask Human card is still blocked", async () => {
+  const unpublished = deferred<undefined>();
+  const interrupt = vi.fn(() => unpublished.promise);
+  const runControl = {
+    promptBodies: [] as string[],
+    abortSessions: [] as string[],
+    statusResponses: [],
+  };
+  const fixture = await startBridgeFixture(
+    { execute: () => Promise.resolve({ status: "observed", evidence: [] }) },
+    undefined,
+    {
+      askHuman: { ...fixtureAskHuman(() => Promise.resolve()), interrupt },
+      runControl,
+    },
+  );
+  const stopping = fixture.runtime.runPort.abortTask(FIXTURE_RUN_ID);
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(interrupt).toHaveBeenCalledOnce();
+    expect([...runControl.abortSessions]).toEqual(["ses_tool"]);
+  } finally {
+    unpublished.resolve(undefined);
+    await stopping;
+    await fixture.stop();
+  }
 });

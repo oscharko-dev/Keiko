@@ -55,6 +55,7 @@ const REPORTED: Readonly<Record<CopySubject, (error?: unknown) => void>> = {
   diff: reportRefused("diff"),
   shownDiff: reportRefused("shownDiff"),
   task: reportRefused("task"),
+  source: reportRefused("source"),
   message: reportRefused("message"),
   table: reportRefused("table"),
 };

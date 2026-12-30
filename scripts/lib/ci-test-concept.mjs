@@ -455,6 +455,8 @@ const workflows = {
     request: "T",
     authorize: "T",
     "mac-admission": "T",
+    "qualify-customer-shape": "M",
+    "native-boundary": "M",
     publish: "T",
   },
   "secret-scanning-queue": { "triage-queue": "N" },

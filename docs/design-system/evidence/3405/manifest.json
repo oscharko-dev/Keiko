@@ -1,7 +1,7 @@
 {
   "issue": 3405,
   "epic": 3403,
-  "generatedAt": "2026-12-28T22:44:55.593Z",
+  "generatedAt": "2026-12-29T20:42:15.980Z",
   "command": "npm run test:e2e:update-ui-1696",
   "requiredCiCommand": "npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage",
   "artifacts": [
@@ -97,7 +97,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.tsx",
-      "sha256": "c6e7508f67a8fc8774c804b6736f8b79c55e336c4d7dffbaeecc68e6a1a7881a"
+      "sha256": "5530a22f86a5c516260a2bf4c9210b8a78f033cb4341c490471d2ed3a9ef51a3"
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.module.css",
@@ -117,19 +117,19 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.de.ts",
-      "sha256": "e292e1d1dd65cb0335783727f443f5ec30b8adac99d43490a88fa9fb8f1178fa"
+      "sha256": "881b66ebeb79b7b21269a7580f67b07d5516b286a51f280cbd94538817373d82"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.en.ts",
-      "sha256": "bdd568441d77fba60ed92aebc5e11045d2d7f3095f3d75ed2ad15657fc5062b4"
+      "sha256": "190c0ba8b14c544e09d8f249ed308cf8c1a2157b9d65e6326e635cac517e07a8"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "2c8e325275bb38d9004847f1180783fd16b8807f73228831d1399b3e38353a92"
+      "sha256": "620e515a02a4c1ff67f6baba169052cef62fc1950b444237c7e1b2fd0a77a431"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "facecbd59c804c5ea3bde3d89d612b02ff13d57d4d9fc7919a282001d87d17fb"
+      "sha256": "77d05f92eff569f64119bafd2960b2356f9b7bc53717aca1dc5921ef81ccb351"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",

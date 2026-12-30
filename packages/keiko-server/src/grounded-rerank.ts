@@ -31,7 +31,7 @@ export interface RerankBudget {
 export interface SelectedCandidate<P> {
   readonly kind: RerankKind;
   readonly redactedText: string;
-  readonly bytes: number; // Buffer.byteLength(redactedText, "utf8")
+  readonly bytes: number; // Estimated while deferred, exact UTF-8 bytes after hydration.
   readonly sourceLabel: string;
   readonly engineRank: number; // 1-based within its engine
   readonly fusedScore: number; // quantized RRF score
@@ -138,10 +138,21 @@ export function rerankAndSelect<P>(
   return selected;
 }
 
+// Hydration can expand a span estimate into more UTF-8 bytes, including text added by
+// redaction. Skip an oversized excerpt as in the first pass, keeping later ones that fit.
 export function withFinalMarkers<P>(
   candidates: readonly SelectedCandidate<P>[],
+  maxExcerptBytes = Number.POSITIVE_INFINITY,
 ): readonly SelectedCandidate<P>[] {
-  return candidates.map((candidate, index) => ({ ...candidate, marker: index + 1 }));
+  const selected: SelectedCandidate<P>[] = [];
+  let remaining = maxExcerptBytes;
+  for (const candidate of candidates) {
+    const bytes = Buffer.byteLength(candidate.redactedText, "utf8");
+    if (bytes > remaining) continue;
+    remaining -= bytes;
+    selected.push({ ...candidate, bytes, marker: selected.length + 1 });
+  }
+  return selected;
 }
 
 export function withModelRerankScore<P>(

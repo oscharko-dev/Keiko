@@ -1,5 +1,6 @@
 "use client";
 
+import { notifyGitRepositoryStateInvalidated } from "../cards/git-repository-state-events";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import {
   createContext,
@@ -654,6 +655,26 @@ function selectorNoticeKey(
   return undefined;
 }
 
+function FailedReadNotice({
+  message,
+  onRetry,
+  t,
+}: {
+  readonly message: "loadError" | "gitCommandFailed";
+  readonly onRetry: () => void;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <RetryMessage
+      text={t(`codingWorkbench.repository.${message}`)}
+      className={styles.cmpRepositorySelectorNotice}
+      role="alert"
+      tone="danger"
+      retry={{ label: t("codingWorkbench.repository.retryLoad"), onRetry }}
+    />
+  );
+}
+
 // #D review: a catalog-error notice with a way back. The repository menu stays open-able on
 // `catalog.error` so its Clone repository… and Open folder… entries stay reachable (#4616) and its
 // `onOpen={catalog.reload}` retries, and the notice offers an explicit Retry too. Reuses the one retry
@@ -664,6 +685,7 @@ function SelectorNotice({
   branchUnavailable,
   branchDenied,
   unsafe,
+  retryFailedRead,
   folderMode,
   folderUnsupported,
   gitMissing,
@@ -675,6 +697,7 @@ function SelectorNotice({
   readonly branchUnavailable: boolean;
   readonly branchDenied: boolean;
   readonly unsafe: boolean;
+  readonly retryFailedRead: (() => void) | undefined;
   readonly folderMode: boolean;
   // #4068: the runtime confines no work in place, so this ordinary folder cannot run here.
   readonly folderUnsupported: boolean;
@@ -686,17 +709,9 @@ function SelectorNotice({
   // Without a connection the list cannot be read; the one connection notice says what to do.
   const held = useHeldNotice("checkout", catalogError);
   if (held) return null;
-  if (catalogError) {
-    return (
-      <RetryMessage
-        text={t("codingWorkbench.repository.loadError")}
-        className={styles.cmpRepositorySelectorNotice}
-        role="alert"
-        tone="danger"
-        retry={{ label: t("codingWorkbench.repository.retryLoad"), onRetry: onRetryCatalog }}
-      />
-    );
-  }
+  if (catalogError) return <FailedReadNotice message="loadError" onRetry={onRetryCatalog} t={t} />;
+  if (retryFailedRead !== undefined)
+    return <FailedReadNotice message="gitCommandFailed" onRetry={retryFailedRead} t={t} />;
   if (folderMode)
     return <FolderNotice unsupported={folderUnsupported} gitMissing={gitMissing} t={t} />;
   const key = selectorNoticeKey(unavailableHelp, branchUnavailable, branchDenied, unsafe);
@@ -790,6 +805,7 @@ interface SelectorRecoveryProps {
   readonly branchUnavailable: boolean;
   readonly branchDenied: boolean;
   readonly unsafe: boolean;
+  readonly retryFailedRead: (() => void) | undefined;
   readonly folderMode: boolean;
   readonly folderUnsupported: boolean;
   readonly gitMissing: boolean;
@@ -807,6 +823,7 @@ function SelectorRecovery({
   branchUnavailable,
   branchDenied,
   unsafe,
+  retryFailedRead,
   folderMode,
   folderUnsupported,
   gitMissing,
@@ -831,6 +848,7 @@ function SelectorRecovery({
         branchUnavailable={branchUnavailable}
         branchDenied={branchDenied}
         unsafe={unsafe}
+        retryFailedRead={retryFailedRead}
         folderMode={folderMode}
         folderUnsupported={folderUnsupported}
         gitMissing={gitMissing}
@@ -1144,6 +1162,11 @@ function SelectorRecoveryNotice({
       unavailableHelp={state.unavailableHelp}
       branchUnavailable={state.branchUnavailable}
       branchDenied={state.branchDenied}
+      retryFailedRead={
+        root !== null && state.branchUnavailable && state.branchState.gitRefusal === "git-error"
+          ? (): void => notifyGitRepositoryStateInvalidated(root)
+          : undefined
+      }
       unsafe={state.branchUnavailable && state.branchState.gitRefusal === "unsafe-repository"}
       folderMode={state.folderMode}
       folderUnsupported={state.folderUnsupported}

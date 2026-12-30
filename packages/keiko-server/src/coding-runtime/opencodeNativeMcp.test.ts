@@ -1,3 +1,4 @@
+import { ASK_HUMAN_WORKBENCH_SERVER_NAME } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import { MCP_EXTERNAL_CONNECT_TIMEOUT_MS } from "@oscharko-dev/keiko-mcp";
 import { describe, expect, it } from "vitest";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts";
@@ -51,6 +52,33 @@ const VALIDATED = {
 } as const;
 
 describe("the MCP servers a native run admits (#3903)", () => {
+  it("offers only this run's managed Ask Human relay directly without changing grants", () => {
+    const name = ASK_HUMAN_WORKBENCH_SERVER_NAME;
+    const owner = { ...REMOTE, name, tools: { ask_human: "read" } } as const;
+    const relay = { url: "https://relay.example.test/mcp", capability: "run-fixture" };
+    const input = {
+      home: HOME,
+      mode: "governed-assist",
+      managed: true,
+      servers: [owner, REMOTE],
+      relays: new Map([
+        [name, relay],
+        [REMOTE.name, relay],
+      ]),
+      grantedServers: new Set([name]),
+    };
+    const regular = openCodeNativeMcpAdmission(input);
+    const direct = openCodeNativeMcpAdmission({ ...input, askHumanServer: owner });
+    expect(direct.config.servers[name]).toMatchObject({ codemode: false, pool: false });
+    expect(direct.config.servers[REMOTE.name]).toEqual(regular.config.servers[REMOTE.name]);
+    expect(direct.grants).toEqual(regular.grants);
+    expect(regular.config.servers[name]).not.toHaveProperty("codemode");
+    const lookalike = openCodeNativeMcpAdmission({ ...input, askHumanServer: { ...owner } });
+    expect(lookalike.config).toEqual(regular.config);
+    const absent = openCodeNativeMcpAdmission({ ...input, servers: [], askHumanServer: owner });
+    expect(absent.config.servers).toEqual({});
+  });
+
   it("starts a local server from an empty environment with only its literal variables", () => {
     for (const platform of ["darwin", "linux"] as const) {
       const { config, refusedLocalServerCount } = openCodeNativeMcpAdmission({
