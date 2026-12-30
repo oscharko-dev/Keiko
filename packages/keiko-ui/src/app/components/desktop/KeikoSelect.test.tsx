@@ -1,5 +1,5 @@
 import { expectDiagnosticWireAccepted } from "@/test-utils/diagnostic-wire";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
