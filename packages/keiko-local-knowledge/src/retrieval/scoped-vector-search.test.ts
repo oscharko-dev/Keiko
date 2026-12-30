@@ -2605,6 +2605,83 @@ describe("searchVectorsForScope — citation fields", () => {
     expect(outcome.references[0]?.citation.documentId).toBe("doc-semantic-target");
   });
 
+  async function seedWeightScope(store: KnowledgeStore): Promise<{
+    capsuleIds: KnowledgeCapsuleId[];
+    sourceFilter: KnowledgeSourceId[];
+    chunkFilter: string[];
+  }> {
+    const orchard = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-west",
+      sourceId: "src-fruit",
+      documentId: "doc-fruit",
+      text: "orchard harvest",
+    });
+    const lamp = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-east",
+      sourceId: "src-light",
+      documentId: "doc-light",
+      text: "lantern light",
+    });
+    for (let i = 0; i < 7; i += 1) {
+      await seedCapsuleWithVectors(store, {
+        capsuleId: "cap-east",
+        sourceId: "src-spare",
+        documentId: "doc-spare-" + String(i),
+        text: "lantern spare " + String(i),
+        skipCapsule: true,
+        skipSource: i > 0,
+        unitId: "unit-spare-" + String(i),
+        contentHash: String(i).repeat(64),
+      });
+    }
+    return {
+      capsuleIds: [orchard.capsuleId, lamp.capsuleId],
+      sourceFilter: [orchard.sourceId, lamp.sourceId],
+      chunkFilter: [...orchard.chunkIds, ...lamp.chunkIds].map(String),
+    };
+  }
+
+  it.each([
+    ["unfiltered", 1],
+    ["source", 2],
+    ["chunk", 2],
+  ] as const)("pools question term weights over two pods (%s)", async (filter, raised) => {
+    const events: KnowledgeLogEvent[] = [];
+    const store = openKnowledgeStore({
+      dbPath: ":memory:",
+      logSink: {
+        write: (event): void => {
+          events.push(event);
+        },
+      },
+    });
+    try {
+      const { capsuleIds, sourceFilter, chunkFilter } = await seedWeightScope(store);
+      await searchVectorsForScope(
+        store,
+        scriptedAdapter(),
+        { capsuleIds, ...(filter === "source" ? { sourceFilter } : {}) },
+        "orchard lantern",
+        { topK: 5, ...(filter === "chunk" ? { chunkFilter } : {}) },
+      );
+      const line = events.find((event) => event.op === "search.knowledge-pod.ranked");
+      if (line === undefined) throw new Error("expected a ranked search");
+      const proof = expectActivityLogProof(
+        "search.knowledge-pod.ranked.line",
+        formatActivityLogProofLine(line),
+      );
+      // Each pod holds just one query word. Only orchard is rare across the whole set.
+      // Either restriction removes seven lanterns and gives both words equal weight.
+      expect(proof).toMatchObject({
+        admittedPodCount: 2,
+        weighedPassageCount: filter === "unfiltered" ? 9 : 2,
+        weightRaisedPassageCount: raised,
+      });
+    } finally {
+      store.close();
+    }
+  });
+
   // #4797 measurement: an exact identifier inside a whole question must keep its passage near the
   // top. A group's share of the question is its specificity in the pod, not one equal vote: words
   // every passage shares say little, the identifier only one passage holds says most.
