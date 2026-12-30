@@ -99,6 +99,14 @@ export const SPLIT_PACKAGE_DIRECTORIES = Object.freeze({
   "packages/keiko-server": ["src/coding-runtime", "src/atlassian"],
 });
 
+/**
+ * Directories of the root partition with a type program large enough to take it over its budget:
+ * each is linted in a process of its own and the root partition ignores exactly those. On 2026-12-30
+ * the root partition peaked above 12 GiB; measured apart, the end-to-end servers need 6.6 GiB and
+ * the rest 10.6 GiB. Anything added later stays in the root partition without an entry here.
+ */
+export const SPLIT_ROOT_DIRECTORIES = Object.freeze(["tests/e2e/servers"]);
+
 function packagePartitions(dir) {
   const carved = (SPLIT_PACKAGE_DIRECTORIES[dir] ?? []).map((sub) => `${dir}/${sub}`);
   if (carved.length === 0) return [{ label: dir, args: [dir] }];
@@ -111,16 +119,20 @@ function packagePartitions(dir) {
   ];
 }
 
-export function lintPartitions(packageNames, ignores) {
+export function lintPartitions(packageNames, ignores, rootCarved = SPLIT_ROOT_DIRECTORIES) {
   const packages = [...packageNames]
     .sort((left, right) => (left < right ? -1 : Number(left > right)))
     .map((name) => `packages/${name}`)
     .filter((dir) => !ignores.includes(`${dir}/**`));
   return [
     ...packages.flatMap((dir) => packagePartitions(dir)),
+    ...rootCarved.map((path) => ({ label: path, args: [path] })),
     {
       label: "repository root",
-      args: [".", ...packages.flatMap((dir) => ["--ignore-pattern", `${dir}/**`])],
+      args: [
+        ".",
+        ...[...packages, ...rootCarved].flatMap((dir) => ["--ignore-pattern", `${dir}/**`]),
+      ],
     },
   ];
 }
@@ -215,7 +227,8 @@ export async function main(deps = {}) {
   };
   const extra = forwardedArgs(argv);
   const { default: config } = await import(pathToFileURL(join(root, "eslint.config.js")).href);
-  const all = lintPartitions(workspacePackages(root), globalIgnores(config));
+  const rootCarved = SPLIT_ROOT_DIRECTORIES.filter((dir) => existsSync(join(root, dir)));
+  const all = lintPartitions(workspacePackages(root), globalIgnores(config), rootCarved);
   const partitions = legPartitions(all, env.KEIKO_LINT_LEG);
   const peakDirectory = mkdtempSync(join(tmpdir(), "keiko-lint-peak-"));
   const peaks = [];
