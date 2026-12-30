@@ -3,6 +3,7 @@
 // architecture rules treat it as production source but the trust-8 rule still excludes it
 // from publication when callers stick to the `parsers/index.ts` barrel.
 
+import { createHash } from "node:crypto";
 import type { DocumentId } from "@oscharko-dev/keiko-contracts";
 import { Buffer } from "node:buffer";
 import { deflateRawSync } from "node:zlib";
@@ -271,23 +272,76 @@ export interface TextPdfOptions {
    * Adds an /Encrypt dictionary: a password (`true`), a certificate, or a method no reader knows.
    * None of them opens without its owner.
    */
-  readonly encrypted?: boolean | "certificate" | "unknown-method";
+  readonly encrypted?: boolean | "certificate" | "unknown-method" | "unknown-crypt-filter";
+  /** A string in every page object, which the engine decrypts while it loads the page. */
+  readonly datedPages?: boolean;
 }
 
 function encryptDictionary(encrypted: Exclude<TextPdfOptions["encrypted"], undefined>): string {
+  if (encrypted === "unknown-crypt-filter") return unknownCryptFilterDictionary();
   if (encrypted === "certificate") return "<< /Filter /Adobe.PubSec /V 1 >>";
   const version = encrypted === "unknown-method" ? "9" : "1";
   return `<< /Filter /Standard /V ${version} /R 2 /P -4 /O <${"ab".repeat(32)}> /U <${"cd".repeat(32)}> >>`;
 }
 
+const FILE_ID = "00112233445566778899aabbccddeeff";
+
+const PASSWORD_PADDING = Buffer.from(
+  "28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a",
+  "hex",
+);
+
+function md5(...parts: readonly Buffer[]): Buffer {
+  return createHash("md5").update(Buffer.concat(parts)).digest();
+}
+
+function rc4(key: Buffer, data: Buffer): Buffer {
+  const state = Array.from({ length: 256 }, (_, index) => index);
+  const swap = (a: number, b: number): void => {
+    [state[a], state[b]] = [state[b] ?? 0, state[a] ?? 0];
+  };
+  let j = 0;
+  for (let i = 0; i < 256; i += 1) {
+    j = (j + (state[i] ?? 0) + (key[i % key.length] ?? 0)) % 256;
+    swap(i, j);
+  }
+  let i = 0;
+  j = 0;
+  return Buffer.from(
+    data.map((byte) => {
+      i = (i + 1) % 256;
+      j = (j + (state[i] ?? 0)) % 256;
+      swap(i, j);
+      return byte ^ (state[((state[i] ?? 0) + (state[j] ?? 0)) % 256] ?? 0);
+    }),
+  );
+}
+
+// A protection the empty password opens, whose streams name a method no reader knows. The engine
+// loads such a file and refuses it only when it decrypts a page (ISO 32000-1, 7.6.3, revision 4).
+function unknownCryptFilterDictionary(): string {
+  const owner = Buffer.alloc(32, 0xab);
+  const permissions = Buffer.from([0xfc, 0xff, 0xff, 0xff]);
+  const id = Buffer.from(FILE_ID, "hex");
+  let key = md5(PASSWORD_PADDING, owner, permissions, id);
+  for (let round = 0; round < 50; round += 1) key = md5(key);
+  let user = md5(PASSWORD_PADDING, id);
+  for (let round = 0; round < 20; round += 1) {
+    user = rc4(Buffer.from(key.map((byte) => byte ^ round)), user);
+  }
+  const userEntry = Buffer.concat([user, Buffer.alloc(16)]).toString("hex");
+  return `<< /Filter /Standard /V 4 /R 4 /Length 128 /P -4 /O <${owner.toString("hex")}> /U <${userEntry}> /CF << /StdCF << /CFM /Foo /Length 16 >> >> /StmF /StdCF /StrF /StdCF >>`;
+}
+
 const FIRST_PAGE_OBJECT = 4;
 
-function pdfPageObjects(pages: readonly string[]): readonly string[] {
+function pdfPageObjects(pages: readonly string[], dated: boolean): readonly string[] {
+  const modified = dated ? "/LastModified (D:20260101000000Z) " : "";
   return pages.flatMap((text, index) => {
     const content = `BT /F1 18 Tf 72 700 Td (${pdfStringLiteral(text)}) Tj ET`;
     const contentNumber = FIRST_PAGE_OBJECT + index * 2 + 1;
     return [
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${String(contentNumber)} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
+      `<< /Type /Page ${modified}/Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${String(contentNumber)} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
       `<< /Length ${String(content.length)} >>\nstream\n${content}\nendstream`,
     ];
   });
@@ -303,15 +357,12 @@ export function buildTextPdf(pages: readonly string[], options: TextPdfOptions =
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Kids [${kids}] /Count ${String(pages.length)} >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    ...pdfPageObjects(pages),
+    ...pdfPageObjects(pages, options.datedPages === true),
   ];
   const encrypted = options.encrypted ?? false;
   const encryptEntries: readonly string[] =
     encrypted !== false
-      ? [
-          `/Encrypt ${String(bodies.length + 1)} 0 R`,
-          "/ID [<00112233445566778899aabbccddeeff> <00112233445566778899aabbccddeeff>]",
-        ]
+      ? [`/Encrypt ${String(bodies.length + 1)} 0 R`, `/ID [<${FILE_ID}> <${FILE_ID}>]`]
       : [];
   if (encrypted !== false) bodies.push(encryptDictionary(encrypted));
   let document = "%PDF-1.4\n";

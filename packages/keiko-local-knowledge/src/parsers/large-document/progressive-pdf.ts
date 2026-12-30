@@ -29,6 +29,7 @@ import {
   readPageLayout,
   type PageLayoutReadResult,
   type PdfDocumentLike,
+  rethrowPdfProtectionFailure,
 } from "../pdf-parser.js";
 import {
   composePages,
@@ -220,6 +221,7 @@ async function readOrOcrPage(
     });
   } catch (cause) {
     parserOptions.signal?.throwIfAborted();
+    rethrowPdfProtectionFailure(cause);
     recordPageReadFailure(ctx, "window", pageNumber, cause);
     return {
       scannedObjects,

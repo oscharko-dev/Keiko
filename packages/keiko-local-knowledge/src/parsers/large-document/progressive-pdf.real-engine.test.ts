@@ -20,6 +20,7 @@ import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-cont
 import type { DocumentId, LargeDocumentResourcePolicy } from "@oscharko-dev/keiko-contracts";
 import { describe, expect, it } from "vitest";
 
+import { buildTextPdf } from "../parser-test-fixtures.js";
 import { createProgressivePdfExtractor, runProgressiveExtraction } from "./index.js";
 import type {
   ProgressiveExtractionOptions,
@@ -155,6 +156,27 @@ describe("createProgressivePdfExtractor over the real pdfjs engine", () => {
       console.warn("pdfjs-dist runtime not resolvable; real-engine assertions skipped locally");
     }
     expect(typeof runtimePresent).toBe("boolean");
+  });
+
+  it("ends on a page protection instead of passing the page on as unreadable", async () => {
+    if (!pdfRuntimePresent()) return; // guarded by the fail-closed CI sentinel above
+
+    const bytes = buildTextPdf(["Secret clause"], { encrypted: "unknown-crypt-filter" });
+    const source: ProgressiveExtractionSource = {
+      totalBytes: bytes.byteLength,
+      loadFullBuffer: () => Promise.resolve(bytes),
+    };
+    const sink = collectingSink();
+
+    await expect(
+      runProgressiveExtraction(
+        createProgressivePdfExtractor(),
+        source,
+        options(WINDOW_PAGES),
+        sink,
+      ),
+    ).rejects.toThrow("Unknown crypto method");
+    expect(sink.windows).toEqual([]);
   });
 
   it("extracts a genuine 150-page PDF in bounded windows via real pdfjs (not the fake mock)", async () => {
