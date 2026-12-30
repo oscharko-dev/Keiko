@@ -18,6 +18,12 @@ import {
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 describe("the MemoriaViva word-rule guard", () => {
+  it("orders words and file paths by code unit regardless of the host locale", () => {
+    expect(wordsReadBy('const words = ["über", "with", "you"];')).toEqual(["with", "you", "über"]);
+    const files = memoriaVivaSourceFiles(repoRoot);
+    expect(files.every((file, index) => index === 0 || files[index - 1] < file)).toBe(true);
+  });
+
   it("finds no word rule outside the allowlist", () => {
     expect(wordRuleFindings(repoRoot)).toEqual([]);
   });

@@ -12,6 +12,7 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
+import { compareStrings } from "./compare-strings.mjs";
 
 // Very common function words of German, English, French, Spanish and Italian.
 const PROBE_WORDS = new Set(
@@ -127,7 +128,7 @@ export function wordsReadBy(source) {
       if (PROBE_WORDS.has(word)) found.add(word);
     }
   }
-  return [...found].sort((a, b) => a.localeCompare(b));
+  return [...found].sort(compareStrings);
 }
 
 export function readsLanguage(source) {
@@ -155,9 +156,7 @@ export function memoriaVivaSourceFiles(repoRoot) {
     ...sourceFiles(join(packages, "keiko-server", "src"), (name) => /^memory-[^/]*$/u.test(name)),
     ...sourceFiles(join(packages, "keiko-contracts", "src"), (name) => /^memory[^/]*$/u.test(name)),
   );
-  return files
-    .map((file) => relative(repoRoot, file).replaceAll("\\", "/"))
-    .sort((a, b) => a.localeCompare(b));
+  return files.map((file) => relative(repoRoot, file).replaceAll("\\", "/")).sort(compareStrings);
 }
 
 /** The files outside the allowlist whose matchers read a language, each with the words found. */
