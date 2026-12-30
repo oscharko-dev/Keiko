@@ -90,7 +90,7 @@ describe("ConnectorScopeForm — Jira", () => {
         `at most ${String(DEFAULT_ATLASSIAN_SYNC_BOUNDS.maxItems)} items`,
         "i",
       );
-      expect(screen.getByText(bound)).toBeInTheDocument();
+      expect(screen.getByText(bound).closest("section")).toHaveAttribute("data-tone", "info");
       expect(await axe(container)).toHaveNoViolations();
       unmount();
     }

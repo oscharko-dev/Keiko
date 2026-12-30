@@ -1,7 +1,6 @@
 "use client";
 
-import { FieldMessage } from "./ConnectorMessage";
-import styles from "./connectors.module.css";
+import { ConnectorMessage, FieldMessage } from "./ConnectorMessage";
 import { Button } from "../shared/Button";
 
 import {
@@ -205,11 +204,11 @@ export function ConnectorScopeForm({
       {provider === "jira" ? (
         <JqlField id={`${prefix}-jql`} value={scope.jql} onChange={scope.setJql} />
       ) : null}
-      <p className={styles.cmpFieldMessage}>
+      <ConnectorMessage tone="info">
         {t("atlassianConnectors.scope.bounds", {
           maxItems: DEFAULT_ATLASSIAN_SYNC_BOUNDS.maxItems,
         })}
-      </p>
+      </ConnectorMessage>
     </div>
   );
 }

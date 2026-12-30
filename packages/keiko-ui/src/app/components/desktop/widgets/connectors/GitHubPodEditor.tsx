@@ -16,6 +16,7 @@ import { bffRequestErrorKind } from "@/lib/http";
 import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubConnections as Connections } from "../../useGitHubConnections";
+import { ConnectorMessage } from "./ConnectorMessage";
 import { Button } from "../shared/Button";
 import { githubFailureMessage } from "../panels/githubFailureMessage";
 import { useSettingsTranslate } from "../panels/settings-i18n";
@@ -433,11 +434,11 @@ function PodSaveProblem({ problem }: Pick<EditorController, "problem">): ReactNo
   const locale = useLocale();
   if (problem === undefined) return null;
   return (
-    <p className="acx-error" role="alert">
+    <ConnectorMessage tone="danger">
       {problem === "request"
         ? t("githubPods.saveFailed")
         : githubFailureMessage(settings, problem, locale)}
-    </p>
+    </ConnectorMessage>
   );
 }
 
@@ -511,9 +512,7 @@ function ConnectionChoice({
         />
       ) : null}
       {connections.failed && !connections.reading ? (
-        <p className="acx-error" role="alert">
-          {t("githubPods.connectionsFailed")}
-        </p>
+        <ConnectorMessage tone="danger">{t("githubPods.connectionsFailed")}</ConnectorMessage>
       ) : null}
     </>
   );

@@ -314,13 +314,6 @@
   padding-left: var(--space-7);
 }
 
-.scope :global(.acx-error) {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--feedback-danger);
-  line-height: 1.4;
-}
-
 .scope :global(.acx-notice) {
   display: flex;
   flex-direction: column;

@@ -3,13 +3,15 @@ import { Icons } from "../../Icons";
 import { InlineMessage } from "../shared/InlineMessage";
 import styles from "./connectors.module.css";
 
-const GLYPH = { hint: Icons.plug, warn: Icons.alert, danger: Icons.error };
+const GLYPH = { info: Icons.info, hint: Icons.plug, warn: Icons.alert, danger: Icons.error };
 const AlertIcon = Icons.alert;
 
 /** A card or form outcome. Repeated verification guidance has its own live region. */
 export function ConnectorMessage({
   tone,
   children,
+  details,
+  announce = false,
   urgent = false,
   hiddenFromReader,
   testId,
@@ -17,6 +19,8 @@ export function ConnectorMessage({
 }: {
   readonly tone: keyof typeof GLYPH;
   readonly children: string;
+  readonly details?: ReactNode;
+  readonly announce?: boolean;
   readonly urgent?: boolean;
   readonly hiddenFromReader?: boolean;
   readonly testId?: string;
@@ -30,11 +34,13 @@ export function ConnectorMessage({
       tone={tone}
       title={children}
       icon={<Mark />}
-      announce={(tone === "danger" || urgent) && !hiddenFromReader ? "now" : false}
+      announce={hiddenFromReader ? false : tone === "danger" || urgent ? "now" : announce}
       aria-hidden={hiddenFromReader}
       aria-label={subject === undefined ? undefined : `${subject}: ${children}`}
       data-testid={testId}
-    />
+    >
+      {details}
+    </InlineMessage>
   );
 }
 

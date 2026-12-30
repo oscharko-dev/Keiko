@@ -10,6 +10,13 @@ Creation, set composition, indexing and local manual updates lack one lifecycle 
 - Manual refresh and jobs
 - [Embedding model change and recovery](../patterns.html#embedding-model-change)
 
+## Connector forms and Pod cards
+
+Use the compact inline message beside the field or card it describes. A plug marks connection
+setup. Use amber for a key the person can correct or a token they can renew. Use the failure
+mark when an operation failed. Keep the field description linked to its hint and current
+validation message. Live connection cards announce a completed check once in their status row.
+
 ## Migration package 5
 
 - [connector-windows-context.tsx](../../packages/keiko-ui/src/app/components/desktop/connector-windows-context.tsx)
