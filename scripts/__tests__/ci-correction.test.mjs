@@ -287,7 +287,6 @@ describe("coverage reports of corrections", () => {
       expect(proof["coverage-pr-ui"]).toBe("true");
       const verify = jobs["coverage-sonar"].steps.find((step) => step.run?.includes("expected=6"));
       expect(verify.run).toContain("expected=6");
-      const { execFileSync } = await import("node:child_process");
       const { mkdtempSync, writeFileSync, rmSync, mkdirSync } = await import("node:fs");
       const directory = mkdtempSync((await import("node:os")).tmpdir() + "/merge-");
       try {
@@ -436,7 +435,8 @@ describe("correction history", () => {
     });
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.restoreAllMocks();
+    // restoreAllMocks only restores spies, not the module mock shared with the Bash checks.
+    vi.mocked(execFileSync).mockReset();
   });
   function repository(paths) {
     vi.mocked(execFileSync).mockImplementation((cmd, args) => {
