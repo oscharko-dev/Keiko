@@ -113,6 +113,7 @@ describe("GovernedMergeCard", () => {
       fireEvent.change(await screen.findByLabelText("Pull-Request-Nummer"), {
         target: { value: "1500" },
       });
+      expect(screen.getByRole("combobox", { name: "Merge-Strategie" })).toHaveClass("dlg-input");
       fireEvent.click(screen.getByRole("button", { name: "Vorschau" }));
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "Die Merge-Anfrage konnte nicht verarbeitet werden.",

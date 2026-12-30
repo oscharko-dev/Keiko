@@ -38,7 +38,7 @@ function renderRetry(): Hook {
 
 async function read(
   hook: Hook,
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
   request: () => Promise<string>,
   options: { readonly retry?: (() => void) | undefined; readonly isCurrent?: () => boolean } = {
     retry: vi.fn(),
@@ -133,6 +133,28 @@ describe("useEditorGitRetry", () => {
     await read(hook, new AbortController().signal, () => Promise.reject(DEADLINE), options);
 
     expect(hook.result.current).toMatchObject({ busy: false, retry: undefined });
+  });
+
+  it("offers no Retry for a read with a missing abort signal", async () => {
+    const hook = renderRetry();
+    await read(hook, undefined, () => Promise.reject(DEADLINE));
+    expect(hook.result.current).toMatchObject({ busy: false, retry: undefined });
+  });
+
+  it.each([
+    ["retry-recovered", (): Promise<string> => Promise.resolve("fresh")],
+    ["retry-failed", (): Promise<string> => Promise.reject(new Error("offline"))],
+  ])("settles an active read once as %s and ignores a later abort", async (outcome, request) => {
+    const hook = renderRetry();
+    const controller = new AbortController();
+    await reachDeadline(hook, controller.signal);
+    act(() => hook.result.current.retry?.());
+    await read(hook, controller.signal, request);
+    expect(hook.result.current).toMatchObject({ busy: false, retry: undefined });
+    await act(async () => {
+      controller.abort();
+    });
+    expect(outcomes()).toEqual([outcome]);
   });
 
   it("runs once although it is pressed twice", async () => {
