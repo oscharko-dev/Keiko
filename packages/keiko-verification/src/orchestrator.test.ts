@@ -1,10 +1,11 @@
-import { mkdtempSync, realpathSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { isVerificationReport } from "@oscharko-dev/keiko-contracts/runtime/verification";
+import { detectWorkspaceAt } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { planMavenSteps } from "./maven.js";
 import { scriptTableDigest } from "./detect.js";
 import {
@@ -1080,6 +1081,61 @@ describe("runVerification — the approved package scripts bind the effect", () 
     expect(report.results[0]?.detail).toContain("changed while the step ran");
     expect(report.results[0]?.command).toBe("npm");
   });
+
+  it.skipIf(process.platform === "win32").each([
+    ["direct", "bin/npm", true],
+    ["linked", "lib/node_modules/npm/bin/npm-cli.js", true],
+    ["workspace-controlled", "tools/npm", false],
+  ] as const)(
+    "plans a macOS step in a linked checkout with a %s npm installation",
+    async (_, layout, trusted) => {
+      const ws = workspaceWith(approved);
+      const prefix = realpathSync(mkdtempSync(join(tmpdir(), "keiko-node prefix-")));
+      try {
+        const checkout = join(prefix, "linked checkout");
+        symlinkSync(ws.root, checkout);
+        const workspace = detectWorkspaceAt(checkout);
+        const manager = join(trusted ? prefix : checkout, layout);
+        const bin = join(prefix, "bin");
+        mkdirSync(bin);
+        if (dirname(manager) !== bin) mkdirSync(dirname(manager), { recursive: true });
+        writeFileSync(manager, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+        if (layout !== "bin/npm") symlinkSync(manager, join(bin, "npm"));
+        // Stop at the launch boundary. The native sandbox suite exercises the child itself.
+        const spawn = vi.fn<NonNullable<VerificationDeps["spawn"]>>(() => {
+          throw new Error("recorded launch");
+        });
+        await runVerification(planOf([step()], workspace.root), {
+          workspace,
+          approvedScriptsDigest: approvedDigest,
+          platform: "darwin",
+          enforcedNetworkAvailable: true,
+          sandboxAvailability: {
+            bubblewrap: false,
+            unshare: false,
+            seatbelt: true,
+            seatbeltDescendantOwner: true,
+            docker: false,
+            podman: false,
+          },
+          processEnv: { PATH: [bin, "/bin", "/usr/bin"].join(delimiter) },
+          spawn,
+          monitor: fakeMonitor(),
+        });
+        expect(spawn).toHaveBeenCalledOnce();
+        const [command, args, options] = spawn.mock.calls[0] ?? [];
+        expect(command).toBe("/usr/bin/sandbox-exec");
+        expect(options?.cwd).toBe(realpathSync(ws.root));
+        if (trusted) expect(options?.env.npm_execpath).toBe(realpathSync(manager));
+        else expect(options?.env).not.toHaveProperty("npm_execpath");
+        expect(options?.env.npm_node_execpath).toBe(process.execPath);
+        expect(args).toContain(BOUND_SCRIPT_WRAPPER);
+      } finally {
+        rmSync(prefix, { recursive: true, force: true });
+        rmSync(ws.root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("denies a script step that arrives without its approval when the run requires one", async () => {
     const ws = workspaceWith(approved);
