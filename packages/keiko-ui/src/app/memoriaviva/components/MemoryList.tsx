@@ -192,13 +192,15 @@ function MemoryRow(props: MemoryRowProps): ReactNode {
   return (
     <li className="mc-row-item" data-status={record.status}>
       {onOpenDetail === undefined ? (
-        <Link
-          href={`/memoriaviva/detail?id=${encodeURIComponent(record.id)}`}
+        <div
+          role="article"
+          aria-label={record.body}
           className="mc-row"
+          tabIndex={-1}
           ref={(node) => registerRow(record.id, node)}
         >
           {row}
-        </Link>
+        </div>
       ) : (
         <button
           type="button"
@@ -387,7 +389,8 @@ function listFocusTarget(
   row: HTMLElement | undefined,
   fallback: HTMLElement | null,
 ): HTMLElement | null {
-  const focusable = row?.matches("button, a") === true ? row : row?.querySelector("button");
+  const focusable =
+    row?.matches("button, [tabindex]") === true ? row : row?.querySelector("button");
   return focusable ?? fallback;
 }
 
@@ -940,19 +943,13 @@ function MemoryListHeader({
         MemoriaViva
       </h1>
       <div className="mc-view-actions">
-        {/* Declared exit back to the desktop shell — the memoriaviva routes
-            live outside the workspace and had no way back (uiux-fix F035). */}
         {showWorkspaceBackLink ? (
           <Link href="/" className="lk-btn lk-btn-ghost lk-btn-lg">
             {t("memoria.backToWorkspace")}
           </Link>
         ) : null}
         {memoryControl}
-        {onOpenJournal === undefined ? (
-          <Link href="/memoriaviva/journal" className="lk-btn lk-btn-ghost lk-btn-lg">
-            {t("memoria.journal.open")}
-          </Link>
-        ) : (
+        {onOpenJournal === undefined ? null : (
           <button type="button" className="lk-btn lk-btn-ghost lk-btn-lg" onClick={onOpenJournal}>
             {t("memoria.journal.open")}
           </button>

@@ -270,7 +270,7 @@ describe("MemoryListContent — loading state", () => {
         .mockResolvedValueOnce(makeListResponse([record]))
         .mockReturnValueOnce(reload.promise);
       renderDefaultList(load);
-      const row = await screen.findByRole("link", { name: /Obsolete private preference/u });
+      const row = await screen.findByRole("article", { name: /Obsolete private preference/u });
       row.focus();
       await act(async () => {
         await editMemory(record.id, { body: edited.body }, async () => ({ memory: edited }));
@@ -293,7 +293,7 @@ describe("MemoryListContent — loading state", () => {
       .mockResolvedValueOnce(makeListResponse([record]))
       .mockReturnValueOnce(reload.promise);
     renderDefaultList(load);
-    const row = await screen.findByRole("link", { name: /Private preference/u });
+    const row = await screen.findByRole("article", { name: /Private preference/u });
     row.focus();
     const otherTab = new BroadcastChannel("keiko-memory-vault-view");
     try {
@@ -488,13 +488,11 @@ describe("MemoryListContent — populated state", () => {
     expect(container.textContent).not.toContain("some-future-kind");
   });
 
-  it("links each row to /memoriaviva/detail?id=:id", async () => {
+  it("renders a readable row without a link when detail navigation is absent", async () => {
     const record = makeRecord({ id: makeMemoryId(42), body: "Linked memory" });
     renderDefaultList(fetchWith([record]));
-    await waitFor(() => {
-      const link = screen.getByRole("link", { name: /linked memory/i });
-      expect(link).toHaveAttribute("href", "/memoriaviva/detail?id=mem-42");
-    });
+    expect(await screen.findByText("Linked memory")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /linked memory/i })).toBeNull();
   });
 
   it("opens rows through internal navigation in workspace-window mode", async () => {
@@ -516,14 +514,11 @@ describe("MemoryListContent — populated state", () => {
     expect(screen.queryByRole("link", { name: /back to workspace/i })).not.toBeInTheDocument();
   });
 
-  it("shows the Journal entry point in the header", async () => {
+  it("omits the Journal action without an internal destination", async () => {
     renderDefaultList(fetchWith([makeRecord()]));
-    await waitFor(() => {
-      expect(screen.getByRole("link", { name: /^journal$/i })).toHaveAttribute(
-        "href",
-        "/memoriaviva/journal",
-      );
-    });
+    expect(await screen.findByRole("heading", { name: /MemoriaViva/i })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^journal$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^journal$/i })).toBeNull();
   });
 });
 
@@ -692,11 +687,11 @@ describe("MemoryListContent — direct delete", () => {
     renderDefaultList(fetchImpl, { deleteMemoryImpl: deleteImpl });
     await user.click(await screen.findByRole("button", { name: "Delete: Second entry" }));
     await waitFor(() => {
-      expect(screen.getByRole("link", { name: /Third entry/ })).toHaveFocus();
+      expect(screen.getByRole("article", { name: /Third entry/ })).toHaveFocus();
     });
     await user.click(screen.getByRole("button", { name: "Delete: Third entry" }));
     await waitFor(() => {
-      expect(screen.getByRole("link", { name: /First entry/ })).toHaveFocus();
+      expect(screen.getByRole("article", { name: /First entry/ })).toHaveFocus();
     });
   });
 
@@ -720,7 +715,7 @@ describe("MemoryListContent — direct delete", () => {
     renderDefaultList(fetchImpl, { deleteMemoryImpl: deleteImpl });
     await user.click(await screen.findByRole("button", { name: "Delete: Old proposed" }));
     await waitFor(() => {
-      expect(screen.getByRole("link", { name: /Kept entry/ })).toHaveFocus();
+      expect(screen.getByRole("article", { name: /Kept entry/ })).toHaveFocus();
     });
   });
 
@@ -1011,7 +1006,7 @@ describe("MemoryListContent — more than one page", () => {
       offset: 50,
     });
     await waitFor(() => {
-      expect(screen.getByRole("link", { name: /^Entry 51/ })).toHaveFocus();
+      expect(screen.getByRole("article", { name: /^Entry 51/ })).toHaveFocus();
     });
     expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
     expect(
