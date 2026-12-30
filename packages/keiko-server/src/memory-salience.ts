@@ -1035,7 +1035,7 @@ interface TurnSalienceInputs {
  * the window's earlier turns learned, which this turn adds to once it is learned.
  */
 export interface StoredWindowTurn {
-  readonly answer: SalienceWindowAnswer;
+  readonly answer: SalienceWindowAnswer & Pick<KnownFactSnapshot, "seen">;
   readonly index: number;
   readonly learned: Map<number, LearnedItem>;
 }
@@ -1193,7 +1193,13 @@ async function extractTurnSalienceOutcomes(
           ...salienceModelDeps(source.call, captureContext),
           onDiagnostic,
         });
-  return { kind: "outcomes", outcomes, seen: known.seen, refusals };
+  // Numbered references must still stand as shown. Facts learned inside the
+  // window use the revision from the turn that first made them available.
+  const seen = new Map(known.seen);
+  if (source.kind === "window") {
+    for (const [id, revision] of source.window.answer.seen) seen.set(id, revision);
+  }
+  return { kind: "outcomes", outcomes, seen, refusals };
 }
 
 interface SalienceCaptureSummary {
@@ -1564,7 +1570,7 @@ export class UnreadableLearnerAnswerError extends Error {
 
 /** How asking a learning window ended. */
 export type LearningWindowAsk =
-  | { readonly kind: "asked"; readonly answer: SalienceWindowAnswer }
+  | { readonly kind: "asked"; readonly answer: StoredWindowTurn["answer"] }
   | { readonly kind: "unavailable" | "failed" | "cancelled" };
 
 function windowTurnOf(deps: UiHandlerDeps, turn: StoredLearningTurn): SalienceWindowTurn {
@@ -1592,9 +1598,10 @@ async function windowAnswer(
   });
   if (vault === undefined || call === null) return { kind: "unavailable" };
   const policy = memoryCapturePolicyForDeps(deps);
+  const snapshot = gatherKnownFacts(vault, first.context);
   const plan = planSalienceWindow(
     turns.map((turn) => windowTurnOf(deps, turn)),
-    gatherKnownFacts(vault, first.context).facts,
+    snapshot.facts,
     previousUserText(deps, first.request, first.context, policy),
   );
   const answer = splitSalienceWindowAnswer(
@@ -1602,7 +1609,7 @@ async function windowAnswer(
     plan,
   );
   if (!answer.readable) throw new UnreadableLearnerAnswerError();
-  return { kind: "asked", answer };
+  return { kind: "asked", answer: { ...answer, seen: snapshot.seen } };
 }
 
 // The message boundary always exists here, so the legacy text boundary is never used.

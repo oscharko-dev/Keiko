@@ -53,7 +53,6 @@ import {
   MAX_WINDOW_TURNS,
   windowTextChars,
   type LearnedItem,
-  type SalienceWindowAnswer,
 } from "@oscharko-dev/keiko-memory-capture";
 import {
   emptyLearningPassTally,
@@ -251,7 +250,7 @@ interface TurnScope {
 // each turn then learns from in Chat order. It lives for one Chat of one pass.
 interface OpenWindow {
   readonly turnIds: readonly string[];
-  readonly answer: SalienceWindowAnswer;
+  readonly answer: StoredWindowTurn["answer"];
   readonly learned: Map<number, LearnedItem>;
 }
 

@@ -1294,6 +1294,27 @@ describe("memory learning passes", () => {
     expect(bodies(deps, chat)).toEqual(["I live in Berlin.", "I use Vim."]);
   });
 
+  it("preserves a fact edited while the window answer was in flight", async () => {
+    const deps = makeDeps();
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    const [original] = learned(deps, chat);
+    if (original === undefined) throw new Error("expected the original fact");
+    const edit = "I write Atlas in Kotlin.";
+    const learner = promptLearner((prompt) => {
+      vaultOf(deps).updateMemory(original.id, { body: edit }, original.updatedAt + 1);
+      return salienceAnswer(prompt);
+    });
+    const changed = { ...deps, modelPortFactory: () => learner.port };
+    writeTurn(changed, chat, "I write Atlas in Swift.");
+    writeTurn(changed, chat, "I live in Berlin.");
+    await memoryLearningRuntime(changed).runPass("inactivity", undefined);
+    expect(learner.prompts[0]).toContain(original.body);
+    expect(vaultOf(deps).getMemory(original.id)).toMatchObject({ status: "accepted", body: edit });
+    expect(bodies(deps, chat)).toContain("I live in Berlin.");
+  });
+
   it("never sends a memory-off turn or one the secret floor keeps back in a window", async () => {
     const learner = promptLearner();
     const deps = makeDeps({ modelPortFactory: () => learner.port });
