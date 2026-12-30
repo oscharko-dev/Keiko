@@ -262,6 +262,25 @@ describe("central embedding-model migration (#4821)", () => {
     }
   });
 
+  it("breaks a model popularity tie with the earliest pod", async () => {
+    const store = await twoPodStore();
+    const db = store._internal.db;
+    db.prepare("UPDATE capsules SET created_at = 20 WHERE id = ?").run(POD_A);
+    db.prepare(
+      "UPDATE capsules SET created_at = 10, embedding_model_id = 'z-earlier' WHERE id = ?",
+    ).run(POD_B);
+    const configured = { modelId: "configured", provider: "replacement" };
+    expect(resolveActiveCentralEmbedding(store, configured)).toEqual({
+      modelId: "z-earlier",
+      provider: DEFAULT_EMBEDDING.provider,
+    });
+    db.prepare("UPDATE capsules SET created_at = 30 WHERE id = ?").run(POD_B);
+    expect(adoptActiveCentralEmbedding(store, configured)).toEqual({
+      modelId: DEFAULT_EMBEDDING.modelId,
+      provider: DEFAULT_EMBEDDING.provider,
+    });
+  });
+
   it("adopts the model the existing pods use, never a newly configured one, and keeps it", async () => {
     const store = await twoPodStore();
     expect(readActiveCentralEmbedding(store)).toBeUndefined();

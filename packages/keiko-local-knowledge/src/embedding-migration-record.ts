@@ -145,6 +145,7 @@ export function readMigrationTarget(db: Db): EmbeddingMigrationTarget | undefine
   return readRecord(db, TARGET_KEY, parseTargetRecord);
 }
 
+// For equally common models, prefer the one whose oldest pod was created first.
 export function mostCommonPodModel(db: Db): CentralEmbeddingModelRef | undefined {
   const row = db
     .prepare(
