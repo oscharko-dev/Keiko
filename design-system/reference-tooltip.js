@@ -115,16 +115,30 @@
     node.removeAttribute("title");
   }
 
+  /* A tip on plain text, such as a shortened heading, has to be reachable without a pointer.
+     Text hidden from assistive technology is a visual copy and never takes focus. */
+  const focusable = "a[href], button, input, select, textarea, summary, [tabindex]";
+
+  /** @param {Element} node */
+  function makeReachable(node) {
+    if (!(node instanceof window.HTMLElement) || !node.matches(selector)) return;
+    if (node.closest(`${focusable}, [aria-hidden="true"]`) || node.querySelector(focusable)) return;
+    node.tabIndex = 0;
+  }
+
   /** @param {Element} root */
   function adoptSubtree(root) {
     adoptTitle(root);
     for (const node of root.querySelectorAll("[title]")) adoptTitle(node);
+    makeReachable(root);
+    for (const node of root.querySelectorAll(selector)) makeReachable(node);
   }
 
   /** @param {MutationRecord} record */
   function updateAttribute(record) {
     if (!(record.target instanceof window.Element)) return;
     if (record.attributeName === "title") adoptTitle(record.target);
+    if (record.attributeName === "data-reference-tip") makeReachable(record.target);
     if (!anchor || record.target !== anchor || record.attributeName !== "data-reference-tip")
       return;
     const value = helpText(anchor);
