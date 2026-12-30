@@ -4565,7 +4565,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
   });
 
   it.each([true, false])(
-    "drops the cancelled initialization error when reopened before settlement is %s (#4905)",
+    "only reports a pending initialization in a reopened question (reopened early: %s)",
     async (reopenEarly) => {
       const user = userEvent.setup();
       let reject!: (error: Error) => void;
@@ -4588,6 +4588,10 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       if (!reopenEarly) await user.click(await screen.findByRole("button", action));
       const question = within(screen.getByRole("alertdialog"));
       expect(question.queryByRole("alert")).not.toBeInTheDocument();
+      expect(question.queryByText("Late failure")).not.toBeInTheDocument();
+      const notice = question.queryByText("Repository initialization did not complete.");
+      if (reopenEarly) expect(notice).toHaveRole("status");
+      else expect(notice).not.toBeInTheDocument();
       expect(question.getByRole("button", action)).toHaveAttribute("aria-disabled", "false");
       expect(client.getStatus).toHaveBeenCalledTimes(2);
     },

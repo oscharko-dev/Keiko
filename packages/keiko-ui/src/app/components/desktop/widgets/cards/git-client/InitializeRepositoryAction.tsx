@@ -15,6 +15,7 @@ import { notifyGitRepositoryStateInvalidated } from "../git-repository-state-eve
 import { ConfirmDialog } from "./ConfirmDialog";
 import { formatGitError, type GitClientSeam } from "./git-client-seam";
 import { Button } from "../../shared/Button";
+import { useRepositoryMessages } from "./git-repository-i18n";
 import { SUBTLE_TEXT_STYLE } from "./git-client-styles";
 
 interface InitializeRepositoryActionProps {
@@ -22,10 +23,12 @@ interface InitializeRepositoryActionProps {
   readonly projectId: string;
 }
 
+type InitializationFailure = { readonly reason: string } | "detached";
+
 interface InitializationFlow {
   readonly open: boolean;
   readonly busy: boolean;
-  readonly error: string | null;
+  readonly error: InitializationFailure | null;
   /** True once an initialization was answered, with success or not. */
   readonly wasAnswered: () => boolean;
   readonly ask: () => void;
@@ -39,7 +42,7 @@ function useRepositoryInitialization({
 }: InitializeRepositoryActionProps): InitializationFlow {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<InitializationFailure | null>(null);
 
   // Dismissing a question only detaches its answer. The operation must still block
   // duplicate requests, record a failure and refresh the repository after settlement.
@@ -56,7 +59,7 @@ function useRepositoryInitialization({
       .then(
         (): void => setOpen(false),
         (cause: unknown): void => {
-          if (awaitingAnswer.current) setError(formatGitError(cause));
+          setError(awaitingAnswer.current ? { reason: formatGitError(cause) } : "detached");
           reportClientDiagnostic(
             `[keiko] repository initialization failed: ${clientErrorSummary(cause)}`,
             { correlationId: correlationIdOf(cause) },
@@ -72,7 +75,10 @@ function useRepositoryInitialization({
       });
   };
 
-  const ask = (): void => setOpen(true);
+  const ask = (): void => {
+    setError(null);
+    setOpen(true);
+  };
   const cancel = (): void => {
     awaitingAnswer.current = false;
     setOpen(false);
@@ -116,6 +122,7 @@ function useFocusHandover(wasAnswered: () => boolean): RefObject<HTMLButtonEleme
  */
 export function InitializeRepositoryAction(props: InitializeRepositoryActionProps): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const messages = useRepositoryMessages();
   const { wasAnswered, ...flow } = useRepositoryInitialization(props);
   const { open, busy, error, ask, cancel, confirm } = flow;
   const actionRef = useFocusHandover(wasAnswered);
@@ -137,9 +144,14 @@ export function InitializeRepositoryAction(props: InitializeRepositoryActionProp
           onConfirm={confirm}
         >
           <p style={{ ...SUBTLE_TEXT_STYLE, overflowWrap: "anywhere" }}>{props.projectId}</p>
-          {error === null ? null : (
+          {error === "detached" ? (
+            <p role="status" style={SUBTLE_TEXT_STYLE}>
+              {messages["gitClientWindow.ui.initializeIncomplete"]}
+            </p>
+          ) : null}
+          {error === null || error === "detached" ? null : (
             <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, color: "var(--feedback-danger)" }}>
-              {t("gitClientWindow.initialize.failed", { reason: error })}
+              {t("gitClientWindow.initialize.failed", { reason: error.reason })}
             </p>
           )}
         </ConfirmDialog>

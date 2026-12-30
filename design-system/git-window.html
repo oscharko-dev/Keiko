@@ -1264,7 +1264,9 @@
           If Git takes too long to read status, branches, remotes, history, a diff or sync details,
           show a calm message and Retry beside the affected read. Any other failed read of them says
           that it failed and also offers Retry. Dismissing the initialization question leaves the
-          request running. A new question never shows an earlier failure.
+          request running. If the person reopens the question while the request is pending and it
+          fails, a quiet status says that initialization did not complete. A question opened after
+          settlement starts fresh.
         </p>
       </header>
 
