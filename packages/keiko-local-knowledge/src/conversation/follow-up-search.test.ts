@@ -92,6 +92,10 @@ function chunksOf(input: AnswerGeneratorInput | undefined): readonly string[] {
 
 describe("parseFollowUpSearchRequest", () => {
   it.each([
+    ["> SEARCH: notice", "notice"],
+    ["- SEARCH: notice", "notice"],
+    ["* **SEARCH:** notice", "notice"],
+    ["+ SEARCH: notice", "notice"],
     ["SEARCH: termination notice", "termination notice"],
     ["search:   Kündigungsfrist  ", "Kündigungsfrist"],
     ["`SEARCH: notice period`", "notice period"],

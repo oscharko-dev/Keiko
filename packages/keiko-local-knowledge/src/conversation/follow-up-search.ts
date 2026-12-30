@@ -71,7 +71,9 @@ function trimMarks(text: string, marks: ReadonlySet<string>): string {
 }
 
 function searchLine(text: string): string {
-  return trimMarks(text.trim(), EMPHASIS).trim();
+  // Accept one Markdown wrapper. A second line still belongs to the answer.
+  const unwrapped = text.trim().replace(/^(?:>|[-+*][ \t])[ \t]*/u, "");
+  return trimMarks(unwrapped, EMPHASIS).trim();
 }
 
 /** A reply that is one line asking for a search, whatever its words: it is never an answer. */
