@@ -16,9 +16,9 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs, TextDecoder } from "node:util";
 
 import { approvedRelease } from "./lib/ci-local/node-release.mjs";
@@ -555,11 +555,16 @@ async function answerOne(cwd, values, tools, out) {
 }
 
 // What the first check writes into the checkout would deny the next one its signature.
-function requireOutsideCheckout(cwd, out) {
-  const checkout = git(cwd, "rev-parse", "--show-toplevel");
-  const path = relative(realpathSync(checkout), realpathSync(out));
-  if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) return;
-  throw new NotCheckedError("--out lies outside the checkout when several checks are signed");
+export function requireOutsideCheckout(checkout, out) {
+  // On a case-insensitive volume realpath can retain the caller's spelling. Compare
+  // directory identities along the resolved ancestry, including the output folder itself.
+  const root = statSync(checkout, { bigint: true });
+  for (let folder = realpathSync(out); ; folder = dirname(folder)) {
+    const current = statSync(folder, { bigint: true });
+    if (current.dev === root.dev && current.ino === root.ino)
+      throw new NotCheckedError("--out lies outside the checkout when several checks are signed");
+    if (dirname(folder) === folder) return;
+  }
 }
 
 /** 0: every check passed, or its red control went red; 1: not so; 2: one was not checked. */
@@ -568,7 +573,8 @@ export async function main(argv, cwd, tools = TOOLS) {
     const values = options(argv);
     const out = outputFolder(values.out);
     const checks = namedChecks(cwd, values);
-    if (values.sign && checks.length > 1) requireOutsideCheckout(cwd, out);
+    if (values.sign && checks.length > 1)
+      requireOutsideCheckout(git(cwd, "rev-parse", "--show-toplevel"), out);
     let status = 0;
     for (const check of checks) {
       const folder = checks.length === 1 ? out : outputFolder(join(out, check));
