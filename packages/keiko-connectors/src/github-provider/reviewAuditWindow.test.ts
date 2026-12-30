@@ -788,7 +788,7 @@ describe("windowed review audit", () => {
   it.each([401, 1190, 1301])(
     "finishes filtered walks through %i recent rows within each call's budget",
     async (count) => {
-      const rows = Array.from({ length: count }, (_, index) => ({
+      const rows: Row[] = Array.from({ length: count }, (_, index) => ({
         number: index + 1,
         author: "bob",
         updated: "2026-10-10T11:59:00Z",
@@ -992,7 +992,7 @@ describe("windowed review audit", () => {
     ] as const)(
       "checks a new pull after an unchanged page boundary at %s among %i rows after %i calls",
       async (updated, count, calls) => {
-        const rows = Array.from({ length: count }, (_, index) => ({
+        const rows: Row[] = Array.from({ length: count }, (_, index) => ({
           number: index + 1,
           author: "bob",
           updated,
