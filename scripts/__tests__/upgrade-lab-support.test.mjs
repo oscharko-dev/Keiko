@@ -875,7 +875,22 @@ describe("real Keiko folders", () => {
     const moved = resolve("/moved/state");
     expect(
       realKeikoFolders({ KEIKO_STATE_DIR: moved, KEIKO_UI_DATA_DIR: "relative/ui" }, "linux"),
-    ).toEqual([moved]);
+    ).toEqual([moved, resolve("relative/ui")]);
+  });
+
+  it.each(["KEIKO_STATE_DIR", "KEIKO_UI_DATA_DIR", "KEIKO_MEMORY_DIR"])(
+    "guards relative %s against nested output and ignores empty overrides",
+    (name) => {
+      const folders = realKeikoFolders({ [name]: "local/../data" }, "linux");
+      expect(realFolderHolding(resolve("data", "output"), folders)).toBe(resolve("data"));
+      expect(realKeikoFolders({ [name]: "" }, "linux")).toEqual([]);
+    },
+  );
+
+  it("counts a shared configured folder once", () => {
+    expect(
+      realKeikoFolders({ KEIKO_STATE_DIR: "state", KEIKO_MEMORY_DIR: resolve("state") }, "linux"),
+    ).toEqual([resolve("state")]);
   });
 
   it.each(["linux", "darwin"])("guards HOME even with USERPROFILE set on %s", (platform) => {

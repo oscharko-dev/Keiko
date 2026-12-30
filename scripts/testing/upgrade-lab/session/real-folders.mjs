@@ -5,7 +5,7 @@
 // that is itself a link is listed where it points.
 import { createHash } from "node:crypto";
 import { lstatSync, opendirSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { BenchError } from "./bench-error.mjs";
 
@@ -46,7 +46,7 @@ export function realKeikoFolders(env = process.env, platform = process.platform)
   if (env.APPDATA) candidates.push(join(env.APPDATA, "Keiko"));
   for (const name of FOLDER_VARIABLES) {
     const value = env[name];
-    if (typeof value === "string" && isAbsolute(value)) candidates.push(value);
+    if (typeof value === "string" && value !== "") candidates.push(resolve(value));
   }
   return [...new Set(candidates)];
 }
