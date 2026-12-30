@@ -1903,19 +1903,28 @@ function nextFlushGroup(
   return pending.slice(0, size);
 }
 
+type VectorsByDocument = ReadonlyMap<DocumentId, EmbedBatchResult["vectors"]>;
+
+function groupVectorsByDocument(batch: EmbedBatchResult): VectorsByDocument {
+  const groups = new Map<DocumentId, EmbedBatchResult["vectors"][number][]>();
+  for (const vector of batch.vectors) {
+    const group = groups.get(vector.documentId);
+    if (group === undefined) groups.set(vector.documentId, [vector]);
+    else group.push(vector);
+  }
+  return groups;
+}
+
 function documentResultFrom(
-  vectors: EmbedBatchResult["vectors"],
+  vectors: VectorsByDocument,
   documentId: DocumentId,
 ): EmbedDocumentResult {
-  const own = vectors.filter((vector) => vector.documentId === documentId);
+  const own = vectors.get(documentId) ?? [];
   return { vectorCount: own.length, errors: [], lastChunkId: lastChunkIdOfBatch(own) };
 }
 
-function hasEveryVector(
-  vectors: EmbedBatchResult["vectors"],
-  entry: PendingEmbeddingDocument,
-): boolean {
-  return documentResultFrom(vectors, entry.documentId).vectorCount === entry.chunks.length;
+function hasEveryVector(vectors: VectorsByDocument, entry: PendingEmbeddingDocument): boolean {
+  return (vectors.get(entry.documentId)?.length ?? 0) === entry.chunks.length;
 }
 
 function isBatchWideError(error: IndexingJobError): boolean {
@@ -1931,7 +1940,8 @@ async function settleFailedFlush(
   batch: EmbedBatchResult,
   flush: EmbeddingFlushInfo,
 ): Promise<readonly EmbedDocumentResult[]> {
-  countSharedCall(state, group, batch);
+  const vectors = groupVectorsByDocument(batch);
+  countSharedCall(state, group, batch, vectors);
   const transientOnly = batch.errors.every((error) => error.transient === true);
   const results: EmbedDocumentResult[] = [];
   let fatal: readonly IndexingJobError[] = [];
@@ -1940,8 +1950,8 @@ async function settleFailedFlush(
     errors: [],
   };
   for (const entry of group) {
-    const own = documentResultFrom(batch.vectors, entry.documentId);
-    if (hasEveryVector(batch.vectors, entry)) {
+    const own = documentResultFrom(vectors, entry.documentId);
+    if (own.vectorCount === entry.chunks.length) {
       results.push({ ...own, evidence: NO_GATEWAY_EVIDENCE });
     } else if (fatal.length > 0 || transientOnly || cancellationRequested(state)) {
       const errors = fatal.length > 0 ? fatal : batch.errors;
@@ -1964,10 +1974,11 @@ function countSharedCall(
   state: RunState,
   group: readonly PendingEmbeddingDocument[],
   batch: EmbedBatchResult,
+  vectors: VectorsByDocument,
 ): void {
   const chunkCount = group.reduce((sum, entry) => sum + entry.chunks.length, 0);
   const call = gatewayEvidenceOf(chunkCount, batch.vectors.length, batch.errors);
-  const answered = call.answered || group.some((entry) => hasEveryVector(batch.vectors, entry));
+  const answered = call.answered || group.some((entry) => hasEveryVector(vectors, entry));
   countGatewayEvidence(state, { ...call, answered });
 }
 
@@ -2029,7 +2040,8 @@ async function embedFlushGroup(
     return group.map(() => ({ ...NO_CHUNKS_EMBEDDED, errors: batchWide }));
   }
   if (batch.errors.length > 0) return settleFailedFlush(state, group, batch, flush);
-  return group.map((entry) => documentResultFrom(batch.vectors, entry.documentId));
+  const vectors = groupVectorsByDocument(batch);
+  return group.map((entry) => documentResultFrom(vectors, entry.documentId));
 }
 
 function* finalizeEmbeddedDocument(
