@@ -5,6 +5,74 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.15.0
+
+### Before you update
+
+- Stop Keiko and copy your data folder before updating. The first start upgrades the database. Keiko 1.14.x cannot open it afterwards. To go back, restore your copy. #5044
+
+### New
+
+- Git: You can close a repository in the Git window and return to the start page, which stays after a reload. #4967
+- Git: You can remove a repository from Keiko in the Git window, with the same confirmation as in the Coding Workbench. #4967
+- Connectors: Local MCP servers can now connect when Windows blocks Keiko’s process helper. Keiko explains the change once and checks which processes it can safely stop. #5047
+
+### Improved
+
+- Connectors: Settings explains why a check of an MCP server failed. #5047
+- Connectors: The connector lists in Chat and the Coding Workbench explain why an MCP server could not start. #5047
+- Connectors: Connector forms explain under the field how to correct an entry. #5044
+- Settings: The first connection result shows which models new chats and search will use. #5002
+- Chat: Keiko shows when it searches your documents a second time and records what the search added. #4842
+- Chat: Pod searches are numbered in the answer’s steps, and Keiko explains why it stopped searching. #4838
+- Chat: Keiko tells you when an answer uses earlier search results. #4842
+- Chat: After a connected Knowledge Pod or collection is removed, Keiko asks you to choose another source. #4842
+- Knowledge Pods: You can work on two Pods at once and see which one is still busy or needs attention. #5044
+- Knowledge Pods: Keiko asks before counting the files of a top-level folder and says clearly when the whole folder is selected. #5044
+- Knowledge Pods: Before a search model change, Keiko asks you to review your choices if a Pod can no longer be processed as you chose. #5044
+- Knowledge Pods: Connected Pods explain why Sync cannot generate extra context for search. #5042
+- Knowledge Pods: Short notices in Pod and connector forms now look and read the same way. #4963
+- Git: The Workbench changes panel says which Git read failed. #5012
+- Git: Controls in the Git window respond when you point at or press them, and staging labels stay together. #4967
+- Updates and installation: Keiko follows startup progress on slow computers and reports readiness only after its own server answers. #5048
+- Updates and installation: While one start or stop waits, keiko status shows how far the launch has come. #5048
+- Coding Workbench: Keiko prepares the Java parser in the background so slow computers can reuse it across files. #4212
+- Activity Log: Support can match a refused tool call to the recorded permission decision without seeing the command. #4271
+- Desktop: In high contrast, the keyboard focus ring stays inside the pane dividers. #5044
+
+### Fixed
+
+- Coding Workbench: Undo leaves files that may contain your own edits alone unless you select them in the confirmation. #4974
+- Coding Workbench: Check results now stay with the working folder that produced them. #4974
+- Coding Workbench: Review keeps your notes for another try if the draft cannot take them. #5042
+- Coding Workbench: If you cancel closing a task that still holds an answer, Keiko says the answer is kept and waits for you. #5002
+- Coding Workbench: Keiko can use private package settings profiles linked beside their original settings file on macOS and Linux. #5049
+- Coding Workbench: Python builds use the approved uv indexes even when the project names a different default. #4885
+- Coding Workbench: On Windows, after an interrupted run Keiko checks again whether programs of that run are still running. #4974
+- Chat: Keiko checks Jira report comments against the calculated report before posting, also in Full access. #4235
+- Chat: Keiko says when a Pod search was unavailable instead of reporting that nothing was found. #4842
+- Chat: Keiko explains an empty literal document search. #4838
+- Chat: Keiko runs a further document search even when the model writes it in quotes or as a list item. #5049
+- Chat: When a further search finds the same passage twice, the citation keeps the best match. #5049
+- Chat: Keiko now explains when an approval ends before a Git push starts. #5049
+- Jira and Confluence: If Confluence accepts a page or comment but confirms it incompletely, Keiko asks you to check the page before trying again. #2953
+- Knowledge Pods: A Pod keeps its previous search index if a model change cannot cover the indexed passages. #5042
+- Knowledge Pods: If Keiko stops during a search model change, it recovers the Pod at the next start. #4887
+- Knowledge Pods: After reindexing, citations for repeated headings point to the right occurrence. #5044
+- Knowledge Pods: After a partly failed indexing step, Keiko asks again only for the missing parts. #5049
+- Knowledge Pods: A job stopped while passages were still incomplete shows as cancelled. #5049
+- Editor: Replace across files keeps emoji and other special characters intact. #5042
+- Editor: Replace honors Match whole word in both the preview and the saved file. #5042
+- Editor: When you return to a folder, Replace asks for a fresh preview. #5042
+- Editor: When a file operation fails, Keiko tells a failed connection apart from a failed write. #4931
+- Git: If reading the repository fails after a sync, you can retry and still see the result of the sync. #5002
+- Git: A summary that cannot be read is no longer shown as a merge conflict. #5002
+- Git: Keiko saves your commit draft before you leave a repository, and you can remove repositories with the keyboard. #4967
+- Files: The Git status line shows a calm wait while another browser must connect first. #5002
+- Desktop: At high browser zoom, a narrow workspace fits the front window at your chosen zoom and restores the arrangement when you widen it. #5049
+- Updates and installation: A failed shortcut installation removes the new shortcut and protects existing or edited files. #5012
+- Updates and installation: Keiko stops checking open windows before it closes its storage, which prevents a crash at shutdown. #5048
+
 ## 1.14.0
 
 ### Before you update
