@@ -72,11 +72,7 @@ function tokensMatch(targetTokens: readonly string[], bodyTokens: readonly strin
   if (targetTokens.length === 0) {
     return false;
   }
-  return targetTokens.every((target) =>
-    bodyTokens.some(
-      (body) => body === target || body.startsWith(target) || target.startsWith(body),
-    ),
-  );
+  return targetTokens.every((target) => bodyTokens.some((body) => sameFactWord(target, body)));
 }
 
 // A target names a fact by its statement or, for a learned fact, by the person's words it rests on
@@ -91,10 +87,7 @@ function matchesTarget(target: string, record: MemoryRecord): boolean {
 function matchesText(target: string, haystack: string): boolean {
   const normalizedTarget = normalizePhrase(target);
   const normalizedHaystack = normalizePhrase(haystack);
-  if (
-    normalizedTarget.length > 0 &&
-    (normalizedHaystack.includes(normalizedTarget) || normalizedTarget.includes(normalizedHaystack))
-  ) {
+  if (normalizedTarget.length > 0 && normalizedTarget === normalizedHaystack) {
     return true;
   }
   return tokensMatch(tokenize(target), tokenize(haystack));

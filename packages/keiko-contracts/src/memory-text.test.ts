@@ -15,12 +15,15 @@ describe("lexical distinctions (#4205 D9)", () => {
     },
   );
 
-  it.fails(
-    "distinguishes port from portal despite their shared prefix (known gap, #4205 step 6)",
-    () => {
-      expect(sameMemoryWord("port", "portal")).toBe(false);
-    },
-  );
+  it.each([
+    ["port", "portal"],
+    ["rust", "rustic"],
+    ["user1", "user10"],
+    ["cache", "cachet"],
+  ])("separates %s from %s in either direction", (first, second) => {
+    expect(sameMemoryWord(first, second)).toBe(false);
+    expect(sameMemoryWord(second, first)).toBe(false);
+  });
 
   it("distinguishes port from portable", () => {
     expect(sameMemoryWord("port", "portable")).toBe(false);

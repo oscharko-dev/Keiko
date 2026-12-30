@@ -45,7 +45,7 @@ export function tokenizeMemoryText(text: string): readonly string[] {
 }
 
 const MIN_SHARED_PREFIX_CHARS = 4;
-const MAX_INFLECTION_CHARS = 3;
+const GRAMMATICAL_ENDING = /^(?:s|es|e|n|en|ed|ing)$/u;
 
 // Two tokens are the same word only when one is a short inflection of the other: "Tabelle" reaches
 // "Tabellen", and "Java" does not reach "JavaScript".
@@ -54,7 +54,8 @@ export function sameMemoryWord(a: string, b: string): boolean {
   const [shorter, longer] = a.length < b.length ? [a, b] : [b, a];
   return (
     shorter.length >= MIN_SHARED_PREFIX_CHARS &&
-    longer.length - shorter.length <= MAX_INFLECTION_CHARS &&
-    longer.startsWith(shorter)
+    longer.startsWith(shorter) &&
+    GRAMMATICAL_ENDING.test(longer.slice(shorter.length)) &&
+    !/\p{N}/u.test(shorter)
   );
 }
