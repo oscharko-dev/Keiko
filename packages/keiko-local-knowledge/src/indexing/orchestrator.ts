@@ -1956,7 +1956,9 @@ async function settleFailedFlush(
     const own = documentResultFrom(vectors, entry.documentId);
     if (own.vectorCount === entry.chunks.length) {
       results.push({ ...own, evidence: NO_GATEWAY_EVIDENCE });
-    } else if (fatal.length > 0 || transientOnly || cancellationRequested(state)) {
+    } else if (cancellationRequested(state) && fatal.length === 0) {
+      results.push({ ...own, errors: [cancellationError()], evidence: NO_GATEWAY_EVIDENCE });
+    } else if (fatal.length > 0 || transientOnly) {
       const errors = fatal.length > 0 ? fatal : batch.errors;
       results.push({ ...own, errors, evidence: NO_GATEWAY_EVIDENCE });
     } else {

@@ -416,6 +416,34 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(startedLines(run.logs).some((line) => line.extra?.isolationRetry === true)).toBe(false);
   });
 
+  it("honours cancellation between a partly stored transient flush and settlement", async () => {
+    const controller = new AbortController();
+    const recorded = recordingAdapter((inputs) =>
+      inputs.some((input) => input.includes("LOST")) ? { ok: false, kind: "timeout" } : undefined,
+    );
+    const run = await indexFiles(
+      { ...shortFiles(4), "x.txt": "LOST.", "y.txt": "LOST too." },
+      recorded.adapter,
+      {
+        batchSize: 2,
+        concurrency: 2,
+        signal: controller.signal,
+        logSink: {
+          write: (line) => {
+            if (line.op === "embedding.batch.completed" && recorded.calls.length === 3)
+              controller.abort();
+          },
+        },
+      },
+    );
+    expect(controller.signal.aborted).toBe(true);
+    expect(recorded.calls).toEqual([2, 2, 2]);
+    expect(run.events.at(-1)?.kind).toBe("job-cancelled");
+    expect(run.failedInJobRow).toBe(0);
+    expect(run.vectorsOf("doc-002.txt")).toBe(1);
+    expect(run.vectorsOf("x.txt")).toBe(0);
+  });
+
   it("embeds nothing more once the run is cancelled with documents still waiting", async () => {
     const controller = new AbortController();
     const recorded = recordingAdapter();
