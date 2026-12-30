@@ -568,20 +568,26 @@ const VITEST_CONFIG = /^vitest(?:\.[\w-]+)*\.(?:config|setup)\.[cm]?[jt]s$/u;
 // file with a setup-like basename under src must still face the normal import rules.
 async function packageTestInputs(root, sources) {
   const excluded = new Set(["node_modules", "dist", "build", "out", ".next", "coverage"]);
-  const found = [];
-  for (const source of sources) {
-    const owner = join(source, "..");
-    for (const item of await readdir(owner, { withFileTypes: true })) {
-      const file = join(owner, item.name);
-      if (item.isFile() && isSourceFile(file)) found.push(file);
-      if (item.isDirectory() && item.name !== "src" && !excluded.has(item.name)) {
-        found.push(...(await collectFiles(file, excluded)));
-      }
-    }
-  }
+  const found = await Promise.all(
+    sources.map((source) => ownerTestInputs(join(source, ".."), excluded)),
+  );
   return found
+    .flat()
     .map((file) => ({ file, relativePath: normalizePath(relative(root, file)), onlyGraph: true }))
     .filter(({ relativePath }) => isTestCode(relativePath) || isWorkspaceTestInput(relativePath));
+}
+
+async function ownerTestInputs(owner, excluded) {
+  const items = await readdir(owner, { withFileTypes: true });
+  const found = await Promise.all(
+    items.map(async (item) => {
+      const file = join(owner, item.name);
+      if (item.isFile()) return isSourceFile(file) ? [file] : [];
+      if (!item.isDirectory() || item.name === "src" || excluded.has(item.name)) return [];
+      return collectFiles(file, excluded);
+    }),
+  );
+  return found.flat();
 }
 
 function isWorkspaceTestInput(path) {

@@ -439,7 +439,7 @@ function QuestionRequestForm({
         ))}
         {/* Answer buttons of their own scroll as a list; a form's Send stays in view with its message. */}
         <div className={cx(styles.controls, direct === undefined && styles.cmpDecisionAnswers)}>
-          {closeHeld ? <p role="status">{translate("window.answerRetained")}</p> : null}
+          {closeHeld ? <output>{translate("window.answerRetained")}</output> : null}
           {validationVisible ? <p role="alert">{t("codingWorkbench.questions.required")}</p> : null}
           {direct !== undefined ? null : (
             <button className={styles.button} type="submit" disabled={busy}>
