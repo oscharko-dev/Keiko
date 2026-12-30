@@ -343,6 +343,29 @@ function compareLabels(left: JiraTraceSource, right: JiraTraceSource): ProvenCom
   return compared.has("overlapping") ? "overlapping" : "same";
 }
 
+// A generated id incorporates the document key. Moving the same text to a new pod
+// can change both identifiers, so disjoint ids alone cannot authorize a second create.
+const DERIVED_ID = /^DRV-[A-P]{8}$/u;
+
+function derivedDocuments(source: JiraTraceSource): ReadonlySet<string> | undefined {
+  if (source.references.size === 0) {
+    const derived = [...source.requirements].some(
+      (label) =>
+        label.startsWith(JIRA_REQUIREMENT_LABEL_PREFIX) &&
+        DERIVED_ID.test(label.slice(JIRA_REQUIREMENT_LABEL_PREFIX.length)),
+    );
+    return derived ? source.documents : undefined;
+  }
+  const scopes = new Set<string>();
+  for (const reference of source.references) {
+    const [scope, id] = reference.split(":");
+    if (!DERIVED_ID.test(id?.split("#")[0] ?? "")) continue;
+    if (scope === undefined || scope === "") return new Set();
+    scopes.add(`${JIRA_REQUIREMENT_DOCUMENT_LABEL_PREFIX}${scope}`);
+  }
+  return scopes.size === 0 ? undefined : scopes;
+}
+
 /**
  * Whether two items derive from the same requirements. The canonical references decide, so an alias
  * of one requirement is the same source and a new content revision stays the same source. Labels
@@ -352,7 +375,23 @@ export function compareJiraTraceSources(
   left: JiraTraceSource,
   right: JiraTraceSource,
 ): JiraTraceSourceComparison {
-  if (left.references.size > 0 && right.references.size > 0) return compareReferences(left, right);
+  const compared =
+    left.references.size > 0 && right.references.size > 0
+      ? compareReferences(left, right)
+      : compareAvailableLabels(left, right);
+  if (compared !== "different") return compared;
+  const before = derivedDocuments(left);
+  const after = derivedDocuments(right);
+  if (before === undefined || after === undefined) return compared;
+  return before.size === 1 && after.size === 1 && compareSets(before, after) === "same"
+    ? "different"
+    : "overlapping";
+}
+
+function compareAvailableLabels(
+  left: JiraTraceSource,
+  right: JiraTraceSource,
+): JiraTraceSourceComparison {
   if (left.requirements.size === 0 || right.requirements.size === 0) return "unknown";
   return compareLabels(left, right);
 }

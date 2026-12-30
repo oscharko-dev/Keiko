@@ -142,6 +142,32 @@ describe("compareJiraTraceSources", () => {
     ...values,
   ];
 
+  it("requires review when reindexing changes both document and derived ids", () => {
+    const old = "DRV-ABCDEFGH";
+    const fresh = "DRV-IJKLMNOP";
+    const before = jiraTraceSource(footer(`Reference: a:${old}`), []);
+    const after = jiraTraceSource(footer(`Reference: b:${fresh}`), []);
+    expect(compareJiraTraceSources(before, after)).toBe("overlapping");
+    expect(compareJiraTraceSources(after, before)).toBe("overlapping");
+    const previous = jiraTraceSource(null, labels("keiko-doc-a", `keiko-req-${old}`));
+    const current = jiraTraceSource(null, labels("keiko-doc-b", `keiko-req-${fresh}`));
+    expect(compareJiraTraceSources(previous, current)).toBe("overlapping");
+    expect(compareJiraTraceSources(before, current)).toBe("overlapping");
+    const distinct = jiraTraceSource(footer(`Reference: a:${fresh}`), []);
+    expect(compareJiraTraceSources(before, distinct)).toBe("different");
+  });
+
+  it("checks derived ids against their own document in a multi-document draft", () => {
+    const old = "DRV-ABCDEFGH";
+    const fresh = "DRV-IJKLMNOP";
+    const before = jiraTraceSource(
+      footer("Reference: a:R1", `Reference: b:${old}`),
+      ["keiko-req-R1"],
+    );
+    const after = jiraTraceSource(footer("Reference: a:R2", `Reference: c:${fresh}`), []);
+    expect(compareJiraTraceSources(before, after)).toBe("overlapping");
+  });
+
   it.each([
     ["the same reference", footer("Reference: a:R1"), footer("Reference: a:R1"), "same"],
     ["other documents", footer("Reference: a:R1"), footer("Reference: b:R1"), "different"],
