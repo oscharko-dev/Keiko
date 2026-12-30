@@ -157,6 +157,31 @@ export function wakePresent(
   return user?.id === checkpoint.wakeMessageId && user.text === workbenchWakePrompt(checkpoint);
 }
 
+/** OpenCode can project a child report as a user message. Only the bound session's
+ * own synthetic history may account for extra user entries after the exact wake. */
+export function gatewayMatchesWake(
+  messages: readonly WorkbenchGatewayMessage[],
+  history: NativeHistory,
+  checkpoint: WorkbenchAskHumanCheckpoint,
+): boolean {
+  if (!wakePresent(history, checkpoint)) return false;
+  const users = messages.filter((message) => message.role === "user");
+  const wake = workbenchWakePrompt(checkpoint);
+  const index = users.findLastIndex(({ content }) => content === wake);
+  if (index < 0) return false;
+  const nativeWake = history.findLastIndex((message) => message.type === "user");
+  return users.slice(index + 1).every(({ content }, offset) => {
+    const report = history[nativeWake + offset + 1];
+    const metadata = object(report?.metadata);
+    return (
+      report?.type === "synthetic" &&
+      metadata?.source === "subagent" &&
+      typeof metadata.childID === "string" &&
+      report.text === content
+    );
+  });
+}
+
 export function runningNativeStatus(
   history: NativeHistory,
   checkpoint: WorkbenchAskHumanCheckpoint,
