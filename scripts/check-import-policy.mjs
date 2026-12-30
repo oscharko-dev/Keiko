@@ -3,7 +3,7 @@ import { readdir, stat } from "node:fs/promises";
 import { basename, extname, join, posix, relative, resolve, sep } from "node:path";
 
 import ts from "typescript";
-import { isScopableWorkspace, workspaceGraph } from "./lib/ci-test-selection.mjs";
+import { isScopableWorkspace, isTestCode, workspaceGraph } from "./lib/ci-test-selection.mjs";
 import { collectWorkspacePackages } from "./workspace-graph.mjs";
 
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]);
@@ -549,13 +549,13 @@ async function pathExists(path) {
   return Boolean(await stat(path).catch(() => null));
 }
 
-async function collectFiles(dir) {
+async function collectFiles(dir, excluded = new Set()) {
   if (!(await pathExists(dir))) return [];
   const entries = await readdir(dir, { withFileTypes: true });
   const files = await Promise.all(
     entries.map((entry) => {
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) return collectFiles(path);
+      if (entry.isDirectory()) return excluded.has(entry.name) ? [] : collectFiles(path, excluded);
       return entry.isFile() && isSourceFile(path) ? [path] : [];
     }),
   );
@@ -567,22 +567,27 @@ const VITEST_CONFIG = /^vitest(?:\.[\w-]+)*\.(?:config|setup)\.[cm]?[jt]s$/u;
 // These files sit outside src. Only the graph owns them. In particular a production
 // file with a setup-like basename under src must still face the normal import rules.
 async function packageTestInputs(root, sources) {
+  const excluded = new Set(["node_modules", "dist", "build", "out", ".next", "coverage"]);
   const found = [];
   for (const source of sources) {
     const owner = join(source, "..");
     for (const item of await readdir(owner, { withFileTypes: true })) {
       const file = join(owner, item.name);
-      if (item.isFile() && VITEST_CONFIG.test(item.name)) found.push(file);
-      if (item.isDirectory() && /^(?:__tests__|__test-support__|tests?|test-.+)$/u.test(item.name)) {
-        found.push(...(await collectFiles(file)));
+      if (item.isFile() && isSourceFile(file)) found.push(file);
+      if (item.isDirectory() && item.name !== "src" && !excluded.has(item.name)) {
+        found.push(...(await collectFiles(file, excluded)));
       }
     }
   }
-  return found.map((file) => ({
-    file,
-    relativePath: normalizePath(relative(root, file)),
-    onlyGraph: true,
-  }));
+  return found
+    .map((file) => ({ file, relativePath: normalizePath(relative(root, file)), onlyGraph: true }))
+    .filter(({ relativePath }) => isTestCode(relativePath) || isWorkspaceTestInput(relativePath));
+}
+
+function isWorkspaceTestInput(path) {
+  const [, , name, child] = path.split("/");
+  if (!name) return false;
+  return child ? /^(?:__test-support__|test-.+)$/u.test(name) : VITEST_CONFIG.test(name);
 }
 
 async function collectProductionFiles(root, includeTests) {
@@ -766,12 +771,13 @@ async function scopedWorkspacePolicy(root, files) {
     matchesSpecifier(specifier, path) {
       const consumer = path.split("/")[1];
       if (!consumers.has(consumer)) return false;
-      const name = specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
+      const name = specifier
+        .split("/")
+        .slice(0, specifier.startsWith("@") ? 2 : 1)
+        .join("/");
       const target = names.get(name) ?? relativeWorkspace(specifier, path);
       return (
-        isScopableWorkspace(target) &&
-        target !== consumer &&
-        !consumers.get(target)?.has(consumer)
+        isScopableWorkspace(target) && target !== consumer && !consumers.get(target)?.has(consumer)
       );
     },
   };
@@ -801,7 +807,8 @@ function violationsForFile(input, mode, workspacePolicy) {
   const sourceFile = parseSourceFile(file, input.source);
   const violations = [];
   const config = input.onlyGraph === true && VITEST_CONFIG.test(posix.basename(relativePath));
-  const onlyGraph = input.onlyGraph || (mode === "production" && isProductionTestFile(relativePath));
+  const onlyGraph =
+    input.onlyGraph || (mode === "production" && isProductionTestFile(relativePath));
   for (const entry of collectImportSpecifiers(sourceFile, config, workspacePolicy)) {
     if (workspacePolicy?.matchesSpecifier(entry.specifier, relativePath)) {
       violations.push(violationFor(workspacePolicy, file, relativePath, sourceFile, entry));
@@ -821,10 +828,13 @@ export async function checkArchitectureImportPolicy(root, options = {}) {
   }
 
   const absoluteRoot = resolve(root);
-  const includeTests = mode === "production" && (await pathExists(join(absoluteRoot, "package.json")));
+  const includeTests =
+    mode === "production" && (await pathExists(join(absoluteRoot, "package.json")));
   const inputs = await collectPolicyFiles(absoluteRoot, mode, includeTests);
   const files = inputs.map((input) => ({ ...input, source: readFileSync(input.file, "utf8") }));
-  const workspacePolicy = includeTests ? await scopedWorkspacePolicy(absoluteRoot, files) : undefined;
+  const workspacePolicy = includeTests
+    ? await scopedWorkspacePolicy(absoluteRoot, files)
+    : undefined;
   const violations = [];
 
   for (const input of files) {

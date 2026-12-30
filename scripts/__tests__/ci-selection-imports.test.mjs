@@ -27,7 +27,10 @@ it("blocks test-only consumers a scoped package change would skip", async () => 
   const { root, write } = checkout();
   write("packages/keiko-consumer/src/index.ts", 'export * from "@fixture/ui/subpath";');
   write("packages/keiko-consumer/src/example.test.ts", 'await import(// lazy\n"@fixture/editor");');
-  write("packages/keiko-consumer/src/__tests__/alias.ts", 'require(// helper\n"../../../keiko-ui/src/x")');
+  write(
+    "packages/keiko-consumer/src/__tests__/alias.ts",
+    'require(// helper\n"../../../keiko-ui/src/x")',
+  );
   write(
     "packages/keiko-consumer/vitest.config.ts",
     'const alias = { code: new URL("../keiko-editor/src/index.ts", import.meta.url) };',
@@ -66,4 +69,15 @@ it("accepts development edges, test imports in the selector graph and unrelated 
   write("packages/keiko-consumer/src/other.ts", 'import "@fixture/editor-other";');
   write("packages/keiko-editor/src/local.ts", 'import "./helper";');
   expect(await checkArchitectureImportPolicy(root)).toEqual([]);
+});
+
+it("checks helper folders and root tests recognized by the selector", async () => {
+  const { root, write } = checkout();
+  const test = "packages/keiko-consumer/root.test.ts";
+  const helper = "packages/keiko-consumer/testing/helper.ts";
+  write(test, 'import "./testing/helper"; import(// lazy\n"@fixture/ui");');
+  write(helper, 'import(// deferred\n"@fixture/editor");');
+  write("packages/keiko-consumer/dist/old.test.ts", 'import(// generated\n"@fixture/editor");');
+  const files = (await checkArchitectureImportPolicy(root)).map(({ file }) => file);
+  expect(files).toEqual([test, helper]);
 });
