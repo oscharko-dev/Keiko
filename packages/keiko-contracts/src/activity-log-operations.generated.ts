@@ -52691,7 +52691,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["updated", "not-found", "conflict"],
+        values: ["updated", "not-found", "conflict", "refused"],
       },
     },
     causal: "correlation",

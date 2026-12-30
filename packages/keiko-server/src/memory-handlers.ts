@@ -83,6 +83,8 @@ import {
   embedMemoryText,
   refreshMemoryEmbeddingAfterBodyEdit,
 } from "./memory-embedding.js";
+import { memoryTextCaptureRejectionReason } from "@oscharko-dev/keiko-memory-capture";
+import { memoryCapturePolicyForDeps } from "./memory-capture-policy.js";
 import { supersedeMemoryFact } from "./memory-learned-facts.js";
 import { readJsonRequestBodyOutcome, type JsonRequestBodyOutcome } from "./bounded-request-body.js";
 import { processServerLogSink, processServerLogSinkFor } from "./process-log-sink.js";
@@ -176,7 +178,7 @@ const MEMORY_EDIT_SETTLED = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["updated", "not-found", "conflict"],
+      values: ["updated", "not-found", "conflict", "refused"],
     },
   },
   causal: "correlation",
@@ -190,7 +192,7 @@ const MEMORY_EDIT_SETTLED = defineActivityLogOperation({
 function logMemoryEditSettlement(
   ctx: RouteContext,
   attemptCount: number,
-  outcome: "updated" | "not-found" | "conflict",
+  outcome: "updated" | "not-found" | "conflict" | "refused",
 ): void {
   getServerLogger().info(() =>
     activityLogEvent(
@@ -1203,11 +1205,30 @@ async function readMemoryBodyRequest(
   return { vault, id, body: outcome.value };
 }
 
-async function readEditRouteInput(ctx: RouteContext): Promise<EditInput | RouteResult> {
+function admittedMemoryEdit(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  body: Record<string, unknown>,
+): EditInput | RouteResult {
+  const input = parseEditInput(body);
+  if (isRouteResult(input)) return input;
+  const policy = memoryCapturePolicyForDeps(deps);
+  const fields = [input.newBody ?? "", ...(input.tags ?? [])];
+  if (fields.some((text) => memoryTextCaptureRejectionReason(text, policy) !== null)) {
+    logMemoryEditSettlement(ctx, 0, "refused");
+    return { status: 400, body: errorBody("BAD_REQUEST", "Memory policy refused this edit.") };
+  }
+  return input;
+}
+
+async function readEditRouteInput(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<EditInput | RouteResult> {
   const outcome = await readJsonBody(ctx.req, ctx.correlationId);
   if (outcome.kind === "rejected") return outcome.response;
   const body = outcome.value;
-  return parseEditInput(body);
+  return admittedMemoryEdit(ctx, deps, body);
 }
 
 function updateEditedMemory(
@@ -1299,7 +1320,7 @@ export async function handleEditMemory(
 
   const id = memoryIdFromParams(ctx);
   if (isRouteResult(id)) return id;
-  const input = await readEditRouteInput(ctx);
+  const input = await readEditRouteInput(ctx, deps);
   if (isRouteResult(input)) return input;
 
   try {
@@ -1412,7 +1433,7 @@ export async function handleCorrectMemory(
   const request = await readMemoryBodyRequest(ctx, deps);
   if (isRouteResult(request)) return request;
   const { vault, id, body } = request;
-  const input = parseEditInput(body);
+  const input = admittedMemoryEdit(ctx, deps, body);
   if (isRouteResult(input)) return input;
   const existing = vault.getMemory(id);
   if (existing === undefined)
