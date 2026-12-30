@@ -1219,3 +1219,27 @@ A verification run whose packages could not be installed or used (`registry-*`,
 - [Coding Workbench run blocked inside a task workspace](./coding-workbench-task-workspace-run-blocked.md) — every edit refused as out of scope, or every verification failing as `WORKSPACE_TRUST_REQUIRED`/`PROJECT_NOT_FOUND`, inside a managed task worktree; the 2026-09-03 repair and the gateway readiness step. Also: binding a trusted repository failing `PROVISIONING_FAILED` after the worktree was created (script-trust derivation refused the managed root, 2026-09-10), and a run failing `runtime-failed` on its first large edit because the durable history gate refused the sidecar's record of a legitimate changeset (2026-09-10); every `keiko_verification` failing with `PathDeniedError` because the raw status reader's filesystem helpers asked the plain port for a managed worktree below `.keiko` (2026-09-10); every verification failing with a bare `Error` because the repository tracks `.idea/` and the raw status reader treated a deny-listed path as an incomplete snapshot (2026-09-10); a run failing on its first turn after three `invalid-shape` rejections of one tool call because the gateway's correction never named the missing required properties (2026-09-10); and a run ending as `cancelled` that nobody stopped, because the server process shut down under it and the activity log recorded only the shapes that left behind (2026-09-10); and a run ending as failed with `edits-blocked` or `edit-retries-exhausted` after its governed edits were refused with the same reason several times in a row (#3873).
 
 For new entries, follow the [troubleshooting entry template](./_template.md).
+
+### Knowledge Pods take longer to open after an update
+
+**Symptom**
+
+The first start after an update takes longer on a computer with many indexed passages.
+
+**Root Cause**
+
+Upgrading a store older than schema 36 builds a lookup index over the stored vectors. The time
+depends on the number of passages and disk speed. Keiko 1.7.2 and earlier refuse the upgraded
+store. Each later schema upgrade also requires a binary that understands that version.
+
+**Diagnostic Steps**
+
+Look for `knowledge.store.migrated` in the Activity Log. `vectorIndexBuilt` identifies an upgrade
+that included this index and `durationMs` measures the entire upgrade through commit.
+A second normal open skips that work.
+
+**Resolution**
+
+Allow the first open to finish. Before updating, stop Keiko and back up the complete data
+directory. To roll back, stop Keiko and restore that pre-update copy and its matching key
+material before starting the matching older version. Keep the upgraded copy separate.

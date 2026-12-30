@@ -331,7 +331,27 @@ function applyMigrationGroup(db: DatabaseSync, group: MigrationGroup): void {
   }
 }
 
-function runMigrations(db: DatabaseSync): void {
+const KNOWLEDGE_STORE_MIGRATED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "knowledge.store.migrated",
+  category: "diagnostic",
+  owner: "keiko-local-knowledge",
+  emitter: "store.runMigrations",
+  fields: {
+    fromVersion: { type: "integer", dataClass: "count", required: true },
+    toVersion: { type: "integer", dataClass: "count", required: true },
+    vectorIndexBuilt: { type: "boolean", dataClass: "closed-enum", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["knowledge-store-migration"],
+  proofIds: ["knowledge.store.migrated.upgrade"],
+  releaseImpact: "patch",
+});
+
+function runMigrations(db: DatabaseSync, logSink?: KnowledgeLogSink): void {
   const start = currentUserVersion(db);
   if (start > LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION) {
     throw new KnowledgeStoreError(
@@ -342,6 +362,7 @@ function runMigrations(db: DatabaseSync): void {
   }
   const pending = KNOWLEDGE_CAPSULE_MIGRATIONS.filter((m) => m.version > start);
   if (pending.length === 0) return;
+  const started = performance.now();
   try {
     for (const group of groupPendingMigrations(pending)) {
       applyMigrationGroup(db, group);
@@ -350,6 +371,25 @@ function runMigrations(db: DatabaseSync): void {
     throw new KnowledgeStoreError(
       `Failed to apply knowledge-capsule migration (start=${String(start)})`,
       { cause: error },
+    );
+  }
+  // Only an existing store has data to upgrade. Include the commit time of every pending group.
+  if (start > 0) {
+    emitKnowledgeLogEvent(
+      logSink,
+      activityLogEvent(
+        KNOWLEDGE_STORE_MIGRATED_OPERATION,
+        {
+          level: "info",
+          correlationId: randomUUID(),
+          durationMs: Math.round(performance.now() - started),
+        },
+        {
+          fromVersion: start,
+          toVersion: LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION,
+          vectorIndexBuilt: start < 36,
+        },
+      ),
     );
   }
 }
@@ -496,7 +536,7 @@ function tryOpenAndMigrate(dbPath: string, logSink?: KnowledgeLogSink): OpenAtte
         ),
       };
     }
-    runMigrations(db);
+    runMigrations(db, logSink);
     if (!expectedTablesPresent(db)) {
       db.close();
       return {

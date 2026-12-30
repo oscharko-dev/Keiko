@@ -56,6 +56,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "knowledge-store-migration",
+    requiredProductSurfaces: ["keiko-local-knowledge"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["knowledge.store.migrated"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["knowledge.store.migrated"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["knowledge.store.migrated"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["knowledge.store.migrated"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "github-everyday-operation",
     requiredProductSurfaces: ["keiko-connector-runtime"],
     requiredLifecycleOperations: {

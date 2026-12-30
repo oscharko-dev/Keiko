@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 469,
-  "completeClassCount": 469,
+  "supportedClassCount": 470,
+  "completeClassCount": 470,
   "completeness": "complete",
   "classes": [
     {
@@ -50958,6 +50958,68 @@
             "causeChain": false
           },
           "proofIds": ["knowledge.store.encryption-rejected.mode"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "knowledge-store-migration",
+      "requirementContract": "knowledge-store-migration",
+      "productSurfaces": ["keiko-local-knowledge"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["knowledge.store.migrated"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "knowledge.store.migrated",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["knowledge.store.migrated"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "knowledge.store.migrated",
+          "owner": "keiko-local-knowledge",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "fromVersion",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "toVersion",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "vectorIndexBuilt",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["knowledge.store.migrated.upgrade"],
           "replayReferences": [],
           "missingObligations": []
         }

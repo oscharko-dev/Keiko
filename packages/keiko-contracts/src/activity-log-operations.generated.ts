@@ -51023,6 +51023,47 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "knowledge.store.migrated",
+    category: "diagnostic",
+    owner: "keiko-local-knowledge",
+    emitter: "store.runMigrations",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      fromVersion: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      toVersion: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      vectorIndexBuilt: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["knowledge-store-migration"],
+    proofIds: ["knowledge.store.migrated.upgrade"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "knowledge.store.quarantined",
     category: "diagnostic",
     owner: "keiko-local-knowledge",

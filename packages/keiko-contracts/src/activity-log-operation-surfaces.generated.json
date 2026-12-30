@@ -665,6 +665,7 @@
   "knowledge.requirement-trace.applied": "memory-knowledge",
   "knowledge.requirements.read": "memory-knowledge",
   "knowledge.store.encryption-rejected": "memory-knowledge",
+  "knowledge.store.migrated": "memory-knowledge",
   "knowledge.store.quarantined": "memory-knowledge",
   "knowledge.store.search-model-record-repair": "memory-knowledge",
   "local-knowledge.source.confirmation-required": "memory-knowledge",

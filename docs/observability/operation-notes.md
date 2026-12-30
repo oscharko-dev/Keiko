@@ -3600,3 +3600,9 @@ when the request is settled and the live run can collect it, and `delivered` whe
 observes a provider dispatch for the matching completed native tool result. The request id links these states to
 `ask-human.request` in the support timeline. The lines include the correlation id and carry no
 question, reference, answer, native history, or credential.
+
+### Knowledge store upgrade
+
+`knowledge.store.migrated` records the previous and committed schema versions, elapsed time in
+milliseconds and whether the upgrade included the v36 vector index. Its correlation identifies the
+upgrade. Fresh installs and subsequent opens at the current version have no upgrade to report.
