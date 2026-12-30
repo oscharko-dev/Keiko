@@ -675,6 +675,18 @@ describe("selectGroundedEvidenceAtoms", () => {
     expect(selected[0]?.provenance.tool).toBe("discovered-symbol-definition");
   });
 
+  it("retains the semantic warning when an identical range has a stronger literal hit", () => {
+    const literal = atom("src/a.ts", 1, 23);
+    const related: EvidenceAtom = {
+      ...atom("src/a.ts", 0.5, 23, 23, "related"),
+      provenance: { ...literal.provenance, kind: "semantic-search", tool: "repo.semanticSearch" },
+    };
+    const selected = selectGroundedEvidenceAtoms([related, literal], new Set(["src/a.ts"]), "scope");
+    expect(selected).toEqual([
+      { ...literal, provenance: { ...literal.provenance, includesSemanticContext: true } },
+    ]);
+  });
+
   it("preserves the exact line range returned by semantic retrieval", () => {
     const semantic = {
       ...atom("src/target.ts", 0.9, 42, 42, "semantic"),

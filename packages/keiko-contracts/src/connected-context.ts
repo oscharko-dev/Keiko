@@ -83,6 +83,16 @@ export interface EvidenceAtomProvenance {
   readonly kind: EvidenceAtomProvenanceKind;
   readonly tool: string;
   readonly queryFingerprint: string;
+  /** A shared excerpt also covers a semantic hit, even when another lookup owns the body. */
+  readonly includesSemanticContext?: true;
+}
+
+export function hasSemanticContext(provenance: EvidenceAtomProvenance): boolean {
+  return (
+    provenance.includesSemanticContext === true ||
+    provenance.kind === "semantic-search" ||
+    provenance.tool.startsWith("repo.semanticSearch:")
+  );
 }
 
 export type EvidenceEdgeKind =
@@ -917,6 +927,11 @@ function validateEvidenceProvenance(provenance: unknown, reasons: string[]): voi
     reasons.push("atom.provenance missing");
     return;
   }
+  pushIf(
+    reasons,
+    provenance.includesSemanticContext !== undefined && provenance.includesSemanticContext !== true,
+    "atom.provenance.includesSemanticContext invalid",
+  );
   pushIf(
     reasons,
     !EVIDENCE_ATOM_PROVENANCE_KINDS.includes(provenance.kind as EvidenceAtomProvenanceKind),
