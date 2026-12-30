@@ -154,15 +154,16 @@ describe("a change between the approval and the remote effect", () => {
     GIT_FIXTURE_TIMEOUT_MS,
   );
 
-  it(
-    "keeps the first error as evidence when the approval expired beside it",
-    async () => {
+  it.each(["approval-invalid", "authority-denied"] as const)(
+    "keeps the first error as evidence alongside %s",
+    async (reason) => {
       const proposal = await fixture.service.proposePush();
       duringExecutionRead(1, () => {
-        fixture.now += 24 * 60 * 60 * 1000;
+        if (reason === "authority-denied") fixture.live = false;
+        else fixture.now += 24 * 60 * 60 * 1000;
         throw new TypeError("target read failed");
       });
-      expect(await execute(proposal)).toMatchObject({ record: { reason: "approval-invalid" } });
+      expect(await execute(proposal)).toMatchObject({ record: { reason } });
       const chains = fixture.events.map((event) => JSON.stringify(event.extra?.causeChain ?? ""));
       expect(chains.some((chain) => chain.includes("TypeError"))).toBe(true);
       expect(fixture.pushCount).toBe(0);

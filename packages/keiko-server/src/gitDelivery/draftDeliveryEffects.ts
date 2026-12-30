@@ -76,7 +76,7 @@ function liveAttempt(effect: EffectContext): boolean {
 }
 
 function assertCurrentAttempt(effect: EffectContext, cause?: unknown): void {
-  assertDraftAuthority(effect.context);
+  assertDraftAuthority(effect.context, cause);
   if (!currentCheckout(effect))
     throw new DraftDeliveryFailure("remote-drift", undefined, { cause });
   if (!liveAttempt(effect))
