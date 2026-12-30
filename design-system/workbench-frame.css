@@ -265,8 +265,17 @@
   align-items: center;
   color: var(--fg-muted);
 }
+.wf-plan .s > .ico {
+  flex: 0 0 14px;
+}
+.wf-plan .s > .c-todo {
+  width: 10px;
+  height: 10px;
+  margin: 0 2px;
+  border-color: currentColor;
+}
 .wf-plan .s.done {
-  color: var(--fg-faint);
+  color: var(--fg-muted);
   text-decoration: line-through;
   text-decoration-color: var(--line-strong);
 }
