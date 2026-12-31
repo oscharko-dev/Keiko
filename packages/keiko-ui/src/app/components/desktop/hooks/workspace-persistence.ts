@@ -1055,12 +1055,18 @@ function persistableConfigKeys(type: WindowType): ReadonlySet<string> {
 }
 
 // A missing root cannot establish that the window never left the person's own checkout.
-function lostWorkPlace(cfg: Record<string, unknown>, saved: AppWindow["cfg"]): boolean {
-  return ["followedWorktreeRoots", "openWorkRoots", "localWorkRoots"].some((key) => {
+function dropUnprovenWorkPlaces(
+  type: WindowType,
+  cfg: Record<string, unknown>,
+  saved: AppWindow["cfg"],
+): void {
+  if (type !== "coding") return;
+  const lost = ["followedWorktreeRoots", "openWorkRoots", "localWorkRoots"].some((key) => {
     const original = cfg[key];
     const roots = saved[key];
     return Array.isArray(original) && (!Array.isArray(roots) || roots.length !== original.length);
   });
+  if (lost) delete saved["workPlacesRecorded"];
 }
 
 function sanitizeCfgForPersistence(type: WindowType, cfg: unknown): AppWindow["cfg"] {
@@ -1079,7 +1085,7 @@ function sanitizeCfgForPersistence(type: WindowType, cfg: unknown): AppWindow["c
     if (out["projectPathPrivacy"] === "omit") delete out["projectPath"];
     dropPlaceholderProjectPath(cfg, out);
   }
-  if (type === "coding" && lostWorkPlace(cfg, out)) delete out["workPlacesRecorded"];
+  dropUnprovenWorkPlaces(type, cfg, out);
   blockInvalidChatCreationModel(type, cfg, out);
   return out;
 }

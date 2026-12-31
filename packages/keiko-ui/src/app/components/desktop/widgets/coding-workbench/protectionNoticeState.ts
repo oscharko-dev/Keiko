@@ -31,9 +31,13 @@ function publish(next: NoticeState): void {
   for (const listener of listeners) listener();
 }
 
+// Dispatch a fresh dismissal before the page can unload. Only retry after checking the start.
+function isFreshDismissal(): boolean {
+  return unsaved && !lost && programStart !== undefined;
+}
+
 async function settle(): Promise<void> {
-  // Dispatch a fresh dismissal before the page can unload. Only retry after checking the start.
-  if (unsaved && !lost && programStart !== undefined) {
+  if (isFreshDismissal()) {
     await closeProtectionNotice();
     unsaved = false;
     return;

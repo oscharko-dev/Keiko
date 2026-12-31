@@ -6,8 +6,6 @@
 
 .controls {
   display: flex;
-  min-height: 0;
-  overflow-y: auto;
   flex-direction: column;
   gap: 10px;
   padding: 10px;

@@ -282,12 +282,12 @@ describe("the first start after an older Keiko", () => {
       const instances = buildWorkspaceInstanceStoreOverDatabase(db);
       instances.upsert(instance(LOCAL, root, "local"));
       const store = buildActiveWorkspacePointerStoreOverDatabase(db, 1);
-      expect(() => store.assertOwnFolder?.(root, false)).toThrow(
-        expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }),
-      );
-      expect(() => select(store, LOCAL)).toThrow(
-        expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }),
-      );
+      expect(() => {
+        store.assertOwnFolder?.(root, false);
+      }).toThrow(expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }));
+      expect(() => {
+        select(store, LOCAL);
+      }).toThrow(expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }));
       expect(store.get()).toBeUndefined();
       select(store, LOCAL, true);
       select(store, LOCAL);
