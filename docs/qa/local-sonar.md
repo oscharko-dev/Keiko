@@ -34,7 +34,7 @@ red on a finding and says "not measured", without turning red, when the analyzer
 
 `npm run check:before-push` judges the shell rules `shelldre:S7688`, `S7679` and `S131` on every
 changed shell script itself (`scripts/lib/shell-rules.mjs`). It names each changed script that reads
-arguments or the environment and reaches files or programs: no local run measures its taint rules.
+arguments or the environment and reaches files or programs: no local run measures its taint rules. That note does not turn the check red.
 
 It asks SonarCloud nothing: an analysis without coverage is published on the pull request as passed
 with 0.0 % coverage (ADR-0131, amended 2026-12-25). The job is not part of the required `ci` result

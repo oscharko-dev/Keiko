@@ -111,6 +111,39 @@ describe("the shell rules SonarCloud applies", () => {
     expect(result).toMatchObject({ code: 1, output: expect.stringContaining(`${rule} a.sh:`) });
   });
 
+  it.each([
+    ["a comment that names a here-document", "# form: cat <<EOF"],
+    ["a here-string", "grep -q x <<<literal"],
+    ["a shift in arithmetic", "x=$((1<<n))"],
+    ["text that names a here-document", 'echo "use <<EOF to start"'],
+  ])("is not blinded by %s", (_case, line) => {
+    const result = judge({ "a.sh": bash(line, "[ -f a ]") });
+    expect(result.output).toBe("shelldre:S7688 a.sh:3");
+  });
+
+  it.each([
+    ["shelldre:S7679", bash("f()", "{", '  echo "$1"', "}")],
+    ["shelldre:S7679", bash("function f {", '  echo "$1"', "}")],
+    ["shelldre:S7679", bash("f() (", '  echo "$1"', ")")],
+    ["shelldre:S7688", bash("if x; then [ -f a ]; fi")],
+    ["shelldre:S7688", bash("while x; do [ -f a ]; done")],
+    ["shelldre:S7688", bash("{ [ -f a ]; }")],
+  ])("reports %s in an ordinary form", (rule, script) => {
+    expect(judge({ "a.sh": script }).output).toContain(rule);
+  });
+
+  it("reads quoted text and a marked line as no finding", () => {
+    const script = bash(
+      "f() {",
+      "  awk '{ print $1 }' file",
+      '  echo "[ not a test ]"',
+      "}",
+      'echo "$1"',
+      "[ -f a ] || exit 1 # NOSONAR",
+    );
+    expect(judge({ "a.sh": script })).toMatchObject({ code: 0 });
+  });
+
   it("accepts the forms SonarCloud accepts", () => {
     const script = bash(
       '[[ -n "$tag" ]] || exit 1',

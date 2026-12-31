@@ -516,8 +516,9 @@ function runPushGates(base, git, { cwd }, failed) {
     }
   }
   const dataFlow = dataFlowUnchecked({ cwd, files });
-  if (dataFlow !== undefined) unavailable.push(dataFlow);
-  return { unavailable };
+  // No machine can measure them, so this is named under NOT RUN and does not turn the run red.
+  if (dataFlow !== undefined) console.log(`⚠ ${dataFlow}`);
+  return { unavailable, unmeasured: dataFlow };
 }
 
 /** The complete set of workflows, including those with no PR trigger, can affect the scan. */
@@ -557,7 +558,14 @@ function printSteps(steps = []) {
 }
 
 function printPlan({ run, leftOut, steps }, { reading, others, marked }, { suites, untested }) {
-  for (const own of [REVIEW_RECORD, SECRET_SCAN, WORKFLOW_SCAN, ANALYZER_GATE, LINT_GATE]) {
+  for (const own of [
+    REVIEW_RECORD,
+    SECRET_SCAN,
+    WORKFLOW_SCAN,
+    ANALYZER_GATE,
+    LINT_GATE,
+    SHELL_GATE,
+  ]) {
     console.log(`run       ${own}`);
   }
   for (const command of [...PREPARATION, ...run]) console.log(`run       ${command}`);
@@ -635,13 +643,14 @@ function emptyPlan({ run }) {
 }
 
 /** What GitHub runs and this did not, so that a green result is never read as more than it is. */
-function notRun({ leftOut, affected, untested }) {
+function notRun({ leftOut, affected, untested, unmeasured }) {
   const rest = affected.total - affected.packages.length;
   const guards = GUARD_FOLDERS.join(", ");
   return [
     `the tests under tests/ outside ${guards}`,
     `of the tests in ${guards}, those that use programs or sockets`,
     untested,
+    unmeasured,
     rest > 0
       ? `the tests of the other packages (${String(rest)} of ${String(affected.total)}), ` +
         "which do not depend on what changed and were not seen to read it"
@@ -887,8 +896,8 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   const expected = [tests.reading, tests.marked, tests.others].some((files) => files.length > 0);
   const { leftOut } = planned;
   const unavailable = [scanned.unavailable, ...gates.unavailable].filter(Boolean);
-  const result = { leftOut, unchecked, expected, affected, untested, elsewhere, unavailable };
-  return conclude(failed, result);
+  const found = { leftOut, unchecked, expected, affected, untested, elsewhere };
+  return conclude(failed, { ...gates, ...found, unavailable });
 }
 
 if (startedDirectly(import.meta.url)) {
