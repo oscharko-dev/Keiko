@@ -175,7 +175,7 @@ export const DE_MESSAGES = {
   "shell.command.redo.panelOnly": "Wiederherstellen (nur Panel-Änderungen)",
   "workspace.selection.none": "Keine Arbeitsbereichsfenster ausgewählt",
   "workspace.binding.restoreVerificationFailed":
-    "Der aktive Task-Workspace hat die erneute Verifizierung nicht bestanden. Binden Sie ihn neu, bevor Sie einen Coding-Lauf starten.",
+    "Der aktive Task-Workspace hat die erneute Verifizierung nicht bestanden. Binde ihn neu, bevor du einen Coding-Lauf startest.",
   "workspace.binding.folderSettlementFailed":
     "Keiko konnte die Ordnerauswahl nicht prüfen. Prüfe den Arbeitsbereich erneut.",
   "workspace.binding.provisionFailed":
@@ -197,9 +197,9 @@ export const DE_MESSAGES = {
     "{count} ausgewählte Fenster übersprungen (nicht duplizierbar)",
   "workspace.clipboard.overflow.one": "1 weiteres Fenster passte nicht in diese Kopie",
   "workspace.clipboard.overflow.many": "{count} weitere Fenster passten nicht in diese Kopie",
-  "workspace.clipboard.noSelection": "Wählen Sie zuerst ein oder mehrere Fenster aus",
+  "workspace.clipboard.noSelection": "Wähle zuerst ein oder mehrere Fenster aus",
   "workspace.clipboard.nothingToPaste":
-    "Nichts zum Einfügen — kopieren oder schneiden Sie zuerst Fenster aus",
+    "Nichts zum Einfügen — kopiere oder schneide zuerst Fenster aus",
   "workspace.clipboard.workspaceFull": "Der Arbeitsbereich hat keinen Platz für weitere Fenster",
   "workspace.clipboard.noneEligible":
     "Die ausgewählten Fenster können nicht dupliziert werden — Chat- und Einzelinstanz-Fenster sind ausgenommen",
@@ -603,9 +603,9 @@ export const DE_MESSAGES = {
   "permControl.askEveryAction": "Jede Aktion nachfragen",
   "permControl.fullAccess": "Vollzugriff",
   "permControl.noteKeiko":
-    "Standardmäßig keine Rechte. Im manuellen Modus genehmigen Sie; im autonomen Modus steuert Keiko nach Richtlinie.",
+    "Standardmäßig keine Rechte. Im manuellen Modus genehmigst du; im autonomen Modus steuert Keiko nach Richtlinie.",
   "permControl.noteLegacyFull": "Älterer Modus: Der Agent handelt ohne Rückfrage.",
-  "permControl.noteLegacyAsk": "Älterer Modus: Sie genehmigen jede privilegierte Aktion.",
+  "permControl.noteLegacyAsk": "Älterer Modus: Du genehmigst jede privilegierte Aktion.",
 } satisfies MessageCatalog;
 
 export { germanServerMessage } from "./i18n-messages.server.de";

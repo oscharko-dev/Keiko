@@ -125,7 +125,7 @@ async function browserAnswer(
     });
     expect(failed.status).toBe(500);
     const notice = await failed.text();
-    expect(notice).toContain("Prüfen Sie vor dem nächsten Versuch das lokale Activity Log.");
+    expect(notice).toContain("Prüfe vor dem nächsten Versuch das lokale Activity Log.");
     expect(notice).not.toContain("Synthetic persistence failure");
     await expect(store.listOpen("standalone")).resolves.toHaveLength(1);
   } finally {

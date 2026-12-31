@@ -36,15 +36,15 @@ const en = {
 
 const de: typeof en = {
   title: "Ask Human",
-  needsYou: "Das Modell braucht Informationen, die Sie beschaffen können",
+  needsYou: "Das Modell braucht Informationen, die du beschaffen kannst",
   why: "Warum die Information nötig ist",
-  reference: "Wo Sie suchen können",
+  reference: "Wo du suchen kannst",
   asker: "Fragender Client",
   answer: "Information einfügen",
   material: "Weiteren Text hinzufügen",
   materialTitle: "Titel (optional)",
   materialText: "Zusätzlicher Text",
-  credentials: "Geben Sie keine Passwörter, Schlüssel oder Tokens ein.",
+  credentials: "Gib keine Passwörter, Schlüssel oder Tokens ein.",
   send: "Information senden",
   decline: "Verweigern",
   stop: "In diesem Lauf nicht mehr fragen",
@@ -52,13 +52,13 @@ const de: typeof en = {
   sent: "Information gesendet.",
   refused: "Information verweigert.",
   stopped: "In diesem Lauf werden keine weiteren Informationen angefragt.",
-  invalid: "Prüfen Sie Ihre Eingabe und versuchen Sie es erneut.",
+  invalid: "Prüfe deine Eingabe und versuche es erneut.",
   invalidMaterial:
-    "Fügen Sie kürzeren Klartext ein oder vereinfachen Sie den optionalen Titel und versuchen Sie es erneut.",
-  oversized: "Kürzen Sie den Text und versuchen Sie es erneut.",
-  usedLink: "Öffnen Sie einen neuen Link aus der Ask-Human-Liste im Terminal.",
+    "Füge kürzeren Klartext ein oder vereinfache den optionalen Titel und versuche es erneut.",
+  oversized: "Kürze den Text und versuche es erneut.",
+  usedLink: "Öffne einen neuen Link aus der Ask-Human-Liste im Terminal.",
   failed:
-    "Ask Human konnte die Anfrage nicht abschließen. Prüfen Sie vor dem nächsten Versuch das lokale Activity Log.",
+    "Ask Human konnte die Anfrage nicht abschließen. Prüfe vor dem nächsten Versuch das lokale Activity Log.",
   kinds: {
     needs_internet: "Information aus dem Internet",
     needs_source: "Information aus einer Quelle",

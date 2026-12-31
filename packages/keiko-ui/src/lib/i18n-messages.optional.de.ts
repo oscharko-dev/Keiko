@@ -993,7 +993,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Diese Datei ist aus Sicherheitsgründen von der Leseoberfläche ausgeschlossen (entspricht einem Sperrmuster wie .env, *.pem, node_modules, .git, …).",
   "filePreview.searchableDocument":
     "Ist der Ordner dieser {format}-Datei mit einem Chat verbunden, kann Keiko ihren Text lesen und durchsuchen. Verschlüsselte Dokumente und gescannte Seiten ohne Textebene lassen sich nicht lesen. Für dieses Format ist hier keine Inline-Vorschau verfügbar.",
-  "filePreview.error.loadFailed": "Die Datei konnte nicht geladen werden. Versuchen Sie es erneut.",
+  "filePreview.error.loadFailed": "Die Datei konnte nicht geladen werden. Versuche es erneut.",
   "filePreview.error.unreadable": "Diese Datei kann nicht gelesen werden.",
   "filePreview.binary.tooLarge": "Vorschau deaktiviert, da diese Datei {maxBytes} überschreitet.",
   "filePreview.binary.unsupported":
@@ -3613,7 +3613,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Entwurf hat sich geändert, seit du ihn geprüft hast. Deshalb wurde nichts geändert. Prüfe den aktuellen Entwurf und gib ihn erneut frei.",
   "chat.jira.outcome.draftRefusal.connection-changed":
     "Die Jira-Verbindung hat sich geändert, seit dieser Entwurf erstellt wurde. Deshalb wurde nichts geändert. Erstelle den Entwurf erneut für das aktuelle Jira.",
-  "chat.jira.outcome.itemUnlisted": "Eintrag, der nicht in Ihrer Anfrage stand",
+  "chat.jira.outcome.itemUnlisted": "Eintrag, der nicht in deiner Anfrage stand",
   "chat.jira.outcome.more": "und {count} weitere",
   "chat.jira.outcome.newTab": "(öffnet Jira in einem neuen Tab)",
   "chat.jira.outcome.validation.required-field": "Ein Pflichtfeld in Jira fehlte.",
@@ -4089,18 +4089,18 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.skills.jira.openProposal": "Im Editor öffnen",
   "editor.empty.title": "Projekt öffnen",
   "editor.empty.description":
-    "Wählen Sie einen Projektordner aus, um mit der Bearbeitung zu beginnen. Der Editor arbeitet innerhalb des ausgewählten Workspace-Stammverzeichnisses.",
+    "Wähle einen Projektordner aus, um mit der Bearbeitung zu beginnen. Der Editor arbeitet innerhalb des ausgewählten Workspace-Stammverzeichnisses.",
   "editor.empty.selectFolder": "Ordner auswählen…",
   "editor.empty.open": "Öffnen",
   "editor.empty.pathLabel": "Pfad zum Projektordner",
   "editor.empty.pickerTitle": "Projektordner auswählen",
-  "editor.empty.dialogBusy": "Ein nativer Dialog ist bereits geöffnet. Schließen Sie ihn zuerst.",
+  "editor.empty.dialogBusy": "Ein nativer Dialog ist bereits geöffnet. Schließe ihn zuerst.",
   "editor.empty.pickerUnsupported":
-    "Die native Ordnerauswahl ist auf dieser Plattform nicht verfügbar. Geben Sie unten einen Pfad ein.",
+    "Die native Ordnerauswahl ist auf dieser Plattform nicht verfügbar. Gib unten einen Pfad ein.",
   "editor.empty.connectionFailed":
-    "Das Projekt konnte nicht verbunden werden. Prüfen Sie den Ordner und versuchen Sie es erneut.",
+    "Das Projekt konnte nicht verbunden werden. Prüfe den Ordner und versuche es erneut.",
   "editor.empty.workspaceUnavailable":
-    "Die gespeicherte Workspace-Identität ist nicht mehr aktuell. Entfernen Sie den veralteten Projekteintrag, bevor Sie diesen Ordner erneut verbinden.",
+    "Die gespeicherte Workspace-Identität ist nicht mehr aktuell. Entferne den veralteten Projekteintrag, bevor du diesen Ordner erneut verbindest.",
   "editor.runtime.chooseFile":
     "Wähle im Projektbaum eine Datei aus, um mit der Bearbeitung zu beginnen.",
   "editor.runtime.watchRefresh": "Dateiliste aktualisieren.",
@@ -4112,7 +4112,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.actions.reload": "Neu laden",
   "editor.fileHistory.open": "Dateiverlauf öffnen",
   "editor.fileHistory.dirtyConflict":
-    "Nicht gespeicherte Änderungen verhindern die Wiederherstellung. Speichern oder verwerfen Sie den aktuellen Puffer zuerst.",
+    "Nicht gespeicherte Änderungen verhindern die Wiederherstellung. Speichere oder verwirf den aktuellen Puffer zuerst.",
   "editor.localHistoryProtection.savedBrief": "Gespeichert. Dateiverlauf nicht verfügbar.",
   "editor.localHistoryProtection.suppressedBrief": "Ohne Eintrag im Dateiverlauf gespeichert.",
   "editor.outline.kind.file": "Datei",
@@ -4152,11 +4152,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.localHistoryProtection.savedUnprotected":
     "Die Datei wurde gespeichert, aber der lokale Verlauf konnte diese Version nicht schützen.",
   "editor.localHistoryProtection.workspaceUnavailable":
-    "Verbinden Sie dieses Projekt erneut. Bearbeiten und speichern Sie die Datei danach noch einmal.",
+    "Verbinde dieses Projekt erneut. Bearbeite und speichere die Datei danach noch einmal.",
   "editor.localHistoryProtection.filesystemIdentityUnsupported":
-    "Verschieben Sie dieses Projekt auf ein Dateisystem mit stabiler Dateiidentität, bevor Sie sich auf den lokalen Verlauf verlassen.",
+    "Verschiebe dieses Projekt auf ein Dateisystem mit stabiler Dateiidentität, bevor du dich auf den lokalen Verlauf verlässt.",
   "editor.localHistoryProtection.historyUnavailable":
-    "Speichern Sie erneut, sobald der lokale Verlauf verfügbar ist.",
+    "Speichere erneut, sobald der lokale Verlauf verfügbar ist.",
   "editor.localHistoryProtection.suppressedSecretDetected":
     "Dieser Speichervorgang wurde nicht als Wiederherstellungspunkt gesichert: Der Inhalt scheint ein Secret zu enthalten. Die Wiederherstellung über den lokalen Verlauf ist für diesen Speichervorgang nicht verfügbar.",
   "editor.localHistoryProtection.diagnosticReference": "Diagnosereferenz: {correlationId}",
@@ -4899,14 +4899,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.error.noRepository": "Wähle zuerst ein Repository aus.",
   "promptEnhancer.error.cancelled": "Anfrage abgebrochen.",
   "promptEnhancer.error.failed":
-    "Die Prompt-Verbesserung ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
-  "promptEnhancer.error.enterDraft": "Geben Sie einen Prompt-Entwurf zur Verbesserung ein.",
+    "Die Prompt-Verbesserung ist fehlgeschlagen. Bitte versuche es erneut.",
+  "promptEnhancer.error.enterDraft": "Gib einen Prompt-Entwurf zur Verbesserung ein.",
   "promptEnhancer.context.noFilesSource": "Keine verbundene Datei-Quelle",
   "promptEnhancer.context.connectedSource": "Verbundene Quelle",
   "promptEnhancer.context.connectedSources": "{count} verbundene Quellen",
   "promptEnhancer.context.title": "Grounding-Kontext",
   "promptEnhancer.context.changed":
-    "Der Grounding-Kontext hat sich geändert. Generieren Sie neu, um dieses Prüfarbeitsprodukt zu aktualisieren.",
+    "Der Grounding-Kontext hat sich geändert. Generiere neu, um dieses Prüfarbeitsprodukt zu aktualisieren.",
   "promptEnhancer.analysis.task": "Aufgabe",
   "promptEnhancer.analysis.domain": "Domäne",
   "promptEnhancer.analysis.criticality": "Kritikalität",
@@ -4937,7 +4937,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "promptEnhancer.grounding.title": "Grounding-Plan",
   "promptEnhancer.grounding.ready": "Grounding-Bereitschaft: verbundener Kontext verfügbar",
   "promptEnhancer.grounding.unavailable":
-    "Grounding-Bereitschaft: nicht verfügbar — verbinden Sie ein Datei-Fenster und generieren Sie neu, um diesen Prompt als Grounding-bereit zu markieren.",
+    "Grounding-Bereitschaft: nicht verfügbar — verbinde ein Datei-Fenster und generiere neu, um diesen Prompt als Grounding-bereit zu markieren.",
   "promptEnhancer.grounding.notRequired": "Grounding-Bereitschaft: nicht erforderlich",
   "promptEnhancer.grounding.meta":
     "Strategie: {strategy} / {requirement} / Zitate: {discipline} ({granularity})",
@@ -4988,7 +4988,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "promptEnhancer.copy.copyingStatus": "Gerenderter Prompt wird kopiert...",
   "promptEnhancer.copy.copied": "In die Zwischenablage kopiert.",
   "promptEnhancer.copy.failed":
-    "Zugriff auf die Zwischenablage fehlgeschlagen. Wählen Sie den Text manuell aus und verwenden Sie Cmd/Strg+C.",
+    "Zugriff auf die Zwischenablage fehlgeschlagen. Wähle den Text manuell aus und verwende Cmd/Strg+C.",
   "promptEnhancer.model.deterministicOnly": "Nur deterministisch (kein Modell)",
   "promptEnhancer.profile.auto": "Automatisch (empfohlen)",
   "promptEnhancer.profile.fast": "Schnell",
@@ -5005,7 +5005,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "promptEnhancer.header.reviewBeforeUse": "Vor Verwendung prüfen",
   "promptEnhancer.field.rawPrompt": "Roher Prompt",
   "promptEnhancer.field.draftPlaceholder":
-    "Beschreiben Sie die Aufgabe, für die Sie einen starken Prompt benötigen...",
+    "Beschreibe die Aufgabe, für die du einen starken Prompt benötigst...",
   "promptEnhancer.controls.ariaLabel": "Steuerelemente der Verbesserung",
   "promptEnhancer.controls.missingInformation": "Fehlende Informationen",
   "promptEnhancer.controls.model": "Verbesserungsmodell",
@@ -5042,12 +5042,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitDelivery.blockerSource.provider": "Provider",
   "gitDelivery.blockerSeverity.blocking": "Blockierend",
   "gitDelivery.blockerSeverity.advisory": "Hinweis",
-  "gitDelivery.remediation.user-actionable": "Sie können dies beheben",
+  "gitDelivery.remediation.user-actionable": "Du kannst dies beheben",
   "gitDelivery.remediation.internal": "Wird intern behandelt",
   "gitDelivery.blockReason.authority-denied":
     "Die Laufzeitberechtigung erlaubt diese Aktion nicht mehr",
   "gitDelivery.blockReason.checkout-busy":
-    "Ein anderer Vorgang verwendet diesen Checkout. Versuchen Sie es gleich erneut.",
+    "Ein anderer Vorgang verwendet diesen Checkout. Versuche es gleich erneut.",
   "gitDelivery.blockReason.policy-pack-blocked": "Durch das Richtlinienpaket abgelehnt",
   "gitDelivery.blockReason.protected-branch": "Ziel ist ein geschützter Branch",
   "gitDelivery.blockReason.provider-capability-absent": "Erforderliche Provider-Fähigkeit fehlt",
@@ -5305,13 +5305,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gatewaySetup.ui.secretsNote":
     "Gespeicherte Geheimnisse bleiben lokal und werden nie an den Browser zurückgegeben. Wenn dein Browser diese Zugangsdaten als Passwort speichern möchte, lehne diese separate Browserabfrage ab. Unterstützte API-Key-Header: Authorization, X-Litellm-Key, X-Api-Key, api-key.",
   "gatewaySetup.ui.copy.titleUpdate": "Keiko-Zugangsdaten aktualisieren",
-  "gatewaySetup.ui.copy.titleSetup": "Keiko mit Ihren internen LLMs verbinden",
+  "gatewaySetup.ui.copy.titleSetup": "Keiko mit deinen internen LLMs verbinden",
   "gatewaySetup.ui.copy.descriptionUpdate":
-    "Lassen Sie gespeicherte Gateway-Felder leer, um den aktuellen Wert zu behalten. Keiko gibt vorhandene Geheimnisse nie an den Browser zurück.",
+    "Lass gespeicherte Gateway-Felder leer, um den aktuellen Wert zu behalten. Keiko gibt vorhandene Geheimnisse nie an den Browser zurück.",
   "gatewaySetup.ui.copy.descriptionSetup":
     "Keiko benötigt die interne Gateway-URL und das API-Token, bevor Chat und Agent-Workflows laufen können. Das Token wird einmal geprüft und nur auf diesem Rechner gespeichert.",
   "gatewaySetup.ui.copy.requirementsUpdate":
-    "Geben Sie mindestens ein Feld zum Aktualisieren ein. Leere gespeicherte Gateway-Felder behalten ihren aktuellen Wert.",
+    "Gib mindestens ein Feld zum Aktualisieren ein. Leere gespeicherte Gateway-Felder behalten ihren aktuellen Wert.",
   "gatewaySetup.ui.copy.requirementsSetup":
     "Basis-URL und API-Token sind erforderlich. Das Figma-Zugriffstoken ist optional.",
   "gatewaySetup.ui.success.figmaOnly": "Figma-Zugriffstoken geprüft.",
@@ -5409,7 +5409,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "figmaSnapshotWindow.build.cancelNote":
     "Der Abbruch beendet nur das Warten dieses Fensters — der serverseitige Build läuft im Hintergrund weiter.",
   "figmaSnapshotWindow.build.detachedNotice":
-    "Dieses Fenster wartet nicht mehr. Der Server erstellt den Snapshot möglicherweise weiterhin im Hintergrund. Sie können dieses Fenster gefahrlos schließen.",
+    "Dieses Fenster wartet nicht mehr. Der Server erstellt den Snapshot möglicherweise weiterhin im Hintergrund. Du kannst dieses Fenster gefahrlos schließen.",
   "figmaSnapshotWindow.build.reconnect": "Build erneut verbinden",
   "figmaSnapshotWindow.codegen.generateButton": "Code generieren",
   "figmaSnapshotWindow.codegen.generating": "Code wird generiert…",
@@ -5431,10 +5431,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "figmaSnapshotWindow.dashboard.loadingSnapshots": "Snapshots werden geladen…",
   "figmaSnapshotWindow.dashboard.metadataTitle": "Metadaten",
   "figmaSnapshotWindow.dashboard.noBoardSelectedDetail":
-    "Fügen Sie einen gültigen Figma-Board-Link ein oder laden Sie einen gespeicherten Snapshot, um den Verlauf dieses Boards zu sehen.",
+    "Füge einen gültigen Figma-Board-Link ein oder lade einen gespeicherten Snapshot, um den Verlauf dieses Boards zu sehen.",
   "figmaSnapshotWindow.dashboard.noBoardSelectedTitle": "Noch kein Board ausgewählt",
   "figmaSnapshotWindow.dashboard.noBoardSnapshotsDetail":
-    "Erstellen Sie den ersten Snapshot für dieses Board, damit er hier verfügbar ist.",
+    "Erstelle den ersten Snapshot für dieses Board, damit er hier verfügbar ist.",
   "figmaSnapshotWindow.dashboard.noBoardSnapshotsTitle":
     "Für dieses Board sind keine Snapshots gespeichert",
   "figmaSnapshotWindow.dashboard.noRecentSnapshotsDetail":
@@ -5453,29 +5453,29 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "figmaSnapshotWindow.dashboard.tabsAriaLabel": "Snapshot-Ansichten",
   "figmaSnapshotWindow.dashboard.title": "Gespeicherte Snapshots",
   "figmaSnapshotWindow.empty.note":
-    "Der Snapshot speichert die erfassten Bildschirme und ihre Struktur als unveränderlichen Nachweis — verbinden Sie dieses Fenster mit Quality Intelligence, um generierte Tests im Design zu verankern. Erfordert einen auf dem Server konfigurierten Figma-Zugriffstoken.",
+    "Der Snapshot speichert die erfassten Bildschirme und ihre Struktur als unveränderlichen Nachweis — verbinde dieses Fenster mit Quality Intelligence, um generierte Tests im Design zu verankern. Erfordert einen auf dem Server konfigurierten Figma-Zugriffstoken.",
   "figmaSnapshotWindow.empty.step1":
-    "Wählen Sie in Figma den Rahmen oder Abschnitt aus, den Sie erfassen möchten.",
+    "Wähle in Figma den Rahmen oder Abschnitt aus, den du erfassen möchtest.",
   "figmaSnapshotWindow.empty.step2":
-    "Kopieren Sie den Link dazu (Copy link to selection) — er enthält die node-id.",
+    "Kopiere den Link dazu (Copy link to selection) — er enthält die node-id.",
   "figmaSnapshotWindow.empty.step3":
-    "Fügen Sie ihn oben ein, bestätigen Sie den schreibgeschützten Umfang und erstellen Sie dann den Snapshot.",
+    "Füge ihn oben ein, bestätige den schreibgeschützten Umfang und erstelle dann den Snapshot.",
   "figmaSnapshotWindow.empty.title": "Bildschirme von einem Figma-Board erfassen",
   "figmaSnapshotWindow.error.buildTimeoutDetail":
     "Dieses Fenster wartet nicht mehr auf das Snapshot-Ergebnis. Der Server schließt den Build möglicherweise weiterhin im Hintergrund ab.",
   "figmaSnapshotWindow.error.buildTimeoutRemediation":
-    "Verbinden Sie sich erneut mit demselben Board, um weiter zu warten, oder schließen Sie dieses Fenster und kehren Sie später zurück.",
+    "Verbinde dich erneut mit demselben Board, um weiter zu warten, oder schließe dieses Fenster und kehre später zurück.",
   "figmaSnapshotWindow.error.buildTimeoutTitle": "Figma-Snapshot läuft noch",
   "figmaSnapshotWindow.error.consentCheckboxRequired":
-    "Aktivieren Sie unten das Kontrollkästchen zur Bestätigung des schreibgeschützten Zugriffs und erstellen Sie den Snapshot erneut.",
+    "Aktiviere unten das Kontrollkästchen zur Bestätigung des schreibgeschützten Zugriffs und erstelle den Snapshot erneut.",
   "figmaSnapshotWindow.error.consentRequiredSuffix":
-    "Aktivieren Sie unten das Bestätigungs-Kontrollkästchen und erstellen Sie den Snapshot erneut.",
+    "Aktiviere unten das Bestätigungs-Kontrollkästchen und erstelle den Snapshot erneut.",
   "figmaSnapshotWindow.error.egressBlocked.caRemediation":
-    "Ein Fehler bei der TLS-Zertifikatsprüfung hat die Anfrage blockiert. Prüfen Sie die CA-Bundle-Konfiguration und versuchen Sie es erneut. Es wurde kein Snapshot gespeichert.",
+    "Ein Fehler bei der TLS-Zertifikatsprüfung hat die Anfrage blockiert. Prüfe die CA-Bundle-Konfiguration und versuche es erneut. Es wurde kein Snapshot gespeichert.",
   "figmaSnapshotWindow.error.egressBlocked.networkRemediation":
-    "Die ausgehende Netzwerkanfrage an Figma ist fehlgeschlagen. Prüfen Sie die DNS-Auflösung und die Netzwerkverbindung und versuchen Sie es erneut. Es wurde kein Snapshot gespeichert.",
+    "Die ausgehende Netzwerkanfrage an Figma ist fehlgeschlagen. Prüfe die DNS-Auflösung und die Netzwerkverbindung und versuche es erneut. Es wurde kein Snapshot gespeichert.",
   "figmaSnapshotWindow.error.egressBlocked.proxyRemediation":
-    "Prüfen Sie den konfigurierten Proxy, die NO_PROXY-Regeln und das CA-Bundle und versuchen Sie es erneut. Es wurde kein Snapshot gespeichert.",
+    "Prüfe den konfigurierten Proxy, die NO_PROXY-Regeln und das CA-Bundle und versuche es erneut. Es wurde kein Snapshot gespeichert.",
   "figmaSnapshotWindow.error.egressBlocked.title":
     "Figma-Snapshot durch ausgehenden Netzwerkzugriff blockiert",
   "figmaSnapshotWindow.error.generic.title": "Figma-Snapshot fehlgeschlagen",
@@ -5485,10 +5485,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "figmaSnapshotWindow.error.sourceChanged":
     "Die Figma-Datei wurde während der Erfassung geändert. Starte den Snapshot erneut oder verwende einen Link zu einer bestimmten Version.",
   "figmaSnapshotWindow.error.tokenAttention.remediation":
-    "Öffnen Sie die Figma-Zugriffstoken-Einstellungen, um den schreibgeschützten Token hinzuzufügen oder zu erneuern, und versuchen Sie es dann erneut. Es wurde kein Snapshot gespeichert.",
+    "Öffne die Figma-Zugriffstoken-Einstellungen, um den schreibgeschützten Token hinzuzufügen oder zu erneuern, und versuche es dann erneut. Es wurde kein Snapshot gespeichert.",
   "figmaSnapshotWindow.error.tokenAttention.title": "Figma-Zugriffstoken erfordert Aufmerksamkeit",
   "figmaSnapshotWindow.error.upstreamUnavailable.remediation":
-    "Versuchen Sie es später erneut — es wurde kein Snapshot gespeichert.",
+    "Versuche es später erneut — es wurde kein Snapshot gespeichert.",
   "figmaSnapshotWindow.error.upstreamUnavailable.title": "Figma ist derzeit nicht verfügbar",
   "figmaSnapshotWindow.fact.file": "Datei",
   "figmaSnapshotWindow.fact.integrity": "Integrität",
@@ -5505,7 +5505,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "figmaSnapshotWindow.form.consentRequired": "Erforderlich vor dem ersten Snapshot eines Boards.",
   "figmaSnapshotWindow.form.consentSuffix": ").",
   "figmaSnapshotWindow.form.hint":
-    "Fügen Sie einen Figma-Board-Link mit einem node-id-Parameter ein (Abschnitts- oder Rahmenanker). Der Zugriffstoken wird serverseitig aufgelöst — er erreicht diese Seite nie.",
+    "Füge einen Figma-Board-Link mit einem node-id-Parameter ein (Abschnitts- oder Rahmenanker). Der Zugriffstoken wird serverseitig aufgelöst — er erreicht diese Seite nie.",
   "figmaSnapshotWindow.form.snapshotButton": "Snapshot",
   "figmaSnapshotWindow.gallery.capturedScreenPlural":
     "{count} erfasste und strukturelle Bildschirme",
@@ -5579,9 +5579,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "figmaSnapshotWindow.storedSnapshot.loadButton": "Snapshot laden",
   "figmaSnapshotWindow.storedSnapshot.loading": "Wird geladen…",
   "figmaSnapshotWindow.validation.invalidLink":
-    "Das sieht nicht wie ein Figma-Board-Link aus. Verwenden Sie einen figma.com-Design-/File-Link, der einen node-id-Parameter enthält.",
+    "Das sieht nicht wie ein Figma-Board-Link aus. Verwende einen figma.com-Design-/File-Link, der einen node-id-Parameter enthält.",
   "figmaSnapshotWindow.validation.missingNodeId":
-    "Fügen Sie eine node-id hinzu, indem Sie in Figma einen Rahmen oder Abschnitt auswählen und dessen Link kopieren (Copy link to selection).",
+    "Füge eine node-id hinzu, indem du in Figma einen Rahmen oder Abschnitt auswählst und dessen Link kopierst (Copy link to selection).",
   "figmaSnapshotWindow.version.latest": "Neueste",
   "figmaSnapshotWindow.viewSource.ariaLabel": "Figma-Ansichtsquelle: {name}",
   "figmaSnapshotWindow.viewSource.createImageSourceAria":
@@ -6943,7 +6943,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.createFailed.other":
     "Die Verbindung konnte nicht angelegt werden. Erstelle den Pod erneut. Schlägt es wieder fehl, exportiere das Aktivitätsprotokoll für den Support.",
   "atlassianConnectors.empty":
-    "Noch keine Connectoren. Fügen Sie einen hinzu, um Confluence-Bereiche oder Jira-Projekte zu synchronisieren.",
+    "Noch keine Connectoren. Füge einen hinzu, um Confluence-Bereiche oder Jira-Projekte zu synchronisieren.",
   "atlassianConnectors.provider.confluence": "Confluence",
   "atlassianConnectors.provider.jira": "Jira",
   "atlassianConnectors.list.added": "Hinzugefügt",
@@ -6952,7 +6952,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.routeError.title":
     "Bei den Atlassian-Connectoren ist ein Fehler aufgetreten",
   "atlassianConnectors.routeError.body":
-    "Diese Seite konnte nicht dargestellt werden. Ihre Connectoren und deren Einstellungen sind davon nicht betroffen.",
+    "Diese Seite konnte nicht dargestellt werden. Deine Connectoren und deren Einstellungen sind davon nicht betroffen.",
   "atlassianConnectors.routeError.retry": "Erneut versuchen",
   "atlassianConnectors.list.manage": "Verwalten",
   "atlassianConnectors.list.delete": "Löschen",
@@ -6975,11 +6975,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.add.submit": "Connector speichern",
   "atlassianConnectors.add.saving": "Wird gespeichert…",
   "atlassianConnectors.add.cancel": "Abbrechen",
-  "atlassianConnectors.validation.displayName": "Geben Sie einen Namen für diesen Connector ein.",
+  "atlassianConnectors.validation.displayName": "Gib einen Namen für diesen Connector ein.",
   "atlassianConnectors.validation.baseUrl":
-    "Geben Sie eine HTTPS-Adresse ohne eingebettete Anmeldedaten, Query oder Fragment ein.",
-  "atlassianConnectors.validation.email": "Geben Sie die Konto-E-Mail für das Zugriffstoken ein.",
-  "atlassianConnectors.validation.token": "Fügen Sie das Zugriffstoken ein.",
+    "Gib eine HTTPS-Adresse ohne eingebettete Anmeldedaten, Query oder Fragment ein.",
+  "atlassianConnectors.validation.email": "Gib die Konto-E-Mail für das Zugriffstoken ein.",
+  "atlassianConnectors.validation.token": "Füge das Zugriffstoken ein.",
   "atlassianConnectors.verify.button": "Verbindung prüfen",
   "atlassianConnectors.verify.verifying": "Wird geprüft…",
   "atlassianConnectors.verify.ok.label": "Verbindung geprüft",
@@ -6998,10 +6998,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Atlassian hat den Zugriff verweigert. Prüfe die Kontoberechtigungen sowie Einschränkungen der Website oder Lizenz. Prüfe die Verbindung danach erneut. Fehlen dem Token die Rechte, ersetze es.",
   "atlassianConnectors.verify.unreachable.label": "Website nicht erreichbar",
   "atlassianConnectors.verify.unreachable.copy":
-    "Die Basis-URL konnte nicht erreicht werden. Prüfen Sie URL und Netzwerk und versuchen Sie es erneut.",
+    "Die Basis-URL konnte nicht erreicht werden. Prüfe URL und Netzwerk und versuche es erneut.",
   "atlassianConnectors.verify.timeout.label": "Zeitüberschreitung der Verbindung",
   "atlassianConnectors.verify.timeout.copy":
-    "Die Website hat nicht rechtzeitig geantwortet. Versuchen Sie es gleich erneut.",
+    "Die Website hat nicht rechtzeitig geantwortet. Versuche es gleich erneut.",
   "atlassianConnectors.verify.redirect-refused.label": "Weiterleitung abgelehnt",
   "atlassianConnectors.verify.redirect-refused.copy":
     "Die Adresse leitet weiter, oft auf eine zwischengeschaltete Anmeldeseite. Gib die endgültige HTTPS-Adresse der Atlassian-Website ein, oder melde dich dort an und prüfe die Verbindung erneut.",
@@ -7020,16 +7020,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.scope.jiraPlaceholder": "z. B. PROJ",
   "atlassianConnectors.scope.addKey": "Schlüssel hinzufügen",
   "atlassianConnectors.scope.removeKey": "Schlüssel {key} entfernen",
-  "atlassianConnectors.scope.keyHint": "Fügen Sie einzeln Schlüssel hinzu; bis zu {max} Schlüssel.",
+  "atlassianConnectors.scope.keyHint": "Füge einzeln Schlüssel hinzu; bis zu {max} Schlüssel.",
   "atlassianConnectors.scope.jqlLabel": "JQL-Filter (optional)",
   "atlassianConnectors.scope.jqlPlaceholder": "z. B. updated >= -30d",
   "atlassianConnectors.scope.jqlHint":
-    "JQL läuft mit Ihren eigenen Atlassian-Berechtigungen und liefert nur für Sie sichtbare Vorgänge.",
+    "JQL läuft mit deinen eigenen Atlassian-Berechtigungen und liefert nur für dich sichtbare Vorgänge.",
   "atlassianConnectors.scope.bounds": "Jeder Lauf synchronisiert höchstens {maxItems} Elemente.",
   "atlassianConnectors.scope.empty":
-    "Fügen Sie vor dem Synchronisieren mindestens einen Schlüssel hinzu.",
+    "Füge vor dem Synchronisieren mindestens einen Schlüssel hinzu.",
   "atlassianConnectors.scope.invalidKey": "Dieser Schlüssel ist für diesen Anbieter ungültig.",
-  "atlassianConnectors.scope.maxKeys": "Sie können bis zu {max} Schlüssel hinzufügen.",
+  "atlassianConnectors.scope.maxKeys": "Du kannst bis zu {max} Schlüssel hinzufügen.",
   "atlassianConnectors.scope.duplicateKey": "Dieser Schlüssel ist bereits hinzugefügt.",
   "atlassianConnectors.sync.start": "Sync starten",
   "atlassianConnectors.sync.starting": "Wird gestartet…",
@@ -7059,19 +7059,19 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.sync.reason.auth-unverified":
     "Jira konnte gerade nicht geprüft werden. Die Verbindung bleibt unverändert. Versuche es gleich noch einmal.",
   "atlassianConnectors.sync.reason.auth-failed":
-    "Authentifizierung fehlgeschlagen. Prüfen Sie die Connector-Anmeldeinformation erneut.",
+    "Authentifizierung fehlgeschlagen. Prüfe die Connector-Anmeldeinformation erneut.",
   "atlassianConnectors.sync.reason.permission-denied":
-    "Dem Konto fehlt die Berechtigung für einige Elemente. Erteilen Sie den Zugriff in Atlassian.",
+    "Dem Konto fehlt die Berechtigung für einige Elemente. Erteile den Zugriff in Atlassian.",
   "atlassianConnectors.sync.reason.rate-limited":
-    "Atlassian hat den Sync gedrosselt. Versuchen Sie es in Kürze erneut.",
+    "Atlassian hat den Sync gedrosselt. Versuche es in Kürze erneut.",
   "atlassianConnectors.sync.reason.timeout":
-    "Zeitüberschreitung beim Sync. Versuchen Sie es erneut oder grenzen Sie den Bereich ein.",
+    "Zeitüberschreitung beim Sync. Versuche es erneut oder grenze den Bereich ein.",
   "atlassianConnectors.sync.reason.unavailable":
-    "Atlassian war vorübergehend nicht verfügbar. Versuchen Sie es später erneut.",
+    "Atlassian war vorübergehend nicht verfügbar. Versuche es später erneut.",
   "atlassianConnectors.sync.reason.scope-exceeded":
-    "Der Bereich hat sein Limit überschritten. Reduzieren Sie die ausgewählten Schlüssel.",
+    "Der Bereich hat sein Limit überschritten. Reduziere die ausgewählten Schlüssel.",
   "atlassianConnectors.sync.reason.bounds-exceeded":
-    "Der Lauf hat sein Größen- oder Zeitlimit erreicht. Grenzen Sie den Bereich ein und synchronisieren Sie erneut.",
+    "Der Lauf hat sein Größen- oder Zeitlimit erreicht. Grenze den Bereich ein und synchronisiere erneut.",
   "atlassianConnectors.sync.reason.cancelled": "Der Sync wurde vor dem Abschluss abgebrochen.",
   "atlassianConnectors.sync.reason.malformed-payload":
     "Einige Elemente lieferten unerwartete Daten und wurden übersprungen.",
@@ -7399,7 +7399,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Servereigene Einstellungen konnten nicht sicher gelesen werden.",
   "managedLanguage.reasonInvalid": "Der Server hat einen ungültigen Zustand abgelehnt.",
   "managedLanguage.announcedApplied": "{action} für {language} abgeschlossen.",
-  "filesWidget.error.enterName": "Geben Sie einen Namen ein.",
+  "filesWidget.error.enterName": "Gib einen Namen ein.",
   "filesWidget.error.reservedName": "Dieser Name ist reserviert.",
   "filesWidget.error.nameContainsSlash": "Ein Name darf keinen Schrägstrich enthalten.",
   "filesWidget.error.unableToReadFolder": "Dieser Ordner kann nicht gelesen werden.",
@@ -7424,7 +7424,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "filesWidget.tree.newFileName": "Name der neuen Datei",
   "filesWidget.directory.loading": "Lädt…",
   "filesWidget.directory.noRootPrompt":
-    "Es ist noch kein Ordner geöffnet. Geben Sie oben einen Ordnerpfad ein und klicken Sie auf Öffnen.",
+    "Es ist noch kein Ordner geöffnet. Gib oben einen Ordnerpfad ein und klicke auf Öffnen.",
   "filesWidget.directory.noProjectAvailable": "Es ist kein registriertes Projekt verfügbar.",
   "filesWidget.directory.retry": "Erneut versuchen",
   "filesWidget.directory.truncated":
@@ -7483,41 +7483,41 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "pdfCitationPreviewWindow.page": "Seite {pageNumber}",
   "pdfCitationPreviewWindow.failure.sessionEnded.title": "Vorschau-Sitzung beendet",
   "pdfCitationPreviewWindow.failure.sessionEnded.message":
-    "Diese verifizierte Vorschau-Sitzung ist nicht mehr aktiv. Öffnen Sie das Zitat erneut, um eine neue Vorschau zu erstellen.",
+    "Diese verifizierte Vorschau-Sitzung ist nicht mehr aktiv. Öffne das Zitat erneut, um eine neue Vorschau zu erstellen.",
   "pdfCitationPreviewWindow.failure.rangeFailed.title": "Vorschaubereich fehlgeschlagen",
   "pdfCitationPreviewWindow.failure.rangeFailed.message":
-    "Der PDF-Byte-Bereich konnte nicht geladen werden. Öffnen Sie das Zitat erneut, um eine neue Vorschau zu erstellen.",
+    "Der PDF-Byte-Bereich konnte nicht geladen werden. Öffne das Zitat erneut, um eine neue Vorschau zu erstellen.",
   "pdfCitationPreviewWindow.failure.timedOut.title": "Zeitüberschreitung bei der Vorschau",
   "pdfCitationPreviewWindow.failure.timedOut.message":
-    "Die verifizierte PDF-Vorschau wurde nicht rechtzeitig geladen. Versuchen Sie es erneut, um das Dokument erneut anzufordern.",
+    "Die verifizierte PDF-Vorschau wurde nicht rechtzeitig geladen. Versuche es erneut, um das Dokument erneut anzufordern.",
   "pdfCitationPreviewWindow.failure.changed.title": "Vorschau geändert",
   "pdfCitationPreviewWindow.failure.changedStatus.message":
-    "Die verifizierte PDF-Quelle befindet sich nicht mehr im erwarteten Vorschauzustand. Öffnen Sie die Antwort erneut oder lesen Sie das Dokument neu ein, bevor Sie die Vorschau erneut anzeigen.",
+    "Die verifizierte PDF-Quelle befindet sich nicht mehr im erwarteten Vorschauzustand. Öffne die Antwort erneut oder lies das Dokument neu ein, bevor du die Vorschau erneut anzeigst.",
   "pdfCitationPreviewWindow.failure.tooLarge.title": "Vorschau zu groß",
   "pdfCitationPreviewWindow.failure.tooLarge.message":
     "Das verifizierte PDF überschreitet die Größenbegrenzung für die passive Vorschau dieses Betrachters.",
   "pdfCitationPreviewWindow.failure.temporarilyUnavailable.title":
     "Vorschau vorübergehend nicht verfügbar",
   "pdfCitationPreviewWindow.failure.temporarilyUnavailable.message":
-    "Keiko konnte das verifizierte PDF nicht sicher lesen. Versuchen Sie es erneut, um die Vorschau erneut anzufordern.",
+    "Keiko konnte das verifizierte PDF nicht sicher lesen. Versuche es erneut, um die Vorschau erneut anzufordern.",
   "pdfCitationPreviewWindow.failure.notReady.title": "Vorschau noch nicht bereit",
   "pdfCitationPreviewWindow.failure.notReady.message":
-    "Keiko verifiziert die PDF-Quelle für die passive Vorschau noch. Versuchen Sie es in Kürze erneut.",
+    "Keiko verifiziert die PDF-Quelle für die passive Vorschau noch. Versuche es in Kürze erneut.",
   "pdfCitationPreviewWindow.failure.sourceChanged.message":
-    "Die verifizierten PDF-Bytes stimmen nicht mehr mit dem Zitat überein, das diese Vorschau geöffnet hat. Lesen Sie das Dokument neu ein und fragen Sie erneut.",
+    "Die verifizierten PDF-Bytes stimmen nicht mehr mit dem Zitat überein, das diese Vorschau geöffnet hat. Lies das Dokument neu ein und frage erneut.",
   "pdfCitationPreviewWindow.failure.sourceUnavailable.title": "Vorschauquelle nicht verfügbar",
   "pdfCitationPreviewWindow.failure.sourceUnavailable.message":
-    "Die verifizierte PDF-Quelle ist für die passive Vorschau nicht mehr verfügbar. Suchen Sie die Datei oder binden Sie das Quellstammverzeichnis neu ein.",
+    "Die verifizierte PDF-Quelle ist für die passive Vorschau nicht mehr verfügbar. Suche die Datei oder binde das Quellstammverzeichnis neu ein.",
   "pdfCitationPreviewWindow.failure.blocked.title": "Vorschau blockiert",
   "pdfCitationPreviewWindow.failure.blocked.message":
     "Die verifizierte Quelle ist kein PDF mehr und kann im PDF-Betrachter nicht dargestellt werden.",
   "pdfCitationPreviewWindow.failure.generic.title": "Vorschau fehlgeschlagen",
   "pdfCitationPreviewWindow.failure.generic.message":
-    "Keiko konnte die verifizierte PDF-Vorschau nicht laden. Versuchen Sie es erneut, um das Dokument erneut anzufordern.",
+    "Keiko konnte die verifizierte PDF-Vorschau nicht laden. Versuche es erneut, um das Dokument erneut anzufordern.",
   "pdfCitationPreviewWindow.failure.reVerificationRequired.title":
     "Vorschau erfordert erneute Verifizierung",
   "pdfCitationPreviewWindow.failure.reVerificationRequired.message":
-    "Dieser Betrachter wurde ohne aktive verifizierte Vorschau-Sitzung wiederhergestellt. Öffnen Sie das Zitat aus der Antwort erneut, um die Quelle zu verifizieren, bevor Keiko PDF-Bytes darstellt.",
+    "Dieser Betrachter wurde ohne aktive verifizierte Vorschau-Sitzung wiederhergestellt. Öffne das Zitat aus der Antwort erneut, um die Quelle zu verifizieren, bevor Keiko PDF-Bytes darstellt.",
   "pdfCitationPreviewWindow.documentLabelFallback": "PDF-Vorschau",
   "pdfCitationPreviewWindow.toolbar.ariaLabel": "PDF-Vorschausteuerung",
   "pdfCitationPreviewWindow.toolbar.previous": "Zurück",
@@ -7680,7 +7680,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Beschreibung Repository (Besitzer/Repo)",
   "governedPullRequestCard.description.field.prNumberAria": "Beschreibung Pull-Request-Nummer",
   "governedPullRequestCard.description.field.prNumberHint":
-    "Geben Sie die numerische Pull-Request-Nummer ein, zum Beispiel 1499.",
+    "Gib die numerische Pull-Request-Nummer ein, zum Beispiel 1499.",
   "governedPullRequestCard.description.field.language": "Sprache",
   "governedPullRequestCard.description.field.languageAria": "Beschreibung Sprache",
   "governedPullRequestCard.description.action.status": "Status aktualisieren",
@@ -7688,9 +7688,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedPullRequestCard.description.action.approve": "Genehmigen",
   "governedPullRequestCard.description.action.apply": "Übernehmen",
   "governedPullRequestCard.description.refreshHint.stale":
-    "Diese Vorschau ist veraltet — der Pull Request hat sich seit der Erstellung geändert. Vorschau erneut abrufen, bevor Sie genehmigen oder übernehmen.",
+    "Diese Vorschau ist veraltet — der Pull Request hat sich seit der Erstellung geändert. Vorschau erneut abrufen, bevor du genehmigst oder übernimmst.",
   "governedPullRequestCard.description.refreshHint.targetChanged":
-    "Das Repository oder die Pull-Request-Nummer hat sich seit der letzten Vorschau geändert. Vorschau erneut abrufen, bevor Sie genehmigen oder übernehmen.",
+    "Das Repository oder die Pull-Request-Nummer hat sich seit der letzten Vorschau geändert. Vorschau erneut abrufen, bevor du genehmigst oder übernimmst.",
   "gitClientWindow.ui.changesAndHistory": "Änderungen und Verlauf",
   "gitClientWindow.ui.resolveConflicts":
     "Löse die Konflikte oder brich den Vorgang in Git ab. Vormerken, Zurücknehmen, Commit-Vorschau, Entwurfserstellung, Commit und Sync sind bis dahin nicht verfügbar.",
@@ -7793,7 +7793,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Nutze nach dem Fetch den Merge-Einstieg, um abgewichene Branches abzugleichen.",
   "governedDelivery.ui.prNumber": "Pull-Request-Nummer",
   "governedDelivery.ui.prNumberHint":
-    "Geben Sie die numerische Pull-Request-Nummer ein, zum Beispiel 1499.",
+    "Gib die numerische Pull-Request-Nummer ein, zum Beispiel 1499.",
   "governedDelivery.ui.baseBranch": "Basis-Branch",
   "governedDelivery.ui.headBranch": "Head-Branch",
   "governedDelivery.ui.mergeTarget": "Merge-Ziel",
@@ -7810,13 +7810,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.highRiskAria": "Bestätigung für Merge mit hohem Risiko",
   "governedDelivery.ui.highRisk": "Bestätigung bei hohem Risiko",
   "governedDelivery.ui.highRiskHint":
-    "Dieser Merge ist per Richtlinie als hohes Risiko eingestuft. Bestätigen Sie ausdrücklich, bevor Sie mergen; der Server erzwingt weiterhin das Genehmigungstoken.",
+    "Dieser Merge ist per Richtlinie als hohes Risiko eingestuft. Bestätige ausdrücklich, bevor du mergst; der Server erzwingt weiterhin das Genehmigungstoken.",
   "governedDelivery.ui.mergePr": "Pull Request mergen",
   "governedDelivery.ui.mergeUnconfirmed":
-    "GitHub hat den Merge angenommen. Aktualisieren Sie den Pull Request mit der Vorschau, um seinen Status zu bestätigen.",
+    "GitHub hat den Merge angenommen. Aktualisiere den Pull Request mit der Vorschau, um seinen Status zu bestätigen.",
   "governedDelivery.ui.mergeOutcomeUnknown":
-    "Keiko konnte nicht feststellen, ob GitHub den Pull Request gemergt hat. Prüfen Sie seinen Status mit der Vorschau.",
-  "governedDelivery.ui.selectProjectMerge": "Wählen Sie ein Projekt, um einen Merge zu öffnen.",
+    "Keiko konnte nicht feststellen, ob GitHub den Pull Request gemergt hat. Prüfe seinen Status mit der Vorschau.",
+  "governedDelivery.ui.selectProjectMerge": "Wähle ein Projekt, um einen Merge zu öffnen.",
   "governedDelivery.ui.draftState": "Entwurfsstatus",
   "governedDelivery.ui.noChange": "Keine Änderung",
   "governedDelivery.ui.toDraft": "In Entwurf umwandeln",
@@ -7827,7 +7827,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.openDraft": "Als Entwurf öffnen",
   "governedDelivery.ui.prMetadata": "Pull-Request-Metadaten",
   "governedDelivery.ui.metadata": "Metadaten",
-  "governedDelivery.ui.selectProjectPr": "Wählen Sie ein Projekt, um einen Pull Request zu öffnen.",
+  "governedDelivery.ui.selectProjectPr": "Wähle ein Projekt, um einen Pull Request zu öffnen.",
   "relationshipPanel.ui.lifecycleStatus": "Lebenszyklus-Status",
   "relationshipPanel.ui.currentState": "Aktueller Zustand",
   "relationshipPanel.ui.recentTransitions": "Letzte Übergänge",
@@ -7858,9 +7858,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Zum Abschnitt der Nachweisreferenzen springen",
   "relationshipPanel.ui.viewEvidence": "Nachweise anzeigen",
   "relationshipPanel.ui.selectARelationshipFromThe":
-    "Wählen Sie eine Beziehung aus der Liste, um sie zu prüfen.",
+    "Wähle eine Beziehung aus der Liste, um sie zu prüfen.",
   "relationshipPanel.ui.ifTheListIsEmpty":
-    "Ist die Liste leer, erstellen Sie über „+ Neue Beziehung“ in der Werkzeugleiste eine.",
+    "Ist die Liste leer, erstelle über „+ Neue Beziehung“ in der Werkzeugleiste eine.",
   "relationshipPanel.ui.thisRelationshipIsNoLonger": "Diese Beziehung ist nicht mehr verfügbar.",
   "relationshipPanel.ui.itMayHaveBeenDeleted":
     "Sie wurde möglicherweise gelöscht, durch die Aufbewahrung entfernt oder hat in diesem Arbeitsbereich nie existiert.",
@@ -7870,7 +7870,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "relationshipPanel.ui.filterByTypePressTo": "Nach Typ filtern (/ drücken zum Fokussieren)",
   "relationshipDialog.ui.createRelationship": "Beziehung erstellen",
   "relationshipDialog.ui.createANewRelationshipBetween":
-    "Erstellen Sie eine neue Beziehung zwischen zwei Endpunkten des Arbeitsbereichs.",
+    "Erstelle eine neue Beziehung zwischen zwei Endpunkten des Arbeitsbereichs.",
   "relationshipDialog.ui.sourceKind": "Quelltyp",
   "relationshipDialog.ui.sourceEndpointKind": "Typ des Quellendpunkts",
   "relationshipDialog.ui.sourceId": "Quell-ID",
@@ -7891,7 +7891,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "voiceDialog.ui.stopVoiceDialogue": "Sprachdialog beenden",
   "voiceDialog.ui.leaveVoiceDialogue": "Sprachdialog verlassen",
   "chatWindow.ui.whenMutedKeikoCannotHear":
-    "Bei Stummschaltung kann Keiko Ihr Mikrofon nicht hören, bis Sie die Stummschaltung aufheben.",
+    "Bei Stummschaltung kann Keiko dein Mikrofon nicht hören, bis du die Stummschaltung aufhebst.",
   "workflowHandoff.ui.workflowResultActions": "Aktionen für das Workflow-Ergebnis",
   "workflowHandoff.ui.openResult": "Ergebnis öffnen",
   "agentGate.ui.grantAppliesOnlyToThis": "Die Freigabe gilt nur für diese eingereihte Aktion.",
@@ -7971,7 +7971,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gatewaySetup.ui.voiceRequestTimeoutLabel": "Sprachanfrage-Timeout",
   "gatewaySetup.ui.timeoutInvalid": "Der Anfrage-Timeout ist ungültig.",
   "gatewaySetup.ui.foundryDeploymentsRequired":
-    "Microsoft Foundry benötigt Deployment-Namen. Fügen Sie die Namen aus dem Tab „Deployments“ ein.",
+    "Microsoft Foundry benötigt Deployment-Namen. Füge die Namen aus dem Tab „Deployments“ ein.",
   "gatewaySetup.ui.success.verifiedAndFigma": "{verified} und Figma-Zugriffstoken.{skipped}",
   "gatewaySetup.ui.success.verified": "{verified}.{skipped}",
   "gatewaySetup.roles.checking": "Modellrollen werden geprüft…",
@@ -8103,7 +8103,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.ui.useDisk": "Datenträger-Version verwenden",
   "editor.ui.cancel": "Abbrechen",
   "editor.ui.srExternal":
-    "Gegenüberstellung der neuesten Datei auf dem Datenträger und des lokalen Editor-Puffers. „Lokale Version behalten“ erhält Ihren Puffer; „Neu laden“ ersetzt ihn durch die Datei auf dem Datenträger.",
+    "Gegenüberstellung der neuesten Datei auf dem Datenträger und des lokalen Editor-Puffers. „Lokale Version behalten“ erhält deinen Puffer; „Neu laden“ ersetzt ihn durch die Datei auf dem Datenträger.",
   "editor.ui.srRecovery":
     "Gegenüberstellung der Datei auf dem Datenträger und der wiederhergestellten ungespeicherten Änderungen. „Lokale Version behalten“ stellt die wiederhergestellten Änderungen her; „Datenträger-Version verwenden“ behält die Datei auf dem Datenträger.",
   "editor.ui.loadingFile": "Datei wird geladen…",
@@ -8117,11 +8117,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.ui.restoreUnsaved": "Ungespeicherte Änderungen wiederherstellen",
   "editor.ui.discard": "Verwerfen",
   "editor.ui.reloadWarning":
-    "Das Neuladen vom Datenträger ersetzt diesen Puffer durch die gespeicherte Datei und verwirft Ihre ungespeicherten Editor-Änderungen{location}.",
+    "Das Neuladen vom Datenträger ersetzt diesen Puffer durch die gespeicherte Datei und verwirft deine ungespeicherten Editor-Änderungen{location}.",
   "editor.ui.inFile": "in {file}",
   "editor.ui.unsavedTitle": "Ungespeicherte Editor-Änderungen",
   "editor.ui.unsavedHint":
-    "Wählen Sie, wie mit diesen Dateien verfahren werden soll, bevor es weitergeht.",
+    "Wähle, wie mit diesen Dateien verfahren werden soll, bevor es weitergeht.",
   "editor.ui.saving": "Wird gespeichert...",
   "editor.ui.save": "Speichern",
   "editor.ui.splitControls": "Steuerung der Editor-Teilung",
@@ -8186,12 +8186,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "workspaceTrust.action.trust": "Vertrauen",
   "workspaceTrust.action.revoke": "Widerrufen",
   "workspaceTrust.management.description":
-    "Prüfen Sie jede registrierte Wurzel und treffen Sie eine ausdrückliche Vertrauensentscheidung. Vertrauensentscheidungen werden vom lokalen Server gespeichert und durchgesetzt.",
+    "Prüfe jede registrierte Wurzel und triff eine ausdrückliche Vertrauensentscheidung. Vertrauensentscheidungen werden vom lokalen Server gespeichert und durchgesetzt.",
   "workspaceTrust.management.digestHelp":
     "Eine Freigabe ist an die aktuelle Arbeitsbereichsidentität und das Manifest gebunden. Keiko kehrt in den eingeschränkten Modus zurück, wenn sich eines davon ändert.",
   "workspaceTrust.management.empty": "Keine registrierten Arbeitsbereichswurzeln verfügbar.",
   "workspaceTrust.settings.description":
-    "Prüfen oder widerrufen Sie das Ausführungsvertrauen registrierter Arbeitsbereichswurzeln.",
+    "Prüfe oder widerrufe das Ausführungsvertrauen registrierter Arbeitsbereichswurzeln.",
   "workspaceTrust.settings.open": "Arbeitsbereichsvertrauen öffnen",
   "modelSpeed.level.fast": "Zügig",
   "modelSpeed.level.moderate": "Mäßig",
