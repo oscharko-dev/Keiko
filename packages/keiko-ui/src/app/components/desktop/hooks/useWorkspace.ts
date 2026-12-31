@@ -14,6 +14,7 @@ import {
   type SetStateAction,
 } from "react";
 import { takesTextInput } from "../interactionGuards";
+import { isWindowTypeOffered } from "../windows/interfaceOffer";
 import type { SnapZone } from "../windows/connectionUtils";
 import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
 import { windowClosePreparation } from "../windows/chatWindowActivity";
@@ -782,6 +783,7 @@ function toolToggleActivationWindowId(
   type: AppWindow["type"],
   windowCapacity: number,
 ): string | null {
+  if (!isWindowTypeOffered(type)) return null;
   const existing = wins.find((win) => win.type === type);
   if (existing === undefined) return wins.length >= windowCapacity ? null : type;
   return classifyToolToggle(wins, type) === "minimize" ? null : existing.id;
@@ -850,6 +852,8 @@ function predictableAddWindowId(
   limits: { readonly parallelSessionLimit: number; readonly windowCapacity: number },
 ): string | null {
   const { parallelSessionLimit, windowCapacity } = limits;
+  // The add refuses a hidden type: predicting an id for it would name a window that never exists.
+  if (!isWindowTypeOffered(type)) return null;
   const existingId = existingAddWindowId(wins, type, cfg);
   if (existingId !== null) return existingId;
   if (wins.length >= windowCapacity) return null;
