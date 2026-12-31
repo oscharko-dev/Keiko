@@ -232,7 +232,7 @@ async function inAppUpdate(ctx) {
   const settled = await settledUpdate(manager);
   expectThat(
     settled?.phase === "restart-required",
-    `update-phase-${String(settled?.phase)}:${String(settled?.failureReason ?? "")}`,
+    `update-phase-${closedCode(settled?.phase)}:${closedCode(settled?.failureReason)}`,
   );
   expectThat(installation.version() === LAB_CURRENT_VERSION, "changed-before-the-restart");
   await restartIntoUpdate(ctx, installation);
