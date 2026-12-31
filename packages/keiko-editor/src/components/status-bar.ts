@@ -262,6 +262,11 @@ function saveField(input: EditorStatusBarInput, say: EditorStatusSay): EditorSta
   };
 }
 
+function problemTone(errors: number, warnings: number): EditorStatusTone {
+  if (errors > 0) return "error";
+  return warnings > 0 ? "warn" : "default";
+}
+
 function diagnosticsField(
   summary: EditorDiagnosticsSummary | null,
   say: EditorStatusSay,
@@ -280,14 +285,7 @@ function diagnosticsField(
       assertive: false,
     };
   }
-  let tone: EditorStatusTone;
-  if (errors > 0) {
-    tone = "error";
-  } else if (warnings > 0) {
-    tone = "warn";
-  } else {
-    tone = "default";
-  }
+  const tone = problemTone(errors, warnings);
   const parts: string[] = [];
   if (errors > 0) parts.push(problemCount(errors, "error", say));
   if (warnings > 0) parts.push(problemCount(warnings, "warning", say));
