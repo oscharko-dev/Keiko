@@ -1717,6 +1717,26 @@ describe("verified Code-task commit service", () => {
       });
     });
 
+    it("keeps the covered checks when recording the made commit broke off", async () => {
+      await verify(lint(), { packageDir: "packages/web" });
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      const approval = await claim(proposalId);
+      const internals = service as unknown as { recordKernelResult: () => never };
+      const broken = vi.spyOn(internals, "recordKernelResult").mockImplementation(() => {
+        throw new Error("record broke off");
+      });
+
+      await expect(service.execute(proposalId, approval)).resolves.toMatchObject({
+        status: "recovery-required",
+      });
+      broken.mockRestore();
+
+      await expect(service.reconcile()).resolves.toMatchObject({
+        status: "succeeded",
+        coveredChecks: [{ kind: "lint", packageDir: "packages/web" }],
+      });
+    });
+
     it("still records the commit when the list of checks is too long to store", async () => {
       const green = report();
       const kinds = ["test", "targeted-test", "typecheck", "lint", "build"] as const;

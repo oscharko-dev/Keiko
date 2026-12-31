@@ -89,7 +89,7 @@ export interface VerifiedCommitResult extends VerifiedCommitBinding {
   readonly failedChecks?: readonly VerificationKind[];
   // Beside `failedChecks`: the package folders the red checks ran in, "." for the project root.
   readonly failedCheckPackages?: readonly VerifiedCommitCheckPackage[];
-  // On a proposal and on a made commit: the checks Keiko ran itself that passed on this staged tree, with their folders.
+  // On a proposal, a made commit and an uncertain one: the checks Keiko ran itself that passed on this staged tree, with their folders.
   readonly coveredChecks?: readonly VerifiedCommitCheckPackage[];
 }
 

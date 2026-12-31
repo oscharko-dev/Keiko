@@ -1618,8 +1618,8 @@ counts as a missed `start-failed` instead; either way the run's retention record
 the task's run held its session and the rows came from that run's database, `retained` otherwise.
 Controls for retained schedules remain available while all open Workbenches are admitting or running
 other tasks. A due schedule waits with `run-active` when execution capacity is unavailable or its
-own task is held by admission or an unresolved retention, and with `new-message` while a recovery of
-its last run requires acknowledgement.
+own task is held by admission or an unresolved retention, and with `new-message` after its last run
+was interrupted, until your next message has started a run.
 The lease line records Keiko's hold on the runtime's scheduler, its release in the wake run and the
 re-hold once the schedule fired. When a wake stops before handoff or a zero-row write confirms Keiko
 still holds the lease, the retention line records `skipped` with `wake-blocked` and keeps the

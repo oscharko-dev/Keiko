@@ -1448,7 +1448,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     signal: AbortSignal | undefined,
   ): VerifiedCommitResult | undefined {
     const { context, binding, review } = proposal;
-    const covered = this.coveredEvidence(context, binding);
+    const covered = this.coveredEvidence(binding);
     const recorded = this.record(context, binding, "approval-required", "approval-required", {
       activity: { ...reviewActivity(review, renameCount), ...covered.activity },
       details: covered.details,
@@ -1793,11 +1793,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     context: VerifiedCommitRunContext,
     binding: VerifiedCommitBinding,
   ): VerifiedCommitResult | undefined {
-    // reconcile() makes the receipt from this one, so it carries the checks as well.
-    const result = {
-      ...this.result(binding, "recovery-required", "execution-uncertain"),
-      ...this.coveredEvidence(context, binding).details,
-    };
+    const result = this.result(binding, "recovery-required", "execution-uncertain");
     if (
       !this.persist(
         context,
@@ -1874,7 +1870,7 @@ class VerifiedCommitController implements VerifiedCommitService {
       result.outcome.status === "succeeded" ? result.outcome.executionResult.externalId : undefined;
     if (result.outcome.status === "succeeded" && headSha === undefined)
       return this.record(context, binding, "recovery-required", "execution-uncertain");
-    const covered = headSha === undefined ? undefined : this.coveredEvidence(context, binding);
+    const covered = headSha === undefined ? undefined : this.coveredEvidence(binding);
     return this.record(context, binding, kernelStatus(result), kernelReason(result), {
       headSha,
       details: covered?.details ?? kernelDetails(result),
@@ -1886,14 +1882,11 @@ class VerifiedCommitController implements VerifiedCommitService {
   // stored in a column of bounded size, so a list too long for it is left out whole: a cut list
   // would claim less than passed, and an unstored receipt would report a made commit as uncertain.
   // The Activity Log counts what was left out.
-  private coveredEvidence(
-    context: VerifiedCommitRunContext,
-    binding: VerifiedCommitBinding,
-  ): {
+  private coveredEvidence(binding: VerifiedCommitBinding): {
     readonly details: Pick<VerifiedCommitResult, "coveredChecks">;
     readonly activity: Pick<VerifiedCommitActivityFields, "coveredChecksOmittedCount">;
   } {
-    const covered = this.covered.list(context.runId, binding.stagedTreeDigest);
+    const covered = this.covered.list(binding.runId, binding.stagedTreeDigest);
     if (covered.length === 0) return { details: {}, activity: {} };
     return JSON.stringify(covered).length <= MAX_COVERED_CHECKS_LENGTH
       ? { details: { coveredChecks: covered }, activity: {} }
@@ -2001,9 +1994,13 @@ class VerifiedCommitController implements VerifiedCommitService {
     headSha?: string,
     details: VerifiedCommitRecordExtras["details"] = {},
   ): VerifiedCommitResult {
+    // reconcile() makes the receipt of a made commit from an uncertain one, so every uncertain
+    // receipt carries the checks.
+    const held = status === "recovery-required" ? this.coveredEvidence(binding).details : {};
     return {
       schemaVersion: "1",
       ...binding,
+      ...held,
       ...details,
       status,
       reason,
