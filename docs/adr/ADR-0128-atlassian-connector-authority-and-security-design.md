@@ -2132,9 +2132,8 @@ it, and memory learning reads the person's words but not the unfinished text. A 
 finishes the very same text withdraws the record (`answer-whole`). A cut answer gets no correction
 round: a claimed effect in it is only marked. A turn keeps its unfinished text like a turn without
 calls only when every call settled as a known read (FU-1225-04.11). Git, GitHub and MCP writes leave
-no mutation outcome, so the reads are a closed list of tool names; any other call — a write, a
-staged draft, an MCP tool, a refused or unsettled call — makes the turn answer from its receipts
-(#4355), with the true reason `output-exhausted`. A cut correction
+no mutation outcome, so the reads are a closed list of tool names; a write, a staged draft, an MCP
+or other unlisted tool, or an unsettled call makes the turn answer from its receipts (#4355), with the true reason `output-exhausted`. A cut correction
 round leaves the finished answer standing. A cut with no text is `GATEWAY_OUTPUT_EXHAUSTED`. Answers
 grounded in connected folders and Knowledge Pods carry no record; they state the cut as the
 `incomplete-answer` marker of their uncertainty list, which later turns read like a record.
