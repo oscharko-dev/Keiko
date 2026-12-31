@@ -278,4 +278,21 @@ describe("GatewaySetupDialog explicit submission", () => {
     expect(setupGateway).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: /^continue$/i })).toBeVisible();
   });
+
+  // FU-1220-11.17: a slow gateway check ran for a minute behind one unchanging line.
+  it("counts the waiting time of a slow connection check from ten seconds on", () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(setupGateway).mockReturnValue(deferred<GatewaySetupResponse>().promise);
+      render(<GatewaySetupDialog />);
+      fillCredentials();
+      fireEvent.click(screen.getByRole("button", { name: /test & save/i }));
+      act(() => vi.advanceTimersByTime(9_000));
+      expect(screen.queryByText(/waiting/i)).toBeNull();
+      act(() => vi.advanceTimersByTime(2_000));
+      expect(screen.getByText(/waiting/i)).toHaveTextContent(/1[01] ?s/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
