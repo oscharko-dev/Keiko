@@ -113,7 +113,7 @@ describe("GitHub item number", () => {
           { id: 5, number, title: "Synthetic", state: "open" },
           { ...OPTIONS, arguments: { number } },
         )?.items[0];
-      expect(read(7)).toMatchObject({ number: 7, url: expect.stringMatching(/\/7$/u) });
+      expect(read(7)).toMatchObject({ number: 7, url: expect.stringMatching(/\/7$/u) as unknown });
       expect(read(0)).not.toHaveProperty("number");
       expect(read(0)).not.toHaveProperty("url");
     },
