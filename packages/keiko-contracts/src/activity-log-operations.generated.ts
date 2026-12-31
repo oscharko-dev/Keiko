@@ -15973,6 +15973,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      relayPythonIndexOwner: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["pip", "uv", "pip-and-uv"],
+      },
       relayNpmTarballRouting: {
         type: "string",
         dataClass: "closed-enum",

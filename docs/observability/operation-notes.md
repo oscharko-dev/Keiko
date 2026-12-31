@@ -1582,7 +1582,8 @@ summary per binding when its run is released (request, relayed, refused, failed,
 upstream client and server error and redirect counts, bytes, duration), under the run's
 correlation. The admission line `coding-runtime.native-build-settings.admitted` adds
 `relayMavenBoundCount`, `relayNpmBoundCount`, `relayPypiBoundCount` (the person's pip and uv
-indexes, #4877), `relayRefusedCount`, the closed
+indexes, #4877), the closed `relayPythonIndexOwner` (`pip`, `uv` or `pip-and-uv`: whose configuration
+named them, since a tool without an index of its own borrows the other's), `relayRefusedCount`, the closed
 `relayRefusalReasons` (including `id-ambiguous`, `rewrite-missed` and the informational
 `profile-inactive`) and the closed `relayNpmTarballRouting`: how the run's npm reaches its
 registries' tarballs. npm moves them onto the relay itself when the default registry is bound and

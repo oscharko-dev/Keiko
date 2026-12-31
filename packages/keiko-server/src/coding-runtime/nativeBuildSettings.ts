@@ -44,7 +44,9 @@ import {
   type PackageSourceLocation,
 } from "../repository-relay/packageSourceFiles.js";
 import {
+  PYTHON_INDEX_OWNERS,
   resolvePythonIndexes,
+  type PythonIndexOwner,
   type PythonIndexResolution,
 } from "../repository-relay/pythonPackageSources.js";
 
@@ -347,6 +349,13 @@ const NATIVE_BUILD_SETTINGS_OPERATION = defineActivityLogOperation({
     relayNpmBoundCount: { type: "integer", dataClass: "count", required: false },
     // Python indexes of the person's pip and uv configuration on the relay (#4877).
     relayPypiBoundCount: { type: "integer", dataClass: "count", required: false },
+    // Whose configuration named them: a tool without one borrows the other's (#4885).
+    relayPythonIndexOwner: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [...PYTHON_INDEX_OWNERS],
+    },
     // How the run's npm reaches its registries' tarballs (#4491): npm moves them onto the relay
     // (always, for the default registry's host, or by its own default), or the relay rewrites them.
     relayNpmTarballRouting: {
@@ -419,6 +428,8 @@ export interface NativeRelayBindingSummary {
   readonly mavenBoundCount: number;
   readonly npmBoundCount: number;
   readonly pypiBoundCount: number;
+  /** Which Python tool's own configuration named the indexes. */
+  readonly pythonIndexOwner?: PythonIndexOwner;
   readonly npmTarballRouting: NpmTarballRouting;
   readonly npmRegistryEnvironment: NpmRegistryEnvironment;
   readonly refusals: readonly string[];
@@ -546,7 +557,7 @@ export function prepareNativeBuildSettings(
     npmConfig: npm.disposition,
     gradleProperties: gradle.disposition,
     ...droppedCounts(maven, npm, gradle),
-    ...(bound === undefined ? {} : { relay: relaySummary(bound, input) }),
+    ...(bound === undefined ? {} : { relay: relaySummary(bound, input, python?.configuredBy) }),
   };
   recordNativeBuildSettingsAdmitted(input, result);
   return result;
@@ -837,12 +848,14 @@ function compareCodeUnits(left: string, right: string): number {
 function relaySummary(
   bound: BoundRepositories,
   input: NativeBuildSettingsInput,
+  pythonIndexOwner: PythonIndexOwner | undefined,
 ): NativeRelayBindingSummary {
   const lockfileHost = npmLockfileRegistryHost(bound.npm, nativeBuildCacheAdmitted(input.mode));
   return {
     mavenBoundCount: bound.maven.length,
     npmBoundCount: bound.npm.length,
     pypiBoundCount: bound.pypi.length,
+    ...(pythonIndexOwner === undefined ? {} : { pythonIndexOwner }),
     npmTarballRouting: npmTarballRouting(bound.npm, lockfileHost),
     npmRegistryEnvironment: npmRegistryEnvironmentKind(
       bound.npm,
@@ -858,6 +871,9 @@ function relayCounts(relay: NativeRelayBindingSummary | undefined): Record<strin
     relayMavenBoundCount: relay.mavenBoundCount,
     relayNpmBoundCount: relay.npmBoundCount,
     relayPypiBoundCount: relay.pypiBoundCount,
+    ...(relay.pythonIndexOwner === undefined
+      ? {}
+      : { relayPythonIndexOwner: relay.pythonIndexOwner }),
     relayNpmTarballRouting: relay.npmTarballRouting,
     relayNpmRegistryEnvironment: relay.npmRegistryEnvironment,
     relayRefusedCount: relay.refusals.length,

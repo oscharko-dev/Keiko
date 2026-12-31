@@ -1143,7 +1143,7 @@ extra-index-url = https://nexus.corp.example/repository/pypi-ml/simple/
     const line = run.lines.find(
       (event) => event.op === "coding-runtime.native-build-settings.admitted",
     );
-    expect(line?.extra).toMatchObject({ relayPypiBoundCount: 2 });
+    expect(line?.extra).toMatchObject({ relayPypiBoundCount: 2, relayPythonIndexOwner: "pip" });
     formatActivityLogProofLine(line ?? {});
   });
 });
