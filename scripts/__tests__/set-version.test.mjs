@@ -253,6 +253,30 @@ describe("applySetVersion", () => {
     );
   });
 
+  it.each([
+    [
+      { status: 1, stdout: "checked\nrange mismatch\n", stderr: "" },
+      "failed: checked\nrange mismatch",
+    ],
+    [
+      { status: null, error: new Error("spawnSync node ENOBUFS") },
+      "failed: spawnSync node ENOBUFS",
+    ],
+    [{ status: 1, stderr: `early noise\n${"trace\n".repeat(19)}cause` }, "failed: trace\n"],
+  ])("says why a step failed from what it left behind (%#)", (result, detail) => {
+    const { seams } = repo();
+
+    let message = "";
+    try {
+      applySetVersion({ ...seams, spawn: () => result, version: "1.0.1" });
+    } catch (error) {
+      message = error.message;
+    }
+
+    expect(message).toContain(detail);
+    expect(message).not.toContain("early noise");
+  });
+
   it("refuses a malformed version before touching any file", () => {
     const { files, seams } = repo();
     const before = new Map(files);
