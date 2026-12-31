@@ -152,7 +152,8 @@ test("connect, activate, stop and send again, and stay active after a restart @s
     const dialog = page.getByRole("dialog");
     await expect(dialog).toHaveAccessibleName("Connect Keiko to your internal LLMs");
     await expect(dialog).toHaveAccessibleDescription(/gateway URL and API token/u);
-    await expect(page.getByRole("alert")).toHaveCount(0);
+    // The empty announcers are always there; an alert that says something is the fault.
+    await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
     await expect(page.locator(".gw-error:visible")).toHaveCount(0);
     await dialog.getByLabel(/base url/i).fill(`http://127.0.0.1:${String(modelPort)}/v1`);
     await dialog.getByLabel(/api token/i).fill("e2e-token");

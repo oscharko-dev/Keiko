@@ -378,6 +378,19 @@ describe("ModelSpeedGauge", () => {
     }
   });
 
+  it("keeps the Escape that closes the tooltip from stopping a run", () => {
+    renderWindow("en", {});
+    fireEvent.pointerEnter(face(), { pointerType: "mouse" });
+    const field = document.body.appendChild(document.createElement("textarea"));
+    try {
+      expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(false);
+      expect(gauge()).toHaveAttribute("data-dismissed");
+      expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(true);
+    } finally {
+      field.remove();
+    }
+  });
+
   it("ignores other keys", () => {
     renderWindow("en", {});
     fireEvent.keyDown(face(), { key: "Enter" });
