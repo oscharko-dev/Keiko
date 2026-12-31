@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "9ef35b2260bb82be291237608f915e3fd471e76be1dac1c0cf0909b7d428984a",
+    "catalogDigest": "0183f1dcac169d12684570bd89fe9cbfcd278c3c206065d9d41ed926f27c2bbb",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -4093,6 +4093,7 @@
               "non-fast-forward",
               "remote-alias-missing",
               "remote-unreachable",
+              "no-answer",
               "operation-in-progress",
               "no-operation-to-abort",
               "recovery-target-unset",
@@ -4121,7 +4122,7 @@
         "proofIds": ["chat.git.write.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:68",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/chatGitWrite.ts:397"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/chatGitWrite.ts:399"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -8913,6 +8914,8 @@
               "coding-task-reset",
               "coding-task-reset-deferred",
               "coding-task-reset-superseded",
+              "coding-task-draft-cleared",
+              "coding-task-draft-restored",
               "markdown-view-changed",
               "markdown-rich-unavailable"
             ]
@@ -37191,7 +37194,7 @@
         "proofIds": ["git.delivery.dispatch.no-spawn.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:132",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:865"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:866"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37342,6 +37345,7 @@
               "certificate-not-trusted",
               "repository-not-found",
               "remote-unavailable",
+              "no-answer",
               "not-mergeable",
               "checks-failing",
               "approvals-missing",
@@ -37427,7 +37431,7 @@
         "proofIds": ["git.delivery.mutation.completed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:199",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1956"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1957"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37506,8 +37510,8 @@
         "failureClasses": ["git-delivery-precondition"],
         "proofIds": ["git.delivery.mutation.failed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:375",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:2040"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:376",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:2041"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38188,7 +38192,7 @@
         "proofIds": ["git.delivery.push.upstream-tracking-failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:161",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:889"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:890"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -158462,7 +158466,7 @@
     {
       "op": "chat.git.write",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:601",
+      "site": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:603",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161576,7 +161580,7 @@
     {
       "op": "git.delivery.mutation.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/execution.ts:378",
+      "site": "packages/keiko-server/src/gitDelivery/execution.ts:379",
       "package": "keiko-server"
     },
     {
