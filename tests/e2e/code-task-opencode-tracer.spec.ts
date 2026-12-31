@@ -89,13 +89,13 @@ async function openWorkbenchDuringBranchRead(page: Page): Promise<void> {
     await route.continue();
   });
   const controls = workbench(page);
-  const connectors = controls.getByRole("button", { name: "Connectors", exact: true });
+  const plus = controls.locator("[data-composer-plus]");
   try {
     await openWorkbench(page, launcherPairingFragment());
-    await expect(connectors).toBeEnabled();
+    await expect(plus).toBeEnabled();
     await arrived.promise;
-    const before = await connectors.boundingBox();
-    if (before === null) throw new Error("The first Connectors position could not be measured.");
+    const before = await plus.boundingBox();
+    if (before === null) throw new Error("The first position of the plus could not be measured.");
     const x = before.x + before.width / 2;
     const y = before.y + before.height / 2;
     await page.mouse.move(x, y);
@@ -106,11 +106,13 @@ async function openWorkbenchDuringBranchRead(page: Page): Promise<void> {
       "main",
     );
     await awaitInitialWorkspaceBinding(page, controls, repositoryRoot);
-    const after = await connectors.boundingBox();
-    if (after === null) throw new Error("Connectors disappeared during workspace binding.");
-    expect(x < after.x || x >= after.x + after.width).toBe(true);
+    const after = await plus.boundingBox();
+    if (after === null) throw new Error("The plus disappeared during workspace binding.");
+    // The branch above the input gets its name meanwhile; the plus stays under the pointer.
+    expect(x).toBeGreaterThanOrEqual(after.x);
+    expect(x).toBeLessThan(after.x + after.width);
     await page.mouse.up();
-    await expect(connectors).toHaveAttribute("aria-expanded", "true");
+    await expect(plus).toHaveAttribute("aria-expanded", "true");
     await page.keyboard.press("Escape");
   } finally {
     release.resolve(undefined);

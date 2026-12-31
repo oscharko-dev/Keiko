@@ -21,9 +21,10 @@ const MODES = [
     width: 1280,
     height: 720,
     // A size at which the dock is taller than its space once the session is lost.
-    overflowing: { width: 390, height: 700 },
+    overflowing: { width: 390, height: 540 },
     connect: "Connect browser",
     choose: "Choose coding repository",
+    authority: "Run authority",
     draft: "Task instructions",
     attention: "This browser is not connected.",
     skillsUnavailable: "The approved skills could not be read.",
@@ -35,9 +36,10 @@ const MODES = [
     locale: "de",
     width: 390,
     height: 860,
-    overflowing: { width: 390, height: 860 },
+    overflowing: { width: 390, height: 600 },
     connect: "Browser verbinden",
     choose: "Coding-Repository auswählen",
+    authority: "Rechte für diesen Lauf",
     draft: "Aufgabenanweisungen",
     attention: "Dieser Browser ist nicht verbunden.",
     skillsUnavailable: "Die freigegebenen Skills konnten nicht gelesen werden.",
@@ -443,6 +445,8 @@ for (const { locale } of MODES) {
     );
     expect(hit).toBe(true);
 
+    // Narrow, the gauge stands behind the plus as a line of text; its button is there in a wider row.
+    await page.setViewportSize({ width: 900, height: 490 });
     const speed = fixture.workbench.getByRole("button", {
       name: german ? /^Modellgeschwindigkeit/u : /^Model speed/u,
     });
@@ -546,7 +550,7 @@ for (const mode of MODES) {
     await expect(
       fixture.workbench.getByRole("note").filter({ hasText: mode.skillsUnavailable }),
     ).toBeVisible();
-    await expect(log.getByRole("note").filter({ hasText: mode.mcpUnavailable })).toBeVisible();
+    await expect(log.getByText(mode.mcpUnavailable)).toBeVisible();
     await expect(
       log.getByText(mode.locale === "en" ? "Changes" : "Änderungen", { exact: true }),
     ).toBeAttached();
@@ -608,7 +612,7 @@ for (const mode of MODES) {
     await expect(
       region.getByRole("alert").filter({ hasText: mode.gitStatusUnavailable }),
     ).toBeVisible();
-    const trigger = region.getByRole("combobox", { name: mode.choose });
+    const trigger = region.getByRole("combobox", { name: mode.authority });
     const draft = region.getByRole("textbox", { name: mode.draft });
     await draftRead();
     session.lose();
@@ -654,7 +658,7 @@ for (const mode of MODES) {
       const draftRead = savedDraftRead(page);
       await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
       const region = page.getByRole("region", { name: "Coding Workbench", exact: true });
-      const trigger = region.getByRole("combobox", { name: mode.choose });
+      const trigger = region.getByRole("combobox", { name: mode.authority });
       await expect(
         region.getByRole("alert").filter({ hasText: mode.gitStatusUnavailable }),
       ).toBeVisible();
@@ -686,10 +690,12 @@ for (const mode of MODES) {
   });
   // The draft lives on the server and outlives a test, so each case states its own. Twelve lines fill
   // the narrow dock, where a longer status line has no room left to grow upward.
-  for (const { timing, draftLines } of [
-    { timing: "during-press", draftLines: 0 },
-    { timing: "during-press", draftLines: 12 },
-    { timing: "settled-control", draftLines: 0 },
+  // Project, location and branch stand above the input: a long draft takes them out of view, so there
+  // the press goes to the chip in the row below it.
+  for (const { timing, draftLines, chip, option } of [
+    { timing: "during-press", draftLines: 0, chip: "choose", option: "fixture-repo" },
+    { timing: "during-press", draftLines: 12, chip: "authority", option: /access|zugriff/u },
+    { timing: "settled-control", draftLines: 0, chip: "choose", option: "fixture-repo" },
   ] as const) {
     test(`repository gesture survives real readiness reflow ${mode.locale} ${timing} with ${String(draftLines)} draft lines @smoke`, async ({
       page,
@@ -706,7 +712,7 @@ for (const mode of MODES) {
         const draftRead = savedDraftRead(page);
         await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
         const region = page.getByRole("region", { name: "Coding Workbench", exact: true });
-        const trigger = region.getByRole("combobox", { name: mode.choose });
+        const trigger = region.getByRole("combobox", { name: mode[chip] });
         await expect(trigger).toBeVisible();
         await expect(trigger).toBeEnabled();
         // #4349: the catalog's fixture folder has no checkout and no Git status, so both reads
@@ -767,9 +773,9 @@ for (const mode of MODES) {
         expect(after).toEqual({ ...before, y: expect.any(Number) });
         expect(Math.abs((after?.y ?? Number.NaN) - before.y)).toBeLessThanOrEqual(0.5);
         await expect(trigger).toHaveAttribute("aria-expanded", "true");
-        const menu = page.getByRole("listbox", { name: mode.choose });
+        const menu = page.getByRole("listbox", { name: mode[chip] });
         await expect(menu).toBeVisible();
-        await expect(menu.getByRole("option", { name: "fixture-repo" })).toBeVisible();
+        await expect(menu.getByRole("option", { name: option })).toBeVisible();
         // Opening the list changes the dock once more. The selector stays where it was pressed.
         await framePainted(page);
         await expectUnmoved(trigger, before.y);

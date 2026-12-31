@@ -12,7 +12,7 @@ import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
 import { refuseLostSessionReads } from "./support/lost-browser-session.js";
 import { runAxe, formatViolations } from "./support/axe.js";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
-import { expectComposerControlsToFit } from "./support/chat-composer.js";
+import { expectComposerControlsToFit, pressComposerEntry } from "./support/chat-composer.js";
 
 // GEN-TEST-RELEASE-GATE-002 / GEN-TEST-E2E-006 — the ONLY CI browser gate never sent a chat message:
 // the central product flow (composer -> POST /api/desktop/chat/stream -> BFF -> gateway -> provider
@@ -434,7 +434,7 @@ test("keeps a long private skill preview keyboard-scrollable and accessible @smo
   await page.addInitScript({ path: createRequire(import.meta.url).resolve("axe-core/axe.min.js") });
   await openFixtureComposer(page, request);
   await page.goto(`/${editorM11PairingFragment("skill-preview-keyboard")}`);
-  await page.getByRole("button", { name: "Skills", exact: true }).click();
+  await pressComposerEntry(page.locator("body"), "skill");
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
   const body = "# Long synthetic method\n\n" + "Review the next boundary.\n\n".repeat(60);
   const upload = dialog.getByLabel("Import", { exact: true });
@@ -503,7 +503,7 @@ test("restores an open private skill dialog after same-document launcher pairing
   ]);
   const inventory = "**/api/coding-workbench/app-session/browser";
   await page.route(inventory, (route) => route.fulfill({ json: { state: "unavailable" } }));
-  await page.getByRole("button", { name: "Skills", exact: true }).click();
+  await pressComposerEntry(page.locator("body"), "skill");
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
   const unpaired = dialog.getByText(/choose Connect browser, then open Skills again/u);
   await expect(unpaired).toBeVisible();
@@ -554,7 +554,7 @@ test("applies a selected private skill once across compaction and reload, then r
   const fixture = await openFixtureComposer(page, request);
   await page.goto(`/${editorM11PairingFragment("chat-skills")}`);
   const composer = page.getByRole("textbox", { name: "Chat message" });
-  await page.getByRole("button", { name: "Skills", exact: true }).click();
+  await pressComposerEntry(page.locator("body"), "skill");
   await uploadAndSelectBoundarySkill(page);
   const chip = page.getByRole("button", { name: /Synthetic boundary method.*v1/ });
   await expect(chip).toBeVisible();
@@ -602,7 +602,7 @@ test("creates, reviews, exports and reimports a private skill without automatic 
 }, testInfo) => {
   await openFixtureComposer(page, request);
   await page.goto(`/${editorM11PairingFragment("skill-authoring")}`);
-  await page.getByRole("button", { name: "Skills", exact: true }).click();
+  await pressComposerEntry(page.locator("body"), "skill");
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
   await dialog
     .getByRole("complementary", { name: "Skill library" })
@@ -967,7 +967,9 @@ test("scrolls and searches twelve models while offering attachments to text-only
     },
   );
   await openFixtureComposer(page, request);
+  await page.locator("[data-composer-plus]").click();
   await expect(page.getByRole("button", { name: "Attach file", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
   await page.getByRole("combobox", { name: "Models", exact: true }).click();
   const menu = page.getByRole("listbox");
   await menu.hover();

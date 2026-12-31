@@ -122,18 +122,23 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await expect(review).toBeHidden();
   await expect(changes).toBeFocused();
   // The fixture model may add its tool-calling notice above the transcript.
-  // The header and the dock leave three quarters of the frame to both together.
+  // The header and the dock leave three quarters of the frame to both together. The line with
+  // project, location and branch belongs to a new task only and leaves with the first message.
   const notice = window.getByRole("alert");
   await expect(notice.filter({ hasNotText: MODEL_CHECK_NOTICE })).toHaveCount(0);
-  const [frame, transcript, noticeBox] = await Promise.all([
+  const [frame, transcript, place, noticeBox] = await Promise.all([
     window.boundingBox(),
     window.getByRole("log", { name: "Event stream" }).boundingBox(),
+    repo.boundingBox(),
     notice.count().then((count) => (count === 0 ? null : notice.first().boundingBox())),
   ]);
-  if (frame === null || transcript === null) throw new Error("Missing Workbench frame geometry.");
+  if (frame === null || transcript === null || place === null)
+    throw new Error("Missing Workbench frame geometry.");
   expect(noticeBox?.height ?? 0).toBeLessThanOrEqual(48);
   const top = noticeBox?.y ?? transcript.y;
-  expect(transcript.y + transcript.height - top).toBeGreaterThanOrEqual(frame.height * 0.75 - 2);
+  expect(transcript.y + transcript.height - top + place.height).toBeGreaterThanOrEqual(
+    frame.height * 0.75 - 2,
+  );
   await expect(window.getByRole("button", { name: "New task", exact: true })).toBeEnabled();
   await window.getByRole("button", { name: "Coding History", exact: true }).click();
   await expect(page.getByRole("searchbox", { name: "Search coding tasks" })).toBeVisible();

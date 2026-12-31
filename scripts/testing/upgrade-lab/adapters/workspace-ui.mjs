@@ -345,16 +345,22 @@ async function send(chat, text) {
     .waitFor({ timeout: ANSWER_TIMEOUT_MS });
 }
 
+/** Since the composer's one-row bar, Attach stands behind the plus; before, it was the plus. */
+async function pressAttach(page, chat) {
+  const attach = page.getByRole("button", { name: "Attach file", exact: true });
+  const plus = chat.locator("[data-composer-plus]");
+  await attach.or(plus).first().waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  if (await plus.isVisible()) await plus.click();
+  await attach.click();
+}
+
 /** A new chat with the attachment and `turns`; `afterTurn()` runs once each turn is answered. */
 export async function seedChat(
   page,
   { title, attachment, turns, beforeFirstTurn = () => undefined, afterTurn = () => undefined },
 ) {
   const chat = await newChat(page, title);
-  const [chooser] = await Promise.all([
-    page.waitForEvent("filechooser"),
-    chat.getByRole("button", { name: "Attach file", exact: true }).click(),
-  ]);
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), pressAttach(page, chat)]);
   await chooser.setFiles(attachment);
   await chat
     .getByText(/upgrade-lab-notes\.txt/u)

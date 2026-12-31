@@ -5,6 +5,7 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { expect } from "@playwright/test";
+import { pressComposerEntry } from "../../../tests/e2e/support/chat-composer.ts";
 import { writeCorpusDocuments } from "./requirements/corpus-documents.mjs";
 import { GOLDEN_LASTENHEFT_FILES } from "./requirements/golden-jira-oracle.mjs";
 import { gradeTemplateListing, gradeTemplateValidation } from "./requirements/templates.mjs";
@@ -114,7 +115,7 @@ export async function closeSkillsIfOpen(dialog) {
 }
 
 export async function openSkills(page, region) {
-  await region.getByRole("button", { name: "Skills", exact: true }).click();
+  await pressComposerEntry(region, "skill");
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
   await dialog.waitFor();
   return dialog;

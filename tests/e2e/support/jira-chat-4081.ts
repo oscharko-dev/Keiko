@@ -1,3 +1,4 @@
+import { closeComposerConnectors, openComposerConnectors } from "./chat-composer.js";
 import { workspaceStorageArgs } from "./workspace-storage.js";
 import { pairBrowserPage } from "./browser-pairing.js";
 import { readFileSync } from "node:fs";
@@ -198,21 +199,14 @@ export async function createAndConnect(
   const card = hub.getByTestId("acx-connector").filter({ hasText: name });
   await assertCreatedPodVerified(page, card, name, copy, await verification, activate);
   await activate(page.getByRole("button", { name: copy.hub, exact: true }));
-  await activate(connectorsTrigger(region, options.locale ?? "en"));
+  await openComposerConnectors(region, activate);
   const pod = connectorsPanel(page, options.locale ?? "en").getByRole("switch", {
     name,
     exact: true,
   });
   await activate(pod);
   await expect(pod).toHaveAttribute("aria-checked", "true");
-  await closeConnectors(region, options.locale ?? "en");
-}
-
-/** The composer's connector trigger; its name carries the active count once any is on. */
-export function connectorsTrigger(region: Locator, locale: JiraBrowserLocale = "en"): Locator {
-  return region.getByRole("button", {
-    name: new RegExp(`^${JIRA_BROWSER_COPY[locale].connectors}(?::|$)`, "u"),
-  });
+  await closeConnectors(region);
 }
 
 /** The connector panel is portaled to the document body, outside the Chat window. */
@@ -220,16 +214,9 @@ export function connectorsPanel(page: Page, locale: JiraBrowserLocale = "en"): L
   return page.getByRole("region", { name: JIRA_BROWSER_COPY[locale].connectors, exact: true });
 }
 
-/** Escape closes the panel and returns focus to its trigger. */
-export async function closeConnectors(
-  region: Locator,
-  locale: JiraBrowserLocale = "en",
-): Promise<void> {
-  const trigger = connectorsTrigger(region, locale);
-  if ((await trigger.getAttribute("aria-expanded")) === "true") {
-    await trigger.press("Escape");
-  }
-  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+/** Escape closes the panel and returns focus to the control that opened it. */
+export async function closeConnectors(region: Locator): Promise<void> {
+  await closeComposerConnectors(region.page());
 }
 
 /**
@@ -243,13 +230,13 @@ export async function selectAskForApproval(
   activate: (control: Locator) => Promise<void> = (control) => control.click(),
 ): Promise<void> {
   const copy = JIRA_BROWSER_COPY[locale];
-  await activate(connectorsTrigger(region, locale));
+  await openComposerConnectors(region, activate);
   const ask = connectorsPanel(page, locale)
     .getByRole("radiogroup", { name: copy.access, exact: true })
     .getByRole("radio", { name: copy.askForApproval, exact: true });
   await activate(ask);
   await expect(ask).toHaveAttribute("aria-checked", "true");
-  await closeConnectors(region, locale);
+  await closeConnectors(region);
 }
 
 export async function send(region: Locator, content: string): Promise<void> {

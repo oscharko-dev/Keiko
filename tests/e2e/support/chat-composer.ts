@@ -74,44 +74,65 @@ async function createAndObserveChat(page: Page, button: Locator): Promise<void> 
   }
 }
 
-/** Check the live bar just above the old 400 px wrapping breakpoint. */
+/** The entries of the composer's plus menu that a journey opens (ComposerBar.tsx). */
+export type ComposerEntry = "attach" | "skill" | "connectors" | "place" | "queue" | "pause";
+
+/** Opens the plus menu of the composer in `scope` and presses one of its entries. */
+export async function pressComposerEntry(
+  scope: Locator,
+  entry: ComposerEntry,
+  press: (control: Locator) => Promise<void> = (control) => control.click(),
+): Promise<void> {
+  const plus = scope.locator("[data-composer-plus]").last();
+  if ((await plus.getAttribute("aria-expanded")) !== "true") await press(plus);
+  await press(plus.page().locator(`[data-composer-entry="${entry}"]`));
+}
+
+/** Opens the connectors' panel, which the plus menu does at every width of the row. */
+export async function openComposerConnectors(
+  scope: Locator,
+  press?: (control: Locator) => Promise<void>,
+): Promise<Locator> {
+  await pressComposerEntry(scope, "connectors", press);
+  const panel = composerConnectors(scope.page());
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+/** The connectors' panel stands in the document's body, outside the window that opened it. */
+export function composerConnectors(page: Page): Locator {
+  return page.getByRole("region", { name: /^(?:Connectors|Konnektoren)$/u });
+}
+
+export async function closeComposerConnectors(page: Page): Promise<void> {
+  const panel = composerConnectors(page);
+  if (await panel.isVisible()) await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+}
+
+/** The composer keeps its controls in ONE row, none over another (components.html#composer). */
 export async function expectComposerControlsToFit(bar: Locator): Promise<void> {
   await expect(bar).toBeVisible();
   await bar.evaluate((node) => {
     node.style.maxInlineSize = "480px";
   });
-  await expect(bar).toHaveCSS("flex-wrap", "wrap");
-  const context = bar.locator(":scope > .cmp-bar-model");
-  const actions = bar.locator(":scope > .cmp-bar-main");
-  await expect(context).toBeVisible();
-  await expect(actions).toBeVisible();
-  const bounds = await bar.evaluate((node) => {
-    const rects = (selector: string): DOMRect[] =>
-      [...node.querySelectorAll(selector)]
+  await expect(async () => {
+    const facts = await bar.evaluate((node) => {
+      const frame = node.getBoundingClientRect();
+      const boxes = [...node.querySelectorAll("button")]
         .map((control) => control.getBoundingClientRect())
-        .filter((rect) => rect.width > 0 && rect.height > 0);
-    const frame = node.getBoundingClientRect();
-    const left = rects(":scope > .cmp-bar-model button");
-    const right = rects(":scope > .cmp-bar-main button");
-    const fits = [...left, ...right].every(
-      (rect) => rect.left >= frame.left - 1 && rect.right <= frame.right + 1,
-    );
-    const overlaps = left.some((a) =>
-      right.some(
-        (b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom,
-      ),
-    );
-    return {
-      width: frame.width,
-      fits,
-      overlaps,
-      contextCount: left.length,
-      actionCount: right.length,
-    };
-  });
-  expect(bounds.width).toBeGreaterThan(400);
-  expect(bounds.contextCount).toBeGreaterThan(1);
-  expect(bounds.actionCount).toBeGreaterThan(0);
-  expect(bounds.fits).toBe(true);
-  expect(bounds.overlaps).toBe(false);
+        .filter((box) => box.width > 0 && box.height > 0);
+      const centre = (box: DOMRect): number => (box.top + box.bottom) / 2;
+      return {
+        wide: frame.width > 400,
+        controls: boxes.length > 3,
+        oneRow: boxes.every((box) => Math.abs(centre(box) - centre(boxes[0] ?? box)) <= 2),
+        inside: boxes.every((box) => box.left >= frame.left - 1 && box.right <= frame.right + 1),
+        apart: boxes.every((a, i) =>
+          boxes.slice(i + 1).every((b) => a.right <= b.left + 1 || b.right <= a.left + 1),
+        ),
+      };
+    });
+    expect(facts).toEqual({ wide: true, controls: true, oneRow: true, inside: true, apart: true });
+  }).toPass({ timeout: 5_000 });
 }

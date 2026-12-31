@@ -448,7 +448,7 @@ describe("wb-ui.mjs: switching the Jira Pod on in the Connectors menu (#4359)", 
           ? {
               last: () => ({
                 click: async () => {
-                  events.push("open");
+                  events.push(selector.includes("plus") ? "plus" : "open");
                 },
               }),
             }
@@ -468,7 +468,7 @@ describe("wb-ui.mjs: switching the Jira Pod on in the Connectors menu (#4359)", 
       { name: "Lab Pod 2", on: false },
     ]);
     await switchJiraPodOn(page, "Lab Pod");
-    expect(events).toEqual(["open", "toggle Lab Pod", "Escape"]);
+    expect(events).toEqual(["plus", "open", "toggle Lab Pod", "Escape"]);
     expect(state.get("Lab Pod")).toBe(true);
     expect(state.get("Lab Pod 2")).toBe(false);
   });
@@ -476,7 +476,7 @@ describe("wb-ui.mjs: switching the Jira Pod on in the Connectors menu (#4359)", 
   it("leaves a Pod that is already on alone", async () => {
     const { page, events } = connectorsPage([{ name: "Lab Pod", on: true }]);
     await switchJiraPodOn(page, "Lab Pod");
-    expect(events).toEqual(["open", "Escape"]);
+    expect(events).toEqual(["plus", "open", "Escape"]);
   });
 
   it("stops the lab when no Pod carries the name, instead of running without Jira", async () => {
@@ -484,7 +484,7 @@ describe("wb-ui.mjs: switching the Jira Pod on in the Connectors menu (#4359)", 
     await expect(switchJiraPodOn(page, "Lab Pod")).rejects.toThrow(
       /no Jira Pod is named "Lab Pod"/u,
     );
-    expect(events).toEqual(["open"]);
+    expect(events).toEqual(["plus", "open"]);
   });
 });
 
