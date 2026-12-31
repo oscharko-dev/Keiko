@@ -100,6 +100,33 @@ export function lintHeadroomGate({
   return { code: result.status === 0 ? 0 : 1, output, ms: Date.now() - started };
 }
 
+const DESIGN_TESTS = "design-system/run-tests.js";
+const DESIGN_INPUT = /^(?:design-system\/|packages\/keiko-ui\/src\/)/u;
+const NO_BROWSER = "Executable doesn't exist";
+
+// Every failure the test reporter lists is the missing browser, so nothing was judged as wrong.
+function onlyNoBrowser(output) {
+  const failures = (output.split("failing tests:")[1] ?? "").split(/^test at /mu).slice(1);
+  return failures.length > 0 && failures.every((failure) => failure.includes(NO_BROWSER));
+}
+
+/**
+ * The reference tests of the design system, which GitHub runs only inside its browser smoke job
+ * (PR 5058). Same return forms as `sonarGate`. `paths` includes deleted files.
+ */
+export function designReferenceGate({ cwd, paths, run = spawnSync, exists = existsSync }) {
+  if (!paths.some((path) => DESIGN_INPUT.test(path))) return undefined;
+  if (!exists(join(cwd, DESIGN_TESTS))) return undefined;
+  const started = Date.now();
+  const options = { cwd, encoding: "utf8", maxBuffer: 2 ** 27 };
+  const result = run(process.execPath, [DESIGN_TESTS, "chromium"], options);
+  const output = outputOf(result);
+  if (result.status !== 0 && onlyNoBrowser(output)) {
+    return { unavailable: "no browser for it, run: npx playwright install chromium" };
+  }
+  return { code: result.status === 0 ? 0 : 1, output, ms: Date.now() - started };
+}
+
 // The caller lists no deleted file; a name without a file holds no line to judge.
 const fromDisk = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "");
 
