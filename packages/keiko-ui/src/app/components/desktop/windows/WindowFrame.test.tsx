@@ -1967,6 +1967,26 @@ describe("WindowFrame content zoom controls", () => {
     },
   );
 
+  // FU-1220-11.18: a layout stored while the Inspector opened at 290 px keeps that width, and a
+  // person can drag it down to its minimum.
+  it.each([290, WIN_TYPES.inspector.min.w])(
+    "shows the Inspector content in a stored window %i px wide",
+    (w) => {
+      const { container } = render(
+        <WindowFrame
+          win={appWindow({ type: "inspector", id: "inspector-1", w, h: 440 })}
+          top
+          connState={null}
+          linkRevision={0}
+          api={api()}
+          wsRef={createRef<HTMLElement>()}
+        />,
+      );
+      expect(screen.queryByText("Too small to show Inspector")).not.toBeInTheDocument();
+      expect(container.querySelector(".win-body")).not.toHaveAttribute("data-mode", "tiny");
+    },
+  );
+
   it("renders the compact too-small state instead of mounting unusable content", () => {
     render(
       <WindowFrame

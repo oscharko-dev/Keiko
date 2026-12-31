@@ -522,6 +522,9 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
     w: 300,
     h: 600,
     min: { w: 215, h: 260 },
+    // Its rows wrap, so the content holds down to the minimum width; a stored or resized Inspector
+    // narrower than the default stays readable.
+    tiny: { w: 215 - WINDOW_FRAME_BORDER_PX, h: DEFAULT_TINY.h },
     tool: true,
     singleton: true,
   },
