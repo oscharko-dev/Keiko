@@ -55,6 +55,7 @@ import {
 } from "./windowsScriptProbe.js";
 import {
   otherManagerBootstrapRefusal,
+  npmInstallRoot,
   planDependencyBootstrap,
   runDependencyBootstrap,
   type DependencyBootstrapDeps,
@@ -1114,7 +1115,7 @@ async function bootstrapDependencies(
   const consumer = bootstrapConsumer(plan, deps);
   if (consumer === undefined) return undefined;
   const fs = deps.fs ?? nodeWorkspaceFs;
-  const bootstrap = bootstrapDeps(bootstrapScope(plan, deps), fs, baseSpawn, consumer);
+  const bootstrap = bootstrapDeps(bootstrapScope(plan, deps, fs), fs, baseSpawn, consumer);
   // The bootstrap installs with npm only. A package that names Yarn or pnpm is never installed by
   // it: its steps are already skipped as `native shell required` while its tree is missing. For the
   // host shell, which has no other way to that tree below Full access, that is a refusal (#4522).
@@ -1145,14 +1146,21 @@ async function bootstrapDependencies(
   });
 }
 
-// A nested npm package installs into its own folder, still behind the same workspace boundary.
-function bootstrapScope(plan: VerificationPlan, deps: VerificationDeps): VerificationDeps {
+// A nested npm package installs into its own folder, a member of an npm workspace at that
+// workspace's root, still behind the same workspace boundary.
+function bootstrapScope(
+  plan: VerificationPlan,
+  deps: VerificationDeps,
+  fs: WorkspaceFs,
+): VerificationDeps {
   if (plan.packageDir === undefined || !isGeneratedTargetPath(plan.packageDir)) return deps;
+  // Refuses a folder outside the workspace before anything above it is read.
+  resolveWithinWorkspace(deps.workspace.root, plan.packageDir);
   return {
     ...deps,
     workspace: {
       ...deps.workspace,
-      root: resolveWithinWorkspace(deps.workspace.root, plan.packageDir),
+      root: npmInstallRoot(deps.workspace.root, plan.packageDir, fs),
     },
   };
 }

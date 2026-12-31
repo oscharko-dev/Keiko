@@ -24,7 +24,7 @@
 
 import { ISOLATION_UNAVAILABLE_DENIAL_PREFIX } from "./plan.js";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { redact, type SecurityLogSink } from "@oscharko-dev/keiko-security";
 import {
   CommandCancelledError,
@@ -942,6 +942,53 @@ function assertInstallDirectory(root: string, fs: WorkspaceFs): void {
     throw new InstallInspectionError("DEPENDENCY_TREE_DIRECTORY_UNSAFE");
 }
 
+// A workspace root often declares nothing itself; npm still installs what its members declare.
+function membersDeclareDependencies(
+  root: string,
+  manifest: Readonly<Record<string, unknown>>,
+  fs: WorkspaceFs,
+): boolean {
+  if (!workspacesContained(manifest.workspaces)) return false;
+  return (workspaceMemberRoots(root, manifest.workspaces, fs) ?? []).some((member) => {
+    const declared = readManifest(member, fs);
+    return typeof declared === "object" && declaredDependencyCount(declared) > 0;
+  });
+}
+
+/**
+ * Where npm installs what the package in `packageDir` needs: at the nearest folder above it, up to
+ * the workspace root, whose `workspaces` name it, because npm keeps one tree for all members there;
+ * otherwise in the package folder itself. A list with a negated pattern may leave the package out,
+ * which the member search does not decide, so it does not move the install.
+ */
+export function npmInstallRoot(workspaceRoot: string, packageDir: string, fs: WorkspaceFs): string {
+  const packageRoot = join(workspaceRoot, packageDir);
+  const target = realPathOrUndefined(packageRoot, fs);
+  if (target === undefined) return packageRoot;
+  let folder = posix.normalize(packageDir);
+  while (folder !== ".") {
+    folder = posix.dirname(folder);
+    const root = join(workspaceRoot, folder);
+    if (workspaceMembersOf(root, fs).includes(target)) return root;
+  }
+  return packageRoot;
+}
+
+function workspaceMembersOf(root: string, fs: WorkspaceFs): readonly string[] {
+  const manifest = readManifest(root, fs);
+  if (typeof manifest !== "object" || !workspacesContained(manifest.workspaces)) return [];
+  if (manifest.workspaces.some((pattern) => pattern.startsWith("!"))) return [];
+  return workspaceMemberRoots(root, manifest.workspaces, fs) ?? [];
+}
+
+function realPathOrUndefined(path: string, fs: WorkspaceFs): string | undefined {
+  try {
+    return fs.realPath(path);
+  } catch {
+    return undefined;
+  }
+}
+
 export function planDependencyBootstrap(
   workspace: WorkspaceInfo,
   fs: WorkspaceFs,
@@ -961,7 +1008,9 @@ export function planDependencyBootstrap(
   if (manifest === "unreadable") {
     return { kind: "refused", reason: "manifest-unreadable", lockfile };
   }
-  if (declaredDependencyCount(manifest) === 0) return { kind: "none" };
+  if (declaredDependencyCount(manifest) === 0 && !membersDeclareDependencies(root, manifest, fs)) {
+    return { kind: "none" };
+  }
   const refusal =
     registry === "unusable"
       ? "registry-unusable"
