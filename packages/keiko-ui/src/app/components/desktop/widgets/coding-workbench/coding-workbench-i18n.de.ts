@@ -56,6 +56,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.hold.run-active": "Wartet, bis ein Start möglich ist.",
   "codingWorkbench.schedules.hold.workspace-inactive": "Wartet auf den Workspace dieser Aufgabe.",
   "codingWorkbench.schedules.hold.retrying": "Keiko versucht es gleich erneut.",
+  "codingWorkbench.schedules.hold.new-message":
+    "Wartet auf deine nächste Nachricht in dieser Aufgabe.",
   "codingWorkbench.schedules.hold.unprotected-choice":
     "Wartet auf die Sandbox. Starte einen Lauf und entscheide, ob Keiko ohne sie fortfahren darf.",
   "codingWorkbench.schedules.wait.run-active":
@@ -63,6 +65,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.wait.workspace-inactive":
     "{label} · fällig, wartet auf den Workspace dieser Aufgabe",
   "codingWorkbench.schedules.wait.retrying": "{label} · fällig, versucht es gleich erneut",
+  "codingWorkbench.schedules.wait.new-message":
+    "{label} · fällig, wartet auf deine nächste Nachricht in dieser Aufgabe",
   "codingWorkbench.schedules.wait.unprotected-choice":
     "{label} · fällig, wartet auf die Sandbox. Starte einen Lauf, dann fragt Keiko, ob es ohne sie weitergehen soll.",
   "codingWorkbench.schedules.pause": "Pausieren",

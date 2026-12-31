@@ -27,7 +27,7 @@ Keiko continues a task only while Keiko runs, and only when the runtime slot is 
 
 - `run-active`: the runtime is not free. A run of this task or another one is starting, live or
   held for undo, or Keiko is still finishing an earlier step. The wake starts once that is over.
-  After the task's last run was interrupted, the wake also waits for your next message in that
+- `new-message`: the task's last run was interrupted. The wake waits for your next message in that
   task.
 - `workspace-inactive`: the task belongs to a workspace other than the active one, or is not this
   operator's task.
@@ -66,8 +66,8 @@ was resumed. The lines hold digests and counts only, never a schedule's name or 
 
 **Resolution**
 
-For `run-active` and `retrying`, the wake starts by itself, with one exception: after the task's
-last run was interrupted, send the task a new message first. For
+For `run-active` and `retrying`, the wake starts by itself. For `new-message`, send the task a new
+message. For
 `workspace-inactive`, open the task's workspace. For `unprotected-choice`, start a run in the
 Workbench and answer its question, or have IT allow `keiko-runtime-supervisor.exe`; Keiko looks
 again after at most an hour. A schedule paused after missed wakes resumes with

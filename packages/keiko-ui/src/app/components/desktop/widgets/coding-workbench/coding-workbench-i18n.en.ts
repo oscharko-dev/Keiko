@@ -54,12 +54,15 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.hold.run-active": "Waiting until a start is possible.",
   "codingWorkbench.schedules.hold.workspace-inactive": "Waiting for this task’s workspace.",
   "codingWorkbench.schedules.hold.retrying": "Keiko will try again shortly.",
+  "codingWorkbench.schedules.hold.new-message": "Waiting for your next message in this task.",
   "codingWorkbench.schedules.hold.unprotected-choice":
     "Waiting for the sandbox. Start a run to decide whether to continue without it.",
   "codingWorkbench.schedules.wait.run-active": "{label} · due, waits until it can start",
   "codingWorkbench.schedules.wait.workspace-inactive":
     "{label} · due, waits for this task's workspace",
   "codingWorkbench.schedules.wait.retrying": "{label} · due, tries again shortly",
+  "codingWorkbench.schedules.wait.new-message":
+    "{label} · due, waits for your next message in this task",
   "codingWorkbench.schedules.wait.unprotected-choice":
     "{label} · due, waits for the sandbox. Start a run, and Keiko asks whether to go on without it.",
   "codingWorkbench.schedules.pause": "Pause",

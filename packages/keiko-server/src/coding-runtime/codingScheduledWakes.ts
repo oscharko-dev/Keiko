@@ -215,7 +215,7 @@ const SCHEDULE_WAKE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["run-active", "workspace-inactive", "retrying", "unprotected-choice"],
+      values: ["run-active", "workspace-inactive", "retrying", "unprotected-choice", "new-message"],
     },
     refusal: {
       type: "string",
@@ -897,8 +897,8 @@ export class CodingScheduledWakes {
     const { taskId } = candidate;
     if (this.taskReserved(taskId)) return "run-active";
     if (control === undefined) return "workspace-inactive";
-    if (control.liveTaskId() === taskId || control.recoveryPending?.(taskId) === true)
-      return "run-active";
+    if (control.liveTaskId() === taskId) return "run-active";
+    if (control.recoveryPending?.(taskId) === true) return "new-message";
     if (this.awaitsChoice()) return "unprotected-choice";
     if (this.wakeCoolingDown(taskId, candidate.schedule.id)) return "retrying";
     return host?.taskAdmitted(taskId) === true ? undefined : "workspace-inactive";
