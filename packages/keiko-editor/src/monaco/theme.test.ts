@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import "../../vitest.setup";
+import "../../vitest.setup.js";
 import { createRequire } from "node:module";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
