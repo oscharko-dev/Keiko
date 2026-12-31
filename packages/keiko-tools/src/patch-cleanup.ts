@@ -205,10 +205,12 @@ function reportCleanup(progress: Progress, report?: PatchCleanupReporter): Count
   return counts;
 }
 
-export function storeFailureReporter(report?: PatchCleanupReporter): (error: unknown) => void {
-  return (error): void => {
+export function storeFailureReporter(
+  report?: PatchCleanupReporter,
+): (error: unknown) => Counts | undefined {
+  return (error): Counts | undefined => {
     const counts = { pendingCount: 0, recoveredCount: 0, storeFailureCount: 1 };
-    reportCleanup({ counts, firstError: error }, report);
+    return reportCleanup({ counts, firstError: error }, report);
   };
 }
 

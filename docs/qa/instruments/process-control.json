@@ -237,6 +237,12 @@
       "pullRequest": 5049,
       "change": "A second release button moves next to latest, mutation security has two more debug-launch parts, the dev Sonar scan splits the TypeScript programs, and a late-updated release run is dated by the registry.",
       "switchBack": "Revert promote-latest.yml, mutation-security.yml, sonar-dev-analysis.yml and check-published-mac-control.mjs of #5049."
+    },
+    {
+      "at": "2026-12-31T06:00:38Z",
+      "pullRequest": 5055,
+      "change": "Two weekly gateway runs exist, the infrastructure retry also covers the dev Sonar scan, the portable tag guard is one script, and the quality config and Windows native checks judge more strictly.",
+      "switchBack": "Revert gateway-negative-control.yml, installed-gateway-cases.yml, infra-failure-retry.yml, portable-assets.yml and the two check scripts of #5055."
     }
   ],
   "reviewer": {

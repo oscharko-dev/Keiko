@@ -166,12 +166,14 @@ function retryRevocation(db: DatabaseSync, records: readonly Intent[]): void {
 
 function reportRevocationFailure(
   report: ((error: unknown) => void) | undefined,
-  error: unknown,
+  failure: unknown,
+  refusal: unknown,
 ): void {
   try {
-    report?.(error);
+    report?.(failure);
   } catch {
-    // The publication refusal and its rollback evidence always take precedence.
+    // The publication refusal keeps precedence over a reporter that fails.
+    throw refusal;
   }
 }
 
@@ -221,7 +223,8 @@ function windowsJournal(db: DatabaseSync): Journal {
           unrevoked ??= { error: retryError };
         }
       }
-      if (unrevoked !== undefined) reportRevocationFailure(revocationFailed, unrevoked.error);
+      if (unrevoked !== undefined)
+        reportRevocationFailure(revocationFailed, unrevoked.error, refused?.error);
       // Preserve the receipt of a refused edit, including the result of its rollback.
       if (refused !== undefined) throw refused.error;
     },

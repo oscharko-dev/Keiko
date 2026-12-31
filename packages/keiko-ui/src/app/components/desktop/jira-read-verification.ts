@@ -50,8 +50,9 @@ function isUnverifiedReadError(text: string): boolean {
   try {
     const data: unknown = JSON.parse(line.replace(/^Error: /u, ""));
     return unverifiedJiraRead(data);
-  } catch {
-    // All other tool errors keep the ordinary diagnostics.
+  } catch (error) {
+    // Text that is not JSON is an ordinary tool error and keeps the ordinary diagnostics.
+    if (!(error instanceof SyntaxError)) throw error;
     return false;
   }
 }
