@@ -45,6 +45,12 @@ import {
 } from "./lib/push-gates.mjs";
 import { secretScan } from "./lib/secret-scan.mjs";
 import { codeqlChecks, workflowChecks } from "./lib/push-analysis.mjs";
+import {
+  COVERAGE_GATE,
+  coverageGate,
+  dropCoverageReports,
+  scriptCoverageRuns,
+} from "./lib/push-coverage.mjs";
 import { workflowScan } from "./lib/workflow-scan.mjs";
 import { GUARD_FOLDERS, readingTests } from "./lib/reading-tests.mjs";
 import { LOCAL_MAX_WORKERS } from "./lib/vitest-workers.mjs";
@@ -540,6 +546,24 @@ export function extraAnalysis(cwd, base, git, group = "analysis") {
   return { actionlint, queries: codeqlChecks(cwd, changed, run) };
 }
 
+/** The package suites and, for changed scripts, the tests that import them. */
+function measuredSuites(affected, elsewhere, files) {
+  const chosen = suitesOf(affected, elsewhere);
+  if (suitesLeftOut(elsewhere) !== undefined) return chosen;
+  return { ...chosen, suites: [...chosen.suites, ...scriptCoverageRuns(files())] };
+}
+
+/** Runs the suites, which measure, and judges the new code they covered. */
+async function runMeasured(suites, base, git, { cwd, environment }) {
+  if (suites.length === 0) return [];
+  dropCoverageReports(cwd);
+  const failed = await runSuites(suites, { cwd, environment });
+  const result = coverageGate({ cwd, base, git });
+  if (result === undefined) return failed;
+  report({ ...result, command: COVERAGE_GATE });
+  return result.code === 0 ? failed : [...failed, COVERAGE_GATE];
+}
+
 const REVIEW_RECORD = "the record of the local review";
 
 /** Red unless a review is recorded for exactly what would be pushed; it says nothing on its quality. */
@@ -555,6 +579,11 @@ const UNLISTED = "not listed in scripts/check-before-push.mjs (OTHER_STEPS)";
 
 function printSteps(steps = []) {
   for (const { step, reason } of steps) console.log(`step      ${step}: ${reason ?? UNLISTED}`);
+}
+
+function printSuites(suites = []) {
+  for (const { label } of suites) console.log(`run       ${label}`);
+  if (suites.length > 0) console.log(`run       ${COVERAGE_GATE}`);
 }
 
 function printPlan({ run, leftOut, steps }, { reading, others, marked }, { suites, untested }) {
@@ -573,7 +602,7 @@ function printPlan({ run, leftOut, steps }, { reading, others, marked }, { suite
   const windows = process.platform === "win32";
   console.log(windows ? `left out  ${count}: ${READING_TESTS_UNPROVEN}` : `run       ${count}`);
   if (suites === undefined) console.log("unknown   the package tests: origin/dev is unknown here");
-  for (const { label } of suites ?? []) console.log(`run       ${label}`);
+  printSuites(suites);
   if (untested !== undefined) console.log(`left out  ${untested}`);
   for (const { command, reason } of leftOut) console.log(`left out  ${command}: ${reason}`);
   printSteps(steps);
@@ -853,7 +882,7 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   const context = { cwd, environment };
   // The package suites get none of these: their jobs in the workflow do not set them.
   const bare = { cwd, environment: {} };
-  const { suites, untested } = suitesOf(affected, elsewhere);
+  const { suites, untested } = measuredSuites(affected, elsewhere, () => changedFiles(git, base));
   // A command that builds the packages again would break the ones reading them, so it runs alone.
   const alone = planned.run.filter((command) => runsAlone(command, cwd));
   const later = alone.filter((command) => SECOND_STAGE.test(command));
@@ -884,7 +913,7 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
     failed.push(
       ...failedLater,
       ...(await runAll(slow, context, parallel)),
-      ...(await runSuites(suites, bare)),
+      ...(await runMeasured(suites, base, git, bare)),
     );
   }
   const gates = runPushGates(base, git, context, failed);
