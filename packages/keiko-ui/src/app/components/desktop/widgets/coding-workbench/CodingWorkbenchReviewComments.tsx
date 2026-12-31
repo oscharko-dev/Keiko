@@ -1,27 +1,23 @@
 "use client";
 
-import {
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useId, useLayoutEffect, useRef, useMemo, useState, type ReactNode } from "react";
+import { codingWorkbenchReviewDraftTask } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
+import { ChatDraftStatus } from "../../ChatDraftStatus";
 import { seededDraft } from "../../hooks/chat-draft-state";
+import { usePrivateDraft, type ChatDraftPersistence } from "../../hooks/useChatDraft";
 import { Icons } from "../../Icons";
 import { Button } from "../shared/Button";
 import { InlineMessage } from "../shared/InlineMessage";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { AddLineReference } from "./codingWorkbenchLineComment";
-import { useWorkbenchReviewNotes } from "./CodingWorkbenchSlotScope";
 import {
-  createReviewNotes,
   hasWords,
   mayHaveChanged,
-  NO_MARKED_LINES,
+  reviewDraftKey,
+  reviewDraftLines,
+  reviewDraftText,
   type MarkedLines,
   type ReviewLine,
 } from "./codingWorkbenchReviewNotes";
@@ -35,6 +31,7 @@ export interface ReviewReferences extends MarkedLines {
   readonly region: React.RefObject<HTMLElement | null>;
   readonly clear: () => void;
   /** A later run may have changed the commented lines. */
+  readonly persistence: ChatDraftPersistence | undefined;
   readonly outdated: boolean;
   /** The person looked at the marked lines again and they still fit. */
   readonly confirmLines: () => void;
@@ -75,24 +72,61 @@ function finishEdit(
   return { items: state.items.filter((line) => line.reference !== state.edit?.reference) };
 }
 
+export type ReviewDraftController = ReturnType<typeof usePrivateDraft>["controller"];
+
+/** Where a review keeps its comments. */
+export interface ReviewCustody {
+  readonly task: string | undefined;
+  /** The task's latest run; marks from an earlier one may point at changed lines. */
+  readonly runId: string | undefined;
+  /** The window's own drafts: they are saved, flushed on close and guarded on unload together. */
+  readonly drafts: ReviewDraftController | undefined;
+  /** False until the review was opened: its saved comments are not read before. */
+  readonly used: boolean;
+}
+
+/**
+ * The comments of the task on screen, in the same private draft store as the composer's text: the
+ * next run, another task, a closed window, a reload or a crash cost none of them. Without a saved
+ * task there is no draft to own them, and they stay with this view.
+ */
+function useKeptLines({ task, drafts, used }: ReviewCustody): {
+  readonly items: readonly ReviewLine[];
+  readonly keep: (items: readonly ReviewLine[]) => void;
+  readonly persistence: ChatDraftPersistence | undefined;
+} {
+  const key = used && drafts !== undefined ? reviewDraftKey(task) : undefined;
+  const draft = usePrivateDraft(key, "coding-workbench", undefined, drafts);
+  const [local, setLocal] = useState("");
+  const text = key === undefined ? local : draft.text;
+  const items = useMemo(() => reviewDraftLines(text), [text]);
+  const keep = (next: readonly ReviewLine[]): void =>
+    (key === undefined ? setLocal : draft.setText)(reviewDraftText(next));
+  return { items, keep, persistence: key === undefined ? undefined : draft.persistence };
+}
+
 // The existing review basket owns the words as well as their line numbers. Escape hides the
 // viewer. Neither a close, a file jump nor the next run may discard a note or queue a send.
-export function useReviewReferences(scope: string, runId?: string): ReviewReferences {
-  // A review outside a Workbench window keeps its comments for itself.
-  const [own] = useState(createReviewNotes);
-  const kept = useWorkbenchReviewNotes() ?? own;
-  const read = (): MarkedLines => kept.read(scope);
-  const current = useSyncExternalStore(kept.subscribe, read, read);
+export function useReviewReferences(custody: ReviewCustody): ReviewReferences {
+  const { runId } = custody;
+  const { items, keep, persistence } = useKeptLines(custody);
+  const [open, setOpen] = useState<MarkedLines["edit"]>();
+  // Another window, or a saved draft read late, may no longer hold the line that was being edited.
+  const edit = items.some(({ reference }) => reference === open?.reference) ? open : undefined;
+  const current: MarkedLines = { items, edit };
   const region = useRef<HTMLElement>(null);
   const trigger = useRef<Element | null>(null);
-  const store = (value: MarkedLines): void => kept.write(scope, value);
+  const store = (value: MarkedLines): void => {
+    keep(value.items);
+    setOpen(value.edit);
+  };
   return {
     ...current,
+    persistence,
     region,
     collect: (reference): void => {
       trigger.current = document.activeElement;
-      const value = read();
-      if (value.edit?.reference !== reference) store(startComment(value.items, reference, runId));
+      if (edit?.reference !== reference) store(startComment(items, reference, runId));
     },
     update: (comment) => store({ ...current, items: withComment(current, comment) }),
     finish: (action): void => {
@@ -108,7 +142,7 @@ export function useReviewReferences(scope: string, runId?: string): ReviewRefere
     },
     clear: (): void => {
       region.current?.focus();
-      store(NO_MARKED_LINES);
+      store({ items: [] });
     },
     outdated: mayHaveChanged(current, runId),
     confirmLines: (): void => {
@@ -293,6 +327,7 @@ export function ReviewDraftActions({
     <div className={`${styles.cmpReviewFooter} ${notes.cmpControls}`}>
       {line === undefined ? null : <ReviewComment line={line} references={references} />}
       {hasNotes || line === undefined ? <ReviewLines references={references} /> : null}
+      <ChatDraftStatus persistence={references.persistence} composer />
       {references.outdated ? <LinesMayHaveChanged confirm={references.confirmLines} /> : null}
       {tooLong ? <NotesTooLong /> : null}
       <Button
@@ -307,4 +342,24 @@ export function ReviewDraftActions({
       </Button>
     </div>
   );
+}
+
+/**
+ * A task's comments that could not be saved, once their review is closed: Close waits for them, so
+ * the person sees why and can try again. The review of another task may be the one concerned.
+ */
+export function ReviewDraftNotice({
+  drafts,
+}: {
+  readonly drafts: ReviewDraftController | undefined;
+}): ReactNode {
+  return drafts === undefined ? null : <UnsavedReviewDraft drafts={drafts} />;
+}
+
+function UnsavedReviewDraft({ drafts }: { readonly drafts: ReviewDraftController }): ReactNode {
+  const key = drafts.firstUnsavedKey(
+    (candidate) => codingWorkbenchReviewDraftTask(candidate) !== undefined,
+  );
+  const draft = usePrivateDraft(key, "coding-workbench", undefined, drafts);
+  return key === undefined ? null : <ChatDraftStatus persistence={draft.persistence} composer />;
 }

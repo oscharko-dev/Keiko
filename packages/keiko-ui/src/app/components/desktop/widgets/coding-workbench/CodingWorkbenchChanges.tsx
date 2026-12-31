@@ -38,6 +38,8 @@ import {
 } from "./codingWorkbenchReviewHandoff";
 import {
   ReviewDraftActions,
+  ReviewDraftNotice,
+  type ReviewDraftController,
   useReviewReferences,
   type ReviewReferences,
 } from "./CodingWorkbenchReviewComments";
@@ -221,6 +223,9 @@ function CodingWorkbenchReview({
 interface WorkbenchReviewLayerProps {
   /** The reviewed task; marked lines belong to it and wait until they are handed over. */
   readonly scope: string;
+  /** The task that keeps the comments; without one they stay with this view. */
+  readonly task?: string | undefined;
+  readonly drafts?: ReviewDraftController | undefined;
   /** The task's latest run, also once another task's run took its place; earlier marks say so. */
   readonly runId?: string | undefined;
   readonly open: boolean;
@@ -232,8 +237,13 @@ interface WorkbenchReviewLayerProps {
   readonly handoff: ReturnType<typeof useWorkbenchReviewHandoff>;
 }
 
-export function WorkbenchReviewLayer({
-  scope,
+export function WorkbenchReviewLayer(props: WorkbenchReviewLayerProps): ReactNode {
+  return <ScopedReviewLayer key={props.scope} {...props} />;
+}
+
+function ScopedReviewLayer({
+  task,
+  drafts,
   runId,
   open,
   pairing,
@@ -243,7 +253,9 @@ export function WorkbenchReviewLayer({
   addLineReference,
   handoff,
 }: WorkbenchReviewLayerProps): ReactNode {
-  const references = useReviewReferences(scope, runId);
+  const [used, setUsed] = useState(open);
+  if (open && !used) setUsed(true);
+  const references = useReviewReferences({ task, runId, drafts, used });
   // The composer that takes the lines is the one there once the review has closed.
   const deliver = useRef<() => void>(() => undefined);
   useLayoutEffect(() => {
@@ -252,11 +264,10 @@ export function WorkbenchReviewLayer({
       if (addLineReference(references.text, "review")) references.clear();
     };
   });
-  if (!open) return null;
+  if (!open) return <ReviewDraftNotice drafts={drafts} />;
   return (
     <WorkbenchReviewHandoff.Provider value={handoff}>
       <CodingWorkbenchReview
-        key={scope}
         references={references}
         changes={changes}
         pairing={pairing}

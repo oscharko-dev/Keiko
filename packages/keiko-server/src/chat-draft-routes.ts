@@ -1,6 +1,7 @@
 import {
   MAX_DESKTOP_CHAT_INPUT_BYTES,
   codingWorkbenchRequestDraftTask,
+  codingWorkbenchReviewDraftTask,
   parseCodingWorkbenchHandoffSource,
   type ChatDraft,
   type ChatDraftComposerWrite,
@@ -114,8 +115,12 @@ function refusedCloseDecision(error: UiStoreError): WorkbenchCloseDecision {
 }
 
 function draftOwner(ctx: RouteContext, surface: PrivateDraftSurface): PrivateDraftOwner {
-  const task = codingWorkbenchRequestDraftTask(ctx.params.id ?? "");
-  return { surface, request: surface === "coding-workbench" && task !== undefined };
+  const id = ctx.params.id ?? "";
+  if (surface !== "coding-workbench") return { surface };
+  if (codingWorkbenchRequestDraftTask(id) !== undefined) return { surface, taskDraft: "request" };
+  return codingWorkbenchReviewDraftTask(id) === undefined
+    ? { surface }
+    : { surface, taskDraft: "review" };
 }
 
 function responseSettledSubmission(body: unknown): boolean {

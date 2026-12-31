@@ -883,10 +883,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.linesMayHaveChanged":
     "Diese Zeilen können sich geändert haben, seit du sie ausgewählt hast. Prüfe sie, bevor du sie zum Entwurf hinzufügst.",
   "codingWorkbench.changes.linesChecked": "Zeilen geprüft",
-  "codingWorkbench.changes.closeUnsent":
-    "Diese Workbench schließen und deine noch nicht gesendeten Kommentare zu den Änderungen verwerfen?",
-  "codingWorkbench.questions.closeUnsentAll":
-    "Diese Workbench schließen und deine noch nicht gesendeten Antworten und Kommentare verwerfen?",
   "codingWorkbench.questions.closeUnsent":
     "Diese Workbench schließen und deine noch nicht gesendeten Antworten verwerfen?",
   "codingWorkbench.questions.required": "Beantworte jede Frage vor dem Senden.",

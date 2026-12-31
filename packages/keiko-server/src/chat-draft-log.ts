@@ -21,12 +21,12 @@ const CHAT_DRAFT_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["chat", "coding-workbench", "git-commit"],
     },
-    // Present only for a request a turn summary offered; the window's own composer has no entry.
+    // Present only for a draft a saved task owns; the window's own composer has no entry.
     workbenchDraft: {
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["request"],
+      values: ["request", "review"],
     },
     saveOperation: {
       type: "string",
@@ -65,10 +65,10 @@ const CHAT_DRAFT_OPERATION = defineActivityLogOperation({
 });
 
 export type PrivateDraftSurface = "chat" | "coding-workbench" | "git-commit";
-/** The draft owner a line names: its surface, and whether it is a turn summary's request. */
+/** The draft owner a line names: its surface, and which draft of a saved task it is. */
 export interface PrivateDraftOwner {
   readonly surface: PrivateDraftSurface;
-  readonly request: boolean;
+  readonly taskDraft?: "request" | "review" | undefined;
 }
 export type WorkbenchCloseDecision =
   (typeof CHAT_DRAFT_OPERATION.fields.closeDecision.values)[number];
@@ -89,7 +89,7 @@ export function logChatDraftOperation(
       {
         action,
         surface: owner.surface,
-        ...(owner.request ? { workbenchDraft: "request" } : {}),
+        ...(owner.taskDraft === undefined ? {} : { workbenchDraft: owner.taskDraft }),
         phase,
         httpStatus,
         ...(submissionSettled ? { submission: "accepted-turn" } : {}),

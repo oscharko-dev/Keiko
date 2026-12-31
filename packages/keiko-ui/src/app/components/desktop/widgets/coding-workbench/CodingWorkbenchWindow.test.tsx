@@ -15268,9 +15268,8 @@ describe("the result card of the window", () => {
     );
   });
 
-  // A scheduled continuation or a short follow-up starts the next run while the person still writes.
-  it("keeps the review's comments when the same task starts its next run", async () => {
-    const api = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+  function serveDiff(): void {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       Response.json({
         schemaVersion: "1",
         root: "/worktrees/task-1",
@@ -15283,15 +15282,29 @@ describe("the result card of the window", () => {
         maxBytes: 131_072,
       }),
     );
-    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
-    const view = show();
+  }
+
+  async function openTheReview(): Promise<void> {
     fireEvent.click(await within(card()).findByRole("button", { name: /parser\.ts/u }));
-    const [line] = await screen.findAllByRole("button", { name: /^Comment on line 1 of/u });
+    await screen.findAllByRole("button", { name: /^Comment on line 1 of/u });
+  }
+
+  async function commentOnTheFirstLine(text: string): Promise<void> {
+    await openTheReview();
+    const [line] = screen.getAllByRole("button", { name: /^Comment on line 1 of/u });
     if (line === undefined) throw new Error("expected a line to comment on");
     fireEvent.click(line);
     fireEvent.change(screen.getByRole("textbox", { name: /^Comment on/u }), {
-      target: { value: "This loses the last row." },
+      target: { value: text },
     });
+  }
+
+  // A scheduled continuation or a short follow-up starts the next run while the person still writes.
+  it("keeps the review's comments when the same task starts its next run", async () => {
+    serveDiff();
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    const view = show();
+    await commentOnTheFirstLine("This loses the last row.");
 
     view.rerender(settled("running", { runId: "run-8", revision: 5 }));
 
@@ -15323,7 +15336,51 @@ describe("the result card of the window", () => {
     // The confirmation covers the run it was given for, not the next one.
     back("run-10");
     expect(screen.getByText(outdated)).toBeVisible();
-    api.mockRestore();
+  });
+
+  const unload = (): boolean => fireEvent(window, new Event("beforeunload", { cancelable: true }));
+
+  it("brings the review's comments back after a reload, once they are saved", async () => {
+    serveDiff();
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    const rows = keptDrafts();
+    const view = show({ draftKey: "coding" });
+    await commentOnTheFirstLine("Survives a crash.");
+    // Not saved yet: leaving the page now asks.
+    expect(unload()).toBe(false);
+    const saved = (): string | undefined => rows.get("coding-review-task-7")?.text;
+    await waitFor(() => expect(saved()).toContain("Survives a crash."));
+    await waitFor(() => expect(unload()).toBe(true));
+    view.unmount();
+
+    show({ draftKey: "coding" });
+    await openTheReview();
+    const add = await screen.findByRole("button", { name: "Add to draft (1)" });
+    fireEvent.click(add);
+    const field = screen.getByRole("textbox", { name: "Task instructions" });
+    await waitFor(() => expect(field).toHaveTextContent(/Survives a crash\./u));
+    await waitFor(() => expect(saved()).toBe(""));
+  });
+
+  it("says that the comments were not saved, also once the review is closed", async () => {
+    serveDiff();
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    keptDrafts();
+    vi.mocked(writeCodingWorkbenchDraft).mockRejectedValue(new TypeError("offline"));
+    show({ draftKey: "coding" });
+    await commentOnTheFirstLine("Not on the server.");
+    expect(await screen.findByText(/could not be saved/u)).toBeVisible();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Changes" })).toBeNull());
+    // Closing the review tries again; the save still fails, and the window says so.
+    expect(await screen.findByText(/could not be saved/u)).toBeVisible();
+    expect(unload()).toBe(false);
+    const rows = keptDrafts();
+    fireEvent.click(screen.getByRole("button", { name: "Retry draft save" }));
+    await waitFor(() =>
+      expect(rows.get("coding-review-task-7")?.text).toContain("Not on the server."),
+    );
+    await waitFor(() => expect(screen.queryByText(/could not be saved/u)).toBeNull());
   });
 
   it("drafts the commit into the message field, and says while text of the person is in it", async () => {

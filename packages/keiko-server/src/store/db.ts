@@ -8,7 +8,7 @@ import { createChatToolMutationStore } from "./chatToolMutations.js";
 import { afterCommit, withImmediateTransaction } from "./transaction.js";
 import { replayChatCreationIntent, withChatCreationIntent } from "./chatCreationIntents.js";
 import {
-  deleteOrphanedRequestDrafts,
+  deleteOrphanedTaskDrafts,
   readChatDraft,
   preservePendingDraft,
   reconcileChatDraft,
@@ -586,7 +586,7 @@ function deleteProjectRecord(
   try {
     deleteSingletonWorkspaceManifestForProject(db, normalized);
     sqlDeleteProject(db, normalized);
-    deleteOrphanedRequestDrafts(db);
+    deleteOrphanedTaskDrafts(db);
     deleteProjectAssociations(db, options, cleanup);
     db.exec("COMMIT");
   } catch (error) {

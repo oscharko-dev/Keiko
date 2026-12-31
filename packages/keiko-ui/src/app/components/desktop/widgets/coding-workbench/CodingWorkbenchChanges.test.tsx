@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { axe } from "jest-axe";
-import { Activity, useLayoutEffect, useState, type ReactElement, type ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   GitChangedFile,
@@ -33,11 +33,6 @@ import {
   type UseCodingWorkbenchChangesInput,
 } from "@/lib/useCodingWorkbenchChanges";
 import { CodingWorkbenchChangesView, WorkbenchReviewLayer } from "./CodingWorkbenchChanges";
-import {
-  registerWindowClosePreparation,
-  windowClosePreparation,
-} from "../../windows/chatWindowActivity";
-import { CodingWorkbenchSlotScope, useAnswerClose } from "./CodingWorkbenchSlotScope";
 import { useModalInteractionLockState } from "../../hooks/useModalInteractionLock";
 import { useAddLineReference, useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
 import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
@@ -269,13 +264,6 @@ async function openReview(): Promise<ReturnType<typeof within>> {
   return review;
 }
 
-async function writeReviewComment(text: string): Promise<ReturnType<typeof within>> {
-  const review = await openReview();
-  fireEvent.click(review.getByRole("button", { name: /Comment on line 1 of/u }));
-  fireEvent.change(review.getByRole("textbox"), { target: { value: text } });
-  return review;
-}
-
 it("adds separate review comments to a single composer draft without sending from the viewer", async () => {
   const receive = vi.fn();
   render(<ReviewPanelWithComposer changesClient={client()} addReference={receive} />);
@@ -330,118 +318,6 @@ it("keeps a pending review note through close, restores it on cancel and drops i
   expect(screen.queryByRole("textbox", { name: /Comment on/u })).toBeNull();
   expect(screen.queryByRole("button", { name: /Add to draft/u })).toBeNull();
   expect(receive).not.toHaveBeenCalled();
-});
-
-it("brings a task's review comments back when the person returns to it", async () => {
-  const taskClient = client();
-  const view = (scope: string): ReactNode => (
-    <ReviewPanelWithComposer changesClient={taskClient} addReference={vi.fn()} scope={scope} />
-  );
-  const { rerender } = render(view("one"));
-  await writeReviewComment("Still to say.");
-  rerender(view("two"));
-  expect(screen.queryByRole("textbox", { name: /Comment on/u })).toBeNull();
-  rerender(view("one"));
-  expect(screen.getByRole("textbox", { name: /Comment on/u })).toHaveValue("Still to say.");
-});
-
-describe("leaving a Workbench that holds review comments", () => {
-  function CloseRegistration(): ReactNode {
-    const answers = useAnswerClose();
-    useLayoutEffect(
-      () =>
-        registerWindowClosePreparation(
-          "coding-review",
-          async () => answers.approve(),
-          answers.ready,
-        ),
-      [answers],
-    );
-    return null;
-  }
-  function mountReview(): () => void {
-    const reviewClient = client();
-    const view = (visible: boolean): ReactNode => (
-      <CodingWorkbenchSlotScope slot={0} windowId="coding-review">
-        <CloseRegistration />
-        <Activity mode={visible ? "visible" : "hidden"}>
-          <ReviewPanelWithComposer changesClient={reviewClient} addReference={vi.fn(() => true)} />
-        </Activity>
-      </CodingWorkbenchSlotScope>
-    );
-    const { rerender } = render(view(true));
-    return (): void => rerender(view(false));
-  }
-  const closing = (): { ready: () => unknown; prepare: () => Promise<unknown> } => {
-    const registered = windowClosePreparation("coding-review");
-    if (registered === undefined) throw new Error("expected a close preparation");
-    return {
-      ready: () => registered.isReady?.(),
-      prepare: () => Promise.resolve(registered.prepare?.()),
-    };
-  };
-  const reload = (): boolean => fireEvent(window, new Event("beforeunload", { cancelable: true }));
-
-  afterEach(() => vi.restoreAllMocks());
-
-  it("asks before the window closes and keeps the comments on Cancel", async () => {
-    const confirm = vi
-      .spyOn(window, "confirm")
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(true);
-    mountReview();
-    const close = closing();
-    expect(reload()).toBe(true);
-    await writeReviewComment("Check the empty case.");
-    expect(reload()).toBe(false);
-    expect(close.ready()).toBe(false);
-    await expect(close.prepare()).resolves.toBe(false);
-    expect(confirm).toHaveBeenCalledWith(
-      "Close this Workbench and discard your unsent review comments?",
-    );
-    expect(screen.getByRole("textbox", { name: /Comment on/u })).toHaveValue(
-      "Check the empty case.",
-    );
-    await expect(close.prepare()).resolves.toBe(true);
-    expect(close.ready()).toBe(true);
-    // Words typed after the consent need a new one.
-    fireEvent.change(screen.getByRole("textbox", { name: /Comment on/u }), {
-      target: { value: "One more thought." },
-    });
-    expect(close.ready()).toBe(false);
-  });
-
-  it("closes when the comments are gone by the time the window closes", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    mountReview();
-    const review = await writeReviewComment("Handed over meanwhile.");
-    await expect(closing().prepare()).resolves.toBe(true);
-    fireEvent.click(review.getByRole("button", { name: "Remove this line" }));
-    expect(closing().ready()).toBe(true);
-  });
-
-  it("still asks while an earlier task's preview covers the Workbench", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    const cover = mountReview();
-    await writeReviewComment("Covered, not gone.");
-    cover();
-    expect(reload()).toBe(false);
-    await expect(closing().prepare()).resolves.toBe(false);
-    expect(confirm).toHaveBeenCalledOnce();
-  });
-
-  it("lets the window go once the comments are discarded, and for lines without words", async () => {
-    const confirm = vi.spyOn(window, "confirm");
-    mountReview();
-    const review = await writeReviewComment("Not needed.");
-    fireEvent.click(review.getByRole("button", { name: "Clear selections" }));
-    fireEvent.click(review.getByRole("button", { name: "Discard all" }));
-    expect(reload()).toBe(true);
-    fireEvent.click(review.getByRole("button", { name: /Comment on line 1 of/u }));
-    expect(reload()).toBe(true);
-    await expect(closing().prepare()).resolves.toBe(true);
-    expect(confirm).not.toHaveBeenCalled();
-  });
 });
 
 it("asks before discarding comment text and keeps an oversized batch editable", async () => {

@@ -1,30 +1,18 @@
+import {
+  codingWorkbenchReviewDraftId,
+  codingWorkbenchReviewDraftTask,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
+
 export interface ReviewLine {
   readonly reference: string;
   readonly comment: string;
   /** The run whose changes the person read when they wrote or last confirmed the comment. */
-  readonly runId: string | undefined;
+  readonly runId?: string | undefined;
 }
 
 export interface MarkedLines {
   readonly items: readonly ReviewLine[];
-  readonly edit?: { readonly reference: string; readonly previous: string | undefined };
-}
-
-export const NO_MARKED_LINES: MarkedLines = { items: [] };
-
-type NotesByTask = ReadonlyMap<string, MarkedLines>;
-
-/**
- * The review comments of one Workbench window, per task. They belong to the window, not to the
- * review that shows them: a new run, another task or a preview replaces that view, and none of
- * these may cost the person their words.
- */
-export interface ReviewNotes {
-  readonly read: (task: string) => MarkedLines;
-  readonly write: (task: string, value: MarkedLines) => void;
-  readonly subscribe: (listener: () => void) => () => void;
-  /** Identifies the words as they are now, so consent to discard them covers no later ones. */
-  readonly unsent: () => object | undefined;
+  readonly edit?: { readonly reference: string; readonly previous: string | undefined } | undefined;
 }
 
 export function hasWords({ items, edit }: MarkedLines): boolean {
@@ -39,36 +27,61 @@ export function mayHaveChanged({ items }: MarkedLines, runId: string | undefined
   return items.some((line) => line.runId !== runId);
 }
 
-/**
- * The task the review comments belong to: the conversation, which every run of it shares. A run
- * outside any task stands for itself.
- */
+/** The task the review comments belong to: the conversation, which every run of it shares. */
 export function reviewTask(
-  run: { readonly runId?: string | undefined; readonly conversationId?: string | undefined } | null,
+  run: { readonly conversationId?: string | undefined } | null,
   shownTaskId: string | undefined,
-  repositoryRoot: string | null,
-): string {
-  return run?.conversationId ?? shownTaskId ?? run?.runId ?? repositoryRoot ?? "";
+): string | undefined {
+  return run?.conversationId ?? shownTaskId;
 }
 
-export function createReviewNotes(): ReviewNotes {
-  let notes: NotesByTask = new Map();
-  const listeners = new Set<() => void>();
-  return {
-    read: (task) => notes.get(task) ?? NO_MARKED_LINES,
-    write: (task, value): void => {
-      const next = new Map(notes);
-      if (value.items.length === 0) next.delete(task);
-      else next.set(task, value);
-      notes = next;
-      for (const listener of listeners) listener();
-    },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return (): void => {
-        listeners.delete(listener);
-      };
-    },
-    unsent: () => ([...notes.values()].some(hasWords) ? notes : undefined),
-  };
+/** The task's private draft that keeps the comments, or undefined where no saved task owns them. */
+export function reviewDraftKey(task: string | undefined): string | undefined {
+  if (task === undefined) return undefined;
+  const key = codingWorkbenchReviewDraftId(task);
+  return codingWorkbenchReviewDraftTask(key) === undefined ? undefined : key;
+}
+
+/** The comments as their private draft keeps them; no marked line is an empty draft. */
+export function reviewDraftText(items: readonly ReviewLine[]): string {
+  return items.length === 0 ? "" : JSON.stringify(items);
+}
+
+function isReviewLine(value: unknown): value is ReviewLine {
+  if (typeof value !== "object" || value === null) return false;
+  const { reference, comment, runId } = value as Record<string, unknown>;
+  return (
+    typeof reference === "string" &&
+    typeof comment === "string" &&
+    (runId === undefined || typeof runId === "string")
+  );
+}
+
+function savedLines(text: string): readonly ReviewLine[] {
+  try {
+    const value: unknown = JSON.parse(text);
+    return Array.isArray(value) ? value.filter(isReviewLine) : [];
+  } catch {
+    // Not a review draft: there is no comment in it to show.
+    return [];
+  }
+}
+
+function joined(earlier: string, later: string): string {
+  if (earlier.trim() === "" || later.includes(earlier)) return later;
+  return later.trim() === "" ? earlier : `${earlier}\n${later}`;
+}
+
+/**
+ * Reads the draft back. A draft saved earlier and one written before it was read are joined with a
+ * blank line (`durableText`), which JSON text never holds, so both parts are read and no comment of
+ * either is dropped.
+ */
+export function reviewDraftLines(text: string): readonly ReviewLine[] {
+  const lines = new Map<string, ReviewLine>();
+  for (const line of text.split("\n\n").flatMap(savedLines)) {
+    const earlier = lines.get(line.reference)?.comment ?? "";
+    lines.set(line.reference, { ...line, comment: joined(earlier, line.comment) });
+  }
+  return [...lines.values()];
 }

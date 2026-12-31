@@ -832,10 +832,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.linesMayHaveChanged":
     "These lines may have changed since you marked them. Check them before you add them to the draft.",
   "codingWorkbench.changes.linesChecked": "Lines checked",
-  "codingWorkbench.changes.closeUnsent":
-    "Close this Workbench and discard your unsent review comments?",
-  "codingWorkbench.questions.closeUnsentAll":
-    "Close this Workbench and discard your unsent answers and review comments?",
   "codingWorkbench.questions.closeUnsent": "Close this Workbench and discard your unsent answers?",
   "codingWorkbench.questions.required": "Answer every question before sending.",
   "codingWorkbench.questions.answer": "Send answer",

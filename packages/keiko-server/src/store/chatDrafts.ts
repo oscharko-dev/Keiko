@@ -13,6 +13,7 @@ import {
   codingWorkbenchHandoffReviewAllowsClose,
   codingWorkbenchHandoffReviewBinding,
   codingWorkbenchRequestDraftTask,
+  codingWorkbenchReviewDraftTask,
   decodeCodingWorkbenchHandoffSource,
   isCodingWorkbenchDraftWindowId,
   isCodingWorkbenchHandoffDraftId,
@@ -276,8 +277,8 @@ export function updateChatDraft(
   );
 }
 
-function isStoredTaskRequest(db: DatabaseSync, draftId: string): boolean {
-  const task = codingWorkbenchRequestDraftTask(draftId);
+function isStoredTaskDraft(db: DatabaseSync, draftId: string): boolean {
+  const task = codingWorkbenchRequestDraftTask(draftId) ?? codingWorkbenchReviewDraftTask(draftId);
   return (
     task !== undefined &&
     db.prepare("SELECT 1 FROM coding_history_tasks WHERE chat_id = ?").get(task) !== undefined
@@ -288,30 +289,31 @@ function assertCodingWorkbenchDraftId(db: DatabaseSync, draftId: string): void {
   if (
     !isCodingWorkbenchDraftWindowId(draftId) &&
     !isCodingWorkbenchHandoffDraftId(draftId) &&
-    !isStoredTaskRequest(db, draftId)
+    !isStoredTaskDraft(db, draftId)
   ) {
     throw notFound("Coding Workbench draft");
   }
 }
 
 /**
- * Removes the request drafts whose saved task is gone. A task leaves with its repository, through a
+ * Removes the request and review drafts whose saved task is gone. A task leaves with its repository, through a
  * cascade this table takes no part in, so the owner of that deletion calls this in the same write.
  */
-export function deleteOrphanedRequestDrafts(db: DatabaseSync): void {
+export function deleteOrphanedTaskDrafts(db: DatabaseSync): void {
   const rows = db
     .prepare(
-      "SELECT window_id FROM coding_workbench_drafts WHERE window_id GLOB 'coding-request-*'",
+      "SELECT window_id FROM coding_workbench_drafts WHERE window_id GLOB 'coding-request-*' OR window_id GLOB 'coding-review-*'",
     )
     .all() as { readonly window_id: string }[];
   const remove = db.prepare("DELETE FROM coding_workbench_drafts WHERE window_id = ?");
-  for (const { window_id: id } of rows) if (!isStoredTaskRequest(db, id)) remove.run(id);
+  for (const { window_id: id } of rows) if (!isStoredTaskDraft(db, id)) remove.run(id);
 }
 
 /**
  * The unsent Coding Workbench composer text of one Workbench window, so a reload during a start
  * or before a follow-up restores it. Keyed by the window id the persisted workspace layout keeps.
- * A request a turn summary offered has a draft of its own, keyed by its task and checkout.
+ * A request a turn summary offered has a draft of its own, keyed by its task and checkout, and so
+ * have the comments on a task's changed lines, keyed by the task.
  */
 export function readCodingWorkbenchDraft(db: DatabaseSync, windowId: string): ChatDraft {
   assertCodingWorkbenchDraftId(db, windowId);

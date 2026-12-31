@@ -4731,7 +4731,8 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const freshSessionNotice = useRef<HTMLParagraphElement>(null);
   const runId = state.run.value?.runId;
   const shownTaskId = history.detail?.task.id;
-  const reviewScope = reviewTask(state.run.value, shownTaskId, repositoryRoot);
+  const reviewedTask = reviewTask(state.run.value, shownTaskId);
+  const reviewScope = reviewedTask ?? JSON.stringify([runId, repositoryRoot]);
   const reviewHandoff = useWorkbenchReviewHandoff(
     reviewScope,
     props.reviewOpen,
@@ -5052,6 +5053,8 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
         {stop.confirmation}
         <WorkbenchReviewLayer
           scope={reviewScope}
+          task={reviewedTask}
+          drafts={props.draftController}
           runId={runId ?? history.detail?.task.latestRunId}
           open={props.reviewOpen}
           pairing={state.pairing}
