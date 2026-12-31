@@ -362,9 +362,13 @@ returns Apple's `ES_NEW_CLIENT_RESULT_ERR_NOT_PERMITTED`. Keiko opens Apple's do
 Access settings page once, continues polling without admitting a runtime, and proceeds
 automatically when the monitor becomes `active`. MDM-preapproved machines skip these prompts.
 
-`active` is required before the BFF/UI starts and before `runtimeAvailable` can become true.
-Rejection, replacement deferral, entitlement absence, TCC denial, and activation failure remain
-content-free unavailable states. Keiko cannot approve either permission on the user's behalf.
+The system extension is an optional process guard on a signed install, not a precondition for
+starting. When it cannot start or become `active` within the launcher's eight-second availability
+window (rejection, replacement deferral, entitlement absence, TCC denial or activation failure),
+portable launch reports the closed `guard-unavailable` state, starts the BFF and UI, and the
+Workbench verifies Seatbelt isolation at run start (D9, ADR-0043 D23). A signature-probe failure
+or an invalid manager file still refuses launch (`unavailable`). Keiko cannot approve either
+permission on the user's behalf.
 
 **Orphaned trees are reaped by the platform owners, not by a server-side recovery port (#4106).**
 The unused `createNativeRuntimeRecoveryPort` (`--reconcile` by persisted handle) was deleted with
