@@ -17,7 +17,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Fixed
 
-- Coding Workbench: A scheduled continuation that is due while the task cannot start yet says that it waits. #5012
+- Coding Workbench: A due scheduled continuation no longer says that it waits for a current run when something else holds its start. #5012
 
 ## 1.15.0
 

@@ -567,6 +567,9 @@ function signingActivity(
   };
 }
 
+// Half of the 8192 characters a stored receipt may have; the rest holds the receipt itself.
+const MAX_COVERED_CHECKS_LENGTH = 4096;
+
 function kernelDetails(
   result: GitMutationLifecycleResult,
 ): Pick<VerifiedCommitResult, "blockReason" | "preflightFindings"> {
@@ -1871,13 +1874,16 @@ class VerifiedCommitController implements VerifiedCommitService {
     });
   }
 
-  // The proposal and the receipt of the commit name the same checks (FU-1221-37.1).
+  // The proposal and the receipt of the commit both carry the checks (FU-1221-37.1). A receipt is
+  // stored in a column of bounded size, so a list too long for it is left out whole: a cut list
+  // would claim less than passed, and an unstored receipt would report a made commit as uncertain.
   private coveredDetails(
     context: VerifiedCommitRunContext,
     binding: VerifiedCommitBinding,
   ): Pick<VerifiedCommitResult, "coveredChecks"> {
     const covered = this.covered.list(context.runId, binding.stagedTreeDigest);
-    return covered.length === 0 ? {} : { coveredChecks: covered };
+    const fits = JSON.stringify(covered).length <= MAX_COVERED_CHECKS_LENGTH;
+    return covered.length === 0 || !fits ? {} : { coveredChecks: covered };
   }
 
   private contextIsCurrent(context: VerifiedCommitRunContext): boolean {

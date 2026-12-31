@@ -1699,6 +1699,27 @@ describe("verified Code-task commit service", () => {
       });
     });
 
+    it("still records the commit when the list of checks is too long to store", async () => {
+      const green = report();
+      const kinds = ["test", "targeted-test", "typecheck", "lint", "build"] as const;
+      const everyKind: VerificationReport = {
+        ...green,
+        results: green.results.flatMap((r) => kinds.map((kind) => ({ ...r, kind }))),
+        counts: { ...green.counts, passed: kinds.length },
+      };
+      for (let index = 0; index < 7; index += 1)
+        await verify(everyKind, { packageDir: `packages/${"p".repeat(108)}${String(index)}` });
+      const proposal = await service.propose("feat: x");
+      expect(proposal).toMatchObject({ reason: "approval-required" });
+      expect(proposal).not.toHaveProperty("coveredChecks");
+      const proposalId = proposal?.proposalId ?? "";
+
+      const made = await service.execute(proposalId, await claim(proposalId));
+
+      expect(made).toMatchObject({ status: "succeeded" });
+      expect(made).not.toHaveProperty("coveredChecks");
+    });
+
     // A shell line names no folder and may run only a part of a check.
     it("lists no check without a folder, and takes a kind off that failed since", async () => {
       await verify(lint());
