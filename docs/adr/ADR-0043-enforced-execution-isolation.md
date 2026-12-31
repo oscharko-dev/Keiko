@@ -482,7 +482,11 @@ by its filesystem boundary. These fixture facts do not certify Seatbelt command 
 assured execution route, FIPS certification or support for external provider modules.
 
 On macOS, approved npm scripts can invoke the npm distributed with the running Node.js.
-For Homebrew Node installed in a versioned keg in `/opt/homebrew` or `/usr/local`,
+For Homebrew Node installed in a versioned keg, Keiko derives the prefix from the runtime's
+own Cellar path. The environment and the project cannot select another prefix. With a custom
+prefix each component must contain only ASCII letters, digits, spaces, dots, underscores or
+hyphens and must be a canonical path component. Library reads cover direct dylibs, the OpenSSL
+3 legacy provider and versioned ICU little-endian data under the corresponding formulae.
 `executionRootSystemReadRoots` includes the relocated `lib/node_modules/npm` package under
 that same prefix. Other global packages remain outside this grant. The step retains its
 execution-root write restriction and network policy.
