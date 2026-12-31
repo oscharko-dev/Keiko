@@ -4464,7 +4464,8 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
   });
 
   // The closed reason a resolved-unavailable response gave travels only with a retry-FAILED
-  // settlement (never a recovery), and only reaches the log — never rendered text.
+  // settlement (never a recovery). The reason code is never rendered: a timeout has its own
+  // message, every other git failure here shows the generic one.
   it.each(["git-error", "timeout"] as const)(
     "preserves the closed diagnostic reason when a status retry returns %s",
     async (reason) => {
