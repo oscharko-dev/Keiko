@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
-import { check, failureCode, mustReject } from "../desktop/proof.mjs";
+import { check, failureCode, failureFacts, mustReject } from "../desktop/proof.mjs";
 import { evidence, installedVerification, one } from "./installed.mjs";
 
 const kinds = ["typecheck", "lint", "test"];
@@ -246,6 +246,6 @@ try {
   const report = await installedVerification(process.argv[2], {}, drive, assess);
   process.stdout.write(JSON.stringify({ ...report, status: "passed" }) + "\n");
 } catch (error) {
-  process.stderr.write("FAIL FU-1218-04.1 " + failureCode(error) + "\n");
+  process.stderr.write("FAIL FU-1218-04.1 " + failureCode(error) + failureFacts(error) + "\n");
   process.exitCode = 1;
 }

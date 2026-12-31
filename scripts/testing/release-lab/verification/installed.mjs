@@ -55,6 +55,45 @@ async function terminal(page, id) {
   return matching[1].kind;
 }
 
+async function refusal(reply) {
+  try {
+    return (await reply.json()).error?.code ?? "none";
+  } catch {
+    return "no-json";
+  }
+}
+
+/**
+ * Asks Keiko to stop a run. A refusal names its HTTP status, its error code, the run's age when the
+ * request left, how long the answer took and whether the run had ended by then: a run that had
+ * ended was asked too late by this program, one still running was refused by the product.
+ */
+export async function cancelRun(page, runId, startedAt, now = () => performance.now()) {
+  const sent = now();
+  const reply = await page.request.delete(route + "/runs/" + encodeURIComponent(runId), {
+    headers,
+  });
+  const answered = now();
+  if (reply.status() === 200 && (await reply.json()).ok === true) return;
+  const code = reply.status() === 200 ? "not-ok" : await refusal(reply);
+  const ended = await page.evaluate(
+    (id) =>
+      globalThis.verificationProof.events.find(
+        (row) => row.runId === id && row.kind !== "run-started",
+      )?.kind,
+    runId,
+  );
+  check(false, "cancel-refused", {
+    facts: {
+      status: reply.status(),
+      code,
+      sentMs: Math.round(sent - startedAt),
+      answerMs: Math.round(answered - sent),
+      ended: ended ?? "still-running",
+    },
+  });
+}
+
 async function verify(page, projectId, kinds, during) {
   const response = await page.request.post(route + "/runs", {
     headers,
@@ -64,12 +103,8 @@ async function verify(page, projectId, kinds, during) {
   check(response.status() === 200 && correlation, "start-verification");
   const { runId } = await response.json();
   check(typeof runId === "string" && runId.length > 0, "missing-run");
-  const cancel = async () => {
-    const reply = await page.request.delete(route + "/runs/" + encodeURIComponent(runId), {
-      headers,
-    });
-    check(reply.status() === 200 && (await reply.json()).ok === true, "cancel-refused");
-  };
+  const startedAt = performance.now();
+  const cancel = () => cancelRun(page, runId, startedAt);
   const observations = await during?.(cancel);
   const outcome = await terminal(page, runId);
   return { correlation, observations, terminal: outcome, ended: performance.now() };

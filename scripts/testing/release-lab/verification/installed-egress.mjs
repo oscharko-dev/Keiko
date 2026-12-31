@@ -4,7 +4,7 @@ import { performance } from "node:perf_hooks";
 import { URL } from "node:url";
 import { expect } from "@playwright/test";
 import { clickWindowChromeButton } from "../../../../tests/e2e/support/window-chrome.ts";
-import { check, failureCode, mustReject } from "../desktop/proof.mjs";
+import { check, failureCode, failureFacts, mustReject } from "../desktop/proof.mjs";
 import { edit, openEditor, save } from "../editor/driver.mjs";
 import { evidence, installedVerification, one } from "./installed.mjs";
 import { clean, manifest, populate, snapshot } from "./proxy-fixture.mjs";
@@ -210,6 +210,6 @@ try {
   const report = await compare(...process.argv.slice(2));
   process.stdout.write(JSON.stringify(report) + "\n");
 } catch (error) {
-  process.stderr.write("FAIL FU-1222-07.1 " + failureCode(error) + "\n");
+  process.stderr.write("FAIL FU-1222-07.1 " + failureCode(error) + failureFacts(error) + "\n");
   process.exitCode = 1;
 }
