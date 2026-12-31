@@ -377,6 +377,14 @@ function directQuestion(
   return question?.multiple === true || question?.custom === true ? undefined : question;
 }
 
+function focusFirstOpenQuestion(
+  form: HTMLFormElement | null,
+  answers: readonly (readonly string[])[],
+): void {
+  const index = answers.findIndex((answer) => answer.length === 0);
+  form?.querySelector<HTMLElement>(`[data-question-index="${String(index)}"] input`)?.focus();
+}
+
 function QuestionRequestForm({
   request,
   busy,
@@ -409,10 +417,13 @@ function QuestionRequestForm({
   const submit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault();
     setValidationVisible(!valid);
+    if (!valid) focusFirstOpenQuestion(form.current, answers);
     if (!valid || busy) return;
     typing.onSent();
     void onAnswer(request.id, answers);
   };
+  const messageId = `${headingId}-required`;
+  const incomplete = validationVisible && !valid;
   return (
     // The form scopes shortcuts to its native fields and buttons.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
@@ -436,6 +447,7 @@ function QuestionRequestForm({
             requestId={request.id}
             index={index}
             question={question}
+            openMessageId={incomplete && answers[index]?.length === 0 ? messageId : undefined}
             showPrompt={!singleQuestion}
             selected={selections[index] ?? []}
             customValue={customValues[index] ?? ""}
@@ -463,7 +475,11 @@ function QuestionRequestForm({
               title={translate("window.answerRetained")}
             />
           ) : null}
-          {validationVisible ? <p role="alert">{t("codingWorkbench.questions.required")}</p> : null}
+          {incomplete ? (
+            <p id={messageId} role="alert">
+              {t("codingWorkbench.questions.required")}
+            </p>
+          ) : null}
           {direct !== undefined ? null : (
             <button className={styles.button} type="submit" disabled={busy}>
               {t("codingWorkbench.questions.answer")}
@@ -487,6 +503,8 @@ interface QuestionFieldProps {
   readonly requestId: string;
   readonly index: number;
   readonly question: CodingWorkbenchRuntimeQuestion;
+  /** The message to link while this question of a sent form is still open. */
+  readonly openMessageId: string | undefined;
   readonly showPrompt: boolean;
   readonly selected: readonly string[];
   readonly customValue: string;
@@ -561,7 +579,12 @@ function QuestionField(props: QuestionFieldProps): ReactNode {
     }
   };
   return (
-    <fieldset className={styles.questionFieldset} data-question-index={props.index}>
+    <fieldset
+      className={styles.questionFieldset}
+      data-question-index={props.index}
+      aria-invalid={props.openMessageId === undefined ? undefined : true}
+      aria-describedby={props.openMessageId}
+    >
       <legend className={props.showPrompt ? undefined : "sr-only"}>{props.question.header}</legend>
       {props.showPrompt ? <p className={styles.questionPrompt}>{props.question.question}</p> : null}
       {props.question.multiple === true ? (

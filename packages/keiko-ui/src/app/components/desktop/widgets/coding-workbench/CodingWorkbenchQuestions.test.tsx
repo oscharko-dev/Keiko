@@ -108,6 +108,37 @@ describe("CodingWorkbenchQuestions", () => {
     expect(screen.getByRole("button", { name: /Stop/u })).toHaveAttribute("aria-keyshortcuts", "2");
   });
 
+  it("ties the message of an incomplete answer to the questions still open", async () => {
+    const user = userEvent.setup();
+    const result = renderQuestions();
+    const group = (name: string): HTMLElement => screen.getByRole("group", { name });
+    await user.click(screen.getByRole("radio", { name: "Proceed" }));
+    expect(group("Choose several")).not.toHaveAttribute("aria-invalid");
+    await user.click(screen.getByRole("button", { name: "Send answer" }));
+
+    const message = screen.getByRole("alert");
+    expect(message).toHaveTextContent("Answer every question before sending.");
+    for (const name of ["Choose several", "Custom response"]) {
+      expect(group(name)).toHaveAttribute("aria-invalid", "true");
+      expect(group(name)).toHaveAccessibleDescription("Answer every question before sending.");
+    }
+    expect(group("Choose one")).not.toHaveAttribute("aria-invalid");
+    expect(group("Choose one")).not.toHaveAttribute("aria-describedby");
+    expect(
+      await axe(document.body, { rules: { region: { enabled: false } } }),
+    ).toHaveNoViolations();
+    // The person is taken to the first question to correct.
+    expect(within(group("Choose several")).getAllByRole("checkbox")[0]).toHaveFocus();
+
+    await user.click(within(group("Choose several")).getAllByRole("checkbox")[0]!);
+    expect(group("Choose several")).not.toHaveAttribute("aria-invalid");
+    expect(group("Custom response")).toHaveAttribute("aria-invalid", "true");
+    await user.type(within(group("Custom response")).getByRole("textbox"), "Because");
+    expect(group("Custom response")).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(result.answer).not.toHaveBeenCalled();
+  });
+
   it("names no digit for a fifth choice, which no number key answers", () => {
     const options = ["One", "Two", "Three", "Four", "Five"].map((label) => ({
       label,
