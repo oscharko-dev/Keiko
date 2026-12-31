@@ -1433,6 +1433,10 @@ describe("EditorWidget — edit and save", () => {
         "The file changed on disk while you have unsaved edits: src/app.ts.",
       );
     });
+    // A lost connection is named in Keiko's words, and Compare stays available.
+    vi.mocked(fetchFilesContent).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await userEvent.click(within(banner).getByRole("button", { name: "Compare" }));
+    expect(await screen.findByText("Keiko did not answer. Try again.")).toBeInTheDocument();
     vi.mocked(fetchFilesContent).mockResolvedValueOnce(
       fileResponse({ modifiedAt: 5, content: "const value = 5;\n" }),
     );
