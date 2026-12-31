@@ -16,6 +16,7 @@ export const ERROR_TEXT_DE_MESSAGES: Readonly<Record<OwnErrorTextKey, string>> =
     "Keiko braucht mehr Kontext, um die verbundenen Quellen gezielt zu durchsuchen.",
   "chat.error.clarification.empty": "Die verbundene Quelle enthält nichts Durchsuchbares.",
   "chat.error.clarification.unsearchable": "Die verbundene Quelle konnte nicht durchsucht werden.",
+  "chat.error.clarification.examples": "Zum Beispiel:",
   "chat.error.clarification.title": "Keiko braucht mehr Kontext",
   "chat.error.clarification.remediation":
     "Nenne eine konkrete Datei, einen Bezeichner, eine Fehlermeldung oder einen genauen Wortlaut.",

@@ -4199,7 +4199,7 @@ function EditorRuntimeWidget({
             status: "conflict",
             conflict: {
               code: "CONTENT_HASH_MISMATCH",
-              message: `Rename target ${fileChange.path} changed since the rename was computed.`,
+              message: optionalT("editor.rename.changed", { file: fileChange.path }),
             },
           };
         }
@@ -4215,7 +4215,7 @@ function EditorRuntimeWidget({
       }
       return { status: "ready", sources, snapshots };
     },
-    [editorModelScope, file, root],
+    [editorModelScope, file, optionalT, root],
   );
   const renameTargetForPath = useCallback(
     (

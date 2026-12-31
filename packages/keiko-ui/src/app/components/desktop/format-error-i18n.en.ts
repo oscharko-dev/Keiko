@@ -13,6 +13,7 @@ export const ERROR_TEXT_EN_MESSAGES = {
   "chat.error.clarification.message": "Keiko needs more context to search the connected sources.",
   "chat.error.clarification.empty": "The connected source contains nothing that can be searched.",
   "chat.error.clarification.unsearchable": "The connected source could not be searched.",
+  "chat.error.clarification.examples": "For example:",
   "chat.error.clarification.title": "Keiko needs more context",
   "chat.error.clarification.remediation":
     "Name a specific file, an identifier, an error message, or an exact phrase.",

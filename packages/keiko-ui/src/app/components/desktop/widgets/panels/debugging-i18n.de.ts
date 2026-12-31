@@ -8,8 +8,9 @@ export const DEBUGGING_DE_MESSAGES: Readonly<Record<keyof typeof DEBUGGING_EN_ME
   loading: "Debugging-Status wird geladen...",
   loadFailed: "Der Debugging-Status konnte nicht geladen werden und bleibt nicht verfügbar.",
   retry: "Erneut versuchen",
+  loadCurrent: "Aktuellen Stand laden",
   changedElsewhere:
-    "Die Debugging-Einstellung wurde anderswo geändert. Der aktuelle Stand wird wieder angezeigt.",
+    "Die Debugging-Einstellung wurde anderswo geändert. Lade den aktuellen Stand, bevor du sie änderst.",
   mutationFailed:
     "Die Debugging-Einstellung wurde nicht geändert. Der Serverzustand bleibt maßgeblich.",
   applying: "Debugging-Einstellung wird angewendet...",

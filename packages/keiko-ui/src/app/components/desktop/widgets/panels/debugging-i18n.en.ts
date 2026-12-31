@@ -6,7 +6,9 @@ export const DEBUGGING_EN_MESSAGES = {
   loading: "Loading debugging status...",
   loadFailed: "Debugging status could not be loaded and remains unavailable.",
   retry: "Retry",
-  changedElsewhere: "The debugging preference changed elsewhere. The current state is shown again.",
+  loadCurrent: "Load current state",
+  changedElsewhere:
+    "The debugging preference changed elsewhere. Load the current state before you change it.",
   mutationFailed: "The debugging preference was not changed. Server state remains authoritative.",
   applying: "Applying debugging preference...",
   appliedEnable: "Debugging was enabled for this workspace.",

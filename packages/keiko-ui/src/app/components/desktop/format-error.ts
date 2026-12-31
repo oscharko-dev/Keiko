@@ -503,7 +503,13 @@ const CLARIFICATION_REASONS: readonly (readonly [RegExp, ErrorTextKey])[] = [
 function clarificationText(message: string, code: string | undefined): string | undefined {
   if (!isClarificationNeeded(code) || readStoredLocale() === "de") return undefined;
   const reason = CLARIFICATION_REASONS.find(([pattern]) => pattern.test(message));
-  return reason === undefined ? undefined : errorTextForSelectedLocale(reason[1]);
+  if (reason === undefined) return undefined;
+  // The planner's own questions behind the lead-in are English already; they stay.
+  const examples = /Zum Beispiel: (".+")$/u.exec(message)?.[1]?.replaceAll('" oder "', '" or "');
+  const lead = errorTextForSelectedLocale(reason[1]);
+  return examples === undefined
+    ? lead
+    : `${lead} ${errorTextForSelectedLocale("chat.error.clarification.examples")} ${examples}`;
 }
 
 function friendlyMessageForCode(

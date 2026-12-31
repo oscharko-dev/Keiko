@@ -120,19 +120,6 @@
   opacity: 0.58;
 }
 
-.alert {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--warn);
-  border-radius: 8px;
-  background: var(--surface-elevated);
-  color: var(--text-primary);
-  padding: 8px;
-  font-size: 11px;
-}
-
 .list {
   display: grid;
   gap: 10px;

@@ -21,10 +21,12 @@ import { Button } from "../shared/Button";
 import { githubFailureMessage } from "../panels/githubFailureMessage";
 import { useSettingsTranslate } from "../panels/settings-i18n";
 import {
+  githubSaveFailure,
   NewGitHubConnectionFields,
   UnusedConnectionRemoval,
   useNewGitHubConnection,
   useUnusedConnectionCleanup,
+  type GitHubSaveFailure,
   type NewGitHubConnection,
 } from "./GitHubPodConnectionFields";
 import { TextField } from "./TextField";
@@ -173,7 +175,7 @@ interface EditorController {
   readonly setScope: (next: (previous: Scope) => Scope) => void;
   readonly busy: boolean;
   readonly valid: boolean;
-  readonly problem: GitHubConnectionFailure | "request" | undefined;
+  readonly problem: GitHubSaveFailure | undefined;
   readonly submit: (event: SubmitEvent<HTMLFormElement>) => void;
 }
 
@@ -247,7 +249,7 @@ function usePodEditor(
         .then((result) => finishPodSave(result, setProblem, onClose))
         .catch((error: unknown) => {
           recordFailure("GitHub Pod save failed.", error);
-          setProblem("request");
+          setProblem(githubSaveFailure(error));
         })
         .finally(() => {
           locked.current = false;
@@ -435,8 +437,8 @@ function PodSaveProblem({ problem }: Pick<EditorController, "problem">): ReactNo
   if (problem === undefined) return null;
   return (
     <ConnectorMessage tone="danger">
-      {problem === "request"
-        ? t("githubPods.saveFailed")
+      {typeof problem === "string"
+        ? t(problem === "refused" ? "githubPods.saveFailed" : "githubPods.saveUnanswered")
         : githubFailureMessage(settings, problem, locale)}
     </ConnectorMessage>
   );

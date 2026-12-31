@@ -3088,6 +3088,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.retry": "Erneut versuchen",
   "githubPods.save": "GitHub-Pod speichern",
   "githubPods.saveFailed":
+    "Der GitHub-Pod konnte nicht gespeichert werden. Öffne ihn erneut und versuche es noch einmal.",
+  "githubPods.saveUnanswered":
     "Keiko hat keine Antwort bekommen. Ob der GitHub-Pod gespeichert ist, steht nicht fest. Öffne ihn erneut, sieh nach und versuche es bei Bedarf noch einmal.",
   "githubPods.drag": "GitHub-Pod {name} ziehen",
   "githubPods.workspaceHint":

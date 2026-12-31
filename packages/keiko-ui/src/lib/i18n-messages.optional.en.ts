@@ -2916,7 +2916,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.loadFailed": "GitHub Pods could not be loaded.",
   "githubPods.retry": "Retry",
   "githubPods.save": "Save GitHub Pod",
-  "githubPods.saveFailed":
+  "githubPods.saveFailed": "The GitHub Pod could not be saved. Reopen it and try again.",
+  "githubPods.saveUnanswered":
     "Keiko got no answer, so the GitHub Pod may or may not be saved. Reopen it to see what is saved, and try again if needed.",
   "githubPods.drag": "Drag GitHub Pod {name}",
   "githubPods.workspaceHint":

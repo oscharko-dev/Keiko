@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 // erhalten"). The few sentences there that speak of things are named one by one.
 const INSIDE = /[\p{L}\p{N},;)] (?:Sie|Ihnen|Ihr(?:e[mnrs]?)?)\b/u;
 const AT_START =
-  /(?<![\p{L}\p{N}] |[\p{L}\p{N}(|/])(?:Ihnen\b|Ihr(?:e[mnrs]?)?\b(?=[ <.,])|Sie (?:sind|\p{Ll}+(?:en|ern|eln|un))\b)/u;
+  /(?<![\p{L}\p{N}] |[\p{L}\p{N}(|/])(?:Ihnen\b|Ihr(?:e[mnrs]?)?\b(?=[ <.,"'`])|Sie bitte\b|Sie (?:(?:auch|jetzt|nun) )?(?:sind|\p{Ll}+(?:en|ern|eln|un))\b)/u;
 
 const THIRD_PERSON: readonly string[] = [
   "Ihre Schaltfläche bleibt dabei erreichbar", // a decision
@@ -89,6 +89,9 @@ describe("the German address", () => {
     'answer: "Ihre Antwort"',
     "Die Seite fehlt. Ihr Knowledge Pod ist davon nicht betroffen.",
     "<b>Ihr</b> Ordner",
+    'label: "Ihr"',
+    'label: "Sie bitte"',
+    '"Sie auch können"',
     "Sie benötigen ein Token.",
     "Hinweis: Sie sind nicht angemeldet.",
     String.raw`Fertig.\nIhre Datei liegt bereit.`,

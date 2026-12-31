@@ -163,10 +163,14 @@ async function expectRejectedPreview(window: Locator): Promise<void> {
     window.getByRole("row", { name: /Font size Rejected The value is outside the allowed range/u }),
   ).toBeVisible();
   await expect(
-    window.getByRole("row", { name: /unknownSetting Rejected UNKNOWN_SETTING/u }),
+    window.getByRole("row", {
+      name: /unknownSetting Rejected Keiko cannot use this setting here/u,
+    }),
   ).toBeVisible();
   await expect(
-    window.getByRole("row", { name: /watcherExclusions Rejected NON_PORTABLE_PATH/u }),
+    window.getByRole("row", {
+      name: /Folders not watched Rejected It names a folder that only exists on another computer/u,
+    }),
   ).toBeVisible();
 }
 

@@ -133,7 +133,7 @@ export function DebuggingSettings({ root }: { readonly root?: string | undefined
         <SettingsIssue
           waitsOnPerson={view.issue === "conflict"}
           title={issueLabel(view.issue, t)}
-          retryLabel={t("retry")}
+          retryLabel={t(view.issue === "conflict" ? "loadCurrent" : "retry")}
           onRetry={() => void view.refresh()}
         />
       )}
