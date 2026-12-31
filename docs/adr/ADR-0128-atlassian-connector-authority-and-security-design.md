@@ -2130,9 +2130,11 @@ note, the history sent to the model, recalled excerpts and the Git change descri
 the answer as cut off, neither the deterministic nor the model-written summary takes anything from
 it, and memory learning reads the person's words but not the unfinished text. A later run of the same turn that
 finishes the very same text withdraws the record (`answer-whole`). A cut answer gets no correction
-round: a claimed effect in it is only marked. After settled tool calls the turn still answers from
-their receipts (#4355), now with the true reason `output-exhausted`, and a cut correction round
-leaves the finished answer standing. A cut with no text is `GATEWAY_OUTPUT_EXHAUSTED`. Answers
+round: a claimed effect in it is only marked. Where a call may have written — acknowledged,
+unconfirmed, never settled, or a draft with items left over — the turn still answers from its
+receipts (#4355), with the true reason `output-exhausted`; a turn that only read, or whose calls
+were refused, keeps its unfinished text like a turn without calls (FU-1225-04.11). A cut correction
+round leaves the finished answer standing. A cut with no text is `GATEWAY_OUTPUT_EXHAUSTED`. Answers
 grounded in connected folders and Knowledge Pods carry no record; they state the cut as the
 `incomplete-answer` marker of their uncertainty list, which later turns read like a record.
 

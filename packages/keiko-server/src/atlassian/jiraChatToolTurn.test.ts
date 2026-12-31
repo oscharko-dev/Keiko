@@ -27,6 +27,7 @@ import { createJiraDraftBatchExecutor, type JiraDraftBatchContext } from "./jira
 import { draftTool } from "./jiraChatCatalogRuntime.js";
 import {
   chatTurnEndAnswerFingerprint,
+  chatCutAnswerReason,
   type ChatToolBatchProgress,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ChatReadGrantEntry } from "./chatReadGrantState.js";
@@ -2443,6 +2444,39 @@ describe.each([false, true])("a claim in a turn cut at the length limit (stream=
       expect(vi.mocked(recordChatToolTurnCorrected)).toHaveBeenCalledTimes(corrections);
     },
   );
+});
+
+// A cut answer after reads only is kept and named unfinished; after a write the receipts answer.
+describe.each([false, true])("an answer cut after settled calls (stream=%s)", (stream) => {
+  it("keeps the unfinished text of a turn that only read", async () => {
+    const f = await sendCutClaim(stream, 1, true);
+    const [user, assistant] = f.deps.store.listMessages(f.chatId);
+    expect(assistant?.content).toBe("I created the Epic REQ-1 for you.");
+    expect(user?.toolTranscript?.cutAnswers ?? []).toHaveLength(1);
+    expect(user?.toolTranscript?.claimNotice).toBe("no-jira-create");
+    expect(user?.toolTranscript?.turnEnd).toBeUndefined();
+  });
+
+  it("answers a turn that wrote from its receipts, never from the cut text", async () => {
+    scriptedFinalAnswer.next = "I created the Epic SYN-1 and";
+    scriptedFinalAnswer.cutAnswer = 1;
+    try {
+      const f = fixture("create");
+      const send = stream ? handleSendDesktopChatStream : handleSendDesktopChat;
+      const pending = send(sendContext(f, `cut-write-${String(stream)}`), f.deps);
+      void pending.catch(() => undefined);
+      await awaitReadGrantedForWrite(f);
+      await decidePendingWrite(f, "approve");
+      await pending;
+      const [user, assistant] = f.deps.store.listMessages(f.chatId);
+      expect(assistant?.content).toContain("Completed in this turn:");
+      expect(user?.toolTranscript?.turnEnd?.reason).toBe("output-exhausted");
+      expect(user?.toolTranscript?.cutAnswers).toBeUndefined();
+    } finally {
+      scriptedFinalAnswer.next = undefined;
+      scriptedFinalAnswer.cutAnswer = 0;
+    }
+  });
 });
 
 // #4355 AC4: the marker describes the turn's FINAL answer. A marker an earlier leg of the same turn
@@ -5662,7 +5696,7 @@ function unofferedAfterReadModel(calls: GatewayCallRequest[]): ModelPort {
 }
 
 it.each([false, true])(
-  "recovers a settled read when the final synthesis is truncated (stream=%s)",
+  "keeps the unfinished synthesis of a settled read (stream=%s)",
   async (stream) => {
     vi.mocked(recordChatToolTurnEnded).mockClear();
     const f = fixture();
@@ -5681,16 +5715,13 @@ it.each([false, true])(
       : await handleSendDesktopChat(ctx, deps);
     expect(f.requests()).toBe(1);
     const [user, assistant] = f.deps.store.listMessages(f.chatId);
-    expect(user?.toolTranscript?.turnEnd).toMatchObject({
-      reason: "output-exhausted",
-      readCount: 1,
-      answer: chatTurnEndAnswerFingerprint(assistant?.content ?? ""),
-    });
-    expect(assistant?.content).toContain("Reads completed: 1.");
-    expect(assistant?.content).not.toContain("Incomplete synthesis");
-    expect(vi.mocked(recordChatToolTurnEnded).mock.calls.map(([, input]) => input.reason)).toEqual([
-      "output-exhausted",
-    ]);
+    // FU-1225-04.11: the partial text is the better answer, named unfinished, not the receipts.
+    expect(assistant?.content).toBe("Incomplete synthesis");
+    expect(chatCutAnswerReason(user?.toolTranscript?.cutAnswers, assistant?.content ?? "")).toBe(
+      "length",
+    );
+    expect(user?.toolTranscript?.turnEnd).toBeUndefined();
+    expect(vi.mocked(recordChatToolTurnEnded)).not.toHaveBeenCalled();
     if (stream) expect(response.body()).toContain("event: done");
     else expect(result).toMatchObject({ status: 200 });
   },

@@ -159,6 +159,14 @@ export function chatToolTurnHoldsWrite(exchanges: readonly ChatToolExchange[]): 
   const { succeeded, unconfirmed } = tally(exchanges);
   return succeeded.length + unconfirmed.length > 0;
 }
+/**
+ * Some call may have changed Jira or another system: acknowledged, unconfirmed, never settled, or a
+ * draft with items left over. Only reads and refused calls leave nothing to report.
+ */
+export function chatToolTurnMayHaveWritten(exchanges: readonly ChatToolExchange[]): boolean {
+  const { succeeded, unconfirmed, unsettled, notDone } = tally(exchanges);
+  return succeeded.length + unconfirmed.length + unsettled.length + notDone.length > 0;
+}
 /** One receipt line of the English answer; a keyless draft item is named by its position. */
 function receiptLine(entry: ChatTurnEndReceipt): string {
   const subject =

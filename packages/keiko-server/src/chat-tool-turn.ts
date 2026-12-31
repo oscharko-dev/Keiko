@@ -81,6 +81,7 @@ import {
   chatToolTurnEnd,
   chatToolTurnEndReason,
   chatToolTurnHoldsWrite,
+  chatToolTurnMayHaveWritten,
   chatToolTurnPartialAnswer,
   recordChatToolTurnContextFitted,
   recordChatToolTurnResultCondensed,
@@ -1586,6 +1587,13 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
    * A turn that already settled tool calls and then ends early answers from its own transcript
    * (#4175): the human sees exactly which writes Jira acknowledged. A human stop is not replaced.
    */
+  // Unsettled calls stay in the answer: one may have reached Jira before bookkeeping failed. When
+  // the store cannot be read, the exchanges this turn settled still are the receipt (#4355).
+  private turnExchanges(): readonly ChatToolExchange[] {
+    const stored = this.storedExchanges();
+    return stored.length > 0 ? stored : this.settledExchanges;
+  }
+
   private partialAnswer(
     error: unknown,
     modelId: string,
@@ -1595,10 +1603,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     const expired = this.endedByDeadline(signal);
     if ((signal.aborted || this.options.context.signal.aborted) && !expired) return undefined;
     const reason = this.endReason(error, expired);
-    // Unsettled calls stay in the answer: one may have reached Jira before bookkeeping failed. When
-    // the store cannot be read, the exchanges this turn settled still are the receipt (#4355).
-    const stored = this.storedExchanges();
-    const exchanges = stored.length > 0 ? stored : this.settledExchanges;
+    const exchanges = this.turnExchanges();
     if (reason === undefined || !exchanges.some((exchange) => exchange.result !== undefined))
       return undefined;
     if (!this.endingRecorded) {
@@ -2153,9 +2158,9 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   }
 
   /**
-   * A cut answer is kept only where its text is all the turn has to show. After settled calls the
-   * turn answers from their receipts (#4355), and a cut correction leaves the finished answer
-   * standing; both are refused here with the true reason.
+   * A cut answer is kept unless the turn has something better to show. After a write the turn
+   * answers from its receipts (#4355), and a cut correction leaves the finished answer standing;
+   * both are refused here with the true reason. A turn that only read keeps its unfinished text.
    */
   private answerCut(
     response: NormalizedResponse,
@@ -2164,7 +2169,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     const cut = assistantAnswerCut(response, modelId);
     if (
       cut !== undefined &&
-      (this.uncorrectedAnswer !== undefined || this.transcriptExchangeCount() > 0)
+      (this.uncorrectedAnswer !== undefined || chatToolTurnMayHaveWritten(this.turnExchanges()))
     )
       throw new ProviderOutputExhaustedError(modelId);
     return cut;

@@ -18,6 +18,9 @@ described in the [release policy](docs/release/release-policy.md).
 ### Fixed
 
 - Coding Workbench: A due scheduled continuation no longer says that it waits for a current run when something else holds its start. #5012
+### Fixed
+
+- Chat: When an answer is cut off at the model’s length limit after Keiko only looked things up, you now keep the text written so far, marked as unfinished, instead of a list of steps. #4994
 
 ## 1.15.0
 
