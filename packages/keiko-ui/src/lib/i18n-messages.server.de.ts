@@ -207,6 +207,28 @@ const SENTENCES: ReadonlyMap<string, string> = new Map([
   ],
   ["The configured model was not found.", "Dieses Modell ist nicht mehr eingerichtet."],
   ["The model's readiness check is still running.", "Das Modell wird noch geprüft."],
+  // Initializing a folder as a Git repository
+  ["Git is not available on this host.", "Git ist auf diesem Computer nicht verfügbar."],
+  [
+    "Repository initialization did not finish within the bounded execution window.",
+    "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
+  ],
+  [
+    "Git refused the selected project because its ownership is unsafe.",
+    "Git arbeitet nicht in diesem Ordner, weil er einem anderen Benutzer gehört.",
+  ],
+  [
+    "The selected project could not be initialized as a Git repository.",
+    "Git konnte diese Änderung nicht abschließen.",
+  ],
+  [
+    "The selected project is already inside a Git repository.",
+    "Dieser Ordner liegt bereits in einem Git-Repository.",
+  ],
+  [
+    "The requested project is not a selected workspace.",
+    "Dieser Ordner ist in Keiko nicht mehr verbunden.",
+  ],
   // GitHub and connector pods
   ["An active app session is required.", `Deine Sitzung ist abgelaufen. ${RELOAD}`],
   ["GitHub Pod storage is unavailable.", "Der Speicher der GitHub-Pods ist nicht erreichbar."],

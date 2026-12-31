@@ -1134,10 +1134,11 @@ When `keiko launcher status` detects a Windows shortcut that needs renewal, it u
 verdict with the `launcher-status` surface and its own invocation correlation. The line
 includes the pruned record count when confirmed. A dry run records zero pruned.
 
-`cli.launcher.entry-selected` records which program `keiko launcher install` wrote into a desktop
+`cli.launcher.entry-selected` records which program `keiko launcher install` chose for the desktop
 shortcut: Node with the entry, a program on its own, or the entry alone because the Node path cannot
-stand in a Linux or macOS shortcut. The last form finds `node` on the desktop session's `PATH`. No
-path is recorded, and a dry run writes no line.
+stand in a Linux or macOS shortcut. The last form finds `node` on the desktop session's `PATH`. The
+line stands before the shortcut is written, so it is no proof of one: a shortcut that already exists
+can still refuse the write. No path is recorded, and a dry run writes no line.
 
 `cli.uninstall.failed` records a state-file removal error under the uninstall correlation with
 `reason=operation-error` and the closed filesystem error code in `failureKind`. Uninstall removes

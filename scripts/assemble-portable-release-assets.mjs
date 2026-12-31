@@ -188,7 +188,8 @@ function laneIndependentUpdateEligibility(updateEligibility) {
 
 function targetFailures(manifest, target, expected) {
   // A stable-tag build stages every target as a release-trust candidate (--release-build sets the
-  // evaluation lane with releaseTrustRequired). Each manifest is validated against the contract of the lane it carries.
+  // evaluation lane with releaseTrustRequired). Each manifest is validated against the contract of
+  // the lane it carries.
   const failures = [
     ...(manifest.security?.verificationPolicy === "evaluation"
       ? validatePortableReleaseTrustCandidateManifest(manifest)
