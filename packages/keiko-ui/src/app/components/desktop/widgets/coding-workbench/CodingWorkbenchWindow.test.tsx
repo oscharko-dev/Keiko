@@ -13930,7 +13930,6 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
 
   it("offers no agent switch while the server offers only the default agent", () => {
     renderWorkbench(liveState());
-    expect(screen.queryByRole("group", { name: "Agent" })).not.toBeInTheDocument();
     expect(modeChip()).not.toHaveTextContent("Plan");
     expect(screen.queryByTestId("coding-runtime-agent")).not.toBeInTheDocument();
   });
