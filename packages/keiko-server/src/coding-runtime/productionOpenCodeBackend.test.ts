@@ -1246,6 +1246,15 @@ describe("production OpenCode backend composition", () => {
     ]);
   }
 
+  function expectNoSupervisor(backend: ReturnType<typeof createProductionOpenCodeBackend>): void {
+    expect(backend.warmWindowsSupervisor).toBeUndefined();
+    expect(backend.confirmRunProtection).toBeUndefined();
+  }
+
+  function preparedRuns(base: string | undefined): readonly string[] {
+    return base === undefined ? [] : readdirSync(base).map((name) => join(base, name));
+  }
+
   // An upgrade may still have the old choice on disk. Neither launch nor tool admission reads it.
   it.each([
     ["native", "standalone", "standalone", "chosen-standalone"],
@@ -1280,10 +1289,7 @@ describe("production OpenCode backend composition", () => {
           activityLog: { write: (event: ServerLogEvent): number => events.push(event) },
           ...{ resolveWindowsIsolation },
         });
-        if (profile === "native") {
-          expect(backend.warmWindowsSupervisor).toBeUndefined();
-          expect(backend.confirmRunProtection).toBeUndefined();
-        }
+        if (profile === "native") expectNoSupervisor(backend);
         const workspace = join(root, "project");
         mkdirSync(workspace);
         const input = decimalRunInput(workspace);
@@ -1296,10 +1302,8 @@ describe("production OpenCode backend composition", () => {
           toolIsolation,
           resolveWorkspaceRootAccess: () => createOrdinaryWorkspaceRootAccess(workspaceRoot),
           canSpawnRuntime: () => {
-            const stateBaseRoot =
-              select.mock.calls.length > 0 ? selected : composed.mock.lastCall?.[0].stateBaseRoot;
-            if (stateBaseRoot !== undefined)
-              prepared.push(...readdirSync(stateBaseRoot).map((name) => join(stateBaseRoot, name)));
+            const ordinary = composed.mock.lastCall?.[0].stateBaseRoot;
+            prepared.push(...preparedRuns(select.mock.calls.length > 0 ? selected : ordinary));
             return false;
           },
         });

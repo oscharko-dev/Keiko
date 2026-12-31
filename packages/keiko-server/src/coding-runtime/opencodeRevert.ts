@@ -1846,6 +1846,8 @@ export function recordOpenCodeTurnImage(
   if (!closed && run.turnIndex !== undefined) settleTurnIndex(run.workspaceRoot, run.turnIndex);
   endOpenCodeTurn(run);
   if (closed) return;
+  // A continuation settles the same turn again, and only its newest end counts.
+  if (run.agentImages !== undefined) run.agentImages.undoUnavailable = undefined;
   const recordImageFailure = (error: unknown): void => {
     if (revertClientClosed(run)) return;
     recordRevertRefused(activityLog, {
@@ -1881,8 +1883,6 @@ async function turnImage(
   recordImageFailure: (error: unknown) => void,
 ): Promise<OpenCodeRevertWitness | undefined> {
   const images = run.agentImages;
-  // A continuation settles the same turn again, and only its newest end counts.
-  if (images !== undefined) images.undoUnavailable = undefined;
   const messages = await run.client.messages(run.sessionId);
   if (revertClientClosed(run)) return undefined;
   const range = newestTurnRange(messages);
@@ -1902,19 +1902,25 @@ async function turnImage(
     },
   );
   if (revertClientClosed(run)) return undefined;
-  if (missing > 0) {
-    const facts = await undoRecordFacts(run.dataDirectory);
-    if (revertClientClosed(run)) return undefined;
-    if (images !== undefined && files.length === 0)
-      images.undoUnavailable = missingTurnReason(run, facts);
-    recordTurnNotRecorded(activityLog, run.runId, {
+  if (missing > 0)
+    await noteMissingTurn(run, activityLog, {
       missingFileCount: missing,
       diffFileCount: files.length,
       snapshotStepCount: snapshotStepCount(messages, range?.from),
-      ...facts,
     });
-  }
-  return witness;
+  return revertClientClosed(run) ? undefined : witness;
+}
+
+async function noteMissingTurn(
+  run: OpenCodeRevertRun,
+  activityLog: ServerLogSink | undefined,
+  counts: Omit<TurnNotRecordedFacts, "undoRecord" | "dataPathLength">,
+): Promise<void> {
+  const facts = await undoRecordFacts(run.dataDirectory);
+  if (revertClientClosed(run)) return;
+  if (run.agentImages !== undefined && counts.diffFileCount === 0)
+    run.agentImages.undoUnavailable = missingTurnReason(run, facts);
+  recordTurnNotRecorded(activityLog, run.runId, { ...counts, ...facts });
 }
 
 /**
