@@ -80,7 +80,8 @@ is included by itself, and every test file whose head says `// quick-check: guar
 needs a program or lives in a package. The guards of `keiko-ui` are not among them; they run with its
 package tests. On Windows these tests are not proven and therefore not run. It builds the packages and the UI once, because evidence such as
 the editor release evidence can only be judged on a fresh build. It finds stale generated files, stale
-evidence, type errors and SonarJS findings. Where Docker runs it also runs `gates:sonar` against the merge base,
+evidence, type errors and the findings of the SonarJS lint plugin, which has only part of the analyzer's rules
+([`local-sonar.md`](local-sonar.md)). Where Docker runs it also runs `gates:sonar` against the merge base,
 so a finding on any line of a changed file is red, an old one included. It lints the parts of the repository lint
 the change grows (the ones owning its files, and the root part) and is red above 95 % of their memory budget.
 A machine without Docker or with less than 14 GiB of memory ends incomplete (exit status 3), never green.
