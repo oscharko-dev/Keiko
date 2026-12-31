@@ -1,5 +1,13 @@
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -113,6 +121,15 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
     const record = readFileSync(join(dir, MODEL_CHOICE_FILES["coding-workbench"]), "utf8");
     expect(record).not.toContain("chat-b");
     expect(record).not.toContain("127.0.0.1");
+  });
+
+  it.skipIf(process.platform === "win32")("keeps both choice records private", async () => {
+    const deps = start();
+    await handlePutCodingModelChoice(context("PUT", { modelId: "chat-b" }), deps);
+    rememberChatModelChoice(deps, "chat-a", "corr-model-choice");
+    for (const name of Object.values(MODEL_CHOICE_FILES)) {
+      expect(statSync(join(dir, name)).mode & 0o777).toBe(0o600);
+    }
   });
 
   it("says that the model of a choice left the configuration and names it again on its return", async () => {
