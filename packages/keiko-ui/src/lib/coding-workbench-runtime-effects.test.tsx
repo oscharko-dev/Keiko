@@ -1162,3 +1162,27 @@ describe("useCodingWorkbenchSessionRenewalEffect", () => {
     await waitFor(() => expect(window_.mutation()).toMatchObject({ status: "idle", error: null }));
   });
 });
+
+describe("run status re-read on return to the window (U-14)", () => {
+  it("reads quietly on focus, so what the window shows stays in place", () => {
+    const refreshRun = vi.fn(() => Promise.resolve());
+    const done = vi.fn(() => Promise.resolve());
+    const state = createInitialCodingWorkbenchRuntimeState();
+    renderHook(() => {
+      useCodingWorkbenchRuntimeRefreshEffects({
+        state,
+        intent: { current: { pickedModelId: null } },
+        refreshRuntime: done,
+        refreshSource: done,
+        refreshRun,
+      });
+    });
+    refreshRun.mockClear();
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    expect(refreshRun.mock.calls).toEqual([[true]]);
+  });
+});
