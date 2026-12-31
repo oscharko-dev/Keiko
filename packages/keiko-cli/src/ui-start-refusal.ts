@@ -31,7 +31,7 @@ const REFUSALS: Readonly<Record<UiStartRefusal, RefusalText>> = {
   "update-record-damaged": {
     mark: "r",
     sentence:
-      "An update was not finished and its record can't be used, so Keiko can't tell which version is in place. Your chats and settings were not changed. Install the current Keiko version again; if that does not help, create the support report with `keiko support export` and send it to support.",
+      "An update was not finished and its record can't be used, so Keiko can't tell which version is in place. Your chats and settings are still there. Install the current Keiko version again; if that does not help, create the support report with `keiko support export` and send it to support.",
   },
 };
 

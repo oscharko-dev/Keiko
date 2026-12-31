@@ -326,10 +326,21 @@ describe("every non-zero exit of a start records its closed reason", () => {
     expect(result.reasons).toEqual(["spawn-refused"]);
   });
 
+  it("asks no folder about a start that failed for a reason of its own", async () => {
+    const blockedStartFolder = vi.fn(() => "disk-full" as const);
+    const result = await start(makeRoot(), [], {
+      isPortAvailable: () => Promise.resolve(false),
+      blockedStartFolder,
+    });
+    expect(result.reasons).toEqual(["port-in-use"]);
+    expect(blockedStartFolder).not.toHaveBeenCalled();
+  });
+
   it.each(["disk-full", "data-folder-not-writable"] as const)(
     "%s: names the folder's state after whichever step stopped the start",
     async (reason) => {
       const root = makeRoot();
+      const dataDir = makeRoot();
       const checked: (readonly string[])[] = [];
       const child = { pid: 24680, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;
       const result = await start(
@@ -344,12 +355,12 @@ describe("every non-zero exit of a start records its closed reason", () => {
             return reason;
           },
         },
-        { KEIKO_UI_DATA_DIR: join(root, "elsewhere") },
+        { KEIKO_UI_DATA_DIR: dataDir },
       );
       expect(result.code).toBe(1);
       expect(result.reasons.at(-1)).toBe(reason);
       expect(result.err).toContain(blockedStartFolderSentence(reason));
-      expect(checked).toEqual([[expect.any(String), join(root, "elsewhere")]]);
+      expect(checked).toEqual([[expect.any(String), dataDir]]);
     },
   );
 

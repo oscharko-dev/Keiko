@@ -89,7 +89,7 @@ describe("the message about data Keiko could not read", () => {
     expect(files.map(({ store }) => store).sort()).toEqual(["chats", "knowledge", "memory"]);
     for (const file of files) {
       expect(readFileSync(file.path, "utf8")).toBe(DAMAGE);
-      expect(Math.abs(Date.now() - Date.parse(file.at))).toBeLessThan(60_000);
+      expect(new Date(Date.parse(file.at)).toISOString()).toBe(file.at);
     }
   });
 

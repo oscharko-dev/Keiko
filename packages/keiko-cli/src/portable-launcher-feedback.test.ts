@@ -181,8 +181,8 @@ describe("the Windows launcher's failure box", () => {
       "Deine Daten wurden zuletzt mit einer neueren Keiko-Version geöffnet, und diese ältere Version kann sie nicht lesen.\r\n\r\nInstalliere wieder die neuere Version, um weiterzuarbeiten. Es wurde nichts geändert.",
     ],
     KEIKO_FAILURE_UPDATE_RECORD: [
-      "An update was not finished, and its record can't be read. Your chats and settings were not changed.\r\n\r\nInstall the current Keiko version again. If that does not help, contact support.",
-      "Eine Aktualisierung wurde nicht beendet, und ihr Protokoll ist nicht lesbar. Deine Chats und Einstellungen wurden nicht geändert.\r\n\r\nInstalliere die aktuelle Keiko-Version neu. Hilft das nicht, wende dich an den Support.",
+      "An update was not finished, and its record can't be read. Your chats and settings are still there.\r\n\r\nInstall the current Keiko version again. If that does not help, contact support.",
+      "Eine Aktualisierung wurde nicht beendet, und ihr Protokoll ist nicht lesbar. Deine Chats und Einstellungen sind noch da.\r\n\r\nInstalliere die aktuelle Keiko-Version neu. Hilft das nicht, wende dich an den Support.",
     ],
     KEIKO_FAILURE_INSTALLED_LAUNCHER: [
       "The installed Keiko launcher is unavailable or the installation is damaged.\r\n\r\nReinstall Keiko from the current package.",

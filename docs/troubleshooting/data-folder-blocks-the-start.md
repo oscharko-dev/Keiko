@@ -17,7 +17,7 @@ sentences names the reason:
 - “The disk with your Keiko data is full”
 - “Keiko is not allowed to write to its data folder”
 
-Nothing in the data folder was changed in any of these cases.
+No chat, project or setting is removed in any of these cases.
 
 **Root Cause**
 

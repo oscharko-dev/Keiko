@@ -6413,11 +6413,9 @@ async function settleNativePolicyOutcome(
   if (decision.effect === "deny") return { outcome: decision.reason };
   if (!hasRequiredMcpIdentity(decision.classification, request))
     return { outcome: "authority-refused", authority: { reason: "unavailable" } };
-  const decided = await humanDecidedOutcome(run, decision, request, signal, deps, context);
+  const human = await humanDecidedOutcome(run, decision, request, signal, deps, context);
+  const decided = await outcomeWithRoom(human, run, request, deps);
   if (!admittedNativeOutcome(decided.outcome)) return decided;
-  const { outcome } = decided;
-  const withoutRoom = await editWithoutRoom(run, request, deps);
-  if (withoutRoom !== undefined) return withoutRoom;
   const admission = nativeEffectAdmission(
     deps,
     decision.classification.actionClass,
@@ -6445,18 +6443,19 @@ async function settleNativePolicyOutcome(
     deps,
     sessionRelation,
   });
-  return { outcome, authority: { charge: admission.charge }, ...carried };
+  return { outcome: decided.outcome, authority: { charge: admission.charge }, ...carried };
 }
 
 /** Asked in every mode, right before the runtime may write: a cut-off file helps nobody. */
-async function editWithoutRoom(
+async function outcomeWithRoom(
+  decided: NativePolicySettlement,
   run: PreparedRun,
   request: OpenCodeNativePolicyRequest,
   deps: ToolBridgeExecutionDeps,
-): Promise<NativePolicySettlement | undefined> {
-  if (request.permission !== "edit") return undefined;
+): Promise<NativePolicySettlement> {
+  if (request.permission !== "edit" || !admittedNativeOutcome(decided.outcome)) return decided;
   const log = { diagnostics: deps.diagnostics, correlationId: run.runId };
-  if (await nativeEditHasRoom(request, run.workspaceRoot, log)) return undefined;
+  if (await nativeEditHasRoom(request, run.workspaceRoot, log)) return decided;
   return { outcome: "disk-full", refusal: NATIVE_EDIT_DISK_FULL };
 }
 

@@ -803,10 +803,11 @@ Knowledge corpus appear empty after a restart, and a sibling file named
 `<db>.corrupt.<timestamp>` plus `<db>.corrupt.<timestamp>.diagnostic.json`
 has appeared next to the database file (for example under `~/.keiko/`).
 
-For the UI database Keiko also says so in the app: “Your chats and projects could not be read”, with
+For each of these stores Keiko also says so in the app, for example “Your chats and projects could not
+be read”, with
 the place of the original file and a button for the error report. The notice stays until a person
 closes it; closing it leaves a `<db>.corrupt.<timestamp>.acknowledged` file beside the original and
-deletes nothing. The Activity Log records `store.quarantined`, and `store.damaged-notice-closed`
+deletes nothing. The Activity Log records `store.quarantined` for the UI database, and `store.damaged-notice-closed`
 once the notice was closed.
 
 **Root Cause**

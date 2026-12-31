@@ -15,9 +15,9 @@ export type BlockedStartFolder = Extract<
 
 const SENTENCES: Readonly<Record<BlockedStartFolder, string>> = {
   "disk-full":
-    "The disk with your Keiko data is full, so Keiko can't start. Your chats and settings were not changed. Free some space and start Keiko again.",
+    "The disk with your Keiko data is full, so Keiko can't start. Your chats and settings are still there. Free some space and start Keiko again.",
   "data-folder-not-writable":
-    "Keiko is not allowed to write to its data folder, so it can't start. Your chats and settings were not changed. Allow your account to write to that folder and start Keiko again.",
+    "Keiko is not allowed to write to its data folder, so it can't start. Your chats and settings are still there. Allow your account to write to that folder and start Keiko again.",
 };
 
 export function blockedStartFolderSentence(reason: BlockedStartFolder): string {
@@ -47,6 +47,27 @@ function reasonOf(error: unknown): BlockedStartFolder | undefined {
     : undefined;
 }
 
+function refusedWrite(path: string, write: WriteProbe): BlockedStartFolder | undefined {
+  try {
+    write(path, Buffer.alloc(START_PROBE_BYTES));
+    rmSync(path, { force: true });
+    return undefined;
+  } catch (error) {
+    removeRest(path);
+    return reasonOf(error);
+  }
+}
+
+/** A folder without search permission refuses this as well; the refused write already says why. */
+function removeRest(path: string): boolean {
+  try {
+    rmSync(path, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Writing is tried, not asked for: no permission bit answers it on Windows, and a quota is no free
  * space. `undefined` when the folders take a write, or fail in a way that has no plain remedy.
@@ -57,14 +78,8 @@ export function blockedStartFolder(
 ): BlockedStartFolder | undefined {
   for (const folder of new Set(folders.map(existingFolder))) {
     const path = join(folder, `.keiko-probe-${randomUUID().slice(0, 8)}`);
-    try {
-      write(path, Buffer.alloc(START_PROBE_BYTES));
-    } catch (error) {
-      const reason = reasonOf(error);
-      if (reason !== undefined) return reason;
-    } finally {
-      rmSync(path, { force: true });
-    }
+    const reason = refusedWrite(path, write);
+    if (reason !== undefined) return reason;
   }
   return undefined;
 }

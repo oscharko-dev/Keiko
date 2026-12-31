@@ -23,7 +23,7 @@ describe("the reasons a UI process refuses to start for", () => {
   it.each(REASONS)("%s has one mark of its own and a sentence with the next step", (reason) => {
     expect(LAUNCH_FAILURE_REASONS).toContain(reason);
     expect(uiStartRefusalOfMark(uiStartRefusalMark(reason))).toBe(reason);
-    expect(uiStartRefusalSentence(reason)).toMatch(/not(?:hing was)? changed/iu);
+    expect(uiStartRefusalSentence(reason)).toMatch(/nothing was changed|are still there/iu);
   });
 
   it("never takes a mark of a plain or an upgrade record", () => {

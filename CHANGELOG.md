@@ -152,7 +152,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Updates and installation: When the disk is full or Keiko may not write to its data folder, a failed start now says so and what to do. #5012
 - Updates and installation: After a start that failed because the disk was full, Keiko starts again once there is free space. #5012
 - Desktop: When Keiko finds your chats and projects damaged, it now tells you, names the place where the original file is kept and says what you can do. Before, it started empty without a word. #5012
-- Coding Workbench: When the disk is full, the agent no longer cuts off a file it wants to change. Keiko refuses the change before anything is written and tells the agent why. #5012
+- Coding Workbench: When the disk is full, a file edit by the agent no longer cuts off the file. Keiko refuses the edit before anything is written and tells the agent why. #5012
 - Chat: A model you pick while a new chat is being created is now saved with the new chat, not with the one still open. #5012
 - Chat: When Keiko can no longer use an attached image, the message now says that images are kept only for a short time and for the current browser connection, so a reconnect is no longer a puzzle. #5012
 - Knowledge Pods: A single added file is now shown under its own name also when its folder's name has umlauts as macOS stores them, or is very long. #5012

@@ -55,6 +55,15 @@ describe("the folders a failed start is checked for", () => {
     ]);
   });
 
+  it("names the refused write also when the folder refuses the cleanup", () => {
+    // A folder in place of the file makes the removal throw, as a folder without search does.
+    const reason = blockedStartFolder([root], (path) => {
+      mkdirSync(path);
+      failing("EACCES")();
+    });
+    expect(reason).toBe("data-folder-not-writable");
+  });
+
   it("removes what a write that ran out of room left behind", () => {
     const reason = blockedStartFolder([root], (path) => {
       mkdirSync(join(root, "seen"));
@@ -68,7 +77,7 @@ describe("the folders a failed start is checked for", () => {
     "%s says what to do and that nothing was lost",
     (reason) => {
       expect(LAUNCH_FAILURE_REASONS).toContain(reason);
-      expect(blockedStartFolderSentence(reason)).toContain("were not changed");
+      expect(blockedStartFolderSentence(reason)).toContain("are still there");
       expect(blockedStartFolderSentence(reason)).toMatch(/start Keiko again\.$/u);
     },
   );

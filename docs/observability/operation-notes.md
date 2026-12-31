@@ -1332,8 +1332,9 @@ host proves its process tree has exited. The event carries the requesting run's 
 and omits the path and the peer's identity.
 `disk-full` means that the volume had no room for the whole new content of an edit. The runtime empties
 a file before it fills it, so a full disk would cut the file off; the edit was refused before that
-and nothing was written. A deletion is never refused for this reason. A volume that does not answer
-is recorded as `native-edit-room-unknown`, and the edit goes on.
+and nothing was written. A deletion is never refused for this reason. A failed look at the
+volume is recorded as `native-edit-room-unknown`, and the edit goes on, as it does on a volume that
+reports no size.
 `file-changed` means that a file named by an edit was not the one the change was computed from, or
 could no longer be read: found before the question (then nobody was asked, and no
 `coding-runtime.approval.decided` line follows for its `requestId`) or after the approval. The edit

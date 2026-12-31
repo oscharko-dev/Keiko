@@ -124,12 +124,18 @@ export function emitPortableLaunchFailed(
   );
 }
 
+/** What a failed start finds out about its folders last: it explains the step that failed first. */
+const FOLDER_CAUSES: ReadonlySet<LaunchFailureReason> = new Set([
+  "disk-full",
+  "data-folder-not-writable",
+]);
+
 /** The first reason a start recorded: the earliest cause is the most specific one. */
 export class LaunchFailureRecorder {
   private first: LaunchFailureReason | undefined;
 
   public record(reason: LaunchFailureReason): void {
-    this.first ??= reason;
+    if (this.first === undefined || FOLDER_CAUSES.has(reason)) this.first = reason;
   }
 
   public get reason(): LaunchFailureReason | undefined {
