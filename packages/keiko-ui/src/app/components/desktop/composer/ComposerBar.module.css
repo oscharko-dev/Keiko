@@ -45,7 +45,7 @@
   block-size: 10px;
   border: 2px solid var(--card-surface);
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-text);
 }
 
 .cmpMenu {

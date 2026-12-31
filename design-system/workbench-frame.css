@@ -1460,7 +1460,7 @@
   width: 18px;
   height: 18px;
   border: 3px solid var(--line);
-  border-top-color: var(--accent);
+  border-top-color: var(--accent-text);
   border-radius: 50%;
 }
 .wf-mark {
@@ -1472,7 +1472,7 @@
   box-sizing: border-box;
   border: 2px solid var(--card);
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-text);
 }
 .wf-pairs,
 .wf-menus {

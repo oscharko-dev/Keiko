@@ -1,6 +1,7 @@
 .cmpRoot {
   position: relative;
-  color: var(--accent);
+  /* The darker green in the light theme: the brand green reads at 2.4:1 there. */
+  color: var(--accent-text);
   flex: 0 0 auto;
 }
 .cmpRoot[data-tone="warning"] {
