@@ -922,6 +922,45 @@ describe("GitClientWindow — repository list", () => {
     expect(retry).not.toBeInTheDocument();
   });
 
+  it.each(["fails again", "succeeds"] as const)(
+    "keeps the focused Retry in place while a background read of the list %s",
+    async (outcome) => {
+      type Projects = Awaited<ReturnType<GitClientSeam["listRepositories"]>>;
+      let settle!: (result: Projects | Error) => void;
+      const background = new Promise<Projects>((resolve, reject) => {
+        settle = (result): void => {
+          if (result instanceof Error) reject(result);
+          else resolve(result);
+        };
+      });
+      const listRepositories = vi
+        .fn<GitClientSeam["listRepositories"]>()
+        .mockRejectedValueOnce(new Error("repository list unavailable"))
+        .mockReturnValueOnce(background);
+      render(<GitClientWindow client={makeClient({ listRepositories })} />);
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      act(() => {
+        retry.focus();
+        notifyProjectRemoved("/repos/elsewhere");
+      });
+      expect(listRepositories).toHaveBeenCalledTimes(2);
+      expect(retry).toHaveFocus();
+      expect(retry).toHaveAttribute("aria-disabled", "true");
+
+      await act(async () => {
+        settle(outcome === "succeeds" ? { projects: [REPO_A] } : new Error("still unavailable"));
+      });
+      if (outcome === "succeeds") {
+        expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
+        expect(retry).not.toBeInTheDocument();
+      } else {
+        expect(retry).toHaveFocus();
+        expect(retry).not.toHaveAttribute("aria-disabled");
+        expect(screen.getByRole("alert")).toHaveTextContent("still unavailable");
+      }
+    },
+  );
+
   // #4667: a repository removed in the Coding Workbench leaves an open Git window's list at once,
   // instead of staying offered until a later reload.
   it("drops a repository another surface removed from its list", async () => {
