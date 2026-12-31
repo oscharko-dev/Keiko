@@ -199,7 +199,7 @@ export const PREPARATION = Object.freeze([
 export const LEFT_OUT = Object.freeze([
   { command: /check:[\w-]+-(?:latency|scale)/u, reason: "it measures time on this machine" },
   { command: /check:package-surface/u, reason: "it needs a pruned installation" },
-  { command: /check:(?:coverage|perf-evidence)|check-lcov/u, reason: "it needs a test run" },
+  { command: /check:coverage|check-lcov/u, reason: "it needs a test run" },
   { command: /check-(?:sonar-analysis|sonar-pr)/u, reason: "it needs the SonarCloud analysis" },
   { command: /check-ci-merge-candidate/u, reason: "it needs GitHub's merge commit" },
   { command: /check-(?:review-bot|hotfix-lane)/u, reason: "it needs the pull request" },
@@ -293,6 +293,10 @@ export function serviceCommands(files) {
   return workflowCommands(files).filter((command) => !offline.has(command));
 }
 
+// Only dev judges the performance evidence, where a stale measurement shows too late. With the
+// branch's base the gates say it here: they look at a measurement only when the change touched it.
+const PERF_EVIDENCE = /check:perf-evidence/u;
+
 // Its time limits are a few milliseconds, so it runs with nothing beside it.
 const TIMED = /check:context-quality/u;
 
@@ -315,18 +319,35 @@ function reasonToLeaveOut(command, platform) {
 export function plan(commands, arch = process.arch, online = [], platform = process.platform) {
   const leftOut = [];
   const run = [];
+  const based = [];
   for (const command of commands.filter((entry) => !PREPARATION.includes(entry))) {
     const service = online.includes(command) ? "it asks GitHub about the pull request" : undefined;
     const reason = reasonToLeaveOut(command, platform) ?? service;
     const standIn = X64_ONLY_COMMANDS.find((entry) => entry.command === command);
     if (reason !== undefined) leftOut.push({ command, reason });
-    else if (standIn === undefined || arch === "x64") run.push(command);
+    else if (standIn === undefined || arch === "x64")
+      listFor(command, { run, based }).push(command);
     else {
       run.push(standIn.run);
       leftOut.push({ command, reason: "it needs an x64 processor", partly: true });
     }
   }
-  return { run, leftOut };
+  return { run, leftOut, based };
+}
+
+/**
+ * What runs first, one command after another: the preparation, the checks that need the checkout to
+ * themselves, then the performance gates. Only these are told the base to compare with.
+ */
+async function runFirst(early, based, base, context) {
+  const failed = await runAll(early, context, 1);
+  const environment = { ...context.environment, KEIKO_PERF_EVIDENCE_BASE_REF: base };
+  return [...failed, ...(await runAll(based, { ...context, environment }, 1))];
+}
+
+/** The list a command that runs here belongs to. */
+function listFor(command, { run, based }) {
+  return PERF_EVIDENCE.test(command) ? based : run;
 }
 
 /** A program from outside the checked worktree, wherever this script itself lies. */
@@ -596,7 +617,11 @@ function printSuites(suites = []) {
   if (suites.length > 0) console.log(`run       ${COVERAGE_GATE}`);
 }
 
-function printPlan({ run, leftOut, steps }, { reading, others, marked }, { suites, untested }) {
+function printPlan(
+  { run, leftOut, based, steps },
+  { reading, others, marked },
+  { suites, untested },
+) {
   for (const own of [
     REVIEW_RECORD,
     SECRET_SCAN,
@@ -607,7 +632,7 @@ function printPlan({ run, leftOut, steps }, { reading, others, marked }, { suite
   ]) {
     console.log(`run       ${own}`);
   }
-  for (const command of [...PREPARATION, ...run]) console.log(`run       ${command}`);
+  for (const command of [...PREPARATION, ...run, ...based]) console.log(`run       ${command}`);
   const count = `${String(reading.length + marked.length)} test files that only read the repository`;
   const windows = process.platform === "win32";
   console.log(windows ? `left out  ${count}: ${READING_TESTS_UNPROVEN}` : `run       ${count}`);
@@ -676,8 +701,8 @@ function pushedRange(git, cwd) {
 }
 
 /** A run that would check nothing is never green. */
-function emptyPlan({ run }) {
-  if (run.length > 0) return undefined;
+function emptyPlan({ run, based }) {
+  if (run.length + based.length > 0) return undefined;
   return "Nothing was checked: the workflows name no check this command knows.";
 }
 
@@ -905,7 +930,7 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
     ...unlisted.map(({ step }) => `${step}: ${UNLISTED}`),
     ...runSecretScan(base, context),
     ...scanned.failed,
-    ...(await runAll([...PREPARATION, ...early], context, 1)),
+    ...(await runFirst([...PREPARATION, ...early], planned.based, base, context)),
   );
   // A type check needs up to 4 GB, so the number of checks at once stays small.
   const parallel = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));

@@ -225,6 +225,7 @@ describe("the commands read from the workflows", () => {
     expect(plan(commands, "x64", [], "linux")).toEqual({
       run: [],
       leftOut: [{ command, reason: "it needs Windows" }],
+      based: [],
     });
     expect(plan(commands, "x64", [], "win32").run).toEqual([command]);
   });
@@ -316,8 +317,8 @@ describe("the commands read from the workflows", () => {
     for (const command of ["npm ci --ignore-scripts", "npm run lint", "npm run smoke:install"]) {
       expect(commands).toContain(command);
     }
-    const { run, leftOut } = plan(commands, "x64");
-    const named = [...run, ...leftOut.map(({ command }) => command), ...PREPARATION];
+    const { run, leftOut, based } = plan(commands, "x64");
+    const named = [...run, ...based, ...leftOut.map(({ command }) => command), ...PREPARATION];
     expect(commands.filter((command) => !named.includes(command))).toEqual([]);
     const used = new Set(leftOut.map(({ reason }) => reason));
     expect(LEFT_OUT.filter(({ reason }) => !used.has(reason))).toEqual([]);
@@ -1235,6 +1236,23 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(await main([], root)).toBe(1);
     expect(printed).toContain(`✘ ${release}`);
   }, 30_000);
+
+  it.each(["check:perf-evidence", "check:perf-evidence:coding-runtime"])(
+    "runs %s against the base, which dev would otherwise be the first to judge",
+    async (name) => {
+      checkout({
+        [name]:
+          'node -e "process.exit(process.env.KEIKO_PERF_EVIDENCE_BASE_REF?.length === 40 ? 1 : 0)"',
+      });
+      const file = join(root, ".github", "workflows", "ci.yml");
+      writeFileSync(file, workflow(`npm run ${name}`));
+      git("add", ".");
+      commitSigned();
+      expect(await main([], root)).toBe(1);
+      expect(printed).toContain(`✘ npm run ${name}`);
+    },
+    30_000,
+  );
 
   it("shows the warning of a check that passed", async () => {
     checkout({
