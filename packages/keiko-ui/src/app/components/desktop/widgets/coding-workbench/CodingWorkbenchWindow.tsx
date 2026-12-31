@@ -598,6 +598,8 @@ interface ResumeModeSelection {
 
 interface WorkbenchAuthoritySelection {
   readonly pending: boolean;
+  /** The mode the person has stored, once it is read. */
+  readonly chosenMode: CodingWorkbenchMode | undefined;
   readonly errorMessage: string | null;
   readonly onChange: (mode: CodingWorkbenchMode) => void;
 }
@@ -629,6 +631,7 @@ function useWorkbenchAuthoritySelection(
   ]);
   return {
     pending: policy.pending,
+    chosenMode: policy.pending ? undefined : policy.requestedMode,
     errorMessage:
       policy.error === null ? null : t(`codingWorkbench.composer.authority.error.${policy.error}`),
     onChange: (mode): void => {
@@ -4896,8 +4899,6 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       composerHandle={composerHandle}
       canStart={canStartAtLocation(state, locationState, taskBranchMove)}
       startSelection={JSON.stringify([
-        props.selectedRoot ?? repositoryRoot,
-        selectedBranch,
         props.location,
         props.draftOwner,
         summaryDraft.active ? summaryTarget : null,
@@ -4905,10 +4906,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
         history.fork?.taskId,
         history.fork?.beforeMessageId,
         history.fork?.targetWorkspace?.workspaceId,
-        state.selectedModelId,
         state.runtimePreference,
-        state.requestedMode,
-        state.reasoningEffort,
         state.agent,
         connectors.jiraPodId,
         connectors.githubPodId,
@@ -4916,7 +4914,14 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
         connectors.connectorScopes,
         connectors.mcpServerPicks,
       ])}
-      startBinding={startBinding}
+      startArrivals={[
+        props.selectedRoot ?? repositoryRoot ?? undefined,
+        selectedBranch ?? undefined,
+        startBinding,
+        state.selectedModelId ?? undefined,
+        state.reasoningEffort ?? undefined,
+        authority.chosenMode,
+      ]}
       startSelectionPending={startSelectionIsReading(props)}
       draftJoinHold={summaryDraft.joinHold ?? props.draftJoinHold}
       runState={state.run.value?.state}

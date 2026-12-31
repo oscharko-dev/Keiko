@@ -2261,6 +2261,26 @@ describe("CodingWorkbenchWindow", () => {
     },
   );
 
+  it("keeps a deferred Start when the effort only arrives after the press", async () => {
+    const user = userEvent.setup();
+    const liveActions = actions();
+    const state = (reasoningEffort: "medium" | null): CodingWorkbenchRuntimeState =>
+      liveState({ reasoningEffort });
+    runtimeHookMock.mockReturnValue({ state: state(null), actions: liveActions });
+    readingLocation.current = true;
+    const window = (): ReactElement => (
+      <CodingWorkbenchWindow selectedRoot="/repo" selectedLocation="local" />
+    );
+    const view = render(window());
+    await user.type(screen.getByRole("textbox", { name: "Task instructions" }), "Fix it");
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+    runtimeHookMock.mockReturnValue({ state: state("medium"), actions: liveActions });
+    await settleLocationRead(() => view.rerender(window()));
+
+    expect(screen.queryByText(/Start cancelled/u)).not.toBeInTheDocument();
+    expect(liveActions.start).toHaveBeenCalledOnce();
+  });
+
   it("cancels a deferred Start when its already bound worktree changes", async () => {
     const user = userEvent.setup();
     const liveActions = actions();
@@ -2287,7 +2307,7 @@ describe("CodingWorkbenchWindow", () => {
     view.rerender(window("worktree-b"));
 
     expect(liveActions.start).not.toHaveBeenCalled();
-    expect(screen.getByText("Start cancelled")).toBeVisible();
+    expect(screen.getByText(/the folder, branch, model or mode changed/u)).toBeVisible();
     expect(input).toHaveValue("Keep this task in its worktree");
   });
 

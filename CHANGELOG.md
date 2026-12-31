@@ -22,6 +22,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Fixed
 
+- Coding Workbench: A Start pressed while Keiko is still checking is no longer cancelled when the branch, model or effort only arrives afterwards, and a cancelled Start says why. #5012
 - Coding Workbench: After an interrupted run, a due scheduled continuation says that it waits for your next message. #5012
 - Coding Workbench: A due scheduled continuation no longer says that it waits for a current run when something else holds its start. #5012
 - Chat: when a turn ends early after a Git or GitHub change whose outcome is unknown, the answer now lists it as sent but not confirmed and asks you to check before retrying, instead of counting it as failed (#4994).

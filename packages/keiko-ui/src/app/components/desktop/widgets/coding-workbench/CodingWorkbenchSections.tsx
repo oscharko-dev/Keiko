@@ -48,7 +48,11 @@ import { SkillMentionPopover, SlashCommandPopover } from "./CodingWorkbenchCompo
 import { useComposerMentions, type ComposerMentions } from "./useComposerMentions";
 import { useCodingWorkbenchCommands } from "@/lib/useCodingWorkbenchCommands";
 import type { PromptDeliveryNotice } from "./usePromptDeliveryNotice";
-import { useDeferredWorkbenchStart, type StartAdmission } from "./useDeferredWorkbenchStart";
+import {
+  useDeferredWorkbenchStart,
+  type StartAdmission,
+  type StartArrivals,
+} from "./useDeferredWorkbenchStart";
 import { ignoresHeldEnter } from "./codingWorkbenchEnterHold";
 import { activeRunState } from "./codingWorkbenchLabels";
 import type { SlashSubmission } from "./codingWorkbenchSlashCommands";
@@ -245,7 +249,8 @@ interface TaskStartSectionProps {
   readonly startCancellable: boolean;
   readonly startBlockedReason: string | null;
   readonly startSelection?: string | undefined;
-  readonly startBinding?: string | undefined;
+  /** What Keiko supplies while it reads; a value that only arrives is no change. */
+  readonly startArrivals?: StartArrivals | undefined;
   readonly startSelectionPending?: boolean | undefined;
   readonly draftJoinHold?: DraftJoinHold;
   /** The person sent a task and Start was withheld; the window reports the condition (#4630). */
@@ -667,7 +672,7 @@ function useStartSubmission(
   const matchesDraft = (): boolean => textareaRef.current?.value === input.taskIntent;
   const start = useDeferredWorkbenchStart(
     selection,
-    input.startBinding,
+    input.startArrivals ?? [],
     admission,
     matchesDraft,
     () => submitComposerDraft(context),
@@ -737,7 +742,9 @@ function deferredStartNotice(
     const waiting = t("codingWorkbench.task.deferred");
     return reason === null ? waiting : `${waiting}. ${reason}`;
   }
-  return start.cancelled ? t("codingWorkbench.task.startCancelled") : null;
+  return start.cancelled === undefined
+    ? null
+    : t(`codingWorkbench.task.startCancelled.${start.cancelled}`);
 }
 
 function isQueueChord(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
