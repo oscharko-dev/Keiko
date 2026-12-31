@@ -613,8 +613,10 @@ describe("stable release rehearsal on dev", () => {
   it("keeps tag identity on stable tags and leaves required checks to the publish handoff", () => {
     const guard = readFileSync("scripts/check-portable-tag.sh", "utf8");
     expect(guard).toContain("set -euo pipefail");
-    expect(guard).toContain('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
-    expect(guard).toContain('test "$(git rev-list -n 1 "$RELEASE_TAG")" = "$GITHUB_SHA"');
+    expect(guard).toContain('[[ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]] || exit 1');
+    expect(guard).toContain(
+      '[[ "$(git rev-list -n 1 "$RELEASE_TAG")" = "$GITHUB_SHA" ]] || exit 1',
+    );
     expect(guard).toContain('version.includes("-") || process.env.RELEASE_TAG !== `v${version}`');
     for (const name of ["stage", "release-inputs"]) {
       const job = workflowJob(name);

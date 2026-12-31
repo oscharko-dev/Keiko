@@ -560,7 +560,7 @@ export function requireOutsideCheckout(checkout, out) {
   // directory identities along the resolved ancestry, including the output folder itself.
   const root = statSync(checkout, { bigint: true });
   for (let folder = realpathSync(out); ; folder = dirname(folder)) {
-    const current = statSync(folder, { bigint: true });
+    const current = statSync(folder, { bigint: true }); // NOSONAR jssecurity:S8707 -- `out` is confined
     if (current.dev === root.dev && current.ino === root.ino)
       throw new NotCheckedError("--out lies outside the checkout when several checks are signed");
     if (dirname(folder) === folder) return;
