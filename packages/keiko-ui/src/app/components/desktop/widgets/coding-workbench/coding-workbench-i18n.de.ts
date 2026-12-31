@@ -1391,9 +1391,13 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Berechtigungen der Datei lassen andere sie ändern oder hindern Keiko daran, sie zu öffnen. Darum hat Keiko sie nicht verändert. Stelle eine vertrauenswürdige Sicherung samt Berechtigungen wieder her und starte Keiko neu. Oder sorge dafür, dass nur du den Ordner ändern kannst, und aktiviere dann ein Modell neu.",
   "codingWorkbench.setupHint.choose-model.title": "Richte ein Modell ein, um loszulegen",
   "codingWorkbench.setupHint.choose-model.body":
+    "Keiko braucht ein Modell aus deinem Gateway, bevor es mit Code arbeiten kann.",
+  "codingWorkbench.setupHint.choose-model.bodyWithPath":
     "Keiko braucht ein Modell aus deinem Gateway, bevor es mit Code arbeiten kann. Füge eins unter Einstellungen > Modelle hinzu.",
   "codingWorkbench.setupHint.activate-model.title": "Aktiviere ein Modell, um loszulegen",
   "codingWorkbench.setupHint.activate-model.body":
+    "Deine Modelle sind eingerichtet. Aktiviere eins, dann kann Keiko loslegen.",
+  "codingWorkbench.setupHint.activate-model.bodyWithPath":
     "Deine Modelle sind eingerichtet. Aktiviere eins unter Einstellungen > Modelle, dann kann Keiko loslegen.",
   "codingWorkbench.setupHint.choose-another-model.title":
     "Wähle ein anderes Modell, um fortzufahren",

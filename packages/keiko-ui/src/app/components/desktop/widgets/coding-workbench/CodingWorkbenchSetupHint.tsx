@@ -141,6 +141,7 @@ export function CodingWorkbenchSetupHint({
   }, [windowKey, shownSteps]);
   if (step === null || running) return null;
   const model = inPlaceModel(input, step);
+  const actions = hintActions(steps, input, t);
   return (
     <SetupHint
       mark="model"
@@ -149,9 +150,9 @@ export function CodingWorkbenchSetupHint({
       body={
         refused
           ? t("codingWorkbench.setupHint.memory-refused.body")
-          : modelSetupBody(step, model, input.modelContextTooSmall, t)
+          : modelSetupBody(step, model, input.modelContextTooSmall, actions, t)
       }
-      actions={hintActions(steps, input, t)}
+      actions={actions}
     />
   );
 }
@@ -160,6 +161,7 @@ function modelSetupBody(
   step: NonNullable<ReturnType<typeof modelSetupStep>>,
   model: string | null,
   contextTooSmall: boolean,
+  actions: readonly SetupHintAction[],
   t: CodingWorkbenchTranslate,
 ): string {
   if (model !== null) {
@@ -167,6 +169,11 @@ function modelSetupBody(
   }
   if (step === "choose-model" && contextTooSmall) {
     return t("codingWorkbench.source.unavailableReason.model-context-window-insufficient");
+  }
+  // Beside its action the sentence names only what is missing; without one it names the path.
+  const hasAction = actions.some((action) => action.step === step);
+  if (!hasAction && (step === "choose-model" || step === "activate-model")) {
+    return t(`codingWorkbench.setupHint.${step}.bodyWithPath`);
   }
   return t(`codingWorkbench.setupHint.${step}.body`);
 }

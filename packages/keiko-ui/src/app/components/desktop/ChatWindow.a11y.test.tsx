@@ -489,14 +489,14 @@ describe("ChatWindow first-run setup hint", () => {
       name: "configured models nobody activated",
       capabilities: [setupCapability("inactive-chat")],
       title: "Activate a model to start chatting",
-      body: "No model is ready yet. Open Settings > Models and activate a model, then you can chat.",
+      body: "Your models are set up. Activate one, then you can chat.",
       action: "Activate a model",
     },
     {
       name: "no configured model",
       capabilities: [],
       title: "Set up a model to start chatting",
-      body: "Keiko needs a model from your gateway before you can chat. Add one in Settings > Models.",
+      body: "Keiko needs a model from your gateway before you can chat.",
       action: "Set up a model",
     },
   ])("shows a calm hint for $name and opens Settings > Models", async (scenario) => {
@@ -515,6 +515,13 @@ describe("ChatWindow first-run setup hint", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it("names the path to Settings in the sentence when the host offers no action", () => {
+    renderWindow(noModelSession([]));
+    const hint = screen.getByTestId("chat-setup-hint");
+    expect(hint).toHaveTextContent("Add one in Settings > Models.");
+    expect(within(hint).queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("says the German hint in the du form", async () => {
     window.localStorage.setItem(I18N_STORAGE_KEY, "de");
     try {
@@ -527,7 +534,7 @@ describe("ChatWindow first-run setup hint", () => {
       );
       expect(await screen.findByText("Aktiviere ein Modell, um zu chatten")).toBeVisible();
       expect(screen.getByTestId("chat-setup-hint")).toHaveTextContent(
-        "Es ist noch kein Modell bereit. Öffne Einstellungen > Modelle und aktiviere ein Modell, dann kannst du chatten.",
+        "Deine Modelle sind eingerichtet. Aktiviere eins, dann kannst du chatten.",
       );
     } finally {
       window.localStorage.removeItem(I18N_STORAGE_KEY);

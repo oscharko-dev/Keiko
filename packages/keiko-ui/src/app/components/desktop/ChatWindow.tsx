@@ -3224,6 +3224,11 @@ function ModelAvailabilityFailure({
   );
 }
 
+const SETUP_BODY_WITHOUT_ACTION = {
+  "activate-model": "chat.noModelActivated",
+  "choose-model": "chat.setupHint.choose-model.bodyWithPath",
+} as const;
+
 function NoModelAlert({
   onOpenModelSettings,
 }: {
@@ -3246,8 +3251,11 @@ function NoModelAlert({
       testId="chat-setup-hint"
       flush
       title={t(`chat.setupHint.${step}.title`)}
+      // Beside its action the sentence names only what is missing; without one it names the path.
       body={t(
-        step === "activate-model" ? "chat.noModelActivated" : "chat.setupHint.choose-model.body",
+        onOpenModelSettings === undefined
+          ? SETUP_BODY_WITHOUT_ACTION[step]
+          : `chat.setupHint.${step}.body`,
       )}
       actions={
         onOpenModelSettings === undefined
