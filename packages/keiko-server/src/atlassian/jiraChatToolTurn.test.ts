@@ -2461,7 +2461,7 @@ describe.each([false, true])("an answer cut after settled calls (stream=%s)", (s
     scriptedFinalAnswer.next = "I created the Epic SYN-1 and";
     scriptedFinalAnswer.cutAnswer = 1;
     try {
-      const f = fixture("create");
+      const f = fixture(true);
       const send = stream ? handleSendDesktopChatStream : handleSendDesktopChat;
       const pending = send(sendContext(f, `cut-write-${String(stream)}`), f.deps);
       void pending.catch(() => undefined);
