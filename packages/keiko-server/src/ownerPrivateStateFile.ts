@@ -185,13 +185,10 @@ export function readModelMemoryFile(
     pauseFor(wait);
     try {
       const record = readModelMemoryOnce(path, maxBytes);
-      if (record !== undefined) refusedModelFiles.delete(path);
+      refusedModelFiles.delete(path);
       return record;
     } catch (error) {
-      if (isFinalRefusal(error)) {
-        if (isUnreadModelMemory(error)) refusedModelFiles.add(path);
-        throw error;
-      }
+      if (isFinalRefusal(error)) throw rememberRefusal(path, error);
       last = error;
       // Every such try starts a new inspection, so a name that keeps changing gets one more, not all.
       if (error instanceof OwnerPrivateFileReplaced) {
@@ -200,13 +197,16 @@ export function readModelMemoryFile(
       }
     }
   }
-  if (isAccessDenied(last)) refusedModelFiles.add(path);
+  rememberRefusal(path, last);
   throw new ModelMemoryFileUnread(last);
 }
 
-function isAccessDenied(error: unknown): boolean {
+/** Notes a file refused by the owner check, or one this account may not open. */
+function rememberRefusal(path: string, error: unknown): unknown {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return code === "EACCES" || code === "EPERM";
+  const refused = isFinalRefusal(error) && isUnreadModelMemory(error);
+  if (refused || code === "EACCES" || code === "EPERM") refusedModelFiles.add(path);
+  return error;
 }
 
 /** A refusal that reading again cannot change; a file replaced meanwhile is worth another read. */

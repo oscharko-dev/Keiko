@@ -45,8 +45,10 @@ trusted backup made before the permissions changed. An older version may already
 activation record on the first start.
 
 Keiko never overwrites or deletes a record it refuses for its permissions. If you activate, deactivate
-or pick a model anyway, it renames that file to `<name>.refused-…` beside the new one, with its
-contents and permissions unchanged.
+or pick a model anyway, or a proven failure or a changed connection has to be recorded, it renames
+that file to `<name>.refused-…` beside the new one, with its contents and permissions unchanged. To
+go on without a backup, make sure only your account can change the folder, activate the model again
+and pick it again for Chat and the Coding Workbench.
 
 For a new backup, set `$source` to the stopped data folder and `$destination` to a new, empty private
 folder. For a restore, set `$source` to that trusted backup and `$destination` to a fresh private

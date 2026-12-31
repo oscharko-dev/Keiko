@@ -40,6 +40,7 @@ const host = vi.hoisted(() => ({
   inspect: undefined as ((paths: readonly string[]) => unknown) | undefined,
   inspections: 0,
   opens: [] as ((open: () => number) => number)[],
+  renameFails: false,
 }));
 
 vi.mock("@oscharko-dev/keiko-security/windows-owner-private", async (importOriginal) => ({
@@ -59,6 +60,11 @@ vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
     ...actual,
+    renameSync: (...args: Parameters<typeof actual.renameSync>): void => {
+      if (host.renameFails && String(args[1]).includes(".refused-"))
+        throw Object.assign(new Error("rename refused"), { code: "EPERM" });
+      actual.renameSync(...args);
+    },
     openSync: (...args: Parameters<typeof actual.openSync>): number => {
       const open = (): number => actual.openSync(...args);
       const step = String(args[0]).endsWith("model-activations.json")
@@ -171,6 +177,7 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
     host.inspect = undefined;
     host.inspections = 0;
     host.opens = [];
+    host.renameFails = false;
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -343,6 +350,63 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
         expect(lines()).toContainEqual(expect.objectContaining({ change: "set-aside" }));
       },
     );
+
+    const denied = (): never => {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    };
+    const alwaysDenied = (): (() => never)[] => Array.from({ length: 30 }, () => denied);
+
+    it("sets aside a record this account may not open, instead of replacing it", () => {
+      activate(memory(), provider());
+      const before = readFileSync(file);
+      host.opens = alwaysDenied();
+      const running = memory();
+      expect(restored(running, provider())).toEqual([]);
+      expect(hasRefusedModelFile()).toBe(true);
+      host.opens = alwaysDenied();
+      activate(running, provider({ modelId: "chat-b" }));
+      host.opens = [];
+      expect(asideFiles(MODEL_ACTIVATION_FILE)).toEqual([before]);
+    });
+
+    it("sets a refused record aside although it cannot be read again", () => {
+      activate(memory(), provider());
+      const before = readFileSync(file);
+      const running = memory();
+      const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+      onWindows(shared, () => restored(running, provider()));
+      const held = (): never => {
+        throw Object.assign(new Error("held"), { code: "EBUSY" });
+      };
+      host.opens = Array.from({ length: 30 }, () => held);
+      activate(running, provider({ modelId: "chat-b" }));
+      host.opens = [];
+      expect(asideFiles(MODEL_ACTIVATION_FILE)).toEqual([before]);
+    });
+
+    it("leaves a refused record byte for byte when it cannot be renamed", () => {
+      activate(memory(), provider());
+      const before = readFileSync(file);
+      const running = memory();
+      const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+      onWindows(shared, () => restored(running, provider()));
+      host.renameFails = true;
+      onWindows(shared, () => {
+        activate(running, provider({ modelId: "chat-b" }));
+      });
+      expect(running.recorded()).toBe(false);
+      expect(readFileSync(file).equals(before)).toBe(true);
+      expect(asideFiles(MODEL_ACTIVATION_FILE)).toEqual([]);
+    });
+
+    it("forgets the hint once the refused file is gone", () => {
+      activate(memory(), provider());
+      const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+      onWindows(shared, () => restored(memory(), provider()));
+      expect(hasRefusedModelFile()).toBe(true);
+      unlinkSync(file);
+      expect(hasRefusedModelFile()).toBe(false);
+    });
 
     it.each(MODEL_CHOICE_SURFACES)("moves a refused %s choice aside before a pick", (surface) => {
       const path = join(dir, MODEL_CHOICE_FILES[surface]);
