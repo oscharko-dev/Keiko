@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3aaec69c9ed8d7d319f7e31aa680768fb7308ab9e7d57f17c342f7a2c8ff2395"
+    "catalogDigest": "acf9fc45b62a99084e7e87c8d82c513c94278aa51c197eca245fadf5f3ec4b30"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 921,
-    "proofCount": 955,
-    "resolvedProofCount": 955,
+    "operationCount": 927,
+    "proofCount": 961,
+    "resolvedProofCount": 961,
     "failureClassCount": 470,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -165,6 +165,8 @@
         "chat.turn.carried",
         "chat.turn.image.read",
         "chat.turn.page-refused",
+        "chat.turn.settlement-recovered",
+        "chat.turn.settlement-refused",
         "chat.turn.started",
         "coding-runtime.workbench-checkout.refused",
         "coding-runtime.workbench-slot.refused",
@@ -504,6 +506,7 @@
         "coding-runtime.authority.mint-failed",
         "coding-runtime.authority.minted",
         "coding-runtime.authority.revalidation-refused",
+        "coding-runtime.change-review.observed",
         "coding-runtime.commands.listed",
         "coding-runtime.compaction",
         "coding-runtime.context-usage.observed",
@@ -579,6 +582,7 @@
         "coding-runtime.revert.dispatch-failed",
         "coding-runtime.revert.refused",
         "coding-runtime.ripgrep.resolved",
+        "coding-runtime.run-state-base",
         "coding-runtime.run.delivery-continuation-refused",
         "coding-runtime.run.delivery-continued",
         "coding-runtime.run.delivery-evidence-unreadable",
@@ -697,7 +701,9 @@
         "consolidation.summary.fallback",
         "embedding-migration.cancelled",
         "embedding-migration.cut-over",
+        "embedding-migration.model-adopted",
         "embedding-migration.pod-settled",
+        "embedding-migration.pod-started",
         "embedding-migration.refused",
         "embedding-migration.round",
         "embedding-migration.run-failed",
@@ -1172,7 +1178,7 @@
     "atlassian-credential-custody": ["bff.rejection"],
     "chat-history-visibility": ["bff.dependency-failure"],
     "chat-admission": ["bff.rejection"],
-    "chat-turn": ["bff.dependency-failure"],
+    "chat-turn": ["bff.rejection"],
     "cli-audit": ["runtime-packages.dependency-failure"],
     "cli-gateway-service": ["runtime-packages.dependency-failure"],
     "cli-verify-not-verified": ["tools-workflows.dependency-failure"],
@@ -1867,6 +1873,12 @@
       "packages/keiko-server/src/chat-turn-image-route.test.ts"
     ],
     "chat.turn.page-refused.line": ["packages/keiko-server/src/chat-turn-page.test.ts"],
+    "chat.turn.settlement-recovered.line": [
+      "packages/keiko-server/src/store/chatTurnSettlement.test.ts"
+    ],
+    "chat.turn.settlement-refused.line": [
+      "packages/keiko-server/src/store/chatTurnSettlement.test.ts"
+    ],
     "chat.turn.started.shape": ["packages/keiko-server/src/chat-activity.test.ts"],
     "cli.audit.completed.real-sink-line": ["packages/keiko-cli/src/audit.test.ts"],
     "cli.audit.failed.real-sink-line": ["packages/keiko-cli/src/audit.test.ts"],
@@ -2171,6 +2183,9 @@
     "coding-runtime.authority.revalidation-refused.emitted-line": [
       "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.test.ts"
     ],
+    "coding-runtime.change-review.observed.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.test.ts"
+    ],
     "coding-runtime.commands.listed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeCommands.test.ts"
     ],
@@ -2410,6 +2425,9 @@
     ],
     "coding-runtime.ripgrep.resolved.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeRipgrepLaunch.test.ts"
+    ],
+    "coding-runtime.run-state-base.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/opencodeWindowsRunState.test.ts"
     ],
     "coding-runtime.run.delivery-continuation-refused.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
@@ -2703,7 +2721,13 @@
     "embedding-migration.cut-over.line": [
       "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
     ],
+    "embedding-migration.model-adopted.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
     "embedding-migration.pod-settled.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
+    "embedding-migration.pod-started.line": [
       "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
     ],
     "embedding-migration.refused.line": [
