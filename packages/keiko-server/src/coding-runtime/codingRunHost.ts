@@ -247,6 +247,11 @@ export function retainedCodingRunOperations({
         ? undefined
         : records.reviewDescriptionDraft(record, proposalId, snapshotDigest);
     },
+    // No runtime is left to undo with, but the reason the run offers no Undo outlives its control.
+    revertState: (requestedId): Promise<CodingRuntimeRevertState | undefined> => {
+      const record = recordFor(requestedId);
+      return Promise.resolve(record === undefined ? undefined : records.undoUnavailable(record));
+    },
     memoriesUsed: retainedMemoriesUsed(recordFor, memoriesUsed),
     stop: end("stop"),
     takeover: end("takeover"),

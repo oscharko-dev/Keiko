@@ -11,6 +11,7 @@ import {
   type ConfirmRunProtection,
   UnguardedChoiceRequiredError,
 } from "./unguardedRunChoice.js";
+import { retainedCodingRunOperations, type CodingRunOperations } from "./codingRunHost.js";
 import type { CodingSafeActivityContent } from "./codingSafeActivityProjection.js";
 import { bindApprovalRequest } from "./approvalRequest.js";
 import { buildUiStoreOverDatabase, createInMemoryUiStore } from "../store/index.js";
@@ -16307,6 +16308,19 @@ describe("post-completion undo window", () => {
       expect(windowLines(run)).toEqual([]);
       expect(run.f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
       await expect(run.f.orchestrator.revertState("run-1")).resolves.toEqual(withheld);
+      // The run's control retires with it, so the window reads the settled run without one.
+      const retained = (read: () => CodingRuntimeSnapshot | undefined): CodingRunOperations =>
+        retainedCodingRunOperations({
+          runId: "run-1",
+          read,
+          records: run.f.orchestrator.retainedRunRecords(),
+          retry: vi.fn(),
+        });
+      const settledRun = retained(() => run.f.rows.get("run-1"));
+      await expect(settledRun.revertState("run-1")).resolves.toEqual(withheld);
+      await expect(settledRun.revertState("run-2")).resolves.toBeUndefined();
+      // Another control claimed the run in the meantime: its own answer counts, not this record.
+      await expect(retained(() => undefined).revertState("run-1")).resolves.toBeUndefined();
     },
   );
 

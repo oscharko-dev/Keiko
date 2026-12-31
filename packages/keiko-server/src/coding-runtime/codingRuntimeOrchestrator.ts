@@ -2556,6 +2556,8 @@ export interface CodingRetainedRunRecords {
     proposalId: string,
     snapshotDigest: string,
   ) => PrDescriptionDraftPreview | undefined;
+  /** Why the settled run offers no Undo; its run control has already retired when it is read. */
+  readonly undoUnavailable: (record: CodingRuntimeSnapshot) => CodingRuntimeRevertState | undefined;
 }
 
 /**
@@ -2899,11 +2901,13 @@ export class CodingRuntimeOrchestrator {
   }
 
   /** What a settled run that offers no Undo still says; its runtime has stopped like any other. */
-  private settledUndoUnavailable(runId: string): CodingRuntimeRevertState | undefined {
-    const unavailable = this.settledFacts.get(runId)?.undoUnavailable;
-    const state = this.deps.snapshots.get(runId)?.state;
-    if (unavailable === undefined || state === undefined) return undefined;
-    if (!CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES.includes(state)) return undefined;
+  private settledUndoUnavailable(
+    record: CodingRuntimeSnapshot | undefined,
+  ): CodingRuntimeRevertState | undefined {
+    if (record === undefined) return undefined;
+    const unavailable = this.settledFacts.get(record.runId)?.undoUnavailable;
+    if (unavailable === undefined) return undefined;
+    if (!CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES.includes(record.state)) return undefined;
     return { staged: false, fileCount: 0, additions: 0, deletions: 0, unavailable };
   }
 
@@ -3340,6 +3344,7 @@ export class CodingRuntimeOrchestrator {
       },
       reviewDescriptionDraft: (record, proposalId, snapshotDigest) =>
         this.reviewSnapshotDescriptionDraft(record, proposalId, snapshotDigest),
+      undoUnavailable: (record) => this.settledUndoUnavailable(record),
     };
   }
 
@@ -3375,7 +3380,7 @@ export class CodingRuntimeOrchestrator {
   }
 
   revertState(runId: string): Promise<CodingRuntimeRevertState | undefined> {
-    const settled = this.settledUndoUnavailable(runId);
+    const settled = this.settledUndoUnavailable(this.deps.snapshots.get(runId));
     return settled === undefined ? this.operations.revertState(runId) : Promise.resolve(settled);
   }
 

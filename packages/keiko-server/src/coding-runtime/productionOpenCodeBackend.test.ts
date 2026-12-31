@@ -1251,6 +1251,17 @@ describe("production OpenCode backend composition", () => {
     expect(backend.confirmRunProtection).toBeUndefined();
   }
 
+  function pinnedRuntime(
+    fixture: ResolvedPortableOpenCodeRuntime,
+  ): ResolvedPortableOpenCodeRuntime {
+    const protocol = openCodeRuntimeVersionPin(fixture.sidecar.summary.upstreamVersion);
+    if (protocol === undefined) throw new Error("expected the pinned runtime protocol");
+    return {
+      ...fixture,
+      sidecar: { ...fixture.sidecar, protocolSchemaRawSha256: protocol.rawSchemaSha256 },
+    };
+  }
+
   function preparedRuns(base: string | undefined): readonly string[] {
     return base === undefined ? [] : readdirSync(base).map((name) => join(base, name));
   }
@@ -1270,12 +1281,7 @@ describe("production OpenCode backend composition", () => {
         const selected = join(root, "private");
         const select = vi.spyOn(windowsState, "windowsRunStateBase").mockResolvedValue(selected);
         const fixture = brokerRuntime(root, "npm-runtime-package");
-        const protocol = openCodeRuntimeVersionPin(fixture.sidecar.summary.upstreamVersion);
-        if (protocol === undefined) throw new Error("expected the pinned runtime protocol");
-        const portable = {
-          ...fixture,
-          sidecar: { ...fixture.sidecar, protocolSchemaRawSha256: protocol.rawSchemaSha256 },
-        };
+        const portable = pinnedRuntime(fixture);
         const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
         const resolveWindowsIsolation = vi.fn(() => choice);
         const composed = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
