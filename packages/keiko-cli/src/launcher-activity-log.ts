@@ -1,4 +1,4 @@
-// Which program a desktop shortcut was written to start (body-free: a closed form, no path).
+// Which program was chosen for a desktop shortcut (body-free: a closed form, no path).
 
 import {
   activityLogEvent,

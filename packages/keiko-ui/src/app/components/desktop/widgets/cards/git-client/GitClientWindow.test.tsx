@@ -4875,12 +4875,13 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       });
       render(<GitClientWindow projectId={REPO_A.path} client={client} />);
       await waitFor(() => expect(client[read]).toHaveBeenCalled());
+      const signal = vi.mocked(client[read]).mock.calls[0]?.[1]?.signal;
 
       projects = [];
       act(() => {
         notifyProjectRemoved(REPO_A.path);
       });
-      await waitFor(() => expect(client.listRepositories).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(signal?.aborted).toBe(true));
       await act(async () => {
         fail(new TypeError("Failed to fetch"));
         await Promise.resolve();

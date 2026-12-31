@@ -36,6 +36,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench and Files: When you restart Keiko while its page stays open, the page reads Git again once it is connected. The Workbench no longer keeps saying that your folder may not be a Git repository. #5012
 - Git: When the connection breaks during a push, or the push takes too long, Keiko no longer says that the server refused it or could not be reached. It says that the answer is missing, that your commits may already be there, and that you should fetch before you push again. #5012
 - Git: The notice about a repository list that could not be read, and the keyboard focus on its Retry button, now stay in place while Keiko reads the list again. #5002
+- Git: When Keiko cannot create a repository in a folder, the German interface now gives the reason in German too. #4905
 - Desktop: When the disk of your computer is full, Keiko now says so and asks you to free some space where it used to report an unexpected error, also when it stops a chat answer or a chat draft cannot be saved. #5012
 - Updates and installation: When Keiko starts and has to update a long history, it now waits while that work goes on, and says so. Before, the start gave up and began again each time. #5048
 - Files: Keiko now shows the icon of a file’s type in more places, for example in the sources of an answer, Git diffs, Knowledge Pods and Workbench steps. #5012

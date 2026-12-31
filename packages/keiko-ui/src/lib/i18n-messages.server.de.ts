@@ -219,7 +219,11 @@ const SENTENCES: ReadonlyMap<string, string> = new Map([
   ],
   [
     "The selected project could not be initialized as a Git repository.",
-    "Git konnte diese Änderung nicht abschließen.",
+    "Git konnte in diesem Ordner kein Repository anlegen.",
+  ],
+  [
+    "Repository initialization failed. Use the request support ID to inspect diagnostics.",
+    "Beim Anlegen ist ein unerwarteter Fehler aufgetreten.",
   ],
   [
     "The selected project is already inside a Git repository.",

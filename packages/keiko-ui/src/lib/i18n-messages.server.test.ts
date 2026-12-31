@@ -142,13 +142,11 @@ describe("germanServerMessage", () => {
       join(SERVER_SOURCE, "gitDelivery/repositoryInitializationRoutes.ts"),
       "utf8",
     );
-    const failures = route.slice(
-      route.indexOf("function failureProjection"),
-      route.indexOf("async function inspectExistingRepository"),
-    );
-    const reasons = [...failures.matchAll(/"(GIT_[A-Z_]+)",\s*"([^"]+)"/gu)];
-    expect(reasons).toHaveLength(4);
-    for (const [, code = "", sentence = ""] of reasons)
+    const reasons = [...route.matchAll(/errorResult\(\s*\d+,\s*"(GIT_[A-Z_]+)",\s*"([^"]+)"/gu)];
+    // The interface sends neither a malformed nor an oversized request.
+    const reachable = reasons.filter(([, code = ""]) => !/BAD_REQUEST|TOO_LARGE/u.test(code));
+    expect(reachable).toHaveLength(7);
+    for (const [, code = "", sentence = ""] of reachable)
       expect(germanServerMessage(code, sentence)).not.toContain("Technische Meldung");
   });
 
