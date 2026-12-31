@@ -12,7 +12,7 @@
 // Crash-safe write tradeoffs documented inline next to each PRAGMA call.
 
 import { randomUUID } from "node:crypto";
-import { existsSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -38,7 +38,7 @@ import {
   assertQuickCheckOk,
   duringDataUpgrade,
 } from "@oscharko-dev/keiko-security/data-upgrade-notice";
-import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
+import { putDatabaseAside } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 // Shared SQLite corruption classifier [GEN-DUP-SEMANTIC-019]: the pure classification vocabulary. The
 // KnowledgeStoreError-unwrap hook (see unwrapKnowledgeStoreError) resolves the sealed cause underneath.
 import {
@@ -477,19 +477,7 @@ function assertQuickCheckOnce(db: DatabaseSync, dbPath: string): void {
 }
 
 function quarantineFile(target: string, cause?: unknown): void {
-  const ts = new Date().toISOString().replace(/[:.]/g, "-");
-  const quarantinedPath = `${target}.corrupt.${ts}`;
-  if (existsSync(target)) {
-    atomicPublishRename(target, quarantinedPath, { rename: renameSync });
-  }
-  const sidecarQuarantinePaths: string[] = [];
-  for (const sidecar of [`${target}-wal`, `${target}-shm`]) {
-    if (existsSync(sidecar)) {
-      const sidecarQuarantinePath = `${sidecar}.corrupt.${ts}`;
-      atomicPublishRename(sidecar, sidecarQuarantinePath, { rename: renameSync });
-      sidecarQuarantinePaths.push(sidecarQuarantinePath);
-    }
-  }
+  const { quarantinedPath, sidecarQuarantinePaths } = putDatabaseAside(target);
   writeFileSync(
     `${quarantinedPath}.diagnostic.json`,
     `${JSON.stringify(

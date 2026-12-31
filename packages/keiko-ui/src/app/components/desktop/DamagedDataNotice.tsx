@@ -14,6 +14,7 @@ import { formatDate } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
 import { CopyButton } from "./copy/CopyButton";
+import { FileTypeIcon } from "./files/FileTypeIcon";
 import { HEALTH_POLL_INTERVAL_MS } from "./hooks/useBackendHealth";
 import { useWindowStageEvidence } from "./hooks/useWindowStageEvidence";
 import { Icons } from "./Icons";
@@ -101,6 +102,7 @@ function DamagedDataMessage({
           {t(paths.length === 1 ? "damagedData.original" : "damagedData.originals")}{" "}
           {paths.map((path) => (
             <span key={path}>
+              <FileTypeIcon name={path} size={14} inline />
               <code>{path}</code>{" "}
             </span>
           ))}

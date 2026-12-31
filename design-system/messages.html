@@ -22,8 +22,14 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="file-types.css" />
     <link rel="stylesheet" href="reference-tooltip.css" />
     <style>
+      .c-msg-tx > [data-file] {
+        display: inline-block;
+        vertical-align: -3px;
+        margin-inline-end: 4px;
+      }
       .sev-name {
         display: inline-flex;
         align-items: center;
@@ -347,6 +353,7 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
     <script src="marks.js"></script>
     <script src="specimen.js"></script>
 
@@ -1784,7 +1791,11 @@
                           >Keiko found the file damaged on Dec 31, 2026, 09:41 AM and put it aside.
                           Nothing was deleted, the original is here:</span
                         >
-                        <code>~/.keiko/ui/keiko-ui.db.corrupt.2026-12-31T08-41-02-003Z</code>
+                        <span
+                          data-file="keiko-ui.db.corrupt.2026-12-31T08-41-02-003Z"
+                          data-size="14"
+                        ></span
+                        ><code>~/.keiko/ui/keiko-ui.db.corrupt.2026-12-31T08-41-02-003Z</code>
                         <span data-copy="err.data.next"
                           >If you have a backup of your Keiko data folder, end Keiko, restore it and
                           start again. Otherwise keep the original and ask your support.</span

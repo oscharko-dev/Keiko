@@ -35,7 +35,7 @@ import {
   detachWorkspaceSelectionsForRepository,
   publishWorkspacePointerChanges,
 } from "../task-workspace/active-store.js";
-import { existsSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { statSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -54,7 +54,7 @@ import {
 // dependency direction — there is no boundary here to protect, and a third near-duplicate
 // interface in the same package would be pure duplication (AGENTS.md §5).
 import type { ServerLogEvent, ServerLogSink } from "../observability/index.js";
-import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
+import { putDatabaseAside } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 // Shared fs-hardening owner [GEN-MAINT-COUPLING-005]: the single 0o700/0o600 hardening pair.
 import {
   assertSqliteStatePath,
@@ -1359,17 +1359,7 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
 
 /** Puts the damaged file and what belongs to it aside, and answers how many files belonged to it. */
 function quarantineCorruptDb(target: string, cause?: unknown): number {
-  const ts = new Date().toISOString().replace(/[:.]/g, "-");
-  const quarantinedPath = `${target}.corrupt.${ts}`;
-  atomicPublishRename(target, quarantinedPath, { rename: renameSync });
-  const sidecarQuarantinePaths: string[] = [];
-  for (const sidecar of [`${target}-wal`, `${target}-shm`]) {
-    if (existsSync(sidecar)) {
-      const sidecarQuarantinePath = `${sidecar}.corrupt.${ts}`;
-      atomicPublishRename(sidecar, sidecarQuarantinePath, { rename: renameSync });
-      sidecarQuarantinePaths.push(sidecarQuarantinePath);
-    }
-  }
+  const { quarantinedPath, sidecarQuarantinePaths } = putDatabaseAside(target);
   writeFileSync(
     `${quarantinedPath}.diagnostic.json`,
     `${JSON.stringify(
