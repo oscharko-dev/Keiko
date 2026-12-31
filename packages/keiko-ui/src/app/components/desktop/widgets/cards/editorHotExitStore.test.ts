@@ -722,6 +722,14 @@ describe("editorHotExitStore", () => {
       expect(readEditorHotExitContent).toHaveBeenCalledTimes(1);
     });
 
+    it("is not offered once it was given up behind a running write", async () => {
+      markEditorHotExitPending(HASH);
+      const writing = writeEditorHotExitSnapshot(snapshot());
+      const givingUp = deleteEditorHotExitSnapshot("/repo", "src/app.ts");
+      await expect(readEditorHotExitSnapshot("/repo", "src/app.ts")).resolves.toBeNull();
+      await Promise.all([writing, givingUp]);
+    });
+
     it("has its index as soon as the write is answered", async () => {
       markEditorHotExitPending(HASH);
       await writeEditorHotExitSnapshot(snapshot());

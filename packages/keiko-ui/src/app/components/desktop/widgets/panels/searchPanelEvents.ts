@@ -4,19 +4,22 @@ const WORKSPACE_SEARCH_FOCUS_EVENT = "keiko:focus-workspace-search";
 // request therefore waits for the panel instead of passing once.
 let waiting = false;
 
+// A click, or the keyboard arriving anywhere, the search field included, ends the wait.
+const SETTLING_EVENTS = ["pointerdown", "focusin"] as const;
+
 function forgetRequest(): void {
   waiting = false;
-  window.removeEventListener("pointerdown", forgetRequest, true);
+  for (const type of SETTLING_EVENTS) window.removeEventListener(type, forgetRequest, true);
 }
 
 /**
  * Moves the keyboard to the search field, now or as soon as the field can take it. Until then no
  * other field keeps it: what the person types next is meant for the search, never for the document
- * they came from. A click elsewhere withdraws the request.
+ * they came from. Whoever moves on, by pointer or keyboard, withdraws the request.
  */
 export function requestWorkspaceSearchFocus(): void {
   waiting = true;
-  window.addEventListener("pointerdown", forgetRequest, true);
+  for (const type of SETTLING_EVENTS) window.addEventListener(type, forgetRequest, true);
   window.dispatchEvent(new Event(WORKSPACE_SEARCH_FOCUS_EVENT));
   if (!waiting) return;
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();

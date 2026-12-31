@@ -224,6 +224,8 @@ export async function readEditorHotExitSnapshot(
   now = localClock(),
 ): Promise<EditorHotExitSnapshotV1 | null> {
   const hash = editorHotExitLocatorHash(workspaceRoot, relativePath);
+  // A deletion that was asked for first counts, also while it waits behind a running write.
+  await storeMutationQueue;
   const db = await openDb();
   if (db === null) return null;
   const record = await localIndexRecord(db, hash);

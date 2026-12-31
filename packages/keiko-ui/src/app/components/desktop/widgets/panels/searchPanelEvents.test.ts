@@ -76,4 +76,12 @@ describe("asking for the workspace search field", () => {
     takeWorkspaceSearchFocus(search);
     expect(document.activeElement).toBe(editor);
   });
+
+  it("forgets the request when the keyboard goes somewhere else", () => {
+    requestWorkspaceSearchFocus();
+    editor.focus();
+    document.body.append(search);
+    takeWorkspaceSearchFocus(search);
+    expect(document.activeElement).toBe(editor);
+  });
 });

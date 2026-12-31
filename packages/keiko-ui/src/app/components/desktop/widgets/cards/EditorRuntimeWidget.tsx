@@ -2925,12 +2925,13 @@ function EditorRuntimeWidget({
           model === null ? model : editorFileModelReducer(model, { type: "saved" }),
         );
         setSaveStatus((status) => saveStatusReducer(status, { type: "succeeded" }));
+        await discardEditorHotExitSnapshot(targetRoot, targetFile);
       } else {
         setSaveStatus((status) =>
           saveStatusReducer(saveStatusReducer(status, { type: "succeeded" }), { type: "edited" }),
         );
+        // The later text is still unsaved, so its recovery copy stays, also if the window closes now.
       }
-      await discardEditorHotExitSnapshot(targetRoot, targetFile);
       setGitGutterRefreshNonce((value) => value + 1);
     },
     [confirmBufferClean],

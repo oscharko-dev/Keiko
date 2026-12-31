@@ -25,9 +25,10 @@ import {
   fetchFilesContent,
   fetchGitStatus,
   postEditorAgentSessionSnapshot,
+  saveFilesContent,
 } from "../../../../../lib/api";
 import type { EditorSurfaceProps } from "./EditorSurface";
-import { writeEditorHotExitSnapshot } from "./editorHotExitStore";
+import { deleteEditorHotExitSnapshot, writeEditorHotExitSnapshot } from "./editorHotExitStore";
 import EditorRuntimeWidget from "./EditorRuntimeWidget";
 
 vi.mock("../../../../../lib/api", async () => {
@@ -229,5 +230,52 @@ describe("EditorRuntimeWidget hot-exit pagehide flush (KEIKO-0337)", () => {
         expect.objectContaining({ relativePath: "src/app.ts", content: EDITED_CONTENT }),
       );
     });
+  });
+
+  it.each([
+    ["the window closes", null],
+    ["the pane shows another file", "src/other.ts"],
+    ["the file stays open", "src/app.ts"],
+  ])("keeps text typed while a save runs when %s before its answer", async (_case, nextFile) => {
+    let answer: (response: FilesContentResponse) => void = () => undefined;
+    vi.mocked(saveFilesContent).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const type = (text: string): void => {
+      act(() => {
+        surface.props?.onContentChange({ text, sizeBytes: text.length }, "human");
+      });
+    };
+    const view = render(<EditorRuntimeWidget windowId="late" root="/repo" file="src/app.ts" />);
+    await screen.findByTestId("editor-surface");
+    type("saved\n");
+    act(() => {
+      const identity = surface.props?.fileModel.identity;
+      if (identity === undefined) throw new Error("The editor shows no file.");
+      surface.props?.onSaveRequested({
+        identity,
+        content: { relativePath: "src/app.ts", text: "saved\n", sizeBytes: 6, truncated: false },
+        expectedSavedVersion: 0,
+      });
+    });
+    await waitFor(() => {
+      expect(saveFilesContent).toHaveBeenCalled();
+    });
+    type("saved\nand later\n");
+    if (nextFile === null) view.unmount();
+    else view.rerender(<EditorRuntimeWidget windowId="late" root="/repo" file={nextFile} />);
+    vi.mocked(deleteEditorHotExitSnapshot).mockClear();
+    await act(async () => {
+      answer(fileResponse({ content: "saved\n", modifiedAt: 2 }));
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(writeEditorHotExitSnapshot).toHaveBeenCalledWith(
+        expect.objectContaining({ content: "saved\nand later\n" }),
+      );
+    });
+    expect(deleteEditorHotExitSnapshot).not.toHaveBeenCalled();
   });
 });
