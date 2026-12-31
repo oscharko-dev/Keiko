@@ -2917,8 +2917,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.retry": "Retry",
   "githubPods.save": "Save GitHub Pod",
   "githubPods.saveFailed": "The GitHub Pod could not be saved. Reopen it and try again.",
+  "githubPods.connectionSaveFailed":
+    "The connection could not be saved. Check the address and the token, and try again.",
+  "githubPods.connectionSaveUnanswered":
+    "Keiko got no answer, so the connection may or may not be saved. Close this form, look at the list of connections, and try again if needed.",
   "githubPods.saveUnanswered":
-    "Keiko got no answer, so the GitHub Pod may or may not be saved. Reopen it to see what is saved, and try again if needed.",
+    "Keiko got no answer, so the GitHub Pod may or may not be saved. Close this form and look at the list before you try again.",
   "githubPods.drag": "Drag GitHub Pod {name}",
   "githubPods.workspaceHint":
     "Drag this GitHub Pod onto the workspace, or add it with this button. Connect its port to a Chat.",

@@ -430,7 +430,21 @@ function ScopeFields({
   );
 }
 
-function PodSaveProblem({ problem }: Pick<EditorController, "problem">): ReactNode {
+// A save of the connection and a save of the Pod fail apart: the message names the one that was sent.
+const SAVE_FAILURE_KEYS = {
+  pod: { refused: "githubPods.saveFailed", unanswered: "githubPods.saveUnanswered" },
+  connection: {
+    refused: "githubPods.connectionSaveFailed",
+    unanswered: "githubPods.connectionSaveUnanswered",
+  },
+} as const;
+
+function PodSaveProblem({
+  problem,
+  saving,
+}: Pick<EditorController, "problem"> & {
+  readonly saving: keyof typeof SAVE_FAILURE_KEYS;
+}): ReactNode {
   const t = useOptionalWidgetTranslate();
   const settings = useSettingsTranslate();
   const locale = useLocale();
@@ -438,7 +452,7 @@ function PodSaveProblem({ problem }: Pick<EditorController, "problem">): ReactNo
   return (
     <ConnectorMessage tone="danger">
       {typeof problem === "string"
-        ? t(problem === "refused" ? "githubPods.saveFailed" : "githubPods.saveUnanswered")
+        ? t(SAVE_FAILURE_KEYS[saving][problem])
         : githubFailureMessage(settings, problem, locale)}
     </ConnectorMessage>
   );
@@ -593,7 +607,10 @@ function PodEditorForm(props: EditorProps): ReactNode {
       ) : (
         <NewGitHubConnectionFields draft={draft} disabled={draft.busy} />
       )}
-      <PodSaveProblem problem={draft === undefined ? editor.problem : draft.problem} />
+      <PodSaveProblem
+        problem={(draft ?? editor).problem}
+        saving={draft === undefined ? "pod" : "connection"}
+      />
       <PodEditorActions pod={pod} editor={editor} draft={draft} onClose={onClose} />
     </form>
   );

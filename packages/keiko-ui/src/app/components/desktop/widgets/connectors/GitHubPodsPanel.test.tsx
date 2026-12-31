@@ -314,6 +314,24 @@ describe("GitHub Pods hub", () => {
     return edit;
   }
 
+  it.each([
+    [new ApiError("DENIED", "Denied.", 403), "The connection could not be saved."],
+    [new TypeError("Failed to fetch"), "the connection may or may not be saved"],
+  ])("speaks of the connection when saving it fails: %s", async (error, text) => {
+    vi.mocked(listGitHubPods).mockResolvedValue([]);
+    vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [] });
+    vi.mocked(saveGitHubConnection).mockRejectedValueOnce(error);
+    const user = userEvent.setup();
+    render(<GitHubPodsPanel />);
+    await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
+    const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
+    await user.type(edit.getByLabelText("Name", { exact: true }), "Release review");
+    await user.type(edit.getByLabelText("Access token"), "synthetic-token");
+    await user.click(edit.getByRole("button", { name: "Verify connection" }));
+    expect(await edit.findByRole("alert")).toHaveTextContent(text);
+    expect(createGitHubPod).not.toHaveBeenCalled();
+  });
+
   it("creates the connection and the Pod in one form, like a Jira Pod", async () => {
     vi.mocked(createGitHubPod).mockResolvedValue({ status: "saved", pod: POD });
     const user = userEvent.setup();
