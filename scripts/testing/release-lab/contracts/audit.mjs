@@ -219,8 +219,8 @@ function auditContracts(root = resolve(import.meta.dirname, "../../../..")) {
   return reviewContracts(read(DOCUMENT), JSON.parse(read(INVENTORY)), read, required);
 }
 
-function report({ reviewedSourceControls }) {
-  const { obligations, trackedHigh, problems } = auditContracts();
+export function report({ reviewedSourceControls }, audit = auditContracts) {
+  const { obligations, trackedHigh, problems } = audit();
   for (const { name, accepted, problems: found } of reviewedSourceControls())
     if (accepted !== (found.length === 0))
       problems.push(
