@@ -3515,6 +3515,14 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   `POST /api/coding-workbench/runtime/runs/:runId/revert` (`action` `undo` or `restore`; `GET` on
   the same route reads the revert state). A native run confined in Keiko's Windows sandbox
   reports `unavailable: "windows"` after a settled turn whose own edits left files changed.
+  A new standalone Windows run first checks the private Git initialisation budget under
+  `<UI state>/oc`. If it overflows, Keiko may use a shorter owner-private run base under the
+  OS account's `.keiko`. The installation's random marker and canonical location bind that base.
+  The local volume, account, directory chain, private ACL and ownership marker must be proven
+  before use or orphan removal. Launch and permission checks share the chosen root. Disposal
+  removes the run there. Startup also sweeps the original bases with the same retention predicate.
+  Existing runs keep their original directories. Retained sessions stay in the configured state
+  folder, which earlier versions can reopen without a conversion.
   When Keiko verifies a lasting native edit but the runtime has an empty diff and no index
   target, settlement keeps a turn-specific reason through process shutdown. The Workbench
   explains `state-path-too-long` when the Windows snapshot exceeds the path budget and its

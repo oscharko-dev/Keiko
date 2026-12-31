@@ -15,11 +15,13 @@ import { emitServerDiagnostic } from "../diagnostics-log.js";
 import {
   prepareWindowsHelperCopyCustody,
   windowsHelperCopyCustody,
+  windowsRunStateCustody,
 } from "./windowsHelperCopyCustody.js";
 
 vi.mock("node:fs", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:fs")>()),
   lstatSync: vi.fn(),
+  readdirSync: vi.fn(() => []),
 }));
 vi.mock("node:os", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:os")>()),
@@ -57,11 +59,13 @@ const REPLACEABLE = Buffer.from(
   "base64",
 );
 
-function custodyFacts(profileDescriptor: Uint8Array): void {
+function custodyFacts(profileDescriptor: Uint8Array, baseDescriptor: Uint8Array = PRIVATE): void {
   const identities = new Map([
     ["C:\\", 11n],
     ["C:\\Users", 12n],
     [PROFILE, 13n],
+    [`${PROFILE}\\.keiko`, 16n],
+    [`${PROFILE}\\.keiko\\private`, 17n],
     [`${PROFILE}\\AppData`, 14n],
     [`${PROFILE}\\AppData\\Local`, 15n],
   ]);
@@ -82,7 +86,11 @@ function custodyFacts(profileDescriptor: Uint8Array): void {
       fileIndex: identities.get(path) ?? 0n,
       links: 1,
       descriptor:
-        path === PROFILE ? profileDescriptor : path.endsWith("\\Local") ? REPLACEABLE : PRIVATE,
+        path === PROFILE
+          ? profileDescriptor
+          : path.endsWith("\\Local")
+            ? REPLACEABLE
+            : baseDescriptor,
     })),
   }));
 }
@@ -128,6 +136,24 @@ it("anchors allocation at the verified OS profile without using AppData or ambie
     expect.anything(),
   );
   expect(protectWindowsOwnerPrivateFile).not.toHaveBeenCalled();
+});
+
+it("checks the real profile and refuses a readable run base or a replaceable parent", () => {
+  custodyFacts(PRIVATE);
+  const custody = windowsRunStateCustody();
+  const parent = String.raw`C:\Users\fixture\.keiko`;
+  expect(custody.profile).toBe(PROFILE);
+  const base = `${parent}\\private`;
+  custody.inspect(parent, base);
+  custody.protect(base);
+  expect(protectWindowsOwnerPrivateFile).toHaveBeenCalledWith(
+    base,
+    expect.objectContaining({ inheritToChildren: true }),
+  );
+  custodyFacts(PRIVATE, READABLE);
+  expect(() => custody.inspect(parent, base)).toThrow();
+  custodyFacts(REPLACEABLE);
+  expect(() => windowsRunStateCustody()).toThrow();
 });
 
 it("refuses a replaceable profile before lease creation and names only its closed stage", () => {

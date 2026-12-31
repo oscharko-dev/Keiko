@@ -206,7 +206,12 @@ import {
   type McpOAuthIssuerPort,
   type OpenCodeRuntimeCompositionInput,
 } from "./opencodeRuntimeComposition.js";
-import { openCodeRunRoot, sweepOrphanedOpenCodeRunState } from "./opencodeRunStateSweep.js";
+import {
+  openCodeRunRoot,
+  recordRunStateBaseFailure,
+  sweepOrphanedOpenCodeRunState,
+} from "./opencodeRunStateSweep.js";
+import { windowsRunStateBase, windowsRunStateForSweep } from "./opencodeWindowsRunState.js";
 import { createOpenCodeRuntimeQuestionPort } from "./productionCodingRuntimeQuestionPort.js";
 import { createOpenCodeRuntimePermissionPort } from "./productionCodingRuntimePermissionPort.js";
 import { createOpenCodeRuntimeTurnPort } from "./productionCodingRuntimePorts.js";
@@ -479,12 +484,21 @@ function sweepRunStateDirectories(
   input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot" | "diagnostics">,
   isRetained: (runId: string) => boolean,
 ): void {
+  const root = runtimeStateRootOf(input.runtimeStateRoot);
   for (const directory of [RUN_STATE_DIRECTORY, SHORT_RUN_STATE_DIRECTORY])
     sweepOrphanedOpenCodeRunState({
-      stateBaseRoot: join(runtimeStateRootOf(input.runtimeStateRoot), directory),
+      stateBaseRoot: join(root, directory),
       isRetained,
       diagnostics: input.diagnostics,
     });
+  if (process.platform !== "win32") return;
+  try {
+    const stateBaseRoot = windowsRunStateForSweep(join(root, SHORT_RUN_STATE_DIRECTORY));
+    if (stateBaseRoot !== undefined)
+      sweepOrphanedOpenCodeRunState({ stateBaseRoot, isRetained, diagnostics: input.diagnostics });
+  } catch (error) {
+    recordRunStateBaseFailure(input.diagnostics, error);
+  }
 }
 
 type HelperCheckOutcome = HelperLaunchProbeOutcome | HelperUnavailable | undefined;
@@ -754,6 +768,7 @@ export function grantableWindowsCheckout(
   const state = input.runtimeStateRoot;
   return (
     !windowsPathContains(root, profile) &&
+    !windowsPathContains(win32.join(profile, ".keiko"), root) &&
     !windowsPathContains(root, state) &&
     !windowsPathContains(state, root)
   );
@@ -813,7 +828,7 @@ function createOpenCodeRun(
     run.onRuntimeEvent,
   );
   try {
-    const launchInput = withVerifiedRipgrep(input, run, toolProfile);
+    const launchInput = resolveLaunchInput(input, run, toolProfile);
     input.gatewayReadiness.bindContinuationRoute(
       run.minted.authorityRef.runId,
       contextGeometry.continuationRouteDigest,
@@ -864,6 +879,8 @@ type QualifiedMcpBackendInput = ProductionOpenCodeBackendInput & {
  * names and the kernel read allowlist cannot disagree.
  */
 type LaunchInput = QualifiedMcpBackendInput & {
+  /** Shared by the runtime, the permission hook and the private-state grant. */
+  readonly stateBaseRoot: string;
   /** Read once per run, so that everything which depends on it agrees. */
   readonly ripgrep: OpenCodeRipgrepResolution;
   readonly windowsSandboxPath?: string | undefined;
@@ -892,7 +909,7 @@ function ripgrepLocation(portable: ResolvedPortableOpenCodeRuntime): OpenCodeRip
  * Log. A Windows native run searches with Keiko's tools (`searchesWithKeiko`): no ripgrep is
  * looked for, and the same placeholder ends the runtime's download.
  */
-function withVerifiedRipgrep(
+function resolveLaunchInput(
   input: QualifiedMcpBackendInput,
   run: ProductionRuntimeBackendInput,
   toolProfile: OpenCodeToolProfile,
@@ -924,6 +941,7 @@ function withVerifiedRipgrep(
       : undefined;
   return {
     ...input,
+    stateBaseRoot: openCodeStateBaseRoot(input, run),
     ...(processEnv === undefined ? {} : { processEnv }),
     ripgrep,
     windowsSandboxPath,
@@ -964,7 +982,7 @@ function composeOpenCodeRun(
     ...(input.processEnv === undefined ? {} : { processEnv: input.processEnv }),
     ...runtimeToolInputs(input, run, toolProfile, contextGeometry),
     portable: compositionPortableInput(input),
-    stateBaseRoot: openCodeStateBaseRoot(input.runtimeStateRoot, run),
+    stateBaseRoot: input.stateBaseRoot,
     contextGeometry,
     capabilities: {
       modelGatewayCapability: run.minted.modelGatewayCapability,
@@ -1680,11 +1698,11 @@ function certificateReadFilesField(
 }
 
 function nativePrivateStateRoot(
-  input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot">,
+  input: Pick<LaunchInput, "runtimeStateRoot"> & Partial<Pick<LaunchInput, "stateBaseRoot">>,
   run: ProductionRuntimeBackendInput,
 ): string {
   return openCodeRunRoot(
-    join(realpathSync(input.runtimeStateRoot), runStateDirectory(run)),
+    input.stateBaseRoot ?? join(realpathSync(input.runtimeStateRoot), runStateDirectory(run)),
     run.minted.authorityRef.runId,
     run.toolIsolation !== undefined,
   );
@@ -1863,7 +1881,7 @@ const RUN_STATE_DIRECTORY = join("coding-runtime", "opencode");
 // Every character counts below it: see `openCodeDataDirectory` for the 260 of Git for Windows.
 const SHORT_RUN_STATE_DIRECTORY = "oc";
 
-/** Where the state of a run lies below Keiko's own: a run with an isolation is a Windows run. */
+/** The original run layout, also used to reopen a run made by an earlier release. */
 function runStateDirectory(run: Pick<ProductionRuntimeBackendInput, "toolIsolation">): string {
   return run.toolIsolation === undefined ? RUN_STATE_DIRECTORY : SHORT_RUN_STATE_DIRECTORY;
 }
@@ -1874,10 +1892,17 @@ function runtimeStateRootOf(runtimeStateRoot: string): string {
 }
 
 function openCodeStateBaseRoot(
-  runtimeStateRoot: string,
-  run: Pick<ProductionRuntimeBackendInput, "toolIsolation">,
+  input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot" | "diagnostics">,
+  run: ProductionRuntimeBackendInput,
 ): string {
-  return join(runtimeStateRootOf(runtimeStateRoot), runStateDirectory(run));
+  const local = join(runtimeStateRootOf(input.runtimeStateRoot), runStateDirectory(run));
+  if (process.platform !== "win32" || run.toolIsolation !== "standalone") return local;
+  try {
+    return windowsRunStateBase(local, run.minted.authorityRef.runId);
+  } catch (error) {
+    recordRunStateBaseFailure(input.diagnostics, error, "launch", run.minted.authorityRef.runId);
+    return local;
+  }
 }
 
 function runtimeLaunchSafety(

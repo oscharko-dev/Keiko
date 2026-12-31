@@ -67,6 +67,8 @@ import {
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import * as gatewayBackend from "./devLaneRuntimeProcessBackend.js";
 import * as nativeBackend from "./nativeRuntimeProcessBackend.js";
+import * as windowsState from "./opencodeWindowsRunState.js";
+import { openCodeRunRoot } from "./opencodeRunStateSweep.js";
 import {
   createRuntimeGatewayConfinement,
   GATEWAY_UNSUPPORTED_ON_HOST_REASON,
@@ -1219,6 +1221,9 @@ describe("production OpenCode backend composition", () => {
     async (profile, choice, isolation, absence) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-windows-choice-")));
       try {
+        // Keep the account profile out of the fixture. The mapped profile still uses its grant.
+        const selected = join(root, "private");
+        const select = vi.spyOn(windowsState, "windowsRunStateBase").mockReturnValue(selected);
         const fixture = brokerRuntime(root, "npm-runtime-package");
         const protocol = openCodeRuntimeVersionPin(fixture.sidecar.summary.upstreamVersion);
         if (protocol === undefined) throw new Error("expected the pinned runtime protocol");
@@ -1277,12 +1282,19 @@ describe("production OpenCode backend composition", () => {
               effectiveMode: input.minted.effectiveMode,
             }),
           ).toMatchObject({ ok: false, failureCode: "authority-resolution-failed" });
-          expectRunPlace(
-            runtimeStateRoot,
-            prepared,
-            options.windowsFilesystemGrants,
-            toolIsolation,
-          );
+          if (process.platform === "win32" && toolIsolation === "standalone") {
+            expect(select).toHaveBeenCalledWith(join(runtimeStateRoot, "oc"), runId);
+            expect(prepared).toEqual([openCodeRunRoot(selected, runId, true)]);
+            expect(options.windowsFilesystemGrants).toBeUndefined();
+          } else {
+            expect(select).not.toHaveBeenCalled();
+            expectRunPlace(
+              runtimeStateRoot,
+              prepared,
+              options.windowsFilesystemGrants,
+              toolIsolation,
+            );
+          }
         } finally {
           await run.dispose?.();
         }
@@ -1557,6 +1569,7 @@ describe("production OpenCode backend composition", () => {
         "C:\\Users",
         "C:\\Users\\ada",
         "c:\\users\\ADA",
+        "C:\\Users\\ada\\.keiko\\private",
         "C:\\Users\\ada\\.keiko-standalone",
         "C:\\Users\\ada\\.keiko-standalone\\ui\\files",
         "repos\\keiko",

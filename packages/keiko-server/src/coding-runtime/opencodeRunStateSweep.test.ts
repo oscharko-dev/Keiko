@@ -15,7 +15,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import { plantDirectoryRedirect } from "../../../../tests/support/symlink-fixture.js";
 import { openCodeDataDirectory, openCodeUndoRecordFits } from "./opencodeLaunchProfile.js";
-import { openCodeRunStateName, sweepOrphanedOpenCodeRunState } from "./opencodeRunStateSweep.js";
+import {
+  openCodeRunStateName,
+  recordRunStateBaseFailure,
+  sweepOrphanedOpenCodeRunState,
+} from "./opencodeRunStateSweep.js";
 
 const roots: string[] = [];
 
@@ -47,6 +51,17 @@ function records(): {
 // Audit finding 8: a crash, or a disposal that failed, left a run's OpenCode database and
 // configuration under the owned state directory for good.
 describe("orphaned OpenCode run state sweep", () => {
+  it("reports a refused launch base without the private location", () => {
+    const diagnostics = records();
+    recordRunStateBaseFailure(diagnostics.sink, new Error("PRIVATE_LOCATION"), "launch", "run-1");
+    expect(diagnostics.seen[0]).toMatchObject({
+      operation: "coding-runtime.run-state",
+      correlationId: "run-1",
+      code: "stage=launch:reason=run-state-base-unavailable",
+    });
+    expect(JSON.stringify(diagnostics.seen)).not.toContain("PRIVATE_LOCATION");
+  });
+
   it("removes the state of runs that are neither live nor recoverable and keeps the rest", () => {
     const base = join(scratch(), "coding-runtime", "opencode");
     const orphan = runDirectory(base, "run-100");

@@ -91,7 +91,7 @@ export function sweepOrphanedOpenCodeRunState(
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name);
   } catch (error) {
-    recordSweep(input.diagnostics, { ...NOTHING, failed: 1 }, error);
+    recordRunStateBaseFailure(input.diagnostics, error);
     return { ...NOTHING, failed: 1 };
   }
   const result = sweepEntries(input, names);
@@ -139,20 +139,36 @@ function removeRunDirectory(path: string, remove: ((path: string) => void) | und
   removal(path);
 }
 
+/** A refused base is never scanned. Keep the same body-free failure evidence. */
+export function recordRunStateBaseFailure(
+  diagnostics: ServerDiagnosticSink | undefined,
+  error: unknown,
+  stage: "startup" | "launch" = "startup",
+  correlationId: string = UNKNOWN_CORRELATION_ID,
+): void {
+  recordSweep(diagnostics, { ...NOTHING, failed: 1 }, error, stage, correlationId);
+}
+
 function recordSweep(
   diagnostics: ServerDiagnosticSink | undefined,
   counts: OrphanedRunStateSweepResult,
   error: unknown,
+  stage: "startup" | "launch" = "startup",
+  correlationId: string = UNKNOWN_CORRELATION_ID,
 ): void {
   const detail = error === undefined ? undefined : describeError(error);
+  const code =
+    stage === "launch"
+      ? "stage=launch:reason=run-state-base-unavailable"
+      : `stage=startup:reason=orphaned-run-state:scanned=${String(counts.scanned)}:removed=${String(counts.removed)}:retained=${String(counts.retained)}:skipped=${String(counts.skipped)}:failed=${String(counts.failed)}`;
   emitServerDiagnostic(diagnostics, {
-    correlationId: UNKNOWN_CORRELATION_ID,
+    correlationId,
     timestamp: new Date().toISOString(),
     operation: "coding-runtime.run-state",
     source: "opencode.run-state.sweep",
     errorClass: detail?.errorClass ?? "OpenCodeOrphanedRunState",
     message: "runtime-lifecycle-failed",
-    code: `stage=startup:reason=orphaned-run-state:scanned=${String(counts.scanned)}:removed=${String(counts.removed)}:retained=${String(counts.retained)}:skipped=${String(counts.skipped)}:failed=${String(counts.failed)}`,
+    code,
     ...(detail?.frames === undefined ? {} : { frames: detail.frames }),
     ...(detail?.causeChain === undefined ? {} : { causeChain: detail.causeChain }),
   });
