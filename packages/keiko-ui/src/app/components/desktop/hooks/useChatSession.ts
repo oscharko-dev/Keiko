@@ -633,6 +633,16 @@ interface PendingModelChoice {
   saved: SavedModelChoice;
 }
 
+function sessionWithPickedModel(previous: SessionState, modelId: string): SessionState {
+  return {
+    ...previous,
+    selectedModel: modelId,
+    selectedModelElected: false,
+    restorableModelId: undefined,
+    restorableModelElected: false,
+  };
+}
+
 function restoreSavedModel(previous: SessionState, saved: SavedModelChoice): SessionState {
   const restore = (chat: Chat): Chat =>
     chat.id === saved.chat.id ? { ...chat, selectedModel: saved.chat.selectedModel } : chat;
@@ -5142,20 +5152,21 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     }
   }, [state.activeChat, state.activeProject, state.messages, syncRunSummaryMessage]);
 
-  // A pick no Chat was open for: the next created Chat reports it. Any other is saved with its Chat.
+  // A pick no Chat was open for, or made while one is being created: the next created Chat reports
+  // it. Any other is saved with its Chat.
   const [picked, setPicked] = useState<{ readonly modelId: string }>();
   const pickedRef = useRef(picked);
   pickedRef.current = picked;
+  const creatingRef = useRef(0);
   const selectModelIn = useCallback((session: SessionState, id: string): void => {
     setReportedError(undefined);
-    const chat = session.activeChat;
+    // While a Chat is being created, the one still shown is not the one the person picks for.
+    const chat = creatingRef.current > 0 ? undefined : session.activeChat;
     setState((previous) => {
+      const next = sessionWithPickedModel(previous, id);
+      if (creatingRef.current > 0) return next;
       return {
-        ...previous,
-        selectedModel: id,
-        selectedModelElected: false,
-        restorableModelId: undefined,
-        restorableModelElected: false,
+        ...next,
         activeChat:
           previous.activeChat === undefined
             ? previous.activeChat
@@ -5250,6 +5261,18 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     },
     [selectModelIn],
   );
+  // No Chat came of the creation: what was picked meanwhile belongs to the one still open.
+  const saveLatePickWithOpenChat = useCallback(
+    (pickedBefore: typeof picked): void => {
+      const latePick = pickedRef.current;
+      const session = sessionStateRef.current;
+      const open = session.activeChat;
+      if (latePick === undefined || latePick === pickedBefore || open === undefined) return;
+      setPicked(undefined);
+      selectModelIn({ ...session, selectedModel: open.selectedModel }, latePick.modelId);
+    },
+    [selectModelIn],
+  );
   const creationAllowed = useCallback(
     (originalModelChoice: ChatCreationModelChoice | undefined): boolean => {
       if (originalModelChoice === undefined && creationModelMissing) {
@@ -5293,6 +5316,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // 0.3.0 release audit — a new conversation is a different conversation: whatever was staged
       // for the previous one must not be carried into it.
       resetComposerForConversationSwitch();
+      let creating = true;
+      const settleCreation = (): void => {
+        if (creating) creatingRef.current -= 1;
+        creating = false;
+      };
+      creatingRef.current += 1;
       try {
         // A named project is the person's choice and the server refuses it honestly when its folder
         // is gone. The remembered active project is only a default: once its folder was deleted or
@@ -5304,6 +5333,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         );
         if (pickedRef.current === pickedBefore) setPicked(undefined);
         const complete = await completeCreatedHistory(created, sessionStateRef.current.chats);
+        settleCreation();
         if (complete.removed === true) {
           showWithoutRemovedChat(current, setState, complete);
           return undefined;
@@ -5316,8 +5346,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         openCreatedChat(complete, preservedSelection, pickedBefore);
         return complete.chat;
       } catch (error_) {
-        if (current()) setReportedError(errorMessage(error_));
-        else reportSupersededChatNavigation();
+        settleCreation();
+        if (current()) {
+          saveLatePickWithOpenChat(pickedBefore);
+          setReportedError(errorMessage(error_));
+        } else reportSupersededChatNavigation();
         return undefined;
       }
     },
@@ -5327,6 +5360,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       creationModelChoice,
       state.modelCatalogStatus,
       openCreatedChat,
+      saveLatePickWithOpenChat,
       state.activeProject,
     ],
   );

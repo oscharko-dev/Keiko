@@ -794,6 +794,44 @@ describe("useChatSession bootstrap", () => {
       expect(sendDesktopChatStream).not.toHaveBeenCalled();
     });
 
+    it.each(["created", "refused"] as const)(
+      "keeps a pick made while a new chat is created away from the open chat (%s)",
+      async (outcome) => {
+        const open = { ...stored, selectedModel: "chat-first" };
+        const { result, settle } = await sessionWithPendingCatalog([open]);
+        await act(async () => settle());
+        await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+        const creation = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+        vi.mocked(createDesktopChat).mockReturnValue(creation.promise);
+        vi.mocked(updateChat).mockClear();
+        let opening: Promise<unknown> | undefined;
+        act(() => {
+          opening = result.current.openNewChat();
+        });
+        act(() => result.current.setSelectedModel("chat-second"));
+        expect(result.current.selectedModel).toBe("chat-second");
+        expect(updateChat).not.toHaveBeenCalled();
+        const created = { ...stored, id: "chat-created", selectedModel: "chat-first" };
+        await act(async () => {
+          if (outcome === "created")
+            creation.resolve({
+              chat: created,
+              project: project("/repo"),
+              projects: [project("/repo")],
+              chats: [created, open],
+              messages: [],
+            });
+          else creation.reject(new Error("refused"));
+          await opening;
+        });
+        // Saved with the chat it was meant for; with none created, with the chat still open.
+        expect(vi.mocked(updateChat).mock.calls.map(([id]) => id)).toEqual([
+          outcome === "created" ? "chat-created" : open.id,
+        ]);
+        expect(result.current.selectedModel).toBe("chat-second");
+      },
+    );
+
     it("holds the chosen model of a chat that was being created when the list changed", async () => {
       const { result, settle } = await sessionWithPendingCatalog([]);
       await act(async () => settle());

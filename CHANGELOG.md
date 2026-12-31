@@ -128,6 +128,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Coding Workbench: On Windows, tasks run without a sandbox. Commands run with your Windows account’s permissions, so run only tasks you trust. #5058
 - Editor: After you save language settings, the card asks for the restart instead of reporting a degraded service. #5012
+- Chat: A model you pick while a new chat is being created is now saved with the new chat, not with the one still open. #5012
 
 ## 1.15.0
 
