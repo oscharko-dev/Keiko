@@ -1956,6 +1956,58 @@ describe("GET /api/git/diff", () => {
     expect(structured.body).toMatchObject({ truncated: true });
   });
 
+  // Without a side to compare with, Git shows a file in conflict in its three-column form, which
+  // the reader of the Git window dropped: the window said the file had no change to show.
+  it("shows both sides of a file in conflict, and leaves the other files as they were", async () => {
+    const commit = async (args: readonly string[]): Promise<void> => {
+      await runRealGit([
+        "-c",
+        "user.name=Keiko Test",
+        "-c",
+        "user.email=keiko@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ]);
+    };
+    await runRealGit(["init", "--quiet", "--initial-branch=main"]);
+    await runRealGit(["config", "core.autocrlf", "false"]);
+    await writeFile(join(root, "price.txt"), "base\n", "utf8");
+    await writeFile(join(root, "other.txt"), "one\n", "utf8");
+    await runRealGit(["add", "."]);
+    await commit(["commit", "--quiet", "-m", "base"]);
+    await runRealGit(["checkout", "--quiet", "-b", "theirs"]);
+    await writeFile(join(root, "price.txt"), "from them\n", "utf8");
+    await commit(["commit", "--quiet", "-a", "-m", "theirs"]);
+    await runRealGit(["checkout", "--quiet", "main"]);
+    await writeFile(join(root, "price.txt"), "from me\n", "utf8");
+    await commit(["commit", "--quiet", "-a", "-m", "ours"]);
+    await expect(commit(["merge", "--quiet", "theirs"])).rejects.toBeDefined();
+    await writeFile(join(root, "other.txt"), "two\n", "utf8");
+    const routeDeps = deps(defaultGitProcessRunner);
+    const read = async (query: string): Promise<string> => {
+      const result = await handleGitStructuredDiff(
+        ctx(`/api/git/diff/structured?root=${encodeURIComponent(root)}&${query}`),
+        routeDeps,
+      );
+      expect(result.status).toBe(200);
+      return JSON.stringify(result.body);
+    };
+
+    const conflict = await read("scope=unstaged&path=price.txt");
+    for (const part of ["<<<<<<< ", "from me", "=======", "from them", ">>>>>>> "])
+      expect(conflict).toContain(part);
+    const all = await read("scope=unstaged");
+    expect(all).toContain("from them");
+    expect(all).toContain("two");
+    expect(all).toContain('"truncated":false,"totalFiles":2');
+
+    await runRealGit(["add", "other.txt"]);
+    const staged = await read("scope=staged");
+    expect(staged).toContain("two");
+    expect(staged).toContain('"truncated":false,"totalFiles":1');
+  });
+
   const cutPrefix = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,4 +1,4 @@\n-old\n";
   const cutRun = (
     overrides: Partial<Awaited<ReturnType<GitProcessRunner>>>,
