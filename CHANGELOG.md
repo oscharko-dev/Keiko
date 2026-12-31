@@ -63,6 +63,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Desktop: Many symbols that were typed characters are now icons and look the same on every computer. #4867
 - Desktop: The Inspector window shows its content at every width instead of asking you to enlarge it. #5058
 - Editor: Messages about a file that changed on disk, a rename or a replace now appear in German when you use Keiko in German. #4867
+- Files: The buttons above the file tree are always visible, not only while the pointer is over the window. #5058
 - Files and Editor: Buttons such as Cancel and the one that closes a comparison are no longer cut off when Keiko asks about deleting, closing, reloading or restoring a file. #4867
 - Chat: The question for more context now appears in English when you use Keiko in English. #4867
 - Chat: For a protected document Keiko now also names the other possible causes, a certificate or an old Office format. #4867
@@ -100,7 +101,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: The notice about commands on Windows appears only once when runs are restored. #5058
 - Coding Workbench: A refusal by the runtime is shown once the model has been checked. #4852
 - Coding Workbench: Pressing a button that checks again, such as Retry status check, keeps the keyboard focus in that window, and returns it to the button when the check fails again. #5058
-- Coding Workbench: When you send an answer with a question left open, that question gets a marked edge, screen readers name it as open, and takes the keyboard focus. #5058
+- Coding Workbench: When you send an answer with a question left open, that question gets a marked edge and the keyboard focus, and screen readers name it as open. #5058
 - Editor: You can still cancel a verification while the trust warning is open. #5058
 - Editor: A Retry in the margin of the editor stays available when a refresh fails. #4947
 - Files: Your saved selection in the file tree comes back after the start folder has been found. #4947
