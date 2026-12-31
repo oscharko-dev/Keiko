@@ -4181,6 +4181,7 @@
     "keiko-ui/app/local-knowledge/connector-graph",
     "keiko-ui/app/local-knowledge/connector-graph-state",
     "keiko-ui/app/local-knowledge/connector-graph-types",
+    "keiko-ui/app/local-knowledge/counted-key",
     "keiko-ui/app/local-knowledge/delete-pod-dialog",
     "keiko-ui/app/local-knowledge/detail-help",
     "keiko-ui/app/local-knowledge/disconnect-dialog",
