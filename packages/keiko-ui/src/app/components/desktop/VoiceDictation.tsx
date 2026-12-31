@@ -18,7 +18,7 @@
 import { useEffect, useRef, type ReactNode, type Ref, type RefObject } from "react";
 import { useVoiceTranslate as useTranslate, type I18nTranslate } from "./voice-i18n";
 import { ComposerNotice } from "./composer/ComposerShell";
-import { COMPOSER_BAR_GAP, COMPOSER_ICON_WIDTH } from "./composer/composerBarPlan";
+import { COMPOSER_ICON_WIDTH } from "./composer/composerBarPlan";
 import { useComposerControl } from "./composer/ComposerBar";
 import { Icons } from "./Icons";
 import { NATIVE_FIELDSET_STYLE } from "./native-element-styles";
@@ -90,12 +90,10 @@ function useMicrophonePlace(
   onStart: () => void,
   privacy: string,
 ): boolean {
-  const pinned = inUse.includes(true);
   return useComposerControl({
     id: "dictation",
-    // The level beside a recording costs one more gap of the row, however narrow it is.
-    width: COMPOSER_ICON_WIDTH + (pinned ? COMPOSER_BAR_GAP : 0),
-    pinned,
+    width: COMPOSER_ICON_WIDTH,
+    pinned: inUse.includes(true),
     menu: { label, icon: <MicIcon size={16} />, help: privacy, onSelect: onStart },
   }).reduced;
 }

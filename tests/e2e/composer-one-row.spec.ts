@@ -212,18 +212,17 @@ test("a recording in the narrowest running task takes the room of the model's ic
   const frame = await openWorkbench(page, "running");
   const bar = frame.locator(".cmp-box .cmp-bar").first();
   await setWindowWidth(frame, 330);
+  const mode = bar.getByRole("combobox", { name: "Run authority" });
+  const width = (await mode.boundingBox())?.width;
   await bar.locator("[data-composer-plus]").click();
   const menu = page.getByRole("region", { name: "Add and more" });
   await menu.getByRole("button", { name: /Dictate/u }).click();
   await expect(bar.locator('.cmp-voice[data-recording="true"]')).toBeVisible();
   await expectOneRow(bar, 330);
   await expect(bar.getByRole("button", { name: "Stop run", exact: true })).toBeVisible();
-  const rights = bar
-    .getByRole("combobox", { name: "Run authority" })
-    .locator("span", { hasText: /^(?:Ask for approval|Supervised workspace|Full access)$/u })
-    .last();
-  await expect(rights).toBeVisible();
-  expect(await rights.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  // The rights keep the room they had before the recording.
+  await expect(mode).toBeVisible();
+  expect((await mode.boundingBox())?.width).toBe(width);
   await expect(bar.getByRole("combobox")).toHaveCount(1);
   await bar.locator("[data-composer-plus]").click();
   await expect(menu).toContainText("Model");
