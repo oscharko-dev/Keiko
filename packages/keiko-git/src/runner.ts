@@ -369,11 +369,52 @@ function newRunState(): RunState {
   };
 }
 
+/** Ends a Windows process with everything it started; true once that has happened. */
+export type EndWindowsProcessTree = (pid: number, env: NodeJS.ProcessEnv) => boolean;
+
+let endWindowsProcessTree: EndWindowsProcessTree | undefined;
+
+/** Hands the runner the verified tree kill, which this leaf package may not import; the server does. */
+export function endGitProcessTreesWith(end: EndWindowsProcessTree | undefined): void {
+  endWindowsProcessTree = end;
+}
+
+/** The children that lead a process group of their own, as `spawnGitProcess` starts them. */
+const groupLeaders = new WeakSet<ChildProcess>();
+
+/**
+ * Signals Git and every process it started. Git hands a transfer to a helper (`git-remote-https`,
+ * ssh) that outlives a signalled Git: it keeps talking to the server and holds the output pipes, so
+ * the run would never be reported as ended.
+ */
+export function signalGitTree(
+  child: ChildProcess,
+  signal: "SIGTERM" | "SIGKILL",
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (child.pid !== undefined) {
+    // Windows has no signal a tree could answer, so the first one already ends it.
+    if (platform === "win32" && endWindowsProcessTree?.(child.pid, process.env) === true) return;
+    if (groupLeaders.has(child) && signalledGroup(child.pid, signal)) return;
+  }
+  child.kill(signal);
+}
+
+function signalledGroup(leader: number, signal: "SIGTERM" | "SIGKILL"): boolean {
+  try {
+    process.kill(-leader, signal);
+    return true;
+  } catch {
+    // The group is gone or was never formed: the child itself still gets the signal.
+    return false;
+  }
+}
+
 function terminateWithEscalation(state: RunState, child: ChildProcess): void {
   if (state.killTimer !== undefined) return;
-  child.kill("SIGTERM");
+  signalGitTree(child, "SIGTERM");
   state.killTimer = setTimeout(() => {
-    child.kill("SIGKILL");
+    signalGitTree(child, "SIGKILL");
   }, KILL_GRACE_MS);
   state.killTimer.unref();
 }
@@ -601,14 +642,21 @@ type GitProcessSpawn = (
   env: NodeJS.ProcessEnv,
 ) => ChildProcess;
 
-const spawnGitProcess: GitProcessSpawn = (command, args, cwd, env) =>
-  spawn(command, args, {
+const spawnGitProcess: GitProcessSpawn = (command, args, cwd, env) => {
+  // Its own group on macOS and Linux, so that ending Git reaches the helpers it started. On Windows
+  // `detached` would open a console and groups do not exist; the tree is ended by process id there.
+  const ownGroup = process.platform !== "win32";
+  const child = spawn(command, args, {
     cwd,
     env,
     shell: false,
     windowsHide: true,
+    detached: ownGroup,
     stdio: ["ignore", "pipe", "pipe"],
   });
+  if (ownGroup) groupLeaders.add(child);
+  return child;
+};
 
 function superviseGitProcess(
   child: ChildProcess,

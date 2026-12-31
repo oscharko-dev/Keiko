@@ -147,6 +147,8 @@ import { createUpdateLocalStateManager } from "./update-local-state.js";
 import { strictRedactor } from "./content-redactor.js";
 import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import * as mcpNativeProcessOwner from "./mcpNativeProcessOwner.js";
+import * as keikoTools from "@oscharko-dev/keiko-tools";
+import { signalGitTree } from "@oscharko-dev/keiko-git";
 
 const OCTO_REPO_DIGEST = githubOriginDigest(githubComOrigin("octo/repo"));
 
@@ -371,6 +373,29 @@ it("starts the BFF and inspects MCP without attesting a native stdio owner", asy
     }
   } finally {
     discover.mockRestore();
+  }
+});
+
+it("ends an abandoned Git transfer on Windows with the verified tree kill", async () => {
+  const ended: unknown[] = [];
+  const kill = vi.spyOn(keikoTools, "nodeWindowsTreeKill").mockImplementation((pid) => {
+    ended.push(pid);
+    return "succeeded";
+  });
+  const deps = buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: tmp("git-tree-evidence-"),
+    env: { KEIKO_UI_DATA_DIR: tmp("git-tree-state-") },
+    store: createInMemoryUiStore(),
+  });
+  try {
+    const child = { pid: 4242, kill: vi.fn() };
+    signalGitTree(child as unknown as Parameters<typeof signalGitTree>[0], "SIGTERM", "win32");
+    expect(ended).toEqual([4242]);
+    expect(child.kill).not.toHaveBeenCalled();
+  } finally {
+    kill.mockRestore();
+    await deps.dispose?.();
   }
 });
 

@@ -24,6 +24,8 @@ export {
   createGitProcessRunner,
   defaultGitProcessRunner,
   defaultGitNetworkProcessRunner,
+  endGitProcessTreesWith,
+  signalGitTree,
   gitFileOnlySyncRunner,
   gitWorktreeWriteRunner,
   gitConnectorTransportSettings,

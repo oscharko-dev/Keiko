@@ -312,7 +312,7 @@ import {
   keikoDataFolderNames,
   uiDatabaseFolder,
 } from "./launch-directory.js";
-import { containsPath } from "@oscharko-dev/keiko-git";
+import { containsPath, endGitProcessTreesWith } from "@oscharko-dev/keiko-git";
 import { announceKeikoDataFolders } from "./keiko-data-folders.js";
 import type { CodexSubscriptionProfileCoordinator } from "./coding-codex-subscription.js";
 import {
@@ -400,7 +400,11 @@ import {
   createContainerRunnerManager,
   type ContainerRunnerManager,
 } from "./runtime/containerRunner.js";
-import { createBrowserSessionManager, type BrowserSessionManager } from "@oscharko-dev/keiko-tools";
+import {
+  createBrowserSessionManager,
+  nodeWindowsTreeKill,
+  type BrowserSessionManager,
+} from "@oscharko-dev/keiko-tools";
 import { MemoryStorageError, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { MemoryReadinessSnapshot } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
@@ -5173,6 +5177,7 @@ function composePersistenceTaskWorkspaceServices(
 } {
   const workspaceScriptTrust = composedWorkspaceScriptTrust(options, persistence, resolvedUiDbPath);
   keepGitLockRecordsIn(join(dirname(resolvedUiDbPath), "git-locks"));
+  endGitProcessTreesWith((pid, env) => nodeWindowsTreeKill(pid, env) === "succeeded");
   const mutex = createWorkspaceMutexRegistry();
   const services = composeTaskWorkspaceServices({
     options,
