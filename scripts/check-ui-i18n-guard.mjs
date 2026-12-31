@@ -150,6 +150,36 @@ const LABEL_FIELD_NAME_RE =
 const RETURN_QUOTE_OPEN_PATTERN = /\breturn\s+(["'`])/gu;
 const WHITESPACE_LETTER_PIVOT_PATTERN = /\s[A-Za-z]/u;
 
+// A returned single word (`return "Saved";`) and the branches of a returned condition
+// (`return ok ? "Saved" : "Failed";`, also wrapped onto lines of their own) are copy as much as a
+// returned sentence. The capital first letter separates them from the enum values, keys, class
+// names and CSS values that stand in the same places; `AbortError` and other CamelCase names are not
+// words. A returned object is skipped: its `label`-like fields have a rule of their own. Only a line
+// that begins with the return or the branch is read, never one that merely contains one, such as a
+// whole inline boot script.
+const VALUE_LINE_PATTERN = /^\s*(?:return\b|\?|:|\|\|)/u;
+const RETURNED_OBJECT_PATTERN = /^return\s*\(?\s*\{/u;
+const VALUE_QUOTE_OPEN_PATTERN = /(?:\breturn|\?\?|\?|:|\|\|)\s*(["'`])/gu;
+const CAMEL_CASE_NAME_PATTERN = /^\S*\p{Ll}\p{Lu}\S*$/u;
+
+function hasCapitalisedCopyValue(line) {
+  if (!VALUE_LINE_PATTERN.test(line)) return false;
+  const expression = line.trimStart();
+  if (RETURNED_OBJECT_PATTERN.test(expression)) return false;
+  VALUE_QUOTE_OPEN_PATTERN.lastIndex = 0;
+  let match;
+  while ((match = VALUE_QUOTE_OPEN_PATTERN.exec(expression)) !== null) {
+    const start = match.index + match[0].length;
+    const end = expression.indexOf(match[1], start);
+    if (end === -1) return false;
+    const value = expression.slice(start, end);
+    if (/^\p{Lu}/u.test(value) && !CAMEL_CASE_NAME_PATTERN.test(value) && isTranslatableCopy(value))
+      return true;
+    VALUE_QUOTE_OPEN_PATTERN.lastIndex = end + 1;
+  }
+  return false;
+}
+
 function hasUserFacingStringReturn(line) {
   RETURN_QUOTE_OPEN_PATTERN.lastIndex = 0;
   let match;
@@ -674,7 +704,10 @@ function hasUserFacingJsxText(line) {
 export function hasUserFacingTextLine(line) {
   if (isCommentLine(line)) return false;
   return (
-    hasUserFacingJsxText(line) || hasUserFacingAttribute(line) || hasUserFacingStringReturn(line)
+    hasUserFacingJsxText(line) ||
+    hasUserFacingAttribute(line) ||
+    hasUserFacingStringReturn(line) ||
+    hasCapitalisedCopyValue(line)
   );
 }
 

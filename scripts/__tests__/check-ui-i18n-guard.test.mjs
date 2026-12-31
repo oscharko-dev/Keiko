@@ -280,6 +280,29 @@ test("recognizes user-facing JSX, a11y attributes, and return strings", () => {
   expect(hasUserFacingTextLine("// Called when the user opens a file.")).toBe(false);
 });
 
+test.each([
+  'return "Saved";',
+  'return "Loading…";',
+  'return ok ? "Saved" : "Failed";',
+  '  return state.name ?? "Untitled";',
+  '    ? "Speichern"',
+  '    : "Verworfen";',
+])("recognizes single-word and conditional copy: %s", (line) => {
+  expect(hasUserFacingTextLine(line)).toBe(true);
+});
+
+test.each([
+  'return "idle";',
+  'return ok ? "ready" : "blocked";',
+  'return "POST";',
+  'return "AbortError";',
+  'return { kind: "Error" };',
+  'return state === "Failed";',
+  '  : "var(--opacity-disabled, 0.6)";',
+])("leaves a machine value alone: %s", (line) => {
+  expect(hasUserFacingTextLine(line)).toBe(false);
+});
+
 // SonarCloud S8786 regression: USER_FACING_ATTRIBUTE_PATTERN's quoted-value alternatives used to
 // sandwich the required letter between two unbounded [^"]* groups that both overlap the letter
 // class, so an unterminated quoted attribute value made the engine try every split between the
