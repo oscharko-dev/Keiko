@@ -1,5 +1,5 @@
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 
 // Issue #446 (Epic #443) — browser evidence that a bound Studio surface targets the ACTIVE task
 // workspace in the REAL packaged app, and that an operator switch re-targets it atomically with no
@@ -190,7 +190,7 @@ async function installRoutes(page: Page, state: BindingServer): Promise<void> {
     });
   });
 
-  await page.route("**/api/task-workspaces?*", async (route) => {
+  await page.route(/\/api\/task-workspaces(\?.*)?$/u, async (route) => {
     await fulfilJson(route, {
       instances: [
         instance(ALPHA, lifecycleFor(state, ALPHA.workspaceId)),
@@ -246,13 +246,25 @@ async function seedFilesWindow(page: Page): Promise<void> {
             type: "files",
             x: 24,
             y: 24,
-            w: 520,
+            w: 420,
             h: 640,
             z: 20,
             // A seeded cfg root the active binding must OVERRIDE — if the override regresses, the Files
             // surface would request this instead of the active root and the assertions fail.
             cfg: { root: "/seed/cfg/root" },
-            max: true,
+            max: false,
+          },
+          // The task-workspace manager lives in the Coding Workbench information panel (#3610).
+          {
+            id: "issue-446-workbench",
+            type: "coding",
+            x: 470,
+            y: 24,
+            w: 760,
+            h: 640,
+            z: 30,
+            cfg: {},
+            max: false,
           },
         ]),
       );
@@ -262,12 +274,23 @@ async function seedFilesWindow(page: Page): Promise<void> {
   );
 }
 
+async function openWorkbenchInformation(page: Page): Promise<void> {
+  const workbench = page.getByRole("region", { name: /^Coding Workbench/u });
+  await workbench.getByRole("button", { name: "Task actions" }).click();
+  await page.getByRole("menuitem", { name: "Information" }).click();
+  await page
+    .getByRole("dialog", { name: "Coding Workbench information" })
+    .getByText("Details", { exact: true })
+    .click();
+}
+
 test("active task-workspace binding targets, re-targets, and manages lifecycle in the real app", async ({
   page,
 }) => {
   const state: BindingServer = {
     activeId: ALPHA.workspaceId,
-    lifecycleById: { [ALPHA.workspaceId]: "active", [BETA.workspaceId]: "paused" },
+    // Beta is usable but not bound: a paused one offers Resume instead of Switch.
+    lifecycleById: { [ALPHA.workspaceId]: "active", [BETA.workspaceId]: "active" },
     filesRoots: [],
   };
   await installRoutes(page, state);
@@ -275,8 +298,11 @@ test("active task-workspace binding targets, re-targets, and manages lifecycle i
   await page.goto("/");
   await expect(page.locator("body")).toBeVisible();
 
-  // AC5 — the switcher surfaces the active task identity in the top chrome.
-  await expect(page.getByRole("button", { name: /alpha-446/u })).toBeVisible();
+  // AC5 — the Coding Workbench information surfaces the active task identity.
+  await openWorkbenchInformation(page);
+  const information = page.getByRole("dialog", { name: "Coding Workbench information" });
+  const trigger = (name: RegExp): Locator => information.getByRole("button", { name });
+  await expect(trigger(/alpha-446/u)).toBeVisible();
 
   // AC1 / SC1 — once the active binding resolves it OVERRIDES the seeded cfg root: the Files surface
   // settles on the active workspace root (a pre-binding request may use the cfg root briefly, but the
@@ -284,8 +310,8 @@ test("active task-workspace binding targets, re-targets, and manages lifecycle i
   await expect.poll(() => state.filesRoots.at(-1)).toBe(ALPHA_ROOT);
 
   // #2946: the management surface exposes the legal action set from server lifecycle truth.
-  await page.getByRole("button", { name: /alpha-446/u }).click();
-  const list = page.getByRole("list", { name: /task workspaces/iu });
+  await trigger(/alpha-446/u).click();
+  const list = information.getByRole("list", { name: /task workspaces/iu });
   await expect(list).toBeVisible();
   const alphaItem = list.getByRole("listitem").filter({ hasText: "alpha-446" });
   const betaItem = list.getByRole("listitem").filter({ hasText: "beta-446" });
@@ -293,22 +319,14 @@ test("active task-workspace binding targets, re-targets, and manages lifecycle i
   await expect(alphaItem).toContainText("handoff-ready");
   await betaItem.getByRole("button", { name: "Switch" }).click();
 
-  // AC2 / SC3 — after the atomic switch, the switcher shows the new task and the Files surface
+  // AC2 / SC3 — after the atomic switch, the manager shows the new task and the Files surface
   // re-issued its request against the NEW active root, leaving no surface on the previous workspace.
-  await expect(page.getByRole("button", { name: /beta-446/u })).toBeVisible();
+  await expect(trigger(/beta-446/u).first()).toBeVisible();
   await expect.poll(() => state.filesRoots.at(-1)).toBe(BETA_ROOT);
 
   // Pause clears the active pointer, then Resume rebinds it from the refreshed server inventory.
-  await page
-    .getByRole("listitem")
-    .filter({ hasText: "beta-446" })
-    .getByRole("button", { name: "Pause" })
-    .click();
-  await expect(page.getByRole("button", { name: /no active workspace/u })).toBeVisible();
-  await page
-    .getByRole("listitem")
-    .filter({ hasText: "beta-446" })
-    .getByRole("button", { name: "Resume" })
-    .click();
-  await expect(page.getByRole("button", { name: /beta-446/u })).toBeVisible();
+  await betaItem.getByRole("button", { name: "Pause" }).click();
+  await expect(trigger(/no active workspace/u)).toBeVisible();
+  await betaItem.getByRole("button", { name: "Resume" }).click();
+  await expect(trigger(/beta-446/u).first()).toBeVisible();
 });
