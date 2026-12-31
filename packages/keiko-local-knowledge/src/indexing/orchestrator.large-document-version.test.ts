@@ -463,7 +463,6 @@ describe("a large document of a pod that moves onto another search model", () =>
 
   // FU-1229-02.6: the pod's index is dropped because the stored text cannot be read. The run that
   // repairs it must leave every passage the document had findable again.
-  // This covers a move onto another model. A move that changes only the input form is still open.
   async function found(modelId: string): Promise<readonly string[]> {
     const adapter = scriptedAdapter({
       responder: ({ input }) => ({
@@ -529,6 +528,50 @@ describe("a large document of a pod that moves onto another search model", () =>
       expect(await found(NEXT.modelId)).toHaveLength(PAGES.totalPages);
     },
   );
+
+  // The move compares the instruction version, the checkpoint does not: without a reset the run
+  // would resume after the last page although the stored text is gone.
+  const inputForm = { ...DEFAULT_EMBEDDING, instructionVersion: "keiko-embedding-input-v2" };
+  const newInputForm = {
+    force: true,
+    replacementIdentity: { identity: inputForm, modelEpoch: 0, reembedOnly: true },
+  };
+
+  it("reads a partly indexed document again when only the input form changes", async () => {
+    await run(large("A"), { embeddingAdapter: failingAdapter(3) });
+    loseStoredText();
+
+    const events = await run(large("A"), newInputForm);
+
+    expect(events.at(-1)?.kind).toBe("job-completed");
+    expect(version().vectors).toHaveLength(PAGES.totalPages);
+  });
+
+  it("still reads it again when the run that dropped the index was stopped first", async () => {
+    await run(large("A"), { embeddingAdapter: failingAdapter(3) });
+    loseStoredText();
+    const stop = new AbortController();
+    await run(large("A"), {
+      ...newInputForm,
+      signal: stop.signal,
+      progressiveExtractors: [
+        {
+          ...extractorWith(),
+          async *extractWindows(): AsyncGenerator<ProgressiveExtractionWindow> {
+            stop.abort();
+          },
+        },
+      ],
+    });
+    expect(log.find((event) => event.op === "indexing.pod.model-replaced")?.extra).toMatchObject({
+      outcome: "index-dropped",
+    });
+
+    const events = await run(large("A"), newInputForm);
+
+    expect(events.at(-1)?.kind).toBe("job-completed");
+    expect(version().vectors).toHaveLength(PAGES.totalPages);
+  });
 
   it("embeds every passage once in a full rebuild", async () => {
     await run(large("A"));

@@ -1042,6 +1042,12 @@ export function dropPodIndexForModel(
     db.prepare(
       "UPDATE documents SET status = 'pending' WHERE capsule_id = :c AND status IN ('extracted', 'extracted-image')",
     ).run({ c: String(capsuleId) });
+    // Where a reading left off counts on the stored text, which is what the pod could not read. A
+    // checkpoint can stay compatible with the new identity, so no page of it may count as read
+    // (FU-1229-02.6). The retries already spent stay.
+    db.prepare("UPDATE extraction_checkpoints SET page_cursor = 0 WHERE capsule_id = :c").run({
+      c: String(capsuleId),
+    });
     writeCapsuleEmbeddingIdentity(db, capsuleId, identity, store._internal.now());
   });
 }
