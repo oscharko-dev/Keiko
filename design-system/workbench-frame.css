@@ -723,26 +723,6 @@
   letter-spacing: 0.03em;
   text-transform: uppercase;
 }
-.wf-sev {
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-  font-size: 12px;
-  white-space: nowrap;
-}
-.wf-sev::before {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--fg-faint);
-  content: "";
-}
-.wf-sev.high::before {
-  background: var(--warn);
-}
-.wf-sev.medium::before {
-  background: var(--info);
-}
 .wf-rules {
   display: grid;
   grid-template-columns: 1fr 1fr;
