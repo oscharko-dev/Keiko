@@ -2,6 +2,8 @@
 
 import { useState, type ReactNode, type RefObject } from "react";
 
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+
 import composerParts from "../../composer/composerParts.module.css";
 import { Button } from "../shared/Button";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
@@ -33,6 +35,12 @@ export function useClearedDraft(
   };
 }
 
+function reportDraftLine(cleared: boolean): void {
+  reportClientDiagnostic(`Coding Workbench ${cleared ? "cleared" : "restored"} the task draft.`, {
+    composerActivity: cleared ? "coding-task-draft-cleared" : "coding-task-draft-restored",
+  });
+}
+
 export function ComposerDraftNote({
   line,
   text,
@@ -60,6 +68,7 @@ export function ComposerDraftNote({
         onClick={(): void => {
           line.setCleared(cleared === undefined ? text : undefined);
           onChange(cleared ?? "");
+          reportDraftLine(cleared === undefined);
           inputRef.current?.focus();
         }}
       >

@@ -474,6 +474,9 @@ export const CLIENT_COMPOSER_ACTIVITIES = [
   "coding-task-reset",
   "coding-task-reset-deferred",
   "coding-task-reset-superseded",
+  // "Clear" took the unsent task text out of the composer, and "Undo" brought it back.
+  "coding-task-draft-cleared",
+  "coding-task-draft-restored",
   "markdown-view-changed",
   "markdown-rich-unavailable",
 ] as const;

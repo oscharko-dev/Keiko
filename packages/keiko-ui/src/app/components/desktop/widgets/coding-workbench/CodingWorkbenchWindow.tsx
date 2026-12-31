@@ -4431,7 +4431,12 @@ function draftLineOf(
   const settled = saved !== undefined && savedDraftRead(saved) && !draftNeedsAttention(saved);
   return {
     ...cleared,
-    clearable: settled && !requestShown && props.taskIntent === props.savedDraftText,
+    // A history still loading may move the field to another task, which would end the offer.
+    clearable:
+      settled &&
+      !requestShown &&
+      !props.history.pending &&
+      props.taskIntent === props.savedDraftText,
   };
 }
 

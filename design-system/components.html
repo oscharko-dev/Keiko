@@ -770,15 +770,14 @@
           </p>
           <p class="muted-cap"><span class="cls">.cmp-box / .cmp-input / .cmp-send</span></p>
         </div>
-        <fieldset class="lang-switch" aria-label="Example language">
-          <button type="button" data-lang-set="en" aria-pressed="true">EN</button
-          ><button type="button" data-lang-set="de" aria-pressed="false">DE</button>
+        <fieldset class="lang-switch" aria-label="Draft line language">
+          <button type="button" data-draft-lang="en" aria-pressed="true">EN</button
+          ><button type="button" data-draft-lang="de" aria-pressed="false">DE</button>
         </fieldset>
         <div class="card demo-card" lang="en" id="composer-draft-demo">
           <div style="max-width: 620px">
-            <div class="c-composer" inert>
-              <textarea rows="1" aria-label="Task" data-de="Behebe den fehlschlagenden Login-Test">
-Fix the failing login test</textarea>
+            <div class="c-field" data-de="Behebe den fehlschlagenden Login-Test">
+              Fix the failing login test
             </div>
             <p class="c-composer-draft">
               <span data-de="Entwurf">Draft</span>
@@ -786,9 +785,7 @@ Fix the failing login test</textarea>
                 Clear
               </button>
             </p>
-            <div class="c-composer" inert>
-              <textarea rows="1" aria-label="Task" placeholder="…"></textarea>
-            </div>
+            <div class="c-field">…</div>
             <p class="c-composer-draft">
               <span data-de="Entwurf geleert">Draft cleared</span>
               <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Rückgängig">
@@ -1612,14 +1609,14 @@ Fix the failing login test</textarea>
     <script>
       (function () {
         var scope = document.getElementById("composer");
-        var buttons = scope.querySelectorAll("[data-lang-set]");
+        var buttons = scope.querySelectorAll("[data-draft-lang]");
         var texts = scope.querySelectorAll("[data-de]");
         texts.forEach(function (n) {
           n.dataset.en = n.textContent;
         });
         buttons.forEach(function (button) {
           button.addEventListener("click", function () {
-            var lang = button.dataset.langSet;
+            var lang = button.dataset.draftLang;
             texts.forEach(function (n) {
               n.textContent = lang === "de" ? n.dataset.de : n.dataset.en;
             });

@@ -3435,6 +3435,9 @@ describe("CodingWorkbenchWindow", () => {
 
     it("says the text is a draft, clears it and brings it back", async () => {
       const user = userEvent.setup();
+      const report = vi.fn();
+      setClientDiagnosticWriter(report);
+      onTestFinished(resetClientDiagnosticWriter);
       const input = await typedDraft("Investigate the failing test");
       expect(screen.getByText("Draft")).toBeVisible();
 
@@ -3447,6 +3450,9 @@ describe("CodingWorkbenchWindow", () => {
       await user.click(screen.getByRole("button", { name: "Undo" }));
 
       expect(input).toHaveValue("Investigate the failing test");
+      expect(JSON.stringify(report.mock.calls)).toContain("coding-task-draft-cleared");
+      expect(JSON.stringify(report.mock.calls)).toContain("coding-task-draft-restored");
+      expect(JSON.stringify(report.mock.calls)).not.toContain("failing test");
       await waitFor(() =>
         expect(writeCodingWorkbenchDraft).toHaveBeenLastCalledWith("coding", {
           text: "Investigate the failing test",
@@ -3455,7 +3461,7 @@ describe("CodingWorkbenchWindow", () => {
       );
     });
 
-    it("shows the line in German and keeps a waiting summary request out of the cleared field", async () => {
+    it("shows the line in German", async () => {
       window.localStorage.setItem(I18N_STORAGE_KEY, "de");
       await loadLocaleMessages("de");
       onTestFinished(() => {
@@ -15680,6 +15686,27 @@ describe("the result card of the window", () => {
   const messageField = (): HTMLElement =>
     screen.getByRole("textbox", { name: "Task instructions" });
   const REQUEST_NOTICE = /^This request belongs to this repository and branch/u;
+
+  it("keeps a waiting request out of a cleared field, also after the person leaves it", async () => {
+    await waitingRequest("My own task");
+    show({ draftKey: "coding" });
+    await waitFor(() => expect(messageField()).toHaveValue("My own task"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    act(() => messageField().blur());
+
+    expect(messageField()).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(messageField()).toHaveValue("My own task");
+  });
+
+  it("shows no draft line over a request the result card offered", async () => {
+    await waitingRequest("");
+    show({ draftKey: "coding" });
+    await waitFor(() => expect(screen.getByText(REQUEST_NOTICE)).toBeVisible());
+
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+  });
 
   it("holds the window open when the summary request cannot be saved", async () => {
     await waitingRequest("");
