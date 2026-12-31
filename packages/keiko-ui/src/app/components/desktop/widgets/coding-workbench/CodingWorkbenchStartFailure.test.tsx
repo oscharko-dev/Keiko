@@ -851,7 +851,7 @@ describe("CodingWorkbenchWindow start failure surfacing (F-09a)", (): void => {
     await act(async () => fail());
     const again = await screen.findByRole("button", { name: "Retry status check" });
     expect(again).not.toBe(first);
-    expect(typed ? task : again).toHaveFocus();
+    await waitFor(() => expect(typed ? task : again).toHaveFocus());
   });
 
   it("recovers a failed status read in place without resubmitting the draft", async () => {

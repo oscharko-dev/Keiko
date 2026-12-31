@@ -163,7 +163,7 @@ describe("reaching the start of a long conversation", () => {
     button.focus();
     fireEvent.click(button);
     expect(await screen.findByText("q0")).toBeInTheDocument();
-    expect(screen.getByRole("log")).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("log")).toHaveFocus());
   });
 
   // FU-1222-12.13: nothing was spoken once the rows had arrived.
@@ -208,7 +208,7 @@ describe("reaching the start of a long conversation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show earlier messages" }));
     screen.getByRole("textbox").focus();
     expect(await screen.findByText("q0")).toBeInTheDocument();
-    expect(screen.getByRole("textbox")).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveFocus());
   });
 
   let grown = 0;

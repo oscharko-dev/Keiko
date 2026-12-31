@@ -954,7 +954,7 @@ describe("GitClientWindow — repository list", () => {
         expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
         expect(retry).not.toBeInTheDocument();
       } else {
-        expect(retry).toHaveFocus();
+        await waitFor(() => expect(retry).toHaveFocus());
         expect(retry).not.toHaveAttribute("aria-disabled");
         expect(screen.getByRole("alert")).toHaveTextContent("still unavailable");
       }
