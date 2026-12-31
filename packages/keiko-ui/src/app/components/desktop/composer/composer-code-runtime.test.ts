@@ -139,7 +139,7 @@ describe("Composer shared Monaco runtime", () => {
     await adapter.setLanguage("json");
     release();
     await stale;
-    expect(runtime.setModelLanguage).toHaveBeenCalledExactlyOnceWith(fake.model, "javascript");
+    expect(runtime.setModelLanguage).toHaveBeenCalledExactlyOnceWith(fake.model, "json");
     expect(runtime.create).toHaveBeenCalledOnce();
     expect(fake.model.setValue).not.toHaveBeenCalled();
     fake.model.isDisposed.mockReturnValue(true);
@@ -150,20 +150,20 @@ describe("Composer shared Monaco runtime", () => {
     expect(runtime.setModelLanguage).toHaveBeenCalledOnce();
     adapter.dispose();
   });
-  it("mounts locally with the shared theme and loads the JSON-compatible language before creating the editor", async () => {
+  it("mounts locally with the shared theme and loads the JSON grammar before creating the editor", async () => {
     const fake = editorDouble();
     runtime.create.mockReturnValue(fake.instance);
     const host = hostElement();
     const port = { ...testPort(), language: "json" };
     const adapter = await mountComposerCode(host, port);
-    expect(runtime.language).toHaveBeenCalledWith("javascript");
+    expect(runtime.language).toHaveBeenCalledWith("json");
     expect(runtime.language.mock.invocationCallOrder[0]).toBeLessThan(
       runtime.create.mock.invocationCallOrder[0]!,
     );
     expect(runtime.create).toHaveBeenCalledWith(
       host,
       expect.objectContaining({
-        language: "javascript",
+        language: "json",
         value: port.value,
         theme: "keiko-dark",
         ariaLabel: port.label,

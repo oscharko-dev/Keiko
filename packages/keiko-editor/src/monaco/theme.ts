@@ -33,7 +33,8 @@ export const EDITOR_THEME_NAME: Readonly<Record<EditorThemeVariant, string>> = {
 };
 
 /**
- * Monaco built-in base theme each variant inherits before applying Keiko colours.
+ * Monaco built-in theme each variant names as its kind (dark, light, high contrast). Its token rules
+ * and editor colours are not inherited.
  * @internal Not part of the package public API (consumed by the builder + tests).
  */
 export const MONACO_BASE_THEME: Readonly<Record<EditorThemeVariant, monaco.editor.BuiltinTheme>> = {
@@ -45,37 +46,113 @@ export const MONACO_BASE_THEME: Readonly<Record<EditorThemeVariant, monaco.edito
 /**
  * Syntax token (`--ed-syn-*`) -> Monaco `rules` token scopes.
  *
- * Scopes follow `editor-theme.html` §06 (TextMate intent) and additionally include the Monarch
- * token names monaco-editor's bundled TS/JS/JSON grammars actually emit, so colours apply in
- * practice as well as matching the design contract. No colours appear here — only token names.
+ * Scopes follow `editor-theme.html` §06 (TextMate intent) and additionally include the token names
+ * monaco-editor's bundled grammars actually emit, so colours apply in practice as well as matching
+ * the design contract. A Monarch grammar appends its language (`tag.html`, `string.link.md`), and
+ * Monaco picks the longest matching scope. The theme inherits no Monaco rule, so a name missing here
+ * shows in the plain text colour. No colours appear here — only token names.
  */
 export const SYNTAX_TOKEN_SCOPES: Readonly<Record<string, readonly string[]>> = {
-  "--ed-syn-keyword": ["keyword", "keyword.control", "storage.type", "storage.modifier"],
-  "--ed-syn-string": ["string", "string.template", "string.value.json"],
+  "--ed-syn-keyword": [
+    "keyword",
+    "keyword.control",
+    "storage.type",
+    "storage.modifier",
+    "tag",
+    "metatag",
+    "meta.directive",
+  ],
+  "--ed-syn-string": [
+    "string",
+    "string.template",
+    "string.value.json",
+    "attribute.value",
+    "metatag.content",
+    "variable.md",
+  ],
   "--ed-syn-comment": ["comment", "punctuation.definition.comment"],
-  "--ed-syn-type": ["type", "type.identifier", "entity.name.type", "support.class", "support.type"],
-  "--ed-syn-function": ["entity.name.function", "support.function", "meta.function-call"],
+  "--ed-syn-type": [
+    "type",
+    "type.identifier",
+    "entity.name.type",
+    "support.class",
+    "support.type",
+    "emphasis",
+  ],
+  "--ed-syn-function": [
+    "entity.name.function",
+    "support.function",
+    "meta.function-call",
+    "annotation",
+    "predefined",
+    "meta.scss",
+    "string.link",
+  ],
   "--ed-syn-property": [
     "variable.other.property",
     "meta.object-literal.key",
     "key",
     "string.key.json",
+    "attribute.name",
   ],
-  "--ed-syn-number": ["number", "constant.numeric"],
+  "--ed-syn-number": [
+    "number",
+    "constant.numeric",
+    "attribute.value.number",
+    "attribute.value.unit",
+    "attribute.value.hex",
+  ],
   "--ed-syn-constant": [
     "constant.language",
     "constant.language.boolean",
     "keyword.constant",
     "keyword.json",
+    "constants",
+    "literal",
   ],
-  "--ed-syn-variable": ["variable", "identifier", "variable.other", "variable.parameter"],
-  "--ed-syn-operator": ["operator", "keyword.operator"],
-  "--ed-syn-punct": ["delimiter", "delimiter.bracket", "delimiter.parenthesis", "punctuation"],
-  "--ed-syn-regexp": ["regexp", "string.regexp", "constant.character.escape"],
+  "--ed-syn-variable": [
+    "variable",
+    "identifier",
+    "variable.other",
+    "variable.parameter",
+    "namespace",
+  ],
+  "--ed-syn-operator": ["operator", "operators", "keyword.operator"],
+  "--ed-syn-punct": [
+    "delimiter",
+    "delimiter.bracket",
+    "delimiter.parenthesis",
+    "punctuation",
+    "meta.separator",
+  ],
+  "--ed-syn-regexp": [
+    "regexp",
+    "string.regexp",
+    "constant.character.escape",
+    "string.escape",
+    "escape",
+  ],
 };
 
 /** Syntax tokens rendered italic, mirroring the design source (comments are italic in #1212). */
 const ITALIC_SYNTAX_TOKENS: ReadonlySet<string> = new Set(["--ed-syn-comment"]);
+
+/** Single scopes rendered italic: Markdown emphasis (`editor-markdown.html`). */
+const ITALIC_SCOPES: ReadonlySet<string> = new Set(["emphasis"]);
+
+/**
+ * Rules whose colour is an editor token instead of a syntax token: Markdown bold keeps the text
+ * colour (`editor-markdown.html`), and what a grammar rejects takes the error colour.
+ * @internal
+ */
+export const EDITOR_TOKEN_RULES: readonly {
+  readonly scope: string;
+  readonly tokenName: string;
+  readonly fontStyle?: "bold";
+}[] = [
+  { scope: "strong", tokenName: "--ed-fg", fontStyle: "bold" },
+  { scope: "invalid", tokenName: "--ed-error" },
+];
 
 /**
  * Editor chrome token (`--ed-*`) -> Monaco `colors` dictionary id(s).
@@ -186,6 +263,22 @@ function toColorValue(hex: string): string {
   return hex.startsWith("#") ? hex : `#${hex}`;
 }
 
+function buildTokenRules(tokens: ResolvedEditorThemeTokens): monaco.editor.ITokenThemeRule[] {
+  const rules: monaco.editor.ITokenThemeRule[] = [];
+  for (const [tokenName, scopes] of Object.entries(SYNTAX_TOKEN_SCOPES)) {
+    const foreground = toRuleForeground(requireResolvedColor(tokens, tokenName));
+    for (const scope of scopes) {
+      const italic = ITALIC_SYNTAX_TOKENS.has(tokenName) || ITALIC_SCOPES.has(scope);
+      rules.push({ token: scope, foreground, ...(italic ? { fontStyle: "italic" } : {}) });
+    }
+  }
+  for (const { scope, tokenName, fontStyle } of EDITOR_TOKEN_RULES) {
+    const foreground = toRuleForeground(requireResolvedColor(tokens, tokenName));
+    rules.push({ token: scope, foreground, ...(fontStyle === undefined ? {} : { fontStyle }) });
+  }
+  return rules;
+}
+
 /**
  * Build the Monaco theme for one variant by mapping the resolved #1212 design tokens.
  *
@@ -196,17 +289,6 @@ export function buildKeikoEditorMonacoTheme(
   variant: EditorThemeVariant,
   tokens: ResolvedEditorThemeTokens,
 ): monaco.editor.IStandaloneThemeData {
-  const rules: monaco.editor.ITokenThemeRule[] = [];
-  for (const [tokenName, scopes] of Object.entries(SYNTAX_TOKEN_SCOPES)) {
-    const foreground = toRuleForeground(requireResolvedColor(tokens, tokenName));
-    const italic = ITALIC_SYNTAX_TOKENS.has(tokenName);
-    for (const scope of scopes) {
-      rules.push(
-        italic ? { token: scope, foreground, fontStyle: "italic" } : { token: scope, foreground },
-      );
-    }
-  }
-
   const colors: Record<string, string> = {};
   for (const [tokenName, colorIds] of Object.entries(CHROME_TOKEN_COLOR_IDS)) {
     const value = toColorValue(requireResolvedColor(tokens, tokenName));
@@ -217,8 +299,10 @@ export function buildKeikoEditorMonacoTheme(
 
   return {
     base: MONACO_BASE_THEME[variant],
-    inherit: true,
-    rules,
+    // Monaco's base themes name some tokens more precisely than Keiko (`string.sql`, `number.hex`) and
+    // would win there with their own colours. Without them every colour comes from a Keiko token.
+    inherit: false,
+    rules: buildTokenRules(tokens),
     colors,
   };
 }
