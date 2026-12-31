@@ -70,7 +70,10 @@ function stepValue(
   if (step.key === "read") {
     return doc.totalPages === undefined
       ? t(oneOr(doc.processedPages, "localKnowledge.run.pages"), { count: n(doc.processedPages) })
-      : t("localKnowledge.run.pagesOf", { done: n(doc.processedPages), total: n(doc.totalPages) });
+      : t(oneOr(doc.totalPages, "localKnowledge.run.pagesOf"), {
+          done: n(doc.processedPages),
+          total: n(doc.totalPages),
+        });
   }
   if (step.key === "split")
     return t(oneOr(doc.chunkCount, "localKnowledge.run.passages"), { count: n(doc.chunkCount) });

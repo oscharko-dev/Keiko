@@ -379,6 +379,7 @@ async function startSyncAllowed(
     {
       credential,
       ...scope,
+      correlationId,
       // Envelope-admitted agent start; a start without authority records `human-initiated`
       // through the syncService default instead.
       ...(authority === undefined ? {} : { governance: { disposition: "allowed" } }),

@@ -114,6 +114,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.run.pages": "{count} pages",
   "localKnowledge.run.pages.one": "1 page",
   "localKnowledge.run.pagesOf": "{done} of {total} pages",
+  "localKnowledge.run.pagesOf.one": "{done} of 1 page",
   "localKnowledge.run.passages": "{count} passages",
   "localKnowledge.run.passages.one": "1 passage",
   "localKnowledge.run.searchable": "{done} of {total} · {percent} %",
@@ -263,6 +264,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.set.podCountBadge": "{count} Pods",
   "localKnowledge.set.podCountBadge.one": "1 Pod",
   "localKnowledge.set.podCountText": "{count} Knowledge Pods",
+  "localKnowledge.set.podCountText.one": "1 Knowledge Pod",
   "localKnowledge.set.readinessSummary": "Knowledge Pod Set readiness: {readiness}.",
   "localKnowledge.set.reasonsSummary": "reasons: {reasons}",
   "localKnowledge.set.count.pods": "pods",
@@ -618,6 +620,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.backToLocalKnowledge": "Back to Knowledge Pods",
   "localKnowledge.detail.documentCounts": "Document counts",
   "localKnowledge.detail.rows.showMore": "Show {count} more {noun}",
+  "localKnowledge.detail.rows.showMore.diagnostic": "Show 1 more diagnostic",
+  "localKnowledge.detail.rows.showMore.job": "Show 1 more job",
   "localKnowledge.detail.rows.showFewer": "Show fewer {noun}",
   "localKnowledge.detail.rows.diagnostics": "diagnostics",
   "localKnowledge.detail.rows.jobs": "jobs",
@@ -942,6 +946,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.large.pages": "{count} pages",
   "localKnowledge.detail.large.pages.one": "1 page",
   "localKnowledge.detail.large.chunksEmbedded": "{embedded}/{chunks} chunks embedded",
+  "localKnowledge.detail.large.chunksEmbedded.one": "{embedded}/1 chunk embedded",
   "localKnowledge.detail.large.resumable": "resumable",
   "localKnowledge.detail.large.resumeFailed": "Resume failed.",
   "localKnowledge.detail.large.partialCoverage.one":
@@ -977,8 +982,12 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "Pods still using {from}, which is no longer configured, cannot answer. Each affected pod needs to be processed again with {to} before it can answer.",
   "localKnowledge.migration.failedSummary":
     "Processing with {to} failed for {failed} of {total} Knowledge Pods. The change completes once every pod is ready, deleted or left as it is. Until then, pods processed with {from} keep answering with it.",
+  "localKnowledge.migration.failedSummary.one":
+    "Processing with {to} failed for your Knowledge Pod. The change completes once the pod is ready, deleted or left as it is. Until then, pods processed with {from} keep answering with it.",
   "localKnowledge.migration.failedSummaryUnconfigured":
     "Processing with {to} failed for {failed} of {total} Knowledge Pods. The change completes once every pod is ready, deleted or left as it is.",
+  "localKnowledge.migration.failedSummaryUnconfigured.one":
+    "Processing with {to} failed for your Knowledge Pod. The change completes once the pod is ready, deleted or left as it is.",
   "localKnowledge.migration.repair":
     "These Knowledge Pods used a different search model. They can answer again once they are processed with {to}: {names}.",
   "localKnowledge.migration.repairNoTarget":
@@ -1094,6 +1103,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.summary.failed": "Knowledge Pods that still need processing: {failed}.",
   "localKnowledge.migration.state.pending": "Waiting",
   "localKnowledge.migration.state.reindexing": "Processing: {embedded} of {total} passages",
+  "localKnowledge.migration.state.reindexing.one": "Processing: {embedded} of 1 passage",
   "localKnowledge.migration.state.ready": "Ready",
   "localKnowledge.migration.state.stopped": "Stopped",
   "localKnowledge.migration.state.failed": "Failed: {reason}",

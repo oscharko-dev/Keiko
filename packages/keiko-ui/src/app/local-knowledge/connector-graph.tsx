@@ -498,7 +498,11 @@ function SetCountsList({ set }: { readonly set: CapsuleSetListEntry }): ReactNod
   const t = useTranslate();
   const counts = set.knowledgePod?.counts;
   if (counts === undefined) {
-    return <>{t("localKnowledge.set.podCountText", { count: set.capsuleCount })}</>;
+    return (
+      <>
+        {t(oneOr(set.capsuleCount, "localKnowledge.set.podCountText"), { count: set.capsuleCount })}
+      </>
+    );
   }
   const setReadiness = set.knowledgePod?.setReadiness;
   const entries = setCountsEntries(counts, setReadiness);

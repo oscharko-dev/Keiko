@@ -331,12 +331,15 @@ function MoreRowsButton({
   showAll,
   onToggle,
   noun,
+  oneLabel,
   t,
 }: {
   readonly hiddenCount: number;
   readonly showAll: boolean;
   readonly onToggle: () => void;
   readonly noun: string;
+  /** The whole label for one hidden row: in German it agrees with the noun's gender. */
+  readonly oneLabel: LocalKnowledgeMessageKey;
   readonly t: I18nTranslate;
 }): ReactNode {
   if (!showAll && hiddenCount <= 0) return null;
@@ -344,7 +347,9 @@ function MoreRowsButton({
     <Button type="button" variant="ghost" onClick={onToggle}>
       {showAll
         ? t("localKnowledge.detail.rows.showFewer", { noun })
-        : t("localKnowledge.detail.rows.showMore", { count: hiddenCount, noun })}
+        : hiddenCount === 1
+          ? t(oneLabel)
+          : t("localKnowledge.detail.rows.showMore", { count: hiddenCount, noun })}
     </Button>
   );
 }
@@ -1588,6 +1593,7 @@ function HealthDiagnosticsSection({
           <MoreRowsButton
             hiddenCount={hiddenCount}
             noun={t("localKnowledge.detail.rows.diagnostics")}
+            oneLabel="localKnowledge.detail.rows.showMore.diagnostic"
             showAll={showAll}
             onToggle={() => setShowAll(!showAll)}
             t={t}
@@ -1751,6 +1757,7 @@ function IndexingJobsSection({ jobs }: { readonly jobs: readonly IndexingJobReco
           <MoreRowsButton
             hiddenCount={hiddenCount}
             noun={t("localKnowledge.detail.rows.jobs")}
+            oneLabel="localKnowledge.detail.rows.showMore.job"
             showAll={showAll}
             onToggle={() => setShowAll(!showAll)}
             t={t}
@@ -1874,7 +1881,7 @@ function LargeDocumentRow({
           count: progress.processedPages,
         })}
         {" · "}
-        {t("localKnowledge.detail.large.chunksEmbedded", {
+        {t(oneOr(progress.chunkCount, "localKnowledge.detail.large.chunksEmbedded"), {
           embedded: progress.embeddedChunkCount,
           chunks: progress.chunkCount,
         })}

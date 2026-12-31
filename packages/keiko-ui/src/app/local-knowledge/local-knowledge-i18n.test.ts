@@ -409,10 +409,20 @@ it.each(["en", "de"] as const)(
 // asked only for many files.
 describe("counted sentences have a singular form", () => {
   const counted =
-    /\{(?:count|documentCount)\} (?:documents|pods|Pods|passages|sources|chunks|pages)\b/u;
+    /\{(?:count|documentCount|total|chunks)\} (?:Knowledge )?(?:documents?|pods?|Pods?|passages?|sources?|chunks?|pages?)\b/u;
+  // Never one: the running summary needs two Pods, the limit is a constant, and the manual pod's
+  // line holds three counts in one abbreviated sentence.
+  const neverOne = new Set([
+    "localKnowledge.migration.summary.running",
+    "localKnowledge.set.validation.tooMany",
+    "localKnowledge.guidance.manualCounts",
+    // The documents bar and count are shown from two documents on.
+    "localKnowledge.pod.state.processingCount",
+  ]);
   const keys = Object.entries(EN_LOCAL_KNOWLEDGE_MESSAGES)
     .filter(([key, text]) => counted.test(text) && !/\.(?:one|other|many)$/u.test(key))
-    .map(([key]) => key);
+    .map(([key]) => key)
+    .filter((key) => !neverOne.has(key));
 
   it.each(keys)("%s", (key) => {
     expect(EN_LOCAL_KNOWLEDGE_MESSAGES).toHaveProperty([`${key}.one`]);

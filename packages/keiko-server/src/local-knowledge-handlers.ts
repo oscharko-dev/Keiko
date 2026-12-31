@@ -482,8 +482,9 @@ async function resolveIndexingProviderForCapsule(
 function forceReembedProviderForCapsule(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
+  correlationId: string | undefined,
 ): ModelProviderConfig | undefined {
-  return activeCentralEmbeddingProvider(currentGatewayConfig(deps), store, "manage");
+  return activeCentralEmbeddingProvider(currentGatewayConfig(deps), store, { correlationId });
 }
 
 async function verifiedForceReembedIdentity(
@@ -527,11 +528,12 @@ async function resolveFullReindexModel(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
   capsule: KnowledgeCapsule,
+  correlationId: string | undefined,
 ): Promise<ReindexProviderResolution> {
   // Read before the model is chosen and checked: a change of the active model that completes during the
   // check makes the choice outdated, and the run refuses it.
   const modelEpoch = readActiveCentralEmbeddingEpoch(store);
-  const provider = forceReembedProviderForCapsule(deps, store);
+  const provider = forceReembedProviderForCapsule(deps, store, correlationId);
   if (provider === undefined) {
     return {
       ok: false,
@@ -1765,6 +1767,10 @@ const CENTRAL_MODEL_ADOPTED_OPERATION = defineActivityLogOperation({
   proofIds: ["embedding-migration.model-adopted.line"],
 });
 
+export function centralModelDigest(modelId: string): string {
+  return createHash("sha256").update(modelId).digest("hex").slice(0, 16);
+}
+
 // Records the store's search model (#4821) and says so in the log when that changes what is stored.
 function adoptAndLogCentralEmbedding(
   store: KnowledgeStore,
@@ -1779,7 +1785,7 @@ function adoptAndLogCentralEmbedding(
       CENTRAL_MODEL_ADOPTED_OPERATION,
       { correlationId },
       {
-        modelIdDigest: createHash("sha256").update(active.modelId).digest("hex").slice(0, 16),
+        modelIdDigest: centralModelDigest(active.modelId),
         firstAdoption: before === undefined,
         completeness: "complete",
         loss: "none",
@@ -1789,23 +1795,31 @@ function adoptAndLogCentralEmbedding(
   return active;
 }
 
+/** A management operation may record the first search model; it names the request that did. */
+export interface ModelManagement {
+  readonly correlationId: string | undefined;
+}
+
 // Pod management records the initial model. Questions resolve exactly the same identity without
 // a write, even on an upgraded store. Configuration only names the target until cutover. If the
 // active endpoint is no longer configured, the target guard refuses the retired indexes.
 export function activeCentralEmbeddingProvider(
   config: GatewayConfig | undefined,
   store: KnowledgeStore,
-  purpose: "query" | "manage" = "query",
-  correlationId?: string,
+  management?: ModelManagement,
 ): ModelProviderConfig | undefined {
   const providers = configuredEmbeddingProviders(config);
   const [target] = providers;
   if (target === undefined) return undefined;
   const configured = { modelId: target.modelId, provider: embeddingProviderIdentity(target) };
   const active =
-    purpose === "manage"
-      ? adoptAndLogCentralEmbedding(store, configured, correlationIdOrUnknown(correlationId))
-      : resolveActiveCentralEmbedding(store, configured);
+    management === undefined
+      ? resolveActiveCentralEmbedding(store, configured)
+      : adoptAndLogCentralEmbedding(
+          store,
+          configured,
+          correlationIdOrUnknown(management.correlationId),
+        );
   return (
     providers.find(
       (provider) =>
@@ -1818,10 +1832,9 @@ export function activeCentralEmbeddingProvider(
 export function activeCentralEmbeddingModel(
   config: GatewayConfig | undefined,
   store: KnowledgeStore,
-  purpose: "query" | "manage" = "query",
-  correlationId?: string,
+  management?: ModelManagement,
 ): CentralEmbeddingModel | undefined {
-  const provider = activeCentralEmbeddingProvider(config, store, purpose, correlationId);
+  const provider = activeCentralEmbeddingProvider(config, store, management);
   if (provider === undefined) return undefined;
   return { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
 }
@@ -1845,10 +1858,11 @@ const ACTIVE_EMBEDDING_NOT_CONFIGURED =
 export function newPodEmbeddingProvider(
   config: GatewayConfig | undefined,
   store: KnowledgeStore,
+  correlationId: string | undefined,
 ):
   | { readonly ok: true; readonly provider: ModelProviderConfig }
   | { readonly ok: false; readonly result: RouteResult } {
-  const provider = activeCentralEmbeddingProvider(config, store, "manage");
+  const provider = activeCentralEmbeddingProvider(config, store, { correlationId });
   if (provider === undefined) return { ok: false, result: conflict(NO_EMBEDDING_FOR_NEW_PODS) };
   const active = readActiveCentralEmbedding(store);
   const bound =
@@ -1909,17 +1923,19 @@ export async function verifiedNewCapsuleEmbeddingIdentity(
 export async function resolveNewCapsuleEmbeddingIdentity(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
+  correlationId: string | undefined,
 ): Promise<
   | { readonly ok: true; readonly identity: KnowledgeCapsule["embeddingModelIdentity"] }
   | { readonly ok: false; readonly result: RouteResult }
 > {
   for (;;) {
-    const chosen = newPodEmbeddingProvider(currentGatewayConfig(deps), store);
+    const chosen = newPodEmbeddingProvider(currentGatewayConfig(deps), store, correlationId);
     if (!chosen.ok) return chosen;
     const verified = await verifiedNewCapsuleEmbeddingIdentity(deps, chosen.provider); // NOSONAR typescript:S9382 -- checked again only when the model changed meanwhile
     // The search model can change while the check runs. A pod created on the earlier model would be
     // refused by every question until it is processed again, so the new model is checked instead.
-    if (!verified.ok || !newPodModelChanged(deps, store, chosen.provider)) return verified;
+    if (!verified.ok || !newPodModelChanged(deps, store, chosen.provider, correlationId))
+      return verified;
   }
 }
 
@@ -1927,8 +1943,9 @@ function newPodModelChanged(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
   checked: ModelProviderConfig,
+  correlationId: string | undefined,
 ): boolean {
-  const now = newPodEmbeddingProvider(currentGatewayConfig(deps), store);
+  const now = newPodEmbeddingProvider(currentGatewayConfig(deps), store, correlationId);
   return (
     !now.ok ||
     now.provider.modelId !== checked.modelId ||
@@ -2205,6 +2222,7 @@ export async function resolveProcessingModel(
   store: KnowledgeStore,
   capsule: KnowledgeCapsule,
   purpose: keyof typeof NO_PROCESSING_MODEL_MESSAGES,
+  correlationId: string | undefined,
 ): Promise<ReindexProviderResolution> {
   const resolved = await resolveIndexingProviderForCapsule(deps, store, capsule);
   if (
@@ -2214,8 +2232,8 @@ export async function resolveProcessingModel(
   ) {
     return { ok: true, resolved };
   }
-  if (forceReembedProviderForCapsule(deps, store) !== undefined) {
-    return resolveFullReindexModel(deps, store, capsule);
+  if (forceReembedProviderForCapsule(deps, store, correlationId) !== undefined) {
+    return resolveFullReindexModel(deps, store, capsule, correlationId);
   }
   return {
     ok: false,
@@ -3209,7 +3227,11 @@ export async function handleCreateLocalKnowledgeCapsule(
     const input = parseCreateCapsuleInput(await readJsonObject(ctx.req, ctx.correlationId));
     const env = openStoreForDeps(deps);
     try {
-      const chosen = newPodEmbeddingProvider(currentGatewayConfig(deps), env.store);
+      const chosen = newPodEmbeddingProvider(
+        currentGatewayConfig(deps),
+        env.store,
+        ctx.correlationId,
+      );
       if (!chosen.ok) return chosen.result;
       const provider = chosen.provider;
       const capsuleId = randomUUID() as KnowledgeCapsule["id"];
@@ -3848,7 +3870,13 @@ export async function handleStartLocalKnowledgeCapsuleIndexing(
     try {
       const { capsule, refusal } = indexableCapsule(env.store, capsuleId, log);
       if (capsule === undefined) return refusal;
-      const model = await resolveProcessingModel(deps, env.store, capsule, "indexing");
+      const model = await resolveProcessingModel(
+        deps,
+        env.store,
+        capsule,
+        "indexing",
+        ctx.correlationId,
+      );
       if (!model.ok) {
         return refuseIndexingStart(log, model.reason, processingModelConflict(model));
       }
@@ -4732,8 +4760,8 @@ async function reindexAdmittedCapsule(
   const force = isForcedReindex(request);
   // A forced run embeds everything again, so only it may move the pod to another model.
   const provider: ReindexProviderResolution = await (force
-    ? resolveFullReindexModel(deps, store, capsule)
-    : resolveProcessingModel(deps, store, capsule, "refreshing"));
+    ? resolveFullReindexModel(deps, store, capsule, ctx.correlationId)
+    : resolveProcessingModel(deps, store, capsule, "refreshing", ctx.correlationId));
   if (!provider.ok) {
     const log = indexingRouteLog(capsule.id, ctx.correlationId);
     return refuseIndexingStart(log, provider.reason, processingModelConflict(provider));

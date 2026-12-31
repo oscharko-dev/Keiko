@@ -1762,7 +1762,7 @@ its lines under its own correlation and names the start as `parentCorrelationId`
 has failed or Keiko has restarted. The timeline of the start therefore holds these lines too. The link
 is missing when the start had no known correlation, when it is the same as the request's own, or
 when the change was recorded before the record kept it. `embedding-migration.started` counts the person's choices
-(`reindexPodCount`, `deletePodCount`, `leavePodCount`). `embedding-migration.pod-started` names, by its digest, the pod whose passages are being embedded now; `joinedDuringRun` marks a pod created while the change ran. `embedding-migration.pod-settled` records
+(`reindexPodCount`, `deletePodCount`, `leavePodCount`). `embedding-migration.pod-started` names, by its digest, the pod whose passages are being embedded now; `joinedDuringRun` marks a pod that was added while this run was already working; a resumed run counts the pods it found when it began. `embedding-migration.model-adopted` records, by the digest of the model, that Keiko stored a search model: `firstAdoption` is true when none was stored before, and false when a store without indexed pods or an open change followed the configuration to another model. It carries the correlation of the request or sync job that caused it; a background repair has none. `embedding-migration.pod-settled` records
 each re-embedded pod's closed `podState` with its `chunkCount` and `embeddedCount`, and a failed pod's
 `podErrorKind`. Adapter codes outside the registered set become `unknown`. `embedding-migration.round` records the one-based `round` and `reopenedPodCount`.
 The final round fails changed pods and reopens zero. `embedding-migration.waiting` names, by its digest, a pod whose documents are being

@@ -230,16 +230,22 @@ function tempWorkspace(): string {
   return tmp;
 }
 
+const CREATE_CORRELATION = "corr-first-pod";
+
 async function indexedPod(
   deps: UiHandlerDeps,
   tmp: string,
   name: string,
   text = `# ${name}\n\nThe ${name} termination period.\n`,
+  correlationId?: string,
 ): Promise<string> {
   const docsRoot = join(tmp, `docs-${name}`);
   mkdirSync(docsRoot, { recursive: true });
   writeFileSync(join(docsRoot, "note.md"), text);
-  const created = await handleCreateLocalKnowledgeCapsule(ctx("POST", { displayName: name }), deps);
+  const created = await handleCreateLocalKnowledgeCapsule(
+    ctx("POST", { displayName: name }, correlationId),
+    deps,
+  );
   const capsuleId = (created.body as { readonly capsule: { readonly id: string } }).capsule.id;
   const store = openKnowledgeStore({ dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }) });
   addSourceToCapsule(store, capsuleId as KnowledgeCapsuleId, {
@@ -581,7 +587,7 @@ describe("central embedding-model migration routes (#4821)", () => {
   it("reads migration counts in a bounded number of queries across pods", async () => {
     const tmp = tempWorkspace();
     const deps = depsFor(tmp, OLD_MODEL);
-    await indexedPod(deps, tmp, "alpha");
+    await indexedPod(deps, tmp, "alpha", undefined, CREATE_CORRELATION);
     await indexedPod(deps, tmp, "beta");
     inStore(tmp, (store) => {
       const statements = vi.spyOn(store._internal.db, "prepare");
@@ -921,7 +927,7 @@ describe("central embedding-model migration routes (#4821)", () => {
     const tmp = tempWorkspace();
     const deps = depsFor(tmp, OLD_MODEL);
     const sink = capture();
-    await indexedPod(deps, tmp, "alpha");
+    await indexedPod(deps, tmp, "alpha", undefined, CREATE_CORRELATION);
     await indexedPod(deps, tmp, "beta");
 
     const adopted = sink.events.filter((line) => line.op === "embedding-migration.model-adopted");
@@ -932,6 +938,8 @@ describe("central embedding-model migration routes (#4821)", () => {
         formatActivityLogProofLine(adopted[0] as ServerLogEvent),
       ),
     ).toMatchObject({ firstAdoption: true });
+    // The line joins the request that made the store take the model.
+    expect(adopted[0]?.correlationId).toBe(CREATE_CORRELATION);
   });
 
   it("re-embeds the chosen pods, cuts over at once and leaves the kept pod on its old model", async () => {
@@ -1507,6 +1515,7 @@ describe("central embedding-model migration routes (#4821)", () => {
         return true;
       },
     });
+    const sink = capture();
     const started = await handleStartEmbeddingMigration(
       ctx("POST", {
         ...(await confirmedTarget(tmp)),
@@ -1521,6 +1530,11 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(submitted.filter((text) => text.includes("beta"))).toHaveLength(1);
     expect(podModel(tmp, first)).toBe(NEW_MODEL);
     expect(podModel(tmp, String(late))).toBe(NEW_MODEL);
+    // The log tells the late pod from the one the run started with.
+    const joined = sink.events
+      .filter((line) => line.op === "embedding-migration.pod-started")
+      .map((line) => line.extra?.joinedDuringRun);
+    expect(joined).toEqual([false, true]);
   });
 
   it("retries a Pod changed during its own provider request and cuts over both Pods", async () => {

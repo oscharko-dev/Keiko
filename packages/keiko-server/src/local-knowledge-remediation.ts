@@ -120,7 +120,9 @@ async function resolveProviderForCapsule(
   store: KnowledgeStore,
   capsule: KnowledgeCapsule,
 ): Promise<ResolvedProvider | "search-model-change-open" | undefined> {
-  const provider = activeCentralEmbeddingProvider(options.currentConfig(), store, "manage");
+  const provider = activeCentralEmbeddingProvider(options.currentConfig(), store, {
+    correlationId: undefined,
+  });
   const identity =
     provider === undefined ? undefined : await probeProvider(options, provider, capsule);
   if (provider === undefined || identity === undefined) {

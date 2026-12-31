@@ -869,6 +869,7 @@ async function approveSyncStart(
     {
       credential,
       ...syncStart,
+      correlationId: entry.approval.correlationId,
       governance: {
         disposition: "review-required",
         reasonCode: entry.approval.reviewReason,

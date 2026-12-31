@@ -70,6 +70,7 @@ import {
   activeCentralEmbeddingModel,
   capsuleLogDigest,
   centralEmbeddingModel,
+  centralModelDigest,
   configuredEmbeddingProviders,
   localKnowledgeEmbeddingAdapterForProvider,
   openStoreForDeps,
@@ -294,10 +295,6 @@ const MIGRATION_RUN_FAILED_OPERATION = defineActivityLogOperation({
 });
 
 const BODY_FREE = { completeness: "complete", loss: "none" } as const;
-
-function modelDigest(modelId: string): string {
-  return createHash("sha256").update(modelId).digest("hex").slice(0, 16);
-}
 
 // The correlation of a line about a change. A request that ends or settles a change it did not start
 // names the start as its parent, so the timeline of the start holds that line too. A start that is
@@ -621,7 +618,7 @@ function cutOver(
       MIGRATION_CUT_OVER_OPERATION,
       changeCorrelation(correlationId, startCorrelationId),
       {
-        activeModelDigest: modelDigest(result.active.modelId),
+        activeModelDigest: centralModelDigest(result.active.modelId),
         movedPodCount: result.movedPodCount,
         leftPodCount: result.leftPodCount,
         ...BODY_FREE,
@@ -999,7 +996,7 @@ export function embeddingMigrationStatus(
 }
 
 function targetRevision(target: CentralEmbeddingModel): string {
-  return modelDigest(JSON.stringify([target.modelId, target.provider]));
+  return centralModelDigest(JSON.stringify([target.modelId, target.provider]));
 }
 
 export async function handleGetEmbeddingMigration(
@@ -1097,7 +1094,7 @@ function logStarted(
       MIGRATION_STARTED_OPERATION,
       { correlationId },
       {
-        targetModelDigest: modelDigest(targetModelId),
+        targetModelDigest: centralModelDigest(targetModelId),
         reindexPodCount: countOf("reindex"),
         deletePodCount: countOf("delete"),
         leavePodCount: countOf("leave"),
@@ -1261,7 +1258,7 @@ async function startMigration(
     logStarted(correlationId, checked.provider.modelId, choices);
     const { identity } = verified;
     // Pin the original model before a confirmed choice can change which model most Pods use.
-    activeCentralEmbeddingModel(currentGatewayConfig(deps), env.store, "manage", correlationId);
+    activeCentralEmbeddingModel(currentGatewayConfig(deps), env.store, { correlationId });
     const notDeleted = applyChoices(
       deps,
       correlationId,
