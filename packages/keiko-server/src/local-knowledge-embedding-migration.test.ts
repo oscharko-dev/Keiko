@@ -694,9 +694,11 @@ describe("central embedding-model migration routes (#4821)", () => {
       onlyNew,
     );
     const store = openKnowledgeStore({ dbPath: dbPathOf(tmp) });
-    const bound = await resolveNewCapsuleEmbeddingIdentity(onlyNew, store).finally(() => {
-      store.close();
-    });
+    const bound = await resolveNewCapsuleEmbeddingIdentity(onlyNew, store, undefined).finally(
+      () => {
+        store.close();
+      },
+    );
 
     expect(created.status).toBe(409);
     expect(bound.ok).toBe(false);
@@ -721,7 +723,7 @@ describe("central embedding-model migration routes (#4821)", () => {
       },
     };
     const store = openKnowledgeStore({ dbPath: dbPathOf(tmp) });
-    const bound = await resolveNewCapsuleEmbeddingIdentity(deps, store).finally(() => {
+    const bound = await resolveNewCapsuleEmbeddingIdentity(deps, store, undefined).finally(() => {
       store.close();
     });
 

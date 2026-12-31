@@ -1070,7 +1070,7 @@ async function bindNewPodEmbedding(
 ): ReturnType<typeof resolveNewCapsuleEmbeddingIdentity> {
   const env = openStoreForDeps(deps);
   try {
-    return await resolveNewCapsuleEmbeddingIdentity(deps, env.store);
+    return await resolveNewCapsuleEmbeddingIdentity(deps, env.store, undefined);
   } finally {
     env.close();
   }
