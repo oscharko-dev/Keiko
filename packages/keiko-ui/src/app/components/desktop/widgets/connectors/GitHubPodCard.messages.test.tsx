@@ -63,3 +63,14 @@ it.each([
   );
   expect(screen.getByRole(role)).toHaveTextContent("Alpha: The token was replaced in part.");
 });
+
+it("shows a quiet message without the Pod's name in its words", () => {
+  render(
+    <ConnectorMessage tone="hint" subject="Alpha">
+      No connection yet.
+    </ConnectorMessage>,
+  );
+  expect(screen.getByRole("region", { name: "Alpha: No connection yet." })).toHaveTextContent(
+    /^No connection yet\.$/u,
+  );
+});

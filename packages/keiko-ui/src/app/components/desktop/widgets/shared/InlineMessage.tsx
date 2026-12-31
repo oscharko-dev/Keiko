@@ -36,7 +36,8 @@ interface InlineMessageProps extends Omit<
   readonly announce?: boolean | "now";
   /**
    * Whose message it is, said before the title when it is announced. An announcement reads the words
-   * alone, so where the same ones can stand on several cards the name goes with them.
+   * alone, so where the same ones can stand on several cards the name goes with them. A title that
+   * heads a panel keeps its own name and takes none.
    */
   readonly spokenSubject?: string | undefined;
   /** Only a notice the person may close has one (design-system/messages.html#notices). */
