@@ -2928,7 +2928,7 @@ jobs:
         if: runner.os == 'Windows' && matrix.leg == 'full'
         shell: pwsh
         run: |
-          $report = Join-Path $env:RUNNER_TEMP 'owner-private-windows.json'
+          $report = Join-Path $env:GITHUB_WORKSPACE 'owner-private-windows.json'
           $cases = 'the Windows owner-private check through an injected inspection|refuses a named pipe without connecting to its server'
           node node_modules/vitest/vitest.mjs run packages/keiko-server/src/ownerPrivateStateFile.test.ts -t $cases --reporter=default --reporter=json --outputFile="$report"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
