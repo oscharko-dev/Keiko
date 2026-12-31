@@ -81,6 +81,9 @@ export interface RegistryOutcome {
   readonly failure?: RegistryCheckFailure;
   readonly httpStatus?: number;
   readonly sourceCause?: PackageSourceCause;
+  // Presence only, never the address or the path: what the registry read had to go through.
+  readonly proxyConfigured?: boolean;
+  readonly customCaConfigured?: boolean;
 }
 
 export interface GitHubReleaseOutcome {
@@ -381,6 +384,16 @@ async function readLatestTag(
     readonly "dist-tags"?: NpmDistTags;
   } | null;
   return { response: packument, latest: json?.["dist-tags"]?.latest };
+}
+
+export function registryRouteFlags(
+  deps: UiHandlerDeps,
+): Pick<RegistryOutcome, "proxyConfigured" | "customCaConfigured"> {
+  const egress = currentGatewayEgressConfig(deps);
+  return {
+    proxyConfigured: egress?.httpsProxy !== undefined || egress?.httpProxy !== undefined,
+    customCaConfigured: egress?.caBundlePath !== undefined,
+  };
 }
 
 export async function fetchRegistryLatestVersion(

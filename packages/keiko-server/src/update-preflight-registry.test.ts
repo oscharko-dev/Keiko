@@ -5,6 +5,7 @@ import type { UiHandlerDeps } from "./deps.js";
 import {
   fetchGitHubRelease,
   fetchRegistryLatestVersion,
+  registryRouteFlags,
   validateGitHubRelease,
 } from "./update-preflight-registry.js";
 
@@ -144,4 +145,17 @@ describe("what a failed update check leaves in the Activity Log", () => {
     );
     expect(activityLogLossCounters()["port-unwired"]).toBe(unwired);
   });
+});
+
+it("says whether the registry read has a proxy or a company CA, never which (FU-1219-05.2)", () => {
+  const flags = (env: Record<string, string>): ReturnType<typeof registryRouteFlags> =>
+    registryRouteFlags({ env } as unknown as UiHandlerDeps);
+
+  expect(flags({})).toEqual({ proxyConfigured: false, customCaConfigured: false });
+  expect(
+    flags({
+      HTTPS_PROXY: "http://proxy.example.test:3128",
+      KEIKO_CA_BUNDLE_PATH: "/etc/corp/ca.pem",
+    }),
+  ).toEqual({ proxyConfigured: true, customCaConfigured: true });
 });

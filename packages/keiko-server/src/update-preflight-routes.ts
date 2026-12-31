@@ -21,6 +21,7 @@ import {
   compareSemver,
   fallbackReleaseFromImpact,
   fetchGitHubRelease,
+  registryRouteFlags,
   fetchRegistryLatestVersion,
   type RegistryOutcome,
 } from "./update-preflight-registry.js";
@@ -272,7 +273,7 @@ async function checkedRegistry(
     compareSemver(registry.latestVersion, currentVersion) > 0;
   recordRegistryCheck(
     deps.activityLog,
-    registry,
+    { ...registry, ...registryRouteFlags(deps) },
     updateAvailable,
     Math.round(performance.now() - startedAt),
     correlationId,

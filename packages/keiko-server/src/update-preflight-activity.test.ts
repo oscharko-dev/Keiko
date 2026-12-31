@@ -357,9 +357,20 @@ it("records which calm notice a refused source leads to (#4931)", () => {
 
 it("records a usable registry check at info without a failure", () => {
   const { events, sink } = capture();
-  recordRegistryCheck(sink, { status: "ok", latestVersion: "9.9.9" }, true, 40, "registry-ok");
+  recordRegistryCheck(
+    sink,
+    { status: "ok", latestVersion: "9.9.9", proxyConfigured: true, customCaConfigured: false },
+    true,
+    40,
+    "registry-ok",
+  );
   expect(events[0]).toMatchObject({ op: "update.registry.checked", level: "info" });
-  expect(events[0]?.extra).toMatchObject({ status: "ok", updateAvailable: true });
+  expect(events[0]?.extra).toMatchObject({
+    status: "ok",
+    updateAvailable: true,
+    proxyConfigured: true,
+    customCaConfigured: false,
+  });
   expect(events[0]?.extra).not.toHaveProperty("failure");
   expect(JSON.stringify(events[0])).not.toContain("9.9.9");
 });
