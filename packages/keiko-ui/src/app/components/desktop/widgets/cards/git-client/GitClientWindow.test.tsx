@@ -4545,7 +4545,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
           gitClientOperation: {
             operation: "status-read",
             outcome: "retry-failed",
-            reason: "git-error",
+            reason,
           },
         },
       ]);

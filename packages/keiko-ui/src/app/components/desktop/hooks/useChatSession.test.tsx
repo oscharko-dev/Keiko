@@ -13368,6 +13368,23 @@ describe("actual model selection lifecycle evidence", () => {
     );
   });
 
+  it("records one replacement when the model list is empty once and then back", async () => {
+    const diagnostic = vi.fn();
+    setClientDiagnosticWriter(diagnostic);
+    const listed = [model(), model({ id: "chat-b" })];
+    // A chat without a stored model: the window elects one, and that election is the replacement.
+    const { selectedModel: _none, ...unnamed } = chat();
+    const { result } = await mountSelectionReview(listed, [unnamed as Chat]);
+    const elected = result.current.selectedModel;
+    await adoptReviewCatalog([]);
+    await adoptReviewCatalog(listed);
+    expect(result.current.selectedModel).toBe(elected);
+    const fallbacks = diagnostic.mock.calls.filter(([, meta]) =>
+      JSON.stringify(meta).includes('"outcome":"fallback"'),
+    );
+    expect(fallbacks).toHaveLength(1);
+  });
+
   it("seeds the background baseline from an actual foreground adoption", async () => {
     const updated = vi.fn();
     window.addEventListener("keiko:gateway-model-catalog-updated", updated);

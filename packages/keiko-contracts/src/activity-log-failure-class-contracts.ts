@@ -2732,6 +2732,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       // of the same mutation, on the run's own correlation. So is how its inspection read a file
       // that starts with a UTF-8 byte order mark (2026-11-06).
       state: [
+        "coding-runtime.change-review.observed",
         "coding-runtime.editor-review.decided",
         "editor.agent.changeset-byte-order-mark",
         "editor.agent.changeset-cleanup",
@@ -2744,6 +2745,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       loss: [],
     },
     requiredCausalOperations: [
+      "coding-runtime.change-review.observed",
       "coding-runtime.edit.refused",
       "coding-runtime.editor-mutation.settled",
       "coding-runtime.editor-review.decided",
@@ -2754,6 +2756,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     ],
     requiredLossOperations: [],
     requiredProofOperations: [
+      "coding-runtime.change-review.observed",
       "coding-runtime.edit.refused",
       "coding-runtime.editor-mutation.settled",
       "coding-runtime.editor-review.decided",
@@ -2764,6 +2767,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [
+      "coding-runtime.change-review.observed",
       "coding-runtime.editor-mutation.settled",
       "coding-runtime.editor-review.decided",
       "editor.agent.changeset-byte-order-mark",

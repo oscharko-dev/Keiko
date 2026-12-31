@@ -1371,31 +1371,37 @@ describe("POST /api/diagnostics/client", () => {
   // A resolved (HTTP 200) unavailable response's closed reason travels only alongside retry-failed,
   // and only reaches `client.diagnostic` — never the routine `client.git-operation.settled` above
   // (PR #3625 review, GitClientWindow.tsx finding).
-  it("preserves the closed unavailable reason on a resolved retry-failed settlement", async () => {
-    const sink = captureServerLog();
-    const body = JSON.stringify({
-      message: "git-client: manual status-read retry-failed (unavailable)",
-      clientTs: CLIENT_TS,
-      correlationId: "ui_git-retry-0004",
-      errorKind: "unavailable",
-      kind: "other",
-      gitClientOperation: {
-        operation: "status-read",
-        outcome: "retry-failed",
-        reason: "git-error",
-      },
-    });
+  it.each(["git-error", "timeout"])(
+    "preserves the closed retry-failed reason %s",
+    async (reason) => {
+      const sink = captureServerLog();
+      const body = JSON.stringify({
+        message: "git-client: manual status-read retry-failed (unavailable)",
+        clientTs: CLIENT_TS,
+        correlationId: "ui_git-retry-0004",
+        errorKind: "unavailable",
+        kind: "other",
+        gitClientOperation: {
+          operation: "status-read",
+          outcome: "retry-failed",
+          reason,
+        },
+      });
 
-    expect(await handleClientDiagnosticIngest(context(body))).toEqual({ status: 204, body: null });
-    expect(clientDiagnosticLine(sink)).toMatchObject({
-      op: "client.diagnostic",
-      correlationId: "ui_git-retry-0004",
-      errorKind: "unavailable",
-      gitClientOperation: "status-read",
-      gitClientOperationOutcome: "retry-failed",
-      gitClientOperationReason: "git-error",
-    });
-  });
+      expect(await handleClientDiagnosticIngest(context(body))).toEqual({
+        status: 204,
+        body: null,
+      });
+      expect(clientDiagnosticLine(sink)).toMatchObject({
+        op: "client.diagnostic",
+        correlationId: "ui_git-retry-0004",
+        errorKind: "unavailable",
+        gitClientOperation: "status-read",
+        gitClientOperationOutcome: "retry-failed",
+        gitClientOperationReason: reason,
+      });
+    },
+  );
 
   // #4616: the closed refusal of a failed repository addition reaches the failure line, never the
   // address, the path or the server's sentence.

@@ -49,7 +49,7 @@ import {
 } from "./support-report-policy.js";
 import { MAX_SUPPORT_REPORT_BYTES } from "./support-report.js";
 import { isInPlaceWorkspaceId } from "./task-workspace-primitives.js";
-import { isGitWireUnavailableReason, type GitWireUnavailableReason } from "./git-repository.js";
+import { isGitReadUnavailableReason, type GitReadUnavailableReason } from "./git-repository.js";
 import { SELECTED_SCOPE_KINDS } from "./connected-context.js";
 import type { ChatConnectedScope } from "./bff-wire.js";
 
@@ -2136,7 +2136,7 @@ export interface ClientDiagnosticGitClientOperation {
   // response gave for the read that failed, so a git-error retry failure is distinguishable from a
   // thrown/rejected one without the report ever carrying a message (PR #3625 review,
   // GitClientWindow.tsx finding). Never present on a discard, a recovery, or a superseded retry.
-  readonly reason?: GitWireUnavailableReason | undefined;
+  readonly reason?: GitReadUnavailableReason | undefined;
 }
 
 function isRepositoryAdditionOperation(operation: string): boolean {
@@ -2184,7 +2184,7 @@ export function isClientDiagnosticGitClientOperation(
   ) {
     return false;
   }
-  if (!isOptional(value.reason, isGitWireUnavailableReason)) return false;
+  if (!isOptional(value.reason, isGitReadUnavailableReason)) return false;
   return value.reason === undefined || value.outcome === "retry-failed";
 }
 

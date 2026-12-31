@@ -563,6 +563,7 @@ const CLIENT_DIAGNOSTIC_OPERATION = defineActivityLogOperation({
         "unknown",
         "unsafe-repository",
         "git-error",
+        "timeout",
       ],
     },
     // Only ever alongside a failed repository addition: the closed refusal it met (#4616).

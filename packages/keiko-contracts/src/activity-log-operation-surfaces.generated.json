@@ -181,6 +181,7 @@
   "coding-runtime.authority.mint-failed": "tools-workflows",
   "coding-runtime.authority.minted": "tools-workflows",
   "coding-runtime.authority.revalidation-refused": "tools-workflows",
+  "coding-runtime.change-review.observed": "tools-workflows",
   "coding-runtime.commands.listed": "tools-workflows",
   "coding-runtime.compaction": "tools-workflows",
   "coding-runtime.context-usage.observed": "tools-workflows",

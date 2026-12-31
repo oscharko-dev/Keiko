@@ -22,8 +22,8 @@ import type {
   ClientGitRetryOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
-  isGitWireUnavailableReason,
-  type GitWireUnavailableReason,
+  isGitReadUnavailableReason,
+  type GitReadUnavailableReason,
 } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import type { ActivityLogErrorKind } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
@@ -93,11 +93,10 @@ function readFailure(
   return { errorKind: bffRequestErrorKind(error), errorEvidence: clientErrorEvidence(error) };
 }
 
-// The closed reason an unavailable answer carries, never trusted onto the wire unchecked. A
-// timeout keeps the coarse process class: the correlated git.process.failed line has the deadline.
-function closedReason(reason: string | undefined): GitWireUnavailableReason | undefined {
-  if (reason === "timeout") return "git-error";
-  return isGitWireUnavailableReason(reason) ? reason : undefined;
+// The closed reason an unavailable answer carries, never trusted onto the wire unchecked. A spent
+// deadline keeps its own name, apart from a Git process that failed.
+function closedReason(reason: string | undefined): GitReadUnavailableReason | undefined {
+  return isGitReadUnavailableReason(reason) ? reason : undefined;
 }
 
 /** Automatic reads have no retry lifecycle. Report only the failed request, with no repository data. */
@@ -124,7 +123,7 @@ export function beginGitReadRetry(operation: ClientGitRetryOperation): GitReadRe
   const settle = (
     outcome: "retry-recovered" | "retry-failed" | "retry-superseded",
     error?: unknown,
-    reason?: GitWireUnavailableReason,
+    reason?: GitReadUnavailableReason,
   ): void => {
     reportGitClientOperationDiagnostic(
       `git-client: manual ${operation} ${outcome}`,

@@ -530,16 +530,19 @@ export function codingRunExecutes(run: RunEnd | undefined): boolean {
 const openQuestions = new Map<string, Set<string>>();
 const MAX_RUNS_WITH_OPEN_QUESTIONS = 256;
 
-export function noteRunQuestion(runId: string, callId: string, open: boolean): void {
+/** Returns whether this opened or closed the question, so a repeated report is told apart. */
+export function noteRunQuestion(runId: string, callId: string, open: boolean): boolean {
   const calls = openQuestions.get(runId) ?? new Set<string>();
+  const changed = calls.has(callId) !== open;
   if (open) calls.add(callId);
   else calls.delete(callId);
   openQuestions.delete(runId);
-  if (calls.size === 0) return;
+  if (calls.size === 0) return changed;
   openQuestions.set(runId, calls);
   const oldest = openQuestions.keys().next();
   if (openQuestions.size > MAX_RUNS_WITH_OPEN_QUESTIONS && oldest.done !== true)
     openQuestions.delete(oldest.value);
+  return changed;
 }
 
 const CHILD_QUESTION_PREFIX = "child:";

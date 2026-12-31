@@ -119,6 +119,38 @@ describe("a change between the approval and the remote effect", () => {
     GIT_FIXTURE_TIMEOUT_MS,
   );
 
+  it.each([
+    ["the checkout", "remote-drift"],
+    ["the approval's lifetime", "approval-invalid"],
+    ["the authority", undefined],
+  ] as const)(
+    "tells the target check that %s holds it back: %s",
+    async (changed, heldBack) => {
+      let context = fixture.context;
+      const seen: (string | undefined)[] = [];
+      const { resolveTarget } = fixture.options;
+      const service = new DraftDeliveryController({
+        ...fixture.options,
+        context: (): DraftDeliveryRunContext => context,
+        resolveTarget: async (target): ReturnType<typeof resolveTarget> => {
+          const resolved = await resolveTarget(target);
+          if (target.heldBackBy !== undefined) seen.push(target.heldBackBy());
+          return resolved;
+        },
+      });
+      const proposal = await service.proposePush();
+      duringExecutionRead(1, () => {
+        if (changed === "the checkout") context = { ...context, headRef: "feature/other" };
+        else if (changed === "the authority") fixture.live = false;
+        else fixture.now += 24 * 60 * 60 * 1000;
+      });
+      await execute(proposal, service);
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.at(-1)).toBe(heldBack);
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
   it(
     "never pushes when the target drifts at the check inside the push",
     async () => {

@@ -13352,11 +13352,11 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
         expect(screen.getByText(HINT)).toBeInTheDocument();
         expect(adoptedModels(liveActions)).toEqual([]);
-        const outcomes = writer.mock.calls
-          .map(([, meta]) => meta?.stageReport?.modelCatalog)
-          .filter((catalog) => catalog?.selectionProvenance !== undefined);
-        resetClientDiagnosticWriter();
-        expect(outcomes).toEqual([
+        const outcomes = (): readonly unknown[] =>
+          writer.mock.calls
+            .map(([, meta]) => meta?.stageReport?.modelCatalog)
+            .filter((catalog) => catalog?.selectionProvenance !== undefined);
+        expect(outcomes()).toEqual([
           expect.objectContaining({ outcome: "refused", selectionProvenance: "human" }),
         ]);
         // The window's own first read is answered before the model comes back.
@@ -13370,6 +13370,11 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
         expect(adoptedModels(liveActions)).toEqual(["model-b"]);
         expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+        // The log says the choice came back, as the person's own and not as a fallback.
+        expect(outcomes().slice(1)).toEqual([
+          expect.objectContaining({ outcome: "restored", selectionProvenance: "human" }),
+        ]);
+        resetClientDiagnosticWriter();
       });
 
       it("offers no pick while the composer holds another task's draft", async () => {
@@ -13515,6 +13520,11 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         expect(outcomes).toEqual([
           expect.objectContaining({
             outcome: "refused",
+            selectionProvenance: "human",
+            selectionDigest: sha256Hex("model-b"),
+          }),
+          expect.objectContaining({
+            outcome: "restored",
             selectionProvenance: "human",
             selectionDigest: sha256Hex("model-b"),
           }),

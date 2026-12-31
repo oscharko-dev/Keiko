@@ -3367,7 +3367,10 @@ function useSessionSelectionEvidence(state: SessionState): void {
   useEffect(() => {
     if (state.catalogCorrelationId === undefined) return;
     const next = selectionEvidenceState(state);
-    if (previous.current?.key === next.key) return;
+    // A list empty for once selects nothing and replaces nothing: the last decision stays the one a
+    // returning list is compared with, so its replacement is not recorded twice.
+    const nothingToDecide = state.models.length === 0 && !next.held;
+    if (nothingToDecide || previous.current?.key === next.key) return;
     const outcome = selectionEvidenceOutcome(previous.current, next);
     previous.current = next;
     if (outcome !== undefined) reportSessionSelection(state, outcome);

@@ -28,6 +28,11 @@ export interface DraftDeliveryRunContext extends VerifiedCommitRunContext {
   readonly workspaceId: string;
   /** Absent for an issue-free run, which delivers by pushing its own task branch (ADR-0085 D1b). */
   readonly issueBinding?: CodingWorkbenchIssueBinding;
+  /**
+   * Why `stillAuthorized` answers false while the run keeps its authority: an effect's dispatch
+   * context also folds the checkout and the approval into it. Evidence only, never a permission.
+   */
+  readonly heldBackBy?: () => "remote-drift" | "approval-invalid" | undefined;
 }
 
 /** A run context whose accepted issue exists: the only one that resolves a GitHub target or opens a PR. */

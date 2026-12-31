@@ -184,6 +184,7 @@ const GIT_DRAFT_TARGET_RESOLVED_OPERATION = defineActivityLogOperation({
         "completed",
         "issue-drift",
         "remote-drift",
+        "approval-invalid",
         "provider-failed",
         "authority-denied",
         "github-access-required",
@@ -220,7 +221,18 @@ const GIT_DRAFT_TARGET_RESOLVED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-function targetResolutionErrorKind(reason: TargetFailure["reason"]): ActivityLogErrorKind {
+// The factory sees one folded authority predicate. A target refused because the checkout changed or
+// the approval ended names that cause, as the delivery does, and not withdrawn authority.
+function loggedTargetReason(
+  context: DraftDeliveryRunContext,
+  reason: TargetFailure["reason"],
+): TargetFailure["reason"] | "approval-invalid" {
+  return reason === "authority-denied" ? (context.heldBackBy?.() ?? reason) : reason;
+}
+
+function targetResolutionErrorKind(
+  reason: ReturnType<typeof loggedTargetReason>,
+): ActivityLogErrorKind {
   if (
     reason === "authority-denied" ||
     reason === "github-access-required" ||
@@ -1046,23 +1058,23 @@ class DraftDeliveryFactory {
     result: DraftDeliveryTargetResolution | DraftBranchTargetResolution,
     error?: unknown,
   ): void {
+    const refused = result.ok ? undefined : loggedTargetReason(context, result.reason);
     this.log.write(
       activityLogEvent(
         GIT_DRAFT_TARGET_RESOLVED_OPERATION,
         {
           correlationId: context.correlationId,
-          level: result.ok ? "info" : "warn",
-          ...(result.ok
+          level: refused === undefined ? "info" : "warn",
+          ...(refused === undefined
             ? {}
             : {
-                errorKind:
-                  error === undefined ? targetResolutionErrorKind(result.reason) : "internal",
+                errorKind: error === undefined ? targetResolutionErrorKind(refused) : "internal",
               }),
         },
         {
           runId: context.runId,
           state: result.ok ? "ready" : "blocked",
-          reason: result.ok ? "completed" : result.reason,
+          reason: refused ?? "completed",
           ...(isIssueBoundContext(context)
             ? { issueBindingDigest: context.issueBinding.bindingDigest }
             : {}),

@@ -75,12 +75,16 @@ function liveAttempt(effect: EffectContext): boolean {
   );
 }
 
+// What ends an attempt whose run keeps its authority.
+function attemptEndedBy(effect: EffectContext): "remote-drift" | "approval-invalid" | undefined {
+  if (!currentCheckout(effect)) return "remote-drift";
+  return liveAttempt(effect) ? undefined : "approval-invalid";
+}
+
 function assertCurrentAttempt(effect: EffectContext, cause?: unknown): void {
   assertDraftAuthority(effect.context, cause);
-  if (!currentCheckout(effect))
-    throw new DraftDeliveryFailure("remote-drift", undefined, { cause });
-  if (!liveAttempt(effect))
-    throw new DraftDeliveryFailure("approval-invalid", undefined, { cause });
+  const ended = attemptEndedBy(effect);
+  if (ended !== undefined) throw new DraftDeliveryFailure(ended, undefined, { cause });
 }
 
 // The one context an effect checks and dispatches with. The push address is proven for this exact
@@ -88,13 +92,11 @@ function assertCurrentAttempt(effect: EffectContext, cause?: unknown): void {
 // same object must reach `assertBeforeEffect` and the seams.
 function dispatchContext(effect: EffectContext): DraftDeliveryRunContext {
   const { context } = effect;
+  const authorized = (): boolean => context.stillAuthorized() && context.signal?.aborted !== true;
   return {
     ...context,
-    stillAuthorized: () =>
-      context.stillAuthorized() &&
-      context.signal?.aborted !== true &&
-      currentCheckout(effect) &&
-      liveAttempt(effect),
+    stillAuthorized: () => authorized() && attemptEndedBy(effect) === undefined,
+    heldBackBy: () => (authorized() ? attemptEndedBy(effect) : undefined),
   };
 }
 // An issue-bound run re-reads the frozen issue, the canonical repository and the remote head. An

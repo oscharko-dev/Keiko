@@ -2699,24 +2699,32 @@ interface WorkbenchCatalogEvidenceState {
   readonly catalogDigest: string;
   readonly selectionDigest: string | undefined;
   readonly held: boolean;
+  /** The person's choice was listed no longer. */
+  readonly refused: boolean;
   readonly key: string;
 }
 
-// A person's choice the server cannot name any more has no digest, and is refused all the same.
-function isChosen(next: WorkbenchCatalogEvidenceState, human: boolean): boolean {
-  return next.selectionDigest !== undefined || human;
+// A held selection is usable again, or the choice that was gone is listed again. After a reload the
+// server could not name that one: there the selection the window takes by itself, no person's pick
+// and no default, is the choice.
+function isRestored(
+  previous: WorkbenchCatalogEvidenceState | undefined,
+  next: WorkbenchCatalogEvidenceState,
+  takenByItself: boolean,
+): boolean {
+  if (previous?.held === true) return previous.selectionDigest === next.selectionDigest;
+  if (previous?.refused !== true || next.selectionDigest === undefined) return false;
+  if (previous.selectionDigest === next.selectionDigest) return true;
+  return previous.selectionDigest === undefined && takenByItself;
 }
 
 function workbenchSelectionOutcome(
   previous: WorkbenchCatalogEvidenceState | undefined,
-  next: WorkbenchCatalogEvidenceState,
-  fresh: boolean,
-  human: boolean,
+  { next, fresh, human, pickedOrElected }: WorkbenchCatalogEvidenceSnapshot,
 ): "held" | "restored" | "fallback" | "refused" | undefined {
   if (next.held) return "held";
-  if (!fresh && isChosen(next, human)) return "refused";
-  if (previous?.held === true && previous.selectionDigest === next.selectionDigest)
-    return "restored";
+  if (next.refused) return "refused";
+  if (isRestored(previous, next, fresh && !pickedOrElected)) return "restored";
   if (previous !== undefined && previous.selectionDigest !== next.selectionDigest && !human)
     return "fallback";
   return undefined;
@@ -2726,17 +2734,25 @@ interface WorkbenchCatalogEvidenceSnapshot {
   readonly next: WorkbenchCatalogEvidenceState;
   readonly fresh: boolean;
   readonly human: boolean;
+  /** A model picked in this window, or a default it elected: neither is a choice coming back. */
+  readonly pickedOrElected: boolean;
   readonly evidence: Pick<
     ClientModelCatalogEvidence,
     "surface" | "source" | "configuredModelCount" | "usableModelCount"
   >;
 }
 
+interface WorkbenchCatalogSelectionFacts {
+  readonly human: boolean;
+  readonly elected: boolean;
+  /** A model picked in this window, unlike `human`, which a choice gone from the list also is. */
+  readonly picked: boolean;
+}
+
 function workbenchCatalogEvidenceSnapshot(
   selectedId: string | null,
   read: NonNullable<ChatSessionCatalog["modelCatalogRead"]>,
-  human: boolean,
-  elected: boolean,
+  { human, elected, picked }: WorkbenchCatalogSelectionFacts,
 ): WorkbenchCatalogEvidenceSnapshot {
   const selected = read.capabilities.find((model) => model.id === selectedId);
   const fresh = isUsableSelectedCodingModel(selected);
@@ -2746,15 +2762,19 @@ function workbenchCatalogEvidenceSnapshot(
   const held = selected !== undefined && !fresh && (!elected || isOfferedOrRenewing(selected));
   const usableModelCount = read.capabilities.filter(isUsableSelectedCodingModel).length;
   const catalogDigest = sha256Hex(JSON.stringify([read.capabilities, usableModelCount]));
+  // A person's choice the server cannot name any more has no digest, and is refused all the same.
+  const chosen = selectionDigest !== undefined || human;
   return {
     next: {
       catalogDigest,
       selectionDigest,
       held,
+      refused: !held && !fresh && chosen,
       key: JSON.stringify([selectionDigest, held, fresh, human]),
     },
     fresh,
     human,
+    pickedOrElected: picked || elected,
     evidence: {
       surface: "coding-workbench",
       source: read.source,
@@ -2764,12 +2784,21 @@ function workbenchCatalogEvidenceSnapshot(
   };
 }
 
+// A choice that came back is the person's own again, though no pick in this window.
+function selectionProvenance(
+  previous: WorkbenchCatalogEvidenceState | undefined,
+  outcome: string,
+  human: boolean,
+): "human" | "elected" {
+  return human || (outcome === "restored" && previous?.refused === true) ? "human" : "elected";
+}
+
 function reportWorkbenchCatalogDecision(
   previous: WorkbenchCatalogEvidenceState | undefined,
   snapshot: WorkbenchCatalogEvidenceSnapshot,
   correlationId: string,
 ): void {
-  const { next, fresh, human, evidence } = snapshot;
+  const { next, human, evidence } = snapshot;
   if (previous?.catalogDigest !== next.catalogDigest)
     reportModelCatalogStage(
       "gateway catalog adoption",
@@ -2779,14 +2808,14 @@ function reportWorkbenchCatalogDecision(
       },
       correlationId,
     );
-  const outcome = workbenchSelectionOutcome(previous, next, fresh, human);
+  const outcome = workbenchSelectionOutcome(previous, snapshot);
   if (previous?.key === next.key || outcome === undefined) return;
   reportModelCatalogStage(
     "model selection availability",
     {
       ...evidence,
       outcome,
-      selectionProvenance: human ? "human" : "elected",
+      selectionProvenance: selectionProvenance(previous, outcome, human),
       ...(next.selectionDigest === undefined ? {} : { selectionDigest: next.selectionDigest }),
     },
     correlationId,
@@ -2802,17 +2831,25 @@ function useWorkbenchCatalogEvidence(
   // never a fallback.
   const human = selection.human || selection.lostChoice !== undefined;
   const selectedId = state.selectedModelId ?? nameOf(selection.lostChoice) ?? null;
-  const { elected } = selection;
+  const { elected, human: picked } = selection;
   const previous = useRef<WorkbenchCatalogEvidenceState | undefined>(undefined);
   const deadline = nextToolProofDeadline(configuredCatalogModels(catalog));
   useEvidenceClock(deadline);
   useEffect(() => {
     const read = catalog?.modelCatalogRead;
     if (state.runtimePreference !== "managed-gateway" || read === undefined) return;
-    const snapshot = workbenchCatalogEvidenceSnapshot(selectedId, read, human, elected);
+    const snapshot = workbenchCatalogEvidenceSnapshot(selectedId, read, { human, elected, picked });
     reportWorkbenchCatalogDecision(previous.current, snapshot, read.correlationId);
     previous.current = snapshot.next;
-  }, [catalog?.modelCatalogRead, deadline, elected, human, selectedId, state.runtimePreference]);
+  }, [
+    catalog?.modelCatalogRead,
+    deadline,
+    elected,
+    human,
+    picked,
+    selectedId,
+    state.runtimePreference,
+  ]);
 }
 
 // Owner decision 2026-12-12: a further Workbench opens beside this one and never waits on this one's

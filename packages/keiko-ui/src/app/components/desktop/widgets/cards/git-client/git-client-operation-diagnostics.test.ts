@@ -192,7 +192,7 @@ describe("settleGitReadRetry", () => {
 
   it.each([
     ["git-error", "git-error"],
-    ["timeout", "git-error"],
+    ["timeout", "timeout"],
     ["not-a-repository", "not-a-repository"],
   ])("records the reason of an unavailable answer: %s", (reason, recorded) => {
     expect(settled({ available: false, reason })).toEqual({
