@@ -49,7 +49,6 @@ described in the [release policy](docs/release/release-policy.md).
 - Files: Keiko now shows the icon of a file’s type in more places, for example in the sources of an answer, Git diffs, Knowledge Pods and Workbench steps. #5012
 - Jira: Backlog drafts no longer write a generated requirement id into an issue summary, which could create the same issue again after its Knowledge Pod was added again. #5012
 - Jira: Before creating a backlog draft item, or a single issue without a parent or link, on a create screen with labels, Keiko now asks when the project holds an equally titled issue written outside Keiko, and links it. You can still have it created; the approval card then says so. #5012
-- Jira: When two entries of a backlog draft share a summary, Keiko no longer tells them apart with a generated requirement id, which could create the same issue again after its Knowledge Pod was added again. #5012
 - Command line: A dry run of removing shortcuts no longer says it cleared the record of a shortcut that is already gone; it says the record would be cleared. #5012
 - Coding Workbench: The German texts now say “anhalten” everywhere for stopping a run, as its button does. #5012
 - Coding Workbench: The number key for each choice of a question is now also passed to screen readers. #5012
@@ -76,7 +75,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Editor: Every file type uses Keiko's own syntax colours, also for tags, SQL texts, numbers and nested brackets. #5012
 - Editor: When Git fails again after Retry, the notice stays and says that the repository could not be read. #5002
 - Editor: When Keiko does not answer while you save, format, compare or rename, the message appears in your language. #5012
-- Settings: After you save a language server's settings, Keiko asks for the restart instead of reporting a degraded service. #4905
+- Settings: After you save a language server's settings, Keiko asks for the restart instead of reporting a degraded service. #4905 #5012
 - Chat: In German, the voice dialogue shows its status in German. #5058
 - Chat: When the microphone cannot be used or recording fails, Keiko says what to do next. #5058
 - Coding Workbench: A button in the left rail and a mark in the window list take you back to a Workbench that waits for your decision. #4931
@@ -127,11 +126,6 @@ described in the [release policy](docs/release/release-policy.md).
 - Updates and installation: On Windows, keiko doctor now says that it checks the Node.js it runs on, and that an npm command may use a different one. #5002
 - General: Text in the connector menu and in warnings at the message field is slightly larger. #4698
 - General: Escape closes the gauge tooltip without stopping the run. #4923
-
-### Known limits
-
-- Coding Workbench: On Windows, tasks run without a sandbox. Commands run with your Windows account’s permissions, so run only tasks you trust. #5058
-- Editor: After you save language settings, the card asks for the restart instead of reporting a degraded service. #5012
 - Chat: A model you pick while a new chat is being created is now saved with the new chat, not with the one still open. #5012
 - Chat: When Keiko can no longer use an attached image, the message now says that images are kept only for a short time and for the current browser connection, so a reconnect is no longer a puzzle. #5012
 - Knowledge Pods: A single added file is now shown under its own name also when its folder's name has umlauts as macOS stores them, or is very long. #5012
