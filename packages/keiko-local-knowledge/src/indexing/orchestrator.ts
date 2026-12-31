@@ -5397,6 +5397,7 @@ function settleModelReplacement(
   outcome: PodIndexReplacement,
 ): IndexingJobError | undefined {
   if (!outcome.ok && outcome.code !== POD_INDEX_TEXT_UNAVAILABLE_CODE) {
+    logPodModelReplaced(state, outcome);
     return cancellationRequested(state) ? undefined : replacementFailure(outcome.code);
   }
   if (!outcome.ok) {
@@ -5441,11 +5442,18 @@ function replacementFailure(code: string): IndexingJobError {
   };
 }
 
+function replacementOutcome(
+  outcome: PodIndexReplacement,
+): "reembedded" | "index-dropped" | "not-published" {
+  if (outcome.ok) return "reembedded";
+  return outcome.code === POD_INDEX_TEXT_UNAVAILABLE_CODE ? "index-dropped" : "not-published";
+}
+
 function logPodModelReplaced(state: RunState, outcome: PodIndexReplacement): void {
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.pod.model-replaced",
     context: state.logContext,
-    outcome: outcome.ok ? "reembedded" : "index-dropped",
+    outcome: replacementOutcome(outcome),
     movedVectorCount: outcome.ok ? outcome.movedVectorCount : 0,
     reusedVectorCount: outcome.reusedVectorCount ?? 0,
     discardedVectorCount: outcome.discardedVectorCount ?? 0,

@@ -7376,6 +7376,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "not-pinned",
   "not-possible",
   "not-proven",
+  "not-published",
   "not-reached",
   "not-readable",
   "not-ready",

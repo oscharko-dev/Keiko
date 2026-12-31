@@ -958,9 +958,24 @@ export async function replacePodIndexModel(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   replacement: PodModelReplacement,
-  options: Omit<ReembedPodIntoShadowOptions, "ownsShadow"> & {
-    readonly requireAllDocuments?: boolean;
-  },
+  options: ReplacePodIndexOptions,
+): Promise<PodIndexReplacement> {
+  const blocked = replacementBlocked(store, replacement.modelEpoch);
+  if (blocked !== undefined) return { ok: false, code: blocked };
+  const carried = takeOverShadow(store._internal.db, capsuleId, replacement.identity);
+  // Every ending states what was carried over: the discarded rows are gone for the next run.
+  return { ...(await replaceFromShadow(store, capsuleId, replacement, options)), ...carried };
+}
+
+type ReplacePodIndexOptions = Omit<ReembedPodIntoShadowOptions, "ownsShadow"> & {
+  readonly requireAllDocuments?: boolean;
+};
+
+async function replaceFromShadow(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  replacement: PodModelReplacement,
+  options: ReplacePodIndexOptions,
 ): Promise<PodIndexReplacement> {
   const ownsShadow = (): boolean => readEmbeddingMigrationTarget(store) === undefined;
   const dropShadow = (): void => {
@@ -969,9 +984,6 @@ export async function replacePodIndexModel(
       .prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c")
       .run({ c: String(capsuleId) });
   };
-  const blocked = replacementBlocked(store, replacement.modelEpoch);
-  if (blocked !== undefined) return { ok: false, code: blocked };
-  const carried = takeOverShadow(store._internal.db, capsuleId, replacement.identity);
   try {
     const refused: RefusedTexts = { documents: new Set(), inARow: 0 };
     const round = await embedAllStoredChunks(
@@ -989,7 +1001,7 @@ export async function replacePodIndexModel(
     if (!round.ok || options.signal?.aborted === true) {
       return { ok: false, code: replacementFailureCode(round, refused, options.signal) };
     }
-    return { ...publishReplacement(store, capsuleId, replacement, refused), ...carried };
+    return publishReplacement(store, capsuleId, replacement, refused);
   } finally {
     if (options.signal?.aborted !== true) dropShadow();
   }
