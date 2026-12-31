@@ -29,6 +29,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { withGitIndexTransaction } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WorkspaceFs, WorkspaceInfo, WorkspaceStat } from "@oscharko-dev/keiko-workspace";
@@ -370,6 +371,32 @@ it("starts the BFF and inspects MCP without attesting a native stdio owner", asy
     }
   } finally {
     discover.mockRestore();
+  }
+});
+
+it("signs the Git locks Keiko takes with records in its own state folder", async () => {
+  const stateDir = tmp("git-lock-state-");
+  const repository = tmp("git-lock-repository-");
+  execFileSync("git", ["init", "-q", repository]);
+  const deps = buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: tmp("git-lock-evidence-"),
+    env: { KEIKO_UI_DATA_DIR: stateDir, KEIKO_STATE_DIR: stateDir },
+    store: createInMemoryUiStore(),
+  });
+  try {
+    const held = await withGitIndexTransaction(
+      repository,
+      () =>
+        Promise.resolve({
+          lock: readFileSync(join(repository, ".git", "index.lock"), "utf8"),
+          records: readdirSync(join(stateDir, "git-locks")),
+        }),
+      () => false,
+    );
+    expect(held.records).toEqual([held.lock.split(" ")[2]]);
+  } finally {
+    await deps.dispose?.();
   }
 });
 

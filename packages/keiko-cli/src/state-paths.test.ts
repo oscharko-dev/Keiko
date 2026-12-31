@@ -601,6 +601,19 @@ describe("scanRuntimeState — runtime-state manifest", () => {
     );
   });
 
+  it("owns the Git lock records a crash left, and only files named like one", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    const record = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    const owned = [`git-locks/${record}`, `ui/git-locks/${record}`];
+    mkdirSync(join(stateDir, "git-locks"), { recursive: true });
+    mkdirSync(join(stateDir, "ui", "git-locks"), { recursive: true });
+    const foreign = ["git-locks/notes.txt", `ui/git-locks/${record}.bak`];
+    for (const name of [...owned, ...foreign]) touch(join(stateDir, name));
+    const scan = scanRuntimeState(stateDir);
+    for (const name of owned) expect(categoryOf(scan, name)).toBe("lifecycle");
+    expect(scan.retained.map((node) => node.relPath).sort()).toEqual([...foreign].sort());
+  });
+
   it("classifies every Keiko-owned artifact with the correct category", () => {
     const stateDir = seedRuntimeState(makeRoot());
     const scan = scanRuntimeState(stateDir);

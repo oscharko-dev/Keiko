@@ -54,9 +54,10 @@ export interface GitLockSystem {
 function processNamespace(): string {
   if (platform() !== "linux") return "";
   try {
-    return readlinkSync("/proc/self/ns/pid");
+    // The namespace of the host itself has the same number on every computer; its id tells them apart.
+    return readFileSync("/etc/machine-id", "utf8").trim() + readlinkSync("/proc/self/ns/pid");
   } catch {
-    // Without the namespace no other lock is comparable; the process id keeps the value distinct.
+    // Without both no other lock is comparable; the process id keeps the value distinct.
     return `unknown-${String(process.pid)}`;
   }
 }
@@ -134,12 +135,14 @@ function signLock(descriptor: number, records: string, system: GitLockSystem): v
 
 /**
  * Ends the record of a lock its holder released; called before the lock's descriptor is closed. A
- * record that stays is an empty private file that names no lock any more.
+ * record that stays is an empty private file that names no lock any more. A lock its holder could not
+ * remove (`lockStayed`) keeps its record, so the next start of Keiko releases it.
  */
-export function forgetGitLock(descriptor: number): void {
+export function forgetGitLock(descriptor: number, lockStayed = false): void {
   const record = heldRecords.get(descriptor);
   if (record === undefined) return;
   heldRecords.delete(descriptor);
+  if (lockStayed) return;
   try {
     rmSync(record, { force: true });
   } catch {

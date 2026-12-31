@@ -795,7 +795,7 @@ function releaseRefLock(
         remove(held.path, "file");
       }));
   const close = options.closeDescriptor ?? closeSync;
-  forgetGitLock(held.descriptor);
+  forgetGitLock(held.descriptor, lock);
   const descriptor = stepFailed(() => {
     close(held.descriptor);
   });
@@ -839,7 +839,7 @@ function cleanupIndexTransaction(
       }));
   // The descriptor is closed whatever happened before; its failure is its own fact.
   const close = options.closeDescriptor ?? closeSync;
-  forgetGitLock(descriptor);
+  forgetGitLock(descriptor, lockFailed);
   const descriptorFailed = stepFailed(() => {
     close(descriptor);
   });

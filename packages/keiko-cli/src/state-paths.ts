@@ -1394,6 +1394,16 @@ const codingRuntimeSubtree: OwnedSubtree = {
   childSubtree: (name) => (name === SECURE_READ_SUBDIR ? emptyUiRuntimeSubtree : undefined),
 };
 
+const GIT_LOCK_RECORDS_SUBDIR = "git-locks"; // keiko-server/src/deps.ts (keepGitLockRecordsIn)
+// One empty file per Git lock Keiko holds, named by a random id (keiko-workspace/src/gitAbandonedLock.ts).
+const GIT_LOCK_RECORD = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+const gitLockRecordsSubtree: OwnedSubtree = {
+  category: "lifecycle",
+  whole: false,
+  ownsFile: (name) => GIT_LOCK_RECORD.test(name),
+  childSubtree: NO_CHILD,
+};
+
 const uiDataSubtree: OwnedSubtree = {
   category: "ui-database",
   whole: false,
@@ -1405,6 +1415,7 @@ const uiDataSubtree: OwnedSubtree = {
     if (name === CREDENTIALS_SUBDIR) return credentialsSubtree;
     if (name === TASK_WORKSPACES_SUBDIR) return emptyUiRuntimeSubtree;
     if (name === CODING_RUNTIME_SUBDIR) return codingRuntimeSubtree;
+    if (name === GIT_LOCK_RECORDS_SUBDIR) return gitLockRecordsSubtree;
     return name === BROWSER_HANDOFF_DIRECTORY_NAME ? browserHandoffSubtree : undefined;
   },
 };
@@ -1555,6 +1566,7 @@ const TOP_LEVEL_CHILD_SUBTREES: ReadonlyMap<string, OwnedSubtree> = new Map([
   [SUPPORT_REPORT_DIRECTORY_NAME, supportReportsSubtree],
   [ACTIVITY_LOG_MANIFEST_DIRECTORY_NAME, activityLogManifestsSubtree],
   [BROWSER_HANDOFF_DIRECTORY_NAME, browserHandoffSubtree],
+  [GIT_LOCK_RECORDS_SUBDIR, gitLockRecordsSubtree],
 ]);
 
 function topLevelChildSubtree(name: string, absPath: string): OwnedSubtree | undefined {

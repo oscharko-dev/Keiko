@@ -205,6 +205,24 @@ describe("the locks Keiko takes", () => {
     expect((await warned).message).toBe("A Git lock record was not removed");
   });
 
+  it("keep their record when the lock itself could not be removed", async () => {
+    await withGitIndexTransaction(
+      root,
+      () => Promise.resolve(false),
+      () => false,
+      undefined,
+      {
+        removePath: (path) => {
+          if (path.endsWith("index.lock")) throw new Error("busy");
+          rmSync(path, { force: true });
+        },
+        onCleanupFailure: () => undefined,
+      },
+    );
+    const lock = readFileSync(inGit("index.lock"), "utf8");
+    expect(readdirSync(records)).toEqual([lock.split(" ")[2]]);
+  });
+
   it("leave only the new value in HEAD", async () => {
     await repointSymbolicHead(root, "main", "next");
     expect(readFileSync(inGit("HEAD"), "utf8")).toBe("ref: refs/heads/next\n");
