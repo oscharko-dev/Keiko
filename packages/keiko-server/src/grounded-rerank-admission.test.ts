@@ -168,7 +168,7 @@ describe("reranker candidate preparation", () => {
           },
         };
         await expect(rerankSelection(selection)).rejects.toThrow("Scope changed");
-        expect(read.mock.calls.length).toBe(count);
+        expect(read).toHaveBeenCalledTimes(count);
         expect(send).not.toHaveBeenCalled();
       } finally {
         deps.store.close();

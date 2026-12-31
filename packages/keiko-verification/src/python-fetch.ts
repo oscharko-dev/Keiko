@@ -1,4 +1,4 @@
-import { prepareTempDirectory } from "@oscharko-dev/keiko-security";
+import { prepareTempDirectory, redact } from "@oscharko-dev/keiko-security";
 // The host fetch before a Python test step (#4931): the step's sandbox has no network, so the
 // packages are fetched first, the way npm's bootstrap installs before a check. Only wheels and only
 // registry requirements (python.ts), so no code of the project or of a package runs on the host.
@@ -10,7 +10,6 @@ import { prepareTempDirectory } from "@oscharko-dev/keiko-security";
 
 import { realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { redact } from "@oscharko-dev/keiko-security";
 import {
   CommandCancelledError,
   CommandTimeoutError,

@@ -171,7 +171,8 @@ function germanStemCandidates(token: string): readonly string[] {
   addSuffixStem(out, token, "es");
   addSuffixStem(out, token, "e");
   addSuffixStem(out, token, "s");
-  for (const candidate of [...out]) {
+  const stems = [...out];
+  for (const candidate of stems) {
     if (candidate === token) continue;
     const deUmlauted = deUmlautStemVariant(candidate);
     if (deUmlauted !== candidate && deUmlauted.length >= 4) out.add(deUmlauted);

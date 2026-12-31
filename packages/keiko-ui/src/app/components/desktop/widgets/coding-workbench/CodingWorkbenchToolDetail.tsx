@@ -49,9 +49,10 @@ export function opensWithFailure(origin: CodingSafeActivityToolFailureOrigin | u
 
 function JiraVerificationLabel(): ReactNode {
   const locale = useLocale();
+  const AlertIcon = Icons.alert;
   return (
     <span className={jiraStyles.cmpVerification}>
-      <Icons.alert size={14} />
+      <AlertIcon size={14} />
       {translateErrorText(locale, "chat.error.jiraPodVerification.title")}
     </span>
   );

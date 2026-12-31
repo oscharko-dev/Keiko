@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 // Run on one idle desktop at a time with vitest bench --run codingHistoryTransfer.bench.ts.
 // This exercises the paired JSON handlers including body admission, redaction and disk-backed SQLite.
 import { mkdtempSync, rmSync } from "node:fs";
@@ -101,8 +102,8 @@ afterAll(() => {
 
 const { deps, cookie } = fixture(root, store);
 const body = transcript(CODING_TASK_IMPORT_MAX_MESSAGES, CODING_TASK_IMPORT_MAX_BYTES);
-expect(Buffer.byteLength(body)).toBeGreaterThan(CODING_TASK_IMPORT_MAX_BYTES * 0.99);
-expect(Buffer.byteLength(body)).toBeLessThanOrEqual(CODING_TASK_IMPORT_MAX_BYTES);
+assert.ok(Buffer.byteLength(body) > CODING_TASK_IMPORT_MAX_BYTES * 0.99, "body too small");
+assert.ok(Buffer.byteLength(body) <= CODING_TASK_IMPORT_MAX_BYTES, "body too large");
 const url = new URL("http://localhost/api/coding-workbench/history/import");
 async function importTask(body: string, count: number): Promise<string> {
   const result = await importCodingHistory(context(cookie, url, body, ""), deps);

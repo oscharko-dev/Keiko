@@ -1,4 +1,8 @@
-import { makeTempDirectory, lendTempDirectories } from "@oscharko-dev/keiko-security";
+import {
+  makeTempDirectory,
+  lendTempDirectories,
+  resolveWindowsSystemDirectory,
+} from "@oscharko-dev/keiko-security";
 // #4492 (ADR-0043 D21): the patched Node.js a confined Windows verification step runs. Official
 // Node.js 26.13.1 hangs inside an AppContainer on any child with piped stdio, a fork or
 // `node --test` (libuv#5181, fixed in libuv 1.53, which no official Node.js carries yet), so the
@@ -16,7 +20,6 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { WindowsStepNode } from "@oscharko-dev/keiko-contracts";
-import { resolveWindowsSystemDirectory } from "@oscharko-dev/keiko-security";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { NPM_LANE_RUNTIME_APPROVALS } from "../coding-runtime/npmLaneRuntimeApprovals.js";
 import type { NpmLaneStepNodeApproval } from "../coding-runtime/npmLaneRuntimeApprovals.js";

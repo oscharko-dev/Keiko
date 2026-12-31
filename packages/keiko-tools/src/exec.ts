@@ -2,6 +2,12 @@ import {
   makeTempDirectory,
   lendTempDirectories,
   forgetTempDirectory,
+  redact,
+  redactCredentialShapes,
+  environmentVariableValue,
+  windowsCreationUnavailable,
+  WindowsSystemBinaryMissingError,
+  WindowsSystemDirectoryError,
 } from "@oscharko-dev/keiko-security";
 // Command execution — the spawn boundary. Deny-by-default allowlist is checked BEFORE any
 // spawn; the child runs with a clean name-allowlisted env, no shell, and a resolved-in-workspace
@@ -18,14 +24,6 @@ import { accessSync, constants, mkdtempSync, realpathSync, rmSync, statSync } fr
 import { delimiter, dirname, join, resolve as resolvePath } from "node:path";
 import { performance } from "node:perf_hooks";
 import { Readable, Writable } from "node:stream";
-import {
-  redact,
-  redactCredentialShapes,
-  environmentVariableValue,
-  windowsCreationUnavailable,
-  WindowsSystemBinaryMissingError,
-  WindowsSystemDirectoryError,
-} from "@oscharko-dev/keiko-security";
 import type {
   CommandTerminationEvidence,
   CommandTerminationReason,
@@ -2767,7 +2765,7 @@ function applyHomeIsolation(
   }
   const home = deps.home ?? executionHome(cwd, privateHome);
   const homeDir = target.executionHome ?? home.make();
-  return initializeCommandHome(
+  return initializeCommandHome({
     home,
     homeDir,
     cwd,
@@ -2776,19 +2774,30 @@ function applyHomeIsolation(
     windowsHost,
     env,
     reservation,
-  );
+  });
 }
 
-function initializeCommandHome(
-  home: HomeProvider,
-  homeDir: string,
-  cwd: string,
-  privateHome: boolean,
-  target: SpawnTarget,
-  windowsHost: boolean,
-  env: Record<string, string>,
-  reservation: WindowsTerminationReservation | undefined,
-): RunState {
+interface CommandHomeSetup {
+  readonly home: HomeProvider;
+  readonly homeDir: string;
+  readonly cwd: string;
+  readonly privateHome: boolean;
+  readonly target: SpawnTarget;
+  readonly windowsHost: boolean;
+  readonly env: Record<string, string>;
+  readonly reservation: WindowsTerminationReservation | undefined;
+}
+
+function initializeCommandHome({
+  home,
+  homeDir,
+  cwd,
+  privateHome,
+  target,
+  windowsHost,
+  env,
+  reservation,
+}: CommandHomeSetup): RunState {
   try {
     if (privateHome) prepareConfinedHome(env, cwd, homeDir);
     if (target.windowsStep !== undefined || windowsHost) prepareWindowsStepHome(env, homeDir);

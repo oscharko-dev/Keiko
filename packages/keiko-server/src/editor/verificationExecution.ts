@@ -354,29 +354,41 @@ export async function probeNetworkIsolationServed(
   sharedHost?: VerificationDeps["sharedHostPlatform"],
   activityLog: ServerLogSink = processServerLogSink(),
 ): Promise<NetworkIsolationProbe> {
-  const served = await servedNetworkIsolation(
+  const served = await servedNetworkIsolation({
     cwd,
     diagnostics,
     correlationId,
     windowsStep,
     installed,
     sharedHost,
-    undefined,
     activityLog,
-  );
+  });
   return served.probe;
 }
 
-async function servedNetworkIsolation(
-  cwd: string,
-  diagnostics: ServerDiagnosticSink | undefined,
-  correlationId: string | undefined,
-  windowsStep: ResolvedWindowsStep | undefined,
-  installed: BackendAvailability | undefined,
-  sharedHost: VerificationDeps["sharedHostPlatform"],
-  scan?: HostScan,
-  activityLog: ServerLogSink = processServerLogSink(),
-): Promise<Pick<TimedNetworkIsolationProbe, "probe" | "passedOverEngines">> {
+interface ServedIsolationRequest {
+  readonly cwd: string;
+  readonly diagnostics: ServerDiagnosticSink | undefined;
+  readonly correlationId: string | undefined;
+  readonly windowsStep: ResolvedWindowsStep | undefined;
+  readonly installed: BackendAvailability | undefined;
+  readonly sharedHost: VerificationDeps["sharedHostPlatform"];
+  readonly scan?: HostScan | undefined;
+  readonly activityLog: ServerLogSink;
+}
+
+async function servedNetworkIsolation({
+  cwd,
+  diagnostics,
+  correlationId,
+  windowsStep,
+  installed,
+  sharedHost,
+  scan,
+  activityLog,
+}: ServedIsolationRequest): Promise<
+  Pick<TimedNetworkIsolationProbe, "probe" | "passedOverEngines">
+> {
   const platform = currentPlatform();
   const availability = isolationAvailability(
     platform,
@@ -524,7 +536,7 @@ export async function timedNetworkIsolationProbe(
   const windowsStep = await resolveWindowsStep(platform, activityLog, correlationId);
   const scan = recentHostScan(cwd, platform);
   const installed = scan === undefined ? probeBackends() : { ...scan.installed };
-  const served = await servedNetworkIsolation(
+  const served = await servedNetworkIsolation({
     cwd,
     diagnostics,
     correlationId,
@@ -533,7 +545,7 @@ export async function timedNetworkIsolationProbe(
     sharedHost,
     scan,
     activityLog,
-  );
+  });
   const durationMs = Math.max(0, Date.now() - startedAtMs);
   return { ...served, durationMs, windowsStep, installed };
 }

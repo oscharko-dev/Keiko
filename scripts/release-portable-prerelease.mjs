@@ -1109,7 +1109,7 @@ function publicationOptions(argv) {
         "  --public-release publishes v<version> on its declared stable channel and takes no --tag.",
     );
   }
-  if (options.planOnly && !/^[1-9][0-9]*$/u.test(options.runId ?? "")) {
+  if (options.planOnly && !/^[1-9]\d*$/u.test(options.runId ?? "")) {
     fail("--plan-only requires --run-id with the numeric ID of an existing evaluation build.");
   }
   return options;

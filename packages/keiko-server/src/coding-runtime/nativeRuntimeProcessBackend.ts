@@ -1,6 +1,8 @@
 import {
   windowsCreationUnavailable,
   windowsHostResourcesExhausted,
+  makeTempDirectory,
+  lendTempDirectories,
 } from "@oscharko-dev/keiko-security";
 import {
   unavailableHelperReason,
@@ -13,7 +15,6 @@ import {
   noteWindowsStartCheckUnanswered,
   releaseAfterWindowsProbe,
 } from "./windowsProgramProbe.js";
-import { makeTempDirectory, lendTempDirectories } from "@oscharko-dev/keiko-security";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {

@@ -372,7 +372,7 @@ export async function runEvaluationSuite(
   const fixtureResults: FixtureRunResult[] = [];
   const evidenceRefs: string[] = [];
   for (const fixture of options.fixtures) {
-    const fixtureRun = await runFixture(fixture, options, deps, store);
+    const fixtureRun = await runFixture(fixture, options, deps, store); // NOSONAR typescript:S9382 -- fixtures run one after another on purpose
     fixtureResults.push(fixtureRun.result);
     evidenceRefs.push(fixtureRun.evidenceRef);
   }

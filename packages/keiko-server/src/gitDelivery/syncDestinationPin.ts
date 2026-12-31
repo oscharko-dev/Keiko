@@ -1,4 +1,4 @@
-import { makeTempDirectory, lendTempDirectories } from "@oscharko-dev/keiko-security";
+import { makeTempDirectory, lendTempDirectories, redact } from "@oscharko-dev/keiko-security";
 // A Chat fetch or pull runs against the address the person approved on its card, never against a
 // remote read again after that approval (#4617). The remote's configuration can change between the
 // check that it still names the reviewed address and the moment Git contacts the network: a pull
@@ -24,7 +24,6 @@ import {
   type GitProcessResult,
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
-import { redact } from "@oscharko-dev/keiko-security";
 import {
   ACTIVITY_FAILURE_DIAGNOSTIC_FIELDS,
   thrownActivityFields,
