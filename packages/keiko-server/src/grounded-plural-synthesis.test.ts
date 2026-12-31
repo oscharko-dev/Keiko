@@ -1,4 +1,3 @@
-import { KNOWLEDGE_DOCUMENTS_TOOL } from "./requirementsToolName.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import {
@@ -19,6 +18,7 @@ import {
   callGroundedSynthesisModel,
   callPluralGroundedSynthesis,
 } from "./grounded-plural-synthesis.js";
+import { KNOWLEDGE_DOCUMENTS_TOOL } from "./requirementsToolName.js";
 import type { ChatToolTurnPort } from "./chat-tool-turn.js";
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import { createRunRegistry } from "./runs.js";
