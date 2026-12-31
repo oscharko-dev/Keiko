@@ -39,7 +39,8 @@ interface VersionRollback {
 const ROLLBACKS: readonly VersionRollback[] = [
   {
     version: 120,
-    sql: `ALTER TABLE coding_native_checks DROP COLUMN owner_unique;
+    sql: `DROP INDEX idx_coding_history_bindings_message;
+      ALTER TABLE coding_native_checks DROP COLUMN owner_unique;
       ALTER TABLE coding_native_checks DROP COLUMN owner_started;
       ALTER TABLE coding_native_checks DROP COLUMN owner_pid;`,
   },

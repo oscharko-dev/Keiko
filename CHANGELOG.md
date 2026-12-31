@@ -25,6 +25,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Fixed
 
+- Chat and Coding Workbench: Deleting a chat with many short messages, or removing its repository, is faster when a long task imported into another repository is stored. #3012
 - GitHub Pods: A screen reader names the Pod when it announces that a connection check succeeded. #5036
 - Coding Workbench: An answer you are typing to a question stays protected while you look at another task, and closing the window or reloading asks first. #3012
 - Coding Workbench: A commit or pull request request that you are editing stays in the input when a saved draft loads late. #3012
