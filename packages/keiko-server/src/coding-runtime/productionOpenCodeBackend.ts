@@ -181,6 +181,7 @@ import {
 import { exactWorkspaceRead, type SecureWorkspaceTextReadPort } from "./secureWorkspaceTextRead.js";
 import {
   createDevLaneRuntimeProcessBackend,
+  recordConfinementUnavailable,
   type DevLaneRuntimeProcessBackendOptions,
 } from "./devLaneRuntimeProcessBackend.js";
 import {
@@ -2801,15 +2802,18 @@ function appSandboxSupervisor(
   run: ProductionRuntimeBackendInput,
   toolProfile: OpenCodeToolProfile,
 ): RuntimeProcessSupervisor {
+  const runId = run.minted.authorityRef.runId;
+  const policy = runtimeGatewayConfinement(portable, input, run, toolProfile);
+  const options = macosSandboxBackendOptions(portable, policy, input.activityLog);
+  // These lanes have no native supervisor. Only the native profile admits the member
+  // that proves even detached descendants have exited (ADR-0043 D23).
+  if (policy.profile !== "keiko-native") {
+    recordConfinementUnavailable(input.activityLog ?? processServerLogSink(), runId, options.identity);
+    throw new CodingRuntimeLaunchRejectedError("runtime-unqualified");
+  }
   return createRuntimeProcessSupervisor({
-    runId: run.minted.authorityRef.runId,
-    backend: createDevLaneRuntimeProcessBackend(
-      macosSandboxBackendOptions(
-        portable,
-        runtimeGatewayConfinement(portable, input, run, toolProfile),
-        input.activityLog,
-      ),
-    ),
+    runId,
+    backend: createDevLaneRuntimeProcessBackend(options),
     qualifications: [portable.qualification],
   });
 }

@@ -639,7 +639,7 @@ function isUnavailableError(error: unknown): boolean {
   return error instanceof Error && error.message === "runtime-gateway-confinement-unavailable";
 }
 
-function recordConfinementUnavailable(
+export function recordConfinementUnavailable(
   sink: ServerLogSink,
   runId: string,
   identity: DevLaneRuntimeBackendIdentity,

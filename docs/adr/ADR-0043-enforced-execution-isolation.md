@@ -2321,3 +2321,8 @@ the launch fail-closed.
 The `keiko-gateway` profile requires the native guard. If the guard cannot start or cannot carry
 the profile, Keiko records a confinement failure and refuses the fallback before spawning the
 runtime. Allowing the member's shell and Perl interpreter would widen the executable policy.
+
+The same restriction applies to direct macOS development and evaluation starts. The gateway
+profile cannot run the member that proves an empty sandbox after the root exits. These lanes
+refuse that profile before creating a tree. A native run that loses its member still requires
+recovery until the entire tree is proven gone.
