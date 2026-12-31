@@ -1883,6 +1883,26 @@ describe("a draft item's identity binds its relation scope", () => {
       expect(writes(jira)).toBe(1);
     });
 
+    it.each([
+      ["a hyphenated compound", "E-Mail-Benachrichtigung"],
+      ["a slash", "CSV/PDF-Export"],
+      ["nothing Jira can be asked for", "user's_report"],
+    ])("creates no second issue for a title with %s", async (_name, title) => {
+      const jira = syntheticJira({ labels: true, description: true });
+      const run = (id: string, document: string): ReturnType<typeof runItem> =>
+        runItem(
+          jira,
+          draft([{ ...story("a", id), fields: { summary: `${title} (${id})` } }]),
+          0,
+          new Map(),
+          tracedTo(id, "0f0f0f0f0f0f", document),
+        );
+      await run("DRV-ABCDEFGH", "0123abcd");
+      const before = writes(jira);
+      expect(await run("DRV-IJKLMNOP", "feedbeef")).toMatchObject({ ok: false });
+      expect(writes(jira)).toBe(before);
+    });
+
     it("asks about an earlier issue titled without the generated id, naming it", async () => {
       const jira = syntheticJira({ labels: true, description: true });
       const run = (summary: string, id: string, document: string): ReturnType<typeof runItem> =>

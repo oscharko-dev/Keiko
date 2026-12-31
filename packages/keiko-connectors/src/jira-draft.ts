@@ -1636,8 +1636,8 @@ function summaryWords(fields: Readonly<Record<string, unknown>>): string {
  */
 function searchWords(fields: Readonly<Record<string, unknown>>): string {
   return bareSummary(fields)
-    .split(/\s+/u)
-    .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+    .split(/[\s\-/]+/u)
+    .map((word) => word.replace(/^[^\p{L}\p{N}\p{M}]+|[^\p{L}\p{N}\p{M}]+$/gu, ""))
     .filter((word) => PLAIN_WORD.test(word))
     .join(" ");
 }
@@ -1679,7 +1679,9 @@ async function sameTitledIssue(
 ): Promise<JiraDraftReconciliation | undefined> {
   const words = summaryWords(item.fields);
   const query = searchWords(item.fields);
-  if (query === "" || !idsMayBeRenamed(item)) return undefined;
+  if (words === "" || !idsMayBeRenamed(item)) return undefined;
+  // A title with nothing Jira can be asked for proves no absence: the person settles it.
+  if (query === "") return identityConflict([]);
   const base = new URLSearchParams({
     jql: `project = ${item.projectId} AND issuetype = ${item.issueTypeId} AND summary ~ ${jqlString(query)}`,
     fields: ["summary", "description", "labels", ...item.parentFields].join(","),
