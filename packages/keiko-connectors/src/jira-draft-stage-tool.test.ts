@@ -960,25 +960,6 @@ describe("what a refused staging tells the model to do next (#4357 AC3)", () => 
   });
 });
 
-describe("generated requirement references in a staged summary (FU-1222-12.2)", () => {
-  it("holds the summary without the reference a re-added Pod would rename", async () => {
-    const h = harness();
-    const items = [
-      item("a", {
-        fields: {
-          summary: "Export the report (0123abcd:DRV-ABCDEFGH)",
-          description: "h2. Acceptance criteria\n* works",
-        },
-      }),
-    ];
-    const result = await h.stage({ items } as unknown as CatalogJsonObject);
-    expect(result.isError).toBeUndefined();
-    expect(h.deps.store.get(text(result.data.draftId), "chat-1")).toMatchObject({
-      items: [{ fields: { summary: "Export the report" } }],
-    });
-  });
-});
-
 describe("refs repeated inside one staged page (review)", () => {
   it("refuses a first page that repeats a ref and stages nothing", async () => {
     const h = harness();

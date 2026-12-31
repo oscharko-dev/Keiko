@@ -1,7 +1,4 @@
-import {
-  isGeneratedRequirementId,
-  withoutGeneratedRequirementIds,
-} from "@oscharko-dev/keiko-connectors";
+import { isGeneratedRequirementId } from "@oscharko-dev/keiko-connectors";
 import type { JiraTemplateRuleId } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import type { ChatToolBatchProgress } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -547,7 +544,7 @@ function stageItems(state: BatchState, page: readonly DraftBatchEntry[]): Catalo
   return page.flatMap((entry) => {
     const written = state.written.get(entry.ref);
     if (written === undefined) return [];
-    const summary = uniqueSummary(state, entry, withoutGeneratedRequirementIds(written.summary));
+    const summary = uniqueSummary(state, entry, written.summary);
     return [draftItem(entry, { ...written, summary }, instructions, placement)];
   });
 }

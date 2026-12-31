@@ -998,25 +998,6 @@ describe("runJiraDraftBatch summaries", () => {
     expect(summaries[1]).toBe("Same summary (R2)");
   });
 
-  it("keeps a generated reference the model cites out of the summary", async () => {
-    const h = harness({
-      fill: (keys) => ({
-        kind: "text",
-        text: JSON.stringify({
-          items: keys.map((key) => ({
-            key,
-            summary: `Export ${key} (0123abcd:DRV-ABCDEFGH)`,
-            sections: { Context: "c", Acceptance: "a" },
-          })),
-        }),
-      }),
-    });
-    await runJiraDraftBatch(input(2), h.ports);
-    const summaries = h.staged.map((item) => (item.fields as { summary: string }).summary);
-    expect(summaries.join(" ")).not.toContain("DRV-");
-    expect(summaries).toHaveLength(2);
-  });
-
   // FU-1222-12.2: a generated id is salted with the document, so a re-added Pod renames it. A
   // summary that carried it would give the same work a new draft identity and a second issue.
   it("tells identical summaries apart without a generated requirement id", async () => {

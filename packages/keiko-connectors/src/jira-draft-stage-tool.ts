@@ -40,7 +40,6 @@ import {
   type JiraDraftFieldRefusal,
 } from "./jira-managed-mutations.js";
 import { connectionFingerprint } from "./jira-report-tool.js";
-import { withoutGeneratedRequirementIds } from "./jira-requirement-trace.js";
 
 export type JiraDraftRefusal =
   | "invalid-input"
@@ -447,24 +446,14 @@ function stagedActivity<Context extends ManagedMcpInvocationContext>(
   );
 }
 
-/** The summary is part of an item's identity: no generated reference belongs in it. */
-function stableSummary(item: StagedJiraDraftItem): StagedJiraDraftItem {
-  const fields = item.fields as CatalogJsonObject;
-  const { summary } = fields;
-  if (typeof summary !== "string") return item;
-  const stable = withoutGeneratedRequirementIds(summary);
-  return stable === summary ? item : { ...item, fields: { ...fields, summary: stable } };
-}
-
 /** The page after the composing server's projection; later checks see only the projected items. */
 function projectedStageArgs<Context extends ManagedMcpInvocationContext>(
   parsed: StageArgs | undefined,
   deps: JiraDraftToolDeps<Context>,
   context: Context,
 ): StageArgs | undefined {
-  if (parsed === undefined) return parsed;
-  const items = deps.projectItems?.(parsed.items, context) ?? parsed.items;
-  return { ...parsed, items: items.map(stableSummary) };
+  if (parsed === undefined || deps.projectItems === undefined) return parsed;
+  return { ...parsed, items: deps.projectItems(parsed.items, context) };
 }
 
 function invalidArgsRefusal<Context extends ManagedMcpInvocationContext>(
