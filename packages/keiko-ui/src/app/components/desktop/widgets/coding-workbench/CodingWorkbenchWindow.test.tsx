@@ -11524,6 +11524,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         fireEvent.change(draft, { target: { value: "Keep my draft" } });
         const button = (): HTMLElement =>
           screen.getByRole("button", { name: "Check tool calling" });
+        button().focus();
         fireEvent.click(button());
         const progress = screen.getByText(/Checking tool calling for model-a/u, {
           selector: "output",
@@ -11545,6 +11546,8 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         await act(() => live.refreshSource());
         expect(screen.queryByText(/Checking tool calling/u)).toBeNull();
         expect(button()).toBeEnabled();
+        // Checked without a verdict: the action is offered again and gets its focus back.
+        expect(button()).toHaveFocus();
         expect(draft).toHaveValue("Keep my edited draft");
         expect(mutations.start).not.toHaveBeenCalled();
       } finally {
@@ -11698,6 +11701,29 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(
         screen.getByText(/could not check this browser session/i, { selector: "output" }),
       ).toBeInTheDocument();
+    });
+
+    it.each([
+      ["returns to the recheck that fails again", "unknown", false],
+      ["stays in the task when a later read fails", "paired", true],
+    ] as const)("focus %s", async (_case, meanwhile, inTask) => {
+      publishCatalog([MODEL_A]);
+      const show = (pairing: "failed" | "unknown" | "paired"): ReactElement => {
+        runtimeHookMock.mockReturnValue({
+          state: liveState({ pairing, canStart: false, selectedModelId: "model-a" }),
+          actions: actions(),
+        });
+        return <CodingWorkbenchWindow selectedRoot="/repo" />;
+      };
+      const view = render(show("failed"));
+      const recheck = (): HTMLElement =>
+        screen.getByRole("button", { name: "Check browser session again" });
+      recheck().focus();
+      await userEvent.setup().keyboard("{Enter}");
+      view.rerender(show(meanwhile));
+      expect(screen.getByLabelText("Task instructions")).toHaveFocus();
+      view.rerender(show("failed"));
+      expect(inTask ? screen.getByLabelText("Task instructions") : recheck()).toHaveFocus();
     });
 
     it.each([
