@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
+import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 import { useRepositoryBranchState } from "./useRepositoryBranchState";
 
 const listBranches = vi.hoisted(() => vi.fn());
@@ -152,3 +153,42 @@ it.each(["rejected", "refused", "repository"] as const)(
     expect(result.current.ordinaryFolder).toBe(false);
   },
 );
+
+// Keiko was stopped and started again while the page stayed open: the read made in between said
+// "may not be a Git repository" until the page was reloaded.
+const UNANSWERED = [
+  ["the refused connection", new TypeError("Failed to fetch")],
+  ["the missing session", new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401)],
+] as const;
+
+it.each(UNANSWERED)("keeps the last answer over %s of a restart", async (_name, error) => {
+  listBranches.mockResolvedValueOnce({
+    available: true,
+    branches: [{ name: "main", current: true }],
+  });
+  const { result } = renderHook(useRepositoryBranchState, { initialProps: "/repository" });
+  await waitFor(() => expect(result.current.currentBranch).toBe("main"));
+
+  listBranches.mockRejectedValueOnce(error);
+  await act(() => result.current.refresh());
+
+  expect(result.current).toMatchObject({ currentBranch: "main", error: null, loading: false });
+  expect(reportClientDiagnostic).toHaveBeenCalledOnce();
+});
+
+it.each(UNANSWERED)("reads again after %s once the window has a session", async (_name, error) => {
+  listBranches.mockRejectedValueOnce(error);
+  const { result } = renderHook(useRepositoryBranchState, { initialProps: "/repository" });
+  await waitFor(() => expect(result.current.error).not.toBeNull());
+
+  listBranches.mockResolvedValueOnce({
+    available: true,
+    branches: [{ name: "work", current: true }],
+  });
+  act(() => {
+    notifyCodingAppSessionActive();
+  });
+
+  await waitFor(() => expect(result.current.currentBranch).toBe("work"));
+  expect(result.current.error).toBeNull();
+});
