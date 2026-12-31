@@ -263,6 +263,7 @@ const REFUSED: Readonly<Record<string, readonly string[]>> = {
     "module mock inside another test",
     "changed test environment",
     "new module setup",
+    "module mock inside another test through vitest",
     "new write in a default",
     "new increment in a declaration",
     "new decrement in a declaration",

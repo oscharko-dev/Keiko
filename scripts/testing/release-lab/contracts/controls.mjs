@@ -152,6 +152,16 @@ const LOADED_WRITES = {
 
 // Change one part of a test file after its proofs were reviewed. Only text that a named proof runs
 // or reads may ask for a new review.
+// A module mock is hoisted over the whole file, under either name of Vitest's helpers.
+function moduleMockControls(stale) {
+  const atModule = stale("const LIMIT", 'vi.mock("./probe.js");\nconst LIMIT');
+  const inTests = ["vi", "vitest"].map((helper) => [
+    `module mock inside another test${helper === "vi" ? "" : ` through ${helper}`}`,
+    stale("expect(other(3))", `${helper}.mock("./probe.js"); expect(other(3))`),
+  ]);
+  return [...inTests, ["new module setup", atModule]];
+}
+
 function proofSliceControls() {
   const change = (before, after) => {
     const source = SLICED.replace(before, after);
@@ -179,15 +189,11 @@ function proofSliceControls() {
       "new static block",
       stale("const LIMIT", "class Quiet { static { probe.stub(); } }\nconst LIMIT"),
     ],
-    [
-      "module mock inside another test",
-      stale("expect(other(3))", 'vi.mock("./probe.js"); expect(other(3))'),
-    ],
+    ...moduleMockControls(stale),
     [
       "changed test environment",
       stale("import { before", "// @vitest-environment jsdom\nimport { before"),
     ],
-    ["new module setup", stale("const LIMIT", 'vi.mock("./probe.js");\nconst LIMIT')],
     ...Object.entries(LOADED_WRITES).map(([name, statement]) => [
       name,
       stale("const LIMIT", statement + "\nconst LIMIT"),

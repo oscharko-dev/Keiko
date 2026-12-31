@@ -65,11 +65,14 @@ function declarationEntries(statement, print) {
   return statement.name && ts.isIdentifier(statement.name) ? [[statement.name.text, entry]] : [];
 }
 
+// Vitest's own helpers answer to both names.
+const VITEST_HELPERS = new Set(["vi", "vitest"]);
+
 function isFileWideDouble(node) {
   return (
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
-    node.expression.expression.getText() === "vi" &&
+    VITEST_HELPERS.has(node.expression.expression.getText()) &&
     FILE_WIDE_DOUBLES.has(node.expression.name.text)
   );
 }
@@ -107,7 +110,7 @@ function calledInPlace(node) {
 function actsWhenDeclared(node) {
   if (ts.isClassStaticBlockDeclaration(node)) return true;
   if (ts.isFunctionLike(node)) return false;
-  if (ts.isIdentifier(node) && node.text === "vi") return true;
+  if (ts.isIdentifier(node) && VITEST_HELPERS.has(node.text)) return true;
   if (writes(node)) return true;
   const body = calledInPlace(node);
   if (body && actsWhenDeclared(body)) return true;
