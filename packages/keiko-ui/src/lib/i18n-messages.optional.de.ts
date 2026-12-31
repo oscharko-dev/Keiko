@@ -2865,6 +2865,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.edit": "GitHub-Pod bearbeiten",
   "githubPods.namePlaceholder": "z. B. Team-Repositorys",
   "githubPods.baseUrlPlaceholder": "https://github.com",
+  "githubPods.tokenAgain": "Gib das Zugriffstoken zum Wiederholen erneut ein.",
   "githubPods.tokenHint":
     "Erstelle in deinen GitHub-Einstellungen ein feingranulares persönliches Zugriffstoken (fine-grained). Es wird nie wieder angezeigt.",
   "githubPods.tokenGuide.summary": "Welches Token muss ich erstellen?",

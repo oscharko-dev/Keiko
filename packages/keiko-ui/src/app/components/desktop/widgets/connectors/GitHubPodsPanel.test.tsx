@@ -506,6 +506,10 @@ describe("GitHub Pods hub", () => {
     await user.click(edit.getByRole("button", { name: "Verify connection" }));
     expect(await edit.findByRole("alert")).toBeVisible();
     expect(edit.getByLabelText("Access token")).toHaveValue("");
+    // FU-1220-11.15: Verify is disabled now, so the message says what enables it again.
+    expect(edit.getByRole("alert")).toHaveTextContent("Enter the access token again to retry.");
+    await user.type(edit.getByLabelText("Access token"), "s");
+    expect(edit.getByRole("alert")).not.toHaveTextContent("Enter the access token again");
   });
 });
 

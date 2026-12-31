@@ -428,16 +428,21 @@ function ScopeFields({
   );
 }
 
-function PodSaveProblem({ problem }: Pick<EditorController, "problem">): ReactNode {
+function PodSaveProblem({
+  problem,
+  tokenCleared = false,
+}: Pick<EditorController, "problem"> & { readonly tokenCleared?: boolean }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const settings = useSettingsTranslate();
   const locale = useLocale();
   if (problem === undefined) return null;
+  const reason =
+    problem === "request"
+      ? t("githubPods.saveFailed")
+      : githubFailureMessage(settings, problem, locale);
   return (
     <ConnectorMessage tone="danger">
-      {problem === "request"
-        ? t("githubPods.saveFailed")
-        : githubFailureMessage(settings, problem, locale)}
+      {tokenCleared ? `${reason} ${t("githubPods.tokenAgain")}` : reason}
     </ConnectorMessage>
   );
 }
@@ -591,7 +596,10 @@ function PodEditorForm(props: EditorProps): ReactNode {
       ) : (
         <NewGitHubConnectionFields draft={draft} disabled={draft.busy} />
       )}
-      <PodSaveProblem problem={draft === undefined ? editor.problem : draft.problem} />
+      <PodSaveProblem
+        problem={draft === undefined ? editor.problem : draft.problem}
+        tokenCleared={draft !== undefined && draft.token === ""}
+      />
       <PodEditorActions pod={pod} editor={editor} draft={draft} onClose={onClose} />
     </form>
   );
