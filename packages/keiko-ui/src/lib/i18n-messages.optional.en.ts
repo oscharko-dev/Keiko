@@ -3538,6 +3538,16 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Time ran out. The remaining requirements can be drafted in a second run",
   "chat.jira.batch.stopped.tooLarge": "The backlog is larger than one draft can hold",
   "chat.jira.batch.stopped.nothingDrafted": "Nothing was drafted",
+  "damagedData.title.chats": "Your chats and projects could not be read",
+  "damagedData.title.knowledge": "Your Knowledge Pods could not be read",
+  "damagedData.title.memory": "Your memories could not be read",
+  "damagedData.happened":
+    "Keiko found the file damaged on {date} and started with a new, empty one.",
+  "damagedData.original": "Nothing was deleted, the original is here:",
+  "damagedData.originals": "Nothing was deleted, the originals are here:",
+  "damagedData.next":
+    "If you have a backup of your Keiko data folder, end Keiko, restore it and start again. Otherwise keep the original and ask your support.",
+  "damagedData.close": "Close message",
   "browserApproval.title": "Connect this browser",
   "browserApproval.close": "Close",
   "browserApproval.notice":

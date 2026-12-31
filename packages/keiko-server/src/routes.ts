@@ -496,6 +496,7 @@ import { handleDownloadSupportReport } from "./support-report-download.js";
 import { handleCreateSupportReport } from "./support-report-routes.js";
 import { handleClientDiagnosticIngest } from "./client-diagnostics-routes.js";
 import { handleGetCodingModelChoice, handlePutCodingModelChoice } from "./model-choice-handlers.js";
+import { closeDamagedDataNotice, readDamagedData } from "./damaged-data.js";
 import { createProtectionNoticeHandlers } from "./protection-notice.js";
 import { handlePutUnprotectedChoice } from "./unprotected-choice.js";
 
@@ -1987,6 +1988,9 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     pattern: "/api/coding-workbench/model-choice",
     handler: handlePutCodingModelChoice,
   },
+  // Databases Keiko could not read and put aside: shown until the person closes the message.
+  { method: "GET", pattern: "/api/stored-data/damaged", handler: readDamagedData },
+  { method: "PUT", pattern: "/api/stored-data/damaged", handler: closeDamagedDataNotice },
   // The native Windows notice belongs to the installation. Fallback notices last one start.
   {
     method: "GET",

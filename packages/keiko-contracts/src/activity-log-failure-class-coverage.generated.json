@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 470,
-  "completeClassCount": 470,
+  "supportedClassCount": 471,
+  "completeClassCount": 471,
   "completeness": "complete",
   "classes": [
     {
@@ -65751,6 +65751,102 @@
             "causeChain": false
           },
           "proofIds": ["cli.lifecycle.stop-request-failed.kind"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "ui-store-corruption",
+      "requirementContract": "ui-store-corruption",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["failure", "state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["store.damaged-notice-closed"],
+        "end": [],
+        "failure": ["store.quarantined"],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "store.damaged-notice-closed",
+          "mode": "correlation"
+        },
+        {
+          "op": "store.quarantined",
+          "mode": "none"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["store.damaged-notice-closed"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "store.damaged-notice-closed",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "fileCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "store",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["store.damaged-notice-closed.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "store.quarantined",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "failure",
+          "causal": "none",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "reopened",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "sidecars",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "store",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["store.quarantined.recovery"],
           "replayReferences": [],
           "missingObligations": []
         }

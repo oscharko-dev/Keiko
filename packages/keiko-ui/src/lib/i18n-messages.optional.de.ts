@@ -3736,6 +3736,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Zeit ist abgelaufen. Die übrigen Anforderungen können in einem zweiten Lauf entworfen werden",
   "chat.jira.batch.stopped.tooLarge": "Der Bestand ist größer, als ein Entwurf fassen kann",
   "chat.jira.batch.stopped.nothingDrafted": "Es wurde nichts entworfen",
+  "damagedData.title.chats": "Deine Chats und Projekte waren nicht lesbar",
+  "damagedData.title.knowledge": "Deine Knowledge Pods waren nicht lesbar",
+  "damagedData.title.memory": "Deine Erinnerungen waren nicht lesbar",
+  "damagedData.happened":
+    "Keiko hat die Datei am {date} beschädigt vorgefunden und mit einer neuen, leeren begonnen.",
+  "damagedData.original": "Gelöscht wurde nichts, das Original liegt hier:",
+  "damagedData.originals": "Gelöscht wurde nichts, die Originale liegen hier:",
+  "damagedData.next":
+    "Wenn du eine Sicherung deines Keiko-Datenordners hast, beende Keiko, spiele sie zurück und starte neu. Sonst behalte das Original und frage deinen Support.",
+  "damagedData.close": "Meldung schließen",
   "browserApproval.title": "Diesen Browser verbinden",
   "browserApproval.close": "Schließen",
   "browserApproval.notice":

@@ -546,7 +546,10 @@
                 </td>
                 <td class="ex">
                   The old version of a file is gone, unsaved changes would be discarded, a delete is
-                  final.
+                  final, or Keiko could not read its own data and started with an empty file (<a
+                    href="#mock-damaged-data"
+                    >example</a
+                  >).
                 </td>
               </tr>
               <tr>
@@ -1765,6 +1768,54 @@
           </figure>
 
           <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-damaged-data">
+              <div class="mock-bd">
+                <div class="c-msg c-msg--danger c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="error" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="err.data.tt"
+                        >Your chats and projects could not be read</span
+                      >
+                      <span class="c-msg-tx"
+                        ><span data-copy="err.data.happened"
+                          >Keiko found the file damaged on Dec 31, 2026, 09:41 AM and started with a
+                          new, empty one. Nothing was deleted, the original is here:</span
+                        >
+                        <code>~/.keiko/ui/keiko-ui.db.corrupt.2026-12-31T08-41-02-003Z</code>
+                        <span data-copy="err.data.next"
+                          >If you have a backup of your Keiko data folder, end Keiko, restore it and
+                          start again. Otherwise keep the original and ask your support.</span
+                        ></span
+                      >
+                    </output>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm" data-copy="place.createReport">
+                        Create error report
+                      </button>
+                      <button class="c-btn c-btn--sm c-btn--ghost" aria-label="Copy location">
+                        <span class="ico" data-licon="copy" data-size="15"></span>
+                      </button>
+                    </div>
+                  </div>
+                  <button class="c-msg-close" aria-label="Close message">
+                    <span class="ico" data-licon="close" data-size="16"></span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Error</b> · data lost or at risk. Keiko could not read one of its own files. The
+              message says what happened and when, where the original lies and what to do next. It
+              stands in the row under the app header, one per kind of data (chats and projects,
+              Knowledge Pods, memories), and stays over a restart until the person closes it.
+              Closing it never touches the original.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
             <div class="mock" lang="en" id="mock-conflict">
               <div class="mock-hd">
                 <span class="ico" data-licon="compose" data-size="15"></span
@@ -1912,10 +1963,11 @@
           <ul class="muted-cap" style="margin-top: 18px">
             <li>
               Messages stack in a fixed order: the update, the window limit, Keiko’s own failures,
-              then a connection. The row takes at most two fifths of the stage and less on a low
-              screen, where the workspace keeps room for a composer and the row scrolls. There
-              messages stand side by side where the width allows, and the update banner leaves out
-              the line under its title.
+              then a connection. Among Keiko’s own failures, data it could not read comes first. The
+              row takes at most two fifths of the stage and less on a low screen, where the
+              workspace keeps room for a composer and the row scrolls. There messages stand side by
+              side where the width allows, and the update banner leaves out the line under its
+              title.
             </li>
             <li>
               The update notice is a banner in this row, framed like the workspace below it: info
@@ -2306,6 +2358,11 @@
             "place.diagnostic": "Fehlerberichte können derzeit unvollständig sein.",
             "place.createReport": "Fehlerbericht erstellen",
             "place.later": "Nicht jetzt",
+            "err.data.tt": "Deine Chats und Projekte waren nicht lesbar",
+            "err.data.happened":
+              "Keiko hat die Datei am 31. Dez. 2026, 09:41 beschädigt vorgefunden und mit einer neuen, leeren begonnen. Gelöscht wurde nichts, das Original liegt hier:",
+            "err.data.next":
+              "Wenn du eine Sicherung deines Keiko-Datenordners hast, beende Keiko, spiele sie zurück und starte neu. Sonst behalte das Original und frage deinen Support.",
             "place.composer": "Keiko fragen…",
             "place.send": "Senden",
             "win.chat": "Chat",

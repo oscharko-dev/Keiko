@@ -862,6 +862,26 @@ describe("createNodeUiStore — on-disk file", () => {
     expect(record.cause?.errcode).toBe(26);
   });
 
+  it("says in the Activity Log that a damaged file was put aside, before the store opened", () => {
+    const dbPath = join(tmpDir, "damaged-logged.db");
+    writeFileSync(dbPath, Buffer.from("not a sqlite db"));
+    const events: ServerLogEvent[] = [];
+    const sink: ServerLogSink = { write: (event) => void events.push(event) };
+
+    openNodeUiDatabase(dbPath, sink).close();
+
+    const lines = events.filter(({ op }) => op === "store.quarantined" || op === "store.opened");
+    expect(lines.map(({ op }) => op)).toEqual(["store.quarantined", "store.opened"]);
+    expect(lines[0]).toMatchObject({ level: "error", errorKind: "read-failed" });
+    expect(
+      expectActivityLogProof(
+        "store.quarantined.recovery",
+        formatActivityLogProofLine(lines[0] ?? {}),
+      ),
+    ).toMatchObject({ store: "ui", reopened: true });
+    expect(JSON.stringify(lines)).not.toContain(tmpDir);
+  });
+
   it("does not quarantine a migration/schema logic error", () => {
     const dbPath = join(tmpDir, "schema-tampered.db");
     const db = new DatabaseSync(dbPath);

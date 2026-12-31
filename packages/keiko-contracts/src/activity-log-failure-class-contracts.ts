@@ -12588,6 +12588,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "ui-store-corruption",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["store.damaged-notice-closed"],
+      end: [],
+      failure: ["store.quarantined"],
+      loss: [],
+    },
+    requiredCausalOperations: ["store.damaged-notice-closed"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["store.damaged-notice-closed", "store.quarantined"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["store.damaged-notice-closed"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "ui-store-open",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

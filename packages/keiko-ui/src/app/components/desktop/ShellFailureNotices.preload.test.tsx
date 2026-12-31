@@ -17,6 +17,9 @@ vi.mock("@/lib/support-report-local", async (original) => {
   return await original<typeof import("@/lib/support-report-local")>();
 });
 
+// Asks the server by itself and has its own test; here only the report code is loaded and timed.
+vi.mock("./DamagedDataNotice", () => ({ DamagedDataNotice: (): null => null }));
+
 function notices(state: "loading" | "unavailable"): React.ReactNode {
   const health: BackendHealth = { state };
   return (

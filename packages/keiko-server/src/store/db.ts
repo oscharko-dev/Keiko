@@ -213,6 +213,28 @@ const STORE_OPENED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+// A damaged database is put aside and a new, empty one takes its place. The person reads it in the
+// app (damaged-data.ts); this line lets a report say when it happened and why.
+const STORE_QUARANTINED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "store.quarantined",
+  category: "diagnostic",
+  owner: "keiko-server",
+  emitter: "store.db.emitUiStoreQuarantined",
+  fields: {
+    store: { type: "string", dataClass: "closed-enum", required: true, values: ["ui"] },
+    sidecars: { type: "integer", dataClass: "count", required: true },
+    reopened: { type: "boolean", dataClass: "closed-enum", required: true },
+  },
+  causal: "none",
+  lifecycle: "failure",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["ui-store-corruption"],
+  proofIds: ["store.quarantined.recovery"],
+  releaseImpact: "patch",
+});
+
 const DEFAULT_REDACT = (s: string): string => s;
 
 // Returns whether a project's directory currently exists and is a directory. Derived availability
@@ -1335,7 +1357,8 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
   return isolateCodingHistory(store, createCodingHistoryStore(db, store, options.now));
 }
 
-function quarantineCorruptDb(target: string, cause?: unknown): void {
+/** Puts the damaged file and what belongs to it aside, and answers how many files belonged to it. */
+function quarantineCorruptDb(target: string, cause?: unknown): number {
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
   const quarantinedPath = `${target}.corrupt.${ts}`;
   atomicPublishRename(target, quarantinedPath, { rename: renameSync });
@@ -1364,6 +1387,7 @@ function quarantineCorruptDb(target: string, cause?: unknown): void {
     )}\n`,
     { mode: FILE_MODE },
   );
+  return sidecarQuarantinePaths.length;
 }
 
 // ─── UI store schema version (Wave 4a, epic #3233 §8) ─────────────────────────────────────────
@@ -1428,7 +1452,7 @@ function buildUiStoreOpenedEvent(db: DatabaseSync, durationMs: number): ServerLo
   );
 }
 
-function emitUiStoreOpenedEvent(sink: ServerLogSink | undefined, event: ServerLogEvent): void {
+function emitUiStoreEvent(sink: ServerLogSink | undefined, event: ServerLogEvent): void {
   if (sink === undefined) return;
   try {
     sink.write(event);
@@ -1505,33 +1529,67 @@ function recoverInterruptedChatDrafts(db: DatabaseSync): void {
   });
 }
 
-export function openNodeUiDatabase(dbPath: string, sink?: ServerLogSink): DatabaseSync {
-  const elapsed = startUiStoreOpenTimer();
-  assertSqliteStatePath(dbPath, { store: "ui", sink });
-  ensureDirHardened(dirname(dbPath));
-  assertSqliteStatePath(dbPath, { store: "ui", sink });
-  let db = preparedDatabase(dbPath, sink);
+function openSettledDatabase(dbPath: string, sink?: ServerLogSink): DatabaseSync {
+  const db = preparedDatabase(dbPath, sink);
   try {
     db.exec("PRAGMA journal_mode = WAL");
     assertQuickCheckOk(db);
     runMigrations(db, sink);
     recoverInterruptedChatDrafts(db);
+    return db;
   } catch (error) {
     db.close();
-    if (!isSqliteCorruptionError(error)) {
-      throw error;
-    }
-    quarantineCorruptDb(dbPath, error);
-    db = preparedDatabase(dbPath, sink);
-    db.exec("PRAGMA journal_mode = WAL");
-    assertQuickCheckOk(db);
-    runMigrations(db, sink);
-    recoverInterruptedChatDrafts(db);
+    throw error;
+  }
+}
+
+function emitUiStoreQuarantined(
+  sink: ServerLogSink | undefined,
+  sidecars: number,
+  reopened: boolean,
+): void {
+  emitUiStoreEvent(
+    sink,
+    activityLogEvent(
+      STORE_QUARANTINED_OPERATION,
+      { level: "error", errorKind: "read-failed" },
+      { store: "ui", sidecars, reopened },
+    ),
+  );
+}
+
+function reopenedAfterQuarantine(
+  dbPath: string,
+  cause: unknown,
+  sink: ServerLogSink | undefined,
+): DatabaseSync {
+  const sidecars = quarantineCorruptDb(dbPath, cause);
+  let reopened = false;
+  try {
+    const db = openSettledDatabase(dbPath, sink);
+    reopened = true;
+    return db;
+  } finally {
+    emitUiStoreQuarantined(sink, sidecars, reopened);
+  }
+}
+
+export function openNodeUiDatabase(dbPath: string, sink?: ServerLogSink): DatabaseSync {
+  const elapsed = startUiStoreOpenTimer();
+  assertSqliteStatePath(dbPath, { store: "ui", sink });
+  ensureDirHardened(dirname(dbPath));
+  assertSqliteStatePath(dbPath, { store: "ui", sink });
+  let db: DatabaseSync;
+  try {
+    db = openSettledDatabase(dbPath, sink);
+  } catch (error) {
+    if (!isSqliteCorruptionError(error)) throw error;
+    db = reopenedAfterQuarantine(dbPath, error, sink);
   }
   chmodIfPresent(dbPath, FILE_MODE);
   chmodIfPresent(`${dbPath}-wal`, FILE_MODE);
   chmodIfPresent(`${dbPath}-shm`, FILE_MODE);
-  emitUiStoreOpenedEvent(sink, buildUiStoreOpenedEvent(db, elapsed()));
+  emitUiStoreEvent(sink, buildUiStoreOpenedEvent(db, elapsed()));
   return db;
 }
 
