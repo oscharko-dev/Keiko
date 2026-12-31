@@ -295,10 +295,16 @@ function isPathCommand(candidate: string, platform: NodeJS.Platform): boolean {
     if (!statSync(candidate, { throwIfNoEntry: false })?.isFile()) return false;
     accessSync(candidate, constants.X_OK);
     return true;
-  } catch {
-    // A shell skips inaccessible candidates and continues searching PATH.
-    return false;
+  } catch (error) {
+    // A shell skips inaccessible candidates and continues searching PATH; any other fault is real.
+    if (isSkippedPathCandidate(error)) return false;
+    throw error;
   }
+}
+
+function isSkippedPathCandidate(error: unknown): boolean {
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  return ["EACCES", "EPERM", "ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"].includes(String(code));
 }
 
 function resolveKeikoBinaryFromPath(
