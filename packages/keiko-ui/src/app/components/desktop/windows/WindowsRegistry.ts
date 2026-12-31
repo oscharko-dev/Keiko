@@ -519,7 +519,7 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
     titleKey: "window.type.inspector.title",
     icon: "layers",
     descKey: "window.type.inspector.desc",
-    w: 290,
+    w: 300,
     h: 600,
     min: { w: 215, h: 260 },
     tool: true,
