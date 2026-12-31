@@ -92,6 +92,7 @@
             id="wf-mock"
             data-state="running"
             aria-label="Target Coding Workbench"
+            data-de-label="Coding Workbench im Zielbild"
           >
             <div class="wf-head">
               <span data-mark="workbench" data-size="16"></span>
@@ -353,7 +354,12 @@
 
             <div class="wf-dock">
               <div class="wf-dock-in">
-                <fieldset class="wf-ask wf-hidden" data-only="ask" aria-label="Decision">
+                <fieldset
+                  class="wf-ask wf-hidden"
+                  data-only="ask"
+                  aria-label="Decision"
+                  data-de-label="Entscheidung"
+                >
                   <div class="q" data-de="Darf Keiko diesen Befehl ausführen?">
                     May Keiko run this command?
                   </div>
@@ -1985,6 +1991,7 @@ Please also check empty values.</textarea>
             id="wf-project"
             data-state="red"
             aria-label="Coding Workbench with the project column"
+            data-de-label="Coding Workbench mit der Projektspalte"
           >
             <div class="wf-head">
               <span data-mark="workbench" data-size="16"></span
@@ -4245,7 +4252,7 @@ received &quot;1.0 s&quot;</pre>
                 </button>
               </div>
             </div>
-            <button type="button" class="c-msg-close" aria-label="Close">
+            <button type="button" class="c-msg-close" aria-label="Close" data-de-label="Schließen">
               <span class="ico" data-licon="close" data-size="16" aria-hidden="true"></span>
             </button>
           </div>
@@ -4278,7 +4285,7 @@ received &quot;1.0 s&quot;</pre>
                 </button>
               </div>
             </div>
-            <button type="button" class="c-msg-close" aria-label="Close">
+            <button type="button" class="c-msg-close" aria-label="Close" data-de-label="Schließen">
               <span class="ico" data-licon="close" data-size="16" aria-hidden="true"></span>
             </button>
           </div>
@@ -5482,7 +5489,7 @@ received &quot;1.0 s&quot;</pre>
           });
           document
             .querySelectorAll(
-              ".wf-win [data-de-label], .wf-approval [data-de-label], .wf-switch[data-de-label]",
+              ".wf-win[data-de-label], .wf-win [data-de-label], .wf-approval [data-de-label], .wf-switch[data-de-label]",
             )
             .forEach(function (n) {
               n.setAttribute("aria-label", n.dataset.deLabel);
@@ -5532,7 +5539,12 @@ received &quot;1.0 s&quot;</pre>
         document.querySelectorAll(".wf-small").forEach(function (box) {
           var copy = mock.cloneNode(true);
           copy.removeAttribute("id");
-          copy.setAttribute("aria-label", "Target Coding Workbench in a small window");
+          copy.setAttribute(
+            "aria-label",
+            de
+              ? "Coding Workbench im Zielbild, kleines Fenster"
+              : "Target Coding Workbench in a small window",
+          );
           box.append(copy);
           apply(copy, "done");
           var view = copy.querySelector(".wf-scroll");
