@@ -328,6 +328,50 @@ describe("CI test escape report and green receipts", () => {
     }
   });
 
+  function unavailable(env, matches) {
+    const answer = shell.exec.getMockImplementation();
+    shell.exec.mockImplementation((exe, args, options) => {
+      if (basename(exe) === "gh" && matches(args)) {
+        throw Object.assign(new Error("Command failed"), { status: 1 });
+      }
+      return answer(exe, args, options);
+    });
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(reportEscapes(directory, env)).toBe(1);
+    return readFileSync(env.GITHUB_STEP_SUMMARY, "utf8");
+  }
+
+  it("keeps a confirmed escape when its green receipt cannot be downloaded", () => {
+    const env = fixture({ failure: skipped });
+    mockGitHub({
+      pull: { merged: true, merge_commit_sha: merge },
+      receipts: [evidenceArtifact("ci-green-test-control-v1", 115, "2026-12-19T14:00:00Z")],
+    });
+    const summary = unavailable(env, (args) => args.includes("ci-green-test-control-v1"));
+    expect(summary).toContain("confirmed escape, PR #12");
+    expect(summary).toContain("Audit evidence incomplete: 1 retained records could not be read.");
+  });
+
+  it("reports an unreadable skip record as incomplete audit evidence", () => {
+    const env = fixture({ failure: skipped });
+    mockGitHub();
+    const summary = unavailable(env, (args) => args[0] === "run");
+    expect(summary).toContain("Matches: 0.");
+    expect(summary).toContain("Audit evidence incomplete: 1 retained records could not be read.");
+  });
+
+  it("stops reading records once the lookup budget is spent", () => {
+    const env = fixture({ failure: skipped });
+    mockGitHub();
+    let now = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => (now += 30 * 60_000));
+    shell.exec.mockClear();
+    const summary = unavailable(env, () => false);
+    expect(summary).toContain("Audit evidence incomplete: 1 retained records could not be read.");
+    expect(shell.exec.mock.calls.some(([, args]) => args[0] === "run")).toBe(false);
+  });
+
   it("fails a partial full control and reports the missing inventories", () => {
     const env = fixture();
     mockGitHub();

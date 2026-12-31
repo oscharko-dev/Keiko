@@ -20,6 +20,8 @@ const SKIP_ARTIFACT = "ci-skipped-tests-v1";
 const CONTROL_ARTIFACT = "ci-green-test-control-v1";
 // One stalled GitHub request must not hold an already red run until the job is killed.
 const GH_TIMEOUT_MS = 60_000;
+// Retained records are read one by one, so their total time is bounded as well.
+const LOOKUP_BUDGET_MS = 20 * 60_000;
 
 function json(file) {
   return JSON.parse(readFileSync(file, "utf8"));
@@ -106,7 +108,32 @@ function gitAncestor(ancestor, descendant) {
 }
 
 function gh(args, options) {
-  return execFileSync(resolveHostExecutable("gh"), args, { ...options, timeout: GH_TIMEOUT_MS });
+  try {
+    return execFileSync(resolveHostExecutable("gh"), args, { ...options, timeout: GH_TIMEOUT_MS });
+  } catch (error) {
+    error.lookup = true;
+    throw error;
+  }
+}
+
+// An unreadable record is counted, never silently dropped; invalid evidence still fails at once.
+function lookupBudget() {
+  const deadline = Date.now() + LOOKUP_BUDGET_MS;
+  const budget = {
+    unread: 0,
+    read(lookup, otherwise) {
+      if (Date.now() < deadline) {
+        try {
+          return lookup();
+        } catch (error) {
+          if (error.lookup !== true) throw error;
+        }
+      }
+      budget.unread += 1;
+      return otherwise;
+    },
+  };
+  return budget;
 }
 
 function ghJson(...args) {
@@ -177,57 +204,66 @@ function validReceipt(receipt, source) {
   return receipt.pr === undefined && receipt.commit === source.head_sha;
 }
 
-function greenReceipts(repo, currentRun, scratch) {
+function greenReceipt(repo, artifact, currentRun, cutoff, scratch) {
+  const run = artifact.workflow_run.id;
+  const recorded = Date.parse(artifact.created_at);
+  if (String(run) === currentRun || !Number.isFinite(recorded) || recorded >= cutoff) return null;
+  const source = ghJson("api", `repos/${repo}/actions/runs/${String(run)}`);
+  if (
+    source.status !== "completed" ||
+    source.event === "workflow_dispatch" ||
+    ![".github/workflows/ci.yml", ".github/workflows/nightly-test-control.yml"].includes(
+      source.path,
+    )
+  ) {
+    return null;
+  }
+  const receipt = artifactJson(repo, run, CONTROL_ARTIFACT, "control.json", scratch);
+  if (!validReceipt(receipt, source)) {
+    console.warn(`Ignoring unbound full-control evidence from run ${String(run)}`);
+    return null;
+  }
+  return { ...receipt, at: artifact.created_at };
+}
+
+// An unread receipt settles nothing, so the attribution it might have retired stays reported.
+function greenReceipts(repo, currentRun, scratch, budget) {
   const active = ghJson("api", `repos/${repo}/actions/runs/${currentRun}`);
   const cutoff = Date.parse(active.created_at);
   if (!Number.isFinite(cutoff))
     throw new Error("Cannot determine the failing control's admission time");
-  return retainedArtifacts(repo, CONTROL_ARTIFACT).flatMap((artifact) => {
-    const run = artifact.workflow_run.id;
-    const recorded = Date.parse(artifact.created_at);
-    if (String(run) === currentRun || !Number.isFinite(recorded) || recorded >= cutoff) return [];
-    const source = ghJson("api", `repos/${repo}/actions/runs/${String(run)}`);
-    if (
-      source.status !== "completed" ||
-      source.event === "workflow_dispatch" ||
-      ![".github/workflows/ci.yml", ".github/workflows/nightly-test-control.yml"].includes(
-        source.path,
-      )
-    ) {
-      return [];
-    }
-    const receipt = artifactJson(repo, run, CONTROL_ARTIFACT, "control.json", scratch);
-    if (!validReceipt(receipt, source)) {
-      console.warn(`Ignoring unbound full-control evidence from run ${String(run)}`);
-      return [];
-    }
-    return [{ ...receipt, at: artifact.created_at }];
-  });
+  return retainedArtifacts(repo, CONTROL_ARTIFACT).flatMap(
+    (artifact) =>
+      budget.read(() => greenReceipt(repo, artifact, currentRun, cutoff, scratch), null) ?? [],
+  );
 }
 
 function matchingRecords(failed, repo, control, currentRun) {
   const scratch = mkdtempSync(join(tmpdir(), "keiko-ci-test-escapes-"));
   const pulls = new Map();
   const evidence = { isAncestor: gitAncestor };
+  const budget = lookupBudget();
   let receipts;
-  try {
-    const matches = [];
-    for (const artifact of retainedArtifacts(repo, SKIP_ARTIFACT)) {
-      const record = readAdmittedRecord(repo, artifact.workflow_run.id, scratch, failed);
-      if (record === null) continue;
-      if (!pulls.has(record.pr)) {
-        pulls.set(record.pr, ghJson("api", `repos/${repo}/pulls/${String(record.pr)}`));
-      }
-      const pull = pulls.get(record.pr);
-      const kind = controlMatch(record, pull, control, evidence);
-      if (kind === null) continue;
-      const timedRecord = { ...record, at: artifact.created_at };
-      receipts ??= greenReceipts(repo, currentRun, scratch);
-      if (!settledByGreenControl(timedRecord, pull, receipts, evidence, control)) {
-        matches.push({ ...record, kind });
-      }
+  const attribute = (artifact) => {
+    const record = readAdmittedRecord(repo, artifact.workflow_run.id, scratch, failed);
+    if (record === null) return null;
+    if (!pulls.has(record.pr)) {
+      pulls.set(record.pr, ghJson("api", `repos/${repo}/pulls/${String(record.pr)}`));
     }
-    return matches;
+    const pull = pulls.get(record.pr);
+    const kind = controlMatch(record, pull, control, evidence);
+    if (kind === null) return null;
+    const timedRecord = { ...record, at: artifact.created_at };
+    receipts ??= budget.read(() => greenReceipts(repo, currentRun, scratch, budget), []);
+    return settledByGreenControl(timedRecord, pull, receipts, evidence, control)
+      ? null
+      : { ...record, kind };
+  };
+  try {
+    const records = retainedArtifacts(repo, SKIP_ARTIFACT).flatMap(
+      (artifact) => budget.read(() => attribute(artifact), null) ?? [],
+    );
+    return { records, unread: budget.unread };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -263,17 +299,7 @@ function expectedInventories(env) {
   return packages + ui + 3;
 }
 
-export function reportEscapes(directory, env) {
-  const { count, failed } = reportedFailures(directory);
-  const control = controlIdentity(json(env.GITHUB_EVENT_PATH));
-  const expected = expectedInventories(env);
-  const escapes =
-    failed.size === 0
-      ? []
-      : matchEscapes(
-          failed,
-          matchingRecords(failed, env.GITHUB_REPOSITORY, control, env.GITHUB_RUN_ID),
-        );
+function summaryText({ count, expected, escapes, unread }) {
   const lines = [
     `Test-selection control: evaluated ${String(count)} failure inventories. Matches: ${String(escapes.length)}.`,
     ...escapes.map(
@@ -282,14 +308,29 @@ export function reportEscapes(directory, env) {
     ),
   ];
   if (count < expected) lines.push("Failure inventory incomplete. Check the coverage job results.");
-  const output = lines.join("\n");
+  if (unread > 0) {
+    lines.push(`Audit evidence incomplete: ${String(unread)} retained records could not be read.`);
+  }
+  return lines.join("\n");
+}
+
+export function reportEscapes(directory, env) {
+  const { count, failed } = reportedFailures(directory);
+  const control = controlIdentity(json(env.GITHUB_EVENT_PATH));
+  const expected = expectedInventories(env);
+  const { records, unread } =
+    failed.size === 0
+      ? { records: [], unread: 0 }
+      : matchingRecords(failed, env.GITHUB_REPOSITORY, control, env.GITHUB_RUN_ID);
+  const escapes = matchEscapes(failed, records);
+  const output = summaryText({ count, expected, escapes, unread });
   console.log(output);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${output}\n`);
   if (escapes.length > 0) console.error("::error::CI test-selection escape or candidate detected");
   if (count === expected && failed.size === 0) {
     writeFileSync(join(env.RUNNER_TEMP, "control.json"), JSON.stringify(control));
   }
-  return escapes.length > 0 || count !== expected ? 1 : 0;
+  return escapes.length > 0 || unread > 0 || count !== expected ? 1 : 0;
 }
 
 /**
