@@ -4,7 +4,8 @@ The [installed checks](entries.json) extend the [instrument register](../registe
 Run `npm run check:instrument-register` to validate both files and list their instruments.
 The command and the qualification check both catch missing entry points and duplicate IDs across
 the two files. The register's release check applies to every release-critical entry in either file.
-[Task ownership](ownership.md) records scope assigned outside this work.
+[The package 1 scope record](ownership.md) is a dated note of the cases left out and why. It is not
+kept up to date; the case selection of `qualify.mjs` decides what runs today.
 
 These commands use `qualify.mjs`. The older npm command that invokes
 `scripts/testing/release-lab/run.mjs` is described in [the release lab](../../release-lab.md). Do not combine capture
@@ -29,7 +30,7 @@ The calibration needs the original installed PDF case to reach the specific miss
 
 ## Run selected checks
 
-Package 1 includes the installed evidence completed by the cutoff, the contractual coverage
+Package 1 includes the installed evidence completed so far, the contractual coverage
 check and lab repairs. Versioned historical results remain scoped to their original artifacts
 and controls. Confirmed product failures remain selectable and red, with the findings recorded
 in the daily review follow-ups, mainly [#4931](https://github.com/oscharko-dev/Keiko/issues/4931)
