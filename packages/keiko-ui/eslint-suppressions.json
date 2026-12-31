@@ -96,11 +96,6 @@
       "count": 2
     }
   },
-  "src/app/components/desktop/VoiceDialogMode.tsx": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/app/components/desktop/VoiceDictation.tsx": {
     "complexity": {
       "count": 1
