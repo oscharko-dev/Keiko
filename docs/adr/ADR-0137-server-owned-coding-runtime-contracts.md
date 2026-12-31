@@ -3520,17 +3520,25 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   under the OS account's verified local profile. The random marker and canonical UI state
   location bind the installation. Verify the local volume, account, directory chain, private
   inheritable ACLs and complete ownership digest before use or orphan removal. Reserve this
-  namespace in the data-folder and checkout guards. Launch and permission checks share the
-  chosen root. Disposal removes the run there. Startup sweeps the original bases and this
-  installation with the same retention predicate. Offline repair and state uninstall verify
-  the same binding under the lifecycle guard, with no search across the account.
+  namespace in the data-folder and checkout guards. The checks run Windows' own programs beside
+  the server's other work and get half of a launch's time at most; launches and the startup sweep
+  take turns. A folder that cannot be proven never stops a run: it then starts in its ordinary
+  place. Each folder is made and taken away under `<installation>.new` and carries its final name
+  only while it is whole, so the next launch or cleanup finishes what an interruption left. A name
+  that belongs to anyone else is passed over untouched. The run prepares, launches and disposes in
+  the chosen root. Startup sweeps the original bases and this installation with the same
+  retention predicate. Offline repair and state uninstall verify the same binding under the
+  lifecycle guard, with no search across the account; both go on when data stays and name its
+  folder, and uninstall also names data of a folder the person chose with `KEIKO_UI_DATA_DIR`.
   Retained conversations stay in the configured state folder. Undo and Restore depend on the
-  original live run. The confirmation and reopened history explain that a state backup cannot
-  resume that authority. Earlier versions can reopen the durable data without conversion.
+  original live run; a state backup cannot resume that authority.
+  Earlier versions can reopen the durable data without conversion.
   When Keiko verifies a lasting native edit but the runtime has an empty diff and no index
   target, settlement keeps a turn-specific reason through process shutdown. The Workbench
   explains `state-path-too-long` when the Windows snapshot exceeds the path budget and its
   Git record is absent or still initialising. Other such turns report `turn-not-recorded`.
+  A command or a subagent changes files without an edit of the turn. When no record is possible,
+  the window then gets `state-path-too-long` only once Git says that the turn changed files.
   Only a proven undo target enables the action.
   The legacy mapped Windows profile reports that reason for the whole system and the window
   shows it after Git reports changed files. For an offered Undo, the coordinator admits it

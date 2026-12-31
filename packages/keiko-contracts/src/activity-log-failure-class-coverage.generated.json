@@ -17224,6 +17224,7 @@
           "coding-runtime.native-step.changed",
           "coding-runtime.native-tool.denied",
           "coding-runtime.provider-policy.bound",
+          "coding-runtime.run-state-base",
           "coding-runtime.undo-record.unavailable"
         ],
         "end": [],
@@ -17280,6 +17281,10 @@
           "mode": "correlation"
         },
         {
+          "op": "coding-runtime.run-state-base",
+          "mode": "correlation"
+        },
+        {
           "op": "coding-runtime.undo-record.unavailable",
           "mode": "correlation"
         }
@@ -17298,6 +17303,7 @@
         "coding-runtime.native-step.changed",
         "coding-runtime.native-tool.denied",
         "coding-runtime.provider-policy.bound",
+        "coding-runtime.run-state-base",
         "coding-runtime.undo-record.unavailable"
       ],
       "replayReferences": [],
@@ -17990,6 +17996,36 @@
             "causeChain": false
           },
           "proofIds": ["coding-runtime.provider-policy.bound.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-runtime.run-state-base",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "passedOverCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.run-state-base.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         },

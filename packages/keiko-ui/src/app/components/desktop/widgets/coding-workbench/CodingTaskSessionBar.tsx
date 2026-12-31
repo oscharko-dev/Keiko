@@ -330,26 +330,18 @@ export function CodingTaskTranscript({
   /** Forks the task just before a user message; absent while a run is active. */
   readonly onFork?: ((message: TranscriptMessage) => void) | undefined;
 }): ReactNode {
-  const t = useCodingWorkbenchTranslate();
   const detail = session.detail;
   if (detail === null) return null;
-  const previous =
-    !session.visibleRun &&
-    shownRun === undefined &&
-    detail.messages.some((message) => message.runId !== undefined);
   return (
-    <>
-      <TranscriptMessages
-        key={detail.task.id}
-        taskId={detail.task.id}
-        messages={detail.messages}
-        shownRun={shownRun}
-        before={detail.before}
-        truncated={detail.truncated}
-        onFork={onFork}
-      />
-      {previous ? <p>{t("codingWorkbench.revert.sessionOnly")}</p> : null}
-    </>
+    <TranscriptMessages
+      key={detail.task.id}
+      taskId={detail.task.id}
+      messages={detail.messages}
+      shownRun={shownRun}
+      before={detail.before}
+      truncated={detail.truncated}
+      onFork={onFork}
+    />
   );
 }
 

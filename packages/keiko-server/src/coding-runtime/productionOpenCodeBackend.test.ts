@@ -1,5 +1,6 @@
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import * as diagnosticsLog from "../diagnostics-log.js";
+import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import * as unguardedRuntime from "./windowsUnguardedRuntime.js";
 import {
   requireUnguardedRunChoice,
@@ -297,6 +298,41 @@ describe("production OpenCode backend composition", () => {
       }
       expect(existsSync(unrelated)).toBe(true);
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("sweeps the private Windows folder beside the start and records a refusal", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-private-run-state-")));
+    const sweep = vi
+      .spyOn(windowsState, "sweepWindowsRunState")
+      .mockRejectedValue(new Error("PRIVATE_LOCATION"));
+    const records: ServerDiagnosticRecord[] = [];
+    try {
+      const backend = createProductionOpenCodeBackend({
+        ...backendInput(root, scriptedFunctionalPortable(root)),
+        diagnostics: { record: (record) => void records.push(record) },
+      });
+      const retained = (): boolean => false;
+      vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+      backend.sweepOrphanedRunState?.(retained);
+      expect(records).toEqual([]);
+      await vi.waitFor(() => {
+        expect(records).toEqual([
+          expect.objectContaining({
+            operation: "coding-runtime.run-state",
+            code: "stage=startup:reason=run-state-base-access-unproven",
+          }),
+        ]);
+      });
+      expect(sweep).toHaveBeenCalledExactlyOnceWith(
+        join(root, "oc"),
+        retained,
+        expect.objectContaining({ signal: expect.any(AbortSignal) as unknown }),
+      );
+      expect(JSON.stringify(records)).not.toContain("PRIVATE_LOCATION");
+    } finally {
+      vi.restoreAllMocks();
       rmSync(root, { recursive: true, force: true });
     }
   });
@@ -1223,7 +1259,7 @@ describe("production OpenCode backend composition", () => {
       try {
         // Keep the account profile out of the fixture. The mapped profile still uses its grant.
         const selected = join(root, "private");
-        const select = vi.spyOn(windowsState, "windowsRunStateBase").mockReturnValue(selected);
+        const select = vi.spyOn(windowsState, "windowsRunStateBase").mockResolvedValue(selected);
         const fixture = brokerRuntime(root, "npm-runtime-package");
         const protocol = openCodeRuntimeVersionPin(fixture.sidecar.summary.upstreamVersion);
         if (protocol === undefined) throw new Error("expected the pinned runtime protocol");
@@ -1260,7 +1296,8 @@ describe("production OpenCode backend composition", () => {
           toolIsolation,
           resolveWorkspaceRootAccess: () => createOrdinaryWorkspaceRootAccess(workspaceRoot),
           canSpawnRuntime: () => {
-            const stateBaseRoot = composed.mock.lastCall?.[0].stateBaseRoot;
+            const stateBaseRoot =
+              select.mock.calls.length > 0 ? selected : composed.mock.lastCall?.[0].stateBaseRoot;
             if (stateBaseRoot !== undefined)
               prepared.push(...readdirSync(stateBaseRoot).map((name) => join(stateBaseRoot, name)));
             return false;
@@ -1283,8 +1320,14 @@ describe("production OpenCode backend composition", () => {
             }),
           ).toMatchObject({ ok: false, failureCode: "authority-resolution-failed" });
           if (process.platform === "win32" && toolIsolation === "standalone") {
-            expect(select).toHaveBeenCalledWith(join(runtimeStateRoot, "oc"), runId);
-            expect(prepared).toEqual([openCodeRunRoot(selected, runId, true)]);
+            expect(select).toHaveBeenCalledExactlyOnceWith(
+              join(runtimeStateRoot, "oc"),
+              runId,
+              expect.objectContaining({ signal: expect.any(AbortSignal) as unknown }),
+            );
+            expect(prepared).toEqual([
+              openCodeRunRoot(selected, input.minted.authorityRef.runId, true),
+            ]);
             expect(options.windowsFilesystemGrants).toBeUndefined();
           } else {
             expect(select).not.toHaveBeenCalled();

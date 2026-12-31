@@ -10,6 +10,7 @@ import type { CodingRuntimeRevertState } from "./codingRuntimeRevert.js";
 import {
   CODING_RUNTIME_UNDO_WINDOW_MS,
   CodingRuntimeUndoWindow,
+  type CodingRuntimeUndoWindowDeps,
   type UndoWindowStagedOutcome,
 } from "./codingRuntimeUndoWindow.js";
 
@@ -39,7 +40,7 @@ function subject(
     readonly indexPaths?: number;
     readonly flags?: { readonly indexIncomplete?: true; readonly unsettled?: true };
     readonly unavailable?: "windows";
-    readonly noted?: (runId: string, reason: "windows") => void;
+    readonly noted?: CodingRuntimeUndoWindowDeps["noteUndoUnavailable"];
     readonly hold?: "held" | "stopped" | "fails";
   } = {},
 ): Subject {

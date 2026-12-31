@@ -2768,7 +2768,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.unavailable.windows": "Unter Windows gibt es kein Rückgängig.",
   "codingWorkbench.revert.unavailable.title": "Du kannst diese Änderungen nicht rückgängig machen",
   "codingWorkbench.revert.unavailable.state-path-too-long":
-    "Der Windows-Pfad ist zu lang, um die früheren Dateiversionen zu speichern.",
+    "Der Windows-Pfad ist zu lang, um die früheren Dateiversionen zu speichern. Starte Keiko aus einem Ordner mit kürzerem Pfad, dann geht es wieder.",
   "codingWorkbench.revert.unavailable.turn-not-recorded":
     "Keiko konnte die Änderungen für diese Anfrage nicht aufzeichnen.",
   "codingWorkbench.revert.undo": "Letzte Anfrage rückgängig machen",

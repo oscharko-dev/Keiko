@@ -76,7 +76,8 @@ import {
   openCodingRuntimeSse,
 } from "./codingRuntimeRoutes.js";
 import { CodingRuntimeEventHub } from "./codingRuntimeEventHub.js";
-import { codingUndoUnavailable } from "./codingRuntimeRevert.js";
+import type { CodingWorkbenchRuntimeGitOutcome } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { codingUndoUnavailable, publicRevertState } from "./codingRuntimeRevert.js";
 import { productionOpenCodeToolProfile } from "../deps.js";
 
 import { createOpenCodeMcpServerListing } from "./opencodeNativeMcpAuthorization.js";
@@ -1426,6 +1427,42 @@ describe("coding runtime routes", () => {
         }
       },
     );
+
+    it.each([
+      ["changed files", { state: "read", changed: true }, "state-path-too-long"],
+      ["changed nothing", { state: "read", changed: false }, undefined],
+      [
+        "committed too many files to list",
+        { state: "uncounted", commit: {} },
+        "state-path-too-long",
+      ],
+      ["left too many files to list", { state: "uncounted" }, undefined],
+      ["cannot be read", { state: "unreadable" }, undefined],
+      ["has no answer", undefined, undefined],
+    ] as const)(
+      "tells the window that no record was possible only when Git says the turn %s",
+      (_name, git, unavailable) => {
+        const counts = { staged: false, fileCount: 0, additions: 0, deletions: 0 };
+        const state = { ...counts, unavailable: "no-record-possible" } as const;
+        const answer = publicRevertState(
+          state,
+          git as CodingWorkbenchRuntimeGitOutcome | undefined,
+        );
+        expect(answer).toEqual(unavailable === undefined ? counts : { ...counts, unavailable });
+      },
+    );
+
+    it("passes a proven reason on whatever Git says", () => {
+      const state = {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        unavailable: "turn-not-recorded",
+      } as const;
+      expect(publicRevertState(state, undefined)).toEqual(state);
+      expect(publicRevertState(undefined, undefined)).toBeUndefined();
+    });
 
     it("reports no undo for a run the runtime cannot revert", async () => {
       const session = pairedAppSession();

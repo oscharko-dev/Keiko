@@ -212,7 +212,11 @@ import {
   recordRunStateBaseFailure,
   sweepOrphanedOpenCodeRunState,
 } from "./opencodeRunStateSweep.js";
-import { sweepWindowsRunState, windowsRunStateBase } from "./opencodeWindowsRunState.js";
+import {
+  runStateBaseRefusalReason,
+  sweepWindowsRunState,
+  windowsRunStateBase,
+} from "./opencodeWindowsRunState.js";
 import { createOpenCodeRuntimeQuestionPort } from "./productionCodingRuntimeQuestionPort.js";
 import { createOpenCodeRuntimePermissionPort } from "./productionCodingRuntimePermissionPort.js";
 import { createOpenCodeRuntimeTurnPort } from "./productionCodingRuntimePorts.js";
@@ -482,7 +486,7 @@ export function createProductionOpenCodeBackend(
 }
 
 function sweepRunStateDirectories(
-  input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot" | "diagnostics">,
+  input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot" | "diagnostics" | "activityLog">,
   isRetained: (runId: string) => boolean,
 ): void {
   const root = runtimeStateRootOf(input.runtimeStateRoot);
@@ -493,12 +497,20 @@ function sweepRunStateDirectories(
       diagnostics: input.diagnostics,
     });
   if (process.platform !== "win32") return;
-  try {
-    sweepWindowsRunState(join(root, SHORT_RUN_STATE_DIRECTORY), isRetained, input.diagnostics);
-  } catch (error) {
-    recordRunStateBaseFailure(input.diagnostics, error);
-  }
+  // Windows proves the private folder with its own programs, so the server goes on meanwhile.
+  void sweepWindowsRunState(join(root, SHORT_RUN_STATE_DIRECTORY), isRetained, {
+    signal: AbortSignal.timeout(WINDOWS_RUN_STATE_SWEEP_MS),
+    diagnostics: input.diagnostics,
+    activityLog: input.activityLog,
+  }).catch((error: unknown) => {
+    recordRunStateBaseFailure(input.diagnostics, error, {
+      stage: "startup",
+      reason: runStateBaseRefusalReason(error),
+    });
+  });
 }
+
+const WINDOWS_RUN_STATE_SWEEP_MS = 5 * 60_000;
 
 type HelperCheckOutcome = HelperLaunchProbeOutcome | HelperUnavailable | undefined;
 
@@ -832,7 +844,7 @@ function createOpenCodeRun(
     run.onRuntimeEvent,
   );
   try {
-    const launchInput = resolveLaunchInput(input, run, toolProfile);
+    const launchInput = withVerifiedRipgrep(input, run, toolProfile);
     input.gatewayReadiness.bindContinuationRoute(
       run.minted.authorityRef.runId,
       contextGeometry.continuationRouteDigest,
@@ -883,8 +895,6 @@ type QualifiedMcpBackendInput = ProductionOpenCodeBackendInput & {
  * names and the kernel read allowlist cannot disagree.
  */
 type LaunchInput = QualifiedMcpBackendInput & {
-  /** Shared by the runtime, the permission hook and the private-state grant. */
-  readonly stateBaseRoot: string;
   /** Read once per run, so that everything which depends on it agrees. */
   readonly ripgrep: OpenCodeRipgrepResolution;
   readonly windowsSandboxPath?: string | undefined;
@@ -913,7 +923,7 @@ function ripgrepLocation(portable: ResolvedPortableOpenCodeRuntime): OpenCodeRip
  * Log. A Windows native run searches with Keiko's tools (`searchesWithKeiko`): no ripgrep is
  * looked for, and the same placeholder ends the runtime's download.
  */
-function resolveLaunchInput(
+function withVerifiedRipgrep(
   input: QualifiedMcpBackendInput,
   run: ProductionRuntimeBackendInput,
   toolProfile: OpenCodeToolProfile,
@@ -945,7 +955,6 @@ function resolveLaunchInput(
       : undefined;
   return {
     ...input,
-    stateBaseRoot: openCodeStateBaseRoot(input, run),
     ...(processEnv === undefined ? {} : { processEnv }),
     ripgrep,
     windowsSandboxPath,
@@ -986,7 +995,7 @@ function composeOpenCodeRun(
     ...(input.processEnv === undefined ? {} : { processEnv: input.processEnv }),
     ...runtimeToolInputs(input, run, toolProfile, contextGeometry),
     portable: compositionPortableInput(input),
-    stateBaseRoot: input.stateBaseRoot,
+    ...openCodeStateBase(input, run),
     contextGeometry,
     capabilities: {
       modelGatewayCapability: run.minted.modelGatewayCapability,
@@ -1702,11 +1711,11 @@ function certificateReadFilesField(
 }
 
 function nativePrivateStateRoot(
-  input: Pick<LaunchInput, "runtimeStateRoot"> & Partial<Pick<LaunchInput, "stateBaseRoot">>,
+  input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot">,
   run: ProductionRuntimeBackendInput,
 ): string {
   return openCodeRunRoot(
-    input.stateBaseRoot ?? join(realpathSync(input.runtimeStateRoot), runStateDirectory(run)),
+    join(realpathSync(input.runtimeStateRoot), runStateDirectory(run)),
     run.minted.authorityRef.runId,
     run.toolIsolation !== undefined,
   );
@@ -1885,7 +1894,7 @@ const RUN_STATE_DIRECTORY = join("coding-runtime", "opencode");
 // Every character counts below it: see `openCodeDataDirectory` for the 260 of Git for Windows.
 const SHORT_RUN_STATE_DIRECTORY = "oc";
 
-/** The original run layout, also used to reopen a run made by an earlier release. */
+/** Where the state of a run lies below Keiko's own: a run with an isolation is a Windows run. */
 function runStateDirectory(run: Pick<ProductionRuntimeBackendInput, "toolIsolation">): string {
   return run.toolIsolation === undefined ? RUN_STATE_DIRECTORY : SHORT_RUN_STATE_DIRECTORY;
 }
@@ -1895,18 +1904,19 @@ function runtimeStateRootOf(runtimeStateRoot: string): string {
   return realpathSync(runtimeStateRoot);
 }
 
-function openCodeStateBaseRoot(
-  input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot" | "diagnostics">,
+/** Where a run's state goes. A deep Windows state folder is left for a private short one (#3897). */
+function openCodeStateBase(
+  input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot" | "diagnostics" | "activityLog">,
   run: ProductionRuntimeBackendInput,
-): string {
-  const local = join(runtimeStateRootOf(input.runtimeStateRoot), runStateDirectory(run));
-  if (process.platform !== "win32" || run.toolIsolation !== "standalone") return local;
-  try {
-    return windowsRunStateBase(local, run.minted.authorityRef.runId);
-  } catch (error) {
-    recordRunStateBaseFailure(input.diagnostics, error, "launch", run.minted.authorityRef.runId);
-    return local;
-  }
+): Pick<OpenCodeRuntimeCompositionInput, "stateBaseRoot" | "chooseStateBase"> {
+  const stateBaseRoot = join(runtimeStateRootOf(input.runtimeStateRoot), runStateDirectory(run));
+  if (process.platform !== "win32" || run.toolIsolation !== "standalone") return { stateBaseRoot };
+  const { diagnostics, activityLog } = input;
+  return {
+    stateBaseRoot,
+    chooseStateBase: (runId, signal) =>
+      windowsRunStateBase(stateBaseRoot, runId, { signal, diagnostics, activityLog }),
+  };
 }
 
 function runtimeLaunchSafety(

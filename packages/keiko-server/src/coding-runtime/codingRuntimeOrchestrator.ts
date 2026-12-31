@@ -75,7 +75,6 @@ import {
   DEFAULT_CODING_WORKBENCH_AGENT,
   isCodingWorkbenchBuiltInAgent,
   CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES,
-  type CodingWorkbenchRuntimeRevertUnavailable,
   parseCodingWorkbenchRuntimeResumeRequest,
   parseCodingWorkbenchRuntimeApprovalDecisionRequest,
   parseCodingWorkbenchRuntimeResearchRevokeRequest,
@@ -158,6 +157,7 @@ import type { CodingRuntimeInboxItems } from "./codingRuntimeInbox.js";
 import type {
   CodingRuntimeRevertState,
   CodingRuntimeStagedRevertOutcome,
+  CodingRuntimeUndoUnavailable,
 } from "./codingRuntimeRevert.js";
 import {
   narrowerMode,
@@ -2724,7 +2724,7 @@ export class CodingRuntimeOrchestrator {
   /** Last accepted mode retained only for same-process post-terminal description work. */
   private readonly settledFacts: NonNullable<CodingRuntimeOrchestratorDeps["settledFacts"]>;
   // Read while a run settles, moved into its settled facts when it is released.
-  private readonly undoUnavailable = new Map<string, CodingWorkbenchRuntimeRevertUnavailable>();
+  private readonly undoUnavailable = new Map<string, CodingRuntimeUndoUnavailable>();
   private readonly approvals = new Map<string, ApprovalChallenge>();
   private readonly queuedApprovals = new Map<string, ApprovalChallenge[]>();
   private readonly approvalExpiryTimers = new Map<string, () => void>();

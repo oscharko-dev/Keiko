@@ -1122,11 +1122,36 @@ describe("runUninstallCli — what stays", () => {
 });
 
 describe("runUninstallCli — Windows Undo scope", () => {
+  it("goes on when Undo data stays and names each remaining place", async () => {
+    const root = makeRoot();
+    const state = join(root, ".keiko");
+    mkdirSync(state, { recursive: true, mode: 0o700 });
+    const sweep = vi.spyOn(undoMaintenance, "maintainWindowsUndo").mockResolvedValue("left");
+    const own = vi.spyOn(undoMaintenance, "windowsUndoOfOwnFolder").mockResolvedValue(true);
+    const io = makeIo();
+    try {
+      const code = await runUninstallCli(
+        ["--state"],
+        io.io,
+        {},
+        { cwd: root, homedir: () => root },
+      );
+      expect(code).toBe(0);
+      expect(existsSync(state)).toBe(false);
+      const folder = undoMaintenance.WINDOWS_UNDO_FOLDER;
+      expect(io.out()).toContain(`Workbench Undo data in ${folder} that could not be removed`);
+      expect(io.out()).toContain(`in ${folder} of your own data folder (KEIKO_UI_DATA_DIR)`);
+    } finally {
+      sweep.mockRestore();
+      own.mockRestore();
+    }
+  });
+
   it("includes the selected state after the server guard and respects dry-run", async () => {
     const root = makeRoot();
     const state = join(root, ".keiko");
     mkdirSync(state, { recursive: true, mode: 0o700 });
-    const sweep = vi.spyOn(undoMaintenance, "maintainWindowsUndo").mockResolvedValue(true);
+    const sweep = vi.spyOn(undoMaintenance, "maintainWindowsUndo").mockResolvedValue("cleaned");
     const deps = { cwd: root, homedir: (): string => root };
     try {
       await runUninstallCli(["--launchers", "--dry-run"], makeIo().io, {}, deps);

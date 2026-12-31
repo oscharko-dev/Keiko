@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { maintainWindowsUndo } from "./undo-maintenance.js";
+import { maintainWindowsUndo, WINDOWS_UNDO_FOLDER } from "./undo-maintenance.js";
 import { withUiLifecycleGuard } from "./ui-lifecycle-guard.js";
 import { RENEW_SHORTCUT, RENEW_WINDOWS_SCRIPT_SHORTCUT } from "./launcher-location.js";
 import { nativeUiGenerationReaped } from "./native-ui-reap.js";
@@ -1339,8 +1339,15 @@ async function checkOfflineUndo(
   if (inspectStateRoot(stateDir).status !== "directory") return [];
   if (readUiLifecycleTracking(join(stateDir, "ui.pid")).kind !== "absent") return [];
   const found = await maintainWindowsUndo(stateDir, parsed.dryRun);
-  if (!found) return [];
+  if (found === "none") return [];
   const label = "Workbench Undo";
+  if (found === "left")
+    return [
+      action(
+        label,
+        `old run data stays in ${WINDOWS_UNDO_FOLDER}; close programs that use it and run \`keiko repair\` again`,
+      ),
+    ];
   return [
     parsed.dryRun
       ? fixable(label, "offline Windows run data can be removed")

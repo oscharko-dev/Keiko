@@ -2664,7 +2664,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.unavailable.windows": "Undo isn't available on Windows.",
   "codingWorkbench.revert.unavailable.title": "You can’t undo these changes",
   "codingWorkbench.revert.unavailable.state-path-too-long":
-    "The Windows path is too long for Keiko to save the previous file versions.",
+    "The Windows path is too long for Keiko to save the previous file versions. Start Keiko from a folder with a shorter path to use Undo.",
   "codingWorkbench.revert.unavailable.turn-not-recorded":
     "Keiko couldn’t record the changes for this request.",
   "codingWorkbench.revert.undo": "Undo last request",

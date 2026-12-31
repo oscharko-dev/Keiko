@@ -964,6 +964,7 @@
     "canonicalise",
     "classifyOutcome",
     "classifyScripts",
+    "cleanOfflineWindowsUndo",
     "collectImportSpecifiers",
     "compileIgnore",
     "compileWorkspaceIgnore",

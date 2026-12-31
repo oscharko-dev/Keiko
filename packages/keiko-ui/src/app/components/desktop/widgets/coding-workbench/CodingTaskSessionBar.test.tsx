@@ -299,17 +299,6 @@ describe("CodingTaskTranscript", () => {
   ];
   const overflowOnly: ShownRun = { runId: "run-7", carriedMessageIds: new Set(["m-3", "m-4"]) };
 
-  it("explains the lifetime of Undo when a backup reopens as history", () => {
-    const saved = sessionWith(messages);
-    const { rerender } = render(<CodingTaskTranscript session={saved} shownRun={undefined} />);
-    expect(screen.getByText(/restore a backup of \.keiko/u)).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Undo last request" })).toBeNull();
-    rerender(
-      <CodingTaskTranscript session={{ ...saved, visibleRun: true }} shownRun={overflowOnly} />,
-    );
-    expect(screen.queryByText(/restore a backup of \.keiko/u)).toBeNull();
-  });
-
   it("shows every message when the timeline shows no run", () => {
     render(<CodingTaskTranscript session={sessionWith(messages)} shownRun={undefined} />);
     const transcript = screen.getByRole("region", { name: "Previous conversation" });

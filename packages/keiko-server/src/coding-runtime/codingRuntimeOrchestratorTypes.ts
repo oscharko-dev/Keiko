@@ -1,7 +1,4 @@
-import type {
-  CodingWorkbenchRuntimeRevertUnavailable,
-  CodingWorkbenchSlotHold,
-} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type { CodingWorkbenchSlotHold } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { PairingHold } from "../coding-app-session/pairingHold.js";
 import type { ConfirmRunProtection } from "./unguardedRunChoice.js";
 import type { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
@@ -13,6 +10,7 @@ import type {
   CodingRunAdmittedIdentities,
   CodingRunRetryPredecessor,
 } from "./codingJiraPodBinding.js";
+import type { CodingRuntimeUndoUnavailable } from "./codingRuntimeRevert.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import type {
   CodingSessionContinuity,
@@ -224,7 +222,7 @@ export interface CodingRuntimeSettledFacts {
   readonly identity: Pick<CodingWorkbenchRuntimeSnapshot, "modelId" | "agent"> | undefined;
   readonly latestChecks?: CodingWorkbenchRuntimeSnapshot["latestChecks"];
   /** The run's last turn changed files and the run offers no Undo for them. */
-  readonly undoUnavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
+  readonly undoUnavailable?: CodingRuntimeUndoUnavailable | undefined;
 }
 
 export interface CodingRuntimeOrchestratorDeps {

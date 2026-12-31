@@ -394,7 +394,7 @@ describe("runRepairCli — offline Windows Undo", () => {
     seedInstalledLayout(root);
     const state = join(root, ".keiko");
     mkdirSync(state, { recursive: true, mode: 0o700 });
-    const sweep = vi.spyOn(undoMaintenance, "maintainWindowsUndo").mockResolvedValue(true);
+    const sweep = vi.spyOn(undoMaintenance, "maintainWindowsUndo").mockResolvedValue("cleaned");
     try {
       const deps = healthyDeps(root);
       const preview = makeIo();
@@ -407,6 +407,14 @@ describe("runRepairCli — offline Windows Undo", () => {
       expect(sweep).not.toHaveBeenCalled();
       await runRepairCli([], makeIo().io, {}, deps);
       expect(sweep).toHaveBeenLastCalledWith(state, false);
+      sweep.mockResolvedValue("left");
+      const left = makeIo();
+      await runRepairCli([], left.io, {}, deps);
+      expect(left.out()).toContain(`old run data stays in ${undoMaintenance.WINDOWS_UNDO_FOLDER}`);
+      sweep.mockResolvedValue("none");
+      const none = makeIo();
+      await runRepairCli([], none.io, {}, deps);
+      expect(none.out()).not.toContain("Workbench Undo");
     } finally {
       sweep.mockRestore();
     }

@@ -878,6 +878,7 @@ interface StartBridgeControl {
   readonly askHuman?: OpenCodeRuntimeCompositionInput["askHuman"];
   readonly toolIsolation?: "sandbox" | "standalone";
   readonly stateDirectory?: string;
+  readonly chooseStateBase?: "another-folder" | undefined;
   readonly projectScripts?: OpenCodeRuntimeCompositionInput["projectScripts"];
   readonly bindWindowsShell?: ((runId: string) => void) | undefined;
   readonly portableTarget?: "windows-x64";
@@ -2066,7 +2067,12 @@ async function startBridgeFixture(
       resourceRoot,
       target: portable.verification.summary.platformTarget,
     },
-    stateBaseRoot,
+    ...(control?.chooseStateBase === undefined
+      ? { stateBaseRoot }
+      : {
+          stateBaseRoot: join(root, "unused"),
+          chooseStateBase: (): Promise<string> => Promise.resolve(stateBaseRoot),
+        }),
     contextGeometry: fixtureContextGeometry(control),
     capabilities: {
       modelGatewayCapability: MODEL_CAPABILITY,
@@ -7894,6 +7900,26 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       }
     },
   );
+
+  it("makes a run's state in the folder chosen for it, never in the ordinary one", async () => {
+    const afterStart = vi.fn();
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "autonomous-delivery",
+      readToolProfile: () => "native",
+      toolIsolation: "standalone",
+      chooseStateBase: "another-folder",
+      afterStart,
+    });
+    try {
+      expect(afterStart).toHaveBeenCalledExactlyOnceWith(
+        fixture.runtime,
+        join(fixture.stateBaseRoot, openCodeRunStateName(FIXTURE_RUN_ID, true)),
+      );
+      expect(existsSync(join(dirname(fixture.stateBaseRoot), "unused"))).toBe(false);
+    } finally {
+      await fixture.stop();
+    }
+  });
 
   // #4491: npm exports a configured registry to every process it starts, so a Keiko started through
   // npx or npm run hands the person's registry to the native run by name, and npm reads that before

@@ -897,6 +897,8 @@ export interface OpenCodeRuntimeCompositionInput {
   readonly mcpPlatform?: NodeJS.Platform | undefined;
   readonly portable: VerifiedPortableInput;
   readonly stateBaseRoot: string;
+  /** Picks another folder for a run's state before it is made; it answers with one in every case. */
+  readonly chooseStateBase?: ((runId: string, signal: AbortSignal) => Promise<string>) | undefined;
   /**
    * How a run's state directory is kept private to this account (#4068): the directory itself, and
    * a resumed run's database copy, which then inherits from it. Absent, the Windows default applies
@@ -3872,8 +3874,13 @@ async function prepare(
   if (!distinctCapabilities(input.capabilities)) {
     return { ok: false, reason: "capability-binding-failed" };
   }
+  // Half the time at most: a run whose folder cannot be proven in time still starts.
+  const stateBaseRoot = await input.chooseStateBase?.(
+    request.runId,
+    prepareSignal(request, request.timeoutMs / 2),
+  );
   const runRoot = openCodeRunRoot(
-    input.stateBaseRoot,
+    stateBaseRoot ?? input.stateBaseRoot,
     request.runId,
     input.toolIsolation !== undefined,
   );
@@ -3889,12 +3896,18 @@ async function prepare(
       runRoot,
       request.runId,
       input.diagnostics,
-      request.signal === undefined
-        ? AbortSignal.timeout(request.timeoutMs)
-        : AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)]),
+      prepareSignal(request),
     );
     return { ok: false, reason: prepareFailureReason(error) };
   }
+}
+
+function prepareSignal(
+  request: OpenCodeLifecyclePrepareRequest,
+  timeoutMs = request.timeoutMs,
+): AbortSignal {
+  const timeout = AbortSignal.timeout(Math.ceil(timeoutMs));
+  return request.signal === undefined ? timeout : AbortSignal.any([request.signal, timeout]);
 }
 
 function prepareFailureReason(error: unknown): string {

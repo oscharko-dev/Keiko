@@ -1,4 +1,9 @@
-import { maintainWindowsUndo } from "./undo-maintenance.js";
+import {
+  maintainWindowsUndo,
+  WINDOWS_UNDO_FOLDER,
+  windowsUndoOfOwnFolder,
+  type WindowsUndoMaintenance,
+} from "./undo-maintenance.js";
 import { withUiLifecycleGuard } from "./ui-lifecycle-guard.js";
 import { nativeUiGenerationReaped } from "./native-ui-reap.js";
 // `keiko uninstall` — reverses the runtime artifacts Keiko creates on a machine so a
@@ -1304,7 +1309,7 @@ const MAX_KEPT_NAMES = 5;
 function printKeptSummary(
   io: CliIo,
   opts: UninstallOptions,
-  state: StateRemovalOutcome,
+  state: StateRemovalOutcome & UndoStepOutcome,
   stateDir: string,
   activity: Extract<PreparedUninstallActivity, { readonly kind: "ready" }>,
 ): void {
@@ -1318,6 +1323,12 @@ function printKeptSummary(
       `${String(state.retainedNames.length)} entries in ${stateDir} that Keiko left in place (${shown}${moreText})`,
     );
   }
+  if (state.undo === "left")
+    kept.push(`Workbench Undo data in ${WINDOWS_UNDO_FOLDER} that could not be removed`);
+  if (state.ownFolder)
+    kept.push(
+      `Workbench Undo data in ${WINDOWS_UNDO_FOLDER} of your own data folder (KEIKO_UI_DATA_DIR)`,
+    );
   if (activity.sink !== undefined) {
     kept.push(`the activity log of this command in ${activity.activityStateDir}`);
   }
@@ -1328,11 +1339,28 @@ function printKeptSummary(
   );
 }
 
-async function removeUndoStep(stateDir: string, io: CliIo, dryRun: boolean): Promise<void> {
-  if (!(await maintainWindowsUndo(stateDir, dryRun))) return;
-  io.out(
-    dryRun ? "Would remove private Windows Undo data.\n" : "Removed private Windows Undo data.\n",
-  );
+interface UndoStepOutcome {
+  readonly undo: WindowsUndoMaintenance;
+  /** Undo data that belongs to a data folder the person chose, which this command leaves alone. */
+  readonly ownFolder: boolean;
+}
+
+// It never stops the uninstall: what stays is named with its folder in the last line.
+async function removeUndoStep(
+  opts: UninstallOptions,
+  stateDir: string,
+  io: CliIo,
+  env: EnvSource,
+): Promise<UndoStepOutcome> {
+  if (!opts.scopes.state) return { undo: "none", ownFolder: false };
+  const undo = await maintainWindowsUndo(stateDir, opts.dryRun);
+  if (undo === "cleaned")
+    io.out(
+      opts.dryRun
+        ? "Would remove private Windows Undo data.\n"
+        : "Removed private Windows Undo data.\n",
+    );
+  return { undo, ownFolder: await windowsUndoOfOwnFolder(stateDir, env.KEIKO_UI_DATA_DIR) };
 }
 
 async function executeUninstall(
@@ -1361,7 +1389,7 @@ async function executeUninstall(
     emitUninstallFailure(activity, "UninstallStateInUseError", "server-stop-refused");
     return 1;
   }
-  if (opts.scopes.state) await removeUndoStep(stateDir, io, opts.dryRun);
+  const undo = await removeUndoStep(opts, stateDir, io, env);
   const gatewayServiceRetention = opts.scopes.state
     ? reportWindowsGatewayServiceRetention({ platform: deps.platform, env, io })
     : undefined;
@@ -1374,7 +1402,7 @@ async function executeUninstall(
   }
   const stateOutcome = removeStateStep(opts, io, stateDir, managed.held);
   printPackageGuidance(io, deps, planned.kind === "ready");
-  printKeptSummary(io, opts, stateOutcome, stateDir, activity);
+  printKeptSummary(io, opts, { ...stateOutcome, ...undo }, stateDir, activity);
   if (launcherRefused > 0) {
     emitUninstallFailure(activity, "LauncherRemovalRefused", "launcher-removal-refused");
     return 1;

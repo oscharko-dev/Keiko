@@ -1663,6 +1663,26 @@ describe("revert state", () => {
     expect(log.events).toEqual([]);
   });
 
+  // A command or a subagent changes files without an edit of the turn, so Git decides what is shown.
+  it.each([
+    ["too deep and without a record", true, [], "no-record-possible"],
+    ["too deep with a record half made", true, ["project/tree.init-12-ab"], "no-record-possible"],
+    ["too deep with a finished record", true, ["project/tree"], undefined],
+    ["deep enough", false, [], undefined],
+  ] as const)(
+    "says for a turn without edits whether a record is possible: %s",
+    async (_, tooDeep, records, unavailable) => {
+      const data = workspace();
+      for (const name of records)
+        mkdirSync(join(data, "snapshot", ...name.split("/")), { recursive: true });
+      const { run, port } = subject({ image: false, files: [] });
+      Object.assign(run, { dataDirectory: data, undoRecordTooDeep: tooDeep });
+      beginOpenCodeTurnImages(run);
+
+      expect((await port.revertState(RUN_ID))?.unavailable).toBe(unavailable);
+    },
+  );
+
   // The runtime's diff can be empty although the turn edited; the line says how far its record got.
   it.each([
     ["no record", [], "absent"],
@@ -1713,6 +1733,12 @@ describe("revert state", () => {
         },
       });
       expect(JSON.stringify(log.events)).not.toContain(data);
+
+      // The same turn settles again after a continuation that put the file back.
+      writeFileSync(join(root, "lost.txt"), "before\n");
+      recordOpenCodeEditSettled(run, key, undefined);
+      recordOpenCodeTurnImage(run, log);
+      await expect(port.revertState(RUN_ID)).resolves.not.toHaveProperty("unavailable");
 
       beginOpenCodeTurnImages(run);
       await expect(port.revertState(RUN_ID)).resolves.not.toHaveProperty("unavailable");
@@ -2025,7 +2051,8 @@ it.skipIf(process.platform !== "win32" || process.env.KEIKO_UNDO_TWO_DRIVES !== 
     const local = join(workspace(), "project".repeat(12), ".keiko", "ui", "oc");
     mkdirSync(local, { recursive: true });
     const id = "run-340282366920938463463374607431768211455";
-    const base = windowsRunStateBase(local, id);
+    const signal = AbortSignal.timeout(60_000);
+    const base = await windowsRunStateBase(local, id, { signal });
     try {
       expect(base).not.toBe(local);
       const data = openCodeDataDirectory(openCodeRunRoot(base, id, true), "standalone");
@@ -2043,7 +2070,7 @@ it.skipIf(process.platform !== "win32" || process.env.KEIKO_UNDO_TWO_DRIVES !== 
       await expect(port.revertTurn(RUN_ID, "restore")).resolves.toMatchObject({ ok: true });
       expect(readFileSync(file, "utf8")).toBe("edited\n");
     } finally {
-      sweepWindowsRunState(local, () => false);
+      await sweepWindowsRunState(local, () => false, { signal });
     }
   },
   120_000,

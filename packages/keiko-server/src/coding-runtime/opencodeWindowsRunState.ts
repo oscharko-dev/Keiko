@@ -4,41 +4,119 @@ import {
   mkdirSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmdirSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { raceAbort } from "../abort-race.js";
+import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerDiagnosticSink } from "../diagnostics-log.js";
 import { WINDOWS_UNDO_DIRECTORY } from "../keiko-data-folders.js";
+import { processServerLogSink } from "../process-log-sink.js";
 import { openCodeDataDirectory, openCodeUndoRecordFits } from "./opencodeLaunchProfile.js";
 import {
   openCodeRunRoot,
   recordRunStateBaseFailure,
   sweepOrphanedOpenCodeRunState,
 } from "./opencodeRunStateSweep.js";
-import { windowsRunStateCustody, type WindowsRunStateCustody } from "./windowsHelperCopyCustody.js";
+import {
+  prepareWindowsRunStateCustody,
+  type WindowsRunStateCustody,
+} from "./windowsHelperCopyCustody.js";
 
 // The local marker contains no path. A copy of the state at a different location gets a different
 // namespace. Check the full digest inside the private base before letting the sweep touch anything.
-const LEGACY_LENGTH = 23;
 const INSTALLATION_LENGTH = 8;
 const MARK = /^\.undo-[0-9a-f]{32}$/u;
+const OWNER = /^\.owner-[0-9a-f]{64}$/u;
+const BASE_OUTCOMES = ["allocated", "reused", "longer", "kept", "removed"] as const;
 
-function refused(): never {
-  throw new Error("opencode-run-state-not-owned");
+const RUN_STATE_BASE_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.run-state-base",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.opencodeWindowsRunState.recordBase",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: [...BASE_OUTCOMES],
+    },
+    passedOverCount: { type: "integer", dataClass: "count", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-runtime-native-policy"],
+  proofIds: ["coding-runtime.run-state-base.emitted-line"],
+  releaseImpact: "patch",
+});
+
+/** What one launch, sweep or offline command needs beside the state folder. */
+export interface WindowsRunStatePorts {
+  readonly signal: AbortSignal;
+  readonly diagnostics?: ServerDiagnosticSink | undefined;
+  readonly activityLog?: ServerLogSink | undefined;
+}
+
+function recordBase(
+  ports: WindowsRunStatePorts,
+  runId: string | undefined,
+  outcome: (typeof BASE_OUTCOMES)[number],
+  passedOverCount = 0,
+): void {
+  const correlationId =
+    runId === undefined ? UNKNOWN_CORRELATION_ID : correlationIdOrUnknown(runId);
+  (ports.activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      RUN_STATE_BASE_OPERATION,
+      { level: "info", correlationId },
+      { outcome, passedOverCount },
+    ),
+  );
+}
+
+type Refusal = "ambiguous-marker" | "leftover-files" | "names-taken" | "not-a-folder";
+
+/** Why the private folder is not used; anything else is an access check that did not hold. */
+class RunStateBaseRefusal extends Error {
+  public constructor(public readonly reason: Refusal) {
+    super(`opencode-run-state-${reason}`);
+  }
+}
+
+export function runStateBaseRefusalReason(error: unknown): string {
+  return error instanceof RunStateBaseRefusal ? error.reason : "access-unproven";
+}
+
+function refused(reason: Refusal): never {
+  throw new RunStateBaseRefusal(reason);
 }
 
 function directory(path: string): boolean {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (stat === undefined) return false;
-  if (!stat.isDirectory() || stat.isSymbolicLink()) refused();
+  if (!stat.isDirectory() || stat.isSymbolicLink()) refused("not-a-folder");
   return true;
 }
 
-function checkMark(path: string): void {
+function exists(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+}
+
+function isMark(path: string): boolean {
   const stat = lstatSync(path);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size !== 0) refused();
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && stat.size === 0;
 }
 
 interface Installation {
@@ -52,35 +130,20 @@ function installation(local: string, create: boolean): Installation | undefined 
     mkdirSync(local, { mode: 0o700 });
   }
   const marks = readdirSync(local).filter((name) => MARK.test(name));
-  if (marks.length > 1) refused();
+  if (marks.length > 1) refused("ambiguous-marker");
   let mark = marks.at(0);
   if (mark === undefined) {
     if (!create) return undefined;
     mark = `.undo-${randomBytes(16).toString("hex")}`;
     writeFileSync(join(local, mark), "", { flag: "wx", mode: 0o600 });
   }
-  checkMark(join(local, mark));
+  if (!isMark(join(local, mark))) refused("ambiguous-marker");
   const key = createHash("sha256")
     .update(realpathSync.native(local))
     .update("\0")
     .update(mark)
     .digest("hex");
   return { marker: join(local, mark), key };
-}
-
-interface PrivateBase extends Installation {
-  readonly base: string;
-  readonly owner: string;
-}
-
-function reserveParent(parent: string, create: boolean, custody: WindowsRunStateCustody): boolean {
-  if (!directory(parent)) {
-    if (!create) return false;
-    mkdirSync(parent, { mode: 0o700 });
-    custody.protect(parent);
-  }
-  custody.inspect(parent);
-  return true;
 }
 
 // Each independent 40-bit slice fits in eight base-36 digits, even for a 35-unit profile.
@@ -90,136 +153,233 @@ function shortName(key: string, offset: number): string {
     .padStart(INSTALLATION_LENGTH, "0");
 }
 
-function candidates(key: string): readonly string[] {
-  return [shortName(key, 0), shortName(key, 10)];
+/** Where one installation's private folder may lie, and the checks that prove the way there. */
+interface Place extends Installation {
+  readonly parent: string;
+  readonly custody: WindowsRunStateCustody;
+  readonly bases: readonly string[];
 }
 
-function ownerKey(base: string): string {
-  const owners = readdirSync(base).filter((entry) => entry.startsWith(".owner-"));
-  const [mark] = owners;
-  if (owners.length !== 1 || mark === undefined || !/^\.owner-[0-9a-f]{64}$/u.test(mark)) {
-    return refused();
-  }
-  checkMark(join(base, mark));
-  return mark.slice(".owner-".length);
-}
-
-function existingBase(
-  parent: string,
-  binding: Installation,
-  custody: WindowsRunStateCustody,
-): PrivateBase | undefined {
-  const { key } = binding;
-  // Look up both short names before creating either. A collision can disappear between launches.
-  for (const name of [key.slice(0, LEGACY_LENGTH), ...candidates(key)]) {
-    const base = join(parent, name);
-    if (!directory(base)) continue;
-    custody.inspect(parent, base);
-    const digest = ownerKey(base);
-    if (digest === key) return { ...binding, base, owner: join(base, `.owner-${key}`) };
-    if (!candidates(digest).includes(name)) refused();
-  }
-  return undefined;
-}
-
-function privateBase(local: string, runId?: string): PrivateBase | undefined {
-  const create = runId !== undefined;
-  const existing = installation(local, false);
-  if (!create && existing === undefined) return undefined;
-  const custody = windowsRunStateCustody(runId);
+function placeOf(custody: WindowsRunStateCustody, binding: Installation): Place {
   const parent = join(custody.localAppData, WINDOWS_UNDO_DIRECTORY);
-  if (create && parent.length + 1 + INSTALLATION_LENGTH >= local.length) return undefined;
-  const binding = existing ?? installation(local, true) ?? refused();
-  if (!reserveParent(parent, create, custody)) return undefined;
-  const owned = existingBase(parent, binding, custody);
-  if (owned !== undefined || !create) return owned;
-
-  return allocateBase(parent, binding, custody);
+  const bases = [0, 10].map((offset) => join(parent, shortName(binding.key, offset)));
+  return { ...binding, parent, custody, bases };
 }
 
-function allocateBase(
-  parent: string,
-  binding: Installation,
-  custody: WindowsRunStateCustody,
-): PrivateBase {
-  const base = candidates(binding.key)
-    .map((name) => join(parent, name))
-    .find((path) => !directory(path));
-  if (base === undefined) return refused();
-  mkdirSync(base, { mode: 0o700 });
-  custody.protect(base);
-  custody.inspect(parent, base);
-  const owner = join(base, `.owner-${binding.key}`);
-  writeFileSync(owner, "", { flag: "wx", mode: 0o600 });
-  checkMark(owner);
-  return { ...binding, base, owner };
+function ownerName({ key }: Installation): string {
+  return `.owner-${key}`;
 }
 
-/** Open only the installation's own base. Startup never allocates a new one. */
-export function windowsRunStateForSweep(local: string): string | undefined {
-  return privateBase(local)?.base;
+/** Whether the folder names this installation as its only owner. Names alone; nothing is trusted. */
+function claims(place: Place, base: string): boolean {
+  const stat = lstatSync(base, { throwIfNoEntry: false });
+  if (stat?.isDirectory() !== true) return false;
+  const owners = readdirSync(base).filter((entry) => entry.startsWith(".owner-"));
+  const [owner] = owners;
+  if (owners.length !== 1 || owner !== ownerName(place) || !OWNER.test(owner)) return false;
+  return isMark(join(base, owner));
 }
 
-/** Keep an existing run in place, including the private snapshots of an earlier release. */
-export function windowsRunStateBase(local: string, runId: string): string {
+/** This installation's folder, proven private. A folder of anyone else is passed over, untouched. */
+async function ownedBase(place: Place): Promise<string | undefined> {
+  if (!directory(place.parent)) return undefined;
+  const base = place.bases.find((path) => claims(place, path));
+  if (base === undefined) return undefined;
+  await place.custody.inspect(place.parent, base);
+  return base;
+}
+
+// A folder is made and taken away under this name, and carries its final name only while it is
+// whole. What a stop in between leaves here is empty or holds the owner file alone, so the next
+// launch or cleanup of the same installation clears it.
+function stagedName(base: string): string {
+  return `${base}.new`;
+}
+
+function clearStaged(place: Place, base: string): void {
+  const staged = stagedName(base);
+  if (!directory(staged)) return;
+  const entries = readdirSync(staged);
+  if (entries.some((entry) => entry !== ownerName(place))) refused("leftover-files");
+  for (const entry of entries) unlinkSync(join(staged, entry));
+  rmdirSync(staged);
+}
+
+function vacant(base: string): boolean {
+  const stat = lstatSync(base, { throwIfNoEntry: false });
+  if (stat === undefined) return true;
+  if (!stat.isDirectory() || readdirSync(base).length > 0) return false;
+  rmdirSync(base);
+  return true;
+}
+
+async function allocateBase(place: Place): Promise<string> {
+  const { parent, custody, bases } = place;
+  if (!directory(parent)) {
+    mkdirSync(parent, { mode: 0o700 });
+    await custody.protect(parent);
+  }
+  await custody.inspect(parent);
+  const base = bases.find(vacant) ?? refused("names-taken");
+  clearStaged(place, base);
+  const staged = stagedName(base);
+  mkdirSync(staged, { mode: 0o700 });
+  await custody.protect(staged);
+  await custody.inspect(parent, staged);
+  writeFileSync(join(staged, ownerName(place)), "", { flag: "wx", mode: 0o600 });
+  renameSync(staged, base);
+  return base;
+}
+
+// The checks run beside the server's other work, so a launch and the sweep take turns.
+let turns: Promise<unknown> = Promise.resolve();
+
+function inTurn<Result>(signal: AbortSignal, work: () => Promise<Result>): Promise<Result> {
+  const result = turns.then(() => {
+    signal.throwIfAborted();
+    return work();
+  });
+  // Only the order is kept here; the caller holds the result and its failure.
+  turns = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  // A start whose time is up does not wait for the one before it.
+  return raceAbort(result, signal);
+}
+
+async function chooseBase(
+  local: string,
+  runId: string,
+  ports: WindowsRunStatePorts,
+): Promise<string> {
+  const custody = await prepareWindowsRunStateCustody(ports.signal, runId);
+  const parent = join(custody.localAppData, WINDOWS_UNDO_DIRECTORY);
+  if (parent.length + 1 + INSTALLATION_LENGTH >= local.length) {
+    recordBase(ports, runId, "longer");
+    return local;
+  }
+  const place = placeOf(custody, installation(local, true) ?? refused("ambiguous-marker"));
+  const owned = await ownedBase(place);
+  const base = owned ?? (await allocateBase(place));
+  const passedOver = place.bases.filter((path) => path !== base && exists(path)).length;
+  recordBase(ports, runId, owned === undefined ? "allocated" : "reused", passedOver);
+  return base;
+}
+
+/**
+ * The folder a Windows run's state goes to: the ordinary one, unless Undo's record cannot be made
+ * below it. A private folder that cannot be proven never stops a run; the run then starts in the
+ * ordinary place and the window says why it offers no Undo.
+ */
+export async function windowsRunStateBase(
+  local: string,
+  runId: string,
+  ports: WindowsRunStatePorts,
+): Promise<string> {
   const run = openCodeRunRoot(local, runId, true);
-  if (openCodeUndoRecordFits(openCodeDataDirectory(run, "standalone"))) return local;
-  if (directory(local) && directory(run)) return local;
-  const owned = privateBase(local, runId);
-  return owned?.base ?? local;
+  if (openCodeUndoRecordFits(openCodeDataDirectory(run, "standalone")) || exists(run)) return local;
+  try {
+    return await inTurn(ports.signal, () => chooseBase(local, runId, ports));
+  } catch (error) {
+    // A start the person stopped is no failure; its own outcome records it.
+    if (!stopped(ports.signal))
+      recordRunStateBaseFailure(ports.diagnostics, error, {
+        stage: "launch",
+        reason: runStateBaseRefusalReason(error),
+        correlationId: runId,
+      });
+    return local;
+  }
+}
+
+function stopped(signal: AbortSignal): boolean {
+  const reason: unknown = signal.reason;
+  return signal.aborted && !(reason instanceof DOMException && reason.name === "TimeoutError");
+}
+
+/** The place of an installation that has made one; a sweep never makes any. */
+async function recordedPlace(local: string, signal: AbortSignal): Promise<Place | undefined> {
+  const binding = installation(local, false);
+  if (binding === undefined) return undefined;
+  return placeOf(await prepareWindowsRunStateCustody(signal), binding);
 }
 
 /** Startup retains live runs. Offline maintenance enters only under the UI lifecycle guard. */
 export function sweepWindowsRunState(
   local: string,
   isRetained: (runId: string) => boolean,
-  diagnostics?: ServerDiagnosticSink,
-): void {
-  const owned = privateBase(local);
-  if (owned !== undefined) sweepOwnedBase(local, owned, isRetained, diagnostics);
-}
-
-function sweepOwnedBase(
-  local: string,
-  owned: PrivateBase,
-  isRetained: (runId: string) => boolean,
-  diagnostics?: ServerDiagnosticSink,
-): void {
-  const { base, owner, marker } = owned;
-  const counts = sweepOrphanedOpenCodeRunState({
-    stateBaseRoot: base,
-    isRetained,
-    diagnostics,
-    shortNamesOnly: true,
+  ports: WindowsRunStatePorts,
+): Promise<void> {
+  return inTurn(ports.signal, async () => {
+    const place = await recordedPlace(local, ports.signal);
+    if (place !== undefined) await sweepPlace(place, isRetained, ports);
   });
-  if (counts.failed > 0 || counts.skipped > 0) refused();
-  if (counts.retained > 0) return;
-  // No recursive removal of the installation or its shared parent. A foreign file, a changed
-  // binding or a redirect must leave the evidence needed to retry in place.
-  const confirmed = privateBase(local);
-  if (confirmed?.base !== base || confirmed.owner !== owner || confirmed.marker !== marker)
-    refused();
-  if (readdirSync(base).length !== 1) refused();
-  unlinkSync(owner);
-  rmdirSync(base);
-  checkMark(marker);
-  unlinkSync(marker);
 }
 
-/** The state-scoped CLI never enumerates the account or receives an external deletion target. */
-export function cleanOfflineWindowsUndo(ui: string, dryRun: boolean): boolean {
+async function sweepPlace(
+  place: Place,
+  isRetained: (runId: string) => boolean,
+  ports: WindowsRunStatePorts,
+): Promise<void> {
+  const base = await ownedBase(place);
+  if (base !== undefined) {
+    const counts = sweepOrphanedOpenCodeRunState({
+      stateBaseRoot: base,
+      isRetained,
+      diagnostics: ports.diagnostics,
+      shortNamesOnly: true,
+    });
+    if (counts.retained > 0) {
+      recordBase(ports, undefined, "kept");
+      return;
+    }
+    // No recursive removal of the installation or its shared parent: a foreign file, a changed
+    // binding or a redirect leaves everything in place for the next try.
+    if (readdirSync(base).length !== 1) refused("leftover-files");
+    if ((await ownedBase(place)) !== base) refused("not-a-folder");
+    clearStaged(place, base);
+    renameSync(base, stagedName(base));
+  }
+  await forgetPlace(place);
+  recordBase(ports, undefined, "removed");
+}
+
+async function forgetPlace(place: Place): Promise<void> {
+  if (directory(place.parent)) {
+    await place.custody.inspect(place.parent);
+    for (const base of place.bases) clearStaged(place, base);
+  }
+  unlinkSync(place.marker);
+}
+
+/**
+ * The state-scoped CLI never enumerates the account or receives an external deletion target.
+ * Rejects when something stays behind; whether the caller goes on is its own decision.
+ */
+export async function cleanOfflineWindowsUndo(
+  ui: string,
+  dryRun: boolean,
+  correlationId: string = UNKNOWN_CORRELATION_ID,
+): Promise<boolean> {
+  const ports = { signal: AbortSignal.timeout(OFFLINE_CLEANUP_MS) };
   try {
     if (!directory(ui)) return false;
     const local = join(realpathSync.native(ui), "oc");
-    const owned = privateBase(local);
-    if (owned === undefined) return false;
-    if (!dryRun) {
-      sweepOwnedBase(local, owned, () => false);
-      if (readdirSync(local).length === 0) rmdirSync(local);
-    }
+    if (dryRun) return installation(local, false) !== undefined;
+    if (installation(local, false) === undefined) return false;
+    await sweepWindowsRunState(local, () => false, ports);
+    if (readdirSync(local).length === 0) rmdirSync(local);
     return true;
   } catch (error) {
-    recordRunStateBaseFailure(undefined, error);
-    return refused();
+    recordRunStateBaseFailure(undefined, error, {
+      stage: "offline",
+      reason: runStateBaseRefusalReason(error),
+      correlationId,
+    });
+    throw error;
   }
 }
+
+// Windows may take a minute to start each of its checks on a busy machine.
+const OFFLINE_CLEANUP_MS = 5 * 60_000;

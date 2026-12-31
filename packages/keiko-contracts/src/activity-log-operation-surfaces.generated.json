@@ -256,6 +256,7 @@
   "coding-runtime.revert.dispatch-failed": "tools-workflows",
   "coding-runtime.revert.refused": "tools-workflows",
   "coding-runtime.ripgrep.resolved": "tools-workflows",
+  "coding-runtime.run-state-base": "tools-workflows",
   "coding-runtime.run.delivery-continuation-refused": "tools-workflows",
   "coding-runtime.run.delivery-continued": "tools-workflows",
   "coding-runtime.run.delivery-evidence-unreadable": "tools-workflows",

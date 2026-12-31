@@ -1383,9 +1383,19 @@ async function missingTurnNotice(
   run: OpenCodeRevertRun,
   images: OpenCodeAgentImages | undefined,
 ): Promise<Pick<CodingRuntimeRevertState, "unavailable">> {
-  if (images === undefined || images.files.size === 0) return {};
+  if (images === undefined) return {};
   await run.turnImage;
-  return images.undoUnavailable === undefined ? {} : { unavailable: images.undoUnavailable };
+  if (images.undoUnavailable !== undefined) return { unavailable: images.undoUnavailable };
+  return (await noRecordPossible(run)) ? { unavailable: "no-record-possible" } : {};
+}
+
+async function noRecordPossible(run: OpenCodeRevertRun): Promise<boolean> {
+  if (run.undoRecordTooDeep !== true) return false;
+  return unfinishedRecord(await undoRecordFacts(run.dataDirectory));
+}
+
+function unfinishedRecord(facts: Pick<TurnNotRecordedFacts, "undoRecord">): boolean {
+  return facts.undoRecord === "absent" || facts.undoRecord === "initialising";
 }
 
 async function inspectedRevertState(
@@ -1860,8 +1870,9 @@ function missingTurnReason(
   run: OpenCodeRevertRun,
   facts: Pick<TurnNotRecordedFacts, "undoRecord">,
 ): CodingWorkbenchRuntimeRevertUnavailable {
-  const unfinished = facts.undoRecord === "absent" || facts.undoRecord === "initialising";
-  return run.undoRecordTooDeep === true && unfinished ? "state-path-too-long" : "turn-not-recorded";
+  return run.undoRecordTooDeep === true && unfinishedRecord(facts)
+    ? "state-path-too-long"
+    : "turn-not-recorded";
 }
 
 async function turnImage(
@@ -1870,6 +1881,8 @@ async function turnImage(
   recordImageFailure: (error: unknown) => void,
 ): Promise<OpenCodeRevertWitness | undefined> {
   const images = run.agentImages;
+  // A continuation settles the same turn again, and only its newest end counts.
+  if (images !== undefined) images.undoUnavailable = undefined;
   const messages = await run.client.messages(run.sessionId);
   if (revertClientClosed(run)) return undefined;
   const range = newestTurnRange(messages);

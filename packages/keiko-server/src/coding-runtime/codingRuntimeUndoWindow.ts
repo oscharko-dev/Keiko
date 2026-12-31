@@ -4,14 +4,13 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
-import type { CodingWorkbenchRuntimeRevertUnavailable } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-
 import { correlationIdOrUnknown } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { CodingRuntimeHoldResult } from "./codingRuntimeManager.js";
 import type {
   CodingRuntimeRevertState,
   CodingRuntimeStagedRevertOutcome,
+  CodingRuntimeUndoUnavailable,
 } from "./codingRuntimeRevert.js";
 
 /**
@@ -97,10 +96,7 @@ export interface CodingRuntimeUndoWindowDeps {
   /** What the run's newest turn changed, or the undo staged for it. */
   readonly revertState: (runId: string) => Promise<CodingRuntimeRevertState | undefined>;
   /** Told when the run offers no Undo for a turn that changed files; the run is not held for it. */
-  readonly noteUndoUnavailable?: (
-    runId: string,
-    reason: CodingWorkbenchRuntimeRevertUnavailable,
-  ) => void;
+  readonly noteUndoUnavailable?: (runId: string, reason: CodingRuntimeUndoUnavailable) => void;
   /** Ends the run's authority but keeps its runtime (`CodingRuntimeManager.hold`). */
   readonly hold: (
     runId: string,
