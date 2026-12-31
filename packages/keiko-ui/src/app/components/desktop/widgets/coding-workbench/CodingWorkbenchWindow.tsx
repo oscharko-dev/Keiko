@@ -2929,7 +2929,8 @@ function AlertRetry({
     <button
       className={styles.button}
       type="button"
-      onClickCapture={retryRun ? undefined : returnFocus}
+      // The read clears its alert, and this button with it: the focus moves to the task first.
+      onClickCapture={returnFocus}
       onClick={(): void => {
         if (retryRun) void actions.refreshRun();
         else void actions.refreshSource();

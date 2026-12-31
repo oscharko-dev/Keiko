@@ -736,6 +736,15 @@ describe("CodingWorkbenchWindow start failure surfacing (F-09a)", (): void => {
     }
   });
 
+  // The browser may pair its local app session on first use; every other POST would be an action.
+  function runtimePosts(): readonly string[] {
+    return vi
+      .mocked(fetch)
+      .mock.calls.filter(([, init]) => init?.method === "POST")
+      .map(([url]) => String(url))
+      .filter((url) => !url.endsWith("/app-session/local-session"));
+  }
+
   function holdStatusRetries(): readonly [() => void, () => void] {
     const reads: [number, number] = [0, 0];
     const release: [() => void, () => void] = [vi.fn(), vi.fn()];
@@ -782,9 +791,31 @@ describe("CodingWorkbenchWindow start failure surfacing (F-09a)", (): void => {
       expect(view.queryByText("Run could not be refreshed.")).toBeNull();
       expect(view.queryByRole("button", { name: "Stop run" })).toBeNull();
     }
-    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(
-      0,
+    expect(runtimePosts()).toEqual([]);
+  });
+
+  it("keeps keyboard focus in the Workbench whose Retry was pressed, through late answers", async () => {
+    const user = userEvent.setup();
+    const release = holdStatusRetries();
+    const windows = mountPair();
+    const retries = [];
+    for (const view of windows) {
+      retries.push(await view.findByRole("button", { name: "Retry status check" }));
+    }
+    for (const retry of retries) {
+      retry.focus();
+      await user.keyboard("{Enter}");
+    }
+    // The read takes its own alert and Retry away: focus waits in that Workbench's task field.
+    const second = windows[1].getByLabelText("Task instructions");
+    expect(second).toHaveFocus();
+    await act(release[0]);
+    await act(release[1]);
+    await waitFor(() =>
+      expect(windows[1].getByTestId("coding-runtime-status")).toHaveAttribute("data-ready", "true"),
     );
+    expect(second).toHaveFocus();
+    expect(runtimePosts()).toEqual([]);
   });
 
   it("recovers a failed status read in place without resubmitting the draft", async () => {
