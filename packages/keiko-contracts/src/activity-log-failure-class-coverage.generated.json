@@ -5636,7 +5636,7 @@
       "lifecycleOperations": {
         "start": [],
         "state": [],
-        "end": ["chat.deletion"],
+        "end": ["chat.deletion", "store.chat-text.scrubbed"],
         "failure": [],
         "loss": []
       },
@@ -5644,10 +5644,14 @@
         {
           "op": "chat.deletion",
           "mode": "correlation"
+        },
+        {
+          "op": "store.chat-text.scrubbed",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["chat.deletion"],
+      "resourceSignals": ["chat.deletion", "store.chat-text.scrubbed"],
       "replayReferences": [],
       "operations": [
         {
@@ -5671,6 +5675,54 @@
             "causeChain": false
           },
           "proofIds": ["chat.deletion.outcome"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "store.chat-text.scrubbed",
+          "owner": "keiko-server",
+          "category": "setup",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "attempt",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "erasureCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "mergeSteps",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "messageCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["store.chat-text.scrubbed.outcome"],
           "replayReferences": [],
           "missingObligations": []
         }

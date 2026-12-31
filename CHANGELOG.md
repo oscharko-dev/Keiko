@@ -32,7 +32,6 @@ described in the [release policy](docs/release/release-policy.md).
 ### Fixed
 
 - Coding Workbench: The approval for staging shows the line counts Git records, also for files with masked values or other encodings, and shows no numbers when it cannot count exactly. #3012
-- Chat and Coding Workbench: Deleting a chat with many short messages, or removing its repository, is faster when a long task imported into another repository is stored. #3012
 - Git: Unstaging a renamed file now takes the whole rename back in one step, also when you ask for it in Chat. #3012
 - Git: Fetch, clone and push with a GitHub connection now follow every proxy exception exactly like the rest of Keiko, also one written as `*.domain`, as an address range, or with a port. #5012
 - Git: You can now unstage a file before the first commit of a new repository. #3012
@@ -50,6 +49,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: A due scheduled continuation no longer says that it waits for a current run when something else holds its start. #5012
 - Chat: When the disk is full while an answer ends, the question no longer stays shown as running until you restart Keiko. Once there is space again, it is shown as ended, with the text you already saw if there is room for it. #5002
 - Chat: when a turn ends early after a Git or GitHub change whose outcome is unknown, the answer now lists it as sent but not confirmed and asks you to check before retrying, instead of counting it as failed #4994
+- Chat and Coding Workbench: Deleting a long chat, or removing a project with many chats or tasks, no longer makes Keiko pause for seconds or longer. Other chats keep answering meanwhile. #3012 #5012
 - Chat: When an answer is cut off at the model’s length limit after Keiko only looked things up, you now keep the text written so far, marked as unfinished, instead of a list of steps. #4994
 - Chat: When a turn ends early after Keiko committed, pushed or changed something on GitHub, the list of what was done now names it instead of counting it as a read. #4994
 - Coding Workbench: Comments you write on changed lines are saved with the task. They are still there after a reload, a restart, the task's next run or a look at another task, and Keiko tells you when those lines may have changed. #5012

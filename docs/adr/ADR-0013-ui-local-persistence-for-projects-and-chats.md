@@ -276,6 +276,41 @@ the migration backfills existing messages and enables FTS index secure deletion.
 admission is applied before the bounded candidate limit and rechecked by the canonical resolver.
 Current content projection still applies before any excerpt reaches the model. See ADR-0172 D2.
 
+**Erasing chats (#5012).** FTS5 secure deletion looks every term of a removed message up in every
+index segment. For the trigram index that is 13 ms or more per ordinary message, so deleting a chat
+of 1,000 messages held the server for about 12 seconds. Every path that deletes chats therefore goes
+through `store/chatErasure.ts`, which splits the work:
+
+- _At once, in one transaction:_ the messages move to a reserved chat in a reserved project
+  (`erased:…`), and the chats are removed together with every row
+  that belongs to them or to their messages. The project and chat lists, chat history, search,
+  export, memory learning and lookups by chat or message id do not return the reserved chats. A removal that fails
+  or is interrupted leaves the chats as they were.
+- _In the background:_ the text of the moved rows is overwritten in place, up to 25 messages or
+  256 KiB at a time, and each overwritten row moves to a second reserved chat (`cleared:…`). Then the
+  indexes are rewritten without its terms in small merge steps, the rows are
+  deleted, the write-ahead log is truncated and the reserved project goes. Between two steps the
+  server answers. Quitting and updating do not wait for it.
+
+The transaction also records the owed work in `store_pending_scrubs`, so the next open finishes what
+a crash interrupted; no schema version is needed. FTS5 drops the notes of removed rows only when a
+merge writes the index's deepest level, so the scrub ends with a second merge that is made to do so.
+The connection runs with `PRAGMA secure_delete = ON`, so freed content is overwritten. Deleting rows
+makes SQLite move neighbouring rows between pages, and the old copy of a moved row is not
+overwritten. No row is therefore deleted while another one still waits with its text.
+
+Known limits:
+
+- SQLite does not guarantee that the unused part of a page it reorganised earlier is overwritten;
+  only writing the whole file anew does.
+- Removing a project takes one step for all of its chats, about 0.2 to 0.4 seconds for 20,000
+  messages. One message is never split, so one with 2 MB of text takes about 0.3 seconds in the
+  background.
+
+Rejected: deleting message by message with pauses keeps the full
+12 seconds of work, and rebuilding the indexes in one statement holds the server for as long as the
+whole history takes.
+
 We will use `PRAGMA user_version` as the schema version counter. An ordered migration runner
 in `src/ui/store/schema.ts` applies migrations idempotently, checking the current
 `user_version` and running only the migrations whose index is >= the current version, then

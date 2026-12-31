@@ -1,3 +1,4 @@
+import { ERASED_CHAT_IDS } from "./chatErasure.js";
 import { CHAT_CUT_ANSWERS_COLUMN } from "./chatCutAnswers.js";
 import { decodeStoredDocumentContext, encodeStoredDocumentContext } from "./chatDocumentContext.js";
 import { projectChatToolMutationHistory } from "./chatToolMutationProjection.js";
@@ -289,7 +290,7 @@ const SQL_LATEST_DIALOGUE_MESSAGE_ID = `
   ORDER BY timestamp DESC, rowid DESC
   LIMIT 1
 `;
-const SQL_FIND_BY_ID = `SELECT ${COLUMNS} FROM chat_messages WHERE id = ? LIMIT 1`;
+const SQL_FIND_BY_ID = `SELECT ${COLUMNS} FROM chat_messages WHERE id = ? AND chat_id NOT IN ${ERASED_CHAT_IDS} LIMIT 1`;
 const SQL_FIND_BY_CLIENT_TURN = `
   SELECT ${COLUMNS}
   FROM chat_messages

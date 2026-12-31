@@ -995,6 +995,7 @@ function commitProjectRemoval(
   deletedChatIds: readonly string[],
   purge: (() => void) | undefined,
   reportFailure: RemovalCleanupReporter,
+  correlationId: string | undefined,
 ): void {
   deps.store.deleteProject(
     scope.projectPath,
@@ -1013,6 +1014,7 @@ function commitProjectRemoval(
       decisionRepositoryIds: scope.decisionRepositoryIds,
       ownsTaskWorkspaceRepositoryRoot: scope.ownsWorkspaceRepository,
     },
+    correlationId,
   );
 }
 
@@ -1034,6 +1036,7 @@ function writeProjectRemoval(
   repository: RemovedRepository,
   removeCodingHistory: boolean,
   reportFailure: RemovalCleanupReporter,
+  correlationId: string | undefined,
 ): CommittedRemoval | undefined {
   const { projectPath } = repository;
   // Read again on the lane: a first run of this repository may have recorded its task since the
@@ -1053,7 +1056,7 @@ function writeProjectRemoval(
     },
   );
   const scope = removedRepositoryScope(deps, repository, reportFailure);
-  commitProjectRemoval(deps, scope, deletedChatIds, purge, reportFailure);
+  commitProjectRemoval(deps, scope, deletedChatIds, purge, reportFailure, correlationId);
   const codingHistoryRemoved = taskChatIds.length > 0;
   return { scope, deletedChatIds, codingHistoryRemoved, attachmentsUnreadable };
 }
@@ -1083,7 +1086,7 @@ async function removeProject(ctx: RouteContext, deps: UiHandlerDeps): Promise<Ro
   };
   const repository = removedRepository(deps, projectPath);
   const outcome = await removeThroughRuntime(ctx, deps, repository, () =>
-    writeProjectRemoval(deps, repository, removeCodingHistory, reportFailure),
+    writeProjectRemoval(deps, repository, removeCodingHistory, reportFailure, ctx.correlationId),
   );
   if (!outcome.admitted) {
     const refusal = outcome.withdrawn ? "refused-coding-tasks" : "refused-run-active";
@@ -2085,7 +2088,7 @@ export async function handleDeleteChat(
           // listed leaves the chat intact, so the UI can retry rather than orphaning content-bearing
           // blobs; a single record that cannot be read names no chat and stays, counted (#4667).
           const purge = deps.conversationAttachmentStore?.deleteForChat(projectPath, id);
-          deps.store.deleteChat(id);
+          deps.store.deleteChat(id, ctx.correlationId);
           recordChatDeletion(ctx, purge?.unreadable ?? 0);
           revokeJiraChatAccess(deps, id, ctx.correlationId);
           clearGroundedContextIndexesForConversation(id);

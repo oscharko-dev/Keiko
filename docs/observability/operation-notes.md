@@ -1431,6 +1431,15 @@ one deletion fails, and that failure is reported once (#4666, #4667).
 counted and kept, never deleted blind and never allowed to block the deletion; every record that
 decrypts is deleted with the chat (#4667).
 
+`store.chat-text.scrubbed` is written when the background part of a chat or project deletion ends
+(ADR-0013). `erasureCount` is the number of deletions it covers, `messageCount` the messages this
+try removed, `mergeSteps` the index steps and `attempt` which try it was. `outcome` is `complete`, `busy`
+(another connection still read the write-ahead log) or `failed`, whose cause is in the
+`store.chat-erasure.scrub` diagnostic with the same correlation id. Anything but `complete` is tried
+again after 1, 5 and 30 seconds and then by the next start. `parentCorrelationId` names the latest
+request that deleted a chat or project; a scrub that a start resumes or that follows the cleanup of a
+managed workspace has none.
+
 `task-workspace.repository.identity-released` is written when a folder registered again at a new
 location takes over the filesystem identity its old registration held. It carries only the old
 registration's `repositoryId`; the old registration keeps its project and its chats, and only its

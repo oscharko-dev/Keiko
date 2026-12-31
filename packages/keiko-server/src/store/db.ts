@@ -3,6 +3,7 @@ import { assertQuickCheckOk } from "@oscharko-dev/keiko-security/data-upgrade-no
 import { ASK_HUMAN_PRODUCT_ENABLED } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import { createUiAskHumanStore } from "../ask-human/store.js";
 import { chatToolTranscriptSize, updateChatToolTranscript } from "./chatToolTranscript.js";
+import { resumeChatTextScrub, eraseChats } from "./chatErasure.js";
 import { readTurnImages, recordTurnImages, type ChatTurnImage } from "./chatTurnImages.js";
 import { readContinuityCheckpoint, writeContinuityCheckpoint } from "./chatContinuity.js";
 import { createChatToolMutationStore } from "./chatToolMutations.js";
@@ -592,12 +593,20 @@ function deleteProjectAssociations(
   }
 }
 
+function projectChatIds(db: DatabaseSync, projectPath: string): readonly string[] {
+  return db
+    .prepare("SELECT id FROM chats WHERE project_path = ?")
+    .all(projectPath)
+    .map((row) => String(row.id));
+}
+
 function deleteProjectRecord(
   db: DatabaseSync,
   options: ResolvedFactoryOptions,
   path: string,
   beforeDelete?: () => (() => void) | undefined,
   cleanup?: ProjectRemovalCleanup,
+  correlationId?: string,
 ): void {
   const normalized = validateProjectPath(path, { mustExist: false });
   const rootCount = workspaceManifestRootCountForProject(db, normalized);
@@ -605,17 +614,18 @@ function deleteProjectRecord(
     throw projectInMultiRootWorkspace();
   }
   const afterDelete = beforeDelete?.();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    deleteSingletonWorkspaceManifestForProject(db, normalized);
-    sqlDeleteProject(db, normalized);
-    deleteOrphanedTaskDrafts(db);
-    deleteProjectAssociations(db, options, cleanup);
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  // The project takes its chats and Coding tasks with it.
+  eraseChats(
+    db,
+    projectChatIds(db, normalized),
+    () => {
+      deleteSingletonWorkspaceManifestForProject(db, normalized);
+      sqlDeleteProject(db, normalized);
+      deleteOrphanedTaskDrafts(db);
+      deleteProjectAssociations(db, options, cleanup);
+    },
+    correlationId,
+  );
   if (cleanup?.ownsTaskWorkspaceRepositoryRoot !== undefined) publishWorkspacePointerChanges(db);
   afterDelete?.();
 }
@@ -1070,8 +1080,9 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       path: string,
       beforeDelete?: () => (() => void) | undefined,
       cleanup?: ProjectRemovalCleanup,
+      correlationId?: string,
     ): void => {
-      deleteProjectRecord(db, options, path, beforeDelete, cleanup);
+      deleteProjectRecord(db, options, path, beforeDelete, cleanup, correlationId);
       settlements.forgetMissing((chatId) => sqlFindChatById(db, chatId) !== undefined);
     },
     listChats: (projectPath: string, limit?: number, ...extra: unknown[]) => {
@@ -1128,8 +1139,8 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       id: string,
       mutate: (current: readonly ChatGitChangeScope[]) => readonly ChatGitChangeScope[],
     ): Chat => sqlMutateGitChangeScopes(db, id, mutate, options.now()),
-    deleteChat: (id: string): void => {
-      sqlDeleteChat(db, id);
+    deleteChat: (id: string, correlationId?: string): void => {
+      sqlDeleteChat(db, id, correlationId);
       settlements.forgetMissing((chatId) => sqlFindChatById(db, chatId) !== undefined);
     },
     listMessages: (chatId: string, limit?: number): readonly ChatMessage[] => {
@@ -1469,6 +1480,8 @@ function preparedDatabase(target: string, sink?: ServerLogSink): DatabaseSync {
   if (target !== ":memory:") assertSqliteStatePath(target, { store: "ui", sink });
   const db = new DatabaseSync(target);
   db.exec("PRAGMA foreign_keys = ON");
+  // What is deleted is overwritten in the file, not only unlinked.
+  db.exec("PRAGMA secure_delete = ON");
   db.exec(`PRAGMA busy_timeout = ${String(UI_DB_BUSY_TIMEOUT_MS)}`);
   return db;
 }
@@ -1576,6 +1589,7 @@ export function openNodeUiDatabase(dbPath: string, sink?: ServerLogSink): Databa
     if (!isSqliteCorruptionError(error)) throw error;
     db = reopenedAfterQuarantine(dbPath, error, sink);
   }
+  resumeChatTextScrub(db);
   chmodIfPresent(dbPath, FILE_MODE);
   chmodIfPresent(`${dbPath}-wal`, FILE_MODE);
   chmodIfPresent(`${dbPath}-shm`, FILE_MODE);

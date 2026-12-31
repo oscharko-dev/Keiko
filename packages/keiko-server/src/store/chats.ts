@@ -33,6 +33,7 @@ import type {
 } from "./types.js";
 import { invalidRequest, notFound, UiStoreError } from "./errors.js";
 import { logChatScopeUpdate } from "../chat-scope-update-log.js";
+import { ERASED_CHAT_IDS, eraseChats } from "./chatErasure.js";
 import { deriveChatGroundingScopeIdentity } from "./chat-grounding-scope-identity.js";
 import {
   decodeJiraChatState,
@@ -566,7 +567,8 @@ const SELECT_COLUMNS =
   "connected_scope_paths, connected_scope_at, local_knowledge_scope_json, " +
   "git_change_scope_json, jira_state_json, github_pod_state_json, created_at, updated_at";
 
-const ORDINARY_CHAT = "NOT EXISTS (SELECT 1 FROM coding_history_tasks WHERE chat_id = chats.id)";
+const NOT_ERASED = `chats.id NOT IN ${ERASED_CHAT_IDS}`;
+const ORDINARY_CHAT = `${NOT_ERASED} AND NOT EXISTS (SELECT 1 FROM coding_history_tasks WHERE chat_id = chats.id)`;
 const SQL_LIST = `SELECT ${SELECT_COLUMNS} FROM chats WHERE project_path = ? AND ${ORDINARY_CHAT} ORDER BY created_at ASC`;
 // 0.3.0 release audit — the LIMITED page decides which conversations the product can show and
 // which one a session resumes: every production reader passes a limit (Chat History, the chat
@@ -590,7 +592,7 @@ const SQL_HISTORY_ORDER = "ORDER BY rowid DESC LIMIT ?";
 // Epic #177 audit: grounded-ask and chat PATCH paths used a project-scan + chat-scan helper that
 // fired O(projects × chats) row fetches per request. The chat id is unique across projects (the
 // schema enforces it via the chats.id primary key), so a single-row lookup is correct and bounded.
-const SQL_FIND_BY_ID = `SELECT ${SELECT_COLUMNS} FROM chats WHERE id = ? LIMIT 1`;
+const SQL_FIND_BY_ID = `SELECT ${SELECT_COLUMNS} FROM chats WHERE id = ? AND ${NOT_ERASED} LIMIT 1`;
 const SQL_INSERT = `
 INSERT INTO chats (id, project_path, title, selected_model, branch_label, status,
   connected_scope_paths, connected_scope_at, local_knowledge_scope_json, git_change_scope_json,
@@ -1298,9 +1300,16 @@ function updateChatRow(
   return rowToChat(row);
 }
 
-export function deleteChat(db: DatabaseSync, id: string): void {
-  const info = db.prepare(SQL_DELETE).run(id);
-  if (info.changes === 0) throw notFound("Chat");
+export function deleteChat(db: DatabaseSync, id: string, correlationId?: string): void {
+  eraseChats(
+    db,
+    [id],
+    () => {
+      const info = db.prepare(SQL_DELETE).run(id);
+      if (info.changes === 0) throw notFound("Chat");
+    },
+    correlationId,
+  );
 }
 
 export function touchChat(db: DatabaseSync, id: string, now: number): void {

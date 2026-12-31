@@ -7,6 +7,7 @@ import {
   MEMORY_LEARNING_SURFACES,
   type MemoryProvenance,
 } from "@oscharko-dev/keiko-contracts/runtime/memory";
+import { ERASED_CHAT_IDS } from "./chatErasure.js";
 import { invalidRequest } from "./errors.js";
 
 // #4213: Keiko learns from a Chat later, in passes. The text stays where it is, in the Chat's own
@@ -130,7 +131,8 @@ interface PendingRow {
 const SQL_MARK = `UPDATE chat_messages SET memory_learning = ?, memory_learning_mode = ?,
   memory_learning_source = COALESCE(memory_learning_source, ?),
   memory_learning_suppressed = MAX(memory_learning_suppressed, ?),
-  memory_learning_erasure = MAX(memory_learning_erasure, ?) WHERE id = ?`;
+  memory_learning_erasure = MAX(memory_learning_erasure, ?)
+  WHERE id = ? AND chat_id NOT IN ${ERASED_CHAT_IDS}`;
 // Only rows after the given position are pending for a turn at that position. Every such row is
 // after the Chat's learned position too, because the turn itself is still pending.
 const SQL_LIST_PENDING_ERASURES = `SELECT id, content, timestamp, rowid AS position_rowid
