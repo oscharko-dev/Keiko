@@ -46,7 +46,7 @@
     "@oscharko-dev/keiko-sandbox": "1.15.0",
     "@oscharko-dev/keiko-security": "1.15.0",
     "@oscharko-dev/keiko-workspace": "1.15.0",
-    "ws": "^8.21.0",
+    "ws": "^8.23.4",
     "@oscharko-dev/keiko-tool-catalog": "1.15.0"
   },
   "private": true

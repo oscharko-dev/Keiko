@@ -381,7 +381,7 @@
     "@oscharko-dev/keiko-workspace": "1.15.0",
     "java-parser": "3.0.1",
     "typescript": "~6.0.3",
-    "ws": "^8.21.0",
+    "ws": "^8.23.4",
     "yauzl": "^3.4.0"
   },
   "optionalDependencies": {
