@@ -134,6 +134,7 @@ export {
   DEFAULT_HALF_OPEN_PROBES,
   GATEWAY_CONFIG_SCHEMA_VERSION,
   loadConfigFromFile,
+  isEgressOnlyConfigFile,
   loadEgressConfigFromFile,
   normalizeApiKeyHeaderName,
   parseGatewayConfig,

@@ -3009,6 +3009,32 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     }
   });
 
+  // FU-1225-02.6: a file that only carries the proxy and certificate settings is a normal state
+  // before any model is saved, so it is not reported as a configuration that could not be loaded.
+  it.each([
+    ["an egress-only file", { egress: { noProxy: ["internal.example.test"] } }, 0],
+    ["a file with an invalid egress block", { egress: { noProxy: 7 } }, 1],
+    ["a file with other settings and no models", { egress: {}, reranker: {} }, 1],
+  ])("reports %s as not loaded only when it lost something", async (_name, content, expected) => {
+    const diagnostics: ServerDiagnosticRecord[] = [];
+    const configPath = join(tmp("config-egress-"), "keiko.config.json");
+    writeFileSync(configPath, JSON.stringify(content), "utf8");
+    const deps = buildUiHandlerDeps({
+      configPath,
+      evidenceDir: tmp("config-egress-evidence-"),
+      env: isolatedMemoryEnv({}),
+      diagnostics: { record: (record) => diagnostics.push(record) },
+      uiDbPath: join(tmp("config-egress-ui-"), "keiko-ui.db"),
+    });
+    try {
+      expect(
+        diagnostics.filter((record) => record.operation === "gateway.config.load"),
+      ).toHaveLength(expected);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
   it("records nothing when the local configuration file simply does not exist", async () => {
     const diagnostics: ServerDiagnosticRecord[] = [];
     const deps = buildUiHandlerDeps({

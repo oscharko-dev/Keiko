@@ -27,6 +27,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: An answer you are typing to a question stays protected while you look at another task, and closing the window or reloading asks first. #3012
 - Coding Workbench: A commit or pull request request that you are editing stays in the input when a saved draft loads late. #3012
 - Coding Workbench: When your saved model settings are refused because of their permissions, the setup hint now says why your model is no longer activated. #3012
+- Models: A configuration file that only holds your proxy and certificate settings is no longer reported as not loaded. #5012
 - Coding Workbench: A Start pressed while Keiko is still checking is no longer cancelled when the branch, model or effort only arrives afterwards, and a cancelled Start says why. #5012
 - Coding Workbench: After an interrupted run, a due scheduled continuation says that it waits for your next message. #5012
 - Models: After a restore on Windows leaves your saved model settings open to other accounts, Keiko no longer replaces them; it keeps the file, says so in Settings and tells you what to do. #3012
