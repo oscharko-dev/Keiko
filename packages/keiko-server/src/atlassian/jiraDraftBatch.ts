@@ -501,14 +501,27 @@ function recordStaged(
 
 const SUMMARY_CHARS_MAX = 255;
 
+/** A generated id (`requirementInventory.derivedRequirementId`) changes when its Pod is added again. */
+const GENERATED_ID = /^DRV-[A-P]{8}$/u;
+
+/** The written requirement ids of an entry; a generated one would not survive a re-added Pod. */
 function compactIds(entry: DraftBatchEntry): string {
-  const ids = entry.requirements.map((item) => item.ref.slice(item.ref.lastIndexOf(":") + 1));
+  const ids = entry.requirements
+    .map((item) => item.ref.slice(item.ref.lastIndexOf(":") + 1))
+    .filter((id) => !GENERATED_ID.test(id));
   return ids.length > 3 ? `${ids.slice(0, 3).join(", ")}, …` : ids.join(", ");
+}
+
+/** What follows a taken summary; `n` counts the variants already found taken. */
+function summarySuffix(ids: string, n: number): string {
+  const count = String(n + (ids === "" ? 2 : 1));
+  if (ids === "") return ` (${count})`;
+  return n === 0 ? ` (${ids})` : ` (${ids} #${count})`;
 }
 
 /**
  * Jira refuses a second issue with the summary of a first one after approval, so a summary that is
- * already taken in this draft gets the requirement ids appended, compactly, before it is staged.
+ * already taken in this draft gets the written requirement ids, else a number, appended, compactly, before it is staged.
  */
 function uniqueSummary(state: BatchState, entry: DraftBatchEntry, summary: string): string {
   const free = (text: string): boolean => {
@@ -520,10 +533,7 @@ function uniqueSummary(state: BatchState, entry: DraftBatchEntry, summary: strin
   let chosen = summary;
   let n = 0;
   while (!free(chosen)) {
-    chosen = fit(
-      summary,
-      n === 0 ? ` (${compactIds(entry)})` : ` (${compactIds(entry)} #${String(n + 1)})`,
-    );
+    chosen = fit(summary, summarySuffix(compactIds(entry), n));
     n += 1;
   }
   state.summaries.set(chosen.toLowerCase(), entry.ref);
