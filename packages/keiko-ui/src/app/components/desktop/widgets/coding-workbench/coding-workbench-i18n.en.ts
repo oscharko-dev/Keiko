@@ -56,7 +56,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.hold.retrying": "Keiko will try again shortly.",
   "codingWorkbench.schedules.hold.unprotected-choice":
     "Waiting for the sandbox. Start a run to decide whether to continue without it.",
-  "codingWorkbench.schedules.wait.run-active": "{label} · due, waits for the current run",
+  "codingWorkbench.schedules.wait.run-active": "{label} · due, waits until the task is free",
   "codingWorkbench.schedules.wait.workspace-inactive":
     "{label} · due, waits for this task's workspace",
   "codingWorkbench.schedules.wait.retrying": "{label} · due, tries again shortly",
