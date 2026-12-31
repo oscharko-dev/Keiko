@@ -101,6 +101,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: Keiko runs a further document search even when the model writes it in quotes or as a list item. #5049
 - Chat: When a further search finds the same passage twice, the citation keeps the best match. #5049
 - Chat: Keiko now explains when an approval ends before a Git push starts. #5049
+- Jira: A backlog draft no longer writes a generated requirement id into an issue summary, which could create the same issue again after its Knowledge Pod was added again. #5012
 - Jira and Confluence: If Confluence accepts a page or comment but confirms it incompletely, Keiko asks you to check the page before trying again. #2953
 - Knowledge Pods: A Pod keeps its previous search index if a model change cannot cover the indexed passages. #5047
 - Knowledge Pods: If Keiko stops during a search model change, it recovers the Pod at the next start. #4887
