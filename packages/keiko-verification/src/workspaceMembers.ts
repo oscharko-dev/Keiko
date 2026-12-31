@@ -83,8 +83,8 @@ export function workspaceMemberRoots(
 }
 
 /**
- * The canonical folders npm takes from the list, without the over-approximation above: the patterns
- * are read in their order, so a negated one takes a folder out and a later one brings it back.
+ * The canonical folders npm takes from the list: unlike above, the patterns are read in their order,
+ * so a negated one takes a folder out and a later one brings it back. Letter case is still ignored.
  * Undefined when a pattern cannot be resolved.
  */
 export function namedWorkspaceMembers(
