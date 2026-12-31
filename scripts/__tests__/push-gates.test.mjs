@@ -209,6 +209,7 @@ describe("the design-system reference tests", () => {
       "packages/keiko-ui/design-tokens.mjs",
       "packages/keiko-ui/public/avatar.svg",
       "packages/keiko-editor/src/Panel.tsx",
+      "packages/keiko-security/src/browser-handoff-page.ts",
     ];
     for (const path of inputs) {
       const { run, verdict } = judgeDesign([path], { status: 0, stdout: "" });

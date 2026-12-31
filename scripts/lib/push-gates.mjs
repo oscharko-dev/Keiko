@@ -103,7 +103,7 @@ export function lintHeadroomGate({
 const DESIGN_TESTS = "design-system/run-tests.js";
 // What the reference tests read: the design system, the interface and editor sources, tokens and assets.
 const DESIGN_INPUT =
-  /^(?:design-system\/|packages\/keiko-(?:ui|editor)\/src\/|packages\/keiko-ui\/(?:public\/|design-tokens\.mjs$))/u;
+  /^(?:design-system\/|packages\/keiko-(?:ui|editor)\/src\/|packages\/keiko-ui\/(?:public\/|design-tokens\.mjs$)|packages\/keiko-security\/src\/browser-handoff-page\.ts$)/u;
 const NO_BROWSER = "Executable doesn't exist";
 
 // Every failure the test reporter lists is the missing browser, so nothing was judged as wrong.
