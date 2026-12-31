@@ -42,7 +42,7 @@ import {
   type KnowledgeToolEnvironment,
   type KnowledgeToolRead,
 } from "./knowledge-tool-execution.js";
-import { retrieveView } from "./knowledge-retrieve-view.js";
+import { retrieveView, UNAVAILABLE_PASSAGE_GUIDANCE } from "./knowledge-retrieve-view.js";
 import { KNOWLEDGE_RETRIEVAL_MODES } from "./knowledge-retrieval-mode.js";
 
 const PAGE_DOCUMENTS = 20;
@@ -649,6 +649,7 @@ const DOCUMENTS_DESCRIPTIONS = {
   chat: `${DOCUMENTS_GUIDANCE} Read this Chat's Knowledge Pods and indexed folders in all supported formats. For requirement analysis, use knowledge.requirements and knowledge.review.`,
   "coding-run": [
     DOCUMENTS_GUIDANCE,
+    UNAVAILABLE_PASSAGE_GUIDANCE,
     "Read the Knowledge Pods selected for this Coding run, across all supported document formats.",
     "Read the corresponding document before deciding that a shortened passage lacks the answer. When searches are spent, answer from the passages already found and say what is still missing.",
     "If a source or cursor is refused as stale, start a new inventory for the selected Pods and use the current documentScope and revisionDigest. Continue only with newly returned nextCursor values.",

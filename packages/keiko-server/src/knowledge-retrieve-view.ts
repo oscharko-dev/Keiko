@@ -85,12 +85,13 @@ const SEARCH_FURTHER =
   "If they do not answer the question, search again with a different wording, a narrower term or one part of the question; the same words return the next best passages. Use view read with a passage's documentScope and revisionDigest for more of its document.";
 const LISTING_CHANGED =
   "The attached documents changed while this search ran, so it is not complete and passages may be missing.";
-const LISTING_CHANGED_AGAIN = `${LISTING_CHANGED} Do not conclude from it that the documents do not contain the answer. Search again with the same words for the documents as they are now, or say that the search was not complete.`;
+const LISTING_CHANGED_AGAIN = `${LISTING_CHANGED} Search again with the same words or say the search was not complete. Missing passages do not rule out an answer.`;
+export const UNAVAILABLE_PASSAGE_GUIDANCE =
+  "For sourceUnavailable, try view read if scope and digest are present. Never cite an unavailable passage.";
 const NEXT_STEP = {
   foundCitable: `Answer from these passages and cite each with its cite marker. ${SEARCH_FURTHER}`,
   found: `Answer from these passages and name their documents. ${SEARCH_FURTHER}`,
-  shortened:
-    " Passages marked shortened were shortened to fit. Read the corresponding documents before saying they lack the answer.",
+  shortened: " Read the full document for passages shortened to fit.",
   stale:
     "No passage you had not seen. Answer from what you have, or search with clearly different words.",
   none: "No passage matched. Search again with other words, or say that the attached documents do not contain it.",
@@ -828,6 +829,13 @@ async function rankedPage(
   });
 }
 
+function passageGuidance(page: Page, step: string): string {
+  // Both notices and the mode warning must fit the 600-character nextStep field together.
+  const clipped = page.shortenedCount === 0 ? step : step + NEXT_STEP.shortened;
+  if (!page.items.some((item) => item.sourceUnavailable === true)) return clipped;
+  return `${clipped} ${UNAVAILABLE_PASSAGE_GUIDANCE}`;
+}
+
 /**
  * The result of a search and what it counts. The search reads the live index: once the document list
  * changed during the call, a document of the snapshot may have been missed while a run rebuilt it.
@@ -862,10 +870,7 @@ function retrieveResult(
       newPassageCount: fresh,
       remainingSearches: remaining,
       retrievalMode: mode,
-      nextStep: withRetrievalLimit(
-        page.shortenedCount === 0 ? step : `${step}${NEXT_STEP.shortened}`,
-        mode,
-      ),
+      nextStep: withRetrievalLimit(passageGuidance(page, step), mode),
       items,
     },
     // The turn counts the search and its passages only once the result reached the model.
