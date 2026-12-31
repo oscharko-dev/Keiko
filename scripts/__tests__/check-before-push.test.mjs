@@ -347,6 +347,9 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     git("config", "commit.gpgsign", "false");
     git("config", "tag.gpgsign", "false");
     git("config", "tag.forceSignAnnotated", "false");
+    // The identity of this fixture's commits; the committer check compares with it.
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.invalid");
     git("add", ".");
     git("commit", "--quiet", "-m", "base");
     git("update-ref", "refs/remotes/origin/dev", "HEAD");
@@ -562,13 +565,14 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   });
 
   /** A commit as Git stores it, on the current one; Git itself never judges the signature here. */
-  function commitWith(signature, tree = git("rev-parse", "HEAD^{tree}")) {
+  function commitWith(signature, tree = git("rev-parse", "HEAD^{tree}"), committer = "test") {
     const who = "Test <test@example.invalid> 1700000000 +0000";
+    const mail = committer === "test" ? "test@example.invalid" : committer;
     const header = [`tree ${tree}`, `parent ${git("rev-parse", "HEAD")}`];
     const raw = [
       ...header,
       `author ${who}`,
-      `committer ${who}`,
+      `committer Test <${mail}> 1700000000 +0000`,
       ...signature,
       "",
       "gpgsig in the text",
@@ -603,6 +607,24 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     commitWith([]);
     git("update-ref", "refs/remotes/origin/dev", "HEAD");
     commitWith(SIGNATURE);
+    expect(await main([], root)).toBe(0);
+  }, 30_000);
+
+  // #5058: GitHub checks a signature against the committer's address, so a commit signed here
+  // under another address arrives unverified and dev refuses it.
+  it("refuses a signed commit whose committer is not this checkout's identity", async () => {
+    checkout();
+    const other = commitWith(SIGNATURE, undefined, "someone@example.invalid");
+    commitWith(SIGNATURE);
+    expect(await main([], root)).toBe(2);
+    expect(printed).toContain("1 of the commits this branch adds to dev");
+    expect(printed).toContain(`${other.slice(0, 12)} someone@example.invalid`);
+    expect(printed).toContain("test@example.invalid");
+  });
+
+  it("accepts a commit that GitHub itself made and signed", async () => {
+    checkout();
+    commitWith(SIGNATURE, undefined, "noreply@github.com");
     expect(await main([], root)).toBe(0);
   }, 30_000);
 
