@@ -342,6 +342,9 @@ describe("collectConnectedDocumentEvidence", () => {
     expect(result.omitted).toEqual([
       { scopePath: "docs/secret.docx", reason: "encrypted-document", omittedAtMs: 1_000 },
     ]);
+    expect(result.uncertainty[0]?.claim).toContain(
+      "docs/secret.docx: it is protected (password or certificate) or stored in an old Office format.",
+    );
   });
 
   it("reports a malformed diagnostic for corrupt DOCX bytes", async () => {
