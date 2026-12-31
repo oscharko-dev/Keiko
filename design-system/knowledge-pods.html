@@ -2066,16 +2066,19 @@
           is paused, or the pod cannot answer because a run failed or the search model changed, the
           button stays quiet and inactive. A line under the buttons says why (“Available once
           processing is done. Until then this pod answers no questions.”). The line is also the
-          button’s description for a screen reader, never only a tooltip. A pod with a complete
-          index keeps answering while it processes or is paused. Use in chat stands beside Pause or
-          Continue as a quiet, active button. While it processes, the note under the progress says
-          “While it processes, this pod keeps answering.” (with a large document also that a closed
-          Keiko continues from this point), and its row ends with “keeps answering”. The page, the
-          row and the chat picker read the same server flag. Each source names its kind in words
-          (Folder, Files, Code repository) and the folder as parent › name; the full path is only
-          its tooltip. Its counts are plain text: processed always, skipped and not readable only
-          when there are any, not readable in amber with its icon, never red. A moved folder is
-          fixed with Choose folder again.
+          button’s description for a screen reader, never only a tooltip. A pod whose run a restart
+          interrupted is not being processed: the line says “Available once you continue processing
+          and it is complete” (German: “Verfügbar, sobald du das Einlesen fortsetzt und es fertig
+          ist”), and everywhere the pod is named with its state, chat included, it says interrupted.
+          A pod with a complete index keeps answering while it processes or is paused. Use in chat
+          stands beside Pause or Continue as a quiet, active button. While it processes, the note
+          under the progress says “While it processes, this pod keeps answering.” (with a large
+          document also that a closed Keiko continues from this point), and its row ends with “keeps
+          answering”. The page, the row and the chat picker read the same server flag. Each source
+          names its kind in words (Folder, Files, Code repository) and the folder as parent › name;
+          the full path is only its tooltip. Its counts are plain text: processed always, skipped
+          and not readable only when there are any, not readable in amber with its icon, never red.
+          A moved folder is fixed with Choose folder again.
         </p>
 
         <div

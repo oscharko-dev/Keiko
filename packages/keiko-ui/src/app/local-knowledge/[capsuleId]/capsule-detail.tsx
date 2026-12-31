@@ -7,6 +7,7 @@
 // Parser diagnostics NEVER render raw extracted text — only severity/code/message/page_number.
 // State is split into capsule-detail-state.ts to keep each file under 400 LOC.
 
+import type { CapsuleLifecycleState } from "@oscharko-dev/keiko-contracts";
 import { FileTypeIcon } from "../../components/desktop/files/FileTypeIcon";
 import { useLocale } from "@/lib/i18n";
 import {
@@ -64,6 +65,7 @@ import {
   failureCause,
   searchModelBeingChanged,
   shownLifecycleState,
+  badgeState,
   type FailureCause,
 } from "../failure-cause";
 import {
@@ -535,6 +537,11 @@ function failedSkippedLabel(data: CapsuleDetailData, t: I18nTranslate): string {
     : t("localKnowledge.detail.index.failedSkipped", { failed, skipped });
 }
 
+// The reasons below the status know no interrupted pod: it is still in its indexing lifecycle.
+function staleReasonState(state: CapsuleLifecycleState | "interrupted"): CapsuleLifecycleState {
+  return state === "interrupted" ? "indexing" : state;
+}
+
 function indexedDocumentsTone(data: CapsuleDetailData): StatusTone {
   if (
     data.health.failedDocuments > 0 &&
@@ -830,7 +837,7 @@ function OverviewSection({ data }: { readonly data: CapsuleDetailData }): ReactN
           value={
             <output
               className="lk-badge"
-              data-state={shownState}
+              data-state={badgeState(shownState)}
               aria-label={t("localKnowledge.detail.overview.statusAria", {
                 status: t(STATUS_LABEL_KEYS[shownState]),
               })}
@@ -875,7 +882,10 @@ function OverviewSection({ data }: { readonly data: CapsuleDetailData }): ReactN
                 className="lkd-stale-reasons"
                 aria-label={t("localKnowledge.detail.overview.staleReasons")}
               >
-                {staleReasonTexts({ ...health, lifecycleState: shownState }, t).map((r) => (
+                {staleReasonTexts(
+                  { ...health, lifecycleState: staleReasonState(shownState) },
+                  t,
+                ).map((r) => (
                   <li key={r}>{r}</li>
                 ))}
               </ul>
@@ -2212,6 +2222,9 @@ function unansweredDescription(data: CapsuleDetailData, t: I18nTranslate): strin
   const { lifecycleState } = data.capsule;
   if (kind !== "needs-processing" && podKeepsAnswering(lifecycleState, data.health)) {
     return undefined;
+  }
+  if (kind === "interrupted") {
+    return t("localKnowledge.detail.partial.needsProcessing.description.interrupted");
   }
   if (lifecycleState === "indexing") {
     return t("localKnowledge.detail.partial.needsProcessing.description.waiting");

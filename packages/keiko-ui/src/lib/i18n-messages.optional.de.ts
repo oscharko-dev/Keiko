@@ -6204,6 +6204,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.grounding.withState": "{label} ({state})",
   "chat.grounding.state.draft": "Entwurf",
   "chat.grounding.state.indexing": "wird eingelesen",
+  "chat.grounding.state.interrupted": "unterbrochen",
   "chat.grounding.state.stale": "neu einlesen nötig",
   "chat.grounding.state.deleting": "wird gelöscht",
   "chat.grounding.state.error": "fehlgeschlagen",

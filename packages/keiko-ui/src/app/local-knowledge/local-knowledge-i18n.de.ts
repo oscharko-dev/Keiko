@@ -220,6 +220,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Der Pod antwortet wieder, sobald er erneut eingelesen ist. Die Dateihinweise unter Technische Details nennen den Grund, warum ein Dokument nicht gelesen werden konnte.",
   "localKnowledge.detail.partial.needsProcessing.description.noModel":
     "Der Pod antwortet wieder, sobald sein Suchmodell verbunden ist. Die Dateihinweise unter Technische Details nennen den Grund, warum ein Dokument nicht gelesen werden konnte.",
+  "localKnowledge.detail.partial.needsProcessing.description.interrupted":
+    "Der Pod antwortet, sobald du das Einlesen fortsetzt und es fertig ist.",
   "localKnowledge.detail.partial.needsProcessing.description.waiting":
     "Der Pod antwortet, sobald das Einlesen abgeschlossen ist. Die Dateihinweise unter Technische Details nennen den Grund, warum ein Dokument nicht gelesen werden konnte.",
   "localKnowledge.disconnect.title": "Dokumente aus dem Pod entfernen",
@@ -455,6 +457,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.overview.listRegion": "Alle Pods",
   "localKnowledge.pod.useInChat.processing":
     "Verfügbar, sobald das Einlesen fertig ist. Bis dahin beantwortet dieser Pod keine Fragen.",
+  "localKnowledge.pod.useInChat.interrupted":
+    "Verfügbar, sobald du das Einlesen fortsetzt und es fertig ist. Bis dahin beantwortet dieser Pod keine Fragen.",
   "localKnowledge.pod.useInChat.notReady": "Verfügbar, sobald der Pod bereit ist.",
   "localKnowledge.detail.sources.kind.folder": "Ordner",
   "localKnowledge.detail.sources.kind.files": "Dateien",

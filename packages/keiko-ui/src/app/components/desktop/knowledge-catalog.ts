@@ -409,10 +409,11 @@ export function modelMayReadKnowledgePod(entry: CapsuleListEntry | CapsuleSetLis
 
 // A ready pod is named bare, so it has no state label.
 const CAPSULE_STATE_LABEL_KEYS: Readonly<
-  Record<Exclude<CapsuleLifecycleState, "ready">, MessageKey>
+  Record<Exclude<CapsuleLifecycleState, "ready"> | "interrupted", MessageKey>
 > = {
   draft: "chat.grounding.state.draft",
   indexing: "chat.grounding.state.indexing",
+  interrupted: "chat.grounding.state.interrupted",
   stale: "chat.grounding.state.stale",
   deleting: "chat.grounding.state.deleting",
   error: "chat.grounding.state.error",

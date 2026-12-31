@@ -46,10 +46,41 @@ export function onEarlierSearchModel(capsule: {
   return capsule.knowledgePod?.embeddingCompatibilityStatus === "incompatible";
 }
 
+/** Restart recovery either retains an interrupted job for resume or records its closed reason. */
+export function runWasInterrupted(
+  run:
+    | {
+        readonly status: LocalKnowledgeCapsuleRunSummary["status"];
+        readonly resumeJobId?: string | undefined;
+        readonly lastErrorCode?: string | undefined;
+      }
+    | undefined,
+): boolean {
+  return (
+    (run?.status === "running" && run.resumeJobId !== undefined) ||
+    (run?.status === "failed" && run.lastErrorCode === "INDEXING_INTERRUPTED")
+  );
+}
+
+/** A badge has no own tone for an interrupted pod: it is amber, like one that needs processing. */
+export function badgeState<State extends string>(state: State): State | "stale" {
+  return state === "interrupted" ? "stale" : state;
+}
+
+/** A ready pod that answers nothing: left behind by a model change, or with nothing in it. */
+function cannotAnswer(capsule: Parameters<typeof shownLifecycleState>[0]): boolean {
+  return (
+    onEarlierSearchModel(capsule) ||
+    capsule.sourceCount === 0 ||
+    capsule.knowledgePod?.counts?.documentCount === 0
+  );
+}
+
 /**
  * The lifecycle state a pod is named with. The server marks a pod whose run ended on a changed
  * search model as an error; for a person it needs processing, and no surface may call it failed. A
- * ready pod that was left behind by a change of the search model needs processing as well.
+ * ready pod that was left behind by a change of the search model needs processing as well. A pod
+ * whose run a restart cut off keeps the indexing lifecycle, but nothing is processing it.
  */
 export function shownLifecycleState<State extends string>(capsule: {
   readonly lifecycleState: State;
@@ -61,14 +92,9 @@ export function shownLifecycleState<State extends string>(capsule: {
         readonly embeddingCompatibilityStatus?: string | undefined;
       }
     | undefined;
-}): State | "stale" {
+}): State | "stale" | "interrupted" {
   const { lifecycleState, latestRun } = capsule;
-  if (
-    lifecycleState === "ready" &&
-    (onEarlierSearchModel(capsule) ||
-      capsule.sourceCount === 0 ||
-      capsule.knowledgePod?.counts?.documentCount === 0)
-  )
-    return "stale";
+  if (lifecycleState === "indexing" && runWasInterrupted(latestRun)) return "interrupted";
+  if (lifecycleState === "ready" && cannotAnswer(capsule)) return "stale";
   return lifecycleState === "error" && stoppedByChangedModel(latestRun) ? "stale" : lifecycleState;
 }

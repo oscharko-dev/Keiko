@@ -86,7 +86,11 @@ export interface ConnectorGraphState {
 }
 
 // Catalog keys of the lifecycle badges, translated where they render.
-export const STATUS_LABEL_KEYS: Record<CapsuleLifecycleState, LocalKnowledgeMessageKey> = {
+export const STATUS_LABEL_KEYS: Record<
+  CapsuleLifecycleState | "interrupted",
+  LocalKnowledgeMessageKey
+> = {
+  interrupted: "localKnowledge.pod.state.interrupted",
   draft: "localKnowledge.state.draft",
   indexing: "localKnowledge.state.indexing",
   ready: "localKnowledge.state.ready",

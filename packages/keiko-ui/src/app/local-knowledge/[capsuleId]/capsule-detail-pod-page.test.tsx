@@ -308,7 +308,8 @@ describe("CapsuleDetail — the pod page header", () => {
     {
       state: "with an interrupted run",
       pod: INTERRUPTED_POD,
-      reason: "Available once processing is done. Until then this pod answers no questions.",
+      reason:
+        "Available once you continue processing and it is complete. Until then this pod answers no questions.",
     },
   ])("says in the page why Use in chat is inactive $state", async ({ pod, reason }) => {
     render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(pod)} />);

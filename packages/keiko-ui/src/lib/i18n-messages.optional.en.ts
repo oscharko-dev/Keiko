@@ -5913,6 +5913,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.grounding.withState": "{label} ({state})",
   "chat.grounding.state.draft": "not processed",
   "chat.grounding.state.indexing": "processing",
+  "chat.grounding.state.interrupted": "interrupted",
   "chat.grounding.state.stale": "needs processing",
   "chat.grounding.state.deleting": "deleting",
   "chat.grounding.state.error": "failed",

@@ -653,10 +653,21 @@ function headerMenuItems(props: HeaderActionsProps): readonly ActionsMenuItem[] 
  * the buttons says why. The line is also the button's description, never a tooltip alone: touch and
  * screen readers get the reason too.
  */
+function useInChatReasonKey(
+  lifecycleState: CapsuleLifecycleState,
+  next: HeaderActionsProps["next"],
+): LocalKnowledgeMessageKey {
+  if (lifecycleState !== "indexing") return "localKnowledge.pod.useInChat.notReady";
+  // The indexing lifecycle whose next step is Continue is a run a restart cut off.
+  return next.continueLabel && !next.indexBusy
+    ? "localKnowledge.pod.useInChat.interrupted"
+    : "localKnowledge.pod.useInChat.processing";
+}
+
 function UseInChatButton(
   props: Pick<
     HeaderActionsProps,
-    "t" | "capsuleDisplayName" | "capsuleId" | "lifecycleState" | "canAnswer"
+    "t" | "capsuleDisplayName" | "capsuleId" | "lifecycleState" | "canAnswer" | "next"
   > & {
     readonly quiet?: boolean;
     readonly buttonRef?: RefObject<HTMLButtonElement | null> | undefined;
@@ -664,10 +675,7 @@ function UseInChatButton(
 ): ReactNode {
   const { t, capsuleDisplayName: name } = props;
   const reasonId = useId();
-  const reasonKey =
-    props.lifecycleState === "indexing"
-      ? "localKnowledge.pod.useInChat.processing"
-      : "localKnowledge.pod.useInChat.notReady";
+  const reasonKey = useInChatReasonKey(props.lifecycleState, props.next);
   return (
     <>
       <Button

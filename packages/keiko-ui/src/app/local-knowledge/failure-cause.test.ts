@@ -45,3 +45,25 @@ describe("shownLifecycleState", () => {
     expect(pod("unavailable")).toBe("ready");
   });
 });
+
+describe("a pod whose run a restart cut off", () => {
+  const run = {
+    status: "running",
+    startedAt: 1,
+    totalDocuments: 1,
+    processedDocuments: 0,
+    failedDocuments: 0,
+    skippedDocuments: 0,
+    resumeJobId: "job-2",
+    resumableDocuments: 1,
+  } as const;
+
+  it("is named interrupted, not processing", () => {
+    expect(shownLifecycleState({ lifecycleState: "indexing", latestRun: run })).toBe("interrupted");
+  });
+
+  it("keeps the processing name while a run works on it", () => {
+    const { resumeJobId: _ended, ...live } = run;
+    expect(shownLifecycleState({ lifecycleState: "indexing", latestRun: live })).toBe("indexing");
+  });
+});
