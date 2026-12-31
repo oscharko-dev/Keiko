@@ -14,6 +14,11 @@ described in the [release policy](docs/release/release-policy.md).
 ### Improved
 
 - Coding Workbench: The commit result names the checks that passed on what was committed, with their package folders. #4931
+- Settings: The editor settings are fully translated into German and explain each option in plain words. #4963
+- Settings: Keiko explains why an AI function of the editor is off and who can change it, instead of showing an internal code. #4867
+- Editor: The status bar, the outline and the notices of the editor now appear in German when you use Keiko in German. #4963
+- Desktop: In German, Keiko now says “du” everywhere, in every window, message and command, instead of switching between “du” and “Sie”. #4867
+- Editor: The status bar counts errors and warnings in words. #4867
 
 ### Fixed
 

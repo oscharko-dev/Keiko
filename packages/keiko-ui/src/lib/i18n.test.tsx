@@ -152,7 +152,7 @@ describe("translate", () => {
       "Runtime authority no longer permits this action",
     );
     expect(translateOptionalWidget("de", "gitDelivery.blockReason.checkout-busy")).toBe(
-      "Ein anderer Vorgang verwendet diesen Checkout. Versuchen Sie es gleich erneut.",
+      "Ein anderer Vorgang verwendet diesen Checkout. Versuche es gleich erneut.",
     );
     expect(translateOptionalWidget("en", "gitDelivery.blockReason.checkout-busy")).toBe(
       "Another operation is using this checkout. Try again shortly.",

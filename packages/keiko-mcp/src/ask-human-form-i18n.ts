@@ -17,11 +17,11 @@ const en = {
 };
 
 const de: typeof en = {
-  heading: "Ask Human. Geben Sie keine Passwörter, Schlüssel oder Tokens ein.",
+  heading: "Ask Human. Gib keine Passwörter, Schlüssel oder Tokens ein.",
   kind: "Art der Anfrage",
   question: "Frage",
   why: "Warum die Information nötig ist",
-  reference: "Wo Sie suchen können",
+  reference: "Wo du suchen kannst",
   answer: "Information zum Senden",
   kinds: {
     needs_internet: "Information aus dem Internet",

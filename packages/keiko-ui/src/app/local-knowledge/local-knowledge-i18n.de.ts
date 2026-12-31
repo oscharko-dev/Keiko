@@ -613,7 +613,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.routeError.title":
     "Bei dieser Knowledge-Pod-Seite ist ein Fehler aufgetreten",
   "localKnowledge.detail.routeError.body":
-    "Die Seite konnte nicht dargestellt werden. Ihr Knowledge Pod und dessen Daten sind davon nicht betroffen.",
+    "Die Seite konnte nicht dargestellt werden. Dein Knowledge Pod und dessen Daten sind davon nicht betroffen.",
   "localKnowledge.detail.routeError.retry": "Erneut versuchen",
   "localKnowledge.detail.backToLocalKnowledge": "Zurück zu Knowledge Pods",
   "localKnowledge.detail.documentCounts": "Dokumentzählung",

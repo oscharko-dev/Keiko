@@ -434,9 +434,9 @@ function question(path: string): string {
     "most likely yours. If you did not expect it, for example in a downloaded repository or archive,",
     "do not use it: its settings can send your inputs and files to another server.",
     "keiko: Dieser Ordner kann Keiko-Daten enthalten (Einstellungen, Chats), und Keiko kennt ihn noch",
-    "nicht. Wenn Sie Keiko hier schon benutzt und den Ordner seitdem nicht ersetzt oder neu",
-    "heruntergeladen haben, ist er sehr wahrscheinlich Ihr eigener. Haben Sie diesen Ordner nicht",
-    "erwartet, etwa in einem heruntergeladenen Repository oder Archiv, verwenden Sie ihn nicht: Seine",
+    "nicht. Wenn du Keiko hier schon benutzt und den Ordner seitdem nicht ersetzt oder neu",
+    "heruntergeladen hast, ist er sehr wahrscheinlich dein eigener. Hast du diesen Ordner nicht",
+    "erwartet, etwa in einem heruntergeladenen Repository oder Archiv, verwende ihn nicht: Seine",
     "Einstellungen können Eingaben und Dateien an einen anderen Server senden.",
     "",
   ].join("\n");
@@ -447,8 +447,8 @@ function withoutTerminal(path: string): string {
     question(path),
     "Keiko read and changed nothing. If the folder is yours, run the command once with",
     `${TRUST_FLAG}. Otherwise start Keiko in another folder.`,
-    "Keiko hat nichts gelesen und nichts geändert. Wenn es Ihr Ordner ist, starten Sie den Befehl",
-    `einmal mit ${TRUST_FLAG}. Sonst starten Sie Keiko in einem anderen Ordner.`,
+    "Keiko hat nichts gelesen und nichts geändert. Wenn es dein Ordner ist, starte den Befehl",
+    `einmal mit ${TRUST_FLAG}. Sonst starte Keiko in einem anderen Ordner.`,
     "",
   ].join("\n");
 }
@@ -458,7 +458,7 @@ function linkedMessage(path: string): string {
     `keiko: ${printable(path)} is a link. Keiko does not use a linked data folder. Put a real`,
     "folder in its place, or remove the link.",
     "keiko: Der Datenordner ist eine Verknüpfung. Keiko verwendet keinen verknüpften",
-    "Datenordner. Legen Sie einen echten Ordner an ihre Stelle oder entfernen Sie die Verknüpfung.",
+    "Datenordner. Lege einen echten Ordner an ihre Stelle oder entferne die Verknüpfung.",
     "",
   ].join("\n");
 }

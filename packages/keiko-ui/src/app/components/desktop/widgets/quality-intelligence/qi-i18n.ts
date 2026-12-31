@@ -303,7 +303,7 @@ const QI_DE_MESSAGES: QiMessageCatalog = {
   "qi.candidate.list": "Testfallliste",
   "qi.candidate.showMore": "Weitere Testfälle anzeigen ({count} verbleibend)",
   "qi.run.summary": "Laufzusammenfassung",
-  "qi.run.openFromHub": "Öffnen Sie einen Lauf im Quality-Intelligence-Hub.",
+  "qi.run.openFromHub": "Öffne einen Lauf im Quality-Intelligence-Hub.",
   "qi.run.testCases": "Testfälle",
   "qi.run.findings": "Findings",
   "qi.run.quality": "Qualität",
