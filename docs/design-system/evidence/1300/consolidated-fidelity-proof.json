@@ -68,7 +68,7 @@
     },
     {
       "path": "packages/keiko-contracts/src/bff-wire.ts",
-      "sha256": "a42b84b28746758c0f0e3a420e608fbfef8ef30c9b6f0a52006a9b1de6efbb31"
+      "sha256": "16f3d1d0adffe083454328cece78458939e10b55f9c404968a21b3977592705b"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -159,9 +159,9 @@
     "keiko-nav.css": "00d067ece7d3b8707f920d18954b6851ea4d69ab1098e6bd70dd45349c8e99c4"
   },
   "run": {
-    "startedAt": "2026-12-31T14:06:31.366Z",
-    "generatedAt": "2026-12-31T14:06:34.342Z",
-    "repoHeadSha": "c9e61e602446d9f8b5c933cd45cda20190702981"
+    "startedAt": "2026-12-31T17:50:18.864Z",
+    "generatedAt": "2026-12-31T17:50:25.890Z",
+    "repoHeadSha": "38b7fcc5b6df7cabccfd2b1eb479f8c9dede72f8"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "groupR": {
@@ -415,9 +415,9 @@
   "boundedRowSmoke": {
     "ok": true,
     "rowCount": 250,
-    "durationMs": 0.5,
-    "afterScrollTop": 8363,
-    "scrollHeight": 8783,
+    "durationMs": 0.599999999627471,
+    "afterScrollTop": 8613,
+    "scrollHeight": 9033,
     "clientHeight": 420,
     "stickyHeaderDeltaPx": 0
   },
