@@ -1535,6 +1535,58 @@ describe("GitClientWindow — repository list", () => {
     act(() => resolveBetaStatus(makeStatus()));
   });
 
+  it("keeps a good remote list through a status refresh", async (): Promise<void> => {
+    let current = makeStatus();
+    const getStatus = vi.fn(async (): Promise<GitRepositoryStatusResponse> => current);
+    const client = makeClient({ getStatus });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await screen.findByRole("button", { name: "Branch: main" });
+    await waitFor(() => expect(client.getRemotes).toHaveBeenCalledTimes(1));
+    const summaries = vi.mocked(client.getSummary).mock.calls.length;
+
+    current = makeStatusWithChanges();
+    act((): void => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await waitFor(() => expect(client.getSummary).toHaveBeenCalledTimes(summaries + 1));
+    expect(client.getRemotes).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["listBranches", "getSummary"] as const)(
+    "drops the failed %s answer of a read that a newer one replaced",
+    async (read): Promise<void> => {
+      let rejectOlder!: (error: Error) => void;
+      const older = new Promise<never>((_resolve, reject) => {
+        rejectOlder = reject;
+      });
+      const answer = read === "listBranches" ? makeBranchList : makeSummary;
+      let reads = 0;
+      let current = makeStatus();
+      const client = makeClient({
+        getStatus: vi.fn(async (): Promise<GitRepositoryStatusResponse> => current),
+        [read]: vi.fn(() => {
+          reads += 1;
+          return reads === 1 ? older : Promise.resolve(answer());
+        }),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+      await waitFor(() => expect(reads).toBe(1));
+      await screen.findByRole("combobox", { name: "Repository" });
+      current = makeStatusWithChanges();
+      act((): void => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      await waitFor(() => expect(reads).toBe(2));
+
+      await act(async () => {
+        rejectOlder(new Error("stale read failure"));
+      });
+
+      expect(screen.queryByText(/stale read failure/u)).toBeNull();
+    },
+  );
+
   it("hides stale branch names while a newly selected repository is loading", async () => {
     let resolveBetaBranches!: (value: GitBranchListResponse) => void;
     let resolveBetaStatus!: (value: GitRepositoryStatusResponse) => void;
