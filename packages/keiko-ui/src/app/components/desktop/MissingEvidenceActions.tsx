@@ -1,5 +1,6 @@
 "use client";
 
+import { FileTypeIcon } from "./files/FileTypeIcon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { GroundedInsufficiencyDeclaration } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { isRootRelativeFileIdentifier } from "@oscharko-dev/keiko-contracts/runtime/editor-workspace-path";
@@ -144,6 +145,7 @@ function DeclaredFileAction({
   return (
     <div className={styles.cmpNotice}>
       <span title={declaration.scopePath}>
+        <FileTypeIcon name={declaration.scopePath} size={14} inline />
         {t("scope.pill.file", { name: scopePathBasename(declaration.scopePath) })}
       </span>
       {roots.length > 1 ? (

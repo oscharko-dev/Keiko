@@ -1,4 +1,5 @@
 "use client";
+import { FileTypeIcon } from "./files/FileTypeIcon";
 import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "./Icons";
@@ -195,7 +196,10 @@ function FileEntry({
     <li>
       <button type="button" title={file.path} onClick={onJump}>
         <span className={styles.cmpDiffFileText}>
-          <span className={styles.cmpDiffFileName}>{name}</span>
+          <span className={styles.cmpDiffFileName}>
+            <FileTypeIcon name={file.path} size={14} inline />
+            {name}
+          </span>
           {folder === "" ? null : <span className={styles.cmpDiffFileFolder}>{folder}</span>}
         </span>
         <span className={`rv-stat add ${styles.cmpDiffFileStat ?? ""}`}>+{file.addedLines}</span>
@@ -411,6 +415,11 @@ function DiffNotice({
   );
 }
 
+// One file's diff is headed by that file's type; several files by the diff sign.
+function DialogIcon({ path }: { readonly path: string | undefined }): ReactNode {
+  return path === undefined ? <DiffIcon size={16} /> : <FileTypeIcon name={path} size={16} />;
+}
+
 /**
  * One diff in the standard viewer: the person reads it with line numbers and colours, copies it
  * if needed, closes it and is back in the Chat where they were.
@@ -424,7 +433,7 @@ export function GitHubDiffDialog({ subject, onClose }: DialogProps): ReactNode {
   return (
     <ViewerDialog
       title={title}
-      icon={<DiffIcon size={16} />}
+      icon={<DialogIcon path={subject.path} />}
       meta={<DiffMeta subject={subject} file={soleFile(subject, diff)} />}
       actions={
         <>

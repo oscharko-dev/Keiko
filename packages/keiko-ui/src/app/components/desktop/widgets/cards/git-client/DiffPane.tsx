@@ -1,5 +1,6 @@
 "use client";
 
+import { FileTypeIcon } from "../../../files/FileTypeIcon";
 import { isGitEditorReadAvailable } from "@/lib/api";
 import { isGitReadTimeout } from "@/lib/http";
 import {
@@ -235,7 +236,10 @@ function DiffPathLabel({ path }: { readonly path: string }): ReactNode {
   return (
     <span className={styles.cmpDiffPath} title={path}>
       {dir === "" ? null : <span>{dir}</span>}
-      <span>{name}</span>
+      <span>
+        <FileTypeIcon name={path} size={14} inline />
+        {name}
+      </span>
     </span>
   );
 }

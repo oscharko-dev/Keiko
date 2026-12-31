@@ -2144,7 +2144,13 @@ describe("GroundedAnswer", () => {
     );
 
     expect(container.textContent).toContain(hostile);
-    expect(container.querySelector("img, script, svg, [onerror], [onload]")).toBeNull();
+    // The only drawing is Keiko's own file icon, which takes a type's key from the name, no more.
+    expect(
+      container.querySelector("img, script, svg:not(.fi-img), [onerror], [onload]"),
+    ).toBeNull();
+    for (const use of container.querySelectorAll("use")) {
+      expect(use.getAttribute("href")).toMatch(/^\/assets\/file-types\.svg#[a-z0-9-]+$/u);
+    }
   });
 
   it("RB-4 (GEN-AI-GROUNDING-007): surfaces a summary-level warning on empty evidence, not hidden in the disclosure", () => {

@@ -368,7 +368,10 @@ function DirtyCloseDialog(props: {
         <p>{tUi("editor.ui.unsavedHint")}</p>
         <ul>
           {props.pending.dirtyFiles.map((file) => (
-            <li key={file}>{file}</li>
+            <li key={file}>
+              <FileTypeIcon name={file} size={14} inline />
+              {file}
+            </li>
           ))}
         </ul>
         {props.pending.error !== undefined ? <p role="alert">{props.pending.error}</p> : null}

@@ -1,5 +1,6 @@
 "use client";
 
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import { askHumanScopeId } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import { CodingRunAgentModelsNotice } from "./CodingRunAgentModelsNotice";
 import { CodingRunProjectAgentsNotice } from "./CodingRunProjectAgentsNotice";
@@ -6373,6 +6374,7 @@ function ApprovalChangedPaths({
     >
       {review.paths.map((path) => (
         <li className={styles.approvalChangedFile} key={path}>
+          <FileTypeIcon name={path} size={14} inline />
           {renamedFrom(review, path)}
           {path}
         </li>

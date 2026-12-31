@@ -1,5 +1,6 @@
 "use client";
 
+import { FileTypeIcon } from "./files/FileTypeIcon";
 import { Fragment, useId, type ReactNode } from "react";
 import type { GitHubReviewConfirmation as Review } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
@@ -76,7 +77,7 @@ function ReplyTarget({ reply }: { readonly reply: NonNullable<Review["replyTo"]>
   return (
     <figure>
       <figcaption>
-        {author.text} ·{" "}
+        {author.text} · <FileTypeIcon name={path.text} size={14} inline />
         <code>
           {path.text}
           {reply.line === null ? "" : `:${String(reply.line)}`}

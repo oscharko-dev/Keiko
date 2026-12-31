@@ -1,5 +1,6 @@
 "use client";
 
+import { FileTypeIcon } from "./files/FileTypeIcon";
 import scopeNoticeStyles from "./ChatScopeNotice.module.css";
 import { replaceGroundingScopeList } from "@/lib/chat-grounding-mutation";
 
@@ -117,7 +118,7 @@ export function restoreScopeHeaderFocus(
     if (previous?.isConnected === true) return;
     const next =
       header.querySelector<HTMLElement>(".scope-pill-disconnect") ??
-      header.querySelector<HTMLElement>("button, select, input, [href], [tabindex]");
+      header.querySelector<HTMLElement>("button, select, input, a[href], [tabindex]");
     next?.focus();
   }, 0);
 }
@@ -130,6 +131,13 @@ interface ScopePillItemProps {
   readonly updateScopes: typeof updateChatConnectedScopes;
   readonly t: I18nTranslate;
   readonly setError: (message: string | null) => void;
+}
+
+// One connected file is shown with its type; a folder or several files have none of their own.
+function ScopeFileIcon({ scope }: { readonly scope: ChatConnectedScope }): ReactNode {
+  const [file] = scope.relativePaths;
+  if (scope.kind !== "files" || scope.relativePaths.length !== 1 || file === undefined) return null;
+  return <FileTypeIcon name={file} size={14} inline />;
 }
 
 function ScopePillItem({
@@ -187,6 +195,7 @@ function ScopePillItem({
       <span className="scope-pill">
         <span aria-hidden="true">●</span>
         <span aria-label={accessibleLabel} title={fullPath}>
+          <ScopeFileIcon scope={scope} />
           {label}
         </span>
         {/* aria-disabled (not native disabled) while busy: native disabled drops keyboard

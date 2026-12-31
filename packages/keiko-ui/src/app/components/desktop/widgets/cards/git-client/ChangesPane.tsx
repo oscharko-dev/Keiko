@@ -1,5 +1,6 @@
 "use client";
 
+import { FileTypeIcon } from "../../../files/FileTypeIcon";
 import { useId, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type {
@@ -597,6 +598,7 @@ function ChangeRow({
           className={styles.cmpFileButton}
         >
           <span className={styles.cmpFileName}>
+            <FileTypeIcon name={change.path} size={14} inline />
             {name}
             {/* Text nodes are read joined: without this space the two lines become one word. */}
             {dir !== "" ? " " : null}

@@ -14,6 +14,7 @@
  * cross-workspace leakage), not redaction-before-display. Severity is conveyed by text AND colour
  * (WCAG 1.4.1); styling uses inline design-token custom properties, never globals.css (#1300).
  */
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
@@ -193,6 +194,7 @@ function ProblemRow(props: {
       </span>
       <span style={{ flex: 1 }}>{problem.message}</span>
       <span style={{ color: "var(--text-secondary)", fontVariantNumeric: "tabular-nums" }}>
+        <FileTypeIcon name={problem.file} size={14} inline />
         {locationLabel(problem)}
       </span>
     </div>

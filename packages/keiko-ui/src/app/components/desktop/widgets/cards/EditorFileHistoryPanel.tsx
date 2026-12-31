@@ -1,5 +1,6 @@
 "use client";
 
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import dynamic from "next/dynamic";
 import {
   useCallback,
@@ -290,6 +291,7 @@ function HistoryHeader({
       <div className={styles.headingGroup}>
         <span className={styles.heading}>{t("editor.fileHistory.title")}</span>
         <span className={styles.file} title={file}>
+          <FileTypeIcon name={file} size={14} inline />
           {file}
         </span>
       </div>

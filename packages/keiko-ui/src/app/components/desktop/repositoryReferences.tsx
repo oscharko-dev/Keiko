@@ -1309,6 +1309,7 @@ export function RepositoryReferenceInline({
           t,
         )}
       >
+        <FileTypeIcon name={reference.path} size={14} inline />
         {referenceVisibleLabel(reference, displayPath)}
       </span>
     );

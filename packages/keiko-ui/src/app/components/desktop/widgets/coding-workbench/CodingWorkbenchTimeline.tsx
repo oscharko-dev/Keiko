@@ -1,5 +1,7 @@
 "use client";
 
+import { FileTypeIcon } from "../../files/FileTypeIcon";
+import { fileTypeOf } from "../../files/file-types";
 import { WorkbenchSection } from "./CodingWorkbenchPanelTitle";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
@@ -2779,6 +2781,12 @@ function ToolRowBody({
   );
 }
 
+// A step about one file shows its type. A folder or a pattern has no type Keiko knows, and none.
+function SubjectFileIcon({ path }: { readonly path: string | undefined }): ReactNode {
+  if (path === undefined || fileTypeOf(path).key === "other") return null;
+  return <FileTypeIcon name={path} size={14} inline />;
+}
+
 // What the row is about: the file a governed read returned, a subagent's agent and task, else the
 // file, pattern or address the model passed a native tool ("Read  src/a.ts").
 function ToolSubject({ tool }: { readonly tool: CodingSafeActivityTool }): ReactNode {
@@ -2789,6 +2797,7 @@ function ToolSubject({ tool }: { readonly tool: CodingSafeActivityTool }): React
     const Subject = path === undefined && task !== undefined ? "span" : "code";
     return (
       <Subject className={styles.toolName} title={projected} translate="no">
+        <SubjectFileIcon path={path} />
         {projected}
       </Subject>
     );
@@ -2797,6 +2806,7 @@ function ToolSubject({ tool }: { readonly tool: CodingSafeActivityTool }): React
   if (labels === undefined) return null;
   return (
     <code className={styles.toolName} title={labels.full} translate="no">
+      <SubjectFileIcon path={labels.isPath ? labels.full : undefined} />
       {labels.summary === labels.full ? (
         labels.full
       ) : (

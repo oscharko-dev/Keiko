@@ -60,19 +60,23 @@ export function toolArgumentSubject(tool: CodingSafeActivityTool): string | unde
 interface ArgumentLabels {
   readonly summary: string;
   readonly full: string;
+  /** The subject names a file or folder, not a pattern or an address. */
+  readonly isPath?: true;
 }
 
 /** Preserve the projected path before compacting it for the resting row. */
 export function toolArgumentLabels(tool: CodingSafeActivityTool): ArgumentLabels | undefined {
   const files = changesetFiles(tool);
   if (files.length === 1 && files[0] !== undefined)
-    return { summary: shortPath(files[0]), full: files[0] };
+    return { summary: shortPath(files[0]), full: files[0], isPath: true };
   const text = readableArguments(tool);
   if (text === undefined) return undefined;
   for (const key of subjectKeys(tool.tool)) {
     const value = topLevelString(text, key)?.trim();
     if (value !== undefined && value !== "")
-      return { summary: isPathKey(key) ? shortPath(value) : value, full: value };
+      return isPathKey(key)
+        ? { summary: shortPath(value), full: value, isPath: true }
+        : { summary: value, full: value };
   }
   return undefined;
 }

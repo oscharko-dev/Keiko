@@ -1,5 +1,6 @@
 "use client";
 
+import { FileTypeIcon } from "../files/FileTypeIcon";
 import { useState, type ReactNode } from "react";
 
 /** One id per listed file that survives a changed list; a path may be listed more than once. */
@@ -47,6 +48,8 @@ export function ViewerFileJump({
     >
       <label>
         <span>{label}</span>
+        {/* A native option holds no drawing: the chosen file's type stands beside the list. */}
+        <FileTypeIcon name={files[ids.indexOf(selected)]?.path ?? ""} size={16} />
         <select
           value={selected}
           onChange={(event) => setChoice({ shown, id: event.currentTarget.value })}

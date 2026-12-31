@@ -1,4 +1,5 @@
 "use client";
+import { FileTypeIcon } from "./files/FileTypeIcon";
 import {
   useCallback,
   useContext,
@@ -529,6 +530,7 @@ function GitWriteFile({
   const t = useTranslate();
   return (
     <li className={kind === "deleted" ? styles.cmpGitDeleted : undefined}>
+      <FileTypeIcon name={path} size={14} inline />
       <code>{path}</code>
       {kind !== undefined && (
         <span className={styles.cmpGitChange}>{t(`chat.git.write.change.${kind}`)}</span>
