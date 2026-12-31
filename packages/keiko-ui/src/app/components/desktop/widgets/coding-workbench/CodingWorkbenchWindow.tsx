@@ -4460,6 +4460,7 @@ function useWorkbenchColumnDraft(
     // A cleared draft still occupies the field, so no waiting request takes it before "Undo".
     inComposer || cleared.cleared !== undefined || !savedDraftRead(props.draftPersistence),
     props.draftController,
+    props.draftPersistence?.arrived,
   );
   const { text: taskIntent, change: onTaskIntentChange } = summaryDraft;
   useClearTaskIntentOnMutationSuccess(state.mutation, summaryDraft);

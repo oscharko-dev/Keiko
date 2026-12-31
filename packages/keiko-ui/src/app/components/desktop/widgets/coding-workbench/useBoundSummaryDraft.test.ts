@@ -42,10 +42,11 @@ function useOwnedSummaryDraft(
   setText: (text: string) => void,
   focus: () => void,
   held: boolean,
+  textArrived?: boolean,
 ): SummaryDraft {
   const { controller } = usePrivateDraft(undefined, "coding-workbench");
   useChatDraftUnloadGuard(controller, 0);
-  return useBoundSummaryDraft(target, text, setText, focus, held, controller);
+  return useBoundSummaryDraft(target, text, setText, focus, held, controller, textArrived);
 }
 
 interface Props {
@@ -237,6 +238,26 @@ describe("a summary request across a reload", () => {
       expect(result.current).toMatchObject({ active: true, text: "Prepare a focused commit" });
     },
   );
+
+  // Only text a saved draft brought stays behind the shown request; the person's own takes the field.
+  it.each([
+    ["a saved draft arrives behind it", true, "run-20/main", "Prepare a commit"],
+    ["the person puts other text into the window", false, "run-20/main", "Window text"],
+    ["a saved draft arrives with another checkout", true, "run-20/other", "Window text"],
+  ])("gives the field to the right text when %s", (_, textArrived, target, shown) => {
+    const first = { text: "", target: "run-20/main", textArrived: false };
+    const { result, rerender } = renderHook(
+      (props: typeof first) =>
+        useOwnedSummaryDraft(props.target, props.text, vi.fn(), vi.fn(), true, props.textArrived),
+      { initialProps: first },
+    );
+    act(() => result.current.insert("Prepare a commit"));
+    rerender({ text: "Window text", target, textArrived });
+    expect(result.current.text).toBe(shown);
+    // Back at its checkout, a request that left the field waits behind the window's text.
+    rerender({ text: "Window text", target: "run-20/main", textArrived });
+    expect(result.current.text).toBe(shown);
+  });
 
   it("shows a request the person asks for at once, though they are in the message field", () => {
     const { result } = renderField("", true, "run-11/main");

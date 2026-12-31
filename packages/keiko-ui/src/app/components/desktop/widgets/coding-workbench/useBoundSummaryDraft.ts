@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, type RefObject } from "react";
 import { codingWorkbenchRequestDraftTask } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -99,6 +99,43 @@ function useSentRequest(
   return { discardSent, holdSent, joinHold };
 }
 
+/** The requests the person has seen, and the one the field showed last. */
+function useSeenRequests(
+  controller: ReturnType<typeof usePrivateDraft>["controller"],
+  target: string | undefined,
+  text: string,
+  textArrived: boolean | undefined,
+): {
+  readonly seen: RefObject<ReadonlySet<string>>;
+  /** Records which request the field shows in this render, if any; the person sees it now. */
+  readonly show: (request: string | undefined) => void;
+} {
+  // A request read from the server arrives late. Unseen, it never takes the place of the window's own text,
+  // typed or restored, nor of the empty field the person is in: their next key or Enter would reach a
+  // text they did not see coming. One that was shown, or that they asked for, stays shown, but only
+  // until it is empty: the next one is new to the person again.
+  const seen = useRef<ReadonlySet<string>>(new Set());
+  const shown = useRef<string | undefined>(undefined);
+  // A new task or history selection can change the window draft while a request is away.
+  // Keep the request private to its checkout, but let the newer draft keep the field on return.
+  const previousText = useRef(text);
+  const unchanged = previousText.current === text;
+  previousText.current = text;
+  // A saved draft that arrives behind the shown request does not take the field from it either: the
+  // person's next key belongs to the request they see.
+  const stays = textArrived === true && shown.current === target ? target : undefined;
+  seen.current = new Set(
+    [...seen.current].filter(
+      (key) => (unchanged || key === stays) && controller.entry(key).text !== "",
+    ),
+  );
+  const show = (request: string | undefined): void => {
+    shown.current = request;
+    if (request !== undefined) seen.current = new Set([...seen.current, request]);
+  };
+  return { seen, show };
+}
+
 /**
  * A request the turn summary offered, bound to the task and checkout it was offered for. Another
  * checkout shows the saved draft instead and never this request, but the person may have edited it:
@@ -107,6 +144,7 @@ function useSentRequest(
  *
  * `text` is the window's own saved text. A request the person has not seen yet waits while that text
  * is not blank, and while `held`: they are in the composer, or the saved text is not known yet.
+ * `textArrived` says that a saved draft, not the person, last changed that text.
  */
 export function useBoundSummaryDraft(
   target: string | undefined,
@@ -115,26 +153,15 @@ export function useBoundSummaryDraft(
   focus: () => void,
   held: boolean,
   sharedController: ReturnType<typeof usePrivateDraft>["controller"],
+  textArrived?: boolean,
 ): SummaryDraft {
   const request = usePrivateDraft(target, "coding-workbench", undefined, sharedController);
   const { controller } = request;
   const [, reveal] = useReducer((count: number): number => count + 1, 0);
-  // A request read from the server arrives late. Unseen, it never takes the place of the window's own text,
-  // typed or restored, nor of the empty field the person is in: their next key or Enter would reach a
-  // text they did not see coming. One that was shown, or that they asked for, stays shown, but only
-  // until it is empty: the next one is new to the person again.
-  const seen = useRef<ReadonlySet<string>>(new Set());
-  // A new task or history selection can change the window draft while a request is away.
-  // Keep the request private to its checkout, but let the newer draft keep the field on return.
-  const previousText = useRef(text);
-  const unchanged = previousText.current === text;
-  previousText.current = text;
-  const stillSeen = [...seen.current].filter(
-    (key) => unchanged && controller.entry(key).text !== "",
-  );
+  const { seen, show } = useSeenRequests(controller, target, text, textArrived);
   const offered = target !== undefined && request.text !== "";
-  const active = offered && (stillSeen.includes(target) || (!held && text.trim() === ""));
-  seen.current = new Set(active ? [...stillSeen, target] : stillSeen);
+  const active = offered && (seen.current.has(target) || (!held && text.trim() === ""));
+  show(active ? target : undefined);
   const sending = useSentRequest(controller, target);
   return {
     active,

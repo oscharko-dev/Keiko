@@ -26,6 +26,8 @@ export interface DraftEntry {
   behind: string | undefined;
   /** Who may still take back exactly `text` (a send under way): `behind` stays apart meanwhile. */
   readonly holds: Set<string | number>;
+  /** Whether a saved draft's arrival, not the person here, last changed `text`. */
+  arrived: boolean;
   edited: boolean;
   editVersion: number;
   /** Typing already counts here, but the window has not been told to draw it yet. */
@@ -51,6 +53,7 @@ export function newEntry(): DraftEntry {
     base: undefined,
     behind: undefined,
     holds: new Set(),
+    arrived: false,
     edited: false,
     editVersion: 0,
     unannounced: false,

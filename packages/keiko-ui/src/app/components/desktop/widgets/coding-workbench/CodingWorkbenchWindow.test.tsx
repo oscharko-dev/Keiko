@@ -16070,6 +16070,27 @@ describe("the result card of the window", () => {
     });
   });
 
+  // The next keys belong to the request on screen, not to a draft that was read behind it.
+  it("keeps an asked-for request in the field when the window's own draft is read late", async () => {
+    const rows = keptDrafts();
+    const own = { text: "My own follow-up", revision: 1 };
+    rows.set("coding", own);
+    const read = summaryBoundary<ChatDraft>();
+    vi.mocked(readCodingWorkbenchDraft).mockImplementation(async (key) =>
+      key === "coding" ? read.promise : (rows.get(key) ?? { text: "", revision: 0 }),
+    );
+    show({ draftKey: "coding" });
+    fireEvent.click(await within(card()).findByRole("button", { name: "Prepare commit" }));
+    fireEvent.change(messageField(), { target: { value: "Prepare it without the tests" } });
+
+    await act(async () => read.resolve(own));
+
+    expect(messageField()).toHaveValue("Prepare it without the tests");
+    expect(screen.getByText(REQUEST_NOTICE)).toBeVisible();
+    fireEvent.change(messageField(), { target: { value: "" } });
+    expect(messageField()).toHaveValue("My own follow-up");
+  });
+
   it("says beside the request that it could not be saved, and saves it on retry", async () => {
     const user = userEvent.setup();
     const rows = keptDrafts();

@@ -415,6 +415,7 @@ export class ChatDraftActions {
     entry.base = saved;
     if (entry.editVersion === editVersion && !disagreesWithLocal) {
       entry.text = saved.text;
+      entry.arrived = false;
       entry.edited = false;
       entry.phase = "saved";
     } else {

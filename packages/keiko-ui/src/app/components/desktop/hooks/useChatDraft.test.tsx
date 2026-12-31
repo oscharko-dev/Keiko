@@ -1027,6 +1027,33 @@ describe("private Coding Workbench drafts", () => {
     expect(draft.entry(key)).toMatchObject({ text: local, phase: "conflict", base: remote });
   });
 
+  it("tells a saved draft that arrived from what the person typed or added", async () => {
+    vi.useFakeTimers();
+    const key = "coding";
+    const saved = { text: "Saved text", revision: 3 };
+    vi.mocked(readCodingWorkbenchDraft).mockReset().mockResolvedValue(saved);
+    vi.mocked(writeCodingWorkbenchDraft)
+      .mockReset()
+      .mockResolvedValue({ text: "Saved text\n\nExcerpt", revision: 4 });
+    const draft = new ChatDraftController(vi.fn(), undefined, "coding-workbench");
+    expect(draft.entry(key).arrived).toBe(false);
+    await draft.refresh(key);
+    expect(draft.entry(key)).toMatchObject({ text: "Saved text", arrived: true });
+    // The person adds the excerpt: that is their own change, though the server answers it.
+    await expect(
+      draft.commitHandoff(key, "Saved text", "Saved text\n\nExcerpt", {
+        binding: "a".repeat(64),
+        expectedReviewRevision: 1,
+        action: "add",
+      }),
+    ).resolves.toBe(true);
+    expect(draft.entry(key)).toMatchObject({ text: "Saved text\n\nExcerpt", arrived: false });
+    await draft.refresh(key);
+    expect(draft.entry(key)).toMatchObject({ text: "Saved text", arrived: true });
+    draft.setText(key, "Typed");
+    expect(draft.entry(key).arrived).toBe(false);
+  });
+
   // The review was composed from the typed text alone, so committing it would drop the saved text.
   it("refuses a handoff composed before the saved draft was joined", async () => {
     vi.useFakeTimers();
