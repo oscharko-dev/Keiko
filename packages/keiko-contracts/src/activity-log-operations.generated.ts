@@ -67474,7 +67474,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["written", "busy", "failed"],
+        values: ["written", "busy", "failed", "damaged-put-aside"],
       },
     },
     causal: "correlation",

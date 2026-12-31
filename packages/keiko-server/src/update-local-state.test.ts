@@ -22,6 +22,7 @@ import {
   UpdateRuntimeStateError,
   type UpdateLocalStateManager,
 } from "./update-local-state.js";
+import { appendPortableHandoffReceipt } from "./update-portable-handoff-receipts.js";
 import { digestUpdateCandidate } from "./update-candidate-authority.js";
 
 const tempRoots: string[] = [];
@@ -40,9 +41,14 @@ function touch(path: string, content = "x"): void {
   writeFileSync(path, content, "utf8");
 }
 
-function manager(stateDir: string, ids: readonly string[]): UpdateLocalStateManager {
+function manager(
+  stateDir: string,
+  ids: readonly string[],
+  extra: Partial<Parameters<typeof createUpdateLocalStateManager>[0]> = {},
+): UpdateLocalStateManager {
   let index = 0;
   return createUpdateLocalStateManager({
+    ...extra,
     stateDir,
     now: () => NOW,
     idFactory: () => ids[index++] ?? `id-${String(index)}`,
@@ -718,6 +724,7 @@ describe("update runtime state and audit events", () => {
   it("distinguishes corrupt, incompatible, and unwritable runtime state", () => {
     const corruptDir = makeStateDir();
     touch(join(corruptDir, "updates", "runtime-state.json"), "{broken");
+    touch(join(corruptDir, "updates", "update-session.lock"));
     expect(manager(corruptDir, []).inspectRuntimeState()).toEqual({ status: "corrupt" });
 
     const incompatibleDir = makeStateDir();
@@ -765,6 +772,77 @@ describe("update runtime state and audit events", () => {
     });
   });
 
+  it.each(["", "{broken", "\0\0\0\0", "[]", JSON.stringify({ schemaVersion: 2, revision: -1 })])(
+    "starts as if no update had ever run when the record is damaged (%j), and keeps its bytes",
+    (damage) => {
+      const stateDir = makeStateDir();
+      const path = join(stateDir, "updates", "runtime-state.json");
+      touch(path, damage);
+      const events: SecurityLogEvent[] = [];
+      const localState = manager(stateDir, [], {
+        activityLog: { write: (event) => void events.push(event) },
+      });
+
+      expect(localState.inspectRuntimeState()).toMatchObject({
+        status: "missing",
+        state: { revision: 0, recovery: { status: "none" } },
+      });
+      // Reading changed nothing.
+      expect(readFileSync(path, "utf8")).toBe(damage);
+
+      localState.writeRuntimeState(localState.readRuntimeState(), "damaged-record");
+      expect(localState.inspectRuntimeState()).toMatchObject({ status: "ok" });
+      const kept = readdirSync(dirname(path)).filter((name) =>
+        name.startsWith("runtime-state.json.corrupt."),
+      );
+      expect(kept).toHaveLength(1);
+      expect(readFileSync(join(dirname(path), kept[0] ?? ""), "utf8")).toBe(damage);
+      expect(events.map(({ extra }) => extra?.state)).toEqual(["damaged-put-aside", "written"]);
+      expect(events[0]?.correlationId).toBe("damaged-record");
+    },
+  );
+
+  it("does not take the folder of a finished update for one in progress", () => {
+    const stateDir = makeStateDir();
+    const activationId = "a".repeat(32);
+    touch(join(stateDir, "updates", "runtime-state.json"), "");
+    const receipts = [
+      ["prepared", "completed"],
+      ["old-exit", "intent"],
+      ["old-exit", "completed"],
+      ["promote", "intent"],
+      ["promote", "completed"],
+      ["register", "intent"],
+      ["register", "completed"],
+      ["start", "intent"],
+      ["start", "completed"],
+      ["verify", "intent"],
+      ["verify", "completed"],
+      ["cleanup", "intent"],
+      ["cleanup", "completed"],
+      ["complete", "completed"],
+    ] as const;
+    let previousSha256: string | undefined;
+    for (const [kind, outcome] of receipts) {
+      expect(manager(stateDir, []).inspectRuntimeState()).toMatchObject({
+        status: previousSha256 === undefined ? "missing" : "corrupt",
+      });
+      previousSha256 = appendPortableHandoffReceipt({
+        stateDir,
+        activationId,
+        planSha256: "b".repeat(64),
+        kind,
+        outcome,
+        at: 1,
+        ...(previousSha256 === undefined ? {} : { previousSha256 }),
+      }).sha256;
+    }
+    expect(manager(stateDir, []).inspectRuntimeState()).toMatchObject({ status: "missing" });
+    // One more folder that proves nothing is an update in progress again.
+    mkdirSync(join(stateDir, "updates", "handoff", "c".repeat(32)));
+    expect(manager(stateDir, []).inspectRuntimeState()).toEqual({ status: "corrupt" });
+  });
+
   it("binds each validated aggregate to the exact bytes read from its descriptor", () => {
     const stateDir = makeStateDir();
     const localState = manager(stateDir, []);
@@ -797,7 +875,10 @@ describe("update runtime state and audit events", () => {
     expect(accent).toBeGreaterThanOrEqual(0);
     malformedUtf8[accent + 1] = 0x28;
     writeFileSync(path, malformedUtf8);
-    expect(localState.inspectRuntimeState()).toEqual({ status: "corrupt" });
+    expect(localState.inspectRuntimeState()).toMatchObject({
+      status: "missing",
+      state: { revision: 0 },
+    });
   });
 
   it("atomically advances the aggregate revision without retaining a temporary file", () => {
@@ -1121,7 +1202,10 @@ describe("update runtime state and audit events", () => {
 
     const oversizedDir = makeStateDir();
     touch(join(oversizedDir, "updates", "runtime-state.json"), "x".repeat(1_048_577));
-    expect(manager(oversizedDir, []).inspectRuntimeState()).toEqual({ status: "corrupt" });
+    expect(manager(oversizedDir, []).inspectRuntimeState()).toMatchObject({
+      status: "missing",
+      state: { revision: 0, remediations: [] },
+    });
 
     const malformedDir = makeStateDir();
     touch(
@@ -1136,6 +1220,9 @@ describe("update runtime state and audit events", () => {
         arbitraryBody: "must not persist",
       }),
     );
-    expect(manager(malformedDir, []).inspectRuntimeState()).toEqual({ status: "corrupt" });
+    expect(manager(malformedDir, []).inspectRuntimeState()).toMatchObject({
+      status: "missing",
+      state: { revision: 0, remediations: [] },
+    });
   });
 });
