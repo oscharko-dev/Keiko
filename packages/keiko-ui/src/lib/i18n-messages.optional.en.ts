@@ -2936,11 +2936,14 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.state.connectionMissing": "Connection missing",
   "githubPods.state.updateRequired": "Update required",
   "githubPods.state.tokenExpired": "Token expired",
+  "githubPods.state.tokenRefused": "Renew access",
   "githubPods.hint.connectionMissing":
     "The connection of this Pod was removed. Edit the Pod and choose a connection.",
   "githubPods.hint.updateRequired":
     "The token of this connection was changed. Update the connection before you use this Pod.",
   "githubPods.hint.tokenExpired": "The token has expired. Replace it before you use this Pod.",
+  "githubPods.hint.tokenRefused":
+    "GitHub refused the token at the last check. Replace it before you use this Pod.",
   "githubPods.updateConnection": "Update connection",
   "githubPods.tokenExpires": "Token expires on {time}",
   "githubPods.account": "Signed in as {account} · {baseUrl}",
