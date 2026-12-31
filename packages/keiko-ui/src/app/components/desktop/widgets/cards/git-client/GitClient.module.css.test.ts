@@ -108,6 +108,10 @@ describe("Git window toolbar (U-35, GEN-UI-LAYOUT-003)", () => {
     });
   });
 
+  it("gives a failed read in its own notice row the pane padding", () => {
+    expect(declarations(".cmpNotice")).toMatchObject({ padding: "var(--space-4) var(--space-6)" });
+  });
+
   it("wraps the sync status inside its own cell and shows it in full", () => {
     expect(declarations(".cmpSync")).toMatchObject({ "flex-wrap": "wrap", "max-width": "100%" });
     expect(declarations(".cmpSyncStatus")).toMatchObject({
