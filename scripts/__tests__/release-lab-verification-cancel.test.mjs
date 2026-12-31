@@ -23,7 +23,7 @@ function clock(...times) {
 
 async function reportOf(page) {
   try {
-    await cancelRun(page, "run-1", 100, clock(1350.4, 1362.9));
+    await cancelRun(page, "run-1", 100, clock(1350, 1363));
   } catch (error) {
     return failureCode(error) + failureFacts(error);
   }
@@ -37,14 +37,14 @@ describe("cancelRun", () => {
   it("names a refusal of a run that still runs", async () => {
     const other = { runId: "run-2", kind: "run-completed" };
     await expect(reportOf(pageAnswering(404, notFound, [started, other]))).resolves.toBe(
-      "cancel-refused status=404 code=RUN_NOT_FOUND sentMs=1250 answerMs=13 ended=still-running",
+      "cancel-refused status=404 code=RUN_NOT_FOUND sentMs=1250 answerMs=13 ended=unseen endedMs=unseen",
     );
   });
 
   it("names a refusal of a run that had already ended", async () => {
-    const ended = { runId: "run-1", kind: "run-failed" };
+    const ended = { runId: "run-1", kind: "run-failed", at: 1000 };
     await expect(reportOf(pageAnswering(404, notFound, [started, ended]))).resolves.toBe(
-      "cancel-refused status=404 code=RUN_NOT_FOUND sentMs=1250 answerMs=13 ended=run-failed",
+      "cancel-refused status=404 code=RUN_NOT_FOUND sentMs=1250 answerMs=13 ended=run-failed endedMs=900",
     );
   });
 

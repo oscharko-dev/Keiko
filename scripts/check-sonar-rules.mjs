@@ -267,6 +267,11 @@ const testFilesOf = (extensions) => ["test", "spec"].map((kind) => `**/*.${kind}
 // Sonar analyses a test only with its test-file rules, so the main profile never reaches one.
 const NAMED_TEST_FILES = [...testFilesOf("ts,tsx,mts,cts"), ...testFilesOf("js,jsx,mjs,cjs")];
 
+/** S6557 while the given profile language activates it, like every other rule of this gate. */
+export function startsEndsRules(language, profile = QUALITY_PROFILE) {
+  return profile[language].includes("S6557") ? { [STARTS_ENDS_RULE]: "error" } : {};
+}
+
 /** The test-file-only rules the given profile language activates. */
 export function testFileRules(language, plugin = sonarjs, profile = QUALITY_PROFILE) {
   const rule = plugin.rules[TEST_FILE_RULE.slice("sonarjs/".length)];
@@ -281,6 +286,23 @@ export function testFileRules(language, plugin = sonarjs, profile = QUALITY_PROF
 /** A TypeScript file under the UI package, whose own ESLint config carries no type information. */
 export function isUiTypeScriptFile(path) {
   return path.startsWith(UI_ROOT + sep) && /\.tsx?$/u.test(path);
+}
+
+function startsEndsConfigs() {
+  return [
+    {
+      files: TYPESCRIPT_FILES,
+      ignores: NAMED_TEST_FILES,
+      plugins: { "keiko-sonar": keikoSonarPlugin },
+      rules: startsEndsRules("typescript"),
+    },
+    {
+      files: JAVASCRIPT_FILES,
+      ignores: NAMED_TEST_FILES,
+      plugins: { "keiko-sonar": keikoSonarPlugin },
+      rules: startsEndsRules("javascript"),
+    },
+  ];
 }
 
 // The repository's own flat configs still apply; these rules are layered on top, so parsing and
@@ -314,12 +336,7 @@ export function createEngine() {
         plugins: { sonarjs },
         rules: testFileRules("javascript"),
       },
-      {
-        files: [...TYPESCRIPT_FILES, ...JAVASCRIPT_FILES],
-        ignores: NAMED_TEST_FILES,
-        plugins: { "keiko-sonar": keikoSonarPlugin },
-        rules: { [STARTS_ENDS_RULE]: "error" },
-      },
+      ...startsEndsConfigs(),
       {
         // No tsconfig includes a JSX file outside the UI (the design-system icon specification), so
         // the project service cannot open it and the file failed as unparseable. It is parsed like

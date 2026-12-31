@@ -1,6 +1,6 @@
 import { Linter } from "eslint";
 import { describe, expect, it } from "vitest";
-import { summarise, createEngine } from "../check-sonar-rules.mjs";
+import { summarise, createEngine, startsEndsRules } from "../check-sonar-rules.mjs";
 import {
   STARTS_ENDS_RULE,
   addedLines,
@@ -47,6 +47,13 @@ describe("S6557 in the local Sonar check", () => {
     expect(summarise(results, () => code).map((finding) => finding.rule)).toContain(
       STARTS_ENDS_RULE,
     );
+  });
+
+  it("follows the quality profile of each language", () => {
+    const profile = { typescript: ["S6557"], javascript: ["S1234"] };
+    expect(startsEndsRules("typescript", profile)).toEqual({ [STARTS_ENDS_RULE]: "error" });
+    expect(startsEndsRules("javascript", profile)).toEqual({});
+    expect(startsEndsRules("javascript")).toEqual({ [STARTS_ENDS_RULE]: "error" });
   });
 
   it("reports added lines only", () => {
