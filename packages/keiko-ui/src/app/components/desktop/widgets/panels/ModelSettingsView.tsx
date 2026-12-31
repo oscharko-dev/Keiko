@@ -1294,8 +1294,13 @@ function useRetryFocus(
   const sectionRef = useRef<HTMLElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
   const retried = useRef(false);
+  const started = useRef(false);
   useEffect(() => {
-    if (checking || !retried.current) return;
+    // Only the end of the retried check counts. A press can land before the effect of the failed
+    // read has run, and that late run must not use up the press.
+    if (checking) started.current = retried.current;
+    if (checking || !started.current) return;
+    started.current = false;
     retried.current = false;
     const { activeElement, body } = document;
     if (activeElement !== body && sectionRef.current?.contains(activeElement) !== true) return;

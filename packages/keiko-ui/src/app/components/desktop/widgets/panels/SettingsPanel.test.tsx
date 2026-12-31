@@ -2172,6 +2172,39 @@ describe("SettingsPanel model roles and calm states", () => {
     await waitFor(() => expect(retry).toHaveFocus());
   });
 
+  // A click can land between the failed read reaching the screen and React's effect for it.
+  it("keeps the focus for a Retry pressed as soon as it appears", async () => {
+    primeFetches([chatCapability("test-chat-1"), embeddingCapability("test-embed-1")]);
+    let refuse: (reason: Error) => void = () => undefined;
+    readRoles.mockRejectedValueOnce(new Error("offline")).mockReturnValue(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    const react = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean | undefined };
+    const actEnvironment = react.IS_REACT_ACT_ENVIRONMENT;
+    let pressed: HTMLButtonElement | undefined;
+    const observer = new MutationObserver(() => {
+      const retry = screen.queryByRole<HTMLButtonElement>("button", { name: "Retry" });
+      if (retry === null || pressed !== undefined) return;
+      pressed = retry;
+      retry.focus();
+      retry.click();
+    });
+    react.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      observer.observe(document.body, { childList: true, subtree: true });
+      render(<SettingsPanel />);
+      await vi.waitFor(() => expect(pressed?.disabled).toBe(true));
+      pressed?.blur();
+      refuse(new Error("offline"));
+      await vi.waitFor(() => expect(pressed).toHaveFocus());
+    } finally {
+      observer.disconnect();
+      react.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+    }
+  });
+
   it("leaves the focus alone when the person moved on while Retry was asking", async () => {
     primeFetches([chatCapability("test-chat-1"), embeddingCapability("test-embed-1")]);
     readRoles.mockRejectedValue(new Error("offline"));
