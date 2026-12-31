@@ -47858,9 +47858,19 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["reembedded", "index-dropped"],
+        values: ["reembedded", "index-dropped", "not-published"],
       },
       movedVectorCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      reusedVectorCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      discardedVectorCount: {
         type: "integer",
         dataClass: "count",
         required: true,
@@ -66487,6 +66497,16 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "boolean",
         dataClass: "closed-enum",
         required: true,
+      },
+      proxyConfigured: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      customCaConfigured: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
       },
       durationMs: {
         type: "integer",

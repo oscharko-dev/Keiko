@@ -29629,6 +29629,12 @@
               "required": true
             },
             {
+              "name": "discardedVectorCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "movedVectorCount",
               "type": "integer",
               "dataClass": "count",
@@ -29638,6 +29644,12 @@
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reusedVectorCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": true
             }
           ],
@@ -66274,6 +66286,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "customCaConfigured",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "durationMs",
               "type": "integer",
               "dataClass": "count",
@@ -66289,6 +66307,12 @@
               "name": "httpStatus",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "proxyConfigured",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
