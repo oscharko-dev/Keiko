@@ -707,8 +707,16 @@ async function expectIndexed(
 
 // The large-documents section lives inside the one collapsed "Technical details" disclosure on the
 // pod page (design-system/knowledge-pods.html#pod) — open it before asserting the region.
+// The page remembers that Technical details were open, so a later visit must not click them shut.
 async function openAdvancedDiagnostics(page: Page): Promise<void> {
-  await page.getByText("Technical details", { exact: true }).click();
+  const details = page.getByTestId("pod-technical-details");
+  await expect(details).toBeVisible();
+  await expect(async () => {
+    if ((await details.getAttribute("open")) === null) {
+      await page.getByText("Technical details", { exact: true }).click();
+    }
+    await expect(details).toHaveAttribute("open", "", { timeout: 1_000 });
+  }).toPass();
 }
 
 // Inside Technical details every topic is one closed row (Index, Large documents, Maintenance,
@@ -1125,7 +1133,7 @@ async function uiRenameCapsule(page: Page, fromName: string, toName: string): Pr
 // Technical details › Limits on the pod page; Process changes sits in the header's ⋯ menu and
 // Delete in the header itself.
 async function openTechnicalDetailsRow(page: Page, id: "limits"): Promise<void> {
-  await page.getByText("Technical details", { exact: true }).click();
+  await openAdvancedDiagnostics(page);
   await openTechnicalRow(page, id);
 }
 
@@ -1274,7 +1282,7 @@ async function uiCombineCapsules(
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Create Knowledge Pod Set" }).click();
   await expect(page.getByText("Knowledge Pod Set name is required.")).toBeVisible();
-  await page.getByLabel("Knowledge Pod Set name").fill(setName);
+  await dialog.getByRole("textbox", { name: "Knowledge Pod Set name" }).fill(setName);
   await dialog.getByRole("button", { name: "Create Knowledge Pod Set" }).click();
   await expect(page.getByText("Select at least one Knowledge Pod to combine.")).toBeVisible();
   await dialog
