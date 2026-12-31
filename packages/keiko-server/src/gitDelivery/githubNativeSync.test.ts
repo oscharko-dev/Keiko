@@ -326,7 +326,15 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
         env: {},
         egress: { httpsProxy: "http://proxy.example:3128", noProxy: ["intranet.example"] },
       },
-      { httpsProxy: "http://proxy.example:3128", noProxy: ["intranet.example"] },
+      { httpsProxy: "http://proxy.example:3128" },
+    ],
+    [
+      "no proxy for a host the egress exempts",
+      {
+        env: {},
+        egress: { httpsProxy: "http://proxy.example:3128", noProxy: ["*.example:8443"] },
+      },
+      { direct: true },
     ],
     ["no proxy when the egress names none", { env: {}, egress: {} }, undefined],
     ["no proxy to a seam that knows no environment", {}, undefined],
@@ -343,11 +351,7 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
     });
     expect(result.outcome).toBe("succeeded");
     expect(createGitHubNativeFetch).toHaveBeenCalledOnce();
-    expect(vi.mocked(createGitHubNativeFetch).mock.calls[0]?.[0].transport).toEqual(
-      expected === undefined
-        ? undefined
-        : { ...expected, target: "https://forge.example:8443/github" },
-    );
+    expect(vi.mocked(createGitHubNativeFetch).mock.calls[0]?.[0].transport).toEqual(expected);
   });
 
   it("never starts an anonymous fetch after the admitted connection is revoked", async () => {

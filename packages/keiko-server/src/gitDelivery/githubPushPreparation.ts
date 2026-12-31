@@ -236,7 +236,7 @@ function prepareCredential(attempt: PushAttempt, binding: GitHubWorkspaceBinding
   // Keiko's governed proxy and CA (ADR-0038, ADR-0128): the push runs with no global Git
   // configuration, so they reach Git only here. An unusable value stops before the credential.
   const transport = gitConnectorTransportSettings(
-    gitConnectorTransport(deps, correlationId, binding.endpoints.webUrl),
+    gitConnectorTransport(deps, binding.endpoints.webUrl, correlationId),
   );
   if (transport === undefined) return refused("transport-unavailable");
   const credential = deps.githubConnections?.preparePushCredential?.(binding, {

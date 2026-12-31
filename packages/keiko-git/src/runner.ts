@@ -5,7 +5,6 @@
 // the same bounded-output behaviour.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { isIPv6 } from "node:net";
 import { join } from "node:path";
 import { Buffer } from "node:buffer";
 import { StringDecoder } from "node:string_decoder";
@@ -703,16 +702,14 @@ export function createGitProcessRunner(buildEnv: () => NodeJS.ProcessEnv): GitPr
 export interface GitConnectorTransport {
   /** `http(s)://host:port` of the governed HTTPS proxy; credentials must not be embedded. */
   readonly httpsProxy?: string | undefined;
-  /** Hosts and ranges that bypass the proxy, as the governed egress configuration lists them. */
-  readonly noProxy?: readonly string[] | undefined;
+  /**
+   * Set when the governed configuration exempts this process's one target from its proxy. Keiko's
+   * own rule matcher decides that (`proxyForTarget`); Git never sees a rule, because curl reads
+   * `NO_PROXY` differently (no port, no `*.domain`, trailing dots ignored).
+   */
+  readonly direct?: true | undefined;
   /** Absolute path of the governed PEM bundle Git must trust in addition to its own roots. */
   readonly caBundlePath?: string | undefined;
-  /**
-   * The HTTPS address this process talks to. curl's NO_PROXY knows no port, so a `host:port` rule
-   * is kept (as `host`) only when it names this target's host and port, and dropped otherwise: the
-   * gateway matches such a rule against that exact host and port only.
-   */
-  readonly target?: string | undefined;
 }
 
 /** The `-c` values and environment one governed transport adds to a connected Git process. */
@@ -747,11 +744,12 @@ function validProxyUrl(value: string): boolean {
 export function gitConnectorTransportSettings(
   transport: GitConnectorTransport | undefined,
 ): GitConnectorTransportSettings | undefined {
-  const { httpsProxy, noProxy, caBundlePath, target } = transport ?? {};
+  const { httpsProxy, direct, caBundlePath } = transport ?? {};
   const trust = caConfigArgs(caBundlePath);
   const proxy = proxyConfigArgs(httpsProxy, caBundlePath);
-  const env = noProxyEnv(noProxy, target);
-  if (trust === undefined || proxy === undefined || env === undefined) return undefined;
+  if (trust === undefined || proxy === undefined) return undefined;
+  // `*` alone is how curl reads "every host"; the process has one target and follows no redirect.
+  const env = direct === true ? { NO_PROXY: "*", no_proxy: "*" } : {};
   return { configArgs: [...proxy, ...trust], env };
 }
 
@@ -773,82 +771,6 @@ function proxyConfigArgs(
   if (caBundlePath !== undefined && new URL(httpsProxy).protocol === "https:")
     args.push("-c", `http.proxySSLCAInfo=${caBundlePath}`);
   return args;
-}
-
-// curl reads NO_PROXY itself and knows no port in an entry, so a `host:port` rule would never match.
-// Giving it without its port would widen it to every port and subdomain, so such a rule is kept as
-// target's `host` only when it covers the target's own host and port, and dropped otherwise. curl never
-// matches `*.domain`; `.domain` is its spelling of the same rule. A list that holds `*` is `*` alone,
-// which is how curl reads "every host".
-function noProxyEnv(
-  noProxy: readonly string[] | undefined,
-  target: string | undefined,
-): Readonly<Record<string, string>> | undefined {
-  const entries = curlNoProxyEntries(noProxy ?? [], target);
-  if (entries.length === 0) return {};
-  const joined = entries.join(",");
-  if (hasControlCharacter(joined)) return undefined;
-  return { NO_PROXY: joined, no_proxy: joined };
-}
-
-function curlNoProxyEntries(
-  noProxy: readonly string[],
-  target: string | undefined,
-): readonly string[] {
-  const entries = noProxy.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
-  if (entries.includes("*")) return ["*"];
-  const goal = noProxyTarget(target);
-  const kept: string[] = [];
-  for (const entry of entries) {
-    const rule = portRule(entry);
-    if (rule === undefined) kept.push(curlHost(entry.replace(/^\[([^\]]+)\]$/u, "$1")));
-    else if (goal !== undefined && portRuleCovers(rule, goal)) kept.push(goal.host);
-  }
-  return [...new Set(kept)];
-}
-
-// `host:port` names that host alone; a leading `.` or `*.` also covers its subdomains.
-function portRuleCovers(rule: HostPort, goal: HostPort): boolean {
-  if (rule.port !== goal.port) return false;
-  const domain = rule.host.replace(/^\*?\./u, "");
-  if (rule.host === goal.host || domain === goal.host) return true;
-  return domain !== rule.host && goal.host.endsWith(`.${domain}`);
-}
-
-// Some Git builds compare portless IPv6 rules as text. Use the same spelling as the
-// parsed remote URL. Leave host names, CIDR ranges and scoped addresses alone.
-function curlHost(host: string): string {
-  if (host.startsWith("*.")) return host.slice(1);
-  if (!isIPv6(host) || host.includes("%")) return host;
-  return new URL(`http://[${host}]/`).hostname.slice(1, -1);
-}
-
-interface HostPort {
-  readonly host: string;
-  readonly port: string;
-}
-
-function noProxyTarget(target: string | undefined): HostPort | undefined {
-  if (target === undefined || !URL.canParse(target)) return undefined;
-  const url = new URL(target);
-  const host = url.hostname.toLowerCase().replace(/^\[/u, "").replace(/\]$/u, "");
-  return { host, port: url.port === "" ? defaultPort(url.protocol) : url.port };
-}
-
-function defaultPort(protocol: string): string {
-  return protocol === "https:" ? "443" : "80";
-}
-
-// A rule that names a port: `host:port` or `[ipv6]:port`. A bare IPv6 address has several colons.
-// The target's address comes from the URL parser, so a rule's address is read by the same one:
-// `[0:0:0:0:0:0:0:1]:443` names the target `::1`.
-function portRule(entry: string): HostPort | undefined {
-  const match = /^\[([^\]]+)\]:(\d+)$|^([^:]+):(\d+)$/u.exec(entry.toLowerCase());
-  if (match === null) return undefined;
-  const port = String(Number(match[2] ?? match[4]));
-  const address = match[1];
-  if (address === undefined) return { host: match[3] ?? "", port };
-  return { host: noProxyTarget(`http://[${address}]/`)?.host ?? address, port };
 }
 
 /**

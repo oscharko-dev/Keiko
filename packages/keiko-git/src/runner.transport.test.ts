@@ -156,7 +156,7 @@ describe("connected transfer transport", () => {
     expect(connects).toEqual(["git.example.test:443", "git.example.test:443"]);
   });
 
-  it("sends nothing through the proxy for a host the NO_PROXY list names", async () => {
+  it("sends nothing through the proxy for a target the configuration exempts from it", async () => {
     const connects: string[] = [];
     const proxy = createHttpServer();
     proxy.on("connect", (request, socket) => {
@@ -167,7 +167,7 @@ describe("connected transfer transport", () => {
     await clone(
       createGitConnectorCloneRunner([], realDispatch, {
         httpsProxy: `http://127.0.0.1:${String(port)}`,
-        noProxy: ["git.example.test"],
+        direct: true,
       }),
       "https://git.example.test/team/app.git",
     );
@@ -212,53 +212,14 @@ describe("the transport settings Git is given", () => {
     expect(http?.configArgs).not.toContain(`http.proxySSLCAInfo=${ca}`);
   });
 
-  // curl reads `*.domain` as text and never matches it, while Keiko's own requests exempt the domain
-  // and its subdomains; a rule with a port and a leading dot names the subdomains on that port.
-  it.each([
-    ["*.corp.example", "https://git.corp.example/a.git", ".corp.example"],
-    [".corp.example", "https://git.corp.example/a.git", ".corp.example"],
-    ["*.corp.example:443", "https://git.corp.example/a.git", "git.corp.example"],
-    [".corp.example:8443", "https://git.corp.example:8443/a.git", "git.corp.example"],
-    [".corp.example:443", "https://corp.example/a.git", "corp.example"],
-    [".corp.example:8443", "https://git.corp.example/a.git", ""],
-    [".corp.example:443", "https://notcorp.example/a.git", ""],
-    ["*:443", "https://git.corp.example/a.git", ""],
-  ] as const)("gives the rule %s for %s to curl as '%s'", (rule, target, expected) => {
-    const settings = gitConnectorTransportSettings({ noProxy: [rule], target });
-    expect(settings?.env).toEqual(
-      expected === "" ? {} : { NO_PROXY: expected, no_proxy: expected },
-    );
-  });
-
-  // #4659 review: curl knows no port in a NO_PROXY entry. A `host:port` rule is kept (as `host`) only
-  // for the target's own host and port: written bare it would bypass every port and subdomain.
-  it.each([
-    [
-      ["internal.test:8443", ".corp.test", "[::1]:8080", "10.0.0.0/8", "[::2]", "::3"],
-      "https://git.example.test/",
-      ".corp.test,10.0.0.0/8,::2,::3",
-    ],
-    [["internal.test", "internal.test:443"], "https://internal.test/", "internal.test"],
-    [["internal.test:443"], "https://internal.test/a/b.git", "internal.test"],
-    [["Internal.Test:8443"], "https://internal.test:8443/a.git", "internal.test"],
-    [["[::1]:8443"], "https://[::1]:8443/a.git", "::1"],
-    [["0:0:0:0:0:0:0:1"], "https://[::1]/a.git", "::1"],
-    [["[2001:0DB8:0:0::CAFE]"], "https://[2001:db8::cafe]/a.git", "2001:db8::cafe"],
-    [["::1", "[::2]", "::1"], "https://[::1]/a.git", "::1,::2"],
-    [["2001:db8::/32", "::1%lo0", ":::1"], undefined, "2001:db8::/32,::1%lo0,:::1"],
-    [["[0:0:0:0:0:0:0:1]:8443"], "https://[::1]:8443/a.git", "::1"],
-    [["internal.test:8443"], "https://internal.test/", ""],
-    [["corp.example:8443"], "https://github.corp.example/", ""],
-    [["internal.test:443"], undefined, ""],
-    [["internal.test", "*"], "https://x.test/", "*"],
-  ])("gives curl the bypass list %j for target %s as %j", (noProxy, target, expected) => {
-    expect(gitConnectorTransportSettings({ noProxy, target })?.env).toEqual(
-      expected === "" ? {} : { NO_PROXY: expected, no_proxy: expected },
-    );
-  });
-
-  it("sets no bypass for an empty list and refuses a control character", () => {
-    expect(gitConnectorTransportSettings({ noProxy: [" ", ""] })?.env).toEqual({});
-    expect(gitConnectorTransportSettings({ noProxy: ["a\nb"] })).toBeUndefined();
+  it("sets a bypass only for a target the configuration exempts from the proxy", () => {
+    expect(gitConnectorTransportSettings({ direct: true })).toEqual({
+      configArgs: [],
+      env: { NO_PROXY: "*", no_proxy: "*" },
+    });
+    expect(gitConnectorTransportSettings({ httpsProxy: "http://proxy.corp.test:3128" })).toEqual({
+      configArgs: ["-c", "http.proxy=http://proxy.corp.test:3128"],
+      env: {},
+    });
   });
 });
