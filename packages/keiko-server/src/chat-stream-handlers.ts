@@ -445,6 +445,22 @@ function errorEvent(
   });
 }
 
+// The person's terminal frame never depends on this record: what ended the answer, such as a full
+// disk, can refuse the settlement too, and a restart settles a turn that stays pending.
+function guardStreamSettlement(ctx: RouteContext, deps: UiHandlerDeps, settle: () => void): void {
+  try {
+    settle();
+  } catch (error) {
+    emitGatewayErrorDiagnostic(
+      deps,
+      error,
+      ctx.correlationId,
+      "POST /api/desktop/chat/stream",
+      "chat.stream.settle",
+    );
+  }
+}
+
 function settleInterruptedStream(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -496,7 +512,9 @@ function failCancelledStreamTurn(
   if (settleStreamWithEndedBrowserSession(ctx, deps, turn, controller)) return;
   const failure = authenticationStreamFailure(ctx, deps, controller.signal);
   const state = failure === undefined && !termination.backpressure ? "cancelled" : "failed";
-  settleInterruptedStream(ctx, deps, turn, termination, state);
+  guardStreamSettlement(ctx, deps, () => {
+    settleInterruptedStream(ctx, deps, turn, termination, state);
+  });
   if (!termination.backpressure)
     writeTerminalFrame(ctx, sseMessage(failure ?? { event: "cancelled", data: {} }));
 }
@@ -1041,12 +1059,14 @@ function writeStreamFailure(
     requestIsAborted(controller.signal) &&
     authentication === undefined &&
     !termination.backpressure;
-  if (
-    !settleStreamWithEndedBrowserSession(ctx, deps, turn, controller) &&
-    !settlePromptPreparationRejection(deps, turn.prepared, turn.admitted, error)
-  ) {
-    settleInterruptedStream(ctx, deps, turn, termination, cancelled ? "cancelled" : "failed");
-  }
+  guardStreamSettlement(ctx, deps, () => {
+    if (
+      !settleStreamWithEndedBrowserSession(ctx, deps, turn, controller) &&
+      !settlePromptPreparationRejection(deps, turn.prepared, turn.admitted, error)
+    ) {
+      settleInterruptedStream(ctx, deps, turn, termination, cancelled ? "cancelled" : "failed");
+    }
+  });
   const event: DesktopChatStreamEvent =
     authentication ??
     (cancelled

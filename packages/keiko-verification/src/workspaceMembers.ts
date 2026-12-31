@@ -83,21 +83,24 @@ export function workspaceMemberRoots(
 }
 
 /**
- * Whether the list names the canonical folder `member`. The patterns are read in their order, so a
- * negated one takes the folder out and a later one brings it back. Undefined when a pattern cannot
- * be resolved.
+ * The canonical folders npm takes from the list, without the over-approximation above: the patterns
+ * are read in their order, so a negated one takes a folder out and a later one brings it back.
+ * Undefined when a pattern cannot be resolved.
  */
-export function isWorkspaceMember(
+export function namedWorkspaceMembers(
   root: string,
   patterns: readonly string[],
-  member: string,
   fs: WorkspaceFs,
-): boolean | undefined {
-  let named = false;
+): ReadonlySet<string> | undefined {
+  const named = new Set<string>();
   for (const pattern of patterns) {
     const folders = workspaceMemberRoots(root, [pattern.replace(NEGATION, "")], fs);
     if (folders === undefined) return undefined;
-    if (folders.includes(member)) named = parsePattern(pattern).kind !== "removes";
+    const removes = parsePattern(pattern).kind === "removes";
+    for (const folder of folders) {
+      if (removes) named.delete(folder);
+      else named.add(folder);
+    }
   }
   return named;
 }
@@ -135,7 +138,9 @@ function parsePattern(pattern: string): ParsedPattern {
   if (negations % 2 === 1) return { kind: "removes" };
   const body = pattern.slice(negations);
   if (UNRESOLVED_GLOB.test(body)) return { kind: "unresolved" };
-  return { kind: "adds", segments: body.split("/").filter((part) => part !== "" && part !== ".") };
+  const segments = body.split("/").filter((part) => part !== "" && part !== ".");
+  // The manifest check reads the pattern with its `!`, so a step out of the workspace ends here.
+  return segments.includes("..") ? { kind: "unresolved" } : { kind: "adds", segments };
 }
 
 // Walks a pattern's remaining segments from `folder`; false when the walk cannot be completed.

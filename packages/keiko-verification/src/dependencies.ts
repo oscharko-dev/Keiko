@@ -79,7 +79,7 @@ import {
   type RegistryEgressUserconfig,
 } from "./registryEgressUserconfig.js";
 import {
-  isWorkspaceMember,
+  namedWorkspaceMembers,
   workspaceMemberCandidates,
   workspaceMemberRoots,
 } from "./workspaceMembers.js";
@@ -903,7 +903,7 @@ function treeNewerThanInputs(root: string, fs: WorkspaceFs): boolean {
   if (installed === undefined) return false;
   const inputs = [
     ...[MANIFEST, ...LOCKFILES].map((name) => join(root, name)),
-    ...memberFolders(root, fs).map((member) => join(member, MANIFEST)),
+    ...[...memberFolders(root, fs)].map((member) => join(member, MANIFEST)),
   ]
     .map((path) => optionalInspectionStat(fs, path)?.mtimeMs)
     .filter((mtime): mtime is number => mtime !== undefined);
@@ -950,15 +950,16 @@ function assertInstallDirectory(root: string, fs: WorkspaceFs): void {
     throw new InstallInspectionError("DEPENDENCY_TREE_DIRECTORY_UNSAFE");
 }
 
-function memberFolders(root: string, fs: WorkspaceFs): readonly string[] {
+// The members npm keeps in this folder's one tree; none when the list cannot be resolved.
+function memberFolders(root: string, fs: WorkspaceFs): ReadonlySet<string> {
   const manifest = readManifest(root, fs);
-  if (typeof manifest !== "object" || !workspacesContained(manifest.workspaces)) return [];
-  return workspaceMemberRoots(root, manifest.workspaces, fs) ?? [];
+  if (typeof manifest !== "object" || !workspacesContained(manifest.workspaces)) return new Set();
+  return namedWorkspaceMembers(root, manifest.workspaces, fs) ?? new Set();
 }
 
 // A workspace root often declares nothing itself; npm still installs what its members declare.
 function membersDeclareDependencies(root: string, fs: WorkspaceFs): boolean {
-  return memberFolders(root, fs).some((member) => {
+  return [...memberFolders(root, fs)].some((member) => {
     const declared = readManifest(member, fs);
     return typeof declared === "object" && declaredDependencyCount(declared) > 0;
   });
@@ -977,15 +978,9 @@ export function npmInstallRoot(workspaceRoot: string, packageDir: string, fs: Wo
   while (folder !== ".") {
     folder = posix.dirname(folder);
     const root = join(workspaceRoot, folder);
-    if (workspaceNames(root, target, fs)) return root;
+    if (memberFolders(root, fs).has(target)) return root;
   }
   return packageRoot;
-}
-
-function workspaceNames(root: string, member: string, fs: WorkspaceFs): boolean {
-  const manifest = readManifest(root, fs);
-  if (typeof manifest !== "object" || !workspacesContained(manifest.workspaces)) return false;
-  return isWorkspaceMember(root, manifest.workspaces, member, fs) === true;
 }
 
 function realPathOrUndefined(path: string, fs: WorkspaceFs): string | undefined {

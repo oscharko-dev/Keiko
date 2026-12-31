@@ -157757,7 +157757,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/local-knowledge-grounded-qa.ts:409",
+      "site": "packages/keiko-server/src/local-knowledge-grounded-qa.ts:410",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

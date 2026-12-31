@@ -4,9 +4,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import {
-  isWorkspaceMember,
+  namedWorkspaceMembers,
   workspaceMemberRoots,
   type WorkspaceMemberLimits,
 } from "./workspaceMembers.js";
@@ -130,18 +131,38 @@ describe("workspaceMemberRoots", () => {
   });
 });
 
-describe("isWorkspaceMember", () => {
+describe("namedWorkspaceMembers", () => {
   it.each([
-    { patterns: ["packages/*"], named: true },
-    { patterns: ["apps/*"], named: false },
-    { patterns: ["packages/*", "!packages/a"], named: false },
-    { patterns: ["packages/*", "!packages/b"], named: true },
-    { patterns: ["packages/*", "!packages/*", "packages/a"], named: true },
+    { patterns: ["packages/*"], named: ["packages/a", "packages/b"] },
+    { patterns: ["apps/*"], named: ["apps/web"] },
+    { patterns: ["packages/*", "!packages/a"], named: ["packages/b"] },
+    { patterns: ["packages/*", "!packages/*", "packages/a"], named: ["packages/a"] },
     { patterns: ["packages/*", "!packages/{a,b}"], named: undefined },
   ])("reads $patterns in their order", ({ patterns, named }) => {
     const root = workspace("packages/a", "packages/b", "apps/web");
-    expect(isWorkspaceMember(root, patterns, join(root, "packages/a"), nodeWorkspaceFs)).toBe(
-      named,
-    );
+    const found = namedWorkspaceMembers(root, patterns, nodeWorkspaceFs);
+    expect(found && [...found].map((member) => relative(root, member)).sort()).toEqual(named);
   });
+
+  it.each(["!../*", "!!../*", "!packages/../../*", "../*"])(
+    "never looks outside the workspace for %s",
+    (pattern) => {
+      const outer = workspace("ws/packages/a", "secret/x");
+      const root = join(outer, "ws");
+      const looked: string[] = [];
+      const fs: WorkspaceFs = {
+        ...nodeWorkspaceFs,
+        readDir: (path, ...rest) => {
+          looked.push(path);
+          return nodeWorkspaceFs.readDir(path, ...rest);
+        },
+        stat: (path) => {
+          looked.push(path);
+          return nodeWorkspaceFs.stat(path);
+        },
+      };
+      expect(namedWorkspaceMembers(root, ["packages/*", pattern], fs)).toBeUndefined();
+      expect(looked.filter((path) => relative(root, path).startsWith(".."))).toEqual([]);
+    },
+  );
 });
