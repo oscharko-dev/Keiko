@@ -142,19 +142,58 @@ describe("useEditorGitRetry", () => {
   });
 
   it.each([
-    ["retry-recovered", (): Promise<string> => Promise.resolve("fresh")],
-    ["retry-failed", (): Promise<string> => Promise.reject(new Error("offline"))],
-  ])("settles an active read once as %s and ignores a later abort", async (outcome, request) => {
+    ["retry-recovered", (): Promise<string> => Promise.resolve("fresh"), undefined],
+    [
+      "retry-failed",
+      (): Promise<string> => Promise.reject(new Error("offline")),
+      expect.any(Function),
+    ],
+  ])("settles an active read once as %s and ignores a later abort", async (...row) => {
+    const [outcome, request, retry] = row;
     const hook = renderRetry();
     const controller = new AbortController();
     await reachDeadline(hook, controller.signal);
     act(() => hook.result.current.retry?.());
     await read(hook, controller.signal, request);
-    expect(hook.result.current).toMatchObject({ busy: false, retry: undefined });
+    expect(hook.result.current).toMatchObject({ busy: false, retry });
     await act(async () => {
       controller.abort();
     });
     expect(outcomes()).toEqual([outcome]);
+  });
+
+  it.each([
+    ["an unavailable gutter", { available: false }, "failed"],
+    ["a status Git could not read", { available: false, reason: "git-error" }, "failed"],
+    ["another deadline", { available: false, reason: "timeout" }, "timed-out"],
+    ["a folder that is no repository", { available: false, reason: "not-a-repository" }, undefined],
+  ])("after a Retry that ends with %s", async (_case, answer, cause) => {
+    const hook = renderRetry();
+    const { signal } = new AbortController();
+    await reachDeadline(hook, signal);
+    expect(hook.result.current).toMatchObject({ retry: expect.any(Function), cause: "timed-out" });
+
+    act(() => hook.result.current.retry?.());
+    await act(async () => {
+      await hook.result.current.read({
+        operation: "blame-read",
+        signal,
+        request: () => Promise.resolve("answered"),
+        answer: () => answer,
+        retry: vi.fn(),
+      });
+    });
+
+    expect(hook.result.current).toMatchObject({
+      busy: false,
+      ...(cause === undefined ? { retry: undefined } : { retry: expect.any(Function), cause }),
+    });
+  });
+
+  it("shows no notice for a first read that fails without a deadline", async () => {
+    const hook = renderRetry();
+    await read(hook, new AbortController().signal, () => Promise.reject(new Error("offline")));
+    expect(hook.result.current.retry).toBeUndefined();
   });
 
   it("runs once although it is pressed twice", async () => {

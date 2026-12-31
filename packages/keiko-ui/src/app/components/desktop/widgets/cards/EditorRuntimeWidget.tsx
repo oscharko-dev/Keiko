@@ -2009,7 +2009,12 @@ function EditorRuntimeWidget({
   useEffect(() => setFileHistoryOpen(false), [file, root]);
   const [formatRequestNonce, setFormatRequestNonce] = useState(0);
   const [gitGutterRefreshNonce, setGitGutterRefreshNonce] = useState(0);
-  const { read: readGit, retry: retryGitRead, busy: gitRetryBusy } = useEditorGitRetry(root, file);
+  const {
+    read: readGit,
+    retry: retryGitRead,
+    busy: gitRetryBusy,
+    cause: gitRetryCause,
+  } = useEditorGitRetry(root, file);
   const refreshGit = useCallback((): void => setGitGutterRefreshNonce((value) => value + 1), []);
   const [gitGutterPeek, setGitGutterPeek] = useState<EditorGitGutterPeek | null>(null);
   // GEN-UI-INTERACTION-003: the Save toolbar button stays in the tab order with
@@ -5366,7 +5371,11 @@ function EditorRuntimeWidget({
     if (retryGitRead === undefined) return null;
     return (
       <output className="ed-recovery">
-        <span>{optionalT("chat.git.reason.timedOut")}</span>
+        <span>
+          {optionalT(
+            gitRetryCause === "failed" ? "chat.git.reason.readFailed" : "chat.git.reason.timedOut",
+          )}
+        </span>
         <GitRetryButton
           className="ed-reload"
           label={commonT("editor.runtime.retry")}
