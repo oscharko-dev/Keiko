@@ -18,6 +18,18 @@ import {
   GatewayToolCatalogError,
   TimeoutError,
 } from "@oscharko-dev/keiko-model-gateway";
+import { JIRA_CATALOG_DISCOVERY_TOOLS } from "@oscharko-dev/keiko-connectors/jira-discovery";
+import { foldToolOperationName } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { JIRA_MANAGED_READ_TOOLS } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import {
+  CONNECTED_FOLDER_FILES_TOOL,
+  CONNECTED_FOLDER_GIT_READ_TOOL,
+} from "./connectedFolderToolName.js";
+import {
+  KNOWLEDGE_DOCUMENTS_TOOL,
+  KNOWLEDGE_REQUIREMENTS_TOOL,
+  KNOWLEDGE_REVIEW_TOOL,
+} from "./requirementsToolName.js";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import type { ServerLogSink } from "./observability/index.js";
 import { CatalogDispatchFault } from "./tool-catalog/catalogToolErrors.js";
@@ -159,13 +171,34 @@ export function chatToolTurnHoldsWrite(exchanges: readonly ChatToolExchange[]): 
   const { succeeded, unconfirmed } = tally(exchanges);
   return succeeded.length + unconfirmed.length > 0;
 }
-/**
- * Some call may have changed Jira or another system: acknowledged, unconfirmed, never settled, or a
- * draft with items left over. Only reads and refused calls leave nothing to report.
- */
-export function chatToolTurnMayHaveWritten(exchanges: readonly ChatToolExchange[]): boolean {
-  const { succeeded, unconfirmed, unsettled, notDone } = tally(exchanges);
-  return succeeded.length + unconfirmed.length + unsettled.length + notDone.length > 0;
+// The tools that are known to change nothing, by their one folded spelling. Git, GitHub and MCP
+// writes leave no mutation outcome, so a turn is never judged by what it recorded: any name not
+// listed here may have written.
+const READ_ONLY_CHAT_TOOLS: ReadonlySet<string> = new Set(
+  [
+    ...JIRA_MANAGED_READ_TOOLS.filter((name) => !name.startsWith("jira.draft")),
+    ...JIRA_CATALOG_DISCOVERY_TOOLS,
+    CONNECTED_FOLDER_FILES_TOOL,
+    CONNECTED_FOLDER_GIT_READ_TOOL,
+    KNOWLEDGE_DOCUMENTS_TOOL,
+    KNOWLEDGE_REQUIREMENTS_TOOL,
+    KNOWLEDGE_REVIEW_TOOL,
+    "github.describe",
+    "github.discover",
+    "github.pull-request",
+    "github.pull-requests",
+    "github.read",
+    "github.review-queue",
+  ].map(foldToolOperationName),
+);
+/** Every call of the turn settled as a known read; false as soon as one may have changed something. */
+export function chatToolTurnOnlyRead(exchanges: readonly ChatToolExchange[]): boolean {
+  return exchanges.every(
+    (exchange) =>
+      exchange.result !== undefined &&
+      exchange.mutationOutcome === undefined &&
+      READ_ONLY_CHAT_TOOLS.has(foldToolOperationName(exchange.call.name)),
+  );
 }
 /** One receipt line of the English answer; a keyless draft item is named by its position. */
 function receiptLine(entry: ChatTurnEndReceipt): string {

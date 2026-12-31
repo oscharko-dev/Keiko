@@ -20,6 +20,7 @@ import { activityLogOperationSchema } from "@oscharko-dev/keiko-contracts/runtim
 import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
 import { CatalogDispatchFault } from "./tool-catalog/catalogToolErrors.js";
 import {
+  chatToolTurnOnlyRead,
   withToolResultsAsSource,
   chatToolTurnEnd,
   chatToolTurnEndReason,
@@ -29,6 +30,7 @@ import {
   recordChatToolTurnCorrected,
   recordChatToolTurnEnded,
 } from "./chat-tool-turn-ending.js";
+import { githubChatToolDefinitions } from "./github/chatCatalogRuntime.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import {
   expectActivityLogProof,
@@ -597,5 +599,57 @@ describe("recordChatToolTurnResultCondensed", () => {
     const line = formatActivityLogProofLine(event ?? {});
     expectActivityLogProof("chat.tool-turn.result-condensed.line", line);
     expect(line).not.toContain("message-private-id");
+  });
+});
+
+// FU-1225-04.11: a cut answer is kept only after known reads; Git, GitHub and MCP writes record no
+// mutation outcome, so the name decides and an unlisted name may have written.
+describe("a turn that only read (chatToolTurnOnlyRead)", () => {
+  const exchange = (name: string, extra: Partial<ChatToolExchange> = {}): ChatToolExchange =>
+    ({
+      call: { id: name, name, arguments: {} },
+      result: { status: "completed" },
+      ...extra,
+    }) as ChatToolExchange;
+
+  it.each([
+    "jira_search",
+    "jira_discover",
+    "folder_files",
+    "git_read",
+    "knowledge_documents",
+    "knowledge_review",
+    "github_read",
+    "github_pull_requests",
+  ])("counts %s as a read", (name) => {
+    expect(chatToolTurnOnlyRead([exchange(name)])).toBe(true);
+  });
+
+  it.each([
+    "git_write",
+    "github_write",
+    "github_stage_review",
+    "jira_create_issue",
+    "jira_draft",
+    "jira_draft_batch",
+    "mcp_server_tool",
+    "something_new",
+  ])("keeps the receipts after %s", (name) => {
+    expect(chatToolTurnOnlyRead([exchange("jira_search"), exchange(name)])).toBe(false);
+  });
+
+  it("keeps the receipts for an unsettled call and for a recorded outcome", () => {
+    expect(chatToolTurnOnlyRead([exchange("jira_search", { result: undefined })])).toBe(false);
+    expect(chatToolTurnOnlyRead([exchange("jira_search", { mutationOutcome: "unknown" })])).toBe(
+      false,
+    );
+  });
+
+  it("names every offered GitHub tool that can change something", () => {
+    const offered = githubChatToolDefinitions(true).map((tool) => tool.name);
+    expect(offered.filter((name) => !chatToolTurnOnlyRead([exchange(name)])).sort()).toEqual([
+      "github_stage_review",
+      "github_write",
+    ]);
   });
 });

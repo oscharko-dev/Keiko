@@ -81,7 +81,7 @@ import {
   chatToolTurnEnd,
   chatToolTurnEndReason,
   chatToolTurnHoldsWrite,
-  chatToolTurnMayHaveWritten,
+  chatToolTurnOnlyRead,
   chatToolTurnPartialAnswer,
   recordChatToolTurnContextFitted,
   recordChatToolTurnResultCondensed,
@@ -1483,9 +1483,14 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     );
   }
 
-  private transcriptExchangeCount(): number {
+  /** An unreadable store throws here: a turn whose calls are unknown keeps no cut text. */
+  private transcriptExchanges(): readonly ChatToolExchange[] {
     const { deps, message } = this.options;
-    return deps.store.findMessageById(message.id)?.toolTranscript?.exchanges.length ?? 0;
+    return deps.store.findMessageById(message.id)?.toolTranscript?.exchanges ?? [];
+  }
+
+  private transcriptExchangeCount(): number {
+    return this.transcriptExchanges().length;
   }
 
   private knowledgeAnswer(answer: NormalizedResponse): NormalizedResponse {
@@ -1587,13 +1592,6 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
    * A turn that already settled tool calls and then ends early answers from its own transcript
    * (#4175): the human sees exactly which writes Jira acknowledged. A human stop is not replaced.
    */
-  // Unsettled calls stay in the answer: one may have reached Jira before bookkeeping failed. When
-  // the store cannot be read, the exchanges this turn settled still are the receipt (#4355).
-  private turnExchanges(): readonly ChatToolExchange[] {
-    const stored = this.storedExchanges();
-    return stored.length > 0 ? stored : this.settledExchanges;
-  }
-
   private partialAnswer(
     error: unknown,
     modelId: string,
@@ -1603,7 +1601,10 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     const expired = this.endedByDeadline(signal);
     if ((signal.aborted || this.options.context.signal.aborted) && !expired) return undefined;
     const reason = this.endReason(error, expired);
-    const exchanges = this.turnExchanges();
+    // Unsettled calls stay in the answer: one may have reached Jira before bookkeeping failed. When
+    // the store cannot be read, the exchanges this turn settled still are the receipt (#4355).
+    const stored = this.storedExchanges();
+    const exchanges = stored.length > 0 ? stored : this.settledExchanges;
     if (reason === undefined || !exchanges.some((exchange) => exchange.result !== undefined))
       return undefined;
     if (!this.endingRecorded) {
@@ -2158,9 +2159,9 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   }
 
   /**
-   * A cut answer is kept unless the turn has something better to show. After a write the turn
-   * answers from its receipts (#4355), and a cut correction leaves the finished answer standing;
-   * both are refused here with the true reason. A turn that only read keeps its unfinished text.
+   * A cut answer is kept unless the turn has something better to show. Once a call may have written,
+   * the turn answers from its receipts (#4355), and a cut correction leaves the finished answer
+   * standing; both are refused here with the true reason. A turn that only read keeps its text.
    */
   private answerCut(
     response: NormalizedResponse,
@@ -2169,7 +2170,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     const cut = assistantAnswerCut(response, modelId);
     if (
       cut !== undefined &&
-      (this.uncorrectedAnswer !== undefined || chatToolTurnMayHaveWritten(this.turnExchanges()))
+      (this.uncorrectedAnswer !== undefined || !chatToolTurnOnlyRead(this.transcriptExchanges()))
     )
       throw new ProviderOutputExhaustedError(modelId);
     return cut;
