@@ -134,9 +134,11 @@ function draftQueryMatcher(jql: string): (issue: StoredIssue) => boolean {
       Array.isArray(issue.fields.labels) && issue.fields.labels.some((label) => labels.has(label));
   const phrase = /summary ~ "\\"(.*)\\""/u.exec(jql)?.[1]?.replace(/\\(["\\])/gu, "$1");
   if (phrase !== undefined) {
-    // Jira matches a phrase on whole words: "Item 1" is not found inside "Item 12".
+    // Jira matches a phrase on whole words, in order, and indexes no punctuation between them:
+    // "Item 1" is not found inside "Item 12", and a quote in a title does not break a phrase.
+    const words = phrase.split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean);
     const whole = new RegExp(
-      `(?<![\\p{L}\\p{N}])${phrase.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\p{L}\\p{N}])`,
+      `(?<![\\p{L}\\p{N}])${words.join("[^\\p{L}\\p{N}\\p{M}]+")}(?![\\p{L}\\p{N}])`,
       "u",
     );
     return (issue) => whole.test(String(issue.fields.summary));

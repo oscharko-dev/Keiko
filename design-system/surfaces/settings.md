@@ -32,6 +32,7 @@ The generic settings study lacks model role, verification, import and authorizat
 - [ModelSettingsView.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ModelSettingsView.tsx)
 - [SettingsIssue.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsIssue.tsx)
 - [SettingsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsPanel.tsx)
+- [SettingsTabs.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsTabs.module.css)
 - [WorkspaceSnippetsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/WorkspaceSnippetsPanel.tsx)
 - [modelReadiness.ts](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/modelReadiness.ts)
 - [ModelRoleControls.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ModelRoleControls.tsx)
