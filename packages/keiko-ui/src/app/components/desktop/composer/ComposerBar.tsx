@@ -254,11 +254,14 @@ function useFocusKept(plus: RefObject<HTMLButtonElement | null>): FocusKept {
     const last = focused.current;
     if (last === null || (last.isConnected && last.closest("[hidden]") === null)) return;
     focused.current = null;
-    if (document.activeElement === document.body) plus.current?.focus();
+    // A hidden control keeps the focus until the browser takes it away; a removed one lost it.
+    const active = document.activeElement;
+    if (active === last || active === document.body) plus.current?.focus();
   });
   return {
     onFocus: (event): void => {
-      focused.current = event.target;
+      // React hands on the focus of panels the row opened; they stand outside it in the page.
+      if (event.currentTarget.contains(event.target)) focused.current = event.target;
     },
     onBlur: (event): void => {
       if (event.target.isConnected) focused.current = null;

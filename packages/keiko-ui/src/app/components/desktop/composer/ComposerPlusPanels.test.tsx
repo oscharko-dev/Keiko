@@ -51,6 +51,17 @@ async function openPlus(): Promise<HTMLElement> {
   return menu;
 }
 
+const METER = (
+  <ChatContextMeter
+    status={undefined}
+    busy={false}
+    compacting={false}
+    error={false}
+    onCompact={vi.fn()}
+    onRetry={vi.fn()}
+  />
+);
+
 describe("What the composer's plus opens", () => {
   beforeEach(() => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => rowWidth);
@@ -95,22 +106,48 @@ describe("What the composer's plus opens", () => {
 
   it("opens the context details beside the plus and returns the focus there", async () => {
     rowWidth = 80;
-    render(
-      <ComposerBar actions={1}>
-        <ChatContextMeter
-          status={undefined}
-          busy={false}
-          compacting={false}
-          error={false}
-          onCompact={vi.fn()}
-          onRetry={vi.fn()}
-        />
-      </ComposerBar>,
+    render(<ComposerBar actions={1}>{METER}</ComposerBar>);
+    await userEvent.click(
+      within(await openPlus()).getByRole("button", { name: "Conversation context" }),
     );
-    await userEvent.click(within(await openPlus()).getByRole("button", { name: "Conversation context" }));
-    expect(screen.getByRole("region", { name: "Conversation context" })).toHaveStyle({ left: "400px" });
+    expect(screen.getByRole("region", { name: "Conversation context" })).toHaveStyle({
+      left: "400px",
+    });
     await userEvent.keyboard("{Escape}");
     expect(plus()).toHaveFocus();
+  });
+
+  it("takes the focus of a ring that is hidden, not unmounted, when the row gets narrow", () => {
+    rowWidth = 900;
+    const bar = (actions: number): ReactNode => (
+      <ComposerBar actions={actions}>{METER}</ComposerBar>
+    );
+    const { rerender } = render(bar(1));
+    screen.getByRole("button", { name: /context/iu }).focus();
+    // Many fixed actions stand in for a narrow window.
+    rerender(bar(30));
+    expect(plus()).toHaveFocus();
+  });
+
+  it("leaves the focus alone when a person clicks away from a panel the row opened", async () => {
+    rowWidth = 900;
+    const page = (text: string): ReactNode => (
+      <>
+        <ComposerBar actions={1}>
+          <Connectors on={["wiki"]} />
+        </ComposerBar>
+        <p>{text}</p>
+      </>
+    );
+    const { rerender } = render(page("Transcript"));
+    await userEvent.click(screen.getByRole("button", { name: /connector/iu }));
+    within(screen.getByRole("region", { name: "Connectors" }))
+      .getByRole("switch", { name: /wiki/u })
+      .focus();
+    await userEvent.click(screen.getByText("Transcript"));
+    rerender(page("Transcript goes on"));
+    expect(screen.queryByRole("region", { name: "Connectors" })).toBeNull();
+    expect(document.body).toHaveFocus();
   });
 
   it("removes a chosen skill whose chip no longer fits the row", async () => {

@@ -223,6 +223,7 @@ test("a recording in the narrowest running task takes the room of the model's ic
     .locator("span", { hasText: /^(?:Ask for approval|Supervised workspace|Full access)$/u })
     .last();
   await expect(rights).toBeVisible();
+  expect(await rights.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   await expect(bar.getByRole("combobox")).toHaveCount(1);
   await bar.locator("[data-composer-plus]").click();
   await expect(menu).toContainText("Model");

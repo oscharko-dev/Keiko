@@ -2471,7 +2471,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   offer from the readiness read it already performs before a start: `selectableAgents` (always
   carrying `build`) is computed from the composed tool profile through `openCodeSelectableAgents`,
   and the contract validator refuses an absent, duplicated, unknown or `build`-less list. The
-  composer shows a Build | Plan switch only where that list offers `plan`, keeps it operable
+  composer offers Build and Plan in its one chip for how Keiko works, together with the run's
+  authority (design-system/components.html#composer), only where that list offers `plan`, keeps it operable
   between turns (idle, paused) and fixed while a turn runs, sends the selection with every start,
   retry and follow-up (`build` included, so a follow-up can switch back), and names the plan agent
   in the run status line and information panel. The snapshot of a run its server process started

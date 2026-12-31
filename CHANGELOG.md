@@ -22,13 +22,12 @@ described in the [release policy](docs/release/release-policy.md).
 - Editor: The status bar, the outline and the notices of the editor now appear in German when you use Keiko in German. #4963
 - Desktop: In German, Keiko now says “du” everywhere, in every window, message and command, instead of switching between “du” and “Sie”. #4867
 - Editor: The status bar counts errors and warnings in words. #4867
-
 - Coding Workbench: The controls under the input now stay in one line, also in a narrow window and while a task runs. What finds no room there moves behind the plus, which marks and names what is switched on. #5012
 - Coding Workbench: One button now says what Keiko does and what it may do, for example “Plan · Full access”, and opens both choices in one list. In a narrow window the two stand one above the other. #5012
 - Coding Workbench: Project, location and branch stand in one line above the input of a new task and make room once the task has begun; the plus brings them back. #5012
 - Coding Workbench: The thinking effort of a model is now chosen in the model list. #5012
 - Chat: The controls under the input now stay in one line at every window width, with attaching, skills and connectors behind the plus. Dictation, reading answers aloud and the speed and context readings also move there when room is short. #5012
-- Chat and Coding Workbench: In the plus menu the arrow keys now go from entry to entry. #5012
+- Chat and Coding Workbench: The arrow keys go from entry to entry in the plus menu. #5012
 
 ### Fixed
 

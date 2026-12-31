@@ -2668,13 +2668,13 @@ function ComposerContextControls({
       <AttachButton model={selectedModelCapability} onFiles={onAttachFiles} />
       {inMenu ? null : (
         <div
-          className={`cmp-model mono ui-tip ${iconOnly ? "cmp-model-compact cmp-tip-start" : (composerParts.cmpModelChip ?? "")}`}
-          data-tip={modelTip}
+          className={`cmp-model mono ${iconOnly ? "cmp-model-compact" : (composerParts.cmpModelChip ?? "")}`}
         >
           <KeikoSelect
             triggerClassName={MODEL_CHIP_SELECT_CLASS}
             value={selectValue}
             ariaLabel={modelName}
+            triggerTitle={modelTip}
             ariaDescribedBy={selectDescribedBy}
             disabled={loading}
             placeholder={status ?? t("chat.model.menuTitle")}

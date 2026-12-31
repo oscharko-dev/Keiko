@@ -3797,11 +3797,15 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
     expect(screen.queryByRole("button", { name: "Launch workflow" })).toBeNull();
 
     const modelControl = container.querySelector(".cmp-model");
-    // The chip sits at the left edge, so its tip opens to the right and is not cut off.
-    expect(modelControl).toHaveClass("cmp-model-compact", "cmp-tip-start");
+    expect(modelControl).toHaveClass("cmp-model-compact");
     // The compact chip hides the model's name, so its accessible name and tip carry it
     // (FU-1214-07.5).
-    expect(modelControl).toHaveAttribute("data-tip", "Chat model: test-chat-1");
+    // The tip is the trigger's own: one on the wrapper stays open while the trigger has the focus.
+    expect(modelControl).not.toHaveAttribute("data-tip");
+    expect(screen.getByRole("combobox", { name: "Chat model: test-chat-1" })).toHaveAttribute(
+      "title",
+      "Chat model: test-chat-1",
+    );
     expect(screen.getByRole("combobox", { name: "Chat model: test-chat-1" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send message" })).toHaveAttribute(
       "data-tip",
@@ -3825,7 +3829,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
 
     expect(screen.queryByRole("button", { name: "Launch workflow" })).toBeNull();
     expect(container.querySelector(".cmp-model")).not.toHaveClass("cmp-model-compact");
-    expect(screen.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u })).toHaveTextContent(
+    expect(screen.getByRole("combobox", { name: "Chat model: test-chat-1" })).toHaveTextContent(
       "test-chat-1",
     );
   });
