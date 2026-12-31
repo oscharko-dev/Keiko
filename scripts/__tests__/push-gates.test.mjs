@@ -125,6 +125,7 @@ describe("the shell rules SonarCloud applies", () => {
     ["shelldre:S7679", bash("f()", "{", '  echo "$1"', "}")],
     ["shelldre:S7679", bash("function f {", '  echo "$1"', "}")],
     ["shelldre:S7679", bash("f() (", '  echo "$1"', ")")],
+    ["shelldre:S7679", bash('die() { echo "error: $1" "see the log for more"; exit 1; }')],
     ["shelldre:S7688", bash("if x; then [ -f a ]; fi")],
     ["shelldre:S7688", bash("while x; do [ -f a ]; done")],
     ["shelldre:S7688", bash("{ [ -f a ]; }")],
