@@ -40,7 +40,14 @@ async function registerProject(request: APIRequestContext, name: string): Promis
   return projectPath;
 }
 
-async function openChat(page: Page, request: APIRequestContext, title: string): Promise<Locator> {
+const CHAT_GEOMETRY = { x: 64, y: 40, w: 900, h: 640 };
+
+async function openChat(
+  page: Page,
+  request: APIRequestContext,
+  title: string,
+  geometry = CHAT_GEOMETRY,
+): Promise<Locator> {
   const projectPath = await registerProject(request, "Slow gateway E2E");
   const created = await request.post("/api/chats", {
     headers: MUTATION_HEADERS,
@@ -49,17 +56,14 @@ async function openChat(page: Page, request: APIRequestContext, title: string): 
   expect(created.status()).toBe(201);
   const { chat } = (await created.json()) as { readonly chat: { id: string; title: string } };
   await page.addInitScript(
-    ({ argument: { chatId, chatTitle }, storageKeys }) => {
+    ({ argument: { chatId, chatTitle, box }, storageKeys }) => {
       window.localStorage.setItem(
         storageKeys.workspace,
         JSON.stringify([
           {
             id: "e2e-slow-gateway-chat",
             type: "chat",
-            x: 64,
-            y: 40,
-            w: 900,
-            h: 640,
+            ...box,
             z: 10,
             cfg: { chatId, title: chatTitle },
             max: false,
@@ -67,7 +71,7 @@ async function openChat(page: Page, request: APIRequestContext, title: string): 
         ]),
       );
     },
-    await workspaceStorageArgs(page, { chatId: chat.id, chatTitle: chat.title }),
+    await workspaceStorageArgs(page, { chatId: chat.id, chatTitle: chat.title, box: geometry }),
   );
   await page.goto("/");
   return page.getByRole("region", { name: `Chat — ${title}` });
@@ -340,6 +344,38 @@ test.describe("on a touch screen", () => {
     await expect(tip).toBeVisible();
     await speedButton(chat).tap();
     await expect(tip).toBeHidden();
+  });
+
+  test.describe("at phone width", () => {
+    test.use({ viewport: { width: 390, height: 700 }, isMobile: true });
+
+    // Emulated touch only; iOS Safari and Android devices are not covered by this journey.
+    test("keeps the gauge details unclipped and closes them with a tap elsewhere", async ({
+      page,
+      request,
+    }) => {
+      const chat = await openChat(page, request, "Gauge phone", { x: 0, y: 0, w: 320, h: 480 });
+      const tip = page.getByRole("tooltip");
+      await speedButton(chat).tap();
+      await expect(tip).toBeVisible();
+      // Nothing covers or cuts the details: every corner of the box hits the tooltip itself.
+      await expect
+        .poll(() =>
+          tip.evaluate((element) => {
+            const box = element.getBoundingClientRect();
+            return [
+              [box.left + 6, box.top + 6],
+              [box.right - 6, box.top + 6],
+              [box.left + 6, box.bottom - 6],
+              [box.right - 6, box.bottom - 6],
+            ].every(([x = 0, y = 0]) => element.contains(document.elementFromPoint(x, y)));
+          }),
+        )
+        .toBe(true);
+      // The details may lie over the composer; the top bar is outside the gauge and its details.
+      await page.getByRole("banner").tap({ position: { x: 4, y: 4 } });
+      await expect(tip).toBeHidden();
+    });
   });
 });
 
