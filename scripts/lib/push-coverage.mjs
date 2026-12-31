@@ -11,16 +11,21 @@ import { MEASURE } from "./affected-tests.mjs";
 export const COVERAGE_GATE = "coverage on new code (npm run check:coverage:new-code)";
 const VITEST = "node node_modules/vitest/vitest.mjs";
 
-/** The package suites reach no script: the tests that import a changed one measure it. */
+const changedScripts = (files) =>
+  files.filter((file) => file.startsWith("scripts/") && isCoverableProductSource(file));
+
+// A test that only starts a script imports nothing from it, so no selection by imports would find
+// every test that covers it: the whole scripts suite measures, as in the coverage jobs.
 export function scriptCoverageRuns(files) {
-  const scripts = files.filter(
-    (file) => file.startsWith("scripts/") && isCoverableProductSource(file),
-  );
-  if (scripts.length === 0) return [];
-  const command = `${VITEST} related --run --config vitest.coverage.scripts.config.ts ${MEASURE}`;
-  return [
-    { command: `${command} ${scripts.join(" ")}`, label: "the tests of the changed scripts" },
-  ];
+  if (changedScripts(files).length === 0) return [];
+  const command = `${VITEST} run --config vitest.coverage.scripts.config.ts ${MEASURE}`;
+  return [{ command, label: "the tests of the scripts" }];
+}
+
+/** Named under NOT RUN when new code is there and no test run of this check measures it. */
+export function coverageNotMeasured(files) {
+  if (!files.some((file) => isCoverableProductSource(file))) return undefined;
+  return "coverage on new code: not measured, this run leaves the test suites out";
 }
 
 /** A report of an earlier run would answer for code that was not measured now. */

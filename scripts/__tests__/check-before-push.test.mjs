@@ -85,6 +85,7 @@ vi.mock("../lib/workflow-scan.mjs", () => ({ workflowScan: vi.fn(() => undefined
 vi.mock("../lib/push-coverage.mjs", () => ({
   COVERAGE_GATE: "coverage on new code (npm run check:coverage:new-code)",
   coverageGate: vi.fn(() => undefined),
+  coverageNotMeasured: vi.fn(() => undefined),
   dropCoverageReports: vi.fn(),
   scriptCoverageRuns: vi.fn(() => []),
 }));
@@ -825,7 +826,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     vi.stubEnv("KEIKO_EVIDENCE_DIR", "");
     expect(await main([], root, CAPABLE)).toBe(0);
     expect(runs()).toEqual([
-      "run --config vitest.coverage.packages.config.ts packages/keiko-server/src/ --coverage --coverage.reporter=lcovonly",
+      "run --config vitest.coverage.packages.config.ts packages/keiko-server/src/ tests/ --coverage --coverage.reporter=lcovonly",
       "run --config packages/keiko-ui/vitest.coverage.config.ts --coverage --coverage.reporter=lcovonly",
     ]);
     // Their jobs set neither the base nor the folder for evidence.
@@ -904,7 +905,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     packages()("scripts/lib/sizes.mjs");
     expect(await main([], root, CAPABLE)).toBe(0);
     expect(runs()).toEqual([
-      "run --config vitest.coverage.packages.config.ts packages/keiko-cli/src/ --coverage --coverage.reporter=lcovonly",
+      "run --config vitest.coverage.packages.config.ts packages/keiko-cli/src/ tests/ --coverage --coverage.reporter=lcovonly",
     ]);
   }, 60_000);
 
@@ -915,7 +916,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       (n) => `packages/keiko-${n}/src/`,
     );
     expect(runs()).toEqual([
-      `run --config vitest.coverage.packages.config.ts ${folders.join(" ")} --coverage --coverage.reporter=lcovonly`,
+      `run --config vitest.coverage.packages.config.ts ${folders.join(" ")} tests/ --coverage --coverage.reporter=lcovonly`,
       "run --config packages/keiko-ui/vitest.coverage.config.ts --coverage --coverage.reporter=lcovonly",
     ]);
   }, 60_000);

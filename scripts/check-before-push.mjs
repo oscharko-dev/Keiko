@@ -48,6 +48,7 @@ import { codeqlChecks, workflowChecks } from "./lib/push-analysis.mjs";
 import {
   COVERAGE_GATE,
   coverageGate,
+  coverageNotMeasured,
   dropCoverageReports,
   scriptCoverageRuns,
 } from "./lib/push-coverage.mjs";
@@ -564,6 +565,15 @@ async function runMeasured(suites, base, git, { cwd, environment }) {
   return result.code === 0 ? failed : [...failed, COVERAGE_GATE];
 }
 
+/** What no step of this run could judge: missing tools, and what only another run measures. */
+function stillOpen(scanned, gates, suites, files) {
+  const coverage = suites.length === 0 ? coverageNotMeasured(files()) : undefined;
+  return {
+    unavailable: [scanned.unavailable, ...gates.unavailable].filter(Boolean),
+    unmeasured: [gates.unmeasured, coverage].filter(Boolean).join("; ") || undefined,
+  };
+}
+
 const REVIEW_RECORD = "the record of the local review";
 
 /** Red unless a review is recorded for exactly what would be pushed; it says nothing on its quality. */
@@ -924,9 +934,9 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   const unchecked = readingTestsUnchecked(tests.reading.length + tests.marked.length);
   const expected = [tests.reading, tests.marked, tests.others].some((files) => files.length > 0);
   const { leftOut } = planned;
-  const unavailable = [scanned.unavailable, ...gates.unavailable].filter(Boolean);
   const found = { leftOut, unchecked, expected, affected, untested, elsewhere };
-  return conclude(failed, { ...gates, ...found, unavailable });
+  const open = stillOpen(scanned, gates, suites, () => changedFiles(git, base));
+  return conclude(failed, { ...gates, ...found, ...open });
 }
 
 if (startedDirectly(import.meta.url)) {

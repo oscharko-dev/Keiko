@@ -5,7 +5,12 @@ import { dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { coverageGate, dropCoverageReports, scriptCoverageRuns } from "../lib/push-coverage.mjs";
+import {
+  coverageGate,
+  coverageNotMeasured,
+  dropCoverageReports,
+  scriptCoverageRuns,
+} from "../lib/push-coverage.mjs";
 
 const UI = "packages/keiko-ui/coverage/lcov.info";
 const PAGE = "packages/keiko-ui/src/app/page.ts";
@@ -69,11 +74,15 @@ describe("the reports and the script runs", () => {
     expect(existsSync(join(root, UI))).toBe(false);
   });
 
-  it("measures changed scripts with the tests that import them, and nothing else", () => {
+  it("measures changed scripts with the whole scripts suite, and nothing else", () => {
     expect(scriptCoverageRuns(["README.md", "scripts/__tests__/a.test.mjs", PAGE])).toEqual([]);
     const [run] = scriptCoverageRuns(["scripts/lib/a.mjs", PAGE]);
-    expect(run.command).toContain("related --run --config vitest.coverage.scripts.config.ts");
+    expect(run.command).toContain("run --config vitest.coverage.scripts.config.ts");
     expect(run.command).toContain("--coverage.reporter=lcovonly");
-    expect(run.command.endsWith(" scripts/lib/a.mjs")).toBe(true);
+  });
+
+  it("names new code that no run measures, and stays quiet without any", () => {
+    expect(coverageNotMeasured(["README.md"])).toBeUndefined();
+    expect(coverageNotMeasured([PAGE])).toContain("not measured");
   });
 });
