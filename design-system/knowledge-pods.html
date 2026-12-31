@@ -1611,6 +1611,41 @@
               the page shows the calm hint “Activate a search model to process documents” with one
               action to Settings › Models.
             </p>
+            <div
+              class="kp-win kp-win--narrow mock"
+              lang="en"
+              id="mock-broad"
+              style="margin-top: 22px"
+            >
+              <div class="kp-body">
+                <section class="c-msg c-msg--hint c-msg--compact" aria-labelledby="broad-title">
+                  <span class="c-msg-ico" aria-hidden="true"
+                    ><span class="ico" data-licon="folder" data-size="16"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <p class="c-msg-tt" id="broad-title" data-copy="broad.t">
+                      “Documents” holds a great many files
+                    </p>
+                    <p class="c-msg-tx" data-copy="broad.tx">
+                      With all its subfolders that is 12,480 files. Should the whole folder go into
+                      this pod? For a few documents, choose a smaller folder or single files
+                      instead.
+                    </p>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--ghost" data-copy="act.cancel">
+                        Cancel</button
+                      ><button class="c-btn c-btn--sm c-btn--ghost" data-copy="broad.add">
+                        Add this folder
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+            <p class="kp-cap">
+              <b>The broad-folder question</b> · a neutral hint in the add area, never red. Cancel
+              takes the focus, so Return never adds a whole folder by accident.
+            </p>
           </div>
         </div>
       </section>
@@ -1860,6 +1895,22 @@
                   ></span>
                   <div>
                     <div class="kp-name" data-copy="lr.pod">Annual reports</div>
+                    <div class="kp-meta" data-copy="lr.row.partsm">
+                      4 of 5 processed · 1 not processed by the search model
+                    </div>
+                  </div>
+                  <span class="kp-st kp-st--warn"
+                    ><span class="ico" data-licon="alert" data-size="14"></span
+                    ><span data-copy="st.partial">Partly read</span></span
+                  >
+                  <button class="c-btn c-btn--sm" data-copy="act.show">Show</button>
+                </div>
+                <div class="kp-row kp-row--lr">
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                  ></span>
+                  <div>
+                    <div class="kp-name" data-copy="lr.pod">Annual reports</div>
                     <div class="kp-meta" data-copy="lr.row.fail">
                       Stopped: the search model could not process this pod
                     </div>
@@ -1903,10 +1954,10 @@
             </div>
           </div>
           <p class="kp-cap">
-            <b>The run over time</b> · the same row in its seven moments. Waiting on a slow search
-            model is a calm wait, never a failure, while the connection lives. Paused and
-            Interrupted keep their place and offer Continue. Red appears only when the run has
-            stopped and cannot go on by itself.
+            <b>The run over time</b> · the same row in its moments. Waiting on a slow search model
+            is a calm wait, never a failure, while the connection lives. Paused and Interrupted keep
+            their place and offer Continue. Red appears only when the run has stopped and cannot go
+            on by itself.
           </p>
         </div>
       </section>
@@ -2082,6 +2133,32 @@
           folder is fixed with Choose folder again.
         </p>
 
+        <div class="kp-win mock" lang="en" id="mock-partly-search" style="margin-top: 22px">
+          <div class="kp-body">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt" data-copy="hint.sm.tt">
+                  The search model did not process 1 document
+                </div>
+                <div class="c-msg-tx" data-copy="hint.sm.tx">
+                  The files themselves are fine and the other documents answer normally. Try again
+                  once the search model answers.
+                </div>
+                <div class="c-msg-act">
+                  <button class="c-btn c-btn--sm" data-copy="act.retry">Try again</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="kp-cap">
+          <b>Partly read, search model</b> · the files are fine, so the hint names the search model
+          instead of an unreadable file. It is amber and offers Try again.
+        </p>
+
         <div
           class="kp-win mock"
           id="mock-tech"
@@ -2150,7 +2227,7 @@
       <section class="sec" id="states">
         <div class="sec-head">
           <div class="num">06 — STATES</div>
-          <h2>Eight states, one action each</h2>
+          <h2>One state per pod, at most one row action</h2>
           <p>
             A closed set. Each maps to one level of the severity map, one glyph and one row action.
             The product computes the state once, from the pod's lifecycle and health, and every
@@ -2158,7 +2235,7 @@
           </p>
         </div>
         <div class="card" style="padding: 6px 18px">
-          <section class="kp-scroll" tabindex="0" aria-label="Eight states, one action each table">
+          <section class="kp-scroll" tabindex="0" aria-label="Pod states table">
             <table class="kp-rules" style="width: 100%">
               <thead>
                 <tr>
@@ -2195,11 +2272,38 @@
                 <tr>
                   <td>Partly read / Teilweise eingelesen</td>
                   <td>warn · <code>alert</code></td>
-                  <td>Use in chat (hint on the page)</td>
-                  <td>Some files could not be read; the rest answers.</td>
+                  <td>Show</td>
+                  <td>
+                    Some files could not be read, or the search model did not process them; the rest
+                    answers. The pod page says which, offers Try again and keeps Use in chat.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Process again / Neu einlesen</td>
+                  <td>Paused / Angehalten</td>
+                  <td>hint · <code>pause</code></td>
+                  <td>Continue</td>
+                  <td>A person paused the run; the saved place is kept.</td>
+                </tr>
+                <tr>
+                  <td>Interrupted / Unterbrochen</td>
+                  <td>warn · <code>alert</code></td>
+                  <td>Continue</td>
+                  <td>Keiko was closed while the pod was being read in.</td>
+                </tr>
+                <tr>
+                  <td>Connected / Verbunden</td>
+                  <td>ok · <code>success</code></td>
+                  <td>Use in chat</td>
+                  <td>A Jira or GitHub pod whose connection works; it is read live.</td>
+                </tr>
+                <tr>
+                  <td>Deleting / Wird gelöscht</td>
+                  <td>hint · <code>clock</code></td>
+                  <td>None</td>
+                  <td>A confirmed delete is running; the row's controls are inactive.</td>
+                </tr>
+                <tr>
+                  <td>Needs processing / Neu einlesen nötig</td>
                   <td>warn · <code>alert</code></td>
                   <td>Process now</td>
                   <td>
@@ -3069,8 +3173,8 @@
                 <tr>
                   <td class="old">Row menu: Details, Disconnect</td>
                   <td>
-                    Click the row = open; ⋯ Open, Rename, Add documents, Process changes, Add to
-                    collection
+                    Click the row = open; ⋯ Open, Place on canvas, Remove documents from pod.
+                    Rename, Add documents and Process changes are on the pod page.
                   </td>
                 </tr>
                 <tr>
@@ -3245,6 +3349,7 @@
             "lr.row.int": "Keiko wurde beendet · Fortschritt gespeichert",
             "lr.st.int": "Unterbrochen",
             "lr.row.part": "4 von 5 eingelesen · 1 Dokument nicht lesbar",
+            "lr.row.partsm": "4 von 5 eingelesen · 1 vom Suchmodell nicht verarbeitet",
             "lr.row.fail": "Gestoppt: Das Suchmodell konnte diesen Pod nicht verarbeiten",
             "lr.row.ready": "5 Dokumente · eingelesen in 47 Min.",
             "lr.rail":
@@ -3328,6 +3433,13 @@
             "hint.unread.tt": "2 Dokumente konnten nicht gelesen werden",
             "hint.unread.tx":
               "Scan_2019.pdf ist ein Bild ohne Text. Konditionen_alt.xls ist passwortgeschützt. Die übrigen Dokumente antworten normal.",
+            "hint.sm.tt": "Das Suchmodell hat 1 Dokument nicht verarbeitet",
+            "hint.sm.tx":
+              "Die Dateien selbst sind in Ordnung, die übrigen Dokumente antworten normal. Versuche es erneut, sobald das Suchmodell antwortet.",
+            "broad.t": "„Dokumente“ enthält sehr viele Dateien",
+            "broad.tx":
+              "Mit allen Unterordnern sind das 12.480 Dateien. Soll der ganze Ordner in diesen Pod? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
+            "broad.add": "Ordner hinzufügen",
             "sec.docs": "Dokumente",
             "sec.docs.d":
               "Keiko antwortet aus diesen Ordnern und Dateien. Dateien geändert? Wähle ⋯ › Änderungen einlesen.",
