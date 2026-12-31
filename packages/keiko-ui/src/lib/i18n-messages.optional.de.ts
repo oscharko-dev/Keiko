@@ -4146,6 +4146,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.notice.renameUnavailable": "Umbenennen ist für diese Datei nicht verfügbar.",
   "editor.notice.renamePlaceCursor": "Setze die Einfügemarke auf ein Symbol, um es umzubenennen.",
   "editor.notice.noAnswer": "Keiko hat nicht geantwortet. Versuche es noch einmal.",
+  "editor.notice.actionFailed": "Die Aktion wurde nicht abgeschlossen. Versuche es noch einmal.",
   "editor.notice.renameFailed": "Umbenennen fehlgeschlagen.",
   "editor.notice.formatUnavailable": "Formatieren ist für diese Datei nicht verfügbar.",
   "editor.notice.saveNoFile": "Es ist keine Datei zum Speichern geöffnet.",

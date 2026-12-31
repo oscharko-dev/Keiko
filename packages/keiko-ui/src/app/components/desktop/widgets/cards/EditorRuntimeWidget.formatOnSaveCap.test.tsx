@@ -239,6 +239,16 @@ describe("EditorRuntimeWidget format-on-save result cap", () => {
     },
   );
 
+  it("does not call an answered failure a lost connection", async () => {
+    vi.mocked(requestEditorFormatting).mockRejectedValue(new Error("Unreadable answer"));
+
+    await editAndSave();
+
+    await waitFor(() => {
+      expect(surface.props?.saveError).toContain("The action was not completed. Try again.");
+    });
+  });
+
   it("writes a complete reformat that reports itself uncapped", async () => {
     vi.mocked(requestEditorFormatting).mockResolvedValue({
       edits: [REFORMAT_EDIT],

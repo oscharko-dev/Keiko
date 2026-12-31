@@ -97,7 +97,8 @@ function withoutOperation(
 }
 
 // "Not a repository" is an answer. A read that could not be made is none, so its notice stays. The
-// gutter and blame reads name no reason: unavailable always means that nothing was read.
+// gutter and blame reads name no reason, so theirs counts as not made; the status read names the
+// folder that stopped being a repository.
 function readFailed(result: GitReadAnswer | null): boolean {
   if (result === null) return true;
   return !result.available && (result.reason === undefined || isFailedGitRead(result.reason));

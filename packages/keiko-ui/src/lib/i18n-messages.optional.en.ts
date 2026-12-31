@@ -3930,6 +3930,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "editor.notice.renameUnavailable": "Rename is unavailable for this file.",
   "editor.notice.renamePlaceCursor": "Place the cursor on a symbol to rename.",
   "editor.notice.noAnswer": "Keiko did not answer. Try again.",
+  "editor.notice.actionFailed": "The action was not completed. Try again.",
   "editor.notice.renameFailed": "Rename failed.",
   "editor.notice.formatUnavailable": "Formatting is unavailable for this file.",
   "editor.notice.saveNoFile": "No file open to save.",
