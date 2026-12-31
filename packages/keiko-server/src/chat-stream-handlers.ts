@@ -123,6 +123,7 @@ import {
   type DesktopChatExecutionAdmission,
   activeGitChangeScope,
 } from "./chat-handlers.js";
+import { unhandledFailure } from "./route-error.js";
 import { CHAT_TURN_WAIT_CANCELLED, runSerializedChatTurn } from "./chat-turn-serializer.js";
 import { holdQueuedChatStream, type QueuedStreamHold } from "./chat-stream-queue.js";
 import { createRequestCancellation, isDetachedRequestResponse } from "./request-cancellation.js";
@@ -434,7 +435,8 @@ function errorEvent(
     // call is reused purely for its redacted code/message mapping (#154), not as a second response.
     result = desktopChatErrorResult(error, deps, correlationId, false);
   } catch {
-    return withId({ code: "INTERNAL", message: "An unexpected error occurred." });
+    const { code, message } = unhandledFailure(error);
+    return withId({ code, message });
   }
   const body = result.body as { error?: { code?: string; message?: string } };
   return withId({

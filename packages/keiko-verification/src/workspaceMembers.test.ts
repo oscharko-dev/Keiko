@@ -5,7 +5,11 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
-import { workspaceMemberRoots, type WorkspaceMemberLimits } from "./workspaceMembers.js";
+import {
+  isWorkspaceMember,
+  workspaceMemberRoots,
+  type WorkspaceMemberLimits,
+} from "./workspaceMembers.js";
 
 const roots: string[] = [];
 
@@ -122,6 +126,22 @@ describe("workspaceMemberRoots", () => {
     expect(members(root, ["packages/*"], { maxFolders: 10, maxEntries: 2 })).toBeUndefined();
     expect(members(root, ["packages/*"], { maxFolders: 5, maxEntries: 3 })).toEqual(
       new Set(["packages/a", "packages/b", "packages/c"]),
+    );
+  });
+});
+
+describe("isWorkspaceMember", () => {
+  it.each([
+    { patterns: ["packages/*"], named: true },
+    { patterns: ["apps/*"], named: false },
+    { patterns: ["packages/*", "!packages/a"], named: false },
+    { patterns: ["packages/*", "!packages/b"], named: true },
+    { patterns: ["packages/*", "!packages/*", "packages/a"], named: true },
+    { patterns: ["packages/*", "!packages/{a,b}"], named: undefined },
+  ])("reads $patterns in their order", ({ patterns, named }) => {
+    const root = workspace("packages/a", "packages/b", "apps/web");
+    expect(isWorkspaceMember(root, patterns, join(root, "packages/a"), nodeWorkspaceFs)).toBe(
+      named,
     );
   });
 });

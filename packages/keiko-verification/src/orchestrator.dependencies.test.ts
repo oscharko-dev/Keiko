@@ -194,8 +194,18 @@ describe("runVerification — dependency bootstrap integration (ADR-0043 D17)", 
       at: "packages/ui",
     },
     {
-      name: "a folder a negated pattern may remove installs in itself",
+      name: "a folder a negated pattern takes out installs in itself",
       workspaces: ["packages/*", "!packages/ui"],
+      at: "packages/ui",
+    },
+    {
+      name: "a negated pattern for another folder keeps the member at the workspace root",
+      workspaces: ["packages/*", "!packages/legacy"],
+      at: ".",
+    },
+    {
+      name: "a list Keiko cannot resolve leaves the install in the member's folder",
+      workspaces: ["packages/{ui,web}"],
       at: "packages/ui",
     },
   ])("$name", async ({ workspaces, at }) => {

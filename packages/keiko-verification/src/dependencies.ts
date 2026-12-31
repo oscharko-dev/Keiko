@@ -78,7 +78,11 @@ import {
   writeRegistryEgressUserconfig,
   type RegistryEgressUserconfig,
 } from "./registryEgressUserconfig.js";
-import { workspaceMemberCandidates, workspaceMemberRoots } from "./workspaceMembers.js";
+import {
+  isWorkspaceMember,
+  workspaceMemberCandidates,
+  workspaceMemberRoots,
+} from "./workspaceMembers.js";
 
 // Only `npm install` with lifecycle scripts disabled; the argument vector is fixed by this module
 // and never model-supplied, so the rule is a second, independent statement of the same invariant.
@@ -892,12 +896,16 @@ function installedTreeCurrent(
   return treeNewerThanInputs(root, fs) && completedInstallCurrent(root, fs, target);
 }
 
-// npm's own currency heuristic: its hidden lockfile was written after the manifest and lockfiles.
+// npm's own currency heuristic: its hidden lockfile was written after the manifest, the lockfiles and
+// the manifest of every workspace member, whose dependencies live in the same tree.
 function treeNewerThanInputs(root: string, fs: WorkspaceFs): boolean {
   const installed = optionalInspectionStat(fs, join(root, INSTALLED_TREE_MARKER))?.mtimeMs;
   if (installed === undefined) return false;
-  const inputs = [MANIFEST, ...LOCKFILES]
-    .map((name) => optionalInspectionStat(fs, join(root, name))?.mtimeMs)
+  const inputs = [
+    ...[MANIFEST, ...LOCKFILES].map((name) => join(root, name)),
+    ...memberFolders(root, fs).map((member) => join(member, MANIFEST)),
+  ]
+    .map((path) => optionalInspectionStat(fs, path)?.mtimeMs)
     .filter((mtime): mtime is number => mtime !== undefined);
   return inputs.every((mtime) => mtime <= installed);
 }
@@ -942,14 +950,15 @@ function assertInstallDirectory(root: string, fs: WorkspaceFs): void {
     throw new InstallInspectionError("DEPENDENCY_TREE_DIRECTORY_UNSAFE");
 }
 
+function memberFolders(root: string, fs: WorkspaceFs): readonly string[] {
+  const manifest = readManifest(root, fs);
+  if (typeof manifest !== "object" || !workspacesContained(manifest.workspaces)) return [];
+  return workspaceMemberRoots(root, manifest.workspaces, fs) ?? [];
+}
+
 // A workspace root often declares nothing itself; npm still installs what its members declare.
-function membersDeclareDependencies(
-  root: string,
-  manifest: Readonly<Record<string, unknown>>,
-  fs: WorkspaceFs,
-): boolean {
-  if (!workspacesContained(manifest.workspaces)) return false;
-  return (workspaceMemberRoots(root, manifest.workspaces, fs) ?? []).some((member) => {
+function membersDeclareDependencies(root: string, fs: WorkspaceFs): boolean {
+  return memberFolders(root, fs).some((member) => {
     const declared = readManifest(member, fs);
     return typeof declared === "object" && declaredDependencyCount(declared) > 0;
   });
@@ -958,8 +967,7 @@ function membersDeclareDependencies(
 /**
  * Where npm installs what the package in `packageDir` needs: at the nearest folder above it, up to
  * the workspace root, whose `workspaces` name it, because npm keeps one tree for all members there;
- * otherwise in the package folder itself. A list with a negated pattern may leave the package out,
- * which the member search does not decide, so it does not move the install.
+ * otherwise in the package folder itself. A list Keiko cannot resolve does not move the install.
  */
 export function npmInstallRoot(workspaceRoot: string, packageDir: string, fs: WorkspaceFs): string {
   const packageRoot = join(workspaceRoot, packageDir);
@@ -969,16 +977,15 @@ export function npmInstallRoot(workspaceRoot: string, packageDir: string, fs: Wo
   while (folder !== ".") {
     folder = posix.dirname(folder);
     const root = join(workspaceRoot, folder);
-    if (workspaceMembersOf(root, fs).includes(target)) return root;
+    if (workspaceNames(root, target, fs)) return root;
   }
   return packageRoot;
 }
 
-function workspaceMembersOf(root: string, fs: WorkspaceFs): readonly string[] {
+function workspaceNames(root: string, member: string, fs: WorkspaceFs): boolean {
   const manifest = readManifest(root, fs);
-  if (typeof manifest !== "object" || !workspacesContained(manifest.workspaces)) return [];
-  if (manifest.workspaces.some((pattern) => pattern.startsWith("!"))) return [];
-  return workspaceMemberRoots(root, manifest.workspaces, fs) ?? [];
+  if (typeof manifest !== "object" || !workspacesContained(manifest.workspaces)) return false;
+  return isWorkspaceMember(root, manifest.workspaces, member, fs) === true;
 }
 
 function realPathOrUndefined(path: string, fs: WorkspaceFs): string | undefined {
@@ -1008,7 +1015,7 @@ export function planDependencyBootstrap(
   if (manifest === "unreadable") {
     return { kind: "refused", reason: "manifest-unreadable", lockfile };
   }
-  if (declaredDependencyCount(manifest) === 0 && !membersDeclareDependencies(root, manifest, fs)) {
+  if (declaredDependencyCount(manifest) === 0 && !membersDeclareDependencies(root, fs)) {
     return { kind: "none" };
   }
   const refusal =

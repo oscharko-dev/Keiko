@@ -5573,6 +5573,29 @@ describe("desktop chat SSE streaming handler", () => {
     expect(JSON.stringify(persisted)).not.toContain("The model returned an empty response.");
   });
 
+  it("names a full disk that a running answer meets instead of an unexpected error", async () => {
+    const chatId = seedChat();
+    const model: ModelPort = {
+      call: () => Promise.resolve(normalizedResponse("x")),
+      async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+        yield { type: "delta", token: "partial" };
+        await Promise.resolve();
+        throw Object.assign(new Error("database or disk is full"), { errcode: 13 });
+      },
+    };
+    const res = captureRes();
+    const ctx = routeContext(
+      makeReq({ chatId, projectPath: projectDir, modelId: CHAT_MODEL, content: "hello" }),
+      res.res,
+    );
+    await handleSendDesktopChatStream(ctx, deps(model));
+    const error = parseSse(res.writes).find((record) => record.event === "error");
+    expect(error?.data).toMatchObject({
+      code: "STORAGE_FULL",
+      message: "The disk of this computer is full. Free some space, then try again.",
+    });
+  });
+
   it("RB-6: an unexpected mid-stream throw emits INTERNAL with body-free diagnostics", async () => {
     // GEN-OBS-DIAGNOSTICS-602 + STATUS-403: before RB-6 an unexpected (non-gateway) mid-stream throw
     // was silently relabelled GATEWAY_ERROR — falsely blaming the provider — and the cause was

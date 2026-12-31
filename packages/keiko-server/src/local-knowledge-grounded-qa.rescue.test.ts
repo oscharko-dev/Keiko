@@ -4982,6 +4982,11 @@ describe("mapGroundedAskError", () => {
     { slug: "gateway", cause: new TransportError("private-cause-canary"), status: 503 },
     { slug: "unexpected", cause: new Error("private-cause-canary"), status: 500 },
     {
+      slug: "full-disk",
+      cause: Object.assign(new Error("private-cause-canary"), { code: "ENOSPC" }),
+      status: 507,
+    },
+    {
       slug: "attempt-admission",
       cause: new CallerAttemptAdmissionError("private-cause-canary"),
       status: 403,

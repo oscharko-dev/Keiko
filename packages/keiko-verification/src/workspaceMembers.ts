@@ -82,6 +82,26 @@ export function workspaceMemberRoots(
   return members === undefined ? undefined : [...new Set(members.map((member) => member.root))];
 }
 
+/**
+ * Whether the list names the canonical folder `member`. The patterns are read in their order, so a
+ * negated one takes the folder out and a later one brings it back. Undefined when a pattern cannot
+ * be resolved.
+ */
+export function isWorkspaceMember(
+  root: string,
+  patterns: readonly string[],
+  member: string,
+  fs: WorkspaceFs,
+): boolean | undefined {
+  let named = false;
+  for (const pattern of patterns) {
+    const folders = workspaceMemberRoots(root, [pattern.replace(NEGATION, "")], fs);
+    if (folders === undefined) return undefined;
+    if (folders.includes(member)) named = parsePattern(pattern).kind !== "removes";
+  }
+  return named;
+}
+
 export function workspaceMemberCandidates(
   root: string,
   patterns: readonly string[],

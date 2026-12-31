@@ -229,9 +229,9 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   private rootExit: { readonly code: number | null } | undefined;
   private proof: Promise<boolean> | undefined;
   private rootOnly = false;
-  /** The last list showed a process that may be the run's although no list linked it to the run. */
   /** The last list still showed the run's own root. */
   private rootListed = false;
+  /** The last list showed a process that may be the run's although no list linked it to the run. */
   private unlinkedSeen = false;
 
   public get rootExitWithoutTable(): boolean {

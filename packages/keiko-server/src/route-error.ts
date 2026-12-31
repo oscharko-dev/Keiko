@@ -50,3 +50,12 @@ export function unhandledFailure(error: unknown): {
       }
     : { status: 500, code: "INTERNAL", message: "An unexpected error occurred." };
 }
+
+/** The answer for a full disk where a route maps its own failures; undefined for any other one. */
+export function storageFullResult(
+  error: unknown,
+  correlationId?: string,
+): { readonly status: 507; readonly body: ApiError } | undefined {
+  const { status, code, message } = unhandledFailure(error);
+  return status === 507 ? { status, body: errorBody(code, message, correlationId) } : undefined;
+}

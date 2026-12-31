@@ -164,6 +164,7 @@ import {
   type ServerDiagnosticSink,
 } from "./diagnostics-log.js";
 import { type RouteResult, errorBody } from "./routes.js";
+import { storageFullResult } from "./route-error.js";
 import { assertUsableAssistantContent } from "./assistant-response.js";
 import { buildStoredPreviewCitations } from "./local-knowledge-preview-authority.js";
 import {
@@ -3728,6 +3729,8 @@ export function mapGroundedAskError(
     const message = redact(error.message, currentRedactionSecrets(deps));
     return { status, body: errorBody(error.code, message, correlationId) };
   }
+  const full = storageFullResult(error, correlationId);
+  if (full !== undefined) return full;
   // Issue #154 (GAP-B) — this catch-all surfaces an arbitrary dynamic error message (a gateway
   // failure during the scoped answer can echo a provider endpoint or token). Scrub it through the
   // same redactor the content path uses before it reaches the wire; the fixed fallback is static.

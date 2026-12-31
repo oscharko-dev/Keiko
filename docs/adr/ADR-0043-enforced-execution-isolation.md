@@ -1109,7 +1109,7 @@ cannot be enumerated cannot be checked, so a pattern that uses glob syntax other
 that reaches a folder a symbolic link places outside the workspace, or whose search passes its
 bounds refuses the bootstrap (`refused`, `workspaces-unresolved`).
 A check of one member installs at the root whose `workspaces` name it, where npm keeps the one tree
-of all members; a root that declares nothing itself still installs what its members declare.
+of all members, as long as the list can be resolved; otherwise it stays in the member's folder; a root that declares nothing itself still installs what its members declare.
 Each entry of `package-lock.json`, `npm-shrinkwrap.json` and npm's hidden lockfile of the installed
 tree must be the workspace itself, a folder or link inside it, a package bundled in its parent's
 tarball, or a package fetched from the approved registry's origin, or over HTTPS from npm's public

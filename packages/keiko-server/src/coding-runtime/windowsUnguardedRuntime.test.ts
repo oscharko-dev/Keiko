@@ -3385,7 +3385,7 @@ describe("the unguarded tree's root exit", () => {
       await expect(reconcile()).resolves.toEqual({ status: "recovery-required" });
       os.setListing(() => os.table);
       await expect(reconcile()).resolves.toEqual({ status: "recovery-required" });
-      expectReapReceipt(setup.activityLog, "unproven");
+      expectReapReceipt(setup.activityLog, "unproven", "root-unidentified");
       expect(os.child().stopRoot).not.toHaveBeenCalled();
       expect(os.killed).toEqual([]);
     },

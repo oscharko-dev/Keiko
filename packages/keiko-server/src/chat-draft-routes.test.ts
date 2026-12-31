@@ -216,7 +216,7 @@ describe("private chat draft routes", () => {
     expect((await handleReadChatDraft(context(cookie, "missing"), deps)).status).toBe(404);
   });
 
-  it("records a save a full disk refused with the status the person gets", async () => {
+  it("records a draft request a full disk refused with the status the person gets", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "debug" }));
     const { deps, cookie, chatId } = fixture();

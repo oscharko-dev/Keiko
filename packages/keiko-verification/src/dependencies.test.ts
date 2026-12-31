@@ -2344,6 +2344,24 @@ describe("dependency bootstrap for the run's own shell", () => {
     });
   }
 
+  it("installs again once a workspace member's manifest is newer than the shell's tree", () => {
+    const root = installedTargetFixture();
+    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as object;
+    writeManifest(root, { ...manifest, workspaces: ["packages/*"] });
+    const member = join(root, "packages", "ui", "package.json");
+    mkdirSync(join(root, "packages", "ui"), { recursive: true });
+    writeFileSync(member, JSON.stringify({ name: "ui" }));
+    const at = (path: string, seconds: number): void => {
+      utimesSync(path, seconds, seconds);
+    };
+    at(join(root, "package.json"), 1_000);
+    at(member, 1_000);
+    at(join(root, "node_modules", ".package-lock.json"), 2_000);
+    expect(shellPlan(root)).toMatchObject({ kind: "foreign-tree" });
+    at(member, 3_000);
+    expect(shellPlan(root)).toMatchObject({ kind: "install" });
+  });
+
   it("leaves a tree it did not install alone, in a summary the contract admits", async () => {
     const root = installedTargetFixture();
     const plan = planDependencyBootstrap(
