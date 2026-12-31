@@ -52,6 +52,7 @@ import {
   resolveCliControlStateDir,
 } from "./cli-control-state.js";
 import type { CliIo } from "./runner.js";
+import { keepPackageManifestMark, parsePackageManifestJson } from "./package-manifest-json.js";
 import { LauncherError } from "./launcher-platforms.js";
 import { safeForTerminal } from "./terminal-text.js";
 import { prepareLauncherShortcutRemoval } from "./launcher.js";
@@ -458,7 +459,7 @@ function prepareScriptsStep(opts: UninstallOptions): PreparedScriptsStep {
   }
   let pkg: unknown;
   try {
-    pkg = JSON.parse(raw);
+    pkg = parsePackageManifestJson(raw);
   } catch (error) {
     throw new UninstallPackageParseError(opts.packagePath, { cause: error });
   }
@@ -470,7 +471,10 @@ function prepareScriptsStep(opts: UninstallOptions): PreparedScriptsStep {
   return {
     kind: "ready",
     packagePath: opts.packagePath,
-    content: stringifyPackageJson({ ...pkg, scripts: plan.next }, detectPackageJsonIndent(raw)),
+    content: keepPackageManifestMark(
+      raw,
+      stringifyPackageJson({ ...pkg, scripts: plan.next }, detectPackageJsonIndent(raw)),
+    ),
     removeNames: plan.removeNames,
     retainNames: plan.retainNames,
   };

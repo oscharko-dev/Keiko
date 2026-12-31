@@ -703,6 +703,18 @@ describe("runUninstallCli — apply", () => {
     expect(readScripts(pkg)["keiko:start"]).toBe(KEIKO_START_SCRIPT);
   });
 
+  it("prunes the scripts of a manifest with a byte order mark and keeps the mark", async () => {
+    const root = makeRoot();
+    const pkg = seedPackageJson(root);
+    writeFileSync(pkg, `\uFEFF${readFileSync(pkg, "utf8")}`, "utf8");
+    await expect(
+      runUninstallCli(["--scripts"], makeIo().io, {}, { cwd: root, homedir: () => root }),
+    ).resolves.toBe(0);
+    const written = readFileSync(pkg, "utf8");
+    expect(written.startsWith("\uFEFF{")).toBe(true);
+    expect(written).not.toContain("keiko:start");
+  });
+
   it("keeps a customized keiko:start script", async () => {
     const root = makeRoot();
     const pkg = seedPackageJson(root, { "keiko:start": "my custom start" });
