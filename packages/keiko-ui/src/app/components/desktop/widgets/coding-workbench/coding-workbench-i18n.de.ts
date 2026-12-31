@@ -53,12 +53,13 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.paused": "{label} · pausiert",
   "codingWorkbench.schedules.done": "{label} · erledigt",
   "codingWorkbench.schedules.removed": "{label} · durch das Laufzeit-Update entfernt",
-  "codingWorkbench.schedules.hold.run-active": "Wartet, bis die Aufgabe wieder frei ist.",
+  "codingWorkbench.schedules.hold.run-active": "Wartet, bis ein Start möglich ist.",
   "codingWorkbench.schedules.hold.workspace-inactive": "Wartet auf den Workspace dieser Aufgabe.",
   "codingWorkbench.schedules.hold.retrying": "Keiko versucht es gleich erneut.",
   "codingWorkbench.schedules.hold.unprotected-choice":
     "Wartet auf die Sandbox. Starte einen Lauf und entscheide, ob Keiko ohne sie fortfahren darf.",
-  "codingWorkbench.schedules.wait.run-active": "{label} · fällig, wartet, bis die Aufgabe frei ist",
+  "codingWorkbench.schedules.wait.run-active":
+    "{label} · fällig, wartet, bis ein Start möglich ist",
   "codingWorkbench.schedules.wait.workspace-inactive":
     "{label} · fällig, wartet auf den Workspace dieser Aufgabe",
   "codingWorkbench.schedules.wait.retrying": "{label} · fällig, versucht es gleich erneut",
