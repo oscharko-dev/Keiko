@@ -70,20 +70,25 @@ export interface WindowsRunStatePorts {
   readonly signal: AbortSignal;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly activityLog?: ServerLogSink | undefined;
+  /** The run or command all lines belong to; absent for the startup sweep. */
+  readonly correlationId?: string | undefined;
+}
+
+function correlationOf({ correlationId }: WindowsRunStatePorts): string {
+  return correlationId === undefined
+    ? UNKNOWN_CORRELATION_ID
+    : correlationIdOrUnknown(correlationId);
 }
 
 function recordBase(
   ports: WindowsRunStatePorts,
-  runId: string | undefined,
   outcome: (typeof BASE_OUTCOMES)[number],
   passedOverCount = 0,
 ): void {
-  const correlationId =
-    runId === undefined ? UNKNOWN_CORRELATION_ID : correlationIdOrUnknown(runId);
   (ports.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       RUN_STATE_BASE_OPERATION,
-      { level: "info", correlationId },
+      { level: "info", correlationId: correlationOf(ports) },
       { outcome, passedOverCount },
     ),
   );
@@ -226,7 +231,7 @@ function vacant(base: string): boolean {
   return true;
 }
 
-async function allocateBase(place: Place): Promise<string> {
+async function allocateBase(place: Place, ports: WindowsRunStatePorts): Promise<string> {
   const { parent, custody, bases } = place;
   if (!directory(parent)) mkdirSync(parent, { mode: 0o700 });
   // An empty one may come from a start that stopped before it was made private.
@@ -239,15 +244,15 @@ async function allocateBase(place: Place): Promise<string> {
   await custody.protect(staged);
   await custody.inspect(parent, staged);
   writeFileSync(join(staged, ownerName(place)), "", { flag: "wx", mode: 0o600 });
-  moveFolder(staged, base);
+  moveFolder(staged, base, ports);
   return base;
 }
 
 // A virus scanner or the search indexer may hold a folder that was just written, for moments.
-function moveFolder(from: string, to: string): void {
+function moveFolder(from: string, to: string, ports: WindowsRunStatePorts): void {
   try {
     atomicPublishTreeSwap(from, to, {
-      securityLogSink: processServerLogSinkFor(UNKNOWN_CORRELATION_ID),
+      securityLogSink: processServerLogSinkFor(correlationOf(ports)),
     });
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
@@ -273,22 +278,18 @@ function inTurn<Result>(signal: AbortSignal, work: () => Promise<Result>): Promi
   return raceAbort(result, signal);
 }
 
-async function chooseBase(
-  local: string,
-  runId: string,
-  ports: WindowsRunStatePorts,
-): Promise<string> {
-  const custody = await prepareWindowsRunStateCustody(ports.signal, runId);
+async function chooseBase(local: string, ports: WindowsRunStatePorts): Promise<string> {
+  const custody = await prepareWindowsRunStateCustody(ports.signal, ports.correlationId);
   const parent = join(custody.localAppData, WINDOWS_UNDO_DIRECTORY);
   if (parent.length + 1 + INSTALLATION_LENGTH >= local.length) {
-    recordBase(ports, runId, "longer");
+    recordBase(ports, "longer");
     return local;
   }
   const place = placeOf(custody, installation(local, true) ?? refused("ambiguous-marker"));
   const owned = await ownedBase(place);
-  const base = owned ?? (await allocateBase(place));
+  const base = owned ?? (await allocateBase(place, ports));
   const passedOver = place.bases.filter((path) => path !== base && exists(path)).length;
-  recordBase(ports, runId, owned === undefined ? "allocated" : "reused", passedOver);
+  recordBase(ports, owned === undefined ? "allocated" : "reused", passedOver);
   return base;
 }
 
@@ -306,7 +307,7 @@ export async function windowsRunStateBase(
   if (openCodeUndoRecordFits(openCodeDataDirectory(run, "standalone"))) return local;
   try {
     if (exists(run)) return local;
-    return await inTurn(ports.signal, () => chooseBase(local, runId, ports));
+    return await inTurn(ports.signal, () => chooseBase(local, { ...ports, correlationId: runId }));
   } catch (error) {
     // A start the person stopped is no failure; its own outcome records it.
     if (!stopped(ports.signal))
@@ -325,10 +326,13 @@ function stopped(signal: AbortSignal): boolean {
 }
 
 /** The place of an installation that has made one; a sweep never makes any. */
-async function recordedPlace(local: string, signal: AbortSignal): Promise<Place | undefined> {
+async function recordedPlace(
+  local: string,
+  ports: WindowsRunStatePorts,
+): Promise<Place | undefined> {
   const binding = installation(local, false);
   if (binding === undefined) return undefined;
-  return placeOf(await prepareWindowsRunStateCustody(signal), binding);
+  return placeOf(await prepareWindowsRunStateCustody(ports.signal, ports.correlationId), binding);
 }
 
 /** Startup retains live runs. Offline maintenance enters only under the UI lifecycle guard. */
@@ -338,7 +342,7 @@ export function sweepWindowsRunState(
   ports: WindowsRunStatePorts,
 ): Promise<void> {
   return inTurn(ports.signal, async () => {
-    const place = await recordedPlace(local, ports.signal);
+    const place = await recordedPlace(local, ports);
     if (place !== undefined) await sweepPlace(place, isRetained, ports);
   });
 }
@@ -357,7 +361,7 @@ async function sweepPlace(
       shortNamesOnly: true,
     });
     if (counts.retained > 0) {
-      recordBase(ports, undefined, "kept");
+      recordBase(ports, "kept");
       return;
     }
     // No recursive removal of the installation or its shared parent: a foreign file, a changed
@@ -365,10 +369,10 @@ async function sweepPlace(
     if (readdirSync(base).length !== 1) refused("leftover-files");
     if ((await ownedBase(place)) !== base) refused("not-a-folder");
     clearStaged(place, base);
-    moveFolder(base, stagedName(base));
+    moveFolder(base, stagedName(base), ports);
   }
   await forgetPlace(place);
-  recordBase(ports, undefined, "removed");
+  recordBase(ports, "removed");
 }
 
 async function forgetPlace(place: Place): Promise<void> {
@@ -377,7 +381,8 @@ async function forgetPlace(place: Place): Promise<void> {
     for (const base of place.bases) clearStaged(place, base);
   }
   // Without the marker no later cleanup finds what is left.
-  if (place.bases.some((base) => unexplained(place, base))) refused("leftover-files");
+  if (place.bases.some((base) => !vacant(base) && unexplained(place, base)))
+    refused("leftover-files");
   unlinkSync(place.marker);
 }
 
@@ -390,7 +395,7 @@ export async function cleanOfflineWindowsUndo(
   dryRun: boolean,
   correlationId: string = UNKNOWN_CORRELATION_ID,
 ): Promise<boolean> {
-  const ports = { signal: AbortSignal.timeout(OFFLINE_CLEANUP_MS) };
+  const ports = { signal: AbortSignal.timeout(OFFLINE_CLEANUP_MS), correlationId };
   try {
     if (!directory(ui)) return false;
     const local = join(realpathSync.native(ui), "oc");

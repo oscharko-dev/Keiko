@@ -19,6 +19,7 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 import { plantDirectoryRedirect } from "../../../../tests/support/symlink-fixture.js";
 import { atomicPublishTreeSwap } from "@oscharko-dev/keiko-security/fs-atomic-rename";
+import { processServerLogSinkFor } from "../process-log-sink.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import {
   buildOpenCodeLaunchProfile,
@@ -40,6 +41,10 @@ vi.mock("@oscharko-dev/keiko-security/fs-atomic-rename", async (importOriginal) 
   const actual =
     await importOriginal<typeof import("@oscharko-dev/keiko-security/fs-atomic-rename")>();
   return { ...actual, atomicPublishTreeSwap: vi.fn(actual.atomicPublishTreeSwap) };
+});
+vi.mock("../process-log-sink.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../process-log-sink.js")>();
+  return { ...actual, processServerLogSinkFor: vi.fn(actual.processServerLogSinkFor) };
 });
 vi.mock("./windowsHelperCopyCustody.js", () => ({ prepareWindowsRunStateCustody: vi.fn() }));
 
@@ -363,6 +368,23 @@ it("says that the folder is in use when Windows keeps refusing its final name", 
   expect(await choose()).toBe(old);
   expect(refusedFor().at(-1)).toBe(launchRefusal("access-unproven"));
   expect(dirname(await choose())).toBe(koc());
+});
+
+it("does not call an empty folder under its name remaining data", async () => {
+  const base = await choose();
+  rmSync(base, { recursive: true });
+  mkdirSync(base);
+  expect(await cleaned()).toBe(true);
+  expect(readdirSync(koc())).toEqual([]);
+});
+
+it("ties every line of one command together", async () => {
+  await choose();
+  vi.mocked(processServerLogSinkFor).mockClear();
+  await sweepWindowsRunState(old, () => false, { ...ports(), correlationId: "command-1" });
+  expect(events.at(-1)).toMatchObject({ correlationId: "command-1" });
+  expect(vi.mocked(prepareWindowsRunStateCustody).mock.lastCall?.[1]).toBe("command-1");
+  expect(processServerLogSinkFor).toHaveBeenCalledExactlyOnceWith("command-1");
 });
 
 it("makes the folder again when its empty name was left behind", async () => {

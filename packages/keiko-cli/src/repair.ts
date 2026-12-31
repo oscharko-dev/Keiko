@@ -1349,7 +1349,7 @@ async function checkOfflineUndo(
     return [
       action(
         label,
-        `old run data stays in ${WINDOWS_UNDO_FOLDER}; run \`keiko repair\` again, and leave the folder in place, because other Keiko installations keep data there too`,
+        `old run data stays in ${WINDOWS_UNDO_FOLDER}; run \`keiko repair\` again later. Leave the folder in place, because other Keiko installations keep data there too. If it stays, see docs/troubleshooting/coding-workbench-undo-path-too-long.md`,
       ),
     ];
   return [

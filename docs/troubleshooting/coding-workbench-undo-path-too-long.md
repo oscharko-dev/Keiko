@@ -44,12 +44,21 @@ keiko support analyze <report.json> --clusters
 
 1. For `access-unproven` and `in-use`, send the next request. Keiko tries again with every start of a
    run.
-2. Otherwise move the data folder to a shorter path. Stop Keiko, copy the complete data folder (the
-   folder in `KEIKO_STATE_DIR`, otherwise `.keiko` in the folder Keiko was started from, or in your
-   user folder for the installed app) to a short path such as `C:\KeikoData\.keiko`, set
-   `KEIKO_STATE_DIR` to that path and start Keiko. Keep the old folder until your chats, settings and
-   connections are there. Starting Keiko without the copy begins with an empty data folder.
-3. Do not delete `%LOCALAPPDATA%\Koc` by hand. Every Keiko installation of your account keeps its
-   runs there. `keiko repair` removes what this installation no longer needs.
+2. For `outcome: longer`, or when the reason stays, move the data folder to a shorter
+   path inside your user folder, for example `C:\Users\<you>\.keiko`. Keiko refuses a data folder
+   outside your user folder. If a `.keiko` is already there, choose another short name, so that two
+   data folders are not mixed. Stop Keiko, copy the complete data folder (the folder in
+   `KEIKO_STATE_DIR`, otherwise `.keiko` in the folder Keiko was started from), set
+   `KEIKO_STATE_DIR` to the new path and start Keiko. Starting it without the copy begins with an
+   empty data folder. If the data folder already lies there and the path is still too long, moving
+   it does not help.
+3. Keep the old folder until your chats, settings and connections are there. Before you delete it,
+   run `keiko repair --state-dir <old folder>`, so that its old runs are removed as well.
+4. When `keiko repair` keeps saying that old run data stays, look for the reason of `stage=offline`
+   in the Activity Log. `in-use` and `access-unproven` can pass; run it again after a restart of
+   Windows. For any other reason report the message, because Keiko does not remove a folder it
+   cannot recognize as its own.
+5. Do not delete `%LOCALAPPDATA%\Koc` by hand. Every Keiko installation of your account keeps its
+   runs there.
 
 Changes that already happened cannot be undone with Keiko afterwards. Use Git or your editor.
