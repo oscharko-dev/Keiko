@@ -771,7 +771,7 @@ export interface ChatToolTurnEnd {
    * (a failed clearing write) can never replace a real model answer.
    */
   readonly answer: string;
-  /** Writes Jira acknowledged. */
+  /** Writes Jira acknowledged, and completed Git or GitHub writes. */
   readonly completed: readonly ChatTurnEndReceipt[];
   /** Writes sent whose outcome is not confirmed. */
   readonly unconfirmed: readonly ChatTurnEndReceipt[];

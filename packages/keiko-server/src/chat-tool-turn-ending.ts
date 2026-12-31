@@ -24,6 +24,7 @@ import { JIRA_MANAGED_READ_TOOLS } from "@oscharko-dev/keiko-contracts/runtime/a
 import {
   CONNECTED_FOLDER_FILES_TOOL,
   CONNECTED_FOLDER_GIT_READ_TOOL,
+  CONNECTED_FOLDER_GIT_WRITE_TOOL,
 } from "./connectedFolderToolName.js";
 import {
   KNOWLEDGE_DOCUMENTS_TOOL,
@@ -144,11 +145,22 @@ function countDraft(result: Tally, exchange: ChatToolExchange): boolean {
   }
   return true;
 }
+// The connected folder's and the GitHub write tool record no mutation outcome.
+const UNRECORDED_WRITE_TOOLS: ReadonlySet<string> = new Set(
+  [CONNECTED_FOLDER_GIT_WRITE_TOOL, "github.write"].map(foldToolOperationName),
+);
+function completedUnrecordedWrite(exchange: ChatToolExchange): boolean {
+  return (
+    exchange.result?.status === "completed" &&
+    UNRECORDED_WRITE_TOOLS.has(foldToolOperationName(exchange.call.name))
+  );
+}
 function count(result: Tally, exchange: ChatToolExchange): void {
   const outcome = exchange.mutationOutcome;
   if (exchange.result === undefined) result.unsettled.push({ tool: exchange.call.name });
   else if (countDraft(result, exchange)) return;
-  else if (outcome === "succeeded") result.succeeded.push(receipt(exchange));
+  else if (outcome === "succeeded" || completedUnrecordedWrite(exchange))
+    result.succeeded.push(receipt(exchange));
   else if (outcome === "succeeded-unconfirmed" || outcome === "unknown")
     result.unconfirmed.push(receipt(exchange));
   else if (outcome === undefined && exchange.result.status === "completed") result.reads++;

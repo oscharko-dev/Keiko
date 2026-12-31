@@ -20,6 +20,7 @@ import { activityLogOperationSchema } from "@oscharko-dev/keiko-contracts/runtim
 import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
 import { CatalogDispatchFault } from "./tool-catalog/catalogToolErrors.js";
 import {
+  chatToolTurnHoldsWrite,
   chatToolTurnOnlyRead,
   withToolResultsAsSource,
   chatToolTurnEnd,
@@ -651,5 +652,21 @@ describe("a turn that only read (chatToolTurnOnlyRead)", () => {
       "github_stage_review",
       "github_write",
     ]);
+  });
+});
+
+// Git and GitHub writes record no mutation outcome; a completed one is still a write.
+describe("receipts of a completed Git or GitHub write", () => {
+  it.each(["git_write", "github_write"])("names %s as completed, not as a read", (name) => {
+    const exchanges = [
+      {
+        call: { id: name, name, arguments: {} },
+        result: { status: "completed" },
+      } as ChatToolExchange,
+    ];
+    expect(chatToolTurnHoldsWrite(exchanges)).toBe(true);
+    const end = chatToolTurnEnd(exchanges, "model-failure");
+    expect(end.completed).toEqual([{ tool: name }]);
+    expect(end.readCount).toBe(0);
   });
 });
