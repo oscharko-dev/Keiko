@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_EMBEDDING, freshStore, secondConnection } from "../_support.js";
 import { getCapsule } from "../capsule-lifecycle.js";
+import { deleteChunksForDocument } from "../chunking/chunker-persist.js";
 import { deleteVectorsForCapsule } from "../indexing/vector-persist.js";
 import { openKnowledgeStore, type KnowledgeStore } from "../store.js";
 
@@ -197,6 +198,25 @@ describe("vector index service", () => {
       expect(result.candidates.length).toBeGreaterThan(0);
     } finally {
       fixture.cleanup();
+    }
+  });
+
+  it("finds no passage of a document whose passages were deleted (FU-1219-21.2)", async () => {
+    const { store, cleanup } = freshStore();
+    try {
+      const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-deleted-chunks" });
+      const request = requestFor(store, String(seeded.capsuleId));
+      const warm = await searchVectorIndex(request, undefined);
+      expect(warm.ok ? warm.candidates.length : 0).toBeGreaterThan(0);
+
+      deleteChunksForDocument(store._internal.db, seeded.capsuleId, seeded.documentId);
+
+      expect(await searchVectorIndex(request, undefined)).toMatchObject({
+        ok: true,
+        candidates: [],
+      });
+    } finally {
+      cleanup();
     }
   });
 
