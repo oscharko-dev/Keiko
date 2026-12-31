@@ -25,6 +25,7 @@ Setup and history need rules for independent slots, source changes, scheduling a
 - [CodingWorkbenchIssueIntake.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchIssueIntake.module.css)
 - [CodingWorkbenchIssueIntake.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchIssueIntake.tsx)
 - [CodingWorkbenchJiraIssueHint.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJiraIssueHint.tsx)
+- [CodingWorkbenchJiraRead.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJiraRead.module.css)
 - [CodingWorkbenchLocationNotices.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchLocationNotices.tsx)
 - [CodingWorkbenchMcpServers.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchMcpServers.tsx)
 - [CodingWorkbenchModelActivation.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchModelActivation.tsx)
