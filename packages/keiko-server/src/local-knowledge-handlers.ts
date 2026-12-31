@@ -4103,7 +4103,7 @@ interface SourceConnectAttempt<Route extends SourceLinkRoute = SourceLinkRoute> 
 }
 
 type SourceConnectSettlement =
-  // `confirmed`: the folder was added after the person had confirmed how much it holds.
+  // `confirmed`: the request carried the person's confirmation of a broad folder.
   | { readonly outcome: "connected"; readonly confirmed: boolean }
   | { readonly outcome: "already-connected" | "removed" | "confirmation-required" }
   | { readonly outcome: "refused"; readonly reason: SourceRefusal }
