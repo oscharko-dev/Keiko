@@ -164,6 +164,7 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
     dir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-activation-check-")));
     file = join(dir, MODEL_ACTIVATION_FILE);
     events = [];
+    host.inspect = undefined;
     host.inspections = 0;
     host.opens = [];
   });
@@ -206,19 +207,23 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
   }
 
   // A start waits longer for the file than a later request does, which a person waits for.
+  // The owner check is pinned: on a real Windows host this file's mocked check answered with what
+  // an earlier test left behind, or with nothing, and the test read no model for that reason.
   it("restores the model when another program holds the record for the first four tries", () => {
-    activate(memory(), provider());
-    const held = (): never => {
-      throw Object.assign(new Error("held"), { code: "EBUSY" });
-    };
-    host.opens = Array.from({ length: 4 }, () => held);
-    expect(restored(memory(), provider())).toEqual(["chat-a"]);
-    host.opens = Array.from({ length: 6 }, () => held);
-    const running = memory();
-    expect(restored(running, provider())).toEqual([]);
-    host.opens = Array.from({ length: 4 }, () => held);
-    expect(restored(running, provider())).toEqual([]);
-    expect(host.opens).toHaveLength(1);
+    onWindows(checkCannotRun, () => {
+      activate(memory(), provider());
+      const held = (): never => {
+        throw Object.assign(new Error("held"), { code: "EBUSY" });
+      };
+      host.opens = Array.from({ length: 4 }, () => held);
+      expect(restored(memory(), provider())).toEqual(["chat-a"]);
+      host.opens = Array.from({ length: 6 }, () => held);
+      const running = memory();
+      expect(restored(running, provider())).toEqual([]);
+      host.opens = Array.from({ length: 4 }, () => held);
+      expect(restored(running, provider())).toEqual([]);
+      expect(host.opens).toHaveLength(1);
+    });
   });
 
   const lines = (): unknown[] =>
