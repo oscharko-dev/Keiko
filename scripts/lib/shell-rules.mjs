@@ -3,8 +3,10 @@
 
 const BASH = /^#!.*\bbash\b/u;
 const SINGLE_BRACKET = /(?:^|[;&|({]|\b(?:if|elif|while|until|then|do|else)\b)\s*(?:!\s*)?\[\s/u;
-const FUNCTION_HEAD =
-  /^\s*(?:function\s+[A-Za-z_][\w-]*(?:\s*\(\))?|[A-Za-z_][\w-]*\s*\(\))\s*(.*)$/u;
+// Neither head skips the space before the body: two adjacent repeats would backtrack over each other.
+const KEYWORD_HEAD = /^\s*function\s+[A-Za-z_][\w-]*(?:\s*\(\))?(.*)/u;
+const NAMED_HEAD = /^\s*[A-Za-z_][\w-]*\s*\(\)(.*)/u;
+const functionHead = (line) => KEYWORD_HEAD.exec(line) ?? NAMED_HEAD.exec(line);
 // A parameter with a default (`${2:-}`) is not reported by SonarCloud on this repository's scripts.
 const POSITIONAL = /\$(?:[1-9]|\{[1-9]\})/u;
 const BOUND = /\b[A-Za-z_]\w*=(?:"\$\{?[1-9][^"]*"|\$\{?[1-9]\}?)/gu;
@@ -48,11 +50,17 @@ function scriptLines(script) {
     Object.assign(state, { code: "", text: "" });
     let at = 0;
     while (at < line.length) at += (state.quote === undefined ? bare : quoted)(line, at, state);
-    if (/(?<!<)<<(?!<)/u.test(state.code) && !/\(\(.*<</u.test(state.code)) {
+    if (/(?<!<)<<(?!<)/u.test(state.code) && !shifts(state.code)) {
       end = HEREDOC.exec(line)?.[1];
     }
     return { code: state.code, text: state.text };
   });
+}
+
+/** `<<` inside `(( … ))` shifts a number and opens no here-document. */
+function shifts(code) {
+  const open = code.indexOf("((");
+  return open !== -1 && code.indexOf("<<", open + 2) !== -1;
 }
 
 function count(text, char) {
@@ -72,10 +80,10 @@ function functionLines(lines) {
   const found = [];
   let body;
   lines.forEach(({ code, text }, index) => {
-    const head = FUNCTION_HEAD.exec(code);
+    const head = functionHead(code);
     if (head !== null) body = {};
     if (body === undefined) return;
-    const own = head === null ? text : (FUNCTION_HEAD.exec(text)?.[1] ?? "");
+    const own = head === null ? text : (functionHead(text)?.[1] ?? "");
     if (POSITIONAL.test(own.replace(BOUND, ""))) found.push(index);
     body.depth = depthAfter(body, head === null ? code : head[1]);
     if (body.depth !== undefined && body.depth <= 0) body = undefined;

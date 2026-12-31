@@ -14,7 +14,6 @@ import { shellRuleFindings } from "./shell-rules.mjs";
 const ANALYZER = "docker/gates/run-sonar.sh";
 const LINT = "scripts/lint-repository.mjs";
 const CODE = /\.(?:[cm]?[jt]sx?)$/u;
-const SHELL = /\.sh$/u;
 const SCRIPT = /\.[cm]?[jt]s$/u;
 const TEST_CODE = /(?:^|\/)__tests__\/|\.test\./u;
 const OUTSIDE_INPUT = /process\.(?:argv|env)\b/u;
@@ -106,7 +105,7 @@ const fromDisk = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "");
 
 /** The shell rules over every changed script as a whole. Undefined without a changed script. */
 export function shellRuleGate({ cwd, files, read = fromDisk }) {
-  const scripts = files.filter((file) => SHELL.test(file));
+  const scripts = files.filter((file) => file.endsWith(".sh"));
   if (scripts.length === 0) return undefined;
   const started = Date.now();
   const found = scripts.flatMap((file) => shellRuleFindings(file, read(join(cwd, file))));
