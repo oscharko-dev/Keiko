@@ -1501,6 +1501,50 @@ describe("node git mutation adapter — successful local mutations", () => {
       expect(staged()).toBe("");
     });
 
+    it.each([
+      [
+        "a file whose name reads like a credential",
+        `${["AK", "IA"].join("")}${"Q7".repeat(8)}.txt`,
+        [],
+      ],
+      ["a file only marked with git add -N", "own.txt", ["-N"]],
+    ])("keeps %s below the old name's folder", async (_label, name, flags) => {
+      commitAll({ guide: TEXT });
+      git(["mv", "guide", "moved.txt"]);
+      mkdirSync(join(root, "guide"));
+      writeFileSync(join(root, "guide", name), "own work\n");
+      git(["add", ...flags, "guide"]);
+      rmSync(join(root, "guide"), { recursive: true });
+      const before = git(["ls-files", "--stage"]);
+
+      const result = await adapter().unstage({ pathspecs: ["moved.txt"] });
+
+      expect(result).toMatchObject({ outcome: "failed", errorCode: "precondition-failed" });
+      expect(git(["ls-files", "--stage"])).toBe(before);
+    });
+
+    it.skipIf(process.platform !== "linux")(
+      "never writes the stand-in for a name that is not valid UTF-8",
+      async () => {
+        const name = Buffer.from([0x63, 0xe9]);
+        const file = Buffer.concat([Buffer.from(`${root}/`), name]);
+        commitAll({ "plain.txt": "plain\n" });
+        writeFileSync(file, TEXT);
+        git(["add", "-A"]);
+        git(["commit", "--quiet", "-m", "odd name"]);
+        writeFileSync(file, "edited\n");
+        git(["add", "-A"]);
+        const before = git(["ls-files", "--stage"]);
+
+        for (const pathspec of ["c\uFFFD", "."])
+          expect(await adapter().unstage({ pathspecs: [pathspec] })).toMatchObject({
+            outcome: "failed",
+          });
+
+        expect(git(["ls-files", "--stage"])).toBe(before);
+      },
+    );
+
     it("still unstages other files beside one whose name reads like a credential", async () => {
       const secret = `${["gh", "p_"].join("")}${"a1B2".repeat(9)}`;
       commitAll({ [secret]: TEXT, "plain.txt": "plain\n" });

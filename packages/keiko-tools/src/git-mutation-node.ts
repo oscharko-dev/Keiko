@@ -66,9 +66,6 @@ import {
   readGitTreeDigest,
   readGitHeadState,
   readGitStagedRows,
-  selectGitStagedRows,
-  type GitStagedRow,
-  type GitStagedRows,
   readGitCheckoutBranch,
   readGitBranchRefFacts,
   readGitBaseState,
@@ -578,7 +575,7 @@ async function execUnstageRows(
   try {
     const staged = await readGitStagedRows(commitReadDeps(ctx));
     rows = selectGitStagedRows(staged, pathspecs);
-    if (rows === undefined || takesUnselectedRow(staged, rows)) return failureFromExit(0, 0);
+    if (rows === undefined || takesUnselectedEntry(staged, rows)) return failureFromExit(0, 0);
   } catch (error) {
     // Nothing was changed. A failed read carries the caller's own cancellation or timeout as cause.
     const cause = error instanceof GitWorktreeReadFailure ? (error.cause ?? error) : error;
@@ -586,28 +583,8 @@ async function execUnstageRows(
   }
   const renameSourceCount = rows.filter(({ source }) => source !== undefined).length;
   const result = await runIndexInfo(ctx, indexInfoParts(rows.map(headEntriesOf)));
-  return renameSourceCount === 0 ? result : { ...result, renameSourceCount };
-}
-
-const NO_FILE_MODE = "000000";
-
-// Git replaces a folder in the index when a file of its name comes back, and the reverse. Such a
-// folder's files are staged changes of their own: unless they are selected too, nothing is changed.
-function takesUnselectedRow({ rows }: GitStagedRows, selected: readonly GitStagedRow[]): boolean {
-  const chosen = new Set(selected);
-  const others = rows.filter((row) => !chosen.has(row)).map(({ path }) => path);
-  if (others.length === 0) return false;
-  const files = new Set(others);
-  const folders = new Set(others.flatMap(parentFolders));
-  return selected
-    .filter(({ headMode }) => headMode !== NO_FILE_MODE)
-    .map(({ path, source }) => source ?? path)
-    .some((path) => folders.has(path) || parentFolders(path).some((name) => files.has(name)));
-}
-
-function parentFolders(path: string): readonly string[] {
-  const parts = path.split("/").slice(0, -1);
-  return parts.map((_part, index) => parts.slice(0, index + 1).join("/"));
+  const takenBack = result.outcome === "succeeded" && renameSourceCount > 0;
+  return takenBack ? { ...result, renameSourceCount } : result;
 }
 
 // The `update-index --index-info` records that give one row back to HEAD's state.
@@ -2102,7 +2079,7 @@ export {
   type GitStagedChangeEntry,
   readStagedConflictMarkerFileCount,
   readStagedPaths,
-  readGitStagedRenameSources,
+  readGitStagedRows,
   createGitReadSession,
   type NodeGitWorktreeReaderDeps,
   type GitReadSession,
@@ -2213,3 +2190,10 @@ export type {
   GitJourneyFactsResult,
   GitJourneyReadTarget,
 } from "./git-journey-facts.js";
+import {
+  NO_FILE_MODE,
+  selectGitStagedRows,
+  takesUnselectedEntry,
+  type GitStagedRow,
+} from "./git-staged-rows.js";
+export { wholeGitStagedRenames } from "./git-staged-rows.js";

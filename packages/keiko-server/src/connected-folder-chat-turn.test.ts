@@ -653,6 +653,28 @@ describe("turn selection for a Chat with a connected folder", () => {
     });
   });
 
+  it("refuses a staged rename whose old name is now a folder of other staged files", async () => {
+    const f = nativeIndexFixture("Unstage docs/forecast.txt", "autonomous-delivery", true);
+    const git = { cwd: f.root, env: gitEnv() };
+    const author = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com"];
+    execFileSync("git", [...author, "commit", "--quiet", "--message=base"], git);
+    execFileSync("git", ["mv", "docs/budget.txt", "docs/forecast.txt"], git);
+    mkdirSync(join(f.root, "docs/budget.txt"));
+    writeFileSync(join(f.root, "docs/budget.txt/own.txt"), "own work\n");
+    execFileSync("git", ["add", "docs/budget.txt"], git);
+    rmSync(join(f.root, "docs/budget.txt"), { recursive: true });
+    const before = indexPaths(f.root);
+    const turn = await f.createTurn("repository-index-proof");
+    if (turn === undefined) throw new Error("Expected a repository turn");
+    await turn.call(
+      turn.meter(gitIndexModel("git.unstage", ["docs/forecast.txt"])),
+      { modelId: MODEL, messages: [{ role: "user", content: "Unstage docs/forecast.txt" }] },
+      new AbortController().signal,
+    );
+    expect(before).toContain("docs/budget.txt/own.txt");
+    expect(indexPaths(f.root)).toBe(before);
+  });
+
   it("tells the model about a change to more files than one result can name", async () => {
     const f = nativeIndexFixture("Stage all", "autonomous-delivery", false);
     // Forty long names: more than one result can name, fewer than the card lists.
