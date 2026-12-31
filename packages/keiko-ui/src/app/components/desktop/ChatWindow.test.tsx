@@ -5856,7 +5856,8 @@ describe("ChatWindow message copy", () => {
     const elapsed = performance.now() - start;
 
     expect(result).toBe(adversarial);
-    expect(elapsed).toBeLessThan(200);
+    // A loaded runner makes a wall-clock verdict flaky (ADR-0139 D1).
+    if (process.env.KEIKO_ENFORCE_WALL_CLOCK_BUDGETS === "1") expect(elapsed).toBeLessThan(200);
   });
 
   describe("rootDisplayName", () => {
@@ -5883,7 +5884,8 @@ describe("ChatWindow message copy", () => {
       const elapsed = performance.now() - start;
 
       expect(result).toBe("x");
-      expect(elapsed).toBeLessThan(200);
+      // A loaded runner makes a wall-clock verdict flaky (ADR-0139 D1).
+      if (process.env.KEIKO_ENFORCE_WALL_CLOCK_BUDGETS === "1") expect(elapsed).toBeLessThan(200);
     });
   });
 

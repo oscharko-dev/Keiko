@@ -19,7 +19,7 @@
     },
     {
       "path": "design-system/keiko-semantic-tokens.css",
-      "sha256": "aaa597a1d3d28309de222ead883f6a83f05d4ae66747e2d474663c718e3fd845"
+      "sha256": "c1abbbc51b4ed8a5f6984131708076352e246db970c8e0f4feae555fcc752f90"
     },
     {
       "path": "design-system/keiko-editor-tokens.css",
@@ -55,7 +55,7 @@
     },
     {
       "path": "packages/keiko-ui/next.config.mjs",
-      "sha256": "54efa67c8dc62dfb4ec406d229d8b50c4528218c10aac1df06291f928c88f679"
+      "sha256": "976aab2d916f99279f96f5701aeec4f49214246dcf4155f1cf27873964b1cb95"
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateStartupNotice.tsx",
@@ -71,11 +71,11 @@
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.tsx",
-      "sha256": "5530a22f86a5c516260a2bf4c9210b8a78f033cb4341c490471d2ed3a9ef51a3"
+      "sha256": "0714bfb2828eb2f2e540d95d62f60697e654ae5af4884f63cdc8346b1bebca43"
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.module.css",
-      "sha256": "4f63e359f0e65b5d314e698ac64dce0ac60120ff7132350c6eb1f51da88cab9a"
+      "sha256": "cb98e23409a71515e7c85fd406ef502d610bbdd13497d813091f367514162d90"
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/update-copy.ts",
@@ -99,11 +99,11 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "b6ff5fd2a2de94f1df2acf0d0f0af5a46dadec81725753a2756f9e8cfc448e3d"
+      "sha256": "3a7a9f3d04f0b438099109e142041480d11599c61b94b3b8189d9af2b3ecd51c"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "d5a4c862815122cb009a6d77b59cb506c62e36f21f4bbab4adaa856c4b544908"
+      "sha256": "15c8dfbaec6cb1ddcc965675b535177b2daf1d078bedd9fb6c4ad4c7b3140f33"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",
@@ -124,7 +124,7 @@
   "harness": "tests/e2e/config/playwright.issue-1696-update-ui.config.ts",
   "route": "/",
   "appPath": "packaged-cli-ui",
-  "generatedAt": "2026-12-30T17:46:29.980Z",
+  "generatedAt": "2026-12-31T14:14:48.332Z",
   "visualFixtureScope": "All screenshot captures use deterministic /api/update/* fixtures. They prove rendered UI behavior only, never native handoff, real package replacement, or production-BFF update success.",
   "captures": [
     {

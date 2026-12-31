@@ -58,6 +58,57 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: For a protected document Keiko now also names the other possible causes, a certificate or an old Office format. #4867
 - GitHub Pod: When the answer to saving is lost, Keiko says that the result is unknown instead of claiming that saving failed. #4867
 - Editor: JSON and JSONC files are now shown with syntax colours. #5012
+- Chat: In German, the voice dialogue shows its status in German.
+- Chat: When the microphone cannot be used or recording fails, Keiko says what to do next.
+- Coding Workbench: A button in the left rail and a mark in the window list take you back to a Workbench that waits for your decision. #4931
+- Coding Workbench: Keiko tells apart memory pressure reported by the operating system from little free memory, and says that it keeps checking. #4929
+- Coding Workbench: When OpenCode cannot start on a Windows computer, the message now tells you what to ask your IT team.
+- Coding Workbench: A running task has a button to refresh its status.
+- Coding Workbench: A refused edit shows the reason without opening the step.
+- Editor: Both sides of a file comparison are named in your language.
+- Knowledge Pods: A Pod shows how long Keiko has been waiting for a slow search model. #4885
+- Knowledge Pods: Document processing shows its progress in plain words, and the list to choose a Pod is wider. #4885
+- Knowledge Pods: When only some items could be added, Keiko says how many and why.
+- Knowledge Pods: Messages for a PDF or page that cannot be read and for a full disk say what to do next.
+- Knowledge Pods: The dialog for a search model change names only Pods that still use the old model.
+- Knowledge Pods: The Pod picker names Pods that are not ready yet.
+- Knowledge Pods: Errors in the technical details of a Pod are in plain words, and Keiko remembers whether you opened that section.
+- Settings and models: When checking a model connection takes long, the setup dialog shows the elapsed time. #4905
+- Settings and models: A model check from an earlier day shows its date.
+- Chat: When Keiko cannot confirm your Jira sign-in, it says so and tells you where to check the connection.
+- Chat: When storing a new image fails, older images in the chat are no longer lost. #4947
+- Chat: Feedback about reading the list of models stays visible while a new chat is created. #4974
+- Chat: A long wait for the model provider is no longer reported as a full context window. #4994
+- Chat: When several file passages rank equally, Keiko prefers the one in the files you selected. #4994
+- Chat: Older chats are no longer missing from a page of the chat history because chats from hidden folders took their place.
+- Coding Workbench: After a restart, a commit waits until verification processes from before are confirmed to have stopped, and says so. #3012
+- Coding Workbench: The notice about commands on Windows appears only once when runs are restored.
+- Coding Workbench: A refusal by the runtime is shown once the model has been checked. #4852
+- Editor: You can still cancel a verification while the trust warning is open.
+- Editor: A Retry in the margin of the editor stays available when a refresh fails. #4947
+- Files: Your saved selection in the file tree comes back after the start folder has been found. #4947
+- Files: In German, the message about a Git read that took too long names the step. #4931
+- Git: The Git window hides Keiko’s own files from the change list and lets you show them. #5050
+- Git: Keiko asks Git to resolve an unclear tracking branch name before it offers to synchronize. #5012
+- Git: A pull request is reported as created only when the server returned a valid number. #5012
+- Git: If creating a repository did not complete while its dialog was closed, Keiko says so when you open it again. #4947
+- Jira: Keiko asks for a review when requirement numbers tied to a document have shifted. #4947
+- Jira: Keiko stops creating a draft when it finds matching tickets without its marker. #4947
+- Knowledge Pods: Retrying an interrupted processing run continues only from progress that still matches the documents. #5036
+- Knowledge Pods: A read that hangs now ends at its time limit. #4885
+- Knowledge Pods: GitHub Pod forms show their errors next to the form. #4963
+- Knowledge Pods: A review audit of a GitHub connection also finishes when many pull requests were updated in the same second. #4885
+- Settings and models: A connector stays signing out until it is done, also when you close and reopen its panel. #5012
+- Settings and models: Keiko leaves out a sampling setting only when your model provider names that setting as refused. #4996
+- Settings and models: When a model provider rejects a check for another reason, Keiko no longer treats it as a rejected model. #4994
+- Settings and models: If the API key of one model is missing, your other models keep working, and the settings name the model that needs its key.
+- Updates and installation: On Windows, keiko doctor now says that it checks the Node.js it runs on, and that an npm command may use a different one. #5002
+- General: Text in the connector menu and in warnings at the message field is slightly larger. #4698
+- General: Escape closes the gauge tooltip without stopping the run. #4923
+
+### Known limits
+
+- Coding Workbench: On Windows, tasks run without a sandbox. Commands run with your Windows account’s permissions, so run only tasks you trust.
 
 ## 1.15.0
 
