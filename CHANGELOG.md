@@ -35,7 +35,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: The German texts now say “anhalten” everywhere for stopping a run, as its button does. #5012
 - Knowledge Pods: The names a screen reader or voice control uses for “Process now” and the rebuild and repair buttons now contain the words on the button. #5012
 - Coding Workbench: The number key for each choice of a question is now also passed to screen readers. #5012
-- Connected folders: A file that cannot be opened because it is protected is no longer called password-protected, since the protection can also be a certificate or an old Office format. #5012
+- Connected folders: When Keiko explains in an answer why it could not open a protected file, it no longer names only a password, since the protection can also be a certificate or an old Office format. #5012
 
 ## 1.15.0
 
