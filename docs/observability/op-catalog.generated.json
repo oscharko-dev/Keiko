@@ -157563,7 +157563,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1977",
+      "site": "packages/keiko-server/src/deps.ts:1978",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -159245,7 +159245,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8527",
+      "site": "packages/keiko-server/src/deps.ts:8529",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -159548,7 +159548,7 @@
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7223",
+      "site": "packages/keiko-server/src/deps.ts:7225",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161091,7 +161091,7 @@
     {
       "op": "gateway.activation.persist",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2189",
+      "site": "packages/keiko-server/src/deps.ts:2191",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161104,7 +161104,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:9195",
+      "site": "packages/keiko-server/src/deps.ts:9197",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161136,7 +161136,7 @@
     {
       "op": "gateway.config.load",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1969",
+      "site": "packages/keiko-server/src/deps.ts:1970",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161231,7 +161231,7 @@
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2084",
+      "site": "packages/keiko-server/src/deps.ts:2086",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -162574,7 +162574,7 @@
     {
       "op": "managed-lsp.trust.restrict",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:3206",
+      "site": "packages/keiko-server/src/deps.ts:3208",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -163316,7 +163316,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:5688",
+      "site": "packages/keiko-server/src/deps.ts:5690",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -163534,7 +163534,7 @@
     {
       "op": "task-workspace.reconcile.startup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:4134",
+      "site": "packages/keiko-server/src/deps.ts:4136",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
