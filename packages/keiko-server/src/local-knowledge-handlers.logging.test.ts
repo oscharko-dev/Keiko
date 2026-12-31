@@ -1694,5 +1694,20 @@ describe("a damaged job history entry", () => {
       source: "local-knowledge.damaged-job-entry",
     });
     expect(JSON.stringify(record.mock.calls)).not.toContain("{broken");
+
+    // Healthy entries, also an empty source list, are not reported.
+    record.mockClear();
+    const reopened = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    reopened._internal.db
+      .prepare("UPDATE indexing_jobs SET source_ids_json = '[]', status = 'queued'")
+      .run();
+    reopened.close();
+    await handleGetLocalKnowledgeCapsule(
+      { ...ctx("GET"), params: { capsuleId } },
+      { ...deps, diagnostics: { record } },
+    );
+    expect(record).not.toHaveBeenCalled();
   });
 });

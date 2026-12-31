@@ -281,6 +281,8 @@ const POD_MODEL_REPLACED_OPERATION = defineActivityLogOperation({
       values: ["reembedded", "index-dropped"],
     },
     movedVectorCount: { type: "integer", dataClass: "count", required: true },
+    reusedVectorCount: { type: "integer", dataClass: "count", required: true },
+    discardedVectorCount: { type: "integer", dataClass: "count", required: true },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -901,6 +903,8 @@ export type IndexingActivity =
       readonly context: IndexingLogContext;
       readonly outcome: "reembedded" | "index-dropped";
       readonly movedVectorCount: number;
+      readonly reusedVectorCount: number;
+      readonly discardedVectorCount: number;
     }
   | {
       readonly op: "indexing.pod.state-settled";
@@ -1333,6 +1337,8 @@ function emitPodActivity(sink: KnowledgeLogSink | undefined, event: IndexingActi
       ...contextFields(event.context),
       outcome: event.outcome,
       movedVectorCount: event.movedVectorCount,
+      reusedVectorCount: event.reusedVectorCount,
+      discardedVectorCount: event.discardedVectorCount,
     }),
   );
   return true;

@@ -887,7 +887,6 @@ const SERVER_DIAGNOSTIC_SUMMARIES = [
   "Editor test generation failed.",
   "A gateway readiness probe could not be completed.",
   "A detached capsule indexing run failed before reaching a terminal state.",
-  "Damaged indexing job entries were shown in their repaired form.",
   "A central embedding-model migration run failed.",
   "The coding sidecar gateway stream failed mid-response.",
   "The coding sidecar gateway stream failed before the first response chunk.",

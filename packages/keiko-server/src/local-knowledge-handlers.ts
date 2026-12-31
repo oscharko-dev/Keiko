@@ -1061,9 +1061,7 @@ interface FailedSourceIdRow {
 
 // An entry the one job reader had to repair: its source list or its status is not what was written.
 function isDamagedJobEntry(row: IndexingJobRow, job: IndexingJobRecord): boolean {
-  return (
-    job.status !== row.status || (job.sourceIds.length === 0 && row.source_ids_json !== "[]")
-  );
+  return job.status !== row.status || (job.sourceIds.length === 0 && row.source_ids_json !== "[]");
 }
 
 interface IndexingJobsPage {
@@ -1084,7 +1082,6 @@ function reportDamagedJobEntries(
       operation: "local-knowledge.job-history",
       source: "local-knowledge.damaged-job-entry",
       error: new KnowledgeStoreError(`${String(damagedCount)} damaged indexing job entries`),
-      summary: "Damaged indexing job entries were shown in their repaired form.",
       redact: (message): string => String(deps.redactor(message)),
     }),
   );
@@ -1116,7 +1113,7 @@ function loadIndexingJobs(
     .prepare("SELECT COUNT(*) AS n FROM indexing_jobs WHERE capsule_id = :c")
     .get({ c: capsuleId }) as { readonly n: number };
   const items = rows.map((row) => rowToIndexingJobRecord(row));
-  const damaged = items.filter((job, index) => isDamagedJobEntry(rows[index]!, job)).length;
+  const damaged = rows.filter((row) => isDamagedJobEntry(row, rowToIndexingJobRecord(row))).length;
   if (damaged > 0) reportDamagedJobEntries(deps, damaged, correlationId);
   return { items, total: totalRow.n };
 }

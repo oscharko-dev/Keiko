@@ -715,19 +715,45 @@ function dropForeignShadow(
   db: Db,
   capsuleId: KnowledgeCapsuleId,
   identity: EmbeddingModelIdentity,
-): void {
-  db.prepare(
-    `DELETE FROM vectors_shadow WHERE capsule_id = :c AND (
+): number {
+  const result = db
+    .prepare(
+      `DELETE FROM vectors_shadow WHERE capsule_id = :c AND (
       embedding_model_provider <> :provider OR embedding_model_id <> :model
       OR vector_dimensions <> :dimensions OR embedding_space_fingerprint IS NOT :space
+      OR vector_metric IS NOT :metric OR embedding_normalization IS NOT :normalization
+      OR embedding_instruction_version IS NOT :instruction
+      OR embedding_dimensions_param IS NOT :param
+      OR (:revision IS NOT NULL AND embedding_model_revision IS NOT :revision)
     )`,
-  ).run({
-    c: String(capsuleId),
-    provider: identity.provider,
-    model: identity.modelId,
-    dimensions: identity.vectorDimensions,
-    space: identity.embeddingSpaceFingerprint ?? null,
-  });
+    )
+    .run({
+      c: String(capsuleId),
+      provider: identity.provider,
+      model: identity.modelId,
+      dimensions: identity.vectorDimensions,
+      space: identity.embeddingSpaceFingerprint ?? null,
+      metric: identity.vectorMetric,
+      normalization: identity.normalization ?? null,
+      instruction: identity.instructionVersion ?? null,
+      param: identity.dimensionsParam ?? null,
+      revision: identity.modelRevision ?? null,
+    });
+  return Number(result.changes);
+}
+
+// Drops what belongs elsewhere and counts both sides for the run's evidence line.
+function takeOverShadow(
+  db: Db,
+  capsuleId: KnowledgeCapsuleId,
+  identity: EmbeddingModelIdentity,
+): CarriedShadow {
+  const discardedVectorCount = dropForeignShadow(db, capsuleId, identity);
+  const reusedVectorCount = countRows(db, COUNT_SHADOW_SQL, capsuleId);
+  return {
+    ...(reusedVectorCount === 0 ? {} : { reusedVectorCount }),
+    ...(discardedVectorCount === 0 ? {} : { discardedVectorCount }),
+  };
 }
 
 // Equal row counts can hide one missing chunk behind two vectors for a neighbour.
@@ -818,9 +844,17 @@ export function cutOverEmbeddingMigration(store: KnowledgeStore): EmbeddingMigra
   });
 }
 
-export type PodIndexReplacement =
-  | { readonly ok: true; readonly movedVectorCount: number }
-  | { readonly ok: false; readonly code: string };
+// What a paused earlier move left behind: taken over as it is, or dropped as another space's.
+interface CarriedShadow {
+  readonly reusedVectorCount?: number;
+  readonly discardedVectorCount?: number;
+}
+
+export type PodIndexReplacement = CarriedShadow &
+  (
+    | { readonly ok: true; readonly movedVectorCount: number }
+    | { readonly ok: false; readonly code: string }
+  );
 
 /** The search model of all pods is being changed: the pod moves with that change, not on its own. */
 export const SEARCH_MODEL_CHANGE_RUNNING_CODE = "SEARCH_MODEL_CHANGE_RUNNING";
@@ -937,7 +971,7 @@ export async function replacePodIndexModel(
   };
   const blocked = replacementBlocked(store, replacement.modelEpoch);
   if (blocked !== undefined) return { ok: false, code: blocked };
-  dropForeignShadow(store._internal.db, capsuleId, replacement.identity);
+  const carried = takeOverShadow(store._internal.db, capsuleId, replacement.identity);
   try {
     const refused: RefusedTexts = { documents: new Set(), inARow: 0 };
     const round = await embedAllStoredChunks(
@@ -955,7 +989,7 @@ export async function replacePodIndexModel(
     if (!round.ok || options.signal?.aborted === true) {
       return { ok: false, code: replacementFailureCode(round, refused, options.signal) };
     }
-    return publishReplacement(store, capsuleId, replacement, refused);
+    return { ...publishReplacement(store, capsuleId, replacement, refused), ...carried };
   } finally {
     if (options.signal?.aborted !== true) dropShadow();
   }

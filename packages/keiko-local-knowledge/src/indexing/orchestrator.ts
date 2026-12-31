@@ -5447,6 +5447,8 @@ function logPodModelReplaced(state: RunState, outcome: PodIndexReplacement): voi
     context: state.logContext,
     outcome: outcome.ok ? "reembedded" : "index-dropped",
     movedVectorCount: outcome.ok ? outcome.movedVectorCount : 0,
+    reusedVectorCount: outcome.reusedVectorCount ?? 0,
+    discardedVectorCount: outcome.discardedVectorCount ?? 0,
   });
 }
 

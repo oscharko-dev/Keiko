@@ -151,6 +151,8 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
       context: JOB_CONTEXT,
       outcome: "reembedded",
       movedVectorCount: 12,
+      reusedVectorCount: 0,
+      discardedVectorCount: 0,
     });
     const persisted = expectActivityLogProof(
       "indexing.pod.model-replaced.outcome",
