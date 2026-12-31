@@ -40,3 +40,25 @@ it("drops only the refused delivery before recording the retry", async () => {
     observation.stop();
   }
 });
+
+// Vitest fails the run on the rejection a write to a missing record would leave behind.
+it("ignores the failed answer of a turn sent before it watched", async () => {
+  const page = new EventEmitter();
+  page.url = () => "https://fixture.invalid/";
+  const observation = observeBoundaryRequests({ page, chat: { id: "local" } });
+  const earlier = {
+    frame: () => ({ page: () => page }),
+    method: () => "POST",
+    url: () => "https://fixture.invalid/api/desktop/chat/stream",
+  };
+  try {
+    page.emit("response", {
+      request: () => earlier,
+      headers: () => ({ [CHAT_TURN_CARRIED_HEADER]: CHAT_TURN_CARRIED }),
+    });
+    await Promise.resolve();
+    expect(observation.requests.size).toBe(0);
+  } finally {
+    observation.stop();
+  }
+});
