@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { SqliteQuickCheckError } from "./sqlite-corruption.js";
 
 /** What a store does to stored data before it can be used: read it whole, or change it. */
 export type StoredDataWork = "check" | "upgrade";
@@ -39,8 +40,17 @@ function pragmaNumber(db: DatabaseSync, name: "page_count" | "page_size"): numbe
   return typeof value === "number" ? value : 0;
 }
 
-/** Every store checks its whole file through this. */
-export function duringDataCheck<T>(db: DatabaseSync, work: () => T): T {
+/** Every store proves its whole file sound through this. */
+export function assertQuickCheckOk(db: DatabaseSync): void {
+  const read = (): readonly unknown[] =>
+    db
+      .prepare("PRAGMA quick_check")
+      .all()
+      .map((row) => Object.values(row)[0]);
   const bytes = pragmaNumber(db, "page_count") * pragmaNumber(db, "page_size");
-  return bytes < NOTABLE_CHECK_BYTES ? work() : observed("check", work);
+  const values = (bytes < NOTABLE_CHECK_BYTES ? read() : observed("check", read)).filter(
+    (value) => typeof value === "string",
+  );
+  if (values.length === 1 && values[0] === "ok") return;
+  throw new SqliteQuickCheckError(values.length > 0 ? values : ["no quick_check rows returned"]);
 }

@@ -304,7 +304,7 @@ export {
   forgetTempDirectory,
 } from "./temp-ownership.js";
 export {
-  duringDataCheck,
+  assertQuickCheckOk,
   duringDataUpgrade,
   setStoredDataObserver,
   type StoredDataObserver,

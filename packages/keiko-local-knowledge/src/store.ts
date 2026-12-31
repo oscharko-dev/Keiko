@@ -35,14 +35,13 @@ import {
   FILE_MODE,
 } from "@oscharko-dev/keiko-security/fs-hardening";
 import {
-  duringDataCheck,
+  assertQuickCheckOk,
   duringDataUpgrade,
 } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 // Shared SQLite corruption classifier [GEN-DUP-SEMANTIC-019]: the pure classification vocabulary. The
 // KnowledgeStoreError-unwrap hook (see unwrapKnowledgeStoreError) resolves the sealed cause underneath.
 import {
-  SqliteQuickCheckError,
   errorRecord as sharedErrorRecord,
   isSqliteCorruptionError as sharedIsSqliteCorruptionError,
 } from "@oscharko-dev/keiko-security/sqlite-corruption";
@@ -475,15 +474,6 @@ function assertQuickCheckOnce(db: DatabaseSync, dbPath: string): void {
   if (identity !== undefined && quickCheckedFiles.has(identity)) return;
   assertQuickCheckOk(db);
   if (identity !== undefined) quickCheckedFiles.add(identity);
-}
-
-function assertQuickCheckOk(db: DatabaseSync): void {
-  const rows = duringDataCheck(db, () => db.prepare("PRAGMA quick_check").all());
-  const values = rows
-    .map((row) => Object.values(row)[0])
-    .filter((value): value is string => typeof value === "string");
-  if (values.length === 1 && values[0] === "ok") return;
-  throw new SqliteQuickCheckError(values.length > 0 ? values : ["no quick_check rows returned"]);
 }
 
 function quarantineFile(target: string, cause?: unknown): void {

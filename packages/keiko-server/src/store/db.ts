@@ -1,5 +1,5 @@
 import { createPatchCleanupStore } from "./patchCleanup.js";
-import { duringDataCheck } from "@oscharko-dev/keiko-security/data-upgrade-notice";
+import { assertQuickCheckOk } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { ASK_HUMAN_PRODUCT_ENABLED } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import { createUiAskHumanStore } from "../ask-human/store.js";
 import { chatToolTranscriptSize, updateChatToolTranscript } from "./chatToolTranscript.js";
@@ -64,7 +64,6 @@ import {
 } from "@oscharko-dev/keiko-security/fs-hardening";
 // Shared SQLite corruption classifier [GEN-DUP-SEMANTIC-019]: the pure classification vocabulary.
 import {
-  SqliteQuickCheckError,
   errorRecord,
   isSqliteCorruptionError,
 } from "@oscharko-dev/keiko-security/sqlite-corruption";
@@ -1271,15 +1270,6 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     },
   };
   return isolateCodingHistory(store, createCodingHistoryStore(db, store, options.now));
-}
-
-function assertQuickCheckOk(db: DatabaseSync): void {
-  const rows = duringDataCheck(db, () => db.prepare("PRAGMA quick_check").all());
-  const values = rows
-    .map((row) => Object.values(row)[0])
-    .filter((value): value is string => typeof value === "string");
-  if (values.length === 1 && values[0] === "ok") return;
-  throw new SqliteQuickCheckError(values.length > 0 ? values : ["no quick_check rows returned"]);
 }
 
 function quarantineCorruptDb(target: string, cause?: unknown): void {
