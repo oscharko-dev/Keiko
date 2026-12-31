@@ -13002,6 +13002,21 @@ describe("review model selection admission", () => {
     expect(createDesktopChat).not.toHaveBeenCalled();
   });
 
+  // Nothing has failed for a model that waits for activation: the chat opens and names the step.
+  it("opens a chat with a carried choice whose model waits for activation", async () => {
+    const { result } = await mountSelectionReview([model()], [chat()]);
+    await adoptReviewCatalog([model({ conversationReady: undefined })]);
+    await act(async () => {
+      await result.current.openNewChat(undefined, "New chat", "request-carried", {
+        kind: "explicit",
+        modelId: "chat-a",
+        carried: true,
+      });
+    });
+    expect(createDesktopChat).toHaveBeenCalledOnce();
+    expect(result.current.error).toBeUndefined();
+  });
+
   it("does not rebroadcast an unchanged first background catalog", async () => {
     const updated = vi.fn();
     window.addEventListener("keiko:gateway-model-catalog-updated", updated);
