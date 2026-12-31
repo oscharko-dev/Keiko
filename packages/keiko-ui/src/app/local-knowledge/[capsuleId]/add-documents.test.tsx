@@ -507,7 +507,9 @@ describe("AddDocuments — a broad folder asks once with its file count", () => 
     const title = t("localKnowledge.add.broad.title.location", { folder: "Desktop" });
     const question = await screen.findByRole("region", { name: title });
     expect(question).toHaveTextContent(t("localKnowledge.add.broad.text.exact", { count: 40 }));
-    expect(screen.getByRole("button", { name: t("common.cancel") })).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: t("common.cancel") })).toHaveFocus();
+    });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(onAdded).not.toHaveBeenCalled();
     // A second pick cannot silently drop the open question.
@@ -586,7 +588,10 @@ describe("AddDocuments — a broad folder asks once with its file count", () => 
 
     expect(await screen.findByRole("alert")).toHaveTextContent("refused");
     expect(onAdded).not.toHaveBeenCalled();
-    expect(await addButton()).toHaveFocus();
+    const add = await addButton();
+    await waitFor(() => {
+      expect(add).toHaveFocus();
+    });
   });
 
   it("goes back to the typed path after a cancelled question", async () => {
