@@ -248,7 +248,8 @@ const REFUSED: Readonly<Record<string, readonly string[]>> = {
   "empty contract inventory": ["empty inventory"],
   "duplicate id document-limit": ["duplicate id"],
   "invalid line range": ["unowned lines"],
-  "docs/feature-contracts.md: review passages in a new order": ["passages in a new order"],
+  "docs/feature-contracts.md: review passages in a new order: document-order (line 1) now precedes document-limit (line 2); refresh the `lines` of every moved row":
+    ["passages in a new order"],
   "needs server case and negative control": ["missing case", "context-only evidence"],
   "duplicate proof pair tests/read-documents.test.ts": ["duplicate case"],
   "missing named test or control": ["missing control"],

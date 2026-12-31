@@ -139,7 +139,8 @@ function checkRow(row, state) {
   if (!named(row.id) || !/^[a-z][a-z0-9-]+$/u.test(row.id))
     throw new Error("missing or invalid id");
   track(state.ids, row.id, "id");
-  state.passages.push([row.lines?.[0], bindSource(state.lines, row, state.owned, DOCUMENT)]);
+  const start = bindSource(state.lines, row, state.owned, DOCUMENT);
+  state.passages.push({ id: row.id, recorded: row.lines[0], start });
   checkDecision(row, state);
   checkComponents(row, state);
   if (!named(row.promise)) throw new Error("missing promise");
@@ -179,12 +180,17 @@ function checkDisposition(row, state) {
   } else if (row.gap !== undefined) throw new Error(`open evidence gap — ${row.gap}`);
 }
 
-// A passage under another heading can mean something else, so moved wording keeps its order.
+// A passage under another heading can mean something else, so moved wording keeps its order. A row
+// whose `lines` stayed behind while other moved rows were refreshed reads as a new order too.
 function reordered(passages) {
-  const starts = passages.toSorted(([left], [right]) => left - right).map(([, start]) => start);
-  return starts.some((start, index) => index > 0 && start < starts[index - 1])
-    ? [`${DOCUMENT}: review passages in a new order`]
-    : [];
+  const sorted = passages.toSorted((left, right) => left.recorded - right.recorded);
+  const at = sorted.findIndex((row, index) => index > 0 && row.start < sorted[index - 1].start);
+  if (at < 0) return [];
+  const [before, after] = [sorted[at - 1], sorted[at]];
+  return [
+    `${DOCUMENT}: review passages in a new order: ${after.id} (line ${after.start}) now precedes ` +
+      `${before.id} (line ${before.start}); refresh the \`lines\` of every moved row`,
+  ];
 }
 
 function missingLines(lines, owned) {
