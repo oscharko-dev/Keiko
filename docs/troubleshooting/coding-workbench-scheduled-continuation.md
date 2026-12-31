@@ -25,9 +25,10 @@ continuation run appears in Coding History.
 Keiko continues a task only while Keiko runs, and only when the runtime slot is free (ADR-0137,
 "Scheduled continuations"). A due schedule waits:
 
-- `run-active`: the runtime is not free. A run is live, starting or held for undo, or a run of
-  this task or another one holds it. The wake starts once that is over. After the task's last run
-  was interrupted, the wake also waits for your next message in that task.
+- `run-active`: the runtime is not free. A run of this task or another one is starting, live or
+  held for undo, or Keiko is still finishing an earlier step. The wake starts once that is over.
+  After the task's last run was interrupted, the wake also waits for your next message in that
+  task.
 - `workspace-inactive`: the task belongs to a workspace other than the active one, or is not this
   operator's task.
 - `retrying`: the task woke less than a minute ago, or the previous wake of this schedule was
