@@ -403,3 +403,19 @@ it.each(["en", "de"] as const)(
     expect(hint + help).not.toMatch(/governed|gesteuerte|embeddings|retrieval/iu);
   },
 );
+
+// FU-1218-12.6: a count of one reads "1 page", never "1 pages". Every sentence that puts a count in
+// front of a plural noun has a singular sibling in both languages. The broad-folder question is
+// asked only for many files.
+describe("counted sentences have a singular form", () => {
+  const counted =
+    /\{(?:count|documentCount)\} (?:documents|pods|Pods|passages|sources|chunks|pages)\b/u;
+  const keys = Object.entries(EN_LOCAL_KNOWLEDGE_MESSAGES)
+    .filter(([key, text]) => counted.test(text) && !/\.(?:one|other|many)$/u.test(key))
+    .map(([key]) => key);
+
+  it.each(keys)("%s", (key) => {
+    expect(EN_LOCAL_KNOWLEDGE_MESSAGES).toHaveProperty([`${key}.one`]);
+    expect(DE_LOCAL_KNOWLEDGE_MESSAGES).toHaveProperty([`${key}.one`]);
+  });
+});

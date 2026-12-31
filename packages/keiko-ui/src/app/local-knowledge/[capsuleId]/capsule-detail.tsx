@@ -120,6 +120,7 @@ import { processedAtText } from "../processed-at";
 import { SourceRebindControl } from "./source-rebind-control";
 import detailStyles from "../capsule-detail.module.css";
 import { Explainable } from "../detail-help";
+import { oneOr } from "../counted-key";
 
 // PascalCase names for the shared glyphs used as JSX components here.
 const { chevronR: ChevronRIcon } = Icons;
@@ -444,13 +445,17 @@ function partialIndexMessage(
   const embeddingStoppedCodes = new Set<string>(INDEXING_EMBEDDING_STOPPED_ERROR_CODES);
   if (job?.lastError !== undefined && embeddingStoppedCodes.has(job.lastError.code)) {
     messages.push(
-      t("localKnowledge.detail.index.embeddingStopped", {
+      t(oneOr(missingVectors, "localKnowledge.detail.index.embeddingStopped"), {
         message: runErrorText(job.lastError.code, t),
         count: missingVectors,
       }),
     );
   } else if (missingVectors > 0) {
-    messages.push(t("localKnowledge.detail.index.missingVectors", { count: missingVectors }));
+    messages.push(
+      t(oneOr(missingVectors, "localKnowledge.detail.index.missingVectors"), {
+        count: missingVectors,
+      }),
+    );
   }
   if (data.health.unsupportedDocuments > 0) {
     messages.push(
@@ -562,7 +567,9 @@ function indexedDocumentsTone(data: CapsuleDetailData): StatusTone {
 
 function missingVectorsMetaLabel(missingVectors: number, t: I18nTranslate): string {
   if (missingVectors > 0) {
-    return t("localKnowledge.detail.index.chunksMissingVectors", { count: missingVectors });
+    return t(oneOr(missingVectors, "localKnowledge.detail.index.chunksMissingVectors"), {
+      count: missingVectors,
+    });
   }
   return t("localKnowledge.detail.index.allChunksEmbedded");
 }
@@ -1863,7 +1870,9 @@ function LargeDocumentRow({
             : t("localKnowledge.detail.large.coverage", { coverage: progress.coverage })}
         </span>
         {" · "}
-        {t("localKnowledge.detail.large.pages", { count: progress.processedPages })}
+        {t(oneOr(progress.processedPages, "localKnowledge.detail.large.pages"), {
+          count: progress.processedPages,
+        })}
         {" · "}
         {t("localKnowledge.detail.large.chunksEmbedded", {
           embedded: progress.embeddedChunkCount,

@@ -112,8 +112,10 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.run.step.split": "Split into passages",
   "localKnowledge.run.step.search": "Make searchable",
   "localKnowledge.run.pages": "{count} pages",
+  "localKnowledge.run.pages.one": "1 page",
   "localKnowledge.run.pagesOf": "{done} of {total} pages",
   "localKnowledge.run.passages": "{count} passages",
+  "localKnowledge.run.passages.one": "1 passage",
   "localKnowledge.run.searchable": "{done} of {total} · {percent} %",
   "localKnowledge.run.time": "Running for {elapsed}",
   "localKnowledge.run.timeLeft": "Running for {elapsed} · about {remaining} left",
@@ -235,6 +237,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.picker.placeholder": "— choose a Knowledge Pod source —",
   "localKnowledge.picker.menuTitle": "Available Knowledge Pod sources",
   "localKnowledge.picker.setOption": "{name} ({count} pods)",
+  "localKnowledge.picker.setOption.one": "{name} (1 pod)",
   "localKnowledge.picker.setsFailed": "Knowledge Pod Sets could not be loaded.",
   "localKnowledge.picker.manage": "Create or manage Knowledge Pods",
   "localKnowledge.picker.state.ready": "Ready",
@@ -258,6 +261,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.readiness.unknown": "Unknown",
   "localKnowledge.set.article": "Knowledge Pod Set: {name}",
   "localKnowledge.set.podCountBadge": "{count} Pods",
+  "localKnowledge.set.podCountBadge.one": "1 Pod",
   "localKnowledge.set.podCountText": "{count} Knowledge Pods",
   "localKnowledge.set.readinessSummary": "Knowledge Pod Set readiness: {readiness}.",
   "localKnowledge.set.reasonsSummary": "reasons: {reasons}",
@@ -799,6 +803,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.index.notProcessedSkipped": "{count} not processed, {skipped} skipped",
   "localKnowledge.detail.index.noIndexedChunks": "No processed chunks yet",
   "localKnowledge.detail.index.chunksMissingVectors": "{count} chunks missing vectors",
+  "localKnowledge.detail.index.chunksMissingVectors.one": "1 chunk missing vectors",
   "localKnowledge.detail.index.allChunksEmbedded": "All chunks embedded",
   "localKnowledge.detail.index.notIndexed": "Not processed",
   "localKnowledge.detail.index.discoveryProgress": "Discovery progress",
@@ -809,8 +814,12 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "{count} documents could not be processed. Successfully processed documents remain available. Use Repair failed files under Technical details › Maintenance to retry.",
   "localKnowledge.detail.index.embeddingStopped":
     "Embedding stopped early: {message} {count} chunks still need vectors.",
+  "localKnowledge.detail.index.embeddingStopped.one":
+    "Embedding stopped early: {message} 1 chunk still needs vectors.",
   "localKnowledge.detail.index.missingVectors":
     "{count} chunks still need vectors for semantic search.",
+  "localKnowledge.detail.index.missingVectors.one":
+    "1 chunk still needs vectors for semantic search.",
   "localKnowledge.detail.index.unsupportedDocuments.one":
     "1 document needs to be saved in a supported format before Keiko can read it.",
   "localKnowledge.detail.index.unsupportedDocuments":
@@ -931,6 +940,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.large.coverage": "{coverage} coverage",
   "localKnowledge.detail.large.coverage.textOnly": "All text covered",
   "localKnowledge.detail.large.pages": "{count} pages",
+  "localKnowledge.detail.large.pages.one": "1 page",
   "localKnowledge.detail.large.chunksEmbedded": "{embedded}/{chunks} chunks embedded",
   "localKnowledge.detail.large.resumable": "resumable",
   "localKnowledge.detail.large.resumeFailed": "Resume failed.",

@@ -114,8 +114,10 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.run.step.split": "In Abschnitte teilen",
   "localKnowledge.run.step.search": "Durchsuchbar machen",
   "localKnowledge.run.pages": "{count} Seiten",
+  "localKnowledge.run.pages.one": "1 Seite",
   "localKnowledge.run.pagesOf": "{done} von {total} Seiten",
   "localKnowledge.run.passages": "{count} Abschnitte",
+  "localKnowledge.run.passages.one": "1 Abschnitt",
   "localKnowledge.run.searchable": "{done} von {total} · {percent} %",
   "localKnowledge.run.time": "Läuft seit {elapsed}",
   "localKnowledge.run.timeLeft": "Läuft seit {elapsed} · noch etwa {remaining}",
@@ -237,6 +239,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.picker.placeholder": "— Knowledge-Pod-Quelle wählen —",
   "localKnowledge.picker.menuTitle": "Verfügbare Knowledge-Pod-Quellen",
   "localKnowledge.picker.setOption": "{name} ({count} Pods)",
+  "localKnowledge.picker.setOption.one": "{name} (1 Pod)",
   "localKnowledge.picker.setsFailed": "Knowledge Pod Sets konnten nicht geladen werden.",
   "localKnowledge.picker.manage": "Knowledge Pods erstellen oder verwalten",
   "localKnowledge.picker.state.ready": "Bereit",
@@ -260,6 +263,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.readiness.unknown": "Unbekannt",
   "localKnowledge.set.article": "Knowledge Pod Set: {name}",
   "localKnowledge.set.podCountBadge": "{count} Pods",
+  "localKnowledge.set.podCountBadge.one": "1 Pod",
   "localKnowledge.set.podCountText": "{count} Knowledge Pods",
   "localKnowledge.set.readinessSummary": "Bereitschaft des Knowledge Pod Sets: {readiness}.",
   "localKnowledge.set.reasonsSummary": "Gründe: {reasons}",
@@ -812,6 +816,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "{count} nicht eingelesen, {skipped} übersprungen",
   "localKnowledge.detail.index.noIndexedChunks": "Noch keine Chunks eingelesen",
   "localKnowledge.detail.index.chunksMissingVectors": "{count} Chunks ohne Vektoren",
+  "localKnowledge.detail.index.chunksMissingVectors.one": "1 Chunk ohne Vektoren",
   "localKnowledge.detail.index.allChunksEmbedded": "Alle Chunks haben Embeddings",
   "localKnowledge.detail.index.notIndexed": "Nicht eingelesen",
   "localKnowledge.detail.index.discoveryProgress": "Discovery-Fortschritt",
@@ -822,8 +827,12 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "{count} Dokumente konnten nicht eingelesen werden. Erfolgreich eingelesene Dokumente bleiben verfügbar. Wiederhole den Versuch mit „Fehlgeschlagene Dateien reparieren“ unter „Technische Details › Wartung“.",
   "localKnowledge.detail.index.embeddingStopped":
     "Embedding wurde vorzeitig beendet: {message} Für {count} Chunks fehlen noch Vektoren.",
+  "localKnowledge.detail.index.embeddingStopped.one":
+    "Embedding wurde vorzeitig beendet: {message} Für 1 Chunk fehlen noch Vektoren.",
   "localKnowledge.detail.index.missingVectors":
     "Für {count} Chunks fehlen noch Vektoren für die semantische Suche.",
+  "localKnowledge.detail.index.missingVectors.one":
+    "Für 1 Chunk fehlen noch Vektoren für die semantische Suche.",
   "localKnowledge.detail.index.unsupportedDocuments.one":
     "Speichere 1 Dokument in einem unterstützten Format, damit Keiko es lesen kann.",
   "localKnowledge.detail.index.unsupportedDocuments":
@@ -947,6 +956,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.large.coverage": "{coverage}-Abdeckung",
   "localKnowledge.detail.large.coverage.textOnly": "Gesamter Text erfasst",
   "localKnowledge.detail.large.pages": "{count} Seiten",
+  "localKnowledge.detail.large.pages.one": "1 Seite",
   "localKnowledge.detail.large.chunksEmbedded": "{embedded}/{chunks} Chunks mit Embedding",
   "localKnowledge.detail.large.resumable": "fortsetzbar",
   "localKnowledge.detail.large.resumeFailed": "Fortsetzen fehlgeschlagen.",
