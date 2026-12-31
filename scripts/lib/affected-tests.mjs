@@ -116,7 +116,8 @@ export function suiteRuns(packages) {
   const vitest = "node node_modules/vitest/vitest.mjs run --config";
   const others = packages.filter((name) => name !== UI_PACKAGE);
   if (others.length > 0) {
-    const folders = others.map((name) => `packages/${name}/src/`);
+    // With the root suite, as the coverage jobs run it: much of the code is covered only from there.
+    const folders = [...others.map((name) => `packages/${name}/src/`), "tests/"];
     const command = [`${vitest} vitest.coverage.packages.config.ts`, ...folders];
     const label = `the tests of the packages the change reaches (${others.join(", ")})`;
     runs.push({ command: `${command.join(" ")} ${MEASURE}`, label });
