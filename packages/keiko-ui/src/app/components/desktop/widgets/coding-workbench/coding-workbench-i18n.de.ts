@@ -2764,6 +2764,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.staged.keepUndo":
     "Halte den Lauf an, um das Rückgängigmachen beizubehalten.",
   "codingWorkbench.revert.unavailable.windows": "Unter Windows gibt es kein Rückgängig.",
+  "codingWorkbench.revert.unavailable.state-path-too-long":
+    "Diese Anfrage lässt sich nicht rückgängig machen. Der Windows-Pfad für die Sicherung ist zu lang.",
+  "codingWorkbench.revert.unavailable.turn-not-recorded":
+    "Diese Anfrage lässt sich nicht rückgängig machen. Keiko konnte die Änderungen dafür nicht aufzeichnen.",
   "codingWorkbench.revert.undo": "Letzte Anfrage rückgängig machen",
   "codingWorkbench.revert.undo.short": "Rückgängig machen",
   "codingWorkbench.revert.undo.confirm":

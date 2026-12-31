@@ -1259,6 +1259,7 @@ interface PreparedRun {
   turnIndex?: OpenCodeRevertRun["turnIndex"];
   /** The runtime's data directory (`openCodeDataDirectory`), which holds its Undo record. */
   dataDirectory?: string | undefined;
+  undoRecordTooDeep?: boolean | undefined;
   /** Cuts the wait for the turn's index start when Stop arrives (`armAndPostTurn`). */
   turnStartStop?: AbortController | undefined;
   /** The first prompt's wait for the admitted MCP servers ended (`awaitFirstTurnMcp`). */
@@ -3067,10 +3068,14 @@ function createRunState(
   input: OpenCodeRuntimeCompositionInput,
   request: OpenCodeLifecyclePrepareRequest,
   runRoot: string,
-): void {
+): Pick<PreparedRun, "dataDirectory" | "undoRecordTooDeep"> {
   createPrivateState(runRoot, runStateAccessOf(input).protectRoot);
-  recordUndoRecordPlace(input.activityLog, request, runRoot, input.toolIsolation);
+  const dataDirectory = openCodeDataDirectory(runRoot, input.toolIsolation);
+  const undoRecordTooDeep =
+    input.toolIsolation !== undefined && !openCodeUndoRecordFits(dataDirectory);
+  if (undoRecordTooDeep) recordUndoRecordPlace(input.activityLog, request, dataDirectory);
   if (input.ripgrepVerified === false) refuseRipgrepDownload(runRoot, input.toolIsolation);
+  return { dataDirectory, undoRecordTooDeep };
 }
 
 async function materializePrepare(
@@ -3080,7 +3085,7 @@ async function materializePrepare(
   request: OpenCodeLifecyclePrepareRequest,
   runRoot: string,
 ): Promise<OpenCodeLifecyclePrepareResult> {
-  createRunState(input, request, runRoot);
+  const undoRecord = createRunState(input, request, runRoot);
   const continuation = seedRun(input, request, runRoot);
   await bridge.start();
   const mcpChecks = await nativeMcpChecks(input, request);
@@ -3111,7 +3116,7 @@ async function materializePrepare(
     continuation,
     mcp,
     mappedMcp: input.mappedMcp,
-    dataDirectory: openCodeDataDirectory(runRoot, input.toolIsolation),
+    ...undoRecord,
     ...preparedFacts(input, agentModels, leftOut),
   });
   recordNativeFormatterBound(
@@ -3750,12 +3755,8 @@ function recordNativeMcpLocalOutsideSandbox(
 function recordUndoRecordPlace(
   activityLog: ServerLogSink | undefined,
   request: OpenCodeLifecyclePrepareRequest,
-  runRoot: string,
-  isolation: OpenCodeToolIsolation | undefined,
+  dataDirectory: string,
 ): void {
-  if (isolation === undefined) return;
-  const dataDirectory = openCodeDataDirectory(runRoot, isolation);
-  if (openCodeUndoRecordFits(dataDirectory)) return;
   (activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       UNDO_RECORD_UNAVAILABLE_OPERATION,
@@ -3815,6 +3816,7 @@ function persistPreparedRun(
     readonly media?: PromptMediaInputs | undefined;
     readonly refusedAgentModels?: OpenCodeRefusedAgentModels | undefined;
     readonly dataDirectory?: string | undefined;
+    readonly undoRecordTooDeep?: boolean | undefined;
     readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
   } = {},
 ): void {
@@ -3840,6 +3842,7 @@ function persistPreparedRun(
   if (media !== undefined) run.media = media;
   run.refusedAgentModels = refusedAgentModels;
   run.dataDirectory = extras.dataDirectory;
+  run.undoRecordTooDeep = extras.undoRecordTooDeep;
   run.refusedProjectAgents = extras.refusedProjectAgents;
   runs.set(request.runId, run);
 }

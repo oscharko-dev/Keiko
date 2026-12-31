@@ -16279,16 +16279,21 @@ describe("post-completion undo window", () => {
       .map((event) => event.extra);
   }
 
-  it.each(["succeeded", "failed"] as const)(
-    "settles a %s run that offers no Undo like any other and keeps saying so",
-    async (outcome) => {
+  it.each([
+    ["succeeded", "windows"],
+    ["failed", "windows"],
+    ["succeeded", "state-path-too-long"],
+    ["failed", "turn-not-recorded"],
+  ] as const)(
+    "retains the reason a %s run offers no Undo after shutdown (%s)",
+    async (outcome, unavailable) => {
       const run = heldRun(0);
       const withheld = {
         staged: false,
         fileCount: 0,
         additions: 0,
         deletions: 0,
-        unavailable: "windows",
+        unavailable,
       } as const;
       Object.assign(run.f.taskDispatcher, {
         revertState: vi.fn(() => Promise.resolve(withheld)),

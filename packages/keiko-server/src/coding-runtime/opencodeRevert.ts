@@ -280,6 +280,8 @@ export interface UncertainRevert {
 export interface OpenCodeAgentImages {
   /** The admitted edit calls' targets, until the runtime reports the call settled or failed. */
   readonly pending: Map<string, readonly string[]>;
+  /** A settled edit survived outside the runtime's empty turn diff. */
+  undoUnavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
   /** Each file's fingerprint as the turn's own newest edit of it left it. */
   readonly files: Map<string, string>;
   /**
@@ -358,6 +360,8 @@ export interface OpenCodeRevertRun extends OpenCodeAgentImageRun {
   turnIndex?: TurnIndexRecord | undefined;
   /** The runtime's data directory, which holds its Undo record; only its state is ever logged. */
   readonly dataDirectory?: string | undefined;
+  /** The Windows launch exceeded the snapshot path budget. */
+  readonly undoRecordTooDeep?: boolean | undefined;
 }
 
 /** What the record-settling helpers need of the ports: only the log. */
@@ -1373,6 +1377,17 @@ function namedTurnFiles(
   return { files, unattributed: { count: others.length, paths: listedPaths(others) } };
 }
 
+// Settlement checks the turn's own writes against the snapshot. Let it finish before the
+// undo window discards the runtime. Only a turn with no usable target needs a reason.
+async function missingTurnNotice(
+  run: OpenCodeRevertRun,
+  images: OpenCodeAgentImages | undefined,
+): Promise<Pick<CodingRuntimeRevertState, "unavailable">> {
+  if (images === undefined || images.files.size === 0) return {};
+  await run.turnImage;
+  return images.undoUnavailable === undefined ? {} : { unavailable: images.undoUnavailable };
+}
+
 async function inspectedRevertState(
   ports: OpenCodeRevertPorts,
   run: OpenCodeRevertRun,
@@ -1386,10 +1401,13 @@ async function inspectedRevertState(
   const indexPaths = await indexPathCount(ports, run);
   // An incomplete index keeps Undo offered, even when it cannot name or restore an index path.
   const incomplete = await turnIndexIncomplete(turnIndex, governedIndexRecord(run.runId));
+  const empty = diffs.length === 0 && indexPaths === 0 && !incomplete;
+  const notice = empty ? await missingTurnNotice(run, images) : {};
   if (overtaken() || images?.work !== attribution) return undefined;
   return {
     staged: false,
     ...diffCounts(diffs),
+    ...notice,
     ...namedTurnFiles(run, diffs),
     ...(indexPaths > 0 ? { indexPathCount: indexPaths } : {}),
     ...(incomplete ? { indexIncomplete: true } : {}),
@@ -1410,9 +1428,9 @@ async function revertState(
   const turnIndex = run.turnIndex;
   const overtaken = (): boolean =>
     readOvertaken(ports, run, interrupts, ended) ||
-    (unavailable !== undefined
-      ? run.turnImage !== turnImage
-      : run.agentImages !== images || run.turnIndex !== turnIndex || run.revert !== undefined);
+    run.turnImage !== turnImage ||
+    (unavailable === undefined &&
+      (run.agentImages !== images || run.turnIndex !== turnIndex || run.revert !== undefined));
   try {
     if (unavailable !== undefined) {
       const state = await withheldRevertState(run, unavailable);
@@ -1838,6 +1856,14 @@ function revertClientClosed(run: OpenCodeAgentImageRun): boolean {
   return run.revertReady === false;
 }
 
+function missingTurnReason(
+  run: OpenCodeRevertRun,
+  facts: Pick<TurnNotRecordedFacts, "undoRecord">,
+): CodingWorkbenchRuntimeRevertUnavailable {
+  const unfinished = facts.undoRecord === "absent" || facts.undoRecord === "initialising";
+  return run.undoRecordTooDeep === true && unfinished ? "state-path-too-long" : "turn-not-recorded";
+}
+
 async function turnImage(
   run: OpenCodeRevertRun,
   activityLog: ServerLogSink | undefined,
@@ -1866,6 +1892,8 @@ async function turnImage(
   if (missing > 0) {
     const facts = await undoRecordFacts(run.dataDirectory);
     if (revertClientClosed(run)) return undefined;
+    if (images !== undefined && files.length === 0)
+      images.undoUnavailable = missingTurnReason(run, facts);
     recordTurnNotRecorded(activityLog, run.runId, {
       missingFileCount: missing,
       diffFileCount: files.length,

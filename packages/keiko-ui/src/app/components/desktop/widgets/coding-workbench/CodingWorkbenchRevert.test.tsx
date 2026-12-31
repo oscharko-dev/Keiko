@@ -706,6 +706,37 @@ describe("CodingWorkbenchRevertBar where the system has no Undo", () => {
     expect(await axe(view.container)).toHaveNoViolations();
   });
 
+  it("explains an unrecorded turn without offering a destructive action", async () => {
+    const { view } = renderBar({
+      staged: false,
+      fileCount: 0,
+      additions: 0,
+      deletions: 0,
+      unavailable: "state-path-too-long",
+    });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Undo isn't available on Windows for this request. The path for the undo record is too long.",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("explains missing snapshots without assuming the operating system", () => {
+    renderBar({
+      staged: false,
+      fileCount: 0,
+      additions: 0,
+      deletions: 0,
+      unavailable: "turn-not-recorded",
+    });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Keiko couldn't record the changes needed to undo it.",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("says the same for a run whose own state withholds Undo", () => {
     renderBar({
       staged: false,

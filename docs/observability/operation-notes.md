@@ -1027,7 +1027,7 @@ Stop closes the Undo client before settlement. It quietly discards late turn ima
 fingerprints. A capture failure on an open client still records `coding-runtime.revert.refused`
 with `operation: state` and `reason: revert-failed`.
 
-`coding-runtime.undo-record.unavailable` records at the start of a Windows run that the runtime's data directory is too deep for its Undo record (`reason: state-path-too-long`, `dataPathLength`, never the path): Git for Windows creates no file of 260 characters or more, so that run offers no Undo. A shorter state directory cures it.
+`coding-runtime.undo-record.unavailable` records at the start of a Windows run that the runtime's data directory is too deep for its Undo record (`reason: state-path-too-long`, `dataPathLength`, never the path): Git for Windows creates no file of 260 characters or more, so that run offers no Undo. A shorter state directory cures it. At settlement the Workbench uses this path check only when the turn's own edits remain outside an empty diff, the snapshot scan says `absent` or `initialising` and the index offers no Undo. Other confirmed edits with no target carry `turn-not-recorded`. Both reasons survive shutdown and carry no path.
 
 `coding-runtime.native-mcp-local.outside-sandbox` records at the start of a sandboxed Windows run how many configured local MCP servers it uses through Keiko's relay (`localServerCount`, never a name or a program). Their processes run outside the run's sandbox (ADR-0043 D21). A local server a run leaves out is counted on `coding-runtime.native-mcp-local.refused` instead.
 

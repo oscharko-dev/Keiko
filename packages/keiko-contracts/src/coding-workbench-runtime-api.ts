@@ -1261,9 +1261,9 @@ export interface CodingWorkbenchRuntimeRevertState {
   readonly unsettled?: boolean | undefined;
   /**
    * The run's newest settled turn changed files, and this run offers no Undo for them:
-   * `windows` for a native run confined in Keiko's sandbox on Windows. The server decides it
-   * and still says it after the run completed; absent while a turn runs, after a turn that changed
-   * nothing and on every other run.
+   * `windows` for a sandboxed Windows run, `state-path-too-long` for a missing Windows
+   * record under a deep state directory, or `turn-not-recorded` for other unrecorded edits.
+   * The reason survives runtime shutdown.
    */
   readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
 }
@@ -1294,8 +1294,12 @@ export const CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES = ["active", "unpair
 export type CodingWorkbenchRuntimeRevertSession =
   (typeof CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES)[number];
 
-/** Why a delivered system offers no Undo at all, so that the Workbench can say it (#74). Closed. */
-export const CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE = ["windows"] as const;
+/** Closed reasons a run offers no Undo for the newest turn. */
+export const CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE = [
+  "windows",
+  "state-path-too-long",
+  "turn-not-recorded",
+] as const;
 
 export type CodingWorkbenchRuntimeRevertUnavailable =
   (typeof CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE)[number];
@@ -1310,8 +1314,8 @@ export interface CodingWorkbenchRuntimeRevertChannelPayload {
   readonly revert?: CodingWorkbenchRuntimeRevertState | undefined;
   /** What Git holds after the newest turn; absent without Git or a turn Keiko saw begin. */
   readonly git?: CodingWorkbenchRuntimeGitOutcome | undefined;
-  /** Set on a delivered system that offers no Undo for any run (Windows). */
-  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
+  /** Only the legacy Windows direct profile lacks Undo for every run. */
+  readonly unavailable?: "windows" | undefined;
 }
 
 /**
@@ -1509,10 +1513,7 @@ export function validateCodingWorkbenchRuntimeRevertChannelPayload(
     CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES,
     ["revert", "git", "unavailable"],
   );
-  if (
-    value.unavailable !== undefined &&
-    !isOneOf(value.unavailable, CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE)
-  ) {
+  if (value.unavailable !== undefined && value.unavailable !== "windows") {
     errors.push("revertChannelPayload.unavailable is invalid");
   }
   if (value.revert !== undefined) validateRevertState(value.revert, errors);

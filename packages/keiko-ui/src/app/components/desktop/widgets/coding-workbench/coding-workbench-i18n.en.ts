@@ -2660,6 +2660,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Undo is staged. Keiko could not verify the file state needed to restore the changes.",
   "codingWorkbench.revert.staged.keepUndo": "Stop the run to keep the undo.",
   "codingWorkbench.revert.unavailable.windows": "Undo isn't available on Windows.",
+  "codingWorkbench.revert.unavailable.state-path-too-long":
+    "Undo isn't available on Windows for this request. The path for the undo record is too long.",
+  "codingWorkbench.revert.unavailable.turn-not-recorded":
+    "Undo isn't available for this request. Keiko couldn't record the changes needed to undo it.",
   "codingWorkbench.revert.undo": "Undo last request",
   "codingWorkbench.revert.undo.short": "Undo",
   "codingWorkbench.revert.undo.confirm":

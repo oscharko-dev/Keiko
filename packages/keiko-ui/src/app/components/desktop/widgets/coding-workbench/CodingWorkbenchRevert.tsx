@@ -12,6 +12,7 @@ import {
 import type {
   CodingWorkbenchRuntimeRevertAction,
   CodingWorkbenchRuntimeRevertState,
+  CodingWorkbenchRuntimeRevertUnavailable,
   CodingWorkbenchRuntimeUnattributedFiles,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
@@ -237,8 +238,11 @@ function UnsettledNotice({ sendRefused }: { readonly sendRefused: boolean }): Re
   );
 }
 
-// Where the system has no Undo (design-system/messages.html#mapping).
-function UndoUnavailableNotice(): ReactNode {
+function UndoUnavailableNotice({
+  reason,
+}: {
+  readonly reason: CodingWorkbenchRuntimeRevertUnavailable;
+}): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const InfoIcon = Icons.info;
   return (
@@ -252,7 +256,7 @@ function UndoUnavailableNotice(): ReactNode {
         compact
         announce
         icon={<InfoIcon size={18} />}
-        title={t("codingWorkbench.revert.unavailable.windows")}
+        title={t(`codingWorkbench.revert.unavailable.${reason}`)}
       />
     </section>
   );
@@ -271,8 +275,9 @@ export function CodingWorkbenchRevertBar({
   ...row
 }: CodingWorkbenchRevertBarProps): ReactNode {
   // One fact, one notice: the run's own state says it, or the system offers no Undo for any run.
-  if (row.revert?.unavailable === "windows" || (row.revert === null && unavailable === true))
-    return <UndoUnavailableNotice />;
+  const reason =
+    row.revert?.unavailable ?? (row.revert === null && unavailable === true ? "windows" : undefined);
+  if (reason !== undefined) return <UndoUnavailableNotice reason={reason} />;
   // Nothing is offered while the files settle neither state: the notice names the two ways out.
   return row.revert?.unsettled === true ? (
     <UnsettledNotice sendRefused={sendRefused === true} />

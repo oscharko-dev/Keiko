@@ -177,6 +177,6 @@ export function revertRefusalReason(
 export function codingUndoUnavailable(
   platform: NodeJS.Platform,
   profile: OpenCodeToolProfile,
-): CodingWorkbenchRuntimeRevertUnavailable | undefined {
+): "windows" | undefined {
   return platform === "win32" && profile === "direct" ? "windows" : undefined;
 }

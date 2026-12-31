@@ -8642,7 +8642,16 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
     },
   );
 
-  it("says where the runtime's Undo record is when a turn is not recorded", async () => {
+  it.each([
+    { stateDirectory: "state", record: "ready", tree: "tree", reason: "turn-not-recorded" },
+    {
+      stateDirectory: "s".repeat(90),
+      record: "initialising",
+      tree: "tree.init-12-ab",
+      reason: "state-path-too-long",
+    },
+  ] as const)("explains a missing turn with a $record Undo record", async (scenario) => {
+    const { stateDirectory, record, tree, reason } = scenario;
     const activityLog = createBufferedServerLogSink();
     const settled: string[] = [];
     const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
@@ -8656,6 +8665,7 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
       mode: "autonomous-delivery",
       readToolProfile: () => "native",
       toolIsolation: "standalone",
+      stateDirectory,
       activityLog,
       onSseStart: (controller): void => {
         streams.push(controller);
@@ -8680,7 +8690,7 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
         "d",
         "opencode",
       );
-      mkdirSync(join(dataDirectory, "snapshot", "project", "tree"), { recursive: true });
+      mkdirSync(join(dataDirectory, "snapshot", "project", tree), { recursive: true });
       const port = fixture.runtime.runPort;
       await expect(port.submitTask(FIXTURE_RUN_ID, "an edit the diff does not name")).resolves.toBe(
         true,
@@ -8715,12 +8725,17 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
               op: "coding-runtime.revert.refused",
               extra: expect.objectContaining({
                 reason: "turn-not-recorded",
-                undoRecord: "ready",
+                undoRecord: record,
                 dataPathLength: dataDirectory.length,
               }) as unknown,
             }),
           ]),
         );
+      });
+      await expect(port.revertState?.(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        staged: false,
+        fileCount: 0,
+        unavailable: reason,
       });
     } finally {
       await fixture.stop();

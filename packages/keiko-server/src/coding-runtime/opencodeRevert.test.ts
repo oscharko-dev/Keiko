@@ -1652,7 +1652,7 @@ describe("revert state", () => {
       const data = workspace();
       for (const name of records)
         mkdirSync(join(data, "snapshot", ...name.split("/")), { recursive: true });
-      const { run, log } = subject({
+      const { run, log, port } = subject({
         root,
         image: false,
         files: [],
@@ -1667,10 +1667,14 @@ describe("revert state", () => {
       writeFileSync(join(root, "lost.txt"), "after\n");
       recordOpenCodeEditSettled(run, key, undefined);
 
-      recordOpenCodeTurnImage({ ...run, dataDirectory: data }, log);
-      await vi.waitFor(() => {
-        expect(log.events).toHaveLength(1);
+      Object.assign(run, { dataDirectory: data });
+      recordOpenCodeTurnImage(run, log);
+      // The window reads immediately, while the witness and disk scan are still pending.
+      await expect(port.revertState(RUN_ID)).resolves.toMatchObject({
+        fileCount: 0,
+        unavailable: "turn-not-recorded",
       });
+      expect(log.events).toHaveLength(1);
 
       expect(log.events[0]).toMatchObject({
         op: "coding-runtime.revert.refused",
@@ -1686,6 +1690,9 @@ describe("revert state", () => {
         },
       });
       expect(JSON.stringify(log.events)).not.toContain(data);
+
+      beginOpenCodeTurnImages(run);
+      await expect(port.revertState(RUN_ID)).resolves.not.toHaveProperty("unavailable");
     },
   );
 

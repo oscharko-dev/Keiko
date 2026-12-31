@@ -2,7 +2,9 @@ import { CODING_RUN_PAUSE_HOLD_MAX_MS } from "./codingRunPauseHold.js";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { openCodeRunRoot } from "./opencodeRunStateSweep.js";
 import {
+  openCodeDataDirectory,
   openCodeUndoRecordFits,
   buildOpenCodeLaunchProfile,
   createFixedOpenCodeConfig,
@@ -1275,6 +1277,19 @@ it.each([true, false])(
     ).toBe("deny");
   },
 );
+
+// The lab's 81-character state root already uses every Windows abbreviation. The
+// native runtime needs room for its private Git init below the resulting data directory.
+it("exceeds the Windows Undo budget even with the short standalone run name", () => {
+  const runId = "run-340282366920938463463374607431768211455";
+  const data = (state: string): string =>
+    openCodeDataDirectory(openCodeRunRoot(join(state, "ui", "oc"), runId, true), "standalone");
+
+  const deep = data("s".repeat(81));
+  expect(deep).toHaveLength(126);
+  expect(openCodeUndoRecordFits(deep)).toBe(false);
+  expect(openCodeUndoRecordFits(data("state"))).toBe(true);
+});
 
 // Git for Windows refuses a file of 260 characters. The longest one of the Undo record lies 149
 // characters below the data directory, so 110 is the longest directory that works.

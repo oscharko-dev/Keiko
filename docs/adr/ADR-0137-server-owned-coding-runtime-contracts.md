@@ -3515,6 +3515,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   `POST /api/coding-workbench/runtime/runs/:runId/revert` (`action` `undo` or `restore`; `GET` on
   the same route reads the revert state). A native run confined in Keiko's Windows sandbox
   reports `unavailable: "windows"` after a settled turn whose own edits left files changed.
+  When Keiko verifies a lasting native edit but the runtime has an empty diff and no index
+  target, settlement keeps a turn-specific reason through process shutdown. The Workbench
+  explains `state-path-too-long` when the Windows snapshot exceeds the path budget and its
+  Git record is absent or still initialising. Other such turns report `turn-not-recorded`.
+  Only a proven undo target enables the action.
   The legacy mapped Windows profile reports that reason for the whole system and the window
   shows it after Git reports changed files. For an offered Undo, the coordinator admits it
   like a follow-up (app session,
