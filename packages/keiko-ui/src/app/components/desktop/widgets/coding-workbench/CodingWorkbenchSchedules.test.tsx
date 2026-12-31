@@ -232,7 +232,7 @@ describe("CodingWorkbenchSchedules", () => {
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
     fireEvent.click(await screen.findByRole("button", { name: /^Delete: /u }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The schedules could not be read or changed. Try again.",
+      "The scheduled continuations could not be read or changed. Try again.",
     );
     const [message, context] = vi.mocked(reportClientDiagnostic).mock.calls[0] ?? [];
     expect(message).toContain("delete failed");
@@ -571,7 +571,7 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
     vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />);
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The schedules could not be read");
+    expect(alert).toHaveTextContent("The scheduled continuations could not be read");
     listed([]);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => {

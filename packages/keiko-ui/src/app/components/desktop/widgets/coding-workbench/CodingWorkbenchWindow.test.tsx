@@ -10818,7 +10818,7 @@ describe("CodingWorkbenchWindow planned continuations (#4947)", () => {
     );
 
     const failed = await screen.findByText(
-      "The schedules could not be read or changed. Try again.",
+      "The scheduled continuations could not be read or changed. Try again.",
     );
     const place = screen.getByTestId("coding-head-notices");
     expect(failed.closest("section")?.parentElement).toBe(place);
