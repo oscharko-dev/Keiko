@@ -14,6 +14,7 @@ import {
   isUnreadModelMemory,
   OWNER_CHECK_GAPS,
   readModelMemoryFile,
+  setRefusedModelFileAside,
   type OwnerCheckGap,
 } from "./ownerPrivateStateFile.js";
 import { savePrivateJson } from "./private-json.js";
@@ -84,6 +85,13 @@ const MODEL_CHOICE_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: true,
       values: MODEL_CHOICE_OUTCOMES,
+    },
+    // Only when a file refused for its permissions was renamed before this write.
+    previousFile: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["set-aside"],
     },
     // Only when the file was read although the owner check of Windows had no answer.
     ownerCheck: {
@@ -181,6 +189,7 @@ function logChoice(
   outcome: ModelChoiceOutcome,
   correlationId: string,
   ownerCheck?: OwnerCheckGap,
+  setAside = false,
 ): void {
   options.log.write(
     activityLogEvent(
@@ -191,6 +200,7 @@ function logChoice(
         action,
         outcome,
         ...(ownerCheck === undefined ? {} : { ownerCheck }),
+        ...(setAside ? { previousFile: "set-aside" as const } : {}),
         completeness: "complete",
         loss: "none",
       },
@@ -267,18 +277,20 @@ function saveChoice(
   modelId: string,
   configuredModelIds: readonly string[],
   correlationId: string,
-): ModelChoiceOutcome {
-  if (!configuredModelIds.includes(modelId)) return "not-configured";
+): { readonly outcome: ModelChoiceOutcome; readonly setAside: boolean } {
+  if (!configuredModelIds.includes(modelId)) return { outcome: "not-configured", setAside: false };
+  let setAside = false;
   try {
+    setAside = setRefusedModelFileAside(options.path, MAX_FILE_BYTES);
     savePrivateJson(options.path, {
       schemaVersion: SCHEMA_VERSION,
       installationDigest: installationDigest(options.installationId),
       modelDigest: choiceDigest(options, modelId),
     });
-    return "saved";
+    return { outcome: "saved", setAside };
   } catch (error) {
     reportChoiceFailure(options, "gateway.model-choice.write", error, correlationId);
-    return "failed";
+    return { outcome: "failed", setAside };
   }
 }
 
@@ -313,8 +325,8 @@ export function createModelChoice(options: ModelChoiceOptions): ModelChoice {
       };
     },
     write(modelId, configuredModelIds, correlationId): ModelChoiceOutcome {
-      const outcome = saveChoice(options, modelId, configuredModelIds, correlationId);
-      logChoice(options, "write", outcome, correlationId);
+      const { outcome, setAside } = saveChoice(options, modelId, configuredModelIds, correlationId);
+      logChoice(options, "write", outcome, correlationId, undefined, setAside);
       return outcome;
     },
   };

@@ -44,6 +44,10 @@ is inactive after a copy, stop Keiko before choosing or activating a model. Star
 trusted backup made before the permissions changed. An older version may already have cleared the
 activation record on the first start.
 
+Keiko never overwrites or deletes a record it refuses for its permissions. If you activate, deactivate
+or pick a model anyway, it renames that file to `<name>.refused-…` beside the new one, with its
+contents and permissions unchanged.
+
 For a new backup, set `$source` to the stopped data folder and `$destination` to a new, empty private
 folder. For a restore, set `$source` to that trusted backup and `$destination` to a fresh private
 folder at the original location, after moving the existing folder aside. Use this PowerShell command

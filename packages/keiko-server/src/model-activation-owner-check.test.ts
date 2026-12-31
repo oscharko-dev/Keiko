@@ -28,7 +28,11 @@ import {
   type ModelActivationMemory,
 } from "./model-activation-memory.js";
 import { createModelChoice, MODEL_CHOICE_FILES, MODEL_CHOICE_SURFACES } from "./model-choice.js";
-import { OwnerPrivateFileRefused, readOwnerPrivateFile } from "./ownerPrivateStateFile.js";
+import {
+  hasRefusedModelFile,
+  OwnerPrivateFileRefused,
+  readOwnerPrivateFile,
+} from "./ownerPrivateStateFile.js";
 
 type Inspect = (paths: readonly string[]) => WindowsOwnerPrivateInspection;
 
@@ -310,6 +314,51 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
       expect(readFileSync(path).equals(before)).toBe(true);
       const own = fileWritableBy(PRINCIPAL.userSid);
       expect(onWindows(own, read)).toMatchObject({ modelId: "chat-b", unread: false });
+    });
+
+    const asideFiles = (name: string): Buffer[] =>
+      readdirSync(dir)
+        .filter((entry) => entry.startsWith(`${name}.refused-`))
+        .map((entry) => readFileSync(join(dir, entry)));
+
+    it.each(["a new activation", "a deactivation"])(
+      "moves a refused record aside, byte for byte, when %s must be written",
+      (change) => {
+        activate(memory(), provider());
+        const before = readFileSync(file);
+        const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+        const running = memory();
+        onWindows(shared, () => restored(running, provider()));
+        expect(hasRefusedModelFile()).toBe(true);
+        events.length = 0;
+        onWindows(shared, () => {
+          if (change === "a new activation") activate(running, provider({ modelId: "chat-b" }));
+          else {
+            running.forget("chat-a", "deactivated");
+            running.settle("deactivated", "corr-settle");
+          }
+        });
+        expect(asideFiles(MODEL_ACTIVATION_FILE)).toEqual([before]);
+        expect(readFileSync(file).equals(before)).toBe(false);
+        expect(lines()).toContainEqual(expect.objectContaining({ change: "set-aside" }));
+      },
+    );
+
+    it.each(MODEL_CHOICE_SURFACES)("moves a refused %s choice aside before a pick", (surface) => {
+      const path = join(dir, MODEL_CHOICE_FILES[surface]);
+      const choice = createModelChoice({
+        path,
+        surface,
+        installationId: "installation-1",
+        log: { write: (event): void => void events.push(event) },
+      });
+      const models = ["chat-a", "chat-b"];
+      choice.write("chat-b", models, "corr-pick");
+      const before = readFileSync(path);
+      const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+      expect(onWindows(shared, () => choice.write("chat-a", models, "corr-pick-2"))).toBe("saved");
+      expect(asideFiles(MODEL_CHOICE_FILES[surface])).toEqual([before]);
+      expect(events.at(-1)).toMatchObject({ extra: { previousFile: "set-aside" } });
     });
 
     it("preserves but refuses the record when a folder above it is open to others", () => {

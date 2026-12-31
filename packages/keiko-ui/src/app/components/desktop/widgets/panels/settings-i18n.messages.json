@@ -15,6 +15,14 @@
     "en": "Keiko couldn’t find the key. Set it in the credential store or environment variable, then restart Keiko before saving model settings.",
     "de": "Keiko hat den Schlüssel nicht gefunden. Hinterlege ihn im Schlüsselspeicher oder in der Umgebungsvariable und starte Keiko neu, bevor du die Modelleinstellungen speicherst."
   },
+  "settings.models.memoryRefused": {
+    "en": "Saved model settings not used",
+    "de": "Gespeicherte Modelleinstellungen nicht verwendet"
+  },
+  "settings.models.memoryRefusedBody": {
+    "en": "Other people could change the file, so Keiko did not use it and left it unchanged. Restore a trusted backup with its permissions, then restart Keiko. Or activate your model again: Keiko keeps the old file beside the new one.",
+    "de": "Andere könnten die Datei ändern, darum hat Keiko sie nicht verwendet und nicht verändert. Stelle eine vertrauenswürdige Sicherung samt Berechtigungen wieder her und starte Keiko neu. Oder aktiviere dein Modell neu: Keiko behält die alte Datei neben der neuen."
+  },
   "settings.models.connectGateway": {
     "en": "Connect gateway",
     "de": "Gateway verbinden"

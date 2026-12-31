@@ -67,6 +67,7 @@ import {
   currentGroundingLimits,
 } from "./deps.js";
 import { validateProjectPath } from "./store/validation.js";
+import { hasRefusedModelFile } from "./ownerPrivateStateFile.js";
 
 // Route 2 — resolved config (SafeGatewayConfig, never apiKey/baseUrl) or null when no config was resolved.
 // effectiveGroundingLimits carries the runtime-resolved limits (file config + env) so the UI can
@@ -83,6 +84,7 @@ export function handleConfig(_ctx: RouteContext, deps: UiHandlerDeps): RouteResu
           : {
               ...toSafeObject(config),
               ...(missing === undefined ? {} : { modelsMissingCredentials: missing }),
+              ...(hasRefusedModelFile() ? { modelMemoryRefused: true } : {}),
             },
       configPresent: currentGatewayConfigPresent(deps),
       effectiveGroundingLimits: currentGroundingLimits(deps),

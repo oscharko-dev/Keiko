@@ -73,7 +73,8 @@ record and both choices unread. A copy can inherit a wider DACL even when every 
 A refusal gives no evidence of a malformed record or a model failure. The server keeps the bytes
 and restores nothing from them. Within that process the same path needs a positive check before
 the reader can use it again, including after a later inspection gap. The retry, mandatory removal
-and explicit pick rules above still apply. Recovery uses a trusted permission-preserving copy
+and explicit pick rules above still apply; a
+write they require first renames the refused file, so it is never overwritten or deleted. Recovery uses a trusted permission-preserving copy
 ([Windows restore](../trust/support-and-updates.md#restore-a-windows-backup-with-its-permissions)).
 Ownership alone cannot establish who could have written the bytes before a repair.
 

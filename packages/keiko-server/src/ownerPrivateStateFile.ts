@@ -7,9 +7,11 @@ import {
   lstatSync,
   openSync,
   readSync,
+  renameSync,
   type BigIntStats,
   type Stats,
 } from "node:fs";
+import { randomBytes } from "node:crypto";
 import {
   inspectWindowsOwnerPrivateFiles,
   recordWindowsOwnerPrivateInspection,
@@ -129,6 +131,29 @@ export interface ModelMemoryBytes {
 // Each request can create a fresh choice reader. After a refusal, require a positive check of this
 // name before accepting bytes again in this process, even if the next inspection cannot run.
 const refusedModelFiles = new Set<string>();
+
+/** Whether a model file of this process is refused for its permissions and still where it was. */
+export function hasRefusedModelFile(): boolean {
+  return refusedModelFiles.size > 0;
+}
+
+/**
+ * Called before a model file is written or withdrawn: what Keiko refuses to read it also never
+ * overwrites or deletes. A refused file is moved aside under a new name, bytes and permissions
+ * unchanged. A rename that fails stops the write.
+ */
+export function setRefusedModelFileAside(path: string, maxBytes: number): boolean {
+  try {
+    readModelMemoryFile(path, maxBytes, "request");
+    return false;
+  } catch (error) {
+    // Held by another program or unreadable for another reason: the write decides as before.
+    if (!(error instanceof OwnerPrivateFileRefused && isUnreadModelMemory(error))) return false;
+  }
+  renameSync(path, `${path}.refused-${String(Date.now())}-${randomBytes(4).toString("hex")}`);
+  refusedModelFiles.delete(path);
+  return true;
+}
 
 /**
  * The files that remember a person's models, and no other file (ADR-0171 D2): the record of

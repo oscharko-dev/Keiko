@@ -2291,6 +2291,8 @@ export type CodingModelChoiceWire = { readonly choiceId?: string | undefined } &
 );
 
 export interface SafeGatewayConfig {
+  /** A stored model record was refused for its permissions and left as it is. */
+  readonly modelMemoryRefused?: true;
   /** Model ids withheld at startup until the operator restores their credentials. */
   readonly modelsMissingCredentials?: readonly string[];
   readonly providers: readonly SafeProviderConfig[];

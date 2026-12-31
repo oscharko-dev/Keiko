@@ -16,6 +16,7 @@ import {
   OWNER_CHECK_GAPS,
   isUnreadModelMemory,
   readModelMemoryFile,
+  setRefusedModelFileAside,
   type OwnerCheckGap,
 } from "./ownerPrivateStateFile.js";
 import { savePrivateJson } from "./private-json.js";
@@ -104,7 +105,8 @@ export type ActivationRemovalReason = Extract<
 >;
 
 // `kept`: the record could not be read just now, so it stays as it is and is read again later.
-const ACTIVATION_CHANGES = ["restored", "discarded", "saved", "kept"] as const;
+// `set-aside`: a record refused for its permissions was renamed, so that a change could be written.
+const ACTIVATION_CHANGES = ["restored", "discarded", "saved", "kept", "set-aside"] as const;
 
 const MODEL_ACTIVATION_PERSISTENCE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -717,6 +719,7 @@ class FileModelActivationMemory implements ModelActivationMemory {
     correlationId: string,
   ): void {
     try {
+      this.setAside(correlationId);
       rmSync(this.options.path, { force: true });
     } catch (error) {
       reportActivationFailure(this.options, "gateway.activation.withdraw", error, correlationId);
@@ -826,6 +829,7 @@ class FileModelActivationMemory implements ModelActivationMemory {
 
   private write(entries: ReadonlyMap<string, StoredActivation>, correlationId: string): boolean {
     try {
+      this.setAside(correlationId);
       savePrivateJson(this.options.path, {
         schemaVersion: SCHEMA_VERSION,
         installation: this.installation,
@@ -837,6 +841,11 @@ class FileModelActivationMemory implements ModelActivationMemory {
       reportActivationFailure(this.options, "gateway.activation.persist", error, correlationId);
       return false;
     }
+  }
+
+  private setAside(correlationId: string): void {
+    if (setRefusedModelFileAside(this.options.path, MAX_FILE_BYTES))
+      this.logChange("set-aside", undefined, 1, correlationId, undefined, "unknown");
   }
 
   private logChange(

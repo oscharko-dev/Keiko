@@ -1451,6 +1451,22 @@ function ModelsSection(props: Omit<ModelsTabContentProps, "onRetry">): ReactNode
   );
 }
 
+// The server read no model record: its permissions let other accounts change it.
+function ModelMemoryHint({ config }: Pick<ModelsTabContentProps, "config">): ReactNode {
+  const t = useTranslate();
+  if (config?.modelMemoryRefused !== true) return null;
+  return (
+    <SetupHint
+      mark="model"
+      flush
+      title={t("settings.models.memoryRefused")}
+      body={t("settings.models.memoryRefusedBody")}
+      testId="models-memory-hint"
+      actions={[]}
+    />
+  );
+}
+
 function CredentialHint({ config }: Pick<ModelsTabContentProps, "config">): ReactNode {
   const t = useTranslate();
   const missing = config?.modelsMissingCredentials;
@@ -1507,6 +1523,7 @@ export function ModelsTabContent(props: ModelsTabContentProps): ReactNode {
     <div className={styles.cmpModelSettings}>
       {error}
       <CredentialHint config={props.config} />
+      <ModelMemoryHint config={props.config} />
       <ConnectionSection
         models={props.models}
         readiness={props.readiness}
