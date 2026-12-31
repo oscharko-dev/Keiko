@@ -547,7 +547,10 @@ describe("another answer to the same question", () => {
         assistantMessageId: assistantId,
       }),
     });
-    expect(errorCode(await response.json())).toBe("CONVERSATION_IMAGE_UNAVAILABLE");
+    const refusal = await response.text();
+    expect(errorCode(JSON.parse(refusal) as unknown)).toBe("CONVERSATION_IMAGE_UNAVAILABLE");
+    // The image may still be there: the sentence names this cause as well as the age.
+    expect(refusal).toContain("for the current browser connection only");
     expect(world.sent).toHaveLength(1);
   });
 
