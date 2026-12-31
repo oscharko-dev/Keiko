@@ -6,6 +6,10 @@ import { defaultUiDataDir, inspectStateRoot } from "./state-paths.js";
 /** Where a deep Windows installation keeps its Undo runs, as the person can open it. */
 export const WINDOWS_UNDO_FOLDER = String.raw`%LOCALAPPDATA%\Koc`;
 
+/** The guide's address: an installed Keiko carries no docs folder. */
+export const WINDOWS_UNDO_GUIDE =
+  "https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/coding-workbench-undo-path-too-long.md";
+
 /** `left` names data that could not be removed; the command goes on with everything else. */
 export type WindowsUndoMaintenance = "none" | "cleaned" | "left";
 

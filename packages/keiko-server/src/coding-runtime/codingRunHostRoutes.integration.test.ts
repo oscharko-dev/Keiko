@@ -43,7 +43,10 @@ import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { createCodingRuntimeControlPlane } from "./codingRuntimeControlPlane.js";
 import { CODING_RUNTIME_ROUTE_GROUP } from "./codingRuntimeRoutes.js";
-import { createCodingRuntimeRunStore } from "./codingRuntimeSnapshotStore.js";
+import {
+  createCodingRuntimeRunStore,
+  type CodingRuntimeSnapshot,
+} from "./codingRuntimeSnapshotStore.js";
 import {
   retainedCodingRunOperations,
   type CodingRunEvents,
@@ -51,7 +54,10 @@ import {
   type CodingRunOperations,
   type RunResolver,
 } from "./codingRunHost.js";
-import type { CodingRuntimeAdmissionAuthority } from "./codingRuntimeOrchestratorTypes.js";
+import type {
+  CodingRuntimeAdmissionAuthority,
+  CodingRuntimeSettledFacts,
+} from "./codingRuntimeOrchestratorTypes.js";
 import type {
   CodingRuntimeEventHubSubscriber,
   CodingRuntimeEventHubSubscribeResult,
@@ -121,7 +127,11 @@ it.each(RUN_LINKED_ROOT_ROUTES)(
 interface RunBffOptions {
   readonly deps?: Pick<
     UiHandlerDeps,
-    "resolveCodingRun" | "workbenchSelection" | "codingRuntimeSnapshotStore" | "repositoryRelay"
+    | "resolveCodingRun"
+    | "workbenchSelection"
+    | "codingRuntimeSnapshotStore"
+    | "repositoryRelay"
+    | "codingTurnGit"
   >;
   readonly contentSource?: CodingAppSessionContentSource;
   readonly sessionRegistry?: SessionRegistry;
@@ -239,21 +249,19 @@ function postRuntimeControl(
   });
 }
 
-async function interruptedWindowsHost(db: DatabaseSync): Promise<CodingRunHost> {
-  runMigrations(db);
-  const ledger = createCodingRuntimeRunStore(db);
-  const owner = ledger.forWorkbench(1);
+function storedRun(state: "running" | "succeeded"): CodingRuntimeSnapshot {
   const digest = "a".repeat(64);
-  owner.create({
+  return {
     schemaVersion: "1",
     runId: RUN_ID,
-    state: "running",
+    state,
     revision: SNAPSHOT.revision,
     requestedMode: "supervised-coding",
     runtimeSource: "keiko-sidecar",
     modelSource: "keiko-model-gateway",
     createdAt: SNAPSHOT.updatedAt,
     updatedAt: SNAPSHOT.updatedAt,
+    ...(state === "succeeded" ? { terminalAt: SNAPSHOT.updatedAt } : {}),
     taskDigest: digest,
     workspaceDigest: digest,
     operatorDigest: digest,
@@ -262,13 +270,29 @@ async function interruptedWindowsHost(db: DatabaseSync): Promise<CodingRunHost> 
     provenanceDigest: digest,
     patchByteCount: 0,
     modelRequestCount: 0,
-  });
+  };
+}
+
+async function interruptedWindowsHost(db: DatabaseSync): Promise<CodingRunHost> {
+  runMigrations(db);
+  const ledger = createCodingRuntimeRunStore(db);
+  const owner = ledger.forWorkbench(1);
+  owner.create(storedRun("running"));
   // Missing first identity yields a real unconfirmed outcome without touching host processes.
   owner.recordProcessGuardUnavailable?.(RUN_ID, true);
   db.exec(`CREATE TEMP TRIGGER fail_cleanup BEFORE UPDATE OF cleanup ON coding_windows_runtime_recovery
     WHEN NEW.cleanup <> 'pending' BEGIN SELECT RAISE(ABORT, 'cleanup write unavailable'); END`);
+  return retainedHost(ledger);
+}
+
+/** The run as the server reads it once its own control has retired. */
+async function retainedHost(
+  ledger: ReturnType<typeof createCodingRuntimeRunStore>,
+  settledFacts?: Map<string, CodingRuntimeSettledFacts>,
+): Promise<CodingRunHost> {
   const { orchestrator, eventHub } = createCodingRuntimeControlPlane({
     snapshots: ledger,
+    ...(settledFacts === undefined ? {} : { settledFacts }),
     startupReconciled: true,
     evidence: createCodingRuntimeEvidenceAggregator(createInMemoryEvidenceStore()),
     workspaceLifecycle: {
@@ -320,6 +344,49 @@ it("saves a late Windows result on the next HTTP read without a second process q
     expect(createCodingRuntimeRunStore(db).listRecentActive()).toHaveLength(0);
   });
 });
+
+it.each([
+  ["state-path-too-long", false, "state-path-too-long"],
+  ["turn-not-recorded", false, "turn-not-recorded"],
+  ["no-record-possible", true, "state-path-too-long"],
+  ["no-record-possible", false, undefined],
+] as const)(
+  "answers why a finished run offers no Undo after its control retired (%s, files changed: %s)",
+  async (undoUnavailable, changed, shown) => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    ledger.forWorkbench(1).create(storedRun("succeeded"));
+    const facts = { acceptedMode: undefined, identity: undefined, undoUnavailable };
+    const host = await retainedHost(ledger, new Map([[RUN_ID, facts]]));
+    const git = {
+      state: "read",
+      changed,
+      uncommittedCount: changed ? 1 : 0,
+      uncommittedBeforeCount: 0,
+    } as const;
+    await runThroughBff(
+      host,
+      async (base, cookie) => {
+        const response = await fetch(`${base}/runs/${RUN_ID}/revert`, { headers: { cookie } });
+        expect(response.status).toBe(200);
+        const none = { staged: false, fileCount: 0, additions: 0, deletions: 0 };
+        expect(await response.json()).toEqual({
+          session: "active",
+          revert: shown === undefined ? none : { ...none, unavailable: shown },
+          git,
+        });
+      },
+      {
+        deps: {
+          codingTurnGit: {
+            outcome: () => Promise.resolve(git),
+          } as unknown as NonNullable<UiHandlerDeps["codingTurnGit"]>,
+        },
+      },
+    );
+  },
+);
 
 function retryOwners(): {
   readonly runs: readonly string[];

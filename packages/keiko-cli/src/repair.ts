@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { maintainWindowsUndo, WINDOWS_UNDO_FOLDER } from "./undo-maintenance.js";
+import {
+  maintainWindowsUndo,
+  WINDOWS_UNDO_FOLDER,
+  WINDOWS_UNDO_GUIDE,
+} from "./undo-maintenance.js";
 import { withUiLifecycleGuard } from "./ui-lifecycle-guard.js";
 import { RENEW_SHORTCUT, RENEW_WINDOWS_SCRIPT_SHORTCUT } from "./launcher-location.js";
 import { nativeUiGenerationReaped } from "./native-ui-reap.js";
@@ -1349,7 +1353,7 @@ async function checkOfflineUndo(
     return [
       action(
         label,
-        `old run data stays in ${WINDOWS_UNDO_FOLDER}; run \`keiko repair\` again later. Leave the folder in place, because other Keiko installations keep data there too. If it stays, see docs/troubleshooting/coding-workbench-undo-path-too-long.md`,
+        `old run data stays in ${WINDOWS_UNDO_FOLDER}; run \`keiko repair\` again later. Leave the folder in place, because other Keiko installations keep data there too. If it stays, see ${WINDOWS_UNDO_GUIDE}`,
       ),
     ];
   return [
