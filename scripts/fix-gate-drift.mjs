@@ -88,6 +88,11 @@ export const DRIFT_REPAIRS = Object.freeze([
     args: ["--write-ledger"],
   },
   { label: "file type icons", script: "scripts/generate-file-types.mjs", args: [] },
+  {
+    label: "release-lab driver module registry",
+    script: "scripts/testing/release-lab/contracts/dispatch-source.mjs",
+    args: ["--write"],
+  },
   { label: "design-system audit palette", script: "design-system/audit-palette.js", args: [] },
   {
     label: "workflow Node lane inventory",

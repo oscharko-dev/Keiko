@@ -54,6 +54,15 @@ describe("drift repairs", () => {
     );
   });
 
+  it("regenerates the release lab's driver module registry from its plan list", () => {
+    expect(DRIFT_REPAIRS).toContainEqual(
+      expect.objectContaining({
+        script: "scripts/testing/release-lab/contracts/dispatch-source.mjs",
+        args: ["--write"],
+      }),
+    );
+  });
+
   it("never records a baseline; it only re-derives counts or shrinks a ledger", () => {
     // The one repair that writes a baseline file re-derives the coverage `files` counts and keeps
     // every measured value; it is pinned by its exact arguments. Every other repair that names a
