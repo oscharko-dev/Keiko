@@ -1,6 +1,6 @@
-import assert from "node:assert/strict";
 // Run on one idle desktop at a time with vitest bench --run codingHistoryTransfer.bench.ts.
 // This exercises the paired JSON handlers including body admission, redaction and disk-backed SQLite.
+import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
