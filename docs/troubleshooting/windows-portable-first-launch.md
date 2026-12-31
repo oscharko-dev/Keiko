@@ -25,9 +25,10 @@ A related report: the setup companion stays alive as a background process after 
 aborted.
 
 Not a failure: a double-click on the launcher shows one information box titled `Keiko` when the
-start is still running after about two seconds ("Keiko is being set up. The first start can take
-several minutes. Your browser opens when Keiko is ready." plus a sentence that the message may be
-closed; with a German Windows display language: "Keiko wird eingerichtet. Der erste Start kann einige
+start is still running after about two seconds ("Keiko is being set up or is bringing your saved data
+up to date. This can take several minutes. Your browser opens when Keiko is ready." plus a sentence
+that the message may be closed; with a German Windows display language: "Keiko wird eingerichtet oder
+bringt deine gespeicherten Daten auf den neuen Stand. Das kann einige
 Minuten dauern. Dein Browser öffnet sich, sobald Keiko bereit ist."). The launcher itself shows it,
 before Node loads, so it appears even while the virus scanner still reads the installation's first
 files. The setup copies and attests the whole installation, so minutes can pass before the browser

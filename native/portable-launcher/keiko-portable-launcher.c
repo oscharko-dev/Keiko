@@ -211,11 +211,12 @@ enum { KEIKO_FEEDBACK_DELAY_MS = 2000, KEIKO_FEEDBACK_JOIN_MS = 3000 };
  * behavior, which is measured on Windows.
  * Wide escapes end their string literal so that no hex digit that follows is read into them. */
 #define KEIKO_FEEDBACK_TEXT_EN \
-  L"Keiko is being set up. The first start can take several minutes. " \
+  L"Keiko is being set up or is bringing your saved data up to date. This can take several minutes. " \
   L"Your browser opens when Keiko is ready.\r\n\r\n" \
   L"You can close this message; Keiko keeps starting and your browser opens when it is ready."
 #define KEIKO_FEEDBACK_TEXT_DE \
-  L"Keiko wird eingerichtet. Der erste Start kann einige Minuten dauern. " \
+  L"Keiko wird eingerichtet oder bringt deine gespeicherten Daten auf den neuen Stand. " \
+  L"Das kann einige Minuten dauern. " \
   L"Dein Browser \x00f6" L"ffnet sich, sobald Keiko bereit ist.\r\n\r\n" \
   L"Du kannst diese Meldung schlie\x00df" L"en; Keiko startet weiter und dein Browser " \
   L"\x00f6" L"ffnet sich, sobald Keiko bereit ist."

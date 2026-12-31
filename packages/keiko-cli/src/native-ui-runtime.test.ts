@@ -80,8 +80,9 @@ function nativeInput(spawned: Mock<NativeSpawn>, reserve: Mock<() => void>): Nat
     args: ["/fixture/cli.js", "ui", "--launch-id", launchId],
     cwd: "/fixture",
     launchId,
-    startTimeoutMs: 1000,
     deadline: performance.now() + 1000,
+    grantMs: 900_000,
+    grantDeadline: performance.now() + 900_000,
     reserve,
     spawnFn: spawned,
     env: {
@@ -108,7 +109,7 @@ describe("native UI client admission", () => {
     expect(options).toMatchObject({
       detached: true,
       env: {
-        KEIKO_START_TIMEOUT_SECS: "1",
+        KEIKO_START_TIMEOUT_SECS: "900",
       },
     });
     expect(Object.keys(options?.env ?? {}).sort()).toEqual(
