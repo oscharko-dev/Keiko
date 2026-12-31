@@ -122,9 +122,22 @@ vi.mock("../windows/interfaceOffer", async (original) => ({
 
 beforeAll(async () => {
   await prepareCanonicalVoiceHasher();
-  // Production warms the lazy recovery chunk when a send starts. Warm it once here so a
-  // module transform never lands between a send and its settlement.
-  await import("./chat-turn-recovery");
+  // The hook loads these modules on first use. Load them once here, so that no test depends on an
+  // earlier one having done it: a module transform between a send and its settlement, or inside an
+  // advance of the fake clock, which cannot drive a real load, changes what a test sees.
+  await Promise.all([
+    import("./chat-turn-recovery"),
+    import("./canonical-voice-queue-delivery"),
+    import("./chat-attachment-upload"),
+    import("./documentContext"),
+    import("./run-summary-poll"),
+    import("../format-error"),
+    import("@/lib/chat-tool-consent"),
+    import("@/lib/chat-tool-events"),
+    import("@/lib/desktop-chat-stream"),
+    import("@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire"),
+    import("@/lib/chat-buffered-model-status"),
+  ]);
 });
 
 vi.mock("@/lib/api", async (original) => {
@@ -1096,6 +1109,8 @@ describe("useChatSession bootstrap", () => {
     }
 
     it("keeps a completed proof in both windows when an older picker read returns last", async () => {
+      // The reads before this test's own two answer, whatever an earlier test left in place.
+      vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
       const first = renderHook(() => useChatSession({ autoCreate: false }));
       const second = renderHook(() => useChatSession({ autoCreate: false }));
       await waitFor(() =>
@@ -8448,7 +8463,16 @@ describe("Chat transcript recovery across browser tabs", () => {
       const { result } = await mountChat(true);
       await waitFor(() => expect(result.current.draft).toBe(saved.text));
       const api = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
-      vi.mocked(sendDesktopChatStream).mockImplementationOnce(api.sendDesktopChatStream);
+      // The transport is reached only after lazy module loads. Stop and the next test's mocks are
+      // safe only once this send has taken its implementation.
+      let dispatch: () => void = () => undefined;
+      const dispatched = new Promise<void>((resolve) => {
+        dispatch = resolve;
+      });
+      vi.mocked(sendDesktopChatStream).mockImplementationOnce((...args) => {
+        dispatch();
+        return api.sendDesktopChatStream(...args);
+      });
       const locks = createOriginLocksFixture();
       const fetch = vi.fn();
       const diagnostic = vi.fn();
@@ -8468,6 +8492,7 @@ describe("Chat transcript recovery across browser tabs", () => {
             correlationId: "before-dispatch",
           });
         });
+        await dispatched;
         await waitFor(async () => expect((await locks.query()).pending?.length).toBeGreaterThan(0));
         expect(result.current.draft).toBe("");
         if (edited) act(() => result.current.setDraft("Newer draft"));
