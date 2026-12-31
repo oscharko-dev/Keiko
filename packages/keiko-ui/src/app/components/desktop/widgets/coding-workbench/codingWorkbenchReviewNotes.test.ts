@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import {
   currentEdit,
   hasWords,
@@ -10,6 +11,8 @@ import {
   type MarkedLines,
   type ReviewLine,
 } from "./codingWorkbenchReviewNotes";
+
+vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));
 
 const mark = (comment: string, reference = "`a.ts:1`"): ReviewLine => ({
   reference,
@@ -84,5 +87,17 @@ describe("the review comments of a task", () => {
     const broken = ["{}", "not json", "[1, null]", '[{"reference":1,"comment":"x"}]'];
     for (const text of broken) expect(reviewDraftLines(text)).toEqual([]);
     expect(reviewDraftLines('[{"reference":"a","comment":"x","runId":7}]')).toEqual([]);
+  });
+
+  it("reports a draft it cannot read without its text, and never an empty one", () => {
+    vi.mocked(reportClientDiagnostic).mockClear();
+    reviewDraftLines("");
+    reviewDraftLines(reviewDraftText([mark("Readable")]));
+    expect(reportClientDiagnostic).not.toHaveBeenCalled();
+
+    reviewDraftLines("private words, not JSON");
+    expect(vi.mocked(reportClientDiagnostic).mock.calls).toEqual([
+      ["[keiko] Saved review comments could not be read."],
+    ]);
   });
 });

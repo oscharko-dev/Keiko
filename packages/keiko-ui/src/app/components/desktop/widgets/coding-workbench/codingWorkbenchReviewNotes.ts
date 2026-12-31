@@ -2,6 +2,7 @@ import {
   codingWorkbenchReviewDraftId,
   codingWorkbenchReviewDraftTask,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 
 export interface ReviewLine {
   readonly reference: string;
@@ -83,11 +84,13 @@ function isReviewLine(value: unknown): value is ReviewLine {
 }
 
 function savedLines(text: string): readonly ReviewLine[] {
+  if (text === "") return [];
   try {
     const value: unknown = JSON.parse(text);
     return Array.isArray(value) ? value.filter(isReviewLine) : [];
   } catch {
-    // Not a review draft: there is no comment in it to show.
+    // Not a review draft: there is no comment in it to show, and the log says so.
+    reportClientDiagnostic("[keiko] Saved review comments could not be read.");
     return [];
   }
 }

@@ -15,6 +15,7 @@ describe("the private drafts of a saved Workbench task", () => {
       codingWorkbenchRequestDraftId(TASK, "a".repeat(64)),
       "coding-review-",
       `coding-review-${TASK}x`,
+      `x-coding-review-${TASK}`,
       "coding-review-../state",
       `coding-review-${TASK}\n`,
       TASK,

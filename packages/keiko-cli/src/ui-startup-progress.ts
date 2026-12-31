@@ -169,9 +169,7 @@ function watched(
   counter: Int32Array<SharedArrayBuffer>,
   work: StoredDataWork,
 ): (() => void) | undefined {
-  const failed = (): void => {
-    input.recordFailure("write-failed");
-  };
+  const { recordFailure } = input;
   try {
     return watchDataUpgrade(
       {
@@ -181,10 +179,12 @@ function watched(
         after: ` ${horizonField(UI_STARTUP_MAX_HORIZON_MS)}${work === "upgrade" ? "u" : "s"}\n`,
         counterWidth: COUNTER_WIDTH,
       },
-      failed,
+      () => {
+        recordFailure("write-failed");
+      },
     );
   } catch {
-    failed();
+    recordFailure("write-failed");
     return undefined;
   }
 }
