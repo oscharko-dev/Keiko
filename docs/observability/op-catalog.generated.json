@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "12e9a6aee3d0eb0dd6788cdaf5c804def8dcf50229af71bfb889c1f5f48607cc",
+    "catalogDigest": "d05c4dba57e8d0a9ee30bad768749bcdfbd39656b7c1a3a5cd0d67d2b27620ec",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -53097,8 +53097,8 @@
         "failureClasses": ["knowledge-store-encryption"],
         "proofIds": ["knowledge.store.encryption-rejected.mode"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-local-knowledge/src/store.ts:90",
-        "emitterSites": ["packages/keiko-local-knowledge/src/store.ts:665"]
+        "registrationSite": "packages/keiko-local-knowledge/src/store.ts:89",
+        "emitterSites": ["packages/keiko-local-knowledge/src/store.ts:655"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -53140,8 +53140,8 @@
         "failureClasses": ["knowledge-store-migration"],
         "proofIds": ["knowledge.store.migrated.upgrade"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-local-knowledge/src/store.ts:338",
-        "emitterSites": ["packages/keiko-local-knowledge/src/store.ts:388"]
+        "registrationSite": "packages/keiko-local-knowledge/src/store.ts:337",
+        "emitterSites": ["packages/keiko-local-knowledge/src/store.ts:387"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -53180,8 +53180,8 @@
         "failureClasses": ["knowledge-store-corruption", "knowledge-store-reopen"],
         "proofIds": ["knowledge.store.quarantined.recovery"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-local-knowledge/src/store.ts:66",
-        "emitterSites": ["packages/keiko-local-knowledge/src/store.ts:601"]
+        "registrationSite": "packages/keiko-local-knowledge/src/store.ts:65",
+        "emitterSites": ["packages/keiko-local-knowledge/src/store.ts:591"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54523,7 +54523,7 @@
         "proofIds": ["memory-vault.store.quarantined.recovery"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-memory-vault/src/db.ts:40",
-        "emitterSites": ["packages/keiko-memory-vault/src/db.ts:162"]
+        "emitterSites": ["packages/keiko-memory-vault/src/db.ts:153"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -65504,8 +65504,8 @@
         "failureClasses": ["ui-store-open"],
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/db.ts:184",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1362"]
+        "registrationSite": "packages/keiko-server/src/store/db.ts:183",
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1352"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -156493,19 +156493,19 @@
     {
       "op": "knowledge.store.encryption-rejected",
       "category": "diagnostic",
-      "site": "packages/keiko-local-knowledge/src/store.ts:93",
+      "site": "packages/keiko-local-knowledge/src/store.ts:92",
       "package": "keiko-local-knowledge"
     },
     {
       "op": "knowledge.store.migrated",
       "category": "diagnostic",
-      "site": "packages/keiko-local-knowledge/src/store.ts:341",
+      "site": "packages/keiko-local-knowledge/src/store.ts:340",
       "package": "keiko-local-knowledge"
     },
     {
       "op": "knowledge.store.quarantined",
       "category": "diagnostic",
-      "site": "packages/keiko-local-knowledge/src/store.ts:69",
+      "site": "packages/keiko-local-knowledge/src/store.ts:68",
       "package": "keiko-local-knowledge"
     },
     {
@@ -163371,7 +163371,7 @@
     {
       "op": "store.opened",
       "category": "setup",
-      "site": "packages/keiko-server/src/store/db.ts:187",
+      "site": "packages/keiko-server/src/store/db.ts:186",
       "package": "keiko-server"
     },
     {
