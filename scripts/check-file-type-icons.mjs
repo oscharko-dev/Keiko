@@ -74,9 +74,6 @@ export const NAMED_WITHOUT_ICON = Object.freeze({
   [`${DESKTOP}/widgets/coding-workbench/CodingWorkbenchInfoPanel.tsx`]: {
     path: "the folder a run works in",
   },
-  [`${DESKTOP}/widgets/panels/EditorProfilesPanel.tsx`]: {
-    "profile.displayName": "an editor profile",
-  },
   [`${DESKTOP}/widgets/cards/git-client/ConnectPanel.tsx`]: {
     "repo.path": ["a repository folder", 2],
   },
