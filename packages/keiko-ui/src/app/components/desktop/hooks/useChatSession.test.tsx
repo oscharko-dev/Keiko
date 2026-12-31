@@ -965,6 +965,27 @@ describe("useChatSession bootstrap", () => {
       },
     );
 
+    it("keeps a pick as the person's own when a creation without an open chat is refused", async () => {
+      const { result, settle } = await sessionWithPendingCatalog([]);
+      await act(async () => settle());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      const creation = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+      vi.mocked(createDesktopChat).mockReturnValue(creation.promise);
+      let opening: Promise<unknown> | undefined;
+      act(() => {
+        opening = result.current.openNewChat();
+      });
+      act(() => result.current.setSelectedModel("chat-second"));
+      await act(async () => {
+        creation.reject(new Error("refused"));
+        await opening;
+      });
+      expect(result.current.creationModelChoice).toEqual({
+        kind: "explicit",
+        modelId: "chat-second",
+      });
+    });
+
     it("holds the chosen model of a chat that was being created when the list changed", async () => {
       const { result, settle } = await sessionWithPendingCatalog([]);
       await act(async () => settle());

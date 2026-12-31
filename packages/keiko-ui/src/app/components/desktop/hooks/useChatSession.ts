@@ -5283,6 +5283,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       if (creationRef.current !== undefined) return;
       const session = sessionStateRef.current;
       const open = current() ? session.activeChat : undefined;
+      // No chat can take it: it stays the person's pick for the next creation.
+      if (created === undefined && open === undefined && current()) return;
       setPicked(undefined);
       if (created !== undefined) saveModelChoice(confirmedModelChoice(created), latePick.modelId);
       else if (open !== undefined)
