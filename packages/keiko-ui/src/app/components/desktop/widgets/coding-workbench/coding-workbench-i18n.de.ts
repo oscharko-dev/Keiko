@@ -1386,6 +1386,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.source.unavailableReason.conversation-request-failed":
     "Keiko konnte das Gateway nicht erreichen, um {model} zu aktivieren.",
   "codingWorkbench.modelActivation.action": "{model} aktivieren",
+  "codingWorkbench.setupHint.memory-refused.title":
+    "Gespeicherte Modelleinstellungen nicht verwendet",
+  "codingWorkbench.setupHint.memory-refused.body":
+    "Die Berechtigungen der Datei lassen andere sie ändern oder hindern Keiko daran, sie zu öffnen. Darum hat Keiko sie nicht verändert. Stelle eine vertrauenswürdige Sicherung samt Berechtigungen wieder her und starte Keiko neu. Oder sorge dafür, dass nur du den Ordner ändern kannst, und aktiviere dann ein Modell neu.",
   "codingWorkbench.setupHint.choose-model.title": "Richte ein Modell ein, um loszulegen",
   "codingWorkbench.setupHint.choose-model.body":
     "Keiko braucht ein Modell aus deinem Gateway, bevor es mit Code arbeiten kann. Füge eins unter Einstellungen > Modelle hinzu.",

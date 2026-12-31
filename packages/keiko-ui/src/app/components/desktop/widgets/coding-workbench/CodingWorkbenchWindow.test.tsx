@@ -138,6 +138,7 @@ import {
 
 const runtimeHookMock = vi.hoisted(() => vi.fn());
 const askHumanSimulation = vi.hoisted(() => ({ enabled: false, read: vi.fn() }));
+import * as keikoApi from "@/lib/api";
 vi.mock("@oscharko-dev/keiko-contracts/runtime/ask-human", async (load) => ({
   ...(await load<typeof import("@oscharko-dev/keiko-contracts/runtime/ask-human")>()),
   get ASK_HUMAN_PRODUCT_ENABLED(): boolean {
@@ -12280,6 +12281,61 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       await userEvent.setup().click(within(hint).getByRole("button", { name: scenario.action }));
       expect(onOpenSettings).toHaveBeenCalledOnce();
       expect(await axe(document.body)).toHaveNoViolations();
+    });
+
+    const refusedRecord = () =>
+      vi.spyOn(keikoApi, "fetchConfig").mockResolvedValue({
+        config: { modelMemoryRefused: true },
+        configPresent: true,
+      } as never);
+
+    it("says why the model is no longer activated when its stored record was refused", async () => {
+      publishCatalog([FRESH]);
+      const read = refusedRecord();
+      renderFirstStart("conversation-not-ready", { root: "/repo", onOpenSettings: vi.fn() });
+
+      const hint = screen.getByTestId("coding-workbench-setup-hint");
+      await waitFor(() => {
+        expect(hint).toHaveTextContent("Saved model settings not used");
+      });
+      expect(within(hint).getByRole("button", { name: /Activate/u })).toBeInTheDocument();
+      expect(hint.closest('[role="alert"]')).toBeNull();
+      read.mockRestore();
+    });
+
+    // The refused record explains a lost activation only, never a setup that was never made.
+    it("keeps the words of a step the refused record does not explain", async () => {
+      publishCatalog([]);
+      const read = refusedRecord();
+      renderFirstStart("missing-config", { root: "/repo", onOpenSettings: vi.fn() });
+
+      await waitFor(() => {
+        expect(read).toHaveBeenCalled();
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId("coding-workbench-setup-hint")).not.toHaveTextContent(
+        "Saved model settings not used",
+      );
+      read.mockRestore();
+    });
+
+    it("keeps the setup hint when the record state cannot be read", async () => {
+      publishCatalog([FRESH]);
+      const read = vi.spyOn(keikoApi, "fetchConfig").mockRejectedValue(new Error("offline"));
+      renderFirstStart("conversation-not-ready", { root: "/repo", onOpenSettings: vi.fn() });
+
+      await waitFor(() => {
+        expect(read).toHaveBeenCalled();
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId("coding-workbench-setup-hint")).not.toHaveTextContent(
+        "Saved model settings not used",
+      );
+      read.mockRestore();
     });
 
     // A restored window can hold a draft whose task went with its repository.
