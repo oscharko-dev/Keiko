@@ -4,13 +4,13 @@ import {
   defineActivityLogOperation,
   recordActivityLogLoss,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { sqliteErrorLike } from "@oscharko-dev/keiko-security";
 import {
   ACTIVITY_FAILURE_DIAGNOSTIC_FIELDS,
   thrownActivityFields,
 } from "../activity-line-fields.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
-import { UiStoreError } from "./errors.js";
 
 /**
  * A turn ends exactly once, but storage can refuse to record that end: a full disk that broke the
@@ -21,16 +21,25 @@ import { UiStoreError } from "./errors.js";
 
 type EndedState = "failed" | "cancelled";
 
-interface TurnEnding {
+interface TurnEnding<T> {
   readonly chatId: string;
   readonly storedTurnId: string;
   readonly state: EndedState;
-  /** Whether the ending also stores the text the person already saw. */
-  readonly keepsAnswer: boolean;
+  readonly write: () => T;
+  /**
+   * Set when `write` also stores the text the person already saw: ends the turn without it. A disk
+   * without room for the text can still have room for this.
+   */
+  readonly writeWithoutText?: (() => void) | undefined;
 }
 
-interface RefusedEnding extends TurnEnding {
-  readonly write: () => void;
+interface RefusedEnding {
+  readonly chatId: string;
+  readonly storedTurnId: string;
+  readonly state: EndedState;
+  /** Answers what it stored, or nothing when the turn had no use for the text any more. */
+  readonly withText: (() => unknown) | undefined;
+  readonly plain: () => void;
   refusals: number;
 }
 
@@ -42,8 +51,8 @@ const ENDING_FIELDS = {
     values: ["cancelled", "failed"],
   },
   refusalCount: { type: "integer", dataClass: "count", required: true },
-  answerKept: { type: "boolean", dataClass: "closed-enum", required: true },
 } as const;
+const FLAG_FIELD = { type: "boolean", dataClass: "closed-enum", required: true } as const;
 
 const SETTLEMENT_REFUSED = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -54,6 +63,7 @@ const SETTLEMENT_REFUSED = defineActivityLogOperation({
   emitter: "store.chatTurnSettlement.logRefused",
   fields: {
     ...ENDING_FIELDS,
+    answerWaiting: FLAG_FIELD,
     failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 128 },
     ...ACTIVITY_FAILURE_DIAGNOSTIC_FIELDS,
     completeness: { type: "string", dataClass: "completeness-state", required: true },
@@ -74,7 +84,7 @@ const SETTLEMENT_RECOVERED = defineActivityLogOperation({
   category: "process",
   owner: "keiko-server",
   emitter: "store.chatTurnSettlement.logRecovered",
-  fields: ENDING_FIELDS,
+  fields: { ...ENDING_FIELDS, answerKept: FLAG_FIELD },
   causal: "correlation",
   lifecycle: "state",
   analyzerProjection: "timeline",
@@ -107,7 +117,7 @@ function logRefused(
         {
           state: ending.state,
           refusalCount: ending.refusals,
-          answerKept: ending.keepsAnswer,
+          answerWaiting: ending.withText !== undefined,
           ...thrownActivityFields(error),
           completeness: "complete",
           loss: "none",
@@ -119,7 +129,11 @@ function logRefused(
   }
 }
 
-function logRecovered(ending: RefusedEnding, correlationId: string | undefined): void {
+function logRecovered(
+  ending: RefusedEnding,
+  correlationId: string | undefined,
+  answerKept: boolean,
+): void {
   try {
     processServerLogSink().write(
       activityLogEvent(
@@ -128,7 +142,7 @@ function logRecovered(ending: RefusedEnding, correlationId: string | undefined):
         {
           state: ending.state,
           refusalCount: ending.refusals,
-          answerKept: ending.keepsAnswer,
+          answerKept,
         },
       ),
     );
@@ -137,85 +151,139 @@ function logRecovered(ending: RefusedEnding, correlationId: string | undefined):
   }
 }
 
+// The primary result codes with which SQLite says that the file cannot be written right now: busy,
+// locked, read-only, input/output error, full and not openable. Every other failure is a verdict
+// about the write itself, and repeating it would only fail again.
+const STORAGE_REFUSALS: ReadonlySet<number> = new Set([5, 6, 8, 10, 13, 14]);
+
+function isStorageRefusal(error: unknown): boolean {
+  const { errcode } = sqliteErrorLike(error);
+  return typeof errcode === "number" && STORAGE_REFUSALS.has(errcode & 0xff);
+}
+
 export interface ChatTurnSettlements {
   /** Names the request a turn belongs to, so that a later recovery stays in its timeline. */
   readonly began: (storedTurnId: string, correlationId: string | undefined) => void;
   /** Runs the write that ends a turn and keeps it for a repeat when storage refuses it. */
-  readonly settle: <T>(ending: TurnEnding, write: () => T) => T;
+  readonly settle: <T>(ending: TurnEnding<T>) => T;
   /** The turn needs no ending any more: its answer is stored. */
   readonly completed: (storedTurnId: string) => void;
   /** Repeats what storage refused in this chat. A refusal leaves the reader what is stored. */
   readonly recover: (chatId: string) => void;
-  /** Like `recover`, but reports a refusal that still leaves this very turn open. */
-  readonly recoverTurn: (chatId: string, storedTurnId: string) => void;
-  readonly forgetChat: (chatId: string) => void;
+  /**
+   * Like `recover`, but passes a refusal on. A send must not go past an open question: its answer
+   * would later be stored behind the newer one.
+   */
+  readonly recoverBeforeSend: (chatId: string) => void;
+  /** Drops what is kept for chats that no longer exist. */
+  readonly forgetMissing: (exists: (chatId: string) => boolean) => void;
 }
 
-export function createChatTurnSettlements(db: DatabaseSync): ChatTurnSettlements {
-  const correlations = new Map<string, string>();
-  const refused = new Map<string, RefusedEnding>();
+interface Refusal {
+  readonly error: unknown;
+}
 
-  const ended = (storedTurnId: string): void => {
-    refused.delete(storedTurnId);
-    correlations.delete(storedTurnId);
-  };
+class RefusedEndings implements ChatTurnSettlements {
+  private readonly correlations = new Map<string, string>();
+  private readonly refused = new Map<string, RefusedEnding>();
 
-  const repeat = (ending: RefusedEnding): { readonly error: unknown } | undefined => {
+  public constructor(private readonly db: DatabaseSync) {}
+
+  public began(storedTurnId: string, correlationId: string | undefined): void {
+    if (correlationId !== undefined) this.correlations.set(storedTurnId, correlationId);
+  }
+
+  public settle<T>(ending: TurnEnding<T>): T {
+    let result: T;
     try {
-      ending.write();
+      result = ending.write();
     } catch (error) {
-      ending.refusals += 1;
-      logRefused(ending, correlations.get(ending.storedTurnId), error);
-      return { error };
+      if (isStorageRefusal(error)) this.keep(ending, error);
+      throw error;
     }
-    logRecovered(ending, correlations.get(ending.storedTurnId));
-    ended(ending.storedTurnId);
-    return undefined;
-  };
+    const known = this.refused.get(ending.storedTurnId);
+    if (known === undefined) this.completed(ending.storedTurnId);
+    else this.recovered(known, result);
+    return result;
+  }
+
+  public completed(storedTurnId: string): void {
+    this.refused.delete(storedTurnId);
+    this.correlations.delete(storedTurnId);
+  }
+
+  public recover(chatId: string): void {
+    for (const ending of this.openEndings(chatId)) this.repeat(ending);
+  }
+
+  public recoverBeforeSend(chatId: string): void {
+    for (const ending of this.openEndings(chatId)) {
+      const refusal = this.repeat(ending);
+      if (refusal !== undefined) throw refusal.error;
+    }
+  }
+
+  public forgetMissing(exists: (chatId: string) => boolean): void {
+    for (const ending of [...this.refused.values()]) {
+      if (!exists(ending.chatId)) this.completed(ending.storedTurnId);
+    }
+  }
 
   // A settlement is a write of its own. Inside another operation's transaction it could be rolled
   // back with that operation, so it waits for the next read.
-  const openEndings = (chatId: string): readonly RefusedEnding[] =>
-    refused.size === 0 || db.isTransaction
-      ? []
-      : [...refused.values()].filter((ending) => ending.chatId === chatId);
+  private openEndings(chatId: string): readonly RefusedEnding[] {
+    if (this.refused.size === 0 || this.db.isTransaction) return [];
+    return [...this.refused.values()].filter((ending) => ending.chatId === chatId);
+  }
 
-  return {
-    began: (storedTurnId, correlationId): void => {
-      if (correlationId !== undefined) correlations.set(storedTurnId, correlationId);
-    },
-    settle: (ending, write) => {
-      try {
-        const result = write();
-        ended(ending.storedTurnId);
-        return result;
-      } catch (error) {
-        // A store error is a verdict about the request, never a refusal of storage. The first
-        // refused ending wins, because only it can carry the text the person already saw.
-        if (!(error instanceof UiStoreError) && !refused.has(ending.storedTurnId)) {
-          const first: RefusedEnding = { ...ending, write, refusals: 1 };
-          refused.set(ending.storedTurnId, first);
-          logRefused(first, correlations.get(ending.storedTurnId), error);
-        }
-        throw error;
-      }
-    },
-    completed: (storedTurnId): void => {
-      ended(storedTurnId);
-    },
-    recover: (chatId): void => {
-      for (const ending of openEndings(chatId)) repeat(ending);
-    },
-    recoverTurn: (chatId, storedTurnId): void => {
-      for (const ending of openEndings(chatId)) {
-        const refusal = repeat(ending);
-        if (refusal !== undefined && ending.storedTurnId === storedTurnId) throw refusal.error;
-      }
-    },
-    forgetChat: (chatId): void => {
-      for (const ending of [...refused.values()]) {
-        if (ending.chatId === chatId) ended(ending.storedTurnId);
-      }
-    },
-  };
+  private keep(ending: TurnEnding<unknown>, error: unknown): void {
+    const { chatId, storedTurnId, state, write, writeWithoutText } = ending;
+    // A plain ending follows a refused one that carries the text; the text stays kept.
+    const known = this.refused.get(storedTurnId) ?? {
+      chatId,
+      storedTurnId,
+      state,
+      withText: writeWithoutText === undefined ? undefined : write,
+      plain: writeWithoutText ?? write,
+      refusals: 0,
+    };
+    this.refused.set(storedTurnId, known);
+    known.refusals += 1;
+    logRefused(known, this.correlations.get(storedTurnId), error);
+  }
+
+  // The same two steps as the request that ended the turn: with the text, then without it.
+  private repeat(ending: RefusedEnding): Refusal | undefined {
+    if (ending.withText !== undefined) {
+      if (this.attempt(ending, ending.withText) === undefined) return undefined;
+    }
+    const refusal = this.attempt(ending, ending.plain);
+    if (refusal === undefined || isStorageRefusal(refusal.error)) return refusal;
+    // Not a matter of space or access: repeating it would only fail again and hold up every later
+    // question of the chat. The next start settles the turn.
+    this.completed(ending.storedTurnId);
+    return undefined;
+  }
+
+  private attempt(ending: RefusedEnding, write: () => unknown): Refusal | undefined {
+    let stored: unknown;
+    try {
+      stored = write();
+    } catch (error) {
+      ending.refusals += 1;
+      logRefused(ending, this.correlations.get(ending.storedTurnId), error);
+      return { error };
+    }
+    this.recovered(ending, stored);
+    return undefined;
+  }
+
+  private recovered(ending: RefusedEnding, storedAnswer: unknown): void {
+    logRecovered(ending, this.correlations.get(ending.storedTurnId), storedAnswer !== undefined);
+    this.completed(ending.storedTurnId);
+  }
+}
+
+export function createChatTurnSettlements(db: DatabaseSync): ChatTurnSettlements {
+  return new RefusedEndings(db);
 }

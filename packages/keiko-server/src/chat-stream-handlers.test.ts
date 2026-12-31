@@ -5589,6 +5589,7 @@ describe("desktop chat SSE streaming handler", () => {
           full();
         },
       };
+      const admit = vi.spyOn(store, "admitChatTurn");
       const retain = vi.spyOn(store, "retainInterruptedChatAnswer").mockImplementation(full);
       const fail = vi.spyOn(store, "failChatTurn").mockImplementation(full);
       const records: { source: string }[] = [];
@@ -5601,11 +5602,13 @@ describe("desktop chat SSE streaming handler", () => {
         clientTurnId: "turn-full-disk-0001",
       };
       await handleSendDesktopChatStream(
-        routeContext(makeReq(body), res.res),
+        { ...routeContext(makeReq(body), res.res), correlationId: "full-disk-request" },
         deps(model, { diagnostics: { record: (record) => records.push(record) } }),
       );
       expect(retain).toHaveBeenCalledTimes(moment === "after some text" ? 1 : 0);
       expect(fail).toHaveBeenCalled();
+      // The store logs a refused ending under the request that asked the question.
+      expect(admit.mock.lastCall?.[2]?.correlationId).toBe("full-disk-request");
       expect(records.map((record) => record.source)).toContain("chat.stream.settle");
       const error = parseSse(res.writes).find((record) => record.event === "error");
       expect(error?.data).toMatchObject({

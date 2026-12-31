@@ -35,7 +35,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: After an interrupted run, a due scheduled continuation says that it waits for your next message. #5012
 - Models: After a restore on Windows leaves your saved model settings open to other accounts, Keiko no longer replaces them; it keeps the file, says so in Settings and tells you what to do. #3012
 - Coding Workbench: A due scheduled continuation no longer says that it waits for a current run when something else holds its start. #5012
-- Chat: when the disk is full while an answer ends, the question no longer stays shown as running until you restart Keiko. It is marked as ended, with the text you already saw, as soon as there is space again #5002
+- Chat: When the disk is full while an answer ends, the question no longer stays shown as running until you restart Keiko. Once there is space again, it is shown as ended, with the text you already saw if there is room for it. #5002
 - Chat: when a turn ends early after a Git or GitHub change whose outcome is unknown, the answer now lists it as sent but not confirmed and asks you to check before retrying, instead of counting it as failed #4994
 - Chat: When an answer is cut off at the model’s length limit after Keiko only looked things up, you now keep the text written so far, marked as unfinished, instead of a list of steps. #4994
 - Chat: When a turn ends early after Keiko committed, pushed or changed something on GitHub, the list of what was done now names it instead of counting it as a read. #4994

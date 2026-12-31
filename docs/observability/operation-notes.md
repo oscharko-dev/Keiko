@@ -2146,13 +2146,17 @@ stream without published text has no retention line. A storage failure uses the 
 Chat stream diagnostic path. Neither path records the answer text.
 
 When storage also refuses to record that a turn ended, as a full disk does, the ending is kept in
-memory and repeated before the next read or send in that Chat, so the question does not stay running
-until the next start. `chat.turn.settlement-recovered` records the repeat that went through, under
-the correlation of the request that asked the question: the terminal `state`, `refusalCount` (every
-refused attempt, the first one included) and `answerKept`, whether the ending also stored the text
-the person had already seen. `chat.turn.settlement-refused` records the refusals themselves with the
-error class and Keiko's stack frames: the first one, and then one line each time their number has
-doubled, so that a disk that stays full does not write a line per read.
+memory and repeated before that Chat's messages or draft are read again or something is sent in it,
+so the question does not stay running until the next start. Text the person had already seen is tried
+first; if there is no room for it, the turn ends without it.
+
+`chat.turn.settlement-refused` records refused attempts, with the error class and Keiko's stack
+frames, each time their number has doubled (1, 2, 4 and so on), so that a disk that stays full does
+not write a line per read. An attempt with the text and one without it count separately.
+`answerWaiting` says that such text is still kept in memory. `chat.turn.settlement-recovered` records
+the attempt that went through: `refusalCount` is the number of refused attempts before it, and
+`answerKept` says whether the text was stored. Text that was waiting and is not kept is lost. Both
+lines carry the terminal `state` and the correlation of the request that asked the question.
 
 ## Verification dependency bootstrap
 

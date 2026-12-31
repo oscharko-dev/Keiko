@@ -7321,7 +7321,7 @@
           "analyzerProjection": "failure-cluster",
           "safeContextFields": [
             {
-              "name": "answerKept",
+              "name": "answerWaiting",
               "type": "boolean",
               "dataClass": "closed-enum",
               "required": true

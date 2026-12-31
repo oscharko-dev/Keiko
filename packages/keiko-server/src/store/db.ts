@@ -903,6 +903,7 @@ function retainInterruptedChatAnswerRecord(
   options: ResolvedFactoryOptions,
   staged: StagedTurnAssistants,
   answer: InterruptedChatAnswer,
+  endedAt: number,
 ): ChatMessage | undefined {
   const { chatId, userMessageId, clientTurnId, state, content } = answer;
   if (content === "") return undefined;
@@ -926,7 +927,7 @@ function retainInterruptedChatAnswerRecord(
         chatId,
         role: "assistant",
         content,
-        timestamp: options.now(),
+        timestamp: endedAt,
         runId: undefined,
         workflowId: undefined,
         workflowStatus: undefined,
@@ -1023,6 +1024,10 @@ function messageBatchWriter(
 function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore {
   const stagedTurnAssistants: StagedTurnAssistants = new Map();
   const settlements = createChatTurnSettlements(db);
+  const endTurn = (chatId: string, clientTurnId: string, state: "failed" | "cancelled"): void => {
+    failChatTurnRecord(db, chatId, clientTurnId, state);
+    dropStagedChatTurn(stagedTurnAssistants, storedClientTurnId(chatId, clientTurnId));
+  };
   const store: UiStore = {
     ...(ASK_HUMAN_PRODUCT_ENABLED ? { askHuman: createUiAskHumanStore(db) } : {}),
     patchCleanup: createPatchCleanupStore(db),
@@ -1045,6 +1050,7 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       cleanup?: ProjectRemovalCleanup,
     ): void => {
       deleteProjectRecord(db, options, path, beforeDelete, cleanup);
+      settlements.forgetMissing((chatId) => sqlFindChatById(db, chatId) !== undefined);
     },
     listChats: (projectPath: string, limit?: number, ...extra: unknown[]) => {
       if (extra.length > 0) throw invalidRequest("Use listChatHistory for pagination.");
@@ -1065,7 +1071,11 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       assertChatProjectAvailable(db, canonical.projectPath);
       return replayChatCreationIntent(db, canonical);
     },
-    readChatDraft: (id) => readChatDraft(db, id),
+    readChatDraft: (id) => {
+      // A failed question gives its text back to the draft, so its ending comes first.
+      settlements.recover(id);
+      return readChatDraft(db, id);
+    },
     updateChatDraft: (id, update) => updateChatDraft(db, id, update),
     readGitCommitDraft: (owner) => readGitCommitDraft(db, owner),
     updateGitCommitDraft: (owner, update) => updateGitCommitDraft(db, owner, update),
@@ -1098,7 +1108,7 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     ): Chat => sqlMutateGitChangeScopes(db, id, mutate, options.now()),
     deleteChat: (id: string): void => {
       sqlDeleteChat(db, id);
-      settlements.forgetChat(id);
+      settlements.forgetMissing((chatId) => sqlFindChatById(db, chatId) !== undefined);
     },
     listMessages: (chatId: string, limit?: number): readonly ChatMessage[] => {
       settlements.recover(chatId);
@@ -1168,7 +1178,7 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       clientTurnId: string,
       userContent: string,
     ): ChatTurnInspection => {
-      settlements.recoverTurn(chatId, storedClientTurnId(chatId, clientTurnId));
+      settlements.recoverBeforeSend(chatId);
       return inspectChatTurnRecord(db, chatId, clientTurnId, userContent);
     },
     admitChatTurn: (
@@ -1176,8 +1186,7 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       userMessage: NewChatMessage,
       admissionOptions?: Parameters<UiStore["admitChatTurn"]>[2],
     ): ChatTurnAdmission => {
-      const storedTurnId = storedClientTurnId(userMessage.chatId, clientTurnId);
-      settlements.recoverTurn(userMessage.chatId, storedTurnId);
+      settlements.recoverBeforeSend(userMessage.chatId);
       const admission = admitChatTurnRecord(
         db,
         options,
@@ -1186,7 +1195,10 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
         admissionOptions,
       );
       if (admission.kind === "admitted") {
-        settlements.began(storedTurnId, admissionOptions?.correlationId);
+        settlements.began(
+          storedClientTurnId(userMessage.chatId, clientTurnId),
+          admissionOptions?.correlationId,
+        );
       }
       return admission;
     },
@@ -1212,18 +1224,29 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     },
     retainInterruptedChatAnswer: (answer): ChatMessage | undefined => {
       const { chatId, clientTurnId, state } = answer;
+      const endedAt = options.now();
       const write = (): ChatMessage | undefined =>
-        retainInterruptedChatAnswerRecord(db, options, stagedTurnAssistants, answer);
+        retainInterruptedChatAnswerRecord(db, options, stagedTurnAssistants, answer, endedAt);
       // Only a turn with an id is stored as running, so only that one can stay open.
       if (clientTurnId === undefined) return write();
-      const storedTurnId = storedClientTurnId(chatId, clientTurnId);
-      return settlements.settle({ chatId, storedTurnId, state, keepsAnswer: true }, write);
+      return settlements.settle({
+        chatId,
+        storedTurnId: storedClientTurnId(chatId, clientTurnId),
+        state,
+        write,
+        writeWithoutText: () => {
+          endTurn(chatId, clientTurnId, state);
+        },
+      });
     },
-    failChatTurn: (chatId: string, clientTurnId: string, terminalState = "failed"): void => {
-      const storedTurnId = storedClientTurnId(chatId, clientTurnId);
-      settlements.settle({ chatId, storedTurnId, state: terminalState, keepsAnswer: false }, () => {
-        failChatTurnRecord(db, chatId, clientTurnId, terminalState);
-        dropStagedChatTurn(stagedTurnAssistants, storedTurnId);
+    failChatTurn: (chatId: string, clientTurnId: string, state = "failed"): void => {
+      settlements.settle({
+        chatId,
+        storedTurnId: storedClientTurnId(chatId, clientTurnId),
+        state,
+        write: () => {
+          endTurn(chatId, clientTurnId, state);
+        },
       });
     },
     recordTurnImages: (

@@ -45,13 +45,13 @@ describe("a turn whose end storage refused", () => {
     if (admission.kind !== "admitted") throw new Error(`Turn was ${admission.kind}`);
     return admission.userMessage.id;
   };
-  const retain = (userMessageId: string): unknown =>
+  const retain = (userMessageId: string, content = "Visible text"): unknown =>
     store.retainInterruptedChatAnswer({
       chatId,
       clientTurnId: TURN,
       userMessageId,
       state: "failed",
-      content: "Visible text",
+      content,
     });
   const page = (): readonly (readonly [string, string | undefined])[] =>
     (store.listMessagePage(chatId, 20)?.messages ?? []).map((row) => [row.content, row.turnState]);
@@ -116,7 +116,7 @@ describe("a turn whose end storage refused", () => {
       correlationId: CORRELATION,
       errorKind: "write-failed",
       state: "failed",
-      answerKept: false,
+      answerWaiting: false,
       failureKind: expect.any(String) as unknown,
       frames: expect.any(Array) as unknown,
     });
@@ -134,17 +134,148 @@ describe("a turn whose end storage refused", () => {
       "Question",
       "Visible text",
     ]);
-    expect(recoveries()[0]?.extra).toMatchObject({ refusalCount: 1, answerKept: true });
+    expect(recoveries()[0]?.extra).toMatchObject({ refusalCount: 2, answerKept: true });
   });
 
-  it("stores nothing twice when the plain ending went through", () => {
+  it("says that the text is lost when only the plain ending went through", () => {
     const userMessageId = admit();
     refuseWrites(true);
     expect(() => retain(userMessageId)).toThrow();
     refuseWrites(false);
     store.failChatTurn(chatId, TURN);
     expect(page()).toEqual([["Question", "failed"]]);
+    expect(recoveries().map((event) => event.extra)).toEqual([
+      expect.objectContaining({ refusalCount: 1, answerKept: false }),
+    ]);
+  });
+
+  it("ends the question without its text while the disk has no room for the text", () => {
+    const userMessageId = admit();
+    const text = "Visible text ".repeat(20_000);
+    refuseWrites(true);
+    expect(() => retain(userMessageId, text)).toThrow();
+    expect(() => {
+      store.failChatTurn(chatId, TURN);
+    }).toThrow();
+    refuseWrites(false);
+    // SQLite refuses only what needs new pages, as a nearly full disk does.
+    db.exec("PRAGMA max_page_count = 1");
+    expect(page()).toEqual([["Question", "failed"]]);
+    expect(recoveries()[0]?.extra).toMatchObject({ refusalCount: 3, answerKept: false });
+    db.exec("PRAGMA max_page_count = 1000000");
+    admit("settlement-turn-2", "Next");
+    expect(page()).toEqual([
+      ["Question", "failed"],
+      ["Next", "pending"],
+    ]);
+  });
+
+  it("keeps the time at which the answer ended", () => {
+    let time = 100;
+    const timed = buildUiStoreOverDatabase(db, { now: () => time });
+    const admission = timed.admitChatTurn(TURN, question());
+    if (admission.kind !== "admitted") throw new Error("Missing turn admission");
+    refuseWrites(true);
+    expect(() =>
+      timed.retainInterruptedChatAnswer({
+        chatId,
+        clientTurnId: TURN,
+        userMessageId: admission.userMessage.id,
+        state: "failed",
+        content: "Visible text",
+      }),
+    ).toThrow();
+    refuseWrites(false);
+    time = 900;
+    expect(timed.listMessages(chatId).at(-1)).toMatchObject({
+      content: "Visible text",
+      timestamp: 100,
+    });
+  });
+
+  it("gives the text back to a draft that is read before the messages", () => {
+    const { revision } = store.updateChatDraft(chatId, {
+      text: "Question",
+      expectedRevision: store.readChatDraft(chatId).revision,
+    });
+    const admission = store.admitChatTurn(TURN, question(), {
+      identityContent: "Question",
+      draftSubmission: { revision },
+    });
+    expect(admission.kind).toBe("admitted");
+    refuseWrites(true);
+    expect(() => {
+      store.failChatTurn(chatId, TURN);
+    }).toThrow();
+    refuseWrites(false);
+    expect(store.readChatDraft(chatId).text).toBe("Question");
+  });
+
+  it("does not let a newer question pass it while storage refuses", () => {
+    admit();
+    refuseWrites(true);
+    expect(() => {
+      store.failChatTurn(chatId, TURN);
+    }).toThrow();
+    expect(() => store.inspectChatTurn(chatId, "settlement-turn-2", "Next")).toThrow(/readonly/u);
+  });
+
+  it("is dropped once the turn has its answer", () => {
+    const userMessageId = admit();
+    refuseWrites(true);
+    expect(() => {
+      store.failChatTurn(chatId, TURN);
+    }).toThrow();
+    refuseWrites(false);
+    const staged = store.createTurnAssistant(userMessageId, {
+      ...question("Answer"),
+      role: "assistant",
+    });
+    expect(store.completeChatTurn(chatId, TURN, "Question", staged.id).kind).toBe("completed");
+    expect(page().map(([content]) => content)).toEqual(["Question", "Answer"]);
     expect(recoveries()).toEqual([]);
+  });
+
+  it("is dropped with its project", () => {
+    admit();
+    refuseWrites(true);
+    expect(() => {
+      store.failChatTurn(chatId, TURN);
+    }).toThrow();
+    refuseWrites(false);
+    store.deleteProject(dir);
+    store.listMessages(chatId);
+    expect(recoveries()).toEqual([]);
+  });
+
+  it("does not hold up the chat when its repeat fails for good", () => {
+    admit();
+    refuseWrites(true);
+    expect(() => {
+      store.failChatTurn(chatId, TURN);
+    }).toThrow();
+    refuseWrites(false);
+    db.exec(
+      "CREATE TRIGGER broken BEFORE UPDATE ON chat_messages WHEN NEW.client_turn_state = 'failed' BEGIN SELECT RAISE(ABORT, 'broken'); END",
+    );
+    admit("settlement-turn-2", "Next");
+    expect(page()).toEqual([
+      ["Question", "pending"],
+      ["Next", "pending"],
+    ]);
+    expect(events.filter((event) => event.op === "chat.turn.settlement-refused")).toHaveLength(2);
+  });
+
+  it("is not kept for a failure that is no refusal of storage", () => {
+    admit();
+    db.exec(
+      "CREATE TRIGGER broken BEFORE UPDATE ON chat_messages BEGIN SELECT RAISE(ABORT, 'broken'); END",
+    );
+    expect(() => {
+      store.failChatTurn(chatId, TURN);
+    }).toThrow("broken");
+    db.exec("DROP TRIGGER broken");
+    expect(page()).toEqual([["Question", "pending"]]);
   });
 
   it("can be sent again at once, and names the refusal while it lasts", () => {
