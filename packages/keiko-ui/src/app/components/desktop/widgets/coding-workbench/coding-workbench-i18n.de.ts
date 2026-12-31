@@ -683,15 +683,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.mode.governed-assist.short":
     "Liest und sucht. Änderungen und Projektprüfungen brauchen Genehmigung.",
   "codingWorkbench.mode.governed-assist.description":
-    "Der Agent liest und sucht im Rahmen der Aufgabenbefugnis. Keiko fragt vor Dateiänderungen und Projektprüfungen. Commit, Push und Pull Request brauchen jeweils eine separate Genehmigung. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff des Agenten geschützt.",
+    "Keiko liest und sucht im Rahmen der Aufgabenbefugnis und fragt vor Dateiänderungen und Projektprüfungen. Commit, Push und Pull Request brauchen jeweils eine separate Genehmigung. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff von Keiko geschützt.",
   "codingWorkbench.mode.supervised-coding.short":
-    "Routineänderungen und vorgesehene Projektprüfungen sind möglich",
+    "Routineänderungen und vorgesehene Projektprüfungen sind möglich.",
   "codingWorkbench.mode.supervised-coding.description":
-    "Der Agent kann im Rahmen der Aufgabenbefugnis Routineänderungen vornehmen und vorgesehene Projektprüfungen anfordern. Bei anderen Aktionen kann Keiko um Genehmigung bitten. Commit, Push und Pull Request brauchen jeweils eine separate Genehmigung. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff des Agenten geschützt.",
+    "Keiko kann im Rahmen der Aufgabenbefugnis Routineänderungen vornehmen und vorgesehene Projektprüfungen anfordern. Bei anderen Aktionen kann Keiko um Genehmigung bitten. Commit, Push und Pull Request brauchen jeweils eine separate Genehmigung. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff von Keiko geschützt.",
   "codingWorkbench.mode.autonomous-delivery.short":
-    "Arbeitet ohne Rückfrage im Rahmen der Aufgabenbefugnis",
+    "Arbeitet ohne Rückfrage im Rahmen der Aufgabenbefugnis.",
   "codingWorkbench.mode.autonomous-delivery.description":
-    "Der Agent kann im Rahmen der bestätigten Aufgabenbefugnis ohne Rückfrage arbeiten. Das gilt auch für erlaubte Netzwerkzugriffe. Für eine angenommene Coding-Aufgabe kann Keiko im selben Rahmen committen, pushen und einen Pull-Request-Entwurf öffnen. Für einen Merge ist eine separate Genehmigung erforderlich. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff des Agenten geschützt.",
+    "Keiko kann im Rahmen der bestätigten Aufgabenbefugnis ohne Rückfrage arbeiten. Das gilt auch für erlaubte Netzwerkzugriffe. Für eine angenommene Coding-Aufgabe kann Keiko im selben Rahmen committen, pushen und einen Pull-Request-Entwurf öffnen. Für einen Merge ist eine separate Genehmigung erforderlich. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff von Keiko geschützt.",
   "codingWorkbench.task.eyebrow": "Aufgabe",
   "codingWorkbench.task.title": "Begrenzte Coding-Aufgabe beschreiben",
   "codingWorkbench.task.instructions": "Aufgabenanweisungen",
@@ -802,13 +802,16 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Rechte konnten nicht geladen werden. „Um Genehmigung bitten“ bleibt ausgewählt.",
   "codingWorkbench.composer.authority.error.persist":
     "Die Rechte konnten nicht gespeichert werden. Die vorherige Auswahl bleibt aktiv.",
-  "codingWorkbench.composer.agent.label": "Agent",
+  "codingWorkbench.composer.place.fromBranch": "von {branch}",
+  "codingWorkbench.composer.place.show": "Projekt, Ort und Branch zeigen",
+  "codingWorkbench.composer.place.hide": "Projekt, Ort und Branch ausblenden",
+  "codingWorkbench.composer.agent.label": "Was Keiko tut",
   "codingWorkbench.composer.agent.build": "Bauen",
   "codingWorkbench.composer.agent.plan": "Planen",
   "codingWorkbench.composer.agent.build.description":
-    "Der Agent ändert Dateien und führt Befehle im gewählten Modus aus.",
+    "Keiko ändert Dateien und führt Befehle im gewählten Modus aus.",
   "codingWorkbench.composer.agent.plan.description":
-    "Der Agent soll das Projekt analysieren und einen Plan vorschlagen. Die gewählten Rechte gelten weiterhin.",
+    "Keiko analysiert das Projekt und schlägt einen Plan vor. Die gewählten Rechte gelten weiterhin.",
   "codingWorkbench.composer.agent.custom.description":
     "Ein Primär-Agent, den dieses Repository definiert; er arbeitet im gewählten Modus.",
   "codingWorkbench.composer.enterIgnored":

@@ -29,6 +29,8 @@ import { useModelSpeedGaugeSnapshot } from "./ModelSpeedReadingContext";
 import { useModelSpeedThresholds } from "./ModelSpeedThresholdsContext";
 import type { ModelSpeedGaugeSnapshot, ModelSpeedReading } from "./modelSpeedReading";
 import { viewportOverlayPosition, type OverlayPosition } from "../viewport-overlay";
+import { COMPOSER_ICON_WIDTH } from "../composer/composerBarPlan";
+import { useComposerControl } from "../composer/ComposerBar";
 import styles from "./ModelSpeedGauge.module.css";
 
 // The dial is the Lift `gauge` glyph (design-system/lift-icons.jsx): an open arc from 150° to 390°
@@ -336,6 +338,39 @@ function GaugeTip({
  * its details: they open on hover, on keyboard focus and on a tap (a second tap closes them), never
  * by themselves; Escape hides them and keeps focus where it is, until the pointer or focus returns.
  */
+/**
+ * The gauge's place in the row. In the plus menu it is one line that says the same; before the
+ * first measurement there is nothing to say, so there is no line.
+ */
+function useGaugePlace(
+  snapshot: ReturnType<typeof useModelSpeedGaugeSnapshot>,
+  thresholds: ReturnType<typeof useModelSpeedThresholds>,
+): boolean {
+  const t = useOptionalWidgetTranslate();
+  const locale = useLocale();
+  const reading = snapshot.live ?? snapshot.last;
+  const level = snapshot.live?.level;
+  const detail = [
+    ...(level === undefined ? [] : [t(LEVEL_KEYS[level])]),
+    ...(reading === undefined
+      ? []
+      : [
+          t("modelSpeed.gauge.rate", {
+            rate: formatTokensPerSecond(reading.tokensPerSecond, locale, thresholds),
+          }),
+        ]),
+  ].join(" · ");
+  return useComposerControl({
+    id: "speed",
+    width: COMPOSER_ICON_WIDTH,
+    menu: {
+      label: t("modelSpeed.gauge.title"),
+      icon: <Dial />,
+      detail: detail === "" ? t("modelSpeed.gauge.noneShort") : detail,
+    },
+  }).reduced;
+}
+
 export function ModelSpeedGauge(): ReactNode {
   const t = useOptionalWidgetTranslate();
   const locale = useLocale();
@@ -352,6 +387,7 @@ export function ModelSpeedGauge(): ReactNode {
   const level: ModelSpeedLevel | undefined = live?.level;
   const disclosure = useSpeedDisclosure();
   const trigger = useRef<HTMLButtonElement>(null);
+  if (useGaugePlace(snapshot, thresholds)) return null;
   return (
     <span
       className={styles.cmpSpeed}

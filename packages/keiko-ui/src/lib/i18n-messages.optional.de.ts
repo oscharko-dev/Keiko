@@ -4013,6 +4013,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.skills.jira.proposalTitle": "Vorschlag für {issueType} ({count} Vorgänge geprüft)",
   "chat.skills.jira.error":
     "Jira oder die Vorlagenbibliothek konnte nicht gelesen werden, die Einhaltung wurde nicht geprüft. Prüfe den Pod und versuche es erneut.",
+  "composer.menu.title": "Hinzufügen und mehr",
+  "composer.menu.active": "Hinzufügen und mehr. Aktiv: {items}",
   "chat.skills.title": "Skills",
   "chat.skills.chat.title": "Chat-Skills",
   "chat.skills.sessionRequired":
@@ -8264,6 +8266,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.gauge.bounds":
     "Grün ab {fast} Token/s, Gelb ab {slow}, Rot unter {slow}. Geschätzt aus dem Text, den das Modell streamt.",
   "modelSpeed.gauge.last": "Zuletzt gemessen: {rate} Token/s",
+  "modelSpeed.gauge.noneShort": "Noch keine Messung",
   "modelSpeed.gauge.none": "Noch keine Antwort gemessen.",
   "modelSpeed.gauge.unrated": "Ausgabe empfangen. Zu wenige Messwerte für eine Schätzung.",
   "modelSpeed.gauge.unratedLabel":

@@ -3766,7 +3766,16 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
 });
 
 describe("ChatWindow compact responsive controls (#1216)", () => {
+  // The row lays itself out from its measured width, which jsdom does not know.
+  function narrowRow(): void {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(160);
+  }
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("compacts model controls while keeping send anchored", () => {
+    narrowRow();
     const model = { ...chatModelCapability("test-chat-1"), workflowEligible: true };
     const { container } = render(
       <ChatSessionProvider
@@ -3777,7 +3786,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
           draft: "hello",
         })}
       >
-        <ChatWindow compact controlsNarrow barCompact workflowCompact />
+        <ChatWindow compact controlsNarrow workflowCompact />
       </ChatSessionProvider>,
     );
 
@@ -3797,7 +3806,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
     );
   });
 
-  it("keeps model controls compact when workflowCompact is requested by the window frame", () => {
+  it("keeps the model's name while the row has room, whatever the window frame reports", () => {
     const model = { ...chatModelCapability("test-chat-1"), workflowEligible: true };
     const { container } = render(
       <ChatSessionProvider
@@ -3807,12 +3816,13 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
           activeChat: makeChat({ selectedModel: model.id }),
         })}
       >
-        <ChatWindow compact barCompact workflowCompact />
+        <ChatWindow compact workflowCompact />
       </ChatSessionProvider>,
     );
 
     expect(screen.queryByRole("button", { name: "Launch workflow" })).toBeNull();
-    expect(container.querySelector(".cmp-model")).toHaveClass("cmp-model-compact");
+    expect(container.querySelector(".cmp-model")).not.toHaveClass("cmp-model-compact");
+    expect(screen.getByRole("combobox", { name: "Models" })).toHaveTextContent("test-chat-1");
   });
 
   // 2026-11-29: a screenshot pasted into the chat composer is attached like a dropped one.
@@ -3838,7 +3848,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
     });
   });
 
-  it("keeps attach and model controls left while action buttons stay right", () => {
+  it("keeps the plus and the model left while action buttons stay right", () => {
     const model = {
       ...chatModelCapability("test-chat-1"),
       supportsDocumentInput: true,
@@ -3858,20 +3868,17 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
 
     const leftGroup = container.querySelector(".cmp-bar-model");
     const rightGroup = container.querySelector(".cmp-bar-main:not(.cmp-bar-main-voice-dialog)");
-    const attachButton = screen.getByRole("button", { name: "Attach file" });
+    const plus = screen.getByRole("button", { name: "Add and more" });
     const modelTrigger = screen.getByRole("combobox", { name: "Models" });
     const sendButton = screen.getByRole("button", { name: "Send message" });
 
-    expect(leftGroup).toContainElement(attachButton);
     expect(leftGroup).toContainElement(modelTrigger);
-    expect(rightGroup).not.toContainElement(attachButton);
+    expect(rightGroup).not.toContainElement(plus);
     expect(rightGroup).toContainElement(sendButton);
     expect(
-      Boolean(
-        attachButton.compareDocumentPosition(modelTrigger) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ),
+      Boolean(plus.compareDocumentPosition(modelTrigger) & Node.DOCUMENT_POSITION_FOLLOWING),
     ).toBe(true);
-    expect(attachButton.querySelector('path[d="M12 5v14M5 12h14"]')).not.toBeNull();
+    expect(plus.querySelector('path[d="M12 5v14M5 12h14"]')).not.toBeNull();
   });
 
   it.each([9, 10, 20])(
@@ -3900,6 +3907,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
   );
 
   it("opens a readable model menu without search for a short list", async () => {
+    narrowRow();
     const user = userEvent.setup();
     const model = { ...chatModelCapability("test-chat-1"), workflowEligible: true };
     render(
@@ -3910,7 +3918,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
           activeChat: makeChat({ selectedModel: model.id }),
         })}
       >
-        <ChatWindow compact controlsNarrow barCompact workflowCompact />
+        <ChatWindow compact controlsNarrow workflowCompact />
       </ChatSessionProvider>,
     );
 

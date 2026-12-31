@@ -1,6 +1,7 @@
 import type { ChatDraft, CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { windowClosePreparation } from "../../windows/chatWindowActivity";
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
+import { openComposerMenu } from "../../composer/_composerMenuTestSupport";
 import { draftDeliveryReview, draftDeliverySnapshot } from "./_draftDeliveryTestSupport";
 import {
   loadSavedCodingModel,
@@ -893,6 +894,10 @@ beforeEach(async () => {
   });
 });
 
+function openComposerConnectors(): void {
+  fireEvent.click(openComposerMenu().getByRole("button", { name: /^Connectors/u }));
+}
+
 describe("CodingWorkbenchWindow", () => {
   it("offers central MCP management from the connector menu before a fresh task starts", async () => {
     runtimeHookMock.mockReturnValue({
@@ -907,7 +912,7 @@ describe("CodingWorkbenchWindow", () => {
     );
     expect(screen.queryByRole("button", { name: "Manage MCP servers" })).toBeNull();
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: /^Connectors/u }));
+    openComposerConnectors();
     const servers = screen.getByRole("region", { name: "MCP servers" });
     await user.click(within(servers).getByRole("button", { name: "MCP servers: Manage" }));
     expect(manage.manageServers).toHaveBeenCalledOnce();
@@ -2057,8 +2062,11 @@ describe("CodingWorkbenchWindow", () => {
       };
       runtimeHookMock.mockReturnValue({ state: states[prior], actions: liveActions });
       const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-      const initialLabel = prior === "implicit readiness" ? "Connectors: 2 selected" : "Connectors";
-      await user.click(screen.getByRole("button", { name: initialLabel }));
+      if (prior === "implicit readiness") {
+        await user.click(screen.getByRole("button", { name: "Connectors: 2 selected" }));
+      } else {
+        openComposerConnectors();
+      }
       if (prior === "pending readiness") {
         const pendingWiki = screen.getByRole("switch", { name: /^wiki/u });
         expect(pendingWiki).toHaveAttribute("aria-disabled", "true");
@@ -2131,7 +2139,7 @@ describe("CodingWorkbenchWindow", () => {
             },
       );
       renderWorkbench(state);
-      await user.click(screen.getByRole("button", { name: "Connectors" }));
+      openComposerConnectors();
       const mcp = within(screen.getByRole("region", { name: "MCP servers" }));
       expect(mcp.getByRole("status")).toHaveTextContent("Coding runtime unavailable");
       expect(mcp.queryByText(/Checking/u)).toBeNull();
@@ -11265,7 +11273,8 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     const state = liveState({ selectedModelId: "model-b", reasoningEffort: "high" });
     runtimeHookMock.mockReturnValue({ state, actions: actions() });
     render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    expect(screen.getByRole("combobox", { name: /reasoning/iu })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("combobox", { name: /^Coding model: model-b/u }));
+    expect(screen.getByRole("option", { name: "High" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("takes the saved choice back that could not be read before", async () => {
@@ -11337,7 +11346,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     expect(liveActions.setReasoningEffort).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent("model-b did not pass");
     const user = userEvent.setup();
-    const picker = screen.getByRole("combobox", { name: "Coding model: model-b" });
+    const picker = screen.getByRole("combobox", { name: /^Coding model: model-b/u });
     expect(picker).toHaveTextContent("model-b");
     await user.click(picker);
     expect(screen.getByRole("option", { name: "model-a" })).toBeInTheDocument();
@@ -13889,6 +13898,19 @@ describe("CodingWorkbenchWindow finished answers", () => {
 
 // #3897: the Build | Plan switch, as in standalone OpenCode's primary agent switch.
 describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
+  /** The one chip for what Keiko does and what it may do. */
+  function modeChip(): HTMLElement {
+    return within(screen.getByTestId("coding-workbench-mode")).getByRole("combobox");
+  }
+
+  // The chip itself is locked once neither choice can change; an open menu tells it per option.
+  function agentOptionDisabled(name: string): boolean {
+    const chip = modeChip();
+    if (chip.hasAttribute("disabled") || chip.getAttribute("aria-disabled") === "true") return true;
+    fireEvent.click(chip);
+    const option = screen.getByRole("option", { name: new RegExp(`^${name},`, "u") });
+    return option.getAttribute("aria-disabled") === "true" || option.hasAttribute("disabled");
+  }
   afterEach(() => {
     cleanup();
     resetClientDiagnosticWriter();
@@ -13909,7 +13931,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
   it("offers no agent switch while the server offers only the default agent", () => {
     renderWorkbench(liveState());
     expect(screen.queryByRole("group", { name: "Agent" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Plan" })).not.toBeInTheDocument();
+    expect(modeChip()).not.toHaveTextContent("Plan");
     expect(screen.queryByTestId("coding-runtime-agent")).not.toBeInTheDocument();
   });
 
@@ -13926,7 +13948,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
         "The agent can edit files when the selected mode allows it. Available project checks depend on the runner. Plan is unavailable.",
       ),
     ).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Plan" })).not.toBeInTheDocument();
+    expect(modeChip()).not.toHaveTextContent("Plan");
     await user.keyboard("{Escape}");
     expect(dialog).not.toBeInTheDocument();
     expect(liveActions.setAgent).not.toHaveBeenCalled();
@@ -13959,7 +13981,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
             <CodingWorkbenchWindow selectedRoot="/repo" />
           </I18nProvider>,
         );
-        expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
+        expect(modeChip()).toHaveTextContent(new RegExp(`^${name} · `, "u"));
         await user.click(screen.getByRole("button", { name: label.menu }));
         await user.click(screen.getByRole("menuitem", { name: label.item }));
         const panel = screen.getByRole("dialog");
@@ -13993,9 +14015,10 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
       }
     });
     const liveActions = renderWorkbench(planOffered(), actions());
-    expect(screen.getByRole("button", { name: "Build" })).toHaveAttribute("aria-pressed", "true");
+    expect(modeChip()).toHaveTextContent(/^Build · /u);
 
-    await user.click(screen.getByRole("button", { name: "Plan" }));
+    await user.click(modeChip());
+    await user.click(screen.getByRole("option", { name: /^Plan,/u }));
 
     expect(liveActions.setAgent).toHaveBeenCalledExactlyOnceWith("plan");
     expect(reports).toContainEqual({ interaction: "agent-selected", agent: "plan" });
@@ -14003,7 +14026,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
 
   it("names the plan agent in the status line and the information panel while it is selected", () => {
     renderWorkbench(planOffered({ agent: "plan", run: runIn("succeeded") }));
-    expect(screen.getByRole("button", { name: "Plan" })).toHaveAttribute("aria-pressed", "true");
+    expect(modeChip()).toHaveTextContent(/^Plan · /u);
     expect(screen.getByTestId("coding-runtime-agent")).toHaveTextContent("Plan agent");
     const dialog = openWorkbenchInformation();
     expect(within(dialog).getByText("Agent")).toBeInTheDocument();
@@ -14020,8 +14043,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
     "disables the switch while the run is %s",
     (state) => {
       renderWorkbench(planOffered({ run: runIn(state) }));
-      expect(screen.getByRole("button", { name: "Build" })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Plan" })).toBeDisabled();
+      expect(agentOptionDisabled("Plan")).toBe(true);
     },
   );
 
@@ -14029,8 +14051,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
     "keeps the switch operable between turns, while the run is %s",
     (state) => {
       renderWorkbench(planOffered({ run: runIn(state) }));
-      expect(screen.getByRole("button", { name: "Build" })).toBeEnabled();
-      expect(screen.getByRole("button", { name: "Plan" })).toBeEnabled();
+      expect(agentOptionDisabled("Plan")).toBe(false);
     },
   );
 
@@ -14041,7 +14062,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
         mutation: { status: "pending", kind: "follow-up", requestId: "request-1", error: null },
       }),
     );
-    expect(screen.getByRole("button", { name: "Plan" })).toBeDisabled();
+    expect(agentOptionDisabled("Plan")).toBe(true);
   });
 
   it("has no accessibility violations with the switch and the plan label shown", async () => {
@@ -14061,9 +14082,10 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
           <CodingWorkbenchWindow selectedRoot="/repo" />
         </I18nProvider>,
       );
-      expect(screen.getByRole("group", { name: "Agent" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Bauen" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Planen" })).toBeInTheDocument();
+      fireEvent.click(modeChip());
+      expect(screen.getByRole("group", { name: "Was Keiko tut" })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /^Bauen,/u })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /^Planen,/u })).toBeInTheDocument();
     } finally {
       window.localStorage.removeItem(I18N_STORAGE_KEY);
       resetLoadedMessageCatalogs();

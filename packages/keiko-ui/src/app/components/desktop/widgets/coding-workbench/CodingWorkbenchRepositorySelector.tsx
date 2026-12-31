@@ -222,8 +222,12 @@ function chipTrigger(
 ): {
   readonly triggerClassName: string | undefined;
   readonly triggerTitle: string;
+  readonly menuPlacement: "up";
+  readonly showMenuHeader: false;
 } {
   return {
+    menuPlacement: "up",
+    showMenuHeader: false,
     triggerClassName: placement === "setup" ? styles.cmpSetupSelectorTrigger : "cmp-model-select",
     triggerTitle: name,
   };
@@ -290,10 +294,8 @@ function RepositoryMenu({
       ariaLabel={t("codingWorkbench.repository.choose")}
       leadingVisual={<FolderIcon size={15} aria-hidden="true" />}
       {...chipTrigger(placement, label)}
-      showMenuHeader={false}
       showTriggerDescription={false}
       menuPopoverMinWidth={280}
-      menuPlacement="up"
       searchPlaceholder={t("codingWorkbench.repository.search")}
       searchEmptyLabel={t("codingWorkbench.repository.noMatches")}
     />
@@ -421,9 +423,20 @@ function branchReadUnavailable(branchState: RepositoryBranchState): boolean {
   return branchState.error !== null || branchState.response?.available === false;
 }
 
+/** What the chip says: a new worktree starts from the branch, a checkout already stands on it. */
+function branchChipLabel(
+  current: string,
+  fresh: boolean,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  if (!fresh || current === "") return undefined;
+  return t("codingWorkbench.composer.place.fromBranch", { branch: current });
+}
+
 function BranchChip({
   root,
   branch,
+  fresh,
   locked,
   busy,
   branchState,
@@ -433,6 +446,7 @@ function BranchChip({
 }: {
   readonly root: string | null;
   readonly branch: string | null;
+  readonly fresh: boolean;
   readonly locked: boolean;
   readonly busy: boolean;
   readonly branchState: RepositoryBranchState;
@@ -442,11 +456,10 @@ function BranchChip({
 }): ReactNode {
   const current = branch ?? branchState.currentBranch ?? "";
   const unreadable = branchReadUnavailable(branchState);
-  const loaded = !unreadable && !branchState.loading;
   const options = branchOptions(
     current,
     branchState.branches,
-    loaded,
+    !unreadable && !branchState.loading,
     t("codingWorkbench.repository.unavailable"),
   );
   const label = current || t("codingWorkbench.repository.noBranch");
@@ -458,13 +471,12 @@ function BranchChip({
       busy={busy || branchState.loading}
       disabled={locked || root === null || unreadable || options.length === 0}
       placeholder={label}
+      triggerLabel={branchChipLabel(current, fresh, t)}
       ariaLabel={t("codingWorkbench.repository.chooseBranch")}
       leadingVisual={<BranchIcon size={15} aria-hidden="true" />}
       {...chipTrigger(placement, label)}
-      showMenuHeader={false}
       menuPopoverMinWidth={340}
       menuPopoverMaxHeight={280}
-      menuPlacement="up"
       searchPlaceholder={t("codingWorkbench.repository.searchBranch")}
       searchEmptyLabel={t("codingWorkbench.repository.noBranchMatches")}
       mono
@@ -517,8 +529,6 @@ function LocationChip({
       leadingVisual={<LocationIcon size={15} aria-hidden="true" />}
       {...chipTrigger(placement, name)}
       menuPopoverMinWidth={260}
-      showMenuHeader={false}
-      menuPlacement="up"
     />
   );
 }
@@ -608,7 +618,7 @@ function SelectorField({
   readonly placement: SelectorPlacement;
   readonly label: string;
   readonly fieldRef?: Ref<HTMLDivElement>;
-  readonly chip?: "branch";
+  readonly chip?: "branch" | "location";
   readonly children: ReactNode;
 }): ReactNode {
   return (
@@ -1005,7 +1015,11 @@ function LocationSelectorField({
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   return (
-    <SelectorField placement={placement} label={t("codingWorkbench.repository.locationLabel")}>
+    <SelectorField
+      chip="location"
+      placement={placement}
+      label={t("codingWorkbench.repository.locationLabel")}
+    >
       <LocationChip
         location={location}
         offered={offered}
@@ -1022,6 +1036,7 @@ function LocationSelectorField({
 function BranchSelectorField({
   root,
   branch,
+  fresh,
   locked,
   busy,
   state,
@@ -1031,6 +1046,7 @@ function BranchSelectorField({
 }: {
   readonly root: string | null;
   readonly branch: string | null;
+  readonly fresh: boolean;
   readonly locked: boolean;
   readonly busy: boolean;
   readonly state: RepositoryBranchState;
@@ -1047,6 +1063,7 @@ function BranchSelectorField({
       <BranchChip
         root={root}
         branch={branch}
+        fresh={fresh}
         locked={locked}
         busy={busy}
         branchState={state}
@@ -1287,34 +1304,37 @@ export function CodingWorkbenchRepositorySelector(
   const inFolder = folder || state.folderMode;
   return (
     <div className={placement === "setup" ? styles.cmpSetupSelector : styles.cmpRepositorySelector}>
-      <RepositorySelectorField
-        root={root}
-        locked={locked}
-        busy={busy}
-        state={state}
-        onSelect={state.choose}
-        t={t}
-        placement={placement}
-      />
-      <LocationSelectorField
-        location={shownLocation(props.location, inFolder, state.folderUnsupported)}
-        offered={props.offeredLocations}
-        locked={locationLocked(locked, root, state, inFolder)}
-        busy={busy}
-        onSelect={props.onSelectLocation}
-        t={t}
-        placement={placement}
-      />
-      <BranchSelectorField
-        root={root}
-        branch={props.branch}
-        locked={state.branchLocked || state.reconnecting}
-        busy={busy}
-        state={state.branchState}
-        onSelect={props.onSelectBranch}
-        t={t}
-        placement={placement}
-      />
+      <div className={styles.cmpRepositorySelectorPlace}>
+        <RepositorySelectorField
+          root={root}
+          locked={locked}
+          busy={busy}
+          state={state}
+          onSelect={state.choose}
+          t={t}
+          placement={placement}
+        />
+        <LocationSelectorField
+          location={shownLocation(props.location, inFolder, state.folderUnsupported)}
+          offered={props.offeredLocations}
+          locked={locationLocked(locked, root, state, inFolder)}
+          busy={busy}
+          onSelect={props.onSelectLocation}
+          t={t}
+          placement={placement}
+        />
+        <BranchSelectorField
+          root={root}
+          branch={props.branch}
+          fresh={placement === "composer" && props.location === "worktree"}
+          locked={state.branchLocked || state.reconnecting}
+          busy={busy}
+          state={state.branchState}
+          onSelect={props.onSelectBranch}
+          t={t}
+          placement={placement}
+        />
+      </div>
       <SelectorRecoveryForState
         placement={placement}
         root={root}

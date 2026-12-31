@@ -3800,6 +3800,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.skills.jira.proposalTitle": "Proposed for {issueType} ({count} issues sampled)",
   "chat.skills.jira.error":
     "Jira or the template library could not be read. Check the Pod and try again.",
+  "composer.menu.title": "Add and more",
+  "composer.menu.active": "Add and more. Active: {items}",
   "chat.skills.title": "Skills",
   "chat.skills.chat.title": "Chat skills",
   "chat.skills.sessionRequired":
@@ -7886,6 +7888,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "modelSpeed.gauge.bounds":
     "Green from {fast} tokens/s, amber from {slow}, red below {slow}. Estimated from the text the model streams.",
   "modelSpeed.gauge.last": "Last measured speed: {rate} tokens/s",
+  "modelSpeed.gauge.noneShort": "No measurement yet",
   "modelSpeed.gauge.none": "No answer measured yet.",
   "modelSpeed.gauge.unrated": "Output received. Too few samples to estimate speed.",
   "modelSpeed.gauge.unratedLabel":

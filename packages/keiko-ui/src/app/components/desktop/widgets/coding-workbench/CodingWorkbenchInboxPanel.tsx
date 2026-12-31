@@ -2,13 +2,17 @@
 
 import type { ReactNode } from "react";
 import { CodingWorkbenchReadPanel } from "./CodingWorkbenchReadPanel";
+import { Icons } from "../../Icons";
 import { Button } from "../shared/Button";
+import { InlineMessage } from "../shared/InlineMessage";
 import type { CodingWorkbenchRuntimeInboxAction } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import { useCodingWorkbenchInbox } from "@/lib/useCodingWorkbenchInbox";
 import { CodingWorkbenchInbox } from "./CodingWorkbenchInbox";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import styles from "./CodingWorkbenchInbox.module.css";
+
+const ErrorIcon = Icons.error;
 
 export interface CodingWorkbenchInboxPanelProps {
   readonly runId: string | undefined;
@@ -96,28 +100,54 @@ function InboxNotice({
   );
 }
 
+/** The failed read, said above the composer with its way out, in the shared notice. */
+function InboxReadFailure({ retry }: { readonly retry: () => void }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <InlineMessage
+      compact
+      announce
+      tone="danger"
+      icon={<ErrorIcon size={16} />}
+      title={t("codingWorkbench.inbox.error")}
+      actions={
+        <Button size="sm" onClick={retry}>
+          {t("codingWorkbench.inbox.retry")}
+        </Button>
+      }
+    />
+  );
+}
+
+function waitingText(count: number, t: ReturnType<typeof useCodingWorkbenchTranslate>): string {
+  if (count === 0) return "";
+  return t(count === 1 ? "codingWorkbench.inbox.summary.one" : "codingWorkbench.inbox.summary", {
+    count,
+  });
+}
+
 function InboxView({ panel, inbox, available, children }: InboxViewProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const count = inbox.items.length;
-  const hasUpdate = inbox.status === "error" || count > 0;
-  const summaryLabel =
-    count === 1 ? "codingWorkbench.inbox.summary.one" : "codingWorkbench.inbox.summary";
-  const text =
-    inbox.status === "error" ? t("codingWorkbench.inbox.error") : t(summaryLabel, { count });
+  const failed = inbox.status === "error";
+  const text = failed ? t("codingWorkbench.inbox.error") : waitingText(inbox.items.length, t);
   const pendingLabel = available
     ? "codingWorkbench.inbox.loading"
     : "codingWorkbench.inbox.inactive";
   const emptyLabel = inbox.status === "ready" ? "codingWorkbench.inbox.empty" : pendingLabel;
   return (
     <>
-      <InboxNotice text={hasUpdate ? text : ""} panel={panel} />
+      {failed && !panel.open ? (
+        <InboxReadFailure retry={inbox.retry} />
+      ) : (
+        <InboxNotice text={text} panel={panel} />
+      )}
       {panel.open ? (
         <CodingWorkbenchReadPanel
           title={t("codingWorkbench.inbox.title")}
           closeLabel={t("codingWorkbench.inbox.close")}
           onClose={panel.onClose}
         >
-          {hasUpdate ? (
+          {text !== "" ? (
             children
           ) : (
             <output className={styles.cmpInboxSummary}>{t(emptyLabel)}</output>

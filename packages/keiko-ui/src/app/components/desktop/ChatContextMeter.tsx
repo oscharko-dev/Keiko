@@ -15,6 +15,8 @@ import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
 } from "@/lib/optional-widget-i18n";
+import { COMPOSER_ICON_WIDTH } from "./composer/composerBarPlan";
+import { useComposerControl } from "./composer/ComposerBar";
 import styles from "./ChatContextMeter.module.css";
 
 const ChevronIcon = Icons.chevronR;
@@ -502,15 +504,17 @@ function ContextDetails(props: ChatContextMeterProps): ReactNode {
 function ContextRing({
   percent,
   compacting,
+  size = 20,
 }: {
   readonly percent: number | undefined;
   readonly compacting: boolean;
+  readonly size?: number;
 }): ReactNode {
   return (
     <svg
       viewBox="0 0 24 24"
-      width="24"
-      height="24"
+      width={size}
+      height={size}
       aria-hidden="true"
       className={compacting ? styles.cmpSpinning : undefined}
     >
@@ -531,20 +535,61 @@ function ContextRing({
   );
 }
 
+/** The meter's place in the row, and its panel, which the plus menu opens once the ring gave way. */
+function useMeterPlace(
+  percent: number | undefined,
+  detail: string | undefined,
+  active: boolean,
+  compacting: boolean,
+): { readonly reduced: boolean; readonly disclosure: ReturnType<typeof useContextDisclosure> } {
+  const t = useTranslate();
+  const { reduced, plus } = useComposerControl({
+    id: "context",
+    width: COMPOSER_ICON_WIDTH,
+    menu: {
+      label: t("chat.context.title"),
+      icon: <ContextRing percent={percent} compacting={compacting} size={16} />,
+      detail,
+      active,
+      onSelect: () => {
+        disclosure.toggle();
+      },
+    },
+  });
+  const disclosure = useContextDisclosure(reduced ? plus : undefined, reduced);
+  return { reduced, disclosure };
+}
+
+function meterWords(
+  percent: string | undefined,
+  t: ReturnType<typeof useTranslate>,
+): { readonly label: string; readonly heading: string } {
+  if (percent === undefined) {
+    return { label: t("chat.context.unavailable"), heading: t("chat.context.title") };
+  }
+  return {
+    label: t("chat.context.label", { percent }),
+    heading: t("chat.context.heading", { percent }),
+  };
+}
+
 export function ChatContextMeter(props: ChatContextMeterProps): ReactNode {
   const t = useTranslate();
   const locale = useLocale();
   const id = useId();
-  const disclosure = useContextDisclosure();
   const ratio = contextRatio(props.status);
+  const tone = contextTone(ratio);
   const percent = ratio === undefined ? undefined : ratio * 100;
   const percentLabel = percent === undefined ? undefined : formatContextPercent(percent, locale);
-  const label =
-    percentLabel === undefined
-      ? t("chat.context.unavailable")
-      : t("chat.context.label", { percent: percentLabel });
+  const { label, heading } = meterWords(percentLabel, t);
+  const { reduced, disclosure } = useMeterPlace(
+    percent,
+    percentLabel === undefined ? undefined : `${percentLabel} %`,
+    tone === "warning" || tone === "critical",
+    props.compacting,
+  );
   return (
-    <div className={styles.cmpRoot} data-tone={contextTone(ratio)} aria-busy={props.compacting}>
+    <div className={styles.cmpRoot} data-tone={tone} aria-busy={props.compacting} hidden={reduced}>
       <button
         type="button"
         ref={disclosure.trigger}
@@ -566,11 +611,7 @@ export function ChatContextMeter(props: ChatContextMeterProps): ReactNode {
               style={disclosure.position}
               aria-label={t("chat.context.title")}
             >
-              <h3>
-                {percentLabel === undefined
-                  ? t("chat.context.title")
-                  : t("chat.context.heading", { percent: percentLabel })}
-              </h3>
+              <h3>{heading}</h3>
               <ContextDetails {...props} />
             </section>,
             document.body,

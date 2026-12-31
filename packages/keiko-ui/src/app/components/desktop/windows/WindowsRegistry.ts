@@ -208,7 +208,6 @@ export interface WindowRenderContext {
   readonly minimalChat?: boolean;
   readonly compact?: boolean;
   readonly controlsNarrow?: boolean;
-  readonly barCompact?: boolean;
   readonly workflowCompact?: boolean;
   readonly linkedRoot: string | null;
   readonly linkedFilePath: string | undefined;

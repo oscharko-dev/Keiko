@@ -336,7 +336,6 @@ function selectBody({
   const typedCfg = cfg as WindowCfgByType[typeof type];
   if (type === "chat") {
     const compact = ew < 640;
-    const barCompact = ew < 520;
     const minimalChat = ew < 360 || eh < 320;
     const footerControlsCompact = ew < 520;
     const controlsNarrow = footerControlsCompact;
@@ -351,7 +350,6 @@ function selectBody({
         minimalChat,
         compact,
         controlsNarrow,
-        barCompact,
         workflowCompact,
         ...linked,
         selectedRoot,

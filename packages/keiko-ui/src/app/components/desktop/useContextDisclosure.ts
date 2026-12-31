@@ -8,7 +8,7 @@ import {
   type CSSProperties,
   type RefObject,
 } from "react";
-import { viewportOverlayPosition } from "./viewport-overlay";
+import { viewportOverlayPosition, windowBounds } from "./viewport-overlay";
 
 interface ContextDisclosure {
   readonly trigger: RefObject<HTMLButtonElement | null>;
@@ -38,6 +38,7 @@ function useOverlayPosition(
           viewportHeight: window.innerHeight,
           gap: 8,
           preferUp: true,
+          bounds: windowBounds(trigger.current),
         });
         const key = JSON.stringify(measured);
         if (key !== previous) {
@@ -60,13 +61,9 @@ function useOverlayPosition(
 
 function insideDisclosure(
   target: EventTarget | null,
-  trigger: ContextDisclosure["trigger"],
-  panel: ContextDisclosure["panel"],
+  ...parts: readonly (RefObject<HTMLElement | null> | undefined)[]
 ): boolean {
-  return (
-    target instanceof Node &&
-    (trigger.current?.contains(target) === true || panel.current?.contains(target) === true)
-  );
+  return target instanceof Node && parts.some((part) => part?.current?.contains(target) === true);
 }
 
 function routePanelTab(
@@ -107,8 +104,16 @@ function hasActionAhead(target: Node, end: Node, backwards: boolean): boolean {
   return backwards ? !follows : follows;
 }
 
-export function useContextDisclosure(): ContextDisclosure {
-  const trigger = useRef<HTMLButtonElement>(null);
+/**
+ * A panel beside its trigger. `anchor` stands in for the trigger: the composer's plus, whose menu
+ * opened the panel. The plus opens its own menu, so a press on it closes this panel (`borrowed`).
+ */
+export function useContextDisclosure(
+  anchor?: RefObject<HTMLButtonElement | null>,
+  borrowed = false,
+): ContextDisclosure {
+  const own = useRef<HTMLButtonElement>(null);
+  const trigger = anchor ?? own;
   const panel = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
   const position = useOverlayPosition(open, trigger, panel);
@@ -125,7 +130,8 @@ export function useContextDisclosure(): ContextDisclosure {
       }
     };
     const dismissOutside = (event: Event): void => {
-      if (!insideDisclosure(event.target, trigger, panel)) setOpen(false);
+      const onTrigger = borrowed && event.type === "pointerdown" ? undefined : trigger;
+      if (!insideDisclosure(event.target, onTrigger, panel)) setOpen(false);
     };
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("pointerdown", dismissOutside, true);
@@ -135,6 +141,6 @@ export function useContextDisclosure(): ContextDisclosure {
       document.removeEventListener("pointerdown", dismissOutside, true);
       document.removeEventListener("focusin", dismissOutside);
     };
-  }, [open]);
+  }, [borrowed, open, trigger]);
   return { trigger, panel, open, position, toggle: (): void => setOpen((current) => !current) };
 }

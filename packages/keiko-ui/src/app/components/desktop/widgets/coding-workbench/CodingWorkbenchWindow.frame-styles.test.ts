@@ -13,14 +13,6 @@ function cssBlock(selector: string, sheet = css): string {
 }
 
 describe("Coding Workbench window frame styles", () => {
-  it("signals more composer controls at either scroll edge in a short frame", () => {
-    const compact = css.slice(css.indexOf("@container (max-width: 720px) or (max-height: 30rem)"));
-    const controls = cssBlock(".cmpComposerConfiguration", compact);
-    expect(controls).toContain("overflow-y: auto;");
-    expect(controls).toContain("background-attachment: local, local, scroll, scroll;");
-    expect(controls).toContain("background-position: top, bottom, top, bottom;");
-  });
-
   it("wraps actions before squeezing a long task name into isolated letters", () => {
     const history = readFileSync(join(import.meta.dirname, "CodingHistory.module.css"), "utf8");
     expect(cssBlock(".cmpSessionBar", history)).toContain("flex-wrap: wrap;");
@@ -210,13 +202,16 @@ describe("Composer model chip styles", () => {
     const block = shared.slice(start, shared.indexOf("}", start) + 1);
 
     expect(block).toContain("flex: 0 1 auto;");
-    expect(block).toContain("min-width: min(9rem, 100%);");
     expect(block).toMatch(/max-width: min\(\d+rem, 100%\);/u);
     // The fixed 9rem chip of #3873 must not return in either stylesheet.
     expect(shared).not.toMatch(/flex: 0 0 9rem;/u);
     expect(css).not.toMatch(/flex: 0 0 9rem;/u);
-    // Both composers wrap their controls rather than shrinking the shared chip below its floor.
-    expect(shared).toMatch(/\.cmpComposerFooter \.cmpComposerWrap \{\s*flex-wrap: wrap;/u);
+    // One row in both composers: controls give way (composerBarPlan.ts), the row never wraps.
+    const row = readFileSync(
+      join(import.meta.dirname, "../../composer/ComposerBar.module.css"),
+      "utf8",
+    );
+    expect(cssBlock(".cmpBar.cmpBar", row)).toContain("flex-wrap: nowrap;");
   });
 });
 

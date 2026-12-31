@@ -630,16 +630,17 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.mode.eyebrow": "Autonomy",
   "codingWorkbench.mode.unconfirmed": "Awaiting server confirmation",
   "codingWorkbench.mode.governed-assist.short":
-    "Reads and searches, with approval for edits and project checks",
+    "Reads and searches. Edits and project checks need approval.",
   "codingWorkbench.mode.governed-assist.description":
-    "The agent reads and searches within the task’s authority. Keiko asks before file edits and project checks. Commit, push, and pull request each require separate approval. .env and private keys stay protected from the agent’s direct file access.",
-  "codingWorkbench.mode.supervised-coding.short": "Routine edits and vetted project checks can run",
+    "Keiko reads and searches within the task’s authority and asks before file edits and project checks. Commit, push, and pull request each require separate approval. .env and private keys stay protected from Keiko’s direct file access.",
+  "codingWorkbench.mode.supervised-coding.short":
+    "Routine edits and vetted project checks can run.",
   "codingWorkbench.mode.supervised-coding.description":
-    "The agent can make routine edits and request vetted project checks within the task’s authority. Keiko may ask for approval for other actions. Commit, push, and pull request each require separate approval. .env and private keys stay protected from the agent’s direct file access.",
+    "Keiko can make routine edits and request vetted project checks within the task’s authority. Keiko may ask for approval for other actions. Commit, push, and pull request each require separate approval. .env and private keys stay protected from Keiko’s direct file access.",
   "codingWorkbench.mode.autonomous-delivery.short":
-    "Works without asking within the task’s authority",
+    "Works without asking within the task’s authority.",
   "codingWorkbench.mode.autonomous-delivery.description":
-    "The agent can act without asking within the task’s validated authority, including any network access that authority allows. For an accepted coding task, Keiko can commit, push, and open a draft pull request within that authority. Merge requires separate approval. .env and private keys stay protected from the agent’s direct file access.",
+    "Keiko can act without asking within the task’s validated authority, including any network access that authority allows. For an accepted coding task, Keiko can commit, push, and open a draft pull request within that authority. Merge requires separate approval. .env and private keys stay protected from Keiko’s direct file access.",
   "codingWorkbench.task.eyebrow": "Task",
   "codingWorkbench.task.title": "Describe the bounded coding task",
   "codingWorkbench.task.instructions": "Task instructions",
@@ -748,13 +749,16 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Run authority could not be loaded. Ask for approval remains selected.",
   "codingWorkbench.composer.authority.error.persist":
     "Run authority could not be saved. The previous authority remains active.",
-  "codingWorkbench.composer.agent.label": "Agent",
+  "codingWorkbench.composer.place.fromBranch": "from {branch}",
+  "codingWorkbench.composer.place.show": "Show project, location and branch",
+  "codingWorkbench.composer.place.hide": "Hide project, location and branch",
+  "codingWorkbench.composer.agent.label": "What Keiko does",
   "codingWorkbench.composer.agent.build": "Build",
   "codingWorkbench.composer.agent.plan": "Plan",
   "codingWorkbench.composer.agent.build.description":
-    "The agent changes files and runs commands within the selected mode.",
+    "Keiko changes files and runs commands within the selected mode.",
   "codingWorkbench.composer.agent.plan.description":
-    "The agent is instructed to analyze the project and propose a plan. The selected permissions still apply.",
+    "Keiko analyzes the project and proposes a plan. The selected permissions still apply.",
   "codingWorkbench.composer.agent.custom.description":
     "A primary agent this repository defines; it works within the selected mode.",
   "codingWorkbench.composer.enterIgnored":

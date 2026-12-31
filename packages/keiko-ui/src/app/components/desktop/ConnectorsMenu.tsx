@@ -15,6 +15,8 @@ import { jiraFailureKey } from "./jiraFailureText";
 import { useFocusFallback } from "./useFocusFallback";
 import { useReadAfterFailure } from "./useReadAfterFailure";
 import { admitsJiraPick, admitsNewPick, type JiraPodSnapshot } from "./podPickAdmission";
+import { COMPOSER_ICON_WIDTH } from "./composer/composerBarPlan";
+import { useComposerControl } from "./composer/ComposerBar";
 import styles from "./ConnectorsMenu.module.css";
 
 interface ConnectorsMenuMode {
@@ -954,6 +956,42 @@ function ConnectorsPanelBody(props: ConnectorsPanelBodyProps): ReactNode {
   );
 }
 
+interface ConnectorsPlace {
+  readonly inMenu: boolean;
+  readonly disclosure: ReturnType<typeof useContextDisclosure>;
+  readonly press: () => void;
+}
+
+// In a composer row the chip stands there only while something is on; the plus menu always opens
+// the same panel (design-system/components.html#composer).
+function useConnectorsPlace(
+  count: number,
+  label: string,
+  onOpen: ConnectorsMenuProps["onOpen"],
+): ConnectorsPlace {
+  const { reduced, plus } = useComposerControl({
+    id: "connectors",
+    width: count === 0 ? 0 : COMPOSER_ICON_WIDTH + 14,
+    always: true,
+    menu: {
+      label,
+      icon: <ConnectorsIcon />,
+      detail: count === 0 ? undefined : String(count),
+      active: count > 0,
+      onSelect: () => {
+        press();
+      },
+    },
+  });
+  const inMenu = plus !== undefined && (count === 0 || reduced);
+  const disclosure = useContextDisclosure(inMenu ? plus : undefined, inMenu);
+  const press = (): void => {
+    if (!disclosure.open) onOpen?.();
+    disclosure.toggle();
+  };
+  return { inMenu, disclosure, press };
+}
+
 /**
  * The per-Chat and per-run connector selection (owner decision 2026-11-02): one switch per
  * centrally configured MCP server and per Jira Pod. What is switched off is not offered to the
@@ -962,15 +1000,15 @@ function ConnectorsPanelBody(props: ConnectorsPanelBodyProps): ReactNode {
 export function ConnectorsMenu({ onOpen, ...input }: ConnectorsMenuProps): ReactNode {
   const t = useTranslate();
   const id = useId();
-  const disclosure = useContextDisclosure();
   const body =
     input.configuredMcpSelection === "explicit" && input.selectedServers === undefined
       ? { ...input, selectedServers: [] }
       : input;
   const count = menuConnectorCount(body);
   const label = t("chat.connectors.title");
+  const { inMenu, disclosure, press } = useConnectorsPlace(count, label, onOpen);
   return (
-    <div className={styles.cmpRoot}>
+    <div className={styles.cmpRoot} hidden={inMenu}>
       <button
         type="button"
         ref={disclosure.trigger}
@@ -979,10 +1017,7 @@ export function ConnectorsMenu({ onOpen, ...input }: ConnectorsMenuProps): React
         data-tip={disclosure.open ? undefined : label}
         aria-controls={disclosure.open ? id : undefined}
         aria-expanded={disclosure.open}
-        onClick={() => {
-          if (!disclosure.open) onOpen?.();
-          disclosure.toggle();
-        }}
+        onClick={press}
       >
         <ConnectorsIcon />
         {count === 0 ? null : <span className={styles.cmpCount}>{count}</span>}

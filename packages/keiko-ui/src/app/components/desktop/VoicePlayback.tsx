@@ -21,6 +21,8 @@
 import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import { useVoiceTranslate as useTranslate, type I18nTranslate } from "./voice-i18n";
 import type { VoicePlaybackSnapshot } from "./hooks/voice-playback-state";
+import { COMPOSER_ICON_WIDTH } from "./composer/composerBarPlan";
+import { useComposerControl } from "./composer/ComposerBar";
 
 // Stable id for the local-only disclosure on the mute button.
 const PLAYBACK_PRIVACY_HINT_ID = "cmp-voice-playback-privacy-hint";
@@ -78,6 +80,12 @@ export function VoicePlaybackMuteButton({
 }: VoicePlaybackMuteButtonProps): ReactNode {
   const t = useTranslate();
   const label = muted ? t("voice.playback.unmute") : t("voice.playback.mute");
+  const { reduced } = useComposerControl({
+    id: "playback",
+    width: COMPOSER_ICON_WIDTH,
+    menu: { label, icon: <SpeakerGlyph muted={muted} />, active: muted, onSelect: onToggle },
+  });
+  if (reduced) return null;
   return (
     <button
       type="button"
