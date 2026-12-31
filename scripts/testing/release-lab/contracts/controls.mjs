@@ -1157,11 +1157,15 @@ function memoryControls() {
     sha256: digest("Refuse\n\n"),
     superseded: "Review",
   };
-  function run(document, pin) {
+  const headings = {
+    owner: "## Coding Workbench availability and Memory learning (2026-09-27)",
+    adr: "### D2 — A routine fact is accepted at once; the mode does not hold it for review",
+  };
+  function run(document, pin, under = headings) {
     const row = { ...fixture(), id: "memory-mode", decision: { ...decision, adr: pin } };
     const files = new Map([
-      [owner, "\n".repeat(53) + "Refuse\n\n"],
-      [adr, "\n".repeat(105) + document + "\n".repeat(16)],
+      [owner, "\n".repeat(52) + under.owner + "\nRefuse\n\n"],
+      [adr, "\n".repeat(104) + under.adr + "\n" + document + "\n".repeat(16)],
       [FILE, SOURCE],
     ]);
     return reviewContracts(DOCUMENT, [row], (path) => files.get(path)).problems;
@@ -1170,6 +1174,14 @@ function memoryControls() {
     ["memory decision", run("Refuse", policy)],
     ["changed memory ADR", run("Review", policy)],
     ["missing memory ADR", run("Refuse", undefined)],
+    [
+      "memory decision under another heading",
+      run("Refuse", policy, { ...headings, owner: "## Another decision" }),
+    ],
+    [
+      "memory ADR under another heading",
+      run("Refuse", policy, { ...headings, adr: "### D3 — Another rule" }),
+    ],
   ];
 }
 
@@ -1633,6 +1645,8 @@ function tableControls() {
   ];
 }
 
+const SLOW_WAIT = "## Keiko waits for slow gateways and MCP servers (2026-12-12)";
+
 function decisionControls() {
   const owner = "docs/owner-decisions.md";
   const old = "Physical attempts count.";
@@ -1645,9 +1659,11 @@ function decisionControls() {
     issue: "https://github.com/oscharko-dev/Keiko/issues/4905#issuecomment-7886664348",
     superseded: old,
   };
-  function run(item, wording = revised) {
+  function run(item, wording = revised, under = SLOW_WAIT) {
     const read = (file) =>
-      file === owner ? "\n".repeat(495) + wording + "\n".repeat(25) : installed(file);
+      file === owner
+        ? "\n".repeat(494) + under + "\n" + wording + "\n".repeat(25)
+        : installed(file);
     return reviewContracts(DOCUMENT, [item], read).problems;
   }
   const workbench = {
@@ -1664,6 +1680,7 @@ function decisionControls() {
     ["confirmed decision", run(row)],
     ["missing decision", run({ ...row, decision: undefined })],
     ["changed decision", run(row, old)],
+    ["decision under another heading", run(row, revised, "## Another decision")],
     ["unverified decision", run({ ...row, decision: { ...row.decision, issue: "unconfirmed" } })],
     ["invented waiver", run({ ...row, id: "another-promise" })],
     ["waived evidence", run({ ...row, cases: [] })],

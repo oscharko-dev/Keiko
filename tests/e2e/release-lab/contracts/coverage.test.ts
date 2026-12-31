@@ -460,6 +460,13 @@ const REFUSED: Readonly<Record<string, readonly string[]>> = {
   "missing superseded wording": ["missing decision"],
   "review changed wording at docs/owner-decisions.md:": ["changed decision"],
   "missing confirmed owner decision": ["unverified decision"],
+  "review moved decision in docs/owner-decisions.md": [
+    "decision under another heading",
+    "memory decision under another heading",
+  ],
+  "review moved decision in docs/adr/ADR-0146-mode-aware-memory-capture.md": [
+    "memory ADR under another heading",
+  ],
   "unreviewed contract override": ["invented waiver"],
   "needs owner case and negative control": ["waived evidence"],
   "missing installedTransport evidence for synthesis-grant": ["missing synthesis browser evidence"],
