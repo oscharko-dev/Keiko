@@ -3224,6 +3224,12 @@ export function GitClientWindow({
       operationInProgress={activeStatus?.operationInProgress}
       onCreatePullRequest={() => openRightPane("pull-request")}
       onMerge={() => openRightPane("merge")}
+      // Only where neither read names a remote: a single one is enough to leave the way open.
+      remoteMissing={
+        activeSummary?.available === true &&
+        activeSummary.remotes.length === 0 &&
+        activeRemotes.length === 0
+      }
     />
   );
 

@@ -1013,6 +1013,20 @@ describe("CommitComposer — commit action", () => {
     expect(onMerge).toHaveBeenCalledTimes(1);
   });
 
+  // FU-1220-11.14: without a remote neither action can lead anywhere.
+  it("disables delivery actions and says why when the repository has no remote", () => {
+    renderComposer({ remoteMissing: true, onCreatePullRequest: vi.fn(), onMerge: vi.fn() });
+
+    const reason =
+      "This repository has no server yet. Add a Git remote named origin, then try again.";
+    for (const name of ["Create pull request", "Merge…"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(reason);
+    }
+    expect(screen.getByText(reason)).toBeVisible();
+  });
+
   it("disables delivery actions when no repository is selected", () => {
     renderComposer({
       projectId: null,
