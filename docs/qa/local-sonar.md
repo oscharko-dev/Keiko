@@ -32,6 +32,10 @@ the coverage shards (#4931). It runs the scan above with `--new-lines` and lacks
 rules (`tssecurity`, `jssecurity`) and its `githubactions`, shell and `powershelldre` rules. It is
 red on a finding and says "not measured", without turning red, when the analyzer did not finish.
 
+`npm run check:before-push` judges the shell rules `shelldre:S7688`, `S7679` and `S131` on every
+changed shell script itself (`scripts/lib/shell-rules.mjs`). It names each changed script that reads
+arguments or the environment and reaches files or programs: no local run measures its taint rules.
+
 It asks SonarCloud nothing: an analysis without coverage is published on the pull request as passed
 with 0.0 % coverage (ADR-0131, amended 2026-12-25). The job is not part of the required `ci` result
 and decides nothing. For a pull request of this repository that is no hotfix, `coverage-sonar` analyses

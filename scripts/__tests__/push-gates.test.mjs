@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { lintHeadroomGate, sonarGate } from "../lib/push-gates.mjs";
+import {
+  dataFlowUnchecked,
+  lintHeadroomGate,
+  shellRuleGate,
+  sonarGate,
+} from "../lib/push-gates.mjs";
 
 // PR 5049 went red twice on what the quick check before a push could have said: a SonarCloud finding
 // on an old line of a changed file, and a lint partition at its memory budget.
@@ -84,5 +89,71 @@ describe("the lint budget before a push", () => {
     });
     expect(result.unavailable).toContain("GiB");
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+// PR 5055: the local analyzer said 0 while SonarCloud found two shell findings and one taint finding,
+// none of which it can measure.
+
+const tree = (files) => ({ cwd: "/checkout", read: (path) => files[path.slice(10)] });
+const bash = (...lines) => ["#!/usr/bin/env bash", ...lines, ""].join("\n");
+const judge = (files) => shellRuleGate({ ...tree(files), files: Object.keys(files) });
+
+describe("the shell rules SonarCloud applies", () => {
+  it.each([
+    ["shelldre:S7688", bash('if [ -z "${tag}" ]; then exit 1; fi')],
+    ["shelldre:S7688", bash('[ -f "$file" ] || exit 1')],
+    ["shelldre:S7679", bash("usage() {", '  echo "$1"', "}")],
+    ["shelldre:S7679", bash('say() { printf "%s" "${1}"; }')],
+    ["shelldre:S131", bash('case "$mode" in', "  a) run ;;", "esac")],
+  ])("reports %s", (rule, script) => {
+    const result = judge({ "a.sh": script });
+    expect(result).toMatchObject({ code: 1, output: expect.stringContaining(`${rule} a.sh:`) });
+  });
+
+  it("accepts the forms SonarCloud accepts", () => {
+    const script = bash(
+      '[[ -n "$tag" ]] || exit 1',
+      "usage() {",
+      '  local name="$1"',
+      '  echo "${name}"',
+      "}",
+      'case "$mode" in',
+      "  a) run ;;",
+      "  *) exit 2 ;;",
+      "esac",
+      "# [ a comment ] $1",
+      "cat <<'EOF'",
+      "[ not code ]",
+      "EOF",
+    );
+    expect(judge({ "a.sh": script })).toMatchObject({ code: 0 });
+  });
+
+  it("asks a plain sh script for no bash test", () => {
+    expect(judge({ "a.sh": "#!/bin/sh\n[ -f x ] || exit 1\n" })).toMatchObject({ code: 0 });
+  });
+
+  it("has nothing to do without a shell script", () => {
+    expect(shellRuleGate({ ...tree({}), files: ["a.ts"] })).toBeUndefined();
+  });
+});
+
+describe("the taint rules no local run measures", () => {
+  it("names a script that hands arguments or environment to files or programs", () => {
+    const files = {
+      "scripts/a.mjs": 'import { readFileSync } from "node:fs";\nreadFileSync(process.argv[2]);\n',
+      "scripts/b.mjs": 'import { join } from "node:path";\njoin(process.env.HOME, "x");\n',
+      "scripts/c.mjs": "export const fixed = 1;\n",
+      "scripts/__tests__/a.test.mjs": 'import "node:fs";\nprocess.argv;\n',
+    };
+    const note = dataFlowUnchecked({ ...tree(files), files: Object.keys(files) });
+    expect(note).toContain("unchecked");
+    expect(note).toContain("scripts/a.mjs");
+    expect(note).not.toMatch(/b\.mjs|c\.mjs|a\.test/u);
+  });
+
+  it("says nothing when no changed script takes such input", () => {
+    expect(dataFlowUnchecked({ ...tree({}), files: ["README.md"] })).toBeUndefined();
   });
 });
