@@ -3347,6 +3347,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   the decision line names which it was (`editRefusal`). After the approval the digests are compared again, and
   an edit whose file differs is refused as `file-changed` and nothing is written. The mapped profile
   keeps its governed changeset approval unchanged.
+- **An edit needs room on the disk before it is let through.** The runtime writes a file in place: it
+  empties it and then fills it. In every mode the server therefore compares the free space of the
+  volume with the old and the added content right before it releases an edit, and refuses it as
+  `disk-full` otherwise (`opencodeNativeEditRoom.ts`). Undo stays the way back when another program
+  fills the disk between that look and the write.
 - **A selected private skill reaches every productive dispatch.** The Markdown skill pinned on a
   Coding conversation (#4025) is bound to the run's task turn when the run begins, through the
   conversation store's existing immutable turn binding. The coding gateway route resolves that

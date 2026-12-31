@@ -1330,6 +1330,10 @@ Restore reservation prevented release of the tool call. Known edit targets can p
 disjoint files. An admitted command with unknown targets holds the entire checkout until the
 host proves its process tree has exited. The event carries the requesting run's correlation
 and omits the path and the peer's identity.
+`disk-full` means that the volume had no room for the whole new content of an edit. The runtime empties
+a file before it fills it, so a full disk would cut the file off; the edit was refused before that
+and nothing was written. A deletion is never refused for this reason. A volume that does not answer
+is recorded as `native-edit-room-unknown`, and the edit goes on.
 `file-changed` means that a file named by an edit was not the one the change was computed from, or
 could no longer be read: found before the question (then nobody was asked, and no
 `coding-runtime.approval.decided` line follows for its `requestId`) or after the approval. The edit
@@ -3607,6 +3611,20 @@ stay in the CLI control log. For portable registration the path is a network sha
 `runtime-artifact` when a candidate's ownership could not be read,
 with `permission-denied` or `unavailable`. That event stays in the CLI control log. The event
 carries no path or file contents.
+
+## Damaged and blocked data
+
+`store.quarantined` is written when the UI database could not be read and was put aside: `sidecars`
+counts the files that moved with it, and `reopened` says whether the new, empty database opened.
+`store.damaged-notice-closed` records that a person closed the notice about it; `fileCount` is the
+number of files it named. Neither line carries a path.
+
+`update.runtime.state-write` with `state: damaged-put-aside` means that an unreadable update
+record without a trace of an unfinished update was renamed before the next write.
+
+A start that a data folder stops records its closed reason in the launcher's failure line:
+`data-folder-in-use`, `data-from-newer-version`, `update-record-damaged`, `disk-full` or
+`data-folder-not-writable`.
 
 ## A state folder Keiko does not recognise
 

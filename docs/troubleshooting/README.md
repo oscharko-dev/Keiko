@@ -40,6 +40,10 @@ and if no window appears at all, see
 A command that stops at a `.keiko` folder is covered in
 [A command stops at a `.keiko` folder Keiko does not recognise yet](state-folder-not-created-by-keiko.md).
 
+A start that ends because the data folder is in use, full, locked, from a newer version or holds a
+damaged update record is covered in
+[Keiko does not start and names its data folder](data-folder-blocks-the-start.md).
+
 A window that shows “Part of Keiko could not be loaded” in a tab that stayed open across an update
 is covered in [Reload a tab that still runs the previous Keiko version](window-not-loaded-after-update.md).
 
@@ -799,6 +803,12 @@ Knowledge corpus appear empty after a restart, and a sibling file named
 `<db>.corrupt.<timestamp>` plus `<db>.corrupt.<timestamp>.diagnostic.json`
 has appeared next to the database file (for example under `~/.keiko/`).
 
+For the UI database Keiko also says so in the app: “Your chats and projects could not be read”, with
+the place of the original file and a button for the error report. The notice stays until a person
+closes it; closing it leaves a `<db>.corrupt.<timestamp>.acknowledged` file beside the original and
+deletes nothing. The Activity Log records `store.quarantined`, and `store.damaged-notice-closed`
+once the notice was closed.
+
 **Root Cause**
 
 Each store opens its SQLite database behind a shared corruption classifier
@@ -828,6 +838,7 @@ store was **not** quarantined and the empty state has a different cause
 
 **Resolution**
 
+- A backup of the data folder exists: stop Keiko, put the backup in place and start again.
 - Corruption confirmed (`errcode` 11/26): the quarantined
   `*.corrupt.<timestamp>` file is preserved for forensics; you may attempt
   recovery with `sqlite3 <quarantined> ".recover"` into a new file, then

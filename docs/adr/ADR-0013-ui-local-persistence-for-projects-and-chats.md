@@ -252,6 +252,11 @@ atomic guarantee against concurrent replacement by the same operating-system use
 root-owned macOS `/var` and `/tmp` aliases to `/private` are accepted; application-created links
 below them are still refused.
 
+One data folder belongs to one running Keiko. Before the store opens, the server takes an operating
+system lock on `keiko-ui.db.owner` and keeps it until it ends; a second Keiko on the same folder is
+refused before it reads or changes anything, because opening settles the work of an ended process.
+A database that had to be put aside is named to the person in the app until they close the notice.
+
 ### D5 — Schema, PRAGMA user_version, and migration runner
 
 **Chat continuity, schema v55 (#4155).** `chat_continuity_checkpoints` is private operational
