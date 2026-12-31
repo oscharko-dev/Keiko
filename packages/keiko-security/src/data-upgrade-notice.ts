@@ -40,7 +40,7 @@ function pragmaNumber(db: DatabaseSync, name: "page_count" | "page_size"): numbe
   return typeof value === "number" ? value : 0;
 }
 
-/** Every store proves its whole file sound through this. */
+/** The stores a start opens prove their whole file sound through this. */
 export function assertQuickCheckOk(db: DatabaseSync): void {
   const read = (): readonly unknown[] =>
     db

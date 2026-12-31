@@ -22,7 +22,8 @@ import {
 } from "@oscharko-dev/keiko-security/fs-hardening";
 import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 // Shared SQLite corruption classifier [GEN-DUP-SEMANTIC-019]. The pure classification vocabulary is
-// owned by keiko-security; the fs-bound recovery machinery (quarantine, quick_check, open) stays here.
+// owned by keiko-security, as is the whole-file check; the fs-bound recovery (quarantine, open)
+// stays here.
 import {
   errorRecord,
   isSqliteCorruptionError,

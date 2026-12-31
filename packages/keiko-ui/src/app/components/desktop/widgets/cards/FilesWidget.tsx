@@ -1,7 +1,7 @@
 "use client";
 
 import { useAskAgainOnSessionReturn } from "../../hooks/useAskAgainOnSessionReturn";
-import { isBrowserSessionWait } from "@/lib/browser-session-wait";
+import { isBrowserSessionWait, wentUnanswered } from "@/lib/browser-session-wait";
 import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
@@ -1424,7 +1424,7 @@ export function FilesWidget({
     };
   }, [configuredRoot, noteStartingFolderRefusal, startingFolderAttempt]);
 
-  const refusedForSessionRef = useRef(new Set<string>());
+  const unansweredRef = useRef(new Set<string>());
   const resetVisibleFiles = useCallback((): void => {
     setSelectedPath(null);
     closeGitDiff();
@@ -1433,7 +1433,7 @@ export function FilesWidget({
     setDirectories({});
     setDirectoryRenderLimits({});
     directoryAccessOrderRef.current = [];
-    refusedForSessionRef.current.clear();
+    unansweredRef.current.clear();
   }, [closeGitDiff]);
 
   const publishRootSelection = useCallback(
@@ -1531,7 +1531,7 @@ export function FilesWidget({
     (path: string, error: unknown): void => {
       noteSessionRefusal(error);
       const sessionWait = isBrowserSessionWait(error);
-      if (sessionWait) refusedForSessionRef.current.add(path);
+      if (wentUnanswered(error)) unansweredRef.current.add(path);
       const refusal = directoryRefusalMessage(error, tGit);
       patchDirectory(path, {
         error: refusal ?? t("filesWidget.error.unableToReadFolder"),
@@ -1604,8 +1604,8 @@ export function FilesWidget({
 
   useEffect(() => {
     askDirectoriesAgainRef.current = (): void => {
-      const refused = [...refusedForSessionRef.current];
-      refusedForSessionRef.current.clear();
+      const refused = [...unansweredRef.current];
+      unansweredRef.current.clear();
       for (const path of refused) void loadDirectory(path);
     };
   }, [loadDirectory]);
