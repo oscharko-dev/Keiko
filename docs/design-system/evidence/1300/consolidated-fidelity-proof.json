@@ -68,7 +68,7 @@
     },
     {
       "path": "packages/keiko-contracts/src/bff-wire.ts",
-      "sha256": "16f3d1d0adffe083454328cece78458939e10b55f9c404968a21b3977592705b"
+      "sha256": "2ecd6faec62b66abb4f342c68bba8340a9d26bce424d04cd86dd986fae138db5"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -159,9 +159,9 @@
     "keiko-nav.css": "00d067ece7d3b8707f920d18954b6851ea4d69ab1098e6bd70dd45349c8e99c4"
   },
   "run": {
-    "startedAt": "2026-12-31T17:50:18.864Z",
-    "generatedAt": "2026-12-31T17:50:25.890Z",
-    "repoHeadSha": "38b7fcc5b6df7cabccfd2b1eb479f8c9dede72f8"
+    "startedAt": "2026-12-31T22:50:26.248Z",
+    "generatedAt": "2026-12-31T22:50:31.948Z",
+    "repoHeadSha": "fe2ad7b5d83d9c55b22b6ad85f62db7f0f2f5145"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "groupR": {
@@ -415,7 +415,7 @@
   "boundedRowSmoke": {
     "ok": true,
     "rowCount": 250,
-    "durationMs": 0.599999999627471,
+    "durationMs": 0.30000000074505806,
     "afterScrollTop": 8613,
     "scrollHeight": 9033,
     "clientHeight": 420,
