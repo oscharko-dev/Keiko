@@ -8,7 +8,7 @@ import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interac
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { Icons } from "../../Icons";
 import { InlineMessage } from "../shared/InlineMessage";
-import { CodingWorkbenchCommitBinding } from "./CodingWorkbenchCommitReview";
+import { CodingWorkbenchCommitBinding, CoveredChecks } from "./CodingWorkbenchCommitReview";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { checkName } from "./codingWorkbenchCheckName";
 
@@ -57,6 +57,11 @@ export function CodingWorkbenchCommitResult({
         </dl>
       )}
       <CommitKernelFindings result={receipt} />
+      <CoveredChecks
+        checks={receipt.coveredChecks}
+        title={t("codingWorkbench.commitResult.checks")}
+        t={t}
+      />
       <CodingWorkbenchCommitBinding result={receipt} t={t} />
     </section>
   );

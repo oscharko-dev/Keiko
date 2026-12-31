@@ -142,22 +142,27 @@ export function CodingWorkbenchCommitReview({
           {commit.message}
         </pre>
       </section>
-      <CoveredChecks checks={commit.result.coveredChecks} t={t} />
+      <CoveredChecks
+        checks={commit.result.coveredChecks}
+        title={t("codingWorkbench.approval.commit.checks")}
+        t={t}
+      />
       <CodingWorkbenchCommitBinding result={commit.result} t={t} />
     </>
   );
 }
 
 // Which checks, of which packages, passed on exactly the change this commit holds (FU-1221-37.1).
-function CoveredChecks({
+export function CoveredChecks({
   checks,
+  title,
   t,
 }: {
   readonly checks: CommitReview["result"]["coveredChecks"];
+  readonly title: string;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   if (checks === undefined) return null;
-  const title = t("codingWorkbench.approval.commit.checks");
   return (
     <section className={styles.approvalResearch} aria-label={title}>
       <h3 className={styles.approvalResearchTitle}>{title}</h3>

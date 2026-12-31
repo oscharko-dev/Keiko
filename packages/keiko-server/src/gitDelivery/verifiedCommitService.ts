@@ -1442,10 +1442,9 @@ class VerifiedCommitController implements VerifiedCommitService {
     signal: AbortSignal | undefined,
   ): VerifiedCommitResult | undefined {
     const { context, binding, review } = proposal;
-    const covered = this.covered.list(context.runId, binding.stagedTreeDigest);
     const recorded = this.record(context, binding, "approval-required", "approval-required", {
       activity: reviewActivity(review, renameCount),
-      ...(covered.length === 0 ? {} : { details: { coveredChecks: covered } }),
+      details: this.coveredDetails(context, binding),
     });
     if (signal?.aborted !== true) return recorded;
     this.proposals.delete(binding.proposalId);
@@ -1866,9 +1865,19 @@ class VerifiedCommitController implements VerifiedCommitService {
       return this.record(context, binding, "recovery-required", "execution-uncertain");
     return this.record(context, binding, kernelStatus(result), kernelReason(result), {
       headSha,
-      details: kernelDetails(result),
+      details:
+        headSha === undefined ? kernelDetails(result) : this.coveredDetails(context, binding),
       activity: signingActivity(result),
     });
+  }
+
+  // The proposal and the receipt of the commit name the same checks (FU-1221-37.1).
+  private coveredDetails(
+    context: VerifiedCommitRunContext,
+    binding: VerifiedCommitBinding,
+  ): Pick<VerifiedCommitResult, "coveredChecks"> {
+    const covered = this.covered.list(context.runId, binding.stagedTreeDigest);
+    return covered.length === 0 ? {} : { coveredChecks: covered };
   }
 
   private contextIsCurrent(context: VerifiedCommitRunContext): boolean {

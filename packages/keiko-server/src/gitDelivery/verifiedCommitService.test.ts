@@ -1688,6 +1688,17 @@ describe("verified Code-task commit service", () => {
       });
     });
 
+    it("keeps the covered checks on the receipt of the commit that was made", async () => {
+      await verify(lint(), { packageDir: "packages/web" });
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      const approval = await claim(proposalId);
+
+      await expect(service.execute(proposalId, approval)).resolves.toMatchObject({
+        status: "succeeded",
+        coveredChecks: [{ kind: "lint", packageDir: "packages/web" }],
+      });
+    });
+
     // A shell line names no folder and may run only a part of a check.
     it("lists no check without a folder, and takes a kind off that failed since", async () => {
       await verify(lint());

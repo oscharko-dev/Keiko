@@ -11,6 +11,10 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Stop Keiko and copy your data folder before updating: the first start upgrades the database, which Keiko 1.14.x and 1.15.x cannot open afterwards, so restore your copy to go back.
 
+### Improved
+
+- Coding Workbench: The commit result names the checks that passed on what was committed, with their package folders. #4931
+
 ## 1.15.0
 
 ### Before you update
