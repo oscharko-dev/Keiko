@@ -709,6 +709,27 @@ function rejectMismatchedShadow(
   return result.changes !== 0;
 }
 
+// What an earlier, paused move of this pod left behind is kept only where it belongs to the space the
+// pod moves onto now. Everything else would be published as a vector of a model that never made it.
+function dropForeignShadow(
+  db: Db,
+  capsuleId: KnowledgeCapsuleId,
+  identity: EmbeddingModelIdentity,
+): void {
+  db.prepare(
+    `DELETE FROM vectors_shadow WHERE capsule_id = :c AND (
+      embedding_model_provider <> :provider OR embedding_model_id <> :model
+      OR vector_dimensions <> :dimensions OR embedding_space_fingerprint IS NOT :space
+    )`,
+  ).run({
+    c: String(capsuleId),
+    provider: identity.provider,
+    model: identity.modelId,
+    dimensions: identity.vectorDimensions,
+    space: identity.embeddingSpaceFingerprint ?? null,
+  });
+}
+
 // Equal row counts can hide one missing chunk behind two vectors for a neighbour.
 // Remove all ambiguous copies so a retry embeds just the affected chunks. The
 // shadow's foreign keys check the source, document and chunk independently.
@@ -897,7 +918,8 @@ function publishReplacement(
 // Moves ONE pod onto another search model outside a migration (a full re-index of a pod an earlier
 // change left behind). The replacement is built in the shadow table first and published with the new
 // identity in one transaction, so an interrupted run leaves the pod exactly as it was: old identity,
-// old index. The caller holds the pod for indexing meanwhile.
+// old index. A paused run keeps its finished shadow rows, so continuing sends only the passages that
+// are still missing. The caller holds the pod for indexing meanwhile.
 export async function replacePodIndexModel(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
@@ -915,7 +937,7 @@ export async function replacePodIndexModel(
   };
   const blocked = replacementBlocked(store, replacement.modelEpoch);
   if (blocked !== undefined) return { ok: false, code: blocked };
-  dropShadow();
+  dropForeignShadow(store._internal.db, capsuleId, replacement.identity);
   try {
     const refused: RefusedTexts = { documents: new Set(), inARow: 0 };
     const round = await embedAllStoredChunks(
@@ -935,7 +957,7 @@ export async function replacePodIndexModel(
     }
     return publishReplacement(store, capsuleId, replacement, refused);
   } finally {
-    dropShadow();
+    if (options.signal?.aborted !== true) dropShadow();
   }
 }
 

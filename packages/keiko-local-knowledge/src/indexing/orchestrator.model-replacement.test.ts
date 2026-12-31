@@ -316,6 +316,45 @@ describe("runIndexingJob — moving a pod onto another search model", () => {
     expect(podIndex(store)).toEqual(UNTOUCHED);
   });
 
+  it.each([
+    ["the same model", NEXT, 1],
+    ["another space of that model", { ...NEXT, embeddingSpaceFingerprint: "space-b" }, 2],
+  ])(
+    "sends after a pause only what %s has not embedded",
+    async (_name, resumedWith, sentAgain) => {
+      const store = await indexedPod();
+      const controller = new AbortController();
+      const move = (identity: EmbeddingModelIdentity): Partial<IndexingOptions> => ({
+        force: true,
+        replacementIdentity: { identity, modelEpoch: 0, reembedOnly: true },
+      });
+      const first: string[] = [];
+      let calls = 0;
+      await drain(store, {
+        ...move(NEXT),
+        signal: controller.signal,
+        concurrency: 1,
+        batchSize: 1,
+        embeddingAdapter: adapterFor(NEXT, first, () => {
+          calls += 1;
+          if (calls === 2) controller.abort();
+          return Promise.resolve(undefined);
+        }),
+      });
+      // The old index still answers; the finished vector waits beside it.
+      expect(podIndex(store)).toEqual({ ...UNTOUCHED, shadow: 1 });
+
+      const second: string[] = [];
+      await drain(store, {
+        ...move(resumedWith),
+        embeddingAdapter: adapterFor(resumedWith, second),
+      });
+
+      expect(second).toHaveLength(sentAgain);
+      expect(podIndex(store)).toEqual(MOVED);
+    },
+  );
+
   it("extracts again when the stored text cannot be read", async () => {
     const store = await indexedPod();
     forgetStoredText(store);
