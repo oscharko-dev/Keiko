@@ -653,7 +653,7 @@ jobs:
         run: |
           sha256="$(sha256sum "$RUNNER_TEMP/keiko-root.tgz" | cut -d' ' -f1)"
           test -n "$sha256"
-          printf 'Staged npm archive SHA-256: `%s`\n' "$sha256" >> "$GITHUB_STEP_SUMMARY"
+          printf "Staged npm archive SHA-256: \`%s\`\n" "$sha256" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$GITHUB_RUN_ATTEMPT" -gt 1 ]]; then
             echo "::notice::Compare this SHA-256 with the previous attempt. A changed archive invalidates earlier qualification and signed Mac evidence. Review and qualify the new archive before signing."
           fi
