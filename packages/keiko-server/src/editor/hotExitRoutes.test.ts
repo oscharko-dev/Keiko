@@ -298,6 +298,30 @@ describe("editor hot-exit routes", () => {
     expect(read).toMatchObject({ status: 200, body: { found: true } });
   });
 
+  // The page can end before it learns the reference of its last write; the file names it then.
+  it("reads and deletes a file's snapshot without a reference, and refuses a damaged one", async () => {
+    const fake = createFakeHotExitStore();
+    const file = { workspaceRoot: root, relativePath: "src/app.ts" };
+    const read = (body: object): ReturnType<typeof handleEditorHotExitRead> =>
+      handleEditorHotExitRead(postContext("/api/editor/hot-exit/read", body), deps(fake.store));
+    await handleEditorHotExitWrite(
+      postContext("/api/editor/hot-exit/write", { snapshot: snapshot() }),
+      deps(fake.store),
+    );
+    expect(await read(file)).toMatchObject({ status: 200, body: { found: true } });
+    expect(await read({ ...file, relativePath: "src/other.ts" })).toMatchObject({
+      body: { found: false },
+    });
+    expect(await read({ ...file, snapshotRef: "" })).toMatchObject({ status: 400 });
+    const deleted = await handleEditorHotExitDelete(
+      postContext("/api/editor/hot-exit/delete", file),
+      deps(fake.store),
+    );
+    expect(deleted.status).toBe(204);
+    expect(fake.deletes).toEqual([snapshotRefFor(root, "src/app.ts")]);
+    expect(await read(file)).toMatchObject({ body: { found: false } });
+  });
+
   // Shape pin: EditorHotExitStoredSnapshot (packages/keiko-server/src/editor/hotExitStore.ts) is
   // the store's own persistence record and carries serverReceivedAt, a trust-boundary internal
   // (r6/r8: the server-receipt TTL basis) that the declared wire contract

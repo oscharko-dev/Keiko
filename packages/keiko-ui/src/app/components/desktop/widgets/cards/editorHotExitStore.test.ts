@@ -11,6 +11,11 @@ import {
   writeEditorHotExitSnapshot,
 } from "./editorHotExitStore";
 import {
+  editorHotExitLocatorHash,
+  isEditorHotExitPending,
+  markEditorHotExitPending,
+} from "./editorHotExitPending";
+import {
   deleteEditorHotExitContent,
   readEditorHotExitContent,
   writeEditorHotExitContent,
@@ -686,5 +691,41 @@ describe("editorHotExitStore", () => {
     await expect(readEditorHotExitSnapshot("/repo", "src/target.ts", 5_003)).resolves.toEqual(
       replacement,
     );
+  });
+
+  describe("text that was on its way when the page ended", () => {
+    const HASH = editorHotExitLocatorHash("/repo", "src/app.ts");
+    const file = { workspaceRoot: "/repo", relativePath: "src/app.ts" };
+
+    it("is asked for by its file, because no reference was learned", async () => {
+      const sent = snapshot({ content: "typed just now" });
+      markEditorHotExitPending(HASH);
+      hotExitApi.read.mockResolvedValueOnce({
+        found: true,
+        snapshot: { ...sent, contentSizeBytes: 14 },
+      });
+      const recovered = await readEditorHotExitSnapshot("/repo", "src/app.ts");
+      expect(recovered?.content).toBe("typed just now");
+      expect(readEditorHotExitContent).toHaveBeenLastCalledWith(file);
+
+      await deleteEditorHotExitSnapshot("/repo", "src/app.ts");
+      expect(deleteEditorHotExitContent).toHaveBeenLastCalledWith(file);
+      expect(isEditorHotExitPending(HASH)).toBe(false);
+    });
+
+    it("is asked for once when it never arrived, and other files not at all", async () => {
+      vi.mocked(readEditorHotExitContent).mockClear();
+      markEditorHotExitPending(HASH);
+      for (const path of ["src/app.ts", "src/app.ts", "src/other.ts"]) {
+        await expect(readEditorHotExitSnapshot("/repo", path)).resolves.toBeNull();
+      }
+      expect(readEditorHotExitContent).toHaveBeenCalledTimes(1);
+    });
+
+    it("has its index as soon as the write is answered", async () => {
+      markEditorHotExitPending(HASH);
+      await writeEditorHotExitSnapshot(snapshot());
+      expect(isEditorHotExitPending(HASH)).toBe(false);
+    });
   });
 });

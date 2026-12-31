@@ -1,21 +1,13 @@
 /**
- * Hot-exit flush on tab close/refresh (KEIKO-0337).
+ * Unsaved text reaches the recovery store however it leaves the screen (KEIKO-0337).
  *
- * The hot-exit persistence effect debounces its IndexedDB write by HOT_EXIT_WRITE_DEBOUNCE_MS
- * (400ms) so rapid typing does not thrash the store. Nothing flushed that pending write when the
- * tab actually closed or navigated away: a graceful close fires `pagehide`, and the debounce timer
- * never gets the remaining time it needed to fire — the last edit was silently lost. The fix clears
- * the pending timer and writes the latest in-buffer content synchronously (fire-and-forget —
- * `writeEditorHotExitSnapshot` is IndexedDB + async-hash based and a pagehide handler cannot await)
- * from a `pagehide` listener registered alongside the debounce effect and torn down with it.
+ * The write waits for a pause in typing. That wait once belonged to this component: a page that
+ * ended, another file in the same pane or a closed window ended it, and the last words were in no
+ * store. editorHotExitSchedule.ts owns it now; these tests pin that the component hands over at once.
  *
  * The harness mirrors EditorRuntimeWidget.formatOnSaveCap.test.tsx: mocked API, mocked hot-exit
  * store, no Monaco in jsdom. `window.setTimeout` is spied (call-through, not faked) so the test can
- * detect — with real timers — the exact moment the 400ms hot-exit timer is armed. The hot-exit
- * debounce only starts once the SEPARATELY debounced, async-hashed content digest resolves
- * (CONTENT_HASH_DEBOUNCE_MS, 150ms), so a fixed sleep would either fire too early (nothing armed
- * yet, the pagehide listener for THIS content never registered) or risk racing the real 400ms
- * window on slow CI.
+ * detect — with real timers — the exact moment the 400ms hot-exit timer is armed.
  */
 import { act, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
@@ -94,7 +86,7 @@ const DISK_CONTENT = "const value = 1;\n";
 const EDITED_CONTENT = "const value = 2; // edited just before tab close\n";
 const BASE_VERSION = { sizeBytes: 17, modifiedAt: 1, contentHash: "a".repeat(64) };
 
-// Mirrors HOT_EXIT_WRITE_DEBOUNCE_MS in EditorRuntimeWidget.tsx, which is deliberately not
+// Mirrors WRITE_DEBOUNCE_MS in editorHotExitSchedule.ts, which is deliberately not
 // exported. The pin below spies on the concrete `window.setTimeout` call rather than importing the
 // constant, so it fails honestly if the production delay argument ever drifts from this value.
 const HOT_EXIT_WRITE_DEBOUNCE_MS = 400;
@@ -189,14 +181,10 @@ describe("EditorRuntimeWidget hot-exit pagehide flush (KEIKO-0337)", () => {
       );
     });
 
-    // The hot-exit debounce only arms once the separately debounced, async-hashed content digest
-    // resolves — wait for the real `window.setTimeout(_, 400)` call instead of guessing a sleep.
-    await waitFor(() => {
-      const armed = setTimeoutSpy?.mock.calls.some(
-        ([, delay]) => delay === HOT_EXIT_WRITE_DEBOUNCE_MS,
-      );
-      expect(armed).toBe(true);
-    });
+    // Armed by the edit itself: text typed in the last moment is covered as well.
+    expect(setTimeoutSpy.mock.calls.some(([, delay]) => delay === HOT_EXIT_WRITE_DEBOUNCE_MS)).toBe(
+      true,
+    );
     expect(writeEditorHotExitSnapshot).not.toHaveBeenCalled();
 
     // Simulate a graceful tab close/refresh well inside the 400ms window — the debounce timer
@@ -220,5 +208,26 @@ describe("EditorRuntimeWidget hot-exit pagehide flush (KEIKO-0337)", () => {
       realSetTimeout(resolve, HOT_EXIT_WRITE_DEBOUNCE_MS + 150);
     });
     expect(writeEditorHotExitSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the window closes", null],
+    ["the pane shows another file", "src/other.ts"],
+  ])("stores text typed just before %s", async (_case, nextFile) => {
+    const view = render(<EditorRuntimeWidget windowId="gone" root="/repo" file="src/app.ts" />);
+    await screen.findByTestId("editor-surface");
+    act(() => {
+      surface.props?.onContentChange(
+        { text: EDITED_CONTENT, sizeBytes: EDITED_CONTENT.length },
+        "human",
+      );
+    });
+    if (nextFile === null) view.unmount();
+    else view.rerender(<EditorRuntimeWidget windowId="gone" root="/repo" file={nextFile} />);
+    await waitFor(() => {
+      expect(writeEditorHotExitSnapshot).toHaveBeenCalledWith(
+        expect.objectContaining({ relativePath: "src/app.ts", content: EDITED_CONTENT }),
+      );
+    });
   });
 });

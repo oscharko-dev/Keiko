@@ -78,7 +78,22 @@ contract. The `window-close` reason is retained in the contract for a future she
 evicting oldest-first, so the post-write total honours the 8&nbsp;MiB cap. An explicit Discard
 deletes the buffer's snapshot from the EditorWidget side, because the runtime widget that would
 otherwise delete it has already unmounted with the closed tab. Window close intentionally does not
-delete, preserving the snapshot for recovery.
+delete, preserving the snapshot for recovery. A save that finishes after the person typed on in a
+file they have left keeps that file's snapshot, because the later text is still unsaved.
+
+The page owns the wait for a pause in typing (`editorHotExitSchedule.ts`), not the editor component:
+switching the file, closing the window or ending the page within that wait used to drop the text
+typed last. The component hands every dirty buffer over at once, and the schedule stores it after the
+pause, before the same file is read again, and as soon as the page announces its end. In that last
+case the request leaves within the event, with `keepalive` when the body fits. A buffer that is too
+large for `keepalive` is sent as an ordinary request while the browser shows the `beforeunload`
+question, so its recovery stays a best effort.
+
+The browser index is written after the server answered, so a page that ends in between never learns
+the snapshot's reference. Before the text is sent, `editorHotExitPending.ts` notes the file's locator
+hash in `localStorage` (never a path or text). Without an index record, only such a noted file is
+asked for on the server, by path instead of by reference; the server derives the same reference from
+the path in both cases.
 
 All store writes and deletes are funnelled through a single promise chain (`serializeMutation`), so a
 delete dispatched after a write runs after it rather than concurrently. This closes the discard race:

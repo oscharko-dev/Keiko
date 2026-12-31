@@ -39,15 +39,26 @@ async function expectedSnapshotRef(
   return store.snapshotRefFor(resolvedRoot.access.canonicalRoot, normalizedPath);
 }
 
-async function validateSnapshotBinding(
+// The reference always follows from the file. A caller that knows it names it, and a wrong one is
+// refused; a page that ended before the answer to its write arrived does not know it.
+async function requestedSnapshotRef(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   store: EditorHotExitStore,
-  root: string,
-  relativePath: string,
-  snapshotRef: string,
-): Promise<boolean> {
-  return (await expectedSnapshotRef(ctx, deps, store, root, relativePath)) === snapshotRef;
+): Promise<string | RouteResult> {
+  const body = await readJsonObject(ctx.req, MAX_HOT_EXIT_BODY_BYTES);
+  if (isRouteResult(body)) return body;
+  const root = stringField(body, "workspaceRoot");
+  if (typeof root !== "string") return root;
+  const relativePath = stringField(body, "relativePath");
+  if (typeof relativePath !== "string") return relativePath;
+  const claimed = body.snapshotRef === undefined ? undefined : stringField(body, "snapshotRef");
+  if (typeof claimed === "object") return claimed;
+  const expected = await expectedSnapshotRef(ctx, deps, store, root, relativePath);
+  if (claimed !== undefined && claimed !== expected) {
+    throw new FilesError(403, "HOT_EXIT_REF_MISMATCH", "Recovery snapshot reference mismatch.");
+  }
+  return expected;
 }
 
 function unavailableStore(): RouteResult {
@@ -166,26 +177,8 @@ export async function handleEditorHotExitRead(
 ): Promise<RouteResult> {
   if (!hasStore(deps)) return unavailableStore();
   return runFilesHandler(async () => {
-    const body = await readJsonObject(ctx.req, MAX_HOT_EXIT_BODY_BYTES);
-    if (isRouteResult(body)) return body;
-    const root = stringField(body, "workspaceRoot");
-    if (typeof root !== "string") return root;
-    const relativePath = stringField(body, "relativePath");
-    if (typeof relativePath !== "string") return relativePath;
-    const snapshotRef = stringField(body, "snapshotRef");
+    const snapshotRef = await requestedSnapshotRef(ctx, deps, deps.editorHotExitStore);
     if (typeof snapshotRef !== "string") return snapshotRef;
-    if (
-      !(await validateSnapshotBinding(
-        ctx,
-        deps,
-        deps.editorHotExitStore,
-        root,
-        relativePath,
-        snapshotRef,
-      ))
-    ) {
-      throw new FilesError(403, "HOT_EXIT_REF_MISMATCH", "Recovery snapshot reference mismatch.");
-    }
     const snapshot = deps.editorHotExitStore.read(snapshotRef);
     return {
       status: 200,
@@ -203,26 +196,8 @@ export async function handleEditorHotExitDelete(
 ): Promise<RouteResult> {
   if (!hasStore(deps)) return unavailableStore();
   return runFilesHandler(async () => {
-    const body = await readJsonObject(ctx.req, MAX_HOT_EXIT_BODY_BYTES);
-    if (isRouteResult(body)) return body;
-    const root = stringField(body, "workspaceRoot");
-    if (typeof root !== "string") return root;
-    const relativePath = stringField(body, "relativePath");
-    if (typeof relativePath !== "string") return relativePath;
-    const snapshotRef = stringField(body, "snapshotRef");
+    const snapshotRef = await requestedSnapshotRef(ctx, deps, deps.editorHotExitStore);
     if (typeof snapshotRef !== "string") return snapshotRef;
-    if (
-      !(await validateSnapshotBinding(
-        ctx,
-        deps,
-        deps.editorHotExitStore,
-        root,
-        relativePath,
-        snapshotRef,
-      ))
-    ) {
-      throw new FilesError(403, "HOT_EXIT_REF_MISMATCH", "Recovery snapshot reference mismatch.");
-    }
     deps.editorHotExitStore.delete(snapshotRef);
     return { status: 204, body: undefined };
   });

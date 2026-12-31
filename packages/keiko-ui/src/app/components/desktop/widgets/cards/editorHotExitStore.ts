@@ -13,6 +13,11 @@ import {
   readEditorHotExitContent,
   writeEditorHotExitContent,
 } from "../../../../../lib/api";
+import {
+  clearEditorHotExitPending,
+  editorHotExitLocatorHash,
+  isEditorHotExitPending,
+} from "./editorHotExitPending";
 
 const DB_NAME = "keiko-editor-hot-exit";
 const DB_VERSION = 2;
@@ -20,7 +25,6 @@ const STORE_NAME = "snapshots";
 const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
 const PRUNE_MIN_INTERVAL_MS = 30_000;
 const PRUNE_BYTE_BUDGET = 1 * 1024 * 1024;
-const SNAPSHOT_ENCODER = new TextEncoder();
 
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -102,20 +106,11 @@ function chargedBytes(record: EditorHotExitIndexRecordV2): number {
   return record.contentSizeBytes;
 }
 
-function hex(bytes: ArrayBuffer): string {
-  return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function locatorHash(root: string, path: string): Promise<string | null> {
-  if (globalThis.crypto?.subtle === undefined) return null;
-  const bytes = SNAPSHOT_ENCODER.encode(`${root}\u0000${path}`);
-  return hex(await globalThis.crypto.subtle.digest("SHA-256", bytes));
-}
-
 async function deleteLocalIndexRecord(db: IDBDatabase, hash: string): Promise<void> {
   const tx = db.transaction(STORE_NAME, "readwrite");
   tx.objectStore(STORE_NAME).delete(hash);
   await txDone(tx);
+  clearEditorHotExitPending(hash);
 }
 
 function recordExpired(
@@ -210,30 +205,38 @@ async function pruneIfNeeded(db: IDBDatabase, record: EditorHotExitIndexRecordV2
   forceNextPrune = incomingBytes >= MAX_TOTAL_BYTES;
 }
 
+/** The file's index record; a damaged one is removed and counts as none. */
+async function localIndexRecord(
+  db: IDBDatabase,
+  hash: string,
+): Promise<EditorHotExitIndexRecordV2 | null> {
+  const tx = db.transaction(STORE_NAME, "readonly");
+  const raw = await requestToPromise<unknown>(tx.objectStore(STORE_NAME).get(hash));
+  await txDone(tx);
+  if (isEditorHotExitIndexRecordV2(raw)) return raw;
+  if (raw !== undefined) await deleteLocalIndexRecord(db, hash);
+  return null;
+}
+
 export async function readEditorHotExitSnapshot(
   workspaceRoot: string,
   relativePath: string,
   now = localClock(),
 ): Promise<EditorHotExitSnapshotV1 | null> {
-  const hash = await locatorHash(workspaceRoot, relativePath);
-  if (hash === null) return null;
+  const hash = editorHotExitLocatorHash(workspaceRoot, relativePath);
   const db = await openDb();
   if (db === null) return null;
-  const tx = db.transaction(STORE_NAME, "readonly");
-  const raw = await requestToPromise<unknown>(tx.objectStore(STORE_NAME).get(hash));
-  await txDone(tx);
-  if (!isEditorHotExitIndexRecordV2(raw)) {
-    if (raw !== undefined) await deleteLocalIndexRecord(db, hash);
-    return null;
-  }
-  if (recordExpired(raw, now)) {
+  const record = await localIndexRecord(db, hash);
+  // Without an index the server is asked only for text that was on its way when the page ended.
+  if (record === null && !isEditorHotExitPending(hash)) return null;
+  if (record !== null && recordExpired(record, now)) {
     await deleteEditorHotExitSnapshot(workspaceRoot, relativePath);
     return null;
   }
   const response = await readEditorHotExitContent({
     workspaceRoot,
     relativePath,
-    snapshotRef: raw.snapshotRef,
+    ...(record === null ? {} : { snapshotRef: record.snapshotRef }),
   });
   if (!response.found || response.snapshot === undefined) {
     await deleteEditorHotExitSnapshot(workspaceRoot, relativePath);
@@ -255,16 +258,13 @@ export async function readEditorHotExitSnapshot(
 
 export async function writeEditorHotExitSnapshot(snapshot: EditorHotExitSnapshotV1): Promise<void> {
   if (snapshot.schemaVersion !== EDITOR_HOT_EXIT_SCHEMA_VERSION) return;
-  const hash = await locatorHash(snapshot.workspaceRoot, snapshot.relativePath);
-  if (hash === null) return;
+  const hash = editorHotExitLocatorHash(snapshot.workspaceRoot, snapshot.relativePath);
   return serializeMutation(async () => {
     const db = await openDb();
     if (db === null) return;
     const stored = await writeEditorHotExitContent(snapshot);
     if (stored.suppressed === true) {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      tx.objectStore(STORE_NAME).delete(hash);
-      await txDone(tx);
+      await deleteLocalIndexRecord(db, hash);
       forceNextPrune = true;
       return;
     }
@@ -285,6 +285,7 @@ export async function writeEditorHotExitSnapshot(snapshot: EditorHotExitSnapshot
     const tx = db.transaction(STORE_NAME, "readwrite");
     tx.objectStore(STORE_NAME).put(record, hash);
     await txDone(tx);
+    clearEditorHotExitPending(hash);
   });
 }
 
@@ -292,21 +293,18 @@ export async function deleteEditorHotExitSnapshot(
   workspaceRoot: string,
   relativePath: string,
 ): Promise<void> {
-  const hash = await locatorHash(workspaceRoot, relativePath);
-  if (hash === null) return;
+  const hash = editorHotExitLocatorHash(workspaceRoot, relativePath);
   return serializeMutation(async () => {
     const db = await openDb();
     if (db === null) return;
-    const readTx = db.transaction(STORE_NAME, "readonly");
-    const raw = await requestToPromise<unknown>(readTx.objectStore(STORE_NAME).get(hash));
-    await txDone(readTx);
+    const record = await localIndexRecord(db, hash);
     let remoteDeleteError: unknown;
-    if (isEditorHotExitIndexRecordV2(raw)) {
+    if (record !== null || isEditorHotExitPending(hash)) {
       try {
         await deleteEditorHotExitContent({
           workspaceRoot,
           relativePath,
-          snapshotRef: raw.snapshotRef,
+          ...(record === null ? {} : { snapshotRef: record.snapshotRef }),
         });
       } catch (error) {
         remoteDeleteError = error;

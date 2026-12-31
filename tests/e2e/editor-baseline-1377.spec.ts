@@ -495,6 +495,20 @@ async function scenarioDirtyCloseGuard(page: Page, testInfo: TestInfo): Promise<
   expect(errors).toEqual([]);
 }
 
+// No wait between the last key and what ends the editor: this is the moment that lost the text.
+async function scenarioRecoveryWithoutPause(page: Page): Promise<void> {
+  const errors = collectPageErrors(page);
+  const { workspace } = await openSeededEditor(page);
+  const typed = "// typed just now";
+  await firstPane(workspace).locator(".monaco-editor .view-line").first().click();
+  await page.keyboard.type(typed);
+  await page.reload();
+  const reopened = await openEditorWorkspace(page);
+  await reopened.getByRole("button", { name: "Restore unsaved changes" }).click();
+  await expect(reopened.locator(".monaco-editor .view-lines").first()).toContainText(typed);
+  expect(errors).toEqual([]);
+}
+
 async function scenarioRecovery(page: Page, testInfo: TestInfo): Promise<void> {
   const errors = collectPageErrors(page);
   const { root, workspace } = await openSeededEditor(page);
@@ -906,6 +920,8 @@ test.describe("@editor-baseline editor browser regression and accessibility gate
     scenarioDirtyCloseGuard(page, testInfo));
   test("g. offers hot-exit recovery after a reload", ({ page }, testInfo) =>
     scenarioRecovery(page, testInfo));
+  test("g2. offers text typed right before a reload", ({ page }) =>
+    scenarioRecoveryWithoutPause(page));
   test("h. renders the empty state with no root or file", ({ page }, testInfo) =>
     scenarioEmptyState(page, testInfo));
   test("i. surfaces the load-failure state with a retry and no editor", ({ page }, testInfo) =>
