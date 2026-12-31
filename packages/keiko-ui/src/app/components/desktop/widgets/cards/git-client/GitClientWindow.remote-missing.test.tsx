@@ -317,17 +317,25 @@ describe("Git window without a remote", () => {
     await waitFor(() => expect(delivery(/create pull request/i)).toBeEnabled(), {
       timeout: 4_000,
     });
+    // The list the pull request form takes its repository from is read again too.
+    await waitFor(() => expect(getRemotes.mock.calls.length).toBeGreaterThanOrEqual(2));
   });
 
   it.each([
     ["one remote", { getSummary: vi.fn(async () => makeSummary()) }],
     [
       "a summary that could not be read",
-      { getSummary: vi.fn(async () => Promise.reject(new Error("unreachable"))) },
+      {
+        getSummary: vi.fn(async () => Promise.reject(new Error("unreachable"))),
+        getRemotes: vi.fn(async () => NO_REMOTES),
+      },
     ],
     [
       "a summary still being read",
-      { getSummary: vi.fn(() => new Promise<never>(() => undefined)) },
+      {
+        getSummary: vi.fn(() => new Promise<never>(() => undefined)),
+        getRemotes: vi.fn(async () => NO_REMOTES),
+      },
     ],
   ])("leaves them available with %s", async (_case, overrides) => {
     await open(makeClient(overrides));

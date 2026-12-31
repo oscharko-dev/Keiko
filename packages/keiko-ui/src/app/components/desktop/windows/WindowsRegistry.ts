@@ -521,7 +521,7 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
     descKey: "window.type.inspector.desc",
     w: 290,
     h: 600,
-    min: { w: 240, h: 260 },
+    min: { w: 215, h: 260 },
     tool: true,
     singleton: true,
   },

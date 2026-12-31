@@ -429,19 +429,15 @@ function ScopeFields({
 }
 
 // The other failures already ask for another token, another step or a new form.
-const ASKS_SOMETHING_ELSE: ReadonlySet<string> = new Set([
-  "request",
-  "storage",
-  "authorization-changed",
-  "connection-changed",
-  "invalid-arguments",
-  "invalid-or-expired-token",
+const ASKS_SOMETHING_ELSE: ReadonlySet<GitHubConnectionFailure["reason"] | "request"> = new Set([
+  "request" as const,
+  "invalid-or-expired-token" as const,
 ]);
 
 function PodSaveProblem({
   problem,
-  tokenCleared = false,
-}: Pick<EditorController, "problem"> & { readonly tokenCleared?: boolean }): ReactNode {
+  newConnection = false,
+}: Pick<EditorController, "problem"> & { readonly newConnection?: boolean }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const settings = useSettingsTranslate();
   const locale = useLocale();
@@ -452,7 +448,7 @@ function PodSaveProblem({
       : githubFailureMessage(settings, problem, locale);
   return (
     <ConnectorMessage tone="danger">
-      {tokenCleared && !ASKS_SOMETHING_ELSE.has(problem === "request" ? problem : problem.reason)
+      {newConnection && !ASKS_SOMETHING_ELSE.has(problem === "request" ? problem : problem.reason)
         ? `${reason} ${t("githubPods.tokenAgain")}`
         : reason}
     </ConnectorMessage>
@@ -610,7 +606,7 @@ function PodEditorForm(props: EditorProps): ReactNode {
       )}
       <PodSaveProblem
         problem={draft === undefined ? editor.problem : draft.problem}
-        tokenCleared={draft !== undefined}
+        newConnection={draft !== undefined}
       />
       <PodEditorActions pod={pod} editor={editor} draft={draft} onClose={onClose} />
     </form>

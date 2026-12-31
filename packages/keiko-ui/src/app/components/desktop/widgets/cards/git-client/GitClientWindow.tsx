@@ -1064,6 +1064,7 @@ interface GitReadFetchOptions {
 // `git status` failing answers HTTP 200 with `available: false`, and that gets the same message and
 // Retry as a rejection (PR #3625 review).
 interface GitReadSpec<T> {
+  readonly isEmpty?: (response: T) => boolean;
   readonly operation: GitReadOperation;
   // `correlationId` is a manual retry's minted id, sent with its request so the server's lines for
   // that read join the retry's attempt and settlement lines; an automatic read carries its own request id.
@@ -1091,9 +1092,8 @@ const UNFILTERED_STATUS_READ: GitReadSpec<GitRepositoryStatusResponse> = {
   fetch: (client, path, options) => client.getStatus(path, { ...options, hideKeikoFiles: false }),
 };
 
-/** Keiko's own files stay out of the changes until the person asks, per repository and per visit. */
 // Adding a remote changes no `git status`, so nothing else re-reads it: while none is known, the
-// person's return to the window does (FU-1220-11.14).
+// return to the window does, and so does the timed check (FU-1220-11.14).
 function useRemoteRecheck(): {
   readonly revision: number;
   readonly missingRef: RefObject<boolean>;
@@ -1107,6 +1107,7 @@ function useRemoteRecheck(): {
   return { revision, missingRef, onReturn };
 }
 
+/** Keiko's own files stay out of the changes until the person asks, per repository and per visit. */
 function useKeikoFileReveal(selectedPath: string | null): {
   readonly hideKeikoFiles: boolean;
   readonly statusSpec: GitReadSpec<GitRepositoryStatusResponse>;
@@ -1142,6 +1143,8 @@ const SUMMARY_READ: GitReadSpec<GitRepositorySummary> = {
 // is a failed read must never look like a repository without remotes.
 const REMOTES_READ: GitReadSpec<GitRemotesResponse> = {
   operation: "remotes-read",
+  // A list with nothing in it is not one to keep: the person may have added a remote since.
+  isEmpty: (response) => response.remotes.length === 0,
   fetch: (client, path, options) => client.getRemotes(path, options),
   failureKey: (response) =>
     isFailedGitRead(response.reason)
@@ -1312,7 +1315,11 @@ function useGitReadRefresh<T>(
   // A working-tree refresh can recover a failed remotes read. Reuse a good list and
   // leave an in-flight attempt alone. A new repository or session always reads.
   const refresh = useEffectEvent((): void => {
-    if (spec.operation !== "remotes-read" || (state.error !== null && !state.loading)) load(false);
+    const wanted =
+      spec.operation !== "remotes-read" ||
+      state.error !== null ||
+      (state.response !== null && spec.isEmpty?.(state.response) === true);
+    if (wanted && !(spec.operation === "remotes-read" && state.loading)) load(false);
   });
   const previous = useRef({ load, redemptions, statusRevision });
   useEffect(() => {
