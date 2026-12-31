@@ -115,6 +115,7 @@ described in the [release policy](docs/release/release-policy.md).
 ### Known limits
 
 - Coding Workbench: On Windows, tasks run without a sandbox. Commands run with your Windows account’s permissions, so run only tasks you trust. #5058
+- Editor: After you save language settings, the card asks for the restart instead of reporting a degraded service. #5012
 
 ## 1.15.0
 

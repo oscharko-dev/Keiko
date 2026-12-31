@@ -571,6 +571,39 @@ describe("managed LSP same-origin control routes", () => {
     expect(shell).toMatchObject({ state: "restartRequired", reasonCode: "RESTART_REQUIRED" });
   });
 
+  // Saving settings disposes the running server; its last health sample stays in the list.
+  it("treats a disposed runtime as gone, so a saved change asks for the restart", async (): Promise<void> => {
+    const control = createManagedLspControlService({
+      store: createManagedLspActivationStore({ stateDir }),
+      processEnv: {},
+      provisioning: () => true,
+      disposePoolEntry: () => Promise.resolve(),
+      workspaceTrust: () => "trusted",
+      runtimeApproved: () => true,
+      configurationSafe: () => true,
+      projectEvidence: () => "projected",
+      mutex: createWorkspaceMutexRegistry(),
+    });
+    const initial = await control.read(workspaceRoot);
+    await control.mutate({
+      action: "configure",
+      actorClass: "localHuman",
+      expectedRevision: 0,
+      expectedEtag: initial.etag,
+      idempotencyKey: "configure-with-a-disposed-sample",
+      language: "shell",
+      root: workspaceRoot,
+      configuration: shellConfigureBody(initial.etag).configuration as ManagedLspShellConfiguration,
+    });
+
+    const raw = await control.read(workspaceRoot);
+    const shell = projectManagedLspLiveLanguages(raw, [healthSnapshot("DISPOSED", 0)]).find(
+      (entry) => entry.ok && entry.language === "shell",
+    );
+
+    expect(shell).toMatchObject({ state: "restartRequired", reasonCode: "RESTART_REQUIRED" });
+  });
+
   it.each(["python", "go", "shell", "java", "rust"] as const)(
     "accepts the first server-owned %s configuration and preserves all write guards",
     async (language: ManagedLspLanguage): Promise<void> => {

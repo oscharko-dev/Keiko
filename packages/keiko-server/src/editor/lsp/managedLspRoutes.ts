@@ -177,7 +177,11 @@ function liveLanguage(
   health: readonly ManagedLspProcessHealthSnapshot[],
 ): ManagedLspControlSnapshot["languages"][number] {
   if (!current.ok || !liveProjectableState(current.state)) return current;
-  const runtime = health.find((entry) => entry.language === current.language);
+  // A disposed server keeps its last sample in the list but runs nothing: it says nothing about the
+  // health of this language, and must not hide the restart a saved change asks for.
+  const runtime = health.find(
+    (entry) => entry.language === current.language && entry.status !== "DISPOSED",
+  );
   const settings = snapshot.settings.find((entry) => entry.language === current.language);
   const restartRequired = settings?.restartRequired ?? false;
   const restartAfterDisposal = restartRequired && runtime === undefined;
