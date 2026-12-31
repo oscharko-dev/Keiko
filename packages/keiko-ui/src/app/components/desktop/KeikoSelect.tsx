@@ -6,6 +6,7 @@ import {
   useId,
   useLayoutEffect,
   useMemo,
+  useImperativeHandle,
   useRef,
   useState,
   type CSSProperties,
@@ -45,6 +46,8 @@ type FlatOption = KeikoSelectOption & {
 };
 
 export interface KeikoSelectProps {
+  /** A sibling can open this exact trigger without depending on its accessible name. */
+  readonly openRef?: RefObject<(() => void) | null> | null;
   readonly value: string;
   readonly sections: readonly KeikoSelectSection[];
   readonly onValueChange: (next: string) => void;
@@ -873,6 +876,16 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
   const t = useTranslate();
   const { attached, menuPlacement, showMenuHeader } = menuLayout(props);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  useImperativeHandle(
+    props.openRef,
+    () => (): void => {
+      const trigger = triggerRef.current;
+      if (trigger === null || trigger.disabled) return;
+      trigger.focus();
+      if (trigger.getAttribute("aria-expanded") !== "true") trigger.click();
+    },
+    [],
+  );
   const menuRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);

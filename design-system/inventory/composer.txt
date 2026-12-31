@@ -118,7 +118,7 @@ components MarkdownEditor DocumentFrontMatter FormattedSurface SourceSurface Fro
 packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditorToolbar.tsx
 components ToolButton BlockStyleSelect HistoryButtons MarkdownEditorToolbar MarkdownViewSwitch
 
-packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeed.module.css
+packages/keiko-ui/src/app/components/desktop/model-speed/ModelWait.module.css
 4 local .cmpWait  | font-size=var(--text-body-sm, 13px)
 13 local .cmpWaitClock
 

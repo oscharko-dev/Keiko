@@ -360,6 +360,8 @@ async function interruptAfterErasurePage(deps: UiHandlerDeps, chat: ChatFixture)
           chatId,
           new AbortController().signal,
           () => release.promise,
+          undefined,
+          "test-chat-turn",
         );
       });
     }
@@ -1111,7 +1113,14 @@ describe("memory learning passes", () => {
       expect(signals).toHaveLength(1);
     });
     const startedAt = performance.now();
-    const turn = runSerializedChatTurn(deps, chat.chatId, new AbortController().signal, () => "ok");
+    const turn = runSerializedChatTurn(
+      deps,
+      chat.chatId,
+      new AbortController().signal,
+      () => "ok",
+      undefined,
+      "test-chat-turn",
+    );
     expect(signals[0]?.aborted).toBe(true);
     await expect(pass).resolves.toBe("cancelled");
     expect(performance.now() - startedAt).toBeLessThan(1_000);
@@ -1161,6 +1170,8 @@ describe("memory learning passes", () => {
       chat.chatId,
       new AbortController().signal,
       () => "ok",
+      undefined,
+      "test-chat-turn",
     );
     // Even a provider that returns a late success after cancellation must not write.
     pending.resolve(embedding);
@@ -1193,6 +1204,28 @@ describe("memory learning passes", () => {
       },
     };
   }
+
+  it.each([false, true])(
+    "batches alternating projects within each Chat (private first turn: %s)",
+    async (privateFirst) => {
+      const learner = promptLearner();
+      const deps = makeDeps({ modelPortFactory: () => learner.port });
+      const first = makeChat(deps);
+      const second = makeChat(deps);
+      writeTurn(deps, first, "I write Atlas in Rust.");
+      if (privateFirst) writeTurn(deps, second, "I live in Hamburg.", false);
+      writeTurn(deps, second, "I live in Berlin.");
+      writeTurn(deps, first, "I use Vim.");
+      writeTurn(deps, second, "I drink green tea.");
+      await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+        "completed",
+      );
+      const prompts = learner.prompts.map((prompt) => windowTurns(prompt).map(({ said }) => said));
+      expect(prompts).toHaveLength(2);
+      expect(prompts).toContainEqual(["I write Atlas in Rust.", "I use Vim."]);
+      expect(prompts).toContainEqual(["I live in Berlin.", "I drink green tea."]);
+    },
+  );
 
   it("learns the waiting turns of a Chat in one learner call and logs the call count", async () => {
     const sink = createBufferedServerLogSink();
@@ -1578,8 +1611,13 @@ describe("memory learning passes", () => {
     const deps = makeDeps({ modelPortFactory: () => learner.port });
     const chat = makeChat(deps);
     // The turn is committed and noted while its Chat work still runs; the pause starts when it ends.
-    const noted = await runSerializedChatTurn(deps, chat.chatId, new AbortController().signal, () =>
-      writeTurn(deps, chat, "I write Atlas in Rust."),
+    const noted = await runSerializedChatTurn(
+      deps,
+      chat.chatId,
+      new AbortController().signal,
+      () => writeTurn(deps, chat, "I write Atlas in Rust."),
+      undefined,
+      "test-chat-turn",
     );
     if (typeof noted !== "object") throw new Error("expected the turn to run");
     await vi.advanceTimersByTimeAsync(16_000);
@@ -1615,9 +1653,16 @@ describe("memory learning passes", () => {
       expect(signals).toHaveLength(1);
     });
     // Chat work that notes no turn, such as a Chat with memory off, cancels the pass.
-    await runSerializedChatTurn(deps, chat.chatId, new AbortController().signal, async () => {
-      await expect(pass).resolves.toBe("cancelled");
-    });
+    await runSerializedChatTurn(
+      deps,
+      chat.chatId,
+      new AbortController().signal,
+      async () => {
+        await expect(pass).resolves.toBe("cancelled");
+      },
+      undefined,
+      "test-chat-turn",
+    );
     await vi.advanceTimersByTimeAsync(16_000);
     await vi.waitFor(() => {
       expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
@@ -1966,6 +2011,8 @@ describe("memory learning passes", () => {
         new Promise<void>((resolve) => {
           release = resolve;
         }),
+      undefined,
+      "test-chat-turn",
     );
     await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
       undefined,
@@ -2267,6 +2314,37 @@ describe("memory learning passes", () => {
     ).toBeUndefined();
     await memoryLearningRuntime(deps).runPass("inactivity", undefined);
     expect(bodies(deps, chat)).not.toContain("I live in Hamburg.");
+  });
+
+  it("reads a stable pending Forget page once for multiple facts of a turn", async () => {
+    const learner = promptLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    const store = deps.store.memoryLearning;
+    if (store === undefined) throw new Error("Missing learning store");
+    writeTurn(deps, chat, "I live in Hamburg. I write Atlas in Rust. I use Vim.");
+    writeTurn(deps, chat, "Forget that I live in Hamburg.");
+    const reads = vi.spyOn(store, "listPendingErasures");
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(bodies(deps, chat)).toEqual(["I use Vim.", "I write Atlas in Rust."]);
+    expect(reads).toHaveBeenCalledOnce();
+  });
+
+  it("sees a Forget written between the first check and the write of the same fact", async () => {
+    const deps = makeDeps();
+    const chat = makeChat(deps);
+    const store = deps.store.memoryLearning;
+    if (store === undefined) throw new Error("Missing learning store");
+    writeTurn(deps, chat, "I live in Hamburg.");
+    const read = store.listPendingErasures.bind(store);
+    const reads = vi.spyOn(store, "listPendingErasures").mockImplementationOnce((...args) => {
+      const rows = read(...args);
+      writeTurn(deps, chat, "Forget that I live in Hamburg.");
+      return rows;
+    });
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(bodies(deps, chat)).toEqual([]);
+    expect(reads).toHaveBeenCalledTimes(2);
   });
 
   it("never stores a pending fact that a later pending forget names", async () => {

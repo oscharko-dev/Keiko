@@ -1,3 +1,4 @@
+import { seedRecallHistory } from "./test-support/recallHistory.js";
 import type { ChatMessage } from "./store/index.js";
 import {
   chatCutAnswerReason,
@@ -1817,10 +1818,17 @@ describe("desktop chat SSE streaming handler", () => {
     expect(preparationCalls).toBe(1);
     expect(answerCalls).toBe(0);
     // The cancelled HTTP result can precede rollback; the next turn must see settled state.
-    await runSerializedChatTurn({ store }, chatId, new AbortController().signal, () => {
-      expect(store.listMessages(chatId)).toHaveLength(0);
-      expect(store.findChatById(chatId)?.updatedAt).toBe(original?.updatedAt);
-    });
+    await runSerializedChatTurn(
+      { store },
+      chatId,
+      new AbortController().signal,
+      () => {
+        expect(store.listMessages(chatId)).toHaveLength(0);
+        expect(store.findChatById(chatId)?.updatedAt).toBe(original?.updatedAt);
+      },
+      undefined,
+      "test-chat-turn",
+    );
   });
 
   it.each([
@@ -3429,14 +3437,21 @@ describe("desktop chat SSE streaming handler", () => {
         }),
       );
       expect(answers.count).toBe(0);
-      await runSerializedChatTurn({ store }, chatId, new AbortController().signal, () => {
-        if (canonical) {
-          expect(failTurn).toHaveBeenCalledWith(chatId, "compaction-refused", "cancelled");
-          expect(failTurn).not.toHaveBeenCalledWith(chatId, "compaction-refused", "failed");
-        } else {
-          expect(store.listMessages(chatId)).toHaveLength(1);
-        }
-      });
+      await runSerializedChatTurn(
+        { store },
+        chatId,
+        new AbortController().signal,
+        () => {
+          if (canonical) {
+            expect(failTurn).toHaveBeenCalledWith(chatId, "compaction-refused", "cancelled");
+            expect(failTurn).not.toHaveBeenCalledWith(chatId, "compaction-refused", "failed");
+          } else {
+            expect(store.listMessages(chatId)).toHaveLength(1);
+          }
+        },
+        undefined,
+        "test-chat-turn",
+      );
       failTurn.mockRestore();
     },
   );
@@ -3470,15 +3485,22 @@ describe("desktop chat SSE streaming handler", () => {
       });
       bindRequestStreamAuthority(req, () => live);
       await handleSendDesktopChatStream(routeContext(req, captureRes().res), deps(model));
-      await runSerializedChatTurn({ store }, chatId, new AbortController().signal, () => {
-        if (canonical) {
-          expect(failTurn).toHaveBeenCalledWith(chatId, "first-attempt-refused", "cancelled");
-          expect(failTurn).not.toHaveBeenCalledWith(chatId, "first-attempt-refused", "failed");
-        } else {
-          // A turn that reached the provider keeps its user row; one that never did leaves none.
-          expect(store.listMessages(chatId)).toHaveLength(admitted);
-        }
-      });
+      await runSerializedChatTurn(
+        { store },
+        chatId,
+        new AbortController().signal,
+        () => {
+          if (canonical) {
+            expect(failTurn).toHaveBeenCalledWith(chatId, "first-attempt-refused", "cancelled");
+            expect(failTurn).not.toHaveBeenCalledWith(chatId, "first-attempt-refused", "failed");
+          } else {
+            // A turn that reached the provider keeps its user row; one that never did leaves none.
+            expect(store.listMessages(chatId)).toHaveLength(admitted);
+          }
+        },
+        undefined,
+        "test-chat-turn",
+      );
       failTurn.mockRestore();
     },
   );
@@ -6276,34 +6298,42 @@ describe("desktop chat SSE streaming handler", () => {
     }
   });
 
-  it("injects retrieved memory text into the streamed prompt's latest user turn", async () => {
-    const memoryDir = join(tmp, "memory-vault");
-    mkdirSync(memoryDir);
-    const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
-    insertAcceptedMemory(memoryVault, "Use pnpm instead of npm for installs.");
+  it.each([
+    { count: 0, expected: true },
+    { count: 20, expected: false },
+    { count: 50, expected: true },
+  ])(
+    "applies the Chat lexical floor in the streamed prompt at $count prior messages (#4841)",
+    async ({ count, expected }) => {
+      const memoryDir = join(tmp, "memory-vault");
+      mkdirSync(memoryDir);
+      const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+      insertAcceptedMemory(memoryVault, "Use pnpm instead of npm for installs.");
 
-    const chatId = seedChat();
-    const { model, recorded } = streamingModel("answer");
-    const res = captureRes();
-    await handleSendDesktopChatStream(
-      routeContext(
-        makeReq({
-          chatId,
-          projectPath: projectDir,
-          modelId: CHAT_MODEL,
-          content: "Which package manager should I use?",
-          memory: { enabled: true, budgetTokens: 900, context: {} },
-        }),
-        res.res,
-      ),
-      deps(model, { memoryVault }),
-    );
+      const chatId = seedChat();
+      if (count > 0) seedRecallHistory(store, projectDir, count);
+      const { model, recorded } = streamingModel("answer");
+      const res = captureRes();
+      await handleSendDesktopChatStream(
+        routeContext(
+          makeReq({
+            chatId,
+            projectPath: projectDir,
+            modelId: CHAT_MODEL,
+            content: "Which package manager should I use?",
+            memory: { enabled: true, budgetTokens: 900, context: {} },
+          }),
+          res.res,
+        ),
+        deps(model, { memoryVault }),
+      );
 
-    expect(lastRecordedRole(recorded)).toBe("user");
-    expect(lastRecordedContent(recorded)).toContain("Included memory context:");
-    expect(lastRecordedContent(recorded)).toContain("Use pnpm instead of npm");
-    memoryVault.close();
-  });
+      expect(lastRecordedRole(recorded)).toBe("user");
+      expect(lastRecordedContent(recorded).includes("Included memory context:")).toBe(expected);
+      expect(lastRecordedContent(recorded).includes("Use pnpm instead of npm")).toBe(expected);
+      memoryVault.close();
+    },
+  );
 
   it("persists the canonical user before a fallible streamed-memory retrieval", async () => {
     const memoryDir = join(tmp, "failing-memory-vault");

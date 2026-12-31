@@ -177,7 +177,7 @@ export const MEASUREMENTS = Object.freeze({
     method:
       "At 200 % (640 by 512 CSS pixels): a control laid out in the surface that a person cannot scroll into view (a box with overflow hidden does not scroll for them) or that is covered after scrolling.",
     limits:
-      "Truncated text; a control clipped below the reachability size or hidden behind another control is listed for review.",
+      "Label readability needs review when the centre is covered or scrolling still leaves too little of a control visible.",
   },
   reflow: {
     title: "Reflow at 400 %",

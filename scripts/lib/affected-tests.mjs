@@ -106,20 +106,24 @@ export async function affectedIn(cwd, paths, tracked) {
   return { packages, total: graph.size };
 }
 
+/** What a test run adds so that it writes the report the coverage gate reads. */
+export const MEASURE = "--coverage --coverage.reporter=lcovonly";
+
 /** The runs that hold the tests of `packages`, each with the name it is reported under. */
 export function suiteRuns(packages) {
   const runs = [];
-  // The configurations of the pull request's coverage jobs, without measuring.
+  // The configurations of the pull request's coverage jobs, measuring as they do.
   const vitest = "node node_modules/vitest/vitest.mjs run --config";
   const others = packages.filter((name) => name !== UI_PACKAGE);
   if (others.length > 0) {
-    const folders = others.map((name) => `packages/${name}/src/`);
+    // With the root suite, as the coverage jobs run it: much of the code is covered only from there.
+    const folders = [...others.map((name) => `packages/${name}/src/`), "tests/"];
     const command = [`${vitest} vitest.coverage.packages.config.ts`, ...folders];
     const label = `the tests of the packages the change reaches (${others.join(", ")})`;
-    runs.push({ command: command.join(" "), label });
+    runs.push({ command: `${command.join(" ")} ${MEASURE}`, label });
   }
   if (packages.includes(UI_PACKAGE)) {
-    const command = `${vitest} packages/${UI_PACKAGE}/vitest.coverage.config.ts`;
+    const command = `${vitest} packages/${UI_PACKAGE}/vitest.coverage.config.ts ${MEASURE}`;
     runs.push({ command, label: `the tests of ${UI_PACKAGE}` });
   }
   return runs;

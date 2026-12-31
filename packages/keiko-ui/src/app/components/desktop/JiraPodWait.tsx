@@ -19,6 +19,11 @@ interface JiraPodWaitText {
 // Level: "Waiting on you, or blocked until you act" → Warning (design-system/messages.html#mapping).
 // A connection only the person can repair is that state: no failure title, no code, no report.
 const WAITS: Readonly<Record<string, JiraPodWaitText>> = {
+  JIRA_SIGN_IN_CHECK: {
+    title: "chat.error.jiraSignInCheck.title",
+    line: "chat.error.jiraSignInCheck.message",
+    inPods: true,
+  },
   JIRA_AUTHENTICATION_FAILED: {
     title: "chat.error.jiraAuthentication.waitTitle",
     line: "chat.error.jiraAuthentication.remediation",
@@ -76,6 +81,11 @@ function WaitActions({
       )}
     </>
   );
+}
+
+/** Both tool transcripts lead to the same connection check, including on restore. */
+export function JiraSignInCheck(): ReactNode {
+  return <JiraPodWait code="JIRA_SIGN_IN_CHECK" dismissible={false} />;
 }
 
 export function JiraPodWait({

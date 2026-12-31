@@ -7,6 +7,15 @@ import { useState } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  useReportWorkbenchAttention,
+  useWorkbenchAttentionRegistry,
+  WsContext,
+} from "./context/WsContext";
+import {
+  CodingWorkbenchSlotScope,
+  useWorkbenchWindowId,
+} from "./widgets/coding-workbench/CodingWorkbenchSlotScope";
 import { Footer } from "./Footer";
 import { I18nProvider } from "@/lib/i18n";
 import type { AppWindow } from "./windows/types";
@@ -22,6 +31,41 @@ function footerWindow(patch: Partial<AppWindow> & Pick<AppWindow, "id" | "type">
     zoom: 1,
     ...patch,
   };
+}
+
+function WaitingDecision(): null {
+  useReportWorkbenchAttention(true, "A Workbench needs your attention", useWorkbenchWindowId());
+  return null;
+}
+
+function WorkbenchWindows({
+  waiting,
+  select,
+}: {
+  readonly waiting: boolean;
+  readonly select: (id: string) => void;
+}): ReactNode {
+  const { waitingWorkbenches, registerWorkbenchAttention } = useWorkbenchAttentionRegistry();
+  return (
+    <WsContext.Provider value={{ active: null, winCount: 2, registerWorkbenchAttention }}>
+      <CodingWorkbenchSlotScope slot={0} windowId="waiting">
+        {waiting ? <WaitingDecision /> : null}
+      </CodingWorkbenchSlotScope>
+      <Footer
+        backendHealth={{ state: "loaded", health: { status: "ok", version: "0.2.0-test" } }}
+        winCount={2}
+        windows={[
+          footerWindow({ id: "busy", type: "coding", cfg: { workbenchSlot: 1 }, z: 2 }),
+          footerWindow({ id: "waiting", type: "coding", minimized: true }),
+        ]}
+        waitingWorkbenches={waitingWorkbenches}
+        windowPaletteOpen
+        onToggleWindowPalette={vi.fn()}
+        onSelectWindow={select}
+        onCloseWindowPalette={vi.fn()}
+      />
+    </WsContext.Provider>
+  );
 }
 
 function renderFooter(
@@ -184,6 +228,35 @@ describe("Footer — window status trigger", () => {
     });
 
     expect(screen.getByText("Fullscreen")).toBeInTheDocument();
+  });
+
+  it("routes attention to the waiting Workbench even when another Workbench is in front", async () => {
+    const user = userEvent.setup();
+    const select = vi.fn();
+    const view = render(
+      <I18nProvider>
+        <WorkbenchWindows waiting select={select} />
+      </I18nProvider>,
+    );
+    const trigger = screen.getByRole("button", { name: "2 windows" });
+    expect(trigger).toHaveAccessibleDescription("A Workbench needs your attention");
+    const card = screen.getByRole("button", {
+      name: /Restore Coding Workbench window.*needs your attention/,
+    });
+    expect(card).toHaveTextContent("A Workbench needs your attention");
+    expect(screen.getByRole("button", { name: /Coding Workbench 2 window/ })).not.toHaveTextContent(
+      "needs your attention",
+    );
+    await user.click(card);
+    expect(select).toHaveBeenCalledExactlyOnceWith("waiting");
+    view.rerender(
+      <I18nProvider>
+        <WorkbenchWindows waiting={false} select={select} />
+      </I18nProvider>,
+    );
+    expect(screen.queryByText("A Workbench needs your attention")).toBeNull();
+    expect(card).toHaveAccessibleName("Restore Coding Workbench window");
+    expect(trigger).not.toHaveAttribute("aria-describedby");
   });
 
   it("selects a window from the footer palette", async () => {

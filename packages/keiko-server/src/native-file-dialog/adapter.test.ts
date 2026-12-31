@@ -440,6 +440,12 @@ describe("native dialog launch sampling", () => {
     }
   });
 
+  it("observes first visibility even while the shell thread cannot service WM_TIMER (#5051)", () => {
+    expect(WINDOWS_NATIVE_FILE_DIALOG_SCRIPT).toContain("new System.Threading.Timer(");
+    expect(WINDOWS_NATIVE_FILE_DIALOG_SCRIPT).toContain("lock (gate)");
+    expect(WINDOWS_NATIVE_FILE_DIALOG_SCRIPT).toContain("if (closed || VisibleAt != 0) return;");
+  });
+
   it("samples an owned visible popup inside both modal calls and stops the timer", () => {
     expect(WINDOWS_NATIVE_FILE_DIALOG_SCRIPT).toContain("popup != owner && IsWindowVisible(popup)");
     expect(WINDOWS_NATIVE_FILE_DIALOG_SCRIPT).toMatch(

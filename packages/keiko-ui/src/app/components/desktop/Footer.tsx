@@ -8,10 +8,12 @@ import type { BackendHealth } from "./hooks/useBackendHealth";
 import { Icons } from "./Icons";
 import { localizedWindowInstanceTitle, WIN_TYPES } from "./windows/WindowsRegistry";
 import { subText } from "./windows/connectionUtils";
+import type { WorkbenchAttention } from "./context/WsContext";
 import type { AppWindow } from "./windows/types";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const TileIcon = Icons.tile;
+const BellIcon = Icons.bell;
 
 // S3358 — the window-palette card's state label has three distinct states.
 function windowStateLabel(win: AppWindow, t: I18nTranslate): string {
@@ -43,6 +45,7 @@ function memoryStatus(health: BackendHealth, t: I18nTranslate): ReactNode {
 interface FooterProps {
   readonly winCount: number;
   readonly windows: readonly AppWindow[];
+  readonly waitingWorkbenches?: readonly WorkbenchAttention[];
   readonly windowPaletteOpen: boolean;
   readonly onToggleWindowPalette: () => void;
   readonly onSelectWindow: (id: string) => void;
@@ -54,6 +57,7 @@ interface FooterProps {
 function FooterImpl({
   winCount,
   windows,
+  waitingWorkbenches = [],
   windowPaletteOpen,
   onToggleWindowPalette,
   onSelectWindow,
@@ -66,6 +70,7 @@ function FooterImpl({
   const windowTriggerRef = useRef<HTMLButtonElement | null>(null);
   const windowPanelRef = useRef<HTMLDivElement | null>(null);
   const installedVersion = installedVersionLabel(backendHealth, t);
+  const attention = waitingWorkbenches.find(({ windowId }) => windowId !== undefined)?.message;
   const windowLabel =
     winCount === 1
       ? t("footer.windowSingular", { count: winCount })
@@ -141,13 +146,20 @@ function FooterImpl({
           type="button"
           className="ft-seg ft-accent ft-window-trigger"
           aria-atomic="true"
+          aria-describedby={attention === undefined ? undefined : "footer-window-attention"}
           aria-expanded={windowPaletteOpen}
           aria-controls="footer-window-palette"
           disabled={winCount === 0}
           onClick={onToggleWindowPalette}
         >
           <TileIcon size={13} /> {windowLabel}
+          {attention === undefined ? null : <BellIcon size={13} aria-hidden="true" />}
         </button>
+        {attention === undefined ? null : (
+          <span hidden id="footer-window-attention">
+            {attention}
+          </span>
+        )}
         {windowPaletteOpen && winCount > 0 ? (
           <section
             ref={windowPanelRef}
@@ -169,6 +181,7 @@ function FooterImpl({
                 const stateLabel = windowStateLabel(win, t);
                 const actionLabel =
                   win.minimized === true ? t("footer.restore") : t("footer.focus");
+                const request = waitingWorkbenches.find(({ windowId }) => windowId === win.id);
                 const actionSuffix = sub !== null ? ` - ${sub}` : "";
                 return (
                   <button
@@ -179,7 +192,7 @@ function FooterImpl({
                     aria-label={t("footer.windowAction", {
                       action: actionLabel,
                       title: windowTitle,
-                      suffix: actionSuffix,
+                      suffix: request ? `${actionSuffix} · ${request.message}` : actionSuffix,
                     })}
                     onClick={() => onSelectWindow(win.id)}
                   >
@@ -194,6 +207,7 @@ function FooterImpl({
                       <span className="ft-window-sub" title={sub ?? stateLabel}>
                         {sub ?? stateLabel}
                       </span>
+                      {request && <span className="ft-window-sub">{request.message}</span>}
                     </span>
                     <span className="ft-window-state">{stateLabel}</span>
                   </button>

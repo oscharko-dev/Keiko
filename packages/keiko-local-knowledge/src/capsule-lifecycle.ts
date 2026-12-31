@@ -420,14 +420,28 @@ export function createCapsule(
   return capsule;
 }
 
+function readCapsuleRow(store: KnowledgeStore, id: KnowledgeCapsuleId): CapsuleRow | undefined {
+  return store._internal.db.prepare(SELECT_CAPSULE_BY_ID_SQL).get({ id }) as unknown as
+    CapsuleRow | undefined;
+}
+
+// The write guard needs the current embedding space on every document, without loading sources.
+export function readCapsuleEmbeddingIdentity(
+  store: KnowledgeStore,
+  id: KnowledgeCapsuleId,
+): EmbeddingModelIdentity | undefined {
+  const row = readCapsuleRow(store, id);
+  return row === undefined ? undefined : buildEmbeddingIdentity(row);
+}
+
 export function getCapsule(
   store: KnowledgeStore,
   id: KnowledgeCapsuleId,
 ): KnowledgeCapsule | undefined {
-  const row = store._internal.db.prepare(SELECT_CAPSULE_BY_ID_SQL).get({ id });
+  const row = readCapsuleRow(store, id);
   if (row === undefined) return undefined;
   const sourceIds = listSourceIdsFor(store, id);
-  return rowToCapsule(row as unknown as CapsuleRow, sourceIds);
+  return rowToCapsule(row, sourceIds);
 }
 
 export function listCapsules(store: KnowledgeStore): readonly KnowledgeCapsule[] {

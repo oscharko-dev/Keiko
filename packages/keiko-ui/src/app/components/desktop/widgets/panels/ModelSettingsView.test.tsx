@@ -1,5 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { I18nProvider, loadLocaleMessages } from "@/lib/i18n";
+import type { SafeGatewayConfig, ModelCapability } from "@/lib/types";
 import { model } from "@/test-utils/chat-session-fixtures";
 import { ModelsTabContent } from "./ModelSettingsView";
 
@@ -14,6 +16,67 @@ vi.mock("@/lib/gateway-retrieval-settings-api", () => ({
   getGatewayRerankerChoices: vi.fn().mockResolvedValue([]),
 }));
 
+function renderModels(chat: ModelCapability, config: SafeGatewayConfig | null): void {
+  render(
+    <I18nProvider>
+      <ModelsTabContent
+        gatewayConfigured
+        models={[chat]}
+        embeddingModelId={undefined}
+        newChatModelId={undefined}
+        modelError={undefined}
+        loadingModels={false}
+        readiness={{}}
+        configGeneration={1}
+        config={config}
+        onOpenSetup={vi.fn()}
+        onRetry={vi.fn()}
+        onRunReadiness={vi.fn()}
+        onDeactivate={vi.fn()}
+        onCapabilityApplied={vi.fn()}
+      />
+    </I18nProvider>,
+  );
+}
+
+it.each([
+  ["en", ["missing-chat"], /Restore the API key/u, /restart Keiko/u],
+  ["de", ["missing-chat", "linked-chat"], /API-Schlüssel/u, /starte Keiko neu/u],
+] as const)(
+  "names affected models and explains how to restore access in %s",
+  async (locale, ids, key, restart) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem("keiko.locale", locale);
+    try {
+      const chat = model({ id: "working-chat" });
+      renderModels(chat, {
+        providers: [
+          {
+            modelId: chat.id,
+            credentialHeaderName: "authorization",
+            timeoutMs: 30_000,
+            maxRetries: 2,
+            retryBaseDelayMs: 100,
+          },
+        ],
+        circuitBreaker: { failureThreshold: 5, cooldownMs: 1000, halfOpenProbes: 1 },
+        modelsMissingCredentials: ids,
+      });
+      const hint = await screen.findByTestId("models-credential-hint");
+      await waitFor(() => {
+        for (const id of ids) expect(hint).toHaveTextContent(id);
+        expect(hint).toHaveTextContent(key);
+        expect(hint).toHaveTextContent(restart);
+      });
+      expect(hint.closest('[role="alert"]')).toBeNull();
+      expect(within(hint).queryByRole("button")).toBeNull();
+      expect(screen.getByTestId("model-status-working-chat")).toBeInTheDocument();
+    } finally {
+      window.localStorage.removeItem("keiko.locale");
+    }
+  },
+);
+
 it("asks to check tools again when a previous proof no longer grants tool access", async () => {
   const expired = model({
     toolCalling: false,
@@ -24,24 +87,8 @@ it("asks to check tools again when a previous proof no longer grants tool access
       configurationFingerprint: "fixture",
     },
   });
-  render(
-    <ModelsTabContent
-      gatewayConfigured
-      models={[expired]}
-      embeddingModelId={undefined}
-      newChatModelId={undefined}
-      modelError={undefined}
-      loadingModels={false}
-      readiness={{}}
-      configGeneration={1}
-      config={null}
-      onOpenSetup={vi.fn()}
-      onRetry={vi.fn()}
-      onRunReadiness={vi.fn()}
-      onDeactivate={vi.fn()}
-      onCapabilityApplied={vi.fn()}
-    />,
-  );
+  renderModels(expired, null);
+  expect(screen.queryByTestId("models-credential-hint")).toBeNull();
   expect(await screen.findByText(/tool check needed again/u)).toBeInTheDocument();
   expect(screen.queryByText(/tools not checked yet|chat only, no tools/u)).toBeNull();
 });

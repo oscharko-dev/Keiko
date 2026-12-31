@@ -27,8 +27,11 @@
 
 .cmpFolderActions > button {
   position: static;
+  color: var(--text-primary);
+  opacity: 0.75;
 }
 
+.cmpFolderActions:hover > button,
 .cmpFolderActions:focus-within > button {
   opacity: 1;
 }

@@ -3,9 +3,17 @@
     "en": "Model gateway",
     "de": "Modell-Gateway"
   },
-  "settings.models.updateCredentials": {
+  "settings.models.editConnection": {
     "en": "Edit connection",
     "de": "Verbindung bearbeiten"
+  },
+  "settings.models.restoreKey": {
+    "en": "Restore the API key for {models}",
+    "de": "API-Schlüssel für {models} ergänzen"
+  },
+  "settings.models.restoreKeyBody": {
+    "en": "Keiko couldn’t find the key. Set it in the credential store or environment variable, then restart Keiko before saving model settings.",
+    "de": "Keiko hat den Schlüssel nicht gefunden. Hinterlege ihn im Schlüsselspeicher oder in der Umgebungsvariable und starte Keiko neu, bevor du die Modelleinstellungen speicherst."
   },
   "settings.models.connectGateway": {
     "en": "Connect gateway",
@@ -44,8 +52,8 @@
     "de": "Prüfung fehlgeschlagen"
   },
   "settings.models.detailNotVerified": {
-    "en": "Models are configured but not activated. Activate one below to use it in Chat and the Coding Workbench.",
-    "de": "Modelle sind konfiguriert, aber nicht aktiviert. Aktiviere unten eines, um es im Chat und in der Coding Workbench zu nutzen."
+    "en": "Activate a model below for Chat and the Coding Workbench.",
+    "de": "Aktiviere unten ein Modell für Chat und Coding Workbench."
   },
   "settings.models.detailProbeFailed": {
     "en": "At least one model failed its check. Models marked Active keep working; check the failed one again or edit the connection.",
@@ -218,6 +226,10 @@
   "settings.models.activationHint": {
     "en": "Activate a chat model once. Keiko checks it, remembers it and asks again only after an update or a changed connection.",
     "de": "Aktiviere ein Chat-Modell einmal. Keiko prüft es, merkt es sich und fragt erst nach einem Update oder einer geänderten Verbindung wieder."
+  },
+  "settings.models.deepProbesHint": {
+    "en": "Sends a long prompt to check how much context the model can use.",
+    "de": "Sendet eine lange Eingabe, um zu prüfen, wie viel Kontext das Modell nutzen kann."
   },
   "settings.models.deepProbes": {
     "en": "Check thoroughly (takes longer)",
@@ -1976,8 +1988,8 @@
     "de": "Chat"
   },
   "settings.models.groupEmbedding": {
-    "en": "Embedding",
-    "de": "Embedding"
+    "en": "Search (embedding)",
+    "de": "Suche (Embedding)"
   },
   "settings.models.groupOther": {
     "en": "Other",
@@ -2118,6 +2130,10 @@
   "settings.models.probeNotPassed": {
     "en": "{label} · not confirmed",
     "de": "{label} · nicht bestätigt"
+  },
+  "settings.models.checkedOn": {
+    "en": "Checked on {date}",
+    "de": "Geprüft am {date}"
   },
   "settings.models.checkedAt": {
     "en": "Checked at {time}",

@@ -2,7 +2,8 @@
 // choice per pod or for all; nothing starts without that choice; deleting needs its own
 // acknowledgement; a running change shows each pod's state in words and can be stopped.
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { SearchModelSettingsContext } from "./search-model-settings-context";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -82,7 +83,7 @@ describe("EmbeddingMigrationPanel", () => {
 
     const user = await openDialog();
     const dialog = screen.getByRole("dialog", { name: "Change the search model?" });
-    expect(within(dialog).getByText("Knowledge Pods affected: 2. Documents: 5.")).toBeVisible();
+    expect(within(dialog).getByText("2 Knowledge Pods · 5 documents")).toBeVisible();
     const cancel = within(dialog).getByRole("button", { name: "Cancel" });
     expect(cancel).toHaveAttribute("data-variant", "ghost");
     const continueButton = within(dialog).getByRole("button", { name: "Continue" });
@@ -123,6 +124,23 @@ describe("EmbeddingMigrationPanel", () => {
     expect(onPodsChanged).toHaveBeenCalled();
   });
 
+  it("explains an empty group only after different choices have been made", async () => {
+    fetchMock.mockResolvedValue(NEEDED);
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const all = screen.getByRole("group", { name: "For all pods" });
+    const first = screen.getByRole("group", { name: "Alpha · 3 documents" });
+    const second = screen.getByRole("group", { name: "Beta · 2 documents" });
+    expect(all).not.toHaveAttribute("aria-describedby");
+    await user.click(within(first).getByRole("radio", { name: "Leave as is" }));
+    expect(all).not.toHaveAttribute("aria-describedby");
+    await user.click(within(second).getByRole("radio", { name: "Process again" }));
+    expect(all).toHaveAccessibleDescription("The pods have different choices.");
+    await user.click(within(all).getByRole("radio", { name: "Process again" }));
+    expect(all).not.toHaveAttribute("aria-describedby");
+  });
+
   it("counts one document as one in the choice of each pod", async () => {
     fetchMock.mockResolvedValue({
       ...NEEDED,
@@ -130,6 +148,7 @@ describe("EmbeddingMigrationPanel", () => {
     });
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
     const user = await openDialog();
+    expect(screen.getByText("1 Knowledge Pod · 1 document")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(screen.getByRole("group", { name: "Alpha · 1 document" })).toBeVisible();
   });
@@ -150,6 +169,7 @@ describe("EmbeddingMigrationPanel", () => {
         "Pods to delete: Alpha (3 documents). They are deleted as soon as you start, and stopping does not bring them back.",
       ),
     ).toBeVisible();
+    expect(screen.getByRole("alertdialog")).toBeVisible();
     const start = screen.getByRole("button", { name: "Start and delete pods (1)" });
     expect(start).toBeDisabled();
     expect(start).toHaveAccessibleDescription("Confirm the deletion to continue.");
@@ -213,6 +233,12 @@ describe("EmbeddingMigrationPanel", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("already running");
   });
 
+  it("announces progress for the one pod chosen for processing", async () => {
+    fetchMock.mockResolvedValue(RUNNING);
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(await screen.findByText("Processing: 0 of 1 pod ready.")).toBeInTheDocument();
+  });
+
   it("shows each pod's state in words while the change runs, and can stop it", async () => {
     fetchMock.mockResolvedValue(RUNNING);
     cancelMock.mockResolvedValue(NEEDED);
@@ -226,6 +252,30 @@ describe("EmbeddingMigrationPanel", () => {
     expect(screen.getByText(/pods processed with old-embed keep answering with it/)).toBeVisible();
     await userEvent.setup().click(screen.getByRole("button", { name: "Stop processing" }));
     await waitFor(() => expect(cancelMock).toHaveBeenCalledExactlyOnceWith("run-1"));
+  });
+
+  it("suspends running polls while hidden and catches up once on return", async () => {
+    fetchMock.mockResolvedValue(RUNNING);
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    vi.useFakeTimers();
+    try {
+      render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText("Processing: 4 of 9 passages")).toBeVisible();
+      visibility.mockReturnValue("hidden");
+      fireEvent(document, new Event("visibilitychange"));
+      await act(() => vi.advanceTimersByTimeAsync(6_000));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(2_000));
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("keeps polling after a failed status request and reloads the pods once the run settles", async () => {
@@ -306,6 +356,31 @@ describe("EmbeddingMigrationPanel", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     await user.keyboard("{Escape}");
     expect(screen.getByRole("dialog")).toBeVisible();
+  });
+
+  it("keeps the third-model notice while processing beside a pod already on target", async () => {
+    fetchMock.mockResolvedValue({
+      ...RUNNING,
+      pods: [
+        { ...RUNNING.pods[0]!, onTargetModel: true, reindexRequired: true, state: "ready" },
+        { ...RUNNING.pods[1]!, reindexRequired: true },
+      ],
+    });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(await screen.findByText(/Pods left on an earlier search model/u)).toBeVisible();
+  });
+
+  it("explains why pods left on a third model cannot answer before the change starts", async () => {
+    fetchMock.mockResolvedValue({
+      ...NEEDED,
+      pods: [NEEDED.pods[0]!, { ...NEEDED.pods[1]!, reindexRequired: true }],
+    });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(
+      await screen.findByText(
+        /Pods left on an earlier search model cannot answer during this change[.]/u,
+      ),
+    ).toBeVisible();
   });
 
   it("names a pod that failed after the run settled", async () => {
@@ -705,6 +780,31 @@ describe("EmbeddingMigrationPanel", () => {
         { capsuleId: "cap-b", choice: "reindex" },
       ]),
     );
+  });
+
+  it("keeps a route to settings after the last configured model disappears", async () => {
+    const { target: _target, ...missing } = NEEDED;
+    fetchMock.mockResolvedValue({ ...missing, needed: false, activeConfigured: false });
+    render(
+      <SearchModelSettingsContext.Provider value={vi.fn()}>
+        <EmbeddingMigrationPanel onPodsChanged={vi.fn()} />
+      </SearchModelSettingsContext.Provider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("old-embed");
+    expect(screen.getByRole("button", { name: "Open Settings › Models" })).toBeVisible();
+  });
+
+  it("announces a missing active model and opens its settings", async () => {
+    fetchMock.mockResolvedValue({ ...NEEDED, activeConfigured: false });
+    const onOpenModelSettings = vi.fn();
+    render(
+      <SearchModelSettingsContext.Provider value={onOpenModelSettings}>
+        <EmbeddingMigrationPanel onPodsChanged={vi.fn()} />
+      </SearchModelSettingsContext.Provider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("old-embed");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Open Settings › Models" }));
+    expect(onOpenModelSettings).toHaveBeenCalledOnce();
   });
 
   it("offers no start while no search model is configured", async () => {

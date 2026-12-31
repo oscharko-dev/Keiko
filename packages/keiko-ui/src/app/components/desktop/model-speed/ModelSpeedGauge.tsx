@@ -64,6 +64,7 @@ function Dial(): ReactNode {
 
 interface GaugeFoot {
   readonly bounds: string;
+  readonly thresholds: ModelSpeedThresholds;
   readonly footId: string;
 }
 
@@ -85,11 +86,11 @@ function boundsLine(
 
 function liveCopy(
   reading: ModelSpeedReading,
-  { bounds, footId }: GaugeFoot,
+  { bounds, footId, thresholds }: GaugeFoot,
   locale: string,
   t: OptionalWidgetTranslate,
 ): GaugeCopy {
-  const rate = formatTokensPerSecond(reading.tokensPerSecond, locale);
+  const rate = formatTokensPerSecond(reading.tokensPerSecond, locale, thresholds);
   const level = t(LEVEL_KEYS[reading.level]);
   const first =
     reading.firstTokenMs === undefined
@@ -123,11 +124,14 @@ function liveCopy(
 
 function restCopy(
   { last, outputSeen }: ModelSpeedGaugeSnapshot,
-  { bounds, footId }: GaugeFoot,
+  { bounds, footId, thresholds }: GaugeFoot,
   locale: string,
   t: OptionalWidgetTranslate,
 ): GaugeCopy {
-  const rate = last === undefined ? undefined : formatTokensPerSecond(last.tokensPerSecond, locale);
+  const rate =
+    last === undefined
+      ? undefined
+      : formatTokensPerSecond(last.tokensPerSecond, locale, thresholds);
   const unavailable = outputSeen ? "modelSpeed.gauge.unrated" : "modelSpeed.gauge.none";
   const unavailableLabel = outputSeen
     ? "modelSpeed.gauge.unratedLabel"
@@ -342,7 +346,7 @@ export function ModelSpeedGauge(): ReactNode {
   const bounds = boundsLine(thresholds, locale, t);
   // The name already says the reading, so the description adds only what it leaves out.
   const footId = `${tipId}-foot`;
-  const foot = { bounds, footId };
+  const foot = { bounds, footId, thresholds };
   const copy =
     live === undefined ? restCopy(snapshot, foot, locale, t) : liveCopy(live, foot, locale, t);
   const level: ModelSpeedLevel | undefined = live?.level;

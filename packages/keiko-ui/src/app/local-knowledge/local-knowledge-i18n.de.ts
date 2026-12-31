@@ -22,6 +22,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.hub.kind.github.description": "Repositories, live aus GitHub",
   "localKnowledge.hub.kind.collection": "Sammlung",
   "localKnowledge.hub.kind.collection.description": "Mehrere Pods gemeinsam fragen",
+  "localKnowledge.hub.processing.one": "1 wird eingelesen",
+  "localKnowledge.hub.processing.many": "{count} werden eingelesen",
   "localKnowledge.hub.group.documents": "Dokumente",
   "localKnowledge.hub.group.collections": "Sammlungen",
   "localKnowledge.pod.state.empty": "Leer",
@@ -74,15 +76,15 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.pod.state.paused": "Angehalten",
   "localKnowledge.pod.state.interrupted": "Unterbrochen",
   "localKnowledge.pod.state.partlyRead": "Teilweise eingelesen",
-  "localKnowledge.pod.action.continue": "Weiterlesen",
+  "localKnowledge.pod.action.continue": "Einlesen fortsetzen",
   "localKnowledge.pod.action.show": "Ansehen",
   "localKnowledge.pod.meta.searchModelWait":
     "Suchmodell antwortet langsam · Keiko wartet weiter ({seconds} s)",
   "localKnowledge.pod.meta.runDocument": "Dokument {current} von {total}",
   "localKnowledge.pod.meta.timeLeft": "noch etwa {duration}",
   "localKnowledge.pod.meta.pausedDone": "{done} von {total} fertig",
-  "localKnowledge.pod.meta.placeKept": "Stelle gemerkt",
-  "localKnowledge.pod.meta.interrupted": "Keiko wurde beendet · Stelle gemerkt",
+  "localKnowledge.pod.meta.placeKept": "Fortschritt gespeichert",
+  "localKnowledge.pod.meta.interrupted": "Keiko wurde beendet · Fortschritt gespeichert",
   "localKnowledge.pod.meta.partlyRead.one":
     "{done} von {total} eingelesen · 1 Dokument nicht lesbar",
   "localKnowledge.pod.meta.partlyRead.many":
@@ -122,10 +124,10 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.run.noteAnswering":
     "Du kannst das Fenster schließen und weiterarbeiten. Während des Einlesens antwortet dieser Pod weiter.",
   "localKnowledge.run.noteAnsweringLarge":
-    "Du kannst das Fenster schließen und weiterarbeiten. Wird Keiko beendet, machst du beim nächsten Mal an dieser Stelle weiter. Während des Einlesens antwortet dieser Pod weiter.",
+    "Du kannst das Fenster schließen und weiterarbeiten. Beendest du Keiko, geht es beim nächsten Start an dieser Stelle weiter. Während des Einlesens antwortet dieser Pod weiter.",
   "localKnowledge.pod.meta.keepsAnswering": "antwortet weiter",
   "localKnowledge.run.note":
-    "Du kannst das Fenster schließen und weiterarbeiten. Wird Keiko beendet, machst du beim nächsten Mal an dieser Stelle weiter. Solange eingelesen wird, beantwortet dieser Pod noch keine Fragen.",
+    "Du kannst das Fenster schließen und weiterarbeiten. Beendest du Keiko, geht es beim nächsten Start an dieser Stelle weiter. Solange eingelesen wird, beantwortet dieser Pod noch keine Fragen.",
   "localKnowledge.add.button": "Dokumente hinzufügen",
   "localKnowledge.add.menu": "Hinzufügen aus",
   "localKnowledge.add.folder": "Ordner…",
@@ -157,6 +159,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.add.manual.add": "Hinzufügen",
   "localKnowledge.add.manual.placeholder": "Pfad zum Ordner oder zur Datei auf diesem Computer",
   "localKnowledge.add.manual.filesPlaceholder": "Eine Datei pro Zeile, z. B. Vertrag.pdf",
+  "localKnowledge.add.partial": "{count} von {total} Einträgen hinzugefügt. {reason}",
   "localKnowledge.add.added.many": "{count} Ordner und Dateien",
   "localKnowledge.add.runNote":
     "Du kannst das Fenster schließen. Keiko liest weiter ein, und der Pod antwortet, sobald er bereit ist.",
@@ -227,6 +230,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.picker.loadFailed": "Knowledge Pods konnten nicht geladen werden.",
   "localKnowledge.picker.retry": "Erneut versuchen",
   "localKnowledge.picker.create": "Knowledge Pod erstellen",
+  "localKnowledge.picker.notReady": "Noch nicht bereit: {names}",
   "localKnowledge.picker.label": "Knowledge-Pod-Quelle auswählen",
   "localKnowledge.picker.placeholder": "— Knowledge-Pod-Quelle wählen —",
   "localKnowledge.picker.menuTitle": "Verfügbare Knowledge-Pod-Quellen",
@@ -421,7 +425,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.overview.sectionLabel": "Knowledge Pods",
   "localKnowledge.overview.emptyTitle": "Noch keine Knowledge Pods",
   "localKnowledge.overview.emptyBody":
-    "Erstelle einen Knowledge Pod, um gesteuerte lokale Quellen einzulesen.",
+    "Erstelle einen Knowledge Pod, um Fragen zu deinen Dokumenten zu stellen.",
   "localKnowledge.overview.createFirst": "Ersten Knowledge Pod erstellen",
   "localKnowledge.overview.loadingPods": "Knowledge Pods werden geladen…",
   "localKnowledge.overview.podList": "Knowledge Pod-Liste",
@@ -484,6 +488,11 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.runError.oversized":
     "Ein Dokument oder sein entpackter Inhalt ist größer, als Keiko verarbeiten kann. Teile es in kleinere Dokumente auf und lies den Pod dann erneut ein.",
   "localKnowledge.runError.unsupported": "Ein Dokument hat ein Format, das Keiko nicht lesen kann.",
+  "localKnowledge.runError.brokenPdf":
+    "Keiko konnte diese PDF-Datei nicht lesen. Prüfe, ob sie sich öffnen lässt, und versuche es erneut.",
+  "localKnowledge.runError.diskFull": "Gib Speicherplatz frei und versuche es erneut.",
+  "localKnowledge.runError.page":
+    "Keiko konnte diese Seite nicht lesen. Prüfe das Originaldokument.",
   "localKnowledge.runError.notParsed":
     "Der Text eines Dokuments ließ sich nicht lesen. Die Datei ist möglicherweise beschädigt.",
   "localKnowledge.runError.documentInternal":
@@ -679,7 +688,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.help.indexMessage":
     "Diese Meldung zeigt, bei welchen Dokumenten oder Vektoren Handlungsbedarf besteht.",
   "localKnowledge.detail.help.advanced":
-    "Öffnet technische Details zu Quellen, Embeddings, Retrieval und Job-Verlauf. Nützlich, wenn Antworten erwartete Inhalte vermissen lassen.",
+    "Hier siehst du, wann Keiko die Dokumente verarbeitet hat, welches Suchmodell es nutzt und ob der Suchindex bereit ist.",
   "localKnowledge.detail.help.embeddingSection":
     "Embeddings übersetzen Text in Such-Fingerabdrücke. Dieser Bereich prüft, ob ältere und neue Fingerabdrücke noch zusammenpassen.",
   "localKnowledge.detail.help.pinnedModel":
@@ -811,8 +820,10 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Embedding wurde vorzeitig beendet: {message} Für {count} Chunks fehlen noch Vektoren.",
   "localKnowledge.detail.index.missingVectors":
     "Für {count} Chunks fehlen noch Vektoren für die semantische Suche.",
+  "localKnowledge.detail.index.unsupportedDocuments.one":
+    "Speichere 1 Dokument in einem unterstützten Format, damit Keiko es lesen kann.",
   "localKnowledge.detail.index.unsupportedDocuments":
-    "{count} Dokumente benötigen einen anderen Extraktionspfad, bevor sie eingelesen werden können.",
+    "Speichere {count} Dokumente in einem unterstützten Format, damit Keiko sie lesen kann.",
   "localKnowledge.detail.index.aligned":
     "Index und Vektoren passen für die eingelesenen Dokumente zusammen.",
   "localKnowledge.detail.compatibility.title": "Embedding-Kompatibilität",
@@ -944,9 +955,9 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.large.resume.many": "{count} Dokumente fortsetzen",
   "localKnowledge.detail.recovery.title": "Einlesen unterbrochen",
   "localKnowledge.detail.recovery.resumable":
-    "Keiko wurde beendet, bevor alles eingelesen war. Die Stelle ist gemerkt: Weiterlesen macht dort weiter.",
+    "Keiko wurde beendet, bevor alles eingelesen war. Wähle „Einlesen fortsetzen“, um an dieser Stelle weiterzumachen.",
   "localKnowledge.detail.recovery.resuming": "Wird fortgesetzt…",
-  "localKnowledge.detail.recovery.resumeAria": "Unterbrochenes Einlesen fortsetzen",
+  "localKnowledge.detail.recovery.resumeAria": "Einlesen fortsetzen",
   "localKnowledge.detail.recovery.failed": "Fortsetzen fehlgeschlagen.",
   "localKnowledge.detail.large.phase.preflight": "Vorprüfung",
   "localKnowledge.detail.large.phase.extracting": "Extraktion",
@@ -959,10 +970,12 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.large.phase.cancelled": "Abgebrochen",
   "localKnowledge.detail.large.phase.failed": "Fehlgeschlagen",
   "localKnowledge.migration.title": "Wechsel des Suchmodells",
+  "localKnowledge.migration.earlierModel":
+    "Pods, die bei einem früheren Suchmodell geblieben sind, können während dieses Wechsels keine Fragen beantworten.",
   "localKnowledge.migration.needed":
-    "Das Suchmodell wurde von {from} auf {to} geändert. Jeder Knowledge Pod muss mit {to} neu eingelesen werden. Bis der Wechsel abgeschlossen ist, antworten Pods, die mit {from} eingelesen wurden, weiter mit diesem Modell.",
+    "Das Suchmodell wurde von {from} auf {to} geändert. Pods, die noch {from} verwenden, müssen mit {to} neu eingelesen werden. Bis der Wechsel abgeschlossen ist, antworten Pods, die mit {from} eingelesen wurden, weiter mit diesem Modell.",
   "localKnowledge.migration.neededUnconfigured":
-    "Deine Knowledge Pods wurden mit {from} eingelesen. Dieses Modell ist nicht mehr konfiguriert. Damit sie wieder antworten können, müssen sie mit {to} neu eingelesen werden.",
+    "Pods, die noch {from} verwenden, können nicht antworten. Dieses Modell ist nicht mehr konfiguriert. Damit sie wieder antworten können, müssen sie mit {to} neu eingelesen werden.",
   "localKnowledge.migration.failedSummary":
     "Bei {failed} von {total} Knowledge Pods ist das Einlesen mit {to} fehlgeschlagen. Der Wechsel ist abgeschlossen, sobald jeder Pod fertig, gelöscht oder unverändert gelassen ist. Bis dahin antworten Pods, die mit {from} eingelesen wurden, weiter mit diesem Modell.",
   "localKnowledge.migration.failedSummaryUnconfigured":
@@ -985,7 +998,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.stop": "Einlesen anhalten",
   "localKnowledge.migration.stopping": "Wird angehalten…",
   "localKnowledge.migration.stopNote":
-    "Beim Anhalten bleibt {from} für jeden Pod erhalten, und das bei diesem Wechsel mit {to} Eingelesene wird verworfen. Gelöschte Pods kommen durch das Anhalten nicht zurück.",
+    "Beim Anhalten behält jeder verbleibende Pod sein bisheriges Modell, und das bei diesem Wechsel mit {to} Eingelesene wird verworfen. Gelöschte Pods kommen durch das Anhalten nicht zurück.",
   "localKnowledge.migration.stopFailed":
     "Das Einlesen konnte nicht angehalten werden. Versuche es erneut.",
   "localKnowledge.migration.confirm.title": "Suchmodell wechseln?",
@@ -993,9 +1006,10 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Pods, die mit {from} eingelesen wurden, antworten bis zum Abschluss weiter mit diesem Modell. Danach antworten fertige Pods mit {to}. Unverändert gelassene Pods mit einem anderen Modell müssen neu eingelesen werden, bevor sie wieder antworten.",
   "localKnowledge.migration.confirm.bodyUnconfigured":
     "Deine Knowledge Pods wurden mit {from} eingelesen. Dieses Modell ist nicht mehr konfiguriert. Fertige Pods antworten mit {to}, sobald der Wechsel abgeschlossen ist. Unverändert gelassene Pods mit einem anderen Modell müssen neu eingelesen werden, bevor sie wieder antworten.",
-  "localKnowledge.migration.confirm.counts":
-    "Betroffene Knowledge Pods: {podCount}. Dokumente: {documentCount}.",
+  "localKnowledge.migration.confirm.onePod": "1 Knowledge Pod",
   "localKnowledge.migration.choose.title": "Was soll mit jedem Knowledge Pod geschehen?",
+  "localKnowledge.migration.choose.mixed":
+    "Für die Pods hast du unterschiedliche Optionen gewählt.",
   "localKnowledge.migration.choose.all": "Für alle Pods",
   "localKnowledge.migration.choose.pod": "{name} · {documentCount} Dokumente",
   "localKnowledge.migration.choose.pod.one": "{name} · 1 Dokument",
@@ -1027,7 +1041,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.repairFailed":
     "Bei {failed} dieser Knowledge Pods ist das Einlesen mit {to} fehlgeschlagen. Sie antworten wieder, sobald sie erfolgreich eingelesen wurden.",
   "localKnowledge.migration.stopNoteUnconfigured":
-    "Beim Anhalten wird das bei diesem Wechsel mit {to} Eingelesene verworfen, und jeder Pod muss neu eingelesen werden, bevor er wieder antwortet. Gelöschte Pods kommen durch das Anhalten nicht zurück.",
+    "Beim Anhalten wird das bei diesem Wechsel mit {to} Eingelesene verworfen. Pods, die noch {from} verwenden, müssen neu eingelesen werden, bevor sie wieder antworten. Gelöschte Pods kommen durch das Anhalten nicht zurück.",
   "localKnowledge.migration.choose.needsAck": "Bestätige das Löschen, um fortzufahren.",
   "localKnowledge.migration.starting": "{to} wird geprüft, bevor das Einlesen beginnt.",
   "localKnowledge.migration.unfinished":
@@ -1081,6 +1095,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.alreadyEnded": "Dieser Wechsel war bereits beendet.",
   "localKnowledge.migration.choose.apply": "Auswahl übernehmen",
   "localKnowledge.migration.progress": "Fortschritt",
+  "localKnowledge.migration.summary.single": "Einlesen: {done} von 1 Pod fertig.",
   "localKnowledge.migration.summary.running": "Einlesen: {done} von {total} Pods fertig.",
   "localKnowledge.migration.summary.failed":
     "Knowledge Pods, die noch eingelesen werden müssen: {failed}.",

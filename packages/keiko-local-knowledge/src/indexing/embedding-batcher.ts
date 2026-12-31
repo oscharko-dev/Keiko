@@ -869,6 +869,12 @@ async function embedViaArrayBatches(
   const batchOutcomes = await runBounded(batches, options.concurrency, async (batch) =>
     embedUniqueBatch(batch, options, state),
   );
+  if (options.onRequestSettled !== undefined) {
+    for (const outcomes of batchOutcomes) {
+      const errors = outcomes.flatMap((outcome) => (outcome.ok ? [] : [outcome.error]));
+      options.onRequestSettled(outcomes.length, outcomes.length - errors.length, errors);
+    }
+  }
   return batchOutcomes.flat();
 }
 

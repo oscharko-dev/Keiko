@@ -1,5 +1,7 @@
 import {
   activityLogEvent,
+  activityLogEventRegistration,
+  attachActivityLogEventRegistration,
   defineActivityLogOperation,
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
@@ -453,6 +455,40 @@ function modelEgressOption(
   return egress === undefined ? {} : { egress };
 }
 
+// Only this probe can interpret a 501 as an expected capability answer. Preserve the typed
+// completion and its correlation through the existing gateway log port.
+function readinessFetchLog(request: GatewayReadinessChatCompletionRequest): ModelGatewayLogSink {
+  const sink = resolveLogSink(request.log);
+  const format = request.body.response_format;
+  if (
+    typeof format !== "object" ||
+    format === null ||
+    !("type" in format) ||
+    format.type !== "json_schema"
+  ) {
+    return sink;
+  }
+  return {
+    ...sink,
+    write(event): void {
+      if (
+        event.op === "http.gateway.fetch.completed" &&
+        event.status === 501 &&
+        event.level === "warn"
+      ) {
+        sink.write(
+          attachActivityLogEventRegistration(
+            { ...event, level: "info" as const },
+            activityLogEventRegistration(event),
+          ),
+        );
+        return;
+      }
+      sink.write(event);
+    },
+  };
+}
+
 function dispatchReadinessChatCompletion(
   request: GatewayReadinessChatCompletionRequest,
   includeUsage: boolean,
@@ -467,7 +503,7 @@ function dispatchReadinessChatCompletion(
     ...(request.signal === undefined ? {} : { signal: request.signal }),
     ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
     ...modelEgressOption(config, provider),
-    log: resolveLogSink(request.log),
+    log: readinessFetchLog(request),
     logContext: { correlationId },
   });
 }

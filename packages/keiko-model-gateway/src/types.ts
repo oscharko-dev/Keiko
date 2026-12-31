@@ -270,6 +270,8 @@ export interface RetrievalModelsConfig {
 }
 
 export interface GatewayConfig {
+  /** Model ids withheld at startup until the operator restores their credentials. */
+  readonly modelsMissingCredentials?: readonly string[];
   /** File-owned exact connector targets; setup requests cannot create or widen this block. */
   readonly atlassian?: AtlassianNetworkConfig;
   readonly providers: readonly ModelProviderConfig[];

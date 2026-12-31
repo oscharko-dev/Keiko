@@ -24,7 +24,9 @@ import {
 } from "@/lib/gateway-retrieval-settings-api";
 import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
 import { restoreModalTriggerFocus } from "../../hooks/useModalInteractionLock";
+import { Icons } from "../../Icons";
 import { Button } from "../shared/Button";
+import { InlineMessage } from "../shared/InlineMessage";
 import { notifyGatewayConfigUpdated } from "../shared/gatewaySetupBus";
 import dialogStyles from "./EditorSettingsPanel.module.css";
 import styles from "./ModelSettings.module.css";
@@ -100,6 +102,24 @@ function roleError(
   return fallback;
 }
 
+function RoleNotice({ error }: { readonly error: SettingsMessageKey }): ReactNode {
+  const t = useTranslate();
+  const failure =
+    error === "settings.models.roleLoadFailed" ||
+    error === "settings.models.roleSaveFailed" ||
+    error === "settings.models.roleProbeFailed";
+  const Mark = failure ? Icons.error : Icons.alert;
+  return (
+    <InlineMessage
+      compact
+      tone={failure ? "danger" : "warn"}
+      announce={failure ? "now" : true}
+      title={t(error)}
+      icon={<Mark size={16} />}
+    />
+  );
+}
+
 interface RoleDialogProps {
   readonly title: string;
   readonly children: ReactNode;
@@ -170,7 +190,7 @@ function RoleDialog({
         <div id={bodyId} className={dialogStyles.confirmBody}>
           {children}
         </div>
-        {error === null ? null : <output>{t(error)}</output>}
+        {error === null ? null : <RoleNotice error={error} />}
         <div className={dialogStyles.confirmActions}>
           <Button disabled={pending} onClick={onCancel}>
             {t("settings.models.roleCancel")}
@@ -302,7 +322,7 @@ export function SearchModelControl({ settings, onSaved }: SelectionProps): React
         fallback={fallback}
         onChange={(value) => void preview(value || null)}
       />
-      {choice === null && error !== null ? <output>{t(error)}</output> : null}
+      {choice === null && error !== null ? <RoleNotice error={error} /> : null}
       {choice !== null ? (
         <RoleDialog
           title={t("settings.models.roleChangeSearch")}

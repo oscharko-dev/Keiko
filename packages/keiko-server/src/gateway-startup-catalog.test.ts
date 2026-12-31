@@ -800,6 +800,22 @@ it("refuses to report a catalog refinement as applied without its owner facet", 
   expect(holder.current()?.capabilities?.[0]?.contextWindow).toBe(64_000);
 });
 
+it("keeps unavailable model ids reserved when a working catalog discovers them", async () => {
+  stubReadyChat();
+  const ids = ["incomplete-chat", "new-chat"];
+  const deps = startupDeps(() =>
+    Promise.resolve({ modelIds: ids, chatModelIds: ids, embeddingModelIds: [] }),
+  );
+  const config = {
+    ...managedStartupConfig("discovered"),
+    modelsMissingCredentials: ["incomplete-chat"],
+  };
+  deps.gatewayConfig?.set(config, true);
+  await explicitlyRefreshStartupCatalog(deps, requiredStartupProvider(config));
+  expect(startupProviderIds(deps)).toEqual(["new-chat"]);
+  expect(deps.gatewayConfig?.current()?.modelsMissingCredentials).toEqual(["incomplete-chat"]);
+});
+
 it("reconciles discovered model additions and removals using the current connection", async () => {
   stubReadyChat();
   const discovery = vi.fn().mockResolvedValue({

@@ -3134,6 +3134,18 @@ export function sessionCatalogState(
   };
 }
 
+function failedConversationCheck(
+  capabilities: readonly ModelCapability[],
+  modelId: string,
+): boolean {
+  return capabilities.some(
+    (model) =>
+      model.id === modelId &&
+      isConversationEligibleModel(model) &&
+      model.conversationReady === false,
+  );
+}
+
 // Why a held choice cannot be used: the model is listed but not ready, or a list that was read no
 // longer offers it. Only a list that was read can say a model is gone; without one, the last list
 // still says which models were not ready.
@@ -5240,6 +5252,28 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     },
     [selectModelIn],
   );
+  const creationAllowed = useCallback(
+    (originalModelChoice: ChatCreationModelChoice | undefined): boolean => {
+      if (originalModelChoice === undefined && creationModelMissing) {
+        if (heldReason === "unready") refuseHeldSelection();
+        else setReportedError(NO_CONVERSATION_MODEL_MESSAGE);
+        return false;
+      }
+      // A window can carry a choice from before the latest readiness check. Keep its explicit
+      // intent for retry and never submit it while the gateway says that its check failed. A model
+      // that only waits for activation has no verdict, so its chat opens.
+      if (
+        originalModelChoice?.kind === "explicit" &&
+        failedConversationCheck(state.catalogCapabilities, originalModelChoice.modelId)
+      ) {
+        setReportedError(heldSelectionText("unready", t));
+        reportSessionSelection(sessionStateRef.current, "refused");
+        return false;
+      }
+      return true;
+    },
+    [creationModelMissing, heldReason, refuseHeldSelection, state.catalogCapabilities, t],
+  );
   const openNewChat = useCallback(
     async (
       projectOverride?: ProjectWithAvailability,
@@ -5251,11 +5285,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       if (originalModelChoice === undefined && state.modelCatalogStatus !== "ready")
         return undefined;
       const current = beginChatNavigation(navigationOwnerRef, mountedRef);
-      if (originalModelChoice === undefined && creationModelMissing) {
-        if (heldReason === "unready") refuseHeldSelection();
-        else setReportedError(NO_CONVERSATION_MODEL_MESSAGE);
-        return undefined;
-      }
+      if (!creationAllowed(originalModelChoice)) return undefined;
       const choice = originalModelChoice ?? creationModelChoice;
       const pickedBefore = pickedRef.current;
       const preservedSelection = choice.kind === "explicit";
@@ -5295,10 +5325,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     },
     [
       resetComposerForConversationSwitch,
-      heldReason,
-      refuseHeldSelection,
+      creationAllowed,
       creationModelChoice,
-      creationModelMissing,
       state.modelCatalogStatus,
       openCreatedChat,
       state.activeProject,

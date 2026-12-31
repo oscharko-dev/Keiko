@@ -163,6 +163,28 @@ describe("Jira report card", () => {
       expect(next.container.querySelector("pre, a, button")).toBeNull();
     },
   );
+  it("keeps the read count beside the sign-in check in an incomplete report", () => {
+    const interrupted = data({
+      status: "incomplete",
+      progress: { issuesRead: 1 },
+      report: {
+        completeness: {
+          complete: false,
+          reason: "read-failed",
+          failure: "auth-unverified",
+          issuesRead: 1,
+          pageCount: 1,
+        },
+      },
+    });
+    render(<JiraChatTools transcript={transcript(interrupted)} />);
+    expect(
+      screen.getByRole("status", { name: "Keiko could not confirm your Jira sign-in" }),
+    ).toBeVisible();
+    expect(document.body).toHaveTextContent("1 issues read; the total is unknown");
+    expect(document.body).not.toHaveTextContent(/not sent|Try again in/iu);
+  });
+
   it("shows the computed figures and no export while the report is still being read", async () => {
     const reading = data({
       status: "reading",

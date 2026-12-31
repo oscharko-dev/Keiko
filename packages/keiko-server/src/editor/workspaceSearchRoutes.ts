@@ -82,6 +82,9 @@ import {
 } from "./workspaceReplaceEvidence.js";
 
 const MAX_WORKSPACE_SEARCH_BODY_BYTES = 64 * 1024;
+// A single valid result can take 24 MiB after JSON escaping. Leave room for its edit ranges
+// and bound the whole response, including dense deletions whose result text can be empty.
+const MAX_REPLACE_PREVIEW_BYTES = 32 * 1024 * 1024;
 const WORKSPACE_SEARCH_SCOPE_ID = "editor-workspace-search";
 const WORKSPACE_SEARCH_SNIPPET_BYTES = 8 * 1024;
 // `renderFullFileModifyDiff` renders the entire file as one modify hunk (every original line as
@@ -385,7 +388,11 @@ function* replaceMatches(
  * reviewed edits back from content the base hash proves unchanged. Return null if either the
  * original exceeds the patch source limit or the result exceeds the replacement limit.
  */
-function planReplace(content: string, rule: ReplaceRule): readonly PlannedEdit[] | null {
+function planReplace(
+  content: string,
+  rule: ReplaceRule,
+  preview?: PreviewBudget,
+): readonly PlannedEdit[] | null {
   const planned: PlannedEdit[] = [];
   let insertedBytes = 0;
   let resultBytes = Buffer.byteLength(content, "utf8");
@@ -399,6 +406,7 @@ function planReplace(content: string, rule: ReplaceRule): readonly PlannedEdit[]
     resultBytes += newBytes - Buffer.byteLength(edit.originalText, "utf8");
     // The inserted text alone is already part of the result: stop before more of it is collected.
     if (insertedBytes > WORKSPACE_REPLACE_MAX_RESULT_BYTES) return null;
+    if (preview !== undefined && !reservePreviewBytes(preview, edit)) return null;
     planned.push({ offset, edit });
   }
   return resultBytes > WORKSPACE_REPLACE_MAX_RESULT_BYTES ? null : planned;
@@ -415,20 +423,34 @@ function replacedText(content: string, planned: readonly PlannedEdit[]): string 
   return parts.join("");
 }
 
+interface PreviewBudget {
+  remaining: number;
+}
+
+// Charge the exact encoded entry and a comma before retaining it. Measuring each edit here
+// avoids allocating a huge array just to decide whether it can be serialized.
+function reservePreviewBytes(budget: PreviewBudget, entry: object): boolean {
+  budget.remaining -= Buffer.byteLength(JSON.stringify(entry)) + 1;
+  return budget.remaining >= 0;
+}
+
 function buildReplaceFileEdit(
   scope: SearchScope,
   fs: WorkspaceFs,
   path: string,
   rule: ReplaceRule,
+  budget: PreviewBudget,
 ): WorkspaceReplacePreviewFileEdit | "oversized" | undefined {
   const content = readWorkspaceFileForEditing(scope.workspace, path, EDITOR_READ_OPTIONS, fs);
-  const planned = planReplace(content.rawText, rule);
+  const planned = planReplace(content.rawText, rule, budget);
   if (planned === null) return "oversized";
   if (planned.length === 0) return undefined;
   const edits = planned.map(({ edit }) => edit);
   // The renderer and live buffer use the same exact base for zero-width edits that the
   // closed-file apply checks before recomputing the edits.
-  return { path, baseContentHash: contentHash(content.rawText), edits };
+  const baseContentHash = contentHash(content.rawText);
+  reservePreviewBytes(budget, { path, baseContentHash, edits: [] });
+  return { path, baseContentHash, edits };
 }
 
 // Returns the distinct file paths `searchText` found at least one match in, in ranked order.
@@ -463,11 +485,18 @@ function buildReplacePreviewFiles(
   const rule = replaceRuleFor(request);
   const files: WorkspaceReplacePreviewFileEdit[] = [];
   let oversizedFileCount = 0;
+  // The envelope holds just counts, a boolean and the closed search coverage reasons.
+  let remaining = MAX_REPLACE_PREVIEW_BYTES - 1024;
   for (const path of paths) {
     if (files.length >= request.maxFiles) break;
-    const file = buildReplaceFileEdit(scope, fs, path, rule);
+    const budget = { remaining };
+    const file = buildReplaceFileEdit(scope, fs, path, rule, budget);
+    if (budget.remaining < 0) break;
     if (file === "oversized") oversizedFileCount += 1;
-    else if (file !== undefined) files.push(file);
+    else if (file !== undefined) {
+      files.push(file);
+      remaining = budget.remaining;
+    }
   }
   return { files, oversizedFileCount };
 }

@@ -197,6 +197,19 @@ describe("ModelSpeedGauge", () => {
     expect(face()).not.toHaveAccessibleDescription(/tokens\/s Green|24/u);
   });
 
+  it.each([
+    [19.6, "19.6"],
+    [19.99, "19.99"],
+    [19.60000000000001, "19.6"],
+  ] as const)("keeps %s distinct from the next threshold", (tokensPerSecond, expected) => {
+    const speed = view({ level: "moderate", tokensPerSecond });
+    renderWindow("en", { scope: "run-1", speed });
+    expect(face()).toHaveAccessibleName(
+      `Model speed: Moderate, about ${expected} tokens per second. First output of the measured step after 4.2 s.`,
+    );
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(`${expected} tokens/s`);
+  });
+
   it("describes the resting gauge with its thresholds", () => {
     renderWindow("en", {});
     expect(face()).toHaveAccessibleDescription(/Green from/u);
@@ -287,6 +300,19 @@ describe("ModelSpeedGauge", () => {
       }
     }
     expect(face()).toHaveAccessibleName(/First output of the measured step after 5 s\.$/u);
+  });
+
+  it("keeps the threshold precision when the answer finishes", () => {
+    vi.useFakeTimers();
+    const speed = view({ level: "moderate", tokensPerSecond: 19.6 });
+    const { rerender } = renderWindow("en", { scope: "run-1", speed });
+    rerender(windowWith({}));
+    act(() => {
+      vi.advanceTimersByTime(MODEL_SPEED_REST_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(
+      "Last measured speed: 19.6 tokens/s",
+    );
   });
 
   it("describes a retained speed as the last measured rate after a short answer", () => {

@@ -268,6 +268,10 @@ describe("CapsuleDetail — overview section", () => {
     });
 
     expect(screen.getByRole("link", { name: /^All pods$/i })).toHaveAttribute(
+      "data-variant",
+      "ghost",
+    );
+    expect(screen.getByRole("link", { name: /^All pods$/i })).toHaveAttribute(
       "href",
       "/local-knowledge",
     );
@@ -461,6 +465,22 @@ describe("CapsuleDetail — index status section", () => {
       status.queryByText("Index and vectors are aligned for processed documents."),
     ).not.toBeInTheDocument();
   });
+
+  it.each([
+    [1, "warn"],
+    [2, "danger"],
+  ] as const)(
+    "marks %i unreadable of two according to remaining coverage",
+    async (failedDocuments, tone) => {
+      const detail = {
+        ...FULL_DETAIL,
+        health: { ...BASE_HEALTH, documentCount: 2, failedDocuments, skippedDocuments: 0 },
+      };
+      render(<CapsuleDetail fetchDetailImpl={resolveDetail(detail)} />);
+      const label = await screen.findByText("Processed documents");
+      expect(label.closest(".lkd-metric-card")).toHaveAttribute("data-tone", tone);
+    },
+  );
 
   it("renders indexed documents as successful documents over discovered documents", async () => {
     const baseJob = FULL_DETAIL.indexingJobs[0];
@@ -715,7 +735,7 @@ describe("CapsuleDetail — partial source indexing", () => {
       />,
     );
     const title = englishT("localKnowledge.detail.partial.earlierModel.title");
-    expect(await screen.findByRole("region", { name: title })).toHaveTextContent(
+    expect(await screen.findByRole("note", { name: title })).toHaveTextContent(
       englishT("localKnowledge.compatibility.modelChanged"),
     );
     // One notice and one next step: the header's Process now, not a repair of single files.
@@ -736,7 +756,7 @@ describe("CapsuleDetail — partial source indexing", () => {
       />,
     );
     const title = englishT("localKnowledge.detail.partial.failed.title");
-    expect(await screen.findByRole("region", { name: title })).toHaveTextContent(
+    expect(await screen.findByRole("note", { name: title })).toHaveTextContent(
       runErrorText("MAJORITY_DOCUMENTS_FAILED", englishT),
     );
   });
@@ -826,7 +846,7 @@ describe("CapsuleDetail — partial source indexing", () => {
       /Embedding stopped early/u,
     ],
     [{ vectorCount: 2 }, {}, /2 chunks still need vectors/u],
-    [{ unsupportedDocuments: 1 }, {}, /1 documents need a different extraction path/u],
+    [{ unsupportedDocuments: 1 }, {}, /1 document needs/u],
   ] as const)(
     "retains the distinct indexing explanation alongside file failures: %j",
     async (health, job, explanation) => {
@@ -1298,20 +1318,20 @@ describe("CapsuleDetail — health diagnostics section", () => {
     expect(screen.getByTestId("diag-empty").textContent).toContain("No parser diagnostics");
   });
 
-  it("renders diagnostics with severity, code, and message — never raw text content", async () => {
+  it("shows translated diagnostic guidance in both lists without raw details", async () => {
     const user = userEvent.setup();
     const withDiag: CapsuleDetailData = {
       ...FULL_DETAIL,
       parserDiagnostics: [
         {
           severity: "warning",
-          code: "PARSE_WARN_001",
+          code: "PAGE_PARSE_FAILED",
           message: "Page layout could not be determined",
           pageNumber: 3,
         },
         {
           severity: "error",
-          code: "PARSE_ERR_002",
+          code: "ENOSPC",
           message: "Unsupported media type detected",
         },
       ],
@@ -1321,12 +1341,12 @@ describe("CapsuleDetail — health diagnostics section", () => {
     await openAdvanced(user);
 
     await waitFor(() => {
-      expect(screen.getAllByText("PARSE_WARN_001").length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/could not read this page/u)).toHaveLength(2);
     });
 
-    expect(screen.getAllByText("PARSE_ERR_002").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Page layout could not be determined").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Unsupported media type detected").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Free up disk space/u)).toHaveLength(2);
+    expect(screen.queryByText("Page layout could not be determined")).toBeNull();
+    expect(screen.queryByText("Unsupported media type detected")).toBeNull();
     // Page number rendered
     expect(screen.getByText("p.3")).toBeInTheDocument();
   });
@@ -1376,12 +1396,12 @@ describe("CapsuleDetail — health diagnostics section", () => {
     await openAdvanced(user);
 
     await waitFor(() => {
-      expect(screen.getAllByText("Diagnostic 24").length).toBeGreaterThan(0);
+      expect(screen.getAllByText("WARN_24").length).toBeGreaterThan(0);
     });
 
-    expect(screen.queryByText("Diagnostic 29")).toBeNull();
+    expect(screen.queryByText("WARN_29")).toBeNull();
     await user.click(screen.getByRole("button", { name: /show 5 more diagnostics/i }));
-    expect(screen.getByText("Diagnostic 29")).toBeInTheDocument();
+    expect(screen.getByText("WARN_29")).toBeInTheDocument();
   });
 });
 

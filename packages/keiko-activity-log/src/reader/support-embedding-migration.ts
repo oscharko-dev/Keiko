@@ -11,6 +11,7 @@ interface EmbeddingMigrationStep {
 
 const PHASES = new Map([
   ["embedding-migration.started", "started"],
+  ["embedding-migration.round", "round"],
   ["embedding-migration.waiting", "waiting"],
   ["embedding-migration.pod-settled", "pod-settled"],
   ["embedding-migration.cut-over", "cut-over"],

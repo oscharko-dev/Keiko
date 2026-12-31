@@ -28,6 +28,7 @@ import {
   type UseCodingWorkbenchQuestionsResult,
 } from "@/lib/useCodingWorkbenchQuestions";
 import { PanelTitle } from "./CodingWorkbenchPanelTitle";
+import { useOptionalAnnouncer } from "../../context/AnnouncerContext";
 import { Icons } from "../../Icons";
 import { InlineMessage } from "../shared/InlineMessage";
 import { isTextInputTarget } from "../../interactionGuards";
@@ -188,6 +189,10 @@ function useTypingOutlivesQuestion(
   }, []);
 }
 
+function canRetryQuestions(status: CodingWorkbenchQuestionsStatus): boolean {
+  return status === "offline" || status === "error" || status === "stale";
+}
+
 export function CodingWorkbenchQuestionsSurface({
   result,
   variant,
@@ -196,23 +201,30 @@ export function CodingWorkbenchQuestionsSurface({
 }: CodingWorkbenchQuestionsSurfaceProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
-  const focusedRequestRef = useRef<string | undefined>(undefined);
+  const { announce } = useOptionalAnnouncer();
+  const announcedRequestRef = useRef<string | undefined>(undefined);
   const promptId = useWorkbenchDomId()("coding-workbench-question-prompt");
-  const firstRequestId = result.questions[0]?.id;
+  const firstRequest = result.questions[0];
+  const firstRequestId = firstRequest?.id;
+  const firstPrompt = firstRequest?.questions[0]?.question;
   const composerId = useWorkbenchDomId()("coding-workbench-task-intent");
   const answer = useFocusRestoringAction(result.answer, restoreFocusRef, composerId);
   const reject = useFocusRestoringAction(result.reject, restoreFocusRef, composerId);
 
   useEffect(() => {
-    if (firstRequestId === undefined || focusedRequestRef.current === firstRequestId) return;
-    focusedRequestRef.current = firstRequestId;
     const heading = headingRef.current;
-    if (heading !== null && mayTakeFocus(heading, composerId))
-      heading.focus({ preventScroll: true });
-  }, [firstRequestId, composerId]);
+    if (
+      heading === null ||
+      firstRequestId === undefined ||
+      announcedRequestRef.current === firstRequestId
+    )
+      return;
+    announcedRequestRef.current = firstRequestId;
+    if (mayTakeFocus(heading, composerId)) heading.focus({ preventScroll: true });
+    // The heading is already read on focus. Announce it separately only when focus stayed elsewhere.
+    if (document.activeElement !== heading) announce(firstPrompt ?? heading.textContent);
+  }, [firstRequestId, firstPrompt, composerId, announce]);
 
-  const retryable =
-    result.status === "offline" || result.status === "error" || result.status === "stale";
   // F-09a: only work actually in flight disables the form. A refused answer/reject leaves the
   // question open, and re-submitting it is the whole point of keeping it on screen — deriving
   // `busy` from `status !== "ready"` disabled every control the operator needed.
@@ -244,7 +256,7 @@ export function CodingWorkbenchQuestionsSurface({
         failure={result.mutationFailure}
         t={t}
       />
-      {retryable ? (
+      {canRetryQuestions(result.status) ? (
         <button className={styles.button} type="button" onClick={result.retry}>
           {t("codingWorkbench.questions.retry")}
         </button>

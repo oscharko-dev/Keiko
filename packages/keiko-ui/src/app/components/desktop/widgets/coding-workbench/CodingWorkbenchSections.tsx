@@ -4,6 +4,7 @@ import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
@@ -96,7 +97,7 @@ import type { CodingWorkbenchConnectors } from "./useCodingWorkbenchConnectors";
 import type { DraftJoinHold } from "./useSentDraftHold";
 import { ConnectorsMenu } from "../../ConnectorsMenu";
 import { useConnectorWindows } from "../../connector-windows-context";
-import { useWorkbenchModelSetupStep } from "./workbenchSetupStep";
+import { WorkbenchPickers, useWorkbenchModelSetupStep } from "./workbenchSetupStep";
 import { useComposerMenuPress } from "./useComposerMenuPress";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
@@ -1315,6 +1316,7 @@ function modelChipNaming(
 
 function CodingModelControl({ input, t }: ControlProps): ReactNode {
   const setupStep = useWorkbenchModelSetupStep();
+  const pickers = useContext(WorkbenchPickers);
   const shown = input.runtimePreference === "managed-gateway";
   const empty = shown && input.models.length === 0;
   useEffect(() => {
@@ -1335,6 +1337,7 @@ function CodingModelControl({ input, t }: ControlProps): ReactNode {
             ? t("codingWorkbench.composer.model.none")
             : t(`codingWorkbench.composer.model.setup.${setupStep}`))
         }
+        openRef={pickers?.model ?? null}
         ariaLabel={naming.name}
         menuTitle={t("codingWorkbench.composer.model.menu")}
         menuMinWidth={280}

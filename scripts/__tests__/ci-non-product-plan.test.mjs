@@ -189,7 +189,12 @@ describe("top-level non-product admission", () => {
     expect(omissions("Tests only", "workbench-journeys")).toContain(",publish,");
     const skipped = omissions("Version cut", "portable-assets");
     expect(skipped).toContain(",assemble,");
-    for (const producer of ["release-files", "stage-npm-root", "attest-npm-root"]) {
+    for (const producer of [
+      "release-files",
+      "stage-npm-root",
+      "attest-npm-root",
+      "release-packages",
+    ]) {
       expect(skipped).not.toContain(`,${producer},`);
     }
   });

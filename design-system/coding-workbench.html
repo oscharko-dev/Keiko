@@ -38,6 +38,18 @@
         border-radius: var(--radius);
         font-size: 14px;
       }
+      .wb-guidance {
+        min-width: 0;
+        overflow-wrap: anywhere;
+        color: var(--fg-muted);
+      }
+      .wb-guidance p {
+        margin: 0;
+      }
+      .wb-guidance + .wb-guidance {
+        border-top: 1px solid var(--line);
+        padding-top: var(--space-5);
+      }
       .wb-you {
         justify-self: end;
         max-width: 80%;
@@ -296,6 +308,18 @@
           <b>Run finished</b>. Starting the next run clears the previous results.
         </p>
         <p>
+          When Windows refuses to start the runtime, show the reason in the failed run.
+          <b
+            >Keiko couldn’t start the coding task on this Windows computer. Ask your IT team to
+            check whether application control allows Keiko to start OpenCode, then try again.</b
+          >
+          <span lang="de"
+            >Keiko konnte die Aufgabe auf diesem Windows-Computer nicht starten. Bitte dein IT-Team
+            zu prüfen, ob die Anwendungssteuerung Keiko erlaubt, OpenCode zu starten. Versuche es
+            danach erneut.</span
+          >
+        </p>
+        <p>
           <b>Commands run without a sandbox on Windows</b>. The model runs commands with your
           Windows account’s permissions. The mode you choose still decides when Keiko asks for
           approval.
@@ -504,6 +528,45 @@
           the files before continuing. Distinguish this from a change that never started or a write
           that Keiko restored. Only ask for a decision on an actual pending review.
         </p>
+        <h3 id="edit-refusals">When an edit cannot go ahead</h3>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          Open the step with the reason and the next action. Keep that sentence under the file name
+          when the person folds the details. Use the same secondary text in light and dark themes. A
+          blocked step alone says nothing about write access. Use only the reported reason and keep
+          the more specific preparation or read result when present.
+        </p>
+        <div class="wb-run" id="edit-examples">
+          <div class="wb-guidance">
+            <p lang="en">The file changed since the last read. Ask the agent to read it again.</p>
+            <p lang="de">
+              Die Datei hat sich seit dem Lesen geändert. Bitte den Agenten, sie erneut zu lesen.
+            </p>
+          </div>
+          <div class="wb-guidance">
+            <p lang="en">
+              No Workbench is connected for this run. Reopen this task and keep it open.
+            </p>
+            <p lang="de">
+              Für diesen Lauf ist keine Workbench verbunden. Öffne diese Aufgabe erneut und lass sie
+              geöffnet.
+            </p>
+          </div>
+          <div class="wb-guidance">
+            <p lang="en">The Workbench disconnected. Reopen this task and keep it open.</p>
+            <p lang="de">
+              Die Verbindung zur Workbench wurde getrennt. Öffne diese Aufgabe erneut und lass sie
+              geöffnet.
+            </p>
+          </div>
+          <div class="wb-guidance">
+            <p lang="en">The review queue is full. Finish the pending reviews first.</p>
+            <p lang="de">Die Warteschlange ist voll. Schließe zuerst die offenen Prüfungen ab.</p>
+          </div>
+          <div class="wb-guidance">
+            <p lang="en">Write permission was missing. Check this task's permissions.</p>
+            <p lang="de">Die Schreibfreigabe fehlte. Prüfe die Berechtigungen der Aufgabe.</p>
+          </div>
+        </div>
         <p style="color: var(--fg-muted); max-width: 66ch">
           An earlier edit can leave a temporary file that Keiko may not remove yet. The read or edit
           it holds up keeps the amber “Blocked by Keiko” label, because the person can act now. The
@@ -766,15 +829,18 @@
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           When a connected Workbench cannot read its model source or catalog, Refresh models appears
           beside the error. It rereads availability and keeps the draft for the person to start.
-          Reconnecting the browser checks each open Workbench's run status again. A failed
-          run-status read offers Retry status check in the affected window. It reads the current run
-          again without sending the task or repeating a Stop request. A recovery Retry needs a
-          current run status. Check tool calling shows progress for an explicit check and keeps the
-          draft. If Keiko cannot fully undo an edit, the first failure stops the run and asks the
-          person to review the workspace before continuing. The message explains that Keiko could
-          not safely apply an edit. A check that could not start keeps its own status. Say that
-          edits are preserved and offer a manual check if permitted. Name an operating system only
-          when the run identifies it.
+          While a run is active, Refresh status on its status line reads this window's run and
+          checks for questions even when the revision has not changed. The draft stays editable and
+          Stop stays available. A pending read holds only the refresh button. Reconnecting the
+          browser checks each open Workbench's run status again. A failed run-status read offers
+          Retry status check in the affected window. It reads the current run again without sending
+          the task or repeating a Stop request. A recovery Retry needs a current run status. Check
+          tool calling shows progress for an explicit check and keeps the draft. If Keiko cannot
+          fully undo an edit, the first failure stops the run and asks the person to review the
+          workspace before continuing. The message explains that Keiko could not safely apply an
+          edit. A check that could not start keeps its own status. Say that edits are preserved and
+          offer a manual check if permitted. Name an operating system only when the run identifies
+          it.
         </p>
         <figure class="wb-run" aria-label="Browser session check and keyboard focus">
           <figcaption>
@@ -894,10 +960,12 @@ Review the parser tests.</textarea>
           messages.html, with what happened as its title and the retry as its action. A step whose
           details were left out of the feed and cannot be read shows one quiet line with "Load
           again", as a command row does; details that are no longer held say so without a control.
-          Where the composer is too narrow for the model's name, the model button's accessible name
-          and tooltip carry it, in Chat and in the Workbench alike. With an empty list of models,
-          the model picker shows that it is unavailable and keeps keyboard focus if it was focused.
-          The first activation opens the picker once choices arrive.
+          In a short Workbench, the configuration row scrolls independently. A thin shadow marks
+          each edge with more controls beyond it, even when the system hides its scrollbars. Where
+          the composer is too narrow for the model's name, the model button's accessible name and
+          tooltip carry it, in Chat and in the Workbench alike. With an empty list of models, the
+          model picker shows that it is unavailable and keeps keyboard focus if it was focused. The
+          first activation opens the picker once choices arrive.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           Loading repository and model choices can move a menu button in the composer. If a mouse

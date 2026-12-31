@@ -17,6 +17,7 @@
 
 import { useEffect, useRef, type ReactNode, type Ref, type RefObject } from "react";
 import { useVoiceTranslate as useTranslate, type I18nTranslate } from "./voice-i18n";
+import { ComposerNotice } from "./composer/ComposerShell";
 import { Icons } from "./Icons";
 import { NATIVE_FIELDSET_STYLE } from "./native-element-styles";
 import styles from "./VoiceDictation.module.css";
@@ -123,12 +124,32 @@ export function VoiceDictationComposerStatus({
   if (error === undefined) {
     return emptyResult ? <output>{t("voice.dictation.empty")}</output> : null;
   }
-  return (
-    <p className="cmp-voice-error-text" role="alert">
+  return <DictationFeedback error={error} t={t} />;
+}
+
+function isMicrophoneSetup(reason: DictationErrorReason): boolean {
+  return reason === "permission-denied" || reason === "no-microphone" || reason === "unsupported";
+}
+
+function DictationFeedback({
+  error,
+  t,
+}: {
+  readonly error: DictationError;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  const text = (
+    <>
       {errorHeadline(error.reason, t)}
       {error.correlationId === undefined ? null : (
         <> {t("voice.dictation.error.supportId", { correlationId: error.correlationId })}</>
       )}
+    </>
+  );
+  if (isMicrophoneSetup(error.reason)) return <ComposerNotice tone="hint">{text}</ComposerNotice>;
+  return (
+    <p className="cmp-voice-error-text" role="alert">
+      {text}
     </p>
   );
 }
@@ -172,8 +193,9 @@ function errorHeadline(reason: DictationErrorReason, t: I18nTranslate): string {
     case "draft-too-long":
       return t("voice.dictation.error.draftTooLong");
     case "transcribe-failed":
-    case "capture-failed":
       return t("voice.dictation.error.failed");
+    case "capture-failed":
+      return t("voice.dictation.error.capture");
   }
 }
 
@@ -282,14 +304,10 @@ interface ErrorPreviewProps {
 }
 
 function ErrorPreview({ error, retryRef, onRetry, onDiscard, t }: ErrorPreviewProps): ReactNode {
+  const setup = isMicrophoneSetup(error.reason);
   return (
-    <div className="cmp-voice-preview cmp-voice-error" role="alert" aria-atomic="true">
-      <p className="cmp-voice-error-text">{errorHeadline(error.reason, t)}</p>
-      {error.correlationId === undefined ? null : (
-        <p className="cmp-voice-error-text">
-          {t("voice.dictation.error.supportId", { correlationId: error.correlationId })}
-        </p>
-      )}
+    <div className={setup ? "cmp-voice-preview" : "cmp-voice-preview cmp-voice-error"}>
+      <DictationFeedback error={error} t={t} />
       <div className="cmp-voice-actions">
         <button type="button" ref={retryRef} className="cmp-voice-btn" onClick={onRetry}>
           {t("common.tryAgain")}

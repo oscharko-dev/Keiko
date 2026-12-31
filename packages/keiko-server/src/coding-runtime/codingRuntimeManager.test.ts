@@ -431,6 +431,7 @@ class TestRuntimeProcessBackend implements RuntimeProcessBackend {
     const child = this.spawn(request.executable, request.args, { ...request.env }, request.cwd);
     const state: TestTreeState = { exited: false, exitCallbacks: [], waiters: [] };
     const tree: RuntimeProcessTree & { readonly child: CodingRuntimeSpawnHandle } = {
+      verificationPid: child.pid,
       treeId: `test-${String(child.pid ?? "unknown")}`,
       stdout: child.stdout,
       stderr: child.stderr,
@@ -1089,6 +1090,28 @@ describe("coding runtime manager", () => {
       ),
     ).toEqual({ ok: false, failureCode: "qualification-missing", retryable: false });
     expect(harness.children).toHaveLength(0);
+  });
+
+  it("binds the verification reader to the backend child and retires the launch observation on exit", async () => {
+    const fixture = createManagedFixture();
+    const harness = createSpawnHarness();
+    const manager = createTestCodingRuntimeManager({
+      supervisor: testSupervisor(harness.spawn),
+      processEnv: { PATH: "/usr/bin" },
+    });
+    const forget = vi.fn();
+    const track = vi.fn(() => forget);
+    const result = await manager.start({
+      ...launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      onVerificationRoot: track,
+    });
+    expect(result.ok).toBe(true);
+    const runtime = harness.children[0];
+    if (!runtime?.handle.pid) throw new Error("Missing runtime");
+    expect(track).toHaveBeenCalledWith(runtime.handle.pid);
+    expect(forget).not.toHaveBeenCalled();
+    runtime.exit(1);
+    expect(forget).toHaveBeenCalledTimes(1);
   });
 
   it("launches only the resolver-owned executable when the request supplies another path", async () => {
@@ -5370,7 +5393,8 @@ describe("coding runtime manager", () => {
         openCodeLifecycleAdapter: {
           handshake: () =>
             Promise.resolve({ ok: false as const, reason: "gateway-handshake-failed" }),
-          dispose: () => {
+          dispose: (_runId, _signal, settlement) => {
+            expect(settlement?.rootOnly).toBe(true);
             order.push("dispose");
             return true;
           },

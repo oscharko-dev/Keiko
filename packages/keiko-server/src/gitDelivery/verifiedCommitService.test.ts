@@ -1,3 +1,4 @@
+import { bindVerificationFixture } from "../test-support/nativeVerificationRuntime.js";
 import type { GitDeliveryBranchProtection } from "@oscharko-dev/keiko-contracts";
 import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "../coding-runtime/productionRuntimeWorkspaceAuthority.js";
 import { GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
@@ -1354,6 +1355,29 @@ describe("verified Code-task commit service", () => {
       release?.();
       expect(ledger.busy("second")).toBe(true);
       next?.();
+    });
+
+    it("refuses a live native check after server restart before redeeming approval", async () => {
+      const reader = service;
+      const restored = createVerifiedCommitService({
+        ...options,
+        snapshots: createCodingRuntimeSnapshotStore(db),
+        openFailures: new OpenFailedChecks(),
+      });
+      service = restored;
+      const id = await verifiedProposal();
+      const approval = await claim(id);
+      bindVerificationFixture(options.snapshots.nativeVerification, "run-1");
+      const hold = reader.reserveVerification?.(root, "native");
+      if (hold === undefined || hold === "busy") throw new Error("Missing check reservation");
+      try {
+        expect(restored.consumeApproval(id, approval)).toBeUndefined();
+        expect(await restored.execute(id, approval)).toMatchObject({ reason: "checkout-busy" });
+        expect(restored.matchesApproval(id, approval)).toBe(true);
+      } finally {
+        hold.release();
+      }
+      expect((await restored.execute(id, approval))?.status).toBe("succeeded");
     });
 
     it("blocks early redemption during proof reads and brackets proofless runs", async () => {

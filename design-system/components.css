@@ -790,11 +790,12 @@
   outline-offset: 2px;
 }
 .c-speed svg {
+  stroke-width: 1.6;
   display: block;
   overflow: visible;
 }
 .c-speed .dial {
-  stroke: var(--border-strong);
+  stroke: var(--text-secondary);
 }
 .c-speed:not([data-level]) .fill {
   opacity: 0; /* a zero-length round-capped dash would draw a dot */
@@ -1332,6 +1333,12 @@ button.c-msg-link {
 /* at work, but another sign in the same window already breathes */
 .c-live.still::after {
   display: none;
+}
+@media (forced-colors: active) {
+  .c-live::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
 }
 @keyframes c-breathe {
   50% {

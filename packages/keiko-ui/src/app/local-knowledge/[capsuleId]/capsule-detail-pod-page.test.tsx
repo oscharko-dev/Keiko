@@ -5,14 +5,18 @@
 
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   CapsuleHealth,
   KnowledgeCapsule,
   KnowledgeCapsuleId,
 } from "@oscharko-dev/keiko-contracts";
 import type { CapsuleDetail as CapsuleDetailData } from "@/lib/local-knowledge-api";
+import { WorkspaceStorageScopeContext } from "@/app/components/desktop/hooks/workspace-storage";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { CapsuleDetail, sourceTitle } from "./capsule-detail";
+
+afterEach(() => window.localStorage.removeItem("keiko.podTechnicalDetails"));
 
 const connectCapsuleSourceMock = vi.fn();
 const removeCapsuleSourceMock = vi.fn();
@@ -221,11 +225,11 @@ const INTERRUPTED_POD: CapsuleDetailData = {
   } as unknown as CapsuleHealth,
 };
 
-// Paused by the person: the server keeps the lifecycle "ready", but nothing is searchable yet.
+// Paused by the person with a previous document still searchable.
 const PAUSED_POD: CapsuleDetailData = {
   ...CONNECTED_POD,
   capsule: { ...CAPSULE, lifecycleState: "ready" } as KnowledgeCapsule,
-  health: { ...HEALTH, lifecycleState: "ready" } as CapsuleHealth,
+  health: { ...HEALTH, lifecycleState: "ready", documentCount: 1 } as CapsuleHealth,
   indexingJobs: [
     {
       id: "job-paused",
@@ -272,6 +276,18 @@ describe("CapsuleDetail — the pod page header", () => {
     expect(screen.getByRole("heading", { level: 1 }).parentElement).toContainElement(rename);
     expect(row).not.toContainElement(rename);
     expect(rename).toHaveTextContent(/^$/u);
+  });
+
+  it("keeps a processed empty folder out of chat", async () => {
+    const data = {
+      ...PAUSED_POD,
+      health: { ...PAUSED_POD.health, documentCount: 0 },
+      indexingJobs: [],
+    };
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    const chat = await screen.findByRole("button", { name: "Use in chat: Fresh Pod" });
+    expect(chat).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("pod-page-state")).not.toHaveTextContent(/^Ready/u);
   });
 
   it("makes Use in chat the primary step only while the pod is ready", async () => {
@@ -376,6 +392,7 @@ describe("CapsuleDetail — the pod page header", () => {
         health: {
           ...HEALTH,
           lifecycleState: "ready",
+          documentCount: 1,
           vectorCount: 3,
           vectorCompatible: compatible,
           ...(compatible
@@ -711,6 +728,29 @@ describe("CapsuleDetail — a single added file", () => {
 });
 
 describe("CapsuleDetail — Technical details", () => {
+  it("remembers the disclosure across visits and exposes both states", async () => {
+    const user = userEvent.setup();
+    const page = <CapsuleDetail fetchDetailImpl={() => Promise.resolve(PARTLY_READ)} />;
+    const first = render(page);
+    const summary = (await screen.findByText("Technical details")).closest("summary")!;
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    await user.click(summary);
+    await waitFor(() => expect(summary).toHaveAttribute("aria-expanded", "true"));
+    first.unmount();
+    const other = render(
+      <WorkspaceStorageScopeContext value="other">{page}</WorkspaceStorageScopeContext>,
+    );
+    expect((await screen.findByText("Technical details")).closest("details")).not.toHaveAttribute(
+      "open",
+    );
+    other.unmount();
+    render(page);
+    const restored = (await screen.findByText("Technical details")).closest("summary")!;
+    expect(restored.parentElement).toHaveAttribute("open");
+    await user.click(restored);
+    await waitFor(() => expect(restored).toHaveAttribute("aria-expanded", "false"));
+  });
+
   it("is one disclosure at the end of the page, closed by default", async () => {
     render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(PARTLY_READ)} />);
     const details = await technicalDetails();
@@ -765,6 +805,28 @@ describe("CapsuleDetail — Technical details", () => {
 });
 
 describe("CapsuleDetail — partly read and search model hints", () => {
+  it.each([
+    ["en", 1, "1 document could not be read"],
+    ["de", 1, "1 Dokument konnte nicht gelesen werden"],
+    ["de", 2, "2 Dokumente konnten nicht gelesen werden"],
+  ] as const)("names %s unreadable documents (%i)", async (locale, failedDocuments, title) => {
+    await loadLocaleMessages(locale);
+    localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const data = {
+      ...PARTLY_READ,
+      health: { ...PARTLY_READ.health, failedDocuments },
+    };
+    render(
+      <I18nProvider>
+        <CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />
+      </I18nProvider>,
+    );
+    expect((await screen.findByText(title)).closest("[data-tone]")).toHaveAttribute(
+      "data-tone",
+      "warn",
+    );
+  });
+
   it("names the documents that could not be read in an amber hint whose Try again repairs", async () => {
     const user = userEvent.setup();
     const repairCapsuleImpl = vi.fn(okAction);
@@ -778,9 +840,11 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     const hint = title.closest("[data-tone]");
     // Attention, not an error: amber, never an alert.
     expect(hint).toHaveAttribute("data-tone", "warn");
-    expect(hint).not.toHaveAttribute("role", "alert");
+    expect(hint).toHaveAttribute("role", "note");
 
-    await user.click(within(hint as HTMLElement).getByRole("button", { name: "Try again" }));
+    const retry = within(hint as HTMLElement).getByRole("button", { name: "Try again" });
+    expect(retry).toHaveAttribute("data-variant", "default");
+    await user.click(retry);
     const dialog = screen.getByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: /repair/i }));
     await waitFor(() => expect(repairCapsuleImpl).toHaveBeenCalledExactlyOnceWith(ID));
@@ -843,7 +907,12 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     const data: CapsuleDetailData = {
       ...MODEL_CHANGED_UNDER_RUN,
       capsule: { ...CAPSULE, lifecycleState: "ready" } as KnowledgeCapsule,
-      health: { ...HEALTH, lifecycleState: "ready", failedDocuments: 0 } as CapsuleHealth,
+      health: {
+        ...HEALTH,
+        lifecycleState: "ready",
+        documentCount: 1,
+        failedDocuments: 0,
+      } as CapsuleHealth,
     };
     render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
     const title = await screen.findByText("The search model changed during processing");
@@ -913,9 +982,12 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     const red = [...container.querySelectorAll('[data-tone="danger"]')].map(
       (element) => element.className,
     );
-    // The card of indexed documents, the card of missing vectors, the vector coverage and the
-    // index notice.
-    expect(red).toHaveLength(4);
+    // Missing vectors, vector coverage and the index notice still flag the failure.
+    expect(red).toHaveLength(3);
+    expect(screen.getByText("Processed documents").closest(".lkd-metric-card")).toHaveAttribute(
+      "data-tone",
+      "warn",
+    );
   });
 
   it("counts restored documents as not processed in Technical details too", async () => {

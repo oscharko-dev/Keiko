@@ -17,7 +17,12 @@ import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js"
 // observed descendants matched by process id and creation time. The run's
 // evidence names the missing guard; the probe below is the one place that decides it.
 
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import {
+  execFile,
+  spawn,
+  spawnSync,
+  type ChildProcessWithoutNullStreams,
+} from "node:child_process";
 import { dirname } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
@@ -195,6 +200,10 @@ interface BeforeStopSnapshot {
 }
 
 export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
+  public get verificationPid(): number | undefined {
+    return this.child.pid;
+  }
+
   public readonly treeId: string;
   public readonly stdin: Writable;
   public readonly stdout: Readable;
@@ -659,6 +668,36 @@ function knownParents(
     if (createdAt !== undefined) parents.set(root, createdAt);
   }
   return parents;
+}
+
+export function readWindowsBootSession(): string | undefined {
+  const root = resolveWindowsSystemDirectory();
+  // The trusted system start record survives wall-clock corrections during a boot. Only
+  // its numeric identity and UTC ticks leave the fixed query. No event body is requested.
+  const program = [
+    "$PSModuleAutoLoadingPreference = 'None'",
+    "$ErrorActionPreference = 'Stop'",
+    String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Diagnostics\Microsoft.PowerShell.Diagnostics.psd1"`,
+    "$filter = @{ LogName='System'; ProviderName='Microsoft-Windows-Kernel-General'; Id=12 }",
+    String.raw`$start = Microsoft.PowerShell.Diagnostics\Get-WinEvent -FilterHashtable $filter -MaxEvents 1`,
+    "if ($start.Id -eq 12 -and $start.ProviderName -eq 'Microsoft-Windows-Kernel-General') {",
+    "[string]$start.RecordId + '/' + [string]$start.TimeCreated.ToUniversalTime().Ticks }",
+  ].join("\n");
+  const result = spawnSync(
+    resolveWindowsPowerShellExecutable(),
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-Command", program],
+    {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 3000,
+      maxBuffer: 1024,
+      cwd: root,
+      env: { SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2) },
+    },
+  );
+  if (result.status !== 0) return undefined;
+  const stamp = result.stdout.trim();
+  return /^[1-9]\d{0,19}\/[1-9]\d{17,18}$/u.test(stamp) ? stamp : undefined;
 }
 
 function startProcessTableReader(

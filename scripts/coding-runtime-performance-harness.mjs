@@ -1,3 +1,4 @@
+import { requireNormalPriority } from "./lib/measurement-host.mjs";
 import { Buffer } from "node:buffer";
 // Native #2952 performance fixture. Only the provider response is controlled; discovery,
 // authority, managed Git, native supervisor, readiness handshake and mounted HTTP are production.
@@ -453,6 +454,7 @@ async function close(context) {
 }
 
 export async function measureCodingRuntimeSample() {
+  requireNormalPriority();
   const modules = await runtimeModules();
   const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-coding-perf-")));
   const observed = { calls: 0, chunks: 0, chars: 0, firstYieldAt: 0 };

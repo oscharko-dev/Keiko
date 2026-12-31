@@ -649,6 +649,31 @@ function refusePublished(
 }
 
 // The person is told that Keiko kept the old file, so no later start may remove it.
+it("revokes the original proof again after the outer refusal commit rolls back", () => {
+  const made = fixture("record");
+  made.resume();
+  const exec = made.db.exec.bind(made.db);
+  const failure = new Error("outer commit refused");
+  const spy = vi.spyOn(made.db, "exec").mockImplementation((sql) => {
+    if (sql === "COMMIT" && readFileSync(made.target, "utf8") === "new\n") {
+      spy.mockRestore();
+      throw failure;
+    }
+    exec(sql);
+  });
+  const report = vi.fn<CleanupReporter>();
+  try {
+    refusePublished(made, made.store, report);
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ storeFailureCount: 1 }), failure);
+  } finally {
+    spy.mockRestore();
+  }
+  writer.resumeWindowsPatchCleanup(made.store, () => true, made.report);
+  expect(retained(made.root).map((name) => readFileSync(join(made.root, name), "utf8"))).toContain(
+    "old\n",
+  );
+});
+
 it("never removes the original of a publication that was refused", () => {
   const made = fixture("record");
   made.resume();

@@ -853,28 +853,3 @@ export function localizedWindowConfigFields(
 ): readonly LocalizedConfigField[] {
   return (WIN_TYPES[type].config ?? []).map((field) => localizedConfigField(t, field));
 }
-
-// Wave 5 palette ordering. Cards first, then tools.
-export const TYPE_ORDER: readonly WindowType[] = [
-  "chat",
-  "chatHistory",
-  "codingHistory",
-  "memoria",
-  "connector",
-  "localKnowledge",
-  "integ",
-  "problems",
-  "figma",
-  "figmaJson",
-  "files",
-  "editor",
-  "governedGit",
-  "governedPullRequest",
-  "quality",
-  "promptEnhancer",
-  "relationships",
-  "inspector",
-  "activity",
-  "settings",
-  "workspaceTrust",
-];

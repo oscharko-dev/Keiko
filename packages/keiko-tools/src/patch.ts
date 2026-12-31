@@ -1437,6 +1437,46 @@ function publicationSkipped(deps: ApplyDeps): never {
   return notifyRollback(error, "not-written", deps.onRollback);
 }
 
+// After verification, a temporary cleanup error cannot refuse publication or revoke the proof needed
+// for durable cleanup. It is reported where it happens and counted once publication has settled.
+function releasePublishedTemps(
+  release: () => void,
+  reportStoreFailure: ReturnType<typeof storeFailureReporter>,
+): { readonly reportFailed: boolean } | undefined {
+  try {
+    release();
+    return undefined;
+  } catch (cause) {
+    return { reportFailed: reportStoreFailure(cause)?.reportFailed === true };
+  }
+}
+
+function finishWindowsPublication(
+  result: PatchApplyResult | undefined,
+  releaseFailure: { readonly reportFailed: boolean } | undefined,
+  deps: ApplyDeps,
+): PatchApplyResult {
+  if (result === undefined) return publicationSkipped(deps);
+  if (releaseFailure === undefined) return result;
+  const previous = result.cleanup ?? { pendingCount: 0, storeFailureCount: 0, recoveredCount: 0 };
+  const cleanup = { ...previous, storeFailureCount: previous.storeFailureCount + 1 };
+  return {
+    ...result,
+    cleanup: releaseFailure.reportFailed ? { ...cleanup, reportFailed: true } : cleanup,
+  };
+}
+
+function temporaryRelease(
+  temps: DisposableStack,
+  records: Parameters<typeof forgetAbsentReservations>[0],
+  store: Parameters<typeof forgetAbsentReservations>[1],
+): () => void {
+  return (): void => {
+    temps.dispose();
+    forgetAbsentReservations(records, store);
+  };
+}
+
 function publishWindowsPatch(
   local: ReturnType<typeof createContainedNodeWorkspaceWriter> | undefined,
   plans: readonly PlannedWrite[],
@@ -1450,6 +1490,7 @@ function publishWindowsPatch(
   using temps = new DisposableStack();
   let result: PatchApplyResult | undefined;
   const publication = { started: false };
+  let releaseFailure: { readonly reportFailed: boolean } | undefined;
   try {
     const records = local.prepareWindows(plans, requireEffect, temps, deps.onCleanup, retain);
     requireEffect();
@@ -1458,10 +1499,7 @@ function publishWindowsPatch(
         records,
         (afterDurableCommit) => {
           publication.started = true;
-          const releaseTemps = (): void => {
-            temps.dispose();
-            forgetAbsentReservations(records, store);
-          };
+          const releaseTemps = temporaryRelease(temps, records, store);
           try {
             result = publish((finish) => {
               afterDurableCommit(() => {
@@ -1471,7 +1509,10 @@ function publishWindowsPatch(
           } catch (error) {
             preservePublicationFailure(error, releaseTemps, deps.onCleanup);
           }
-          releaseTemps();
+          releaseFailure = releasePublishedTemps(
+            releaseTemps,
+            storeFailureReporter(deps.onCleanup),
+          );
         },
         storeFailureReporter(deps.onCleanup),
       );
@@ -1480,11 +1521,11 @@ function publishWindowsPatch(
       throw error;
     }
   } catch (error) {
-    if (result !== undefined) return cleanupWarning(result, error, deps.onCleanup);
-    if (publication.started) throw error;
-    return notifyRollback(error, "not-written", deps.onRollback);
+    if (result !== undefined) result = cleanupWarning(result, error, deps.onCleanup);
+    else if (publication.started) throw error;
+    else return notifyRollback(error, "not-written", deps.onRollback);
   }
-  return result ?? publicationSkipped(deps);
+  return finishWindowsPublication(result, releaseFailure, deps);
 }
 
 interface DirectoryRollback {

@@ -101,7 +101,7 @@ function contentRefusal(input, check, proof) {
   if (statement.definition !== releaseDefinition(check, input.read))
     return "another definition or workflow inputs";
   if (check.product === "staged-root" && statement.productSha256 !== input.productSha256)
-    return "staged npm package digest differs";
+    return "staged npm package digest differs. Earlier evidence is invalid for these bytes. Repeat Mac qualification and signing on the current archive.";
   const receiptIssue =
     check.purpose === "fresh-npm-runtime" ? receiptRefusal(statement) : undefined;
   return (

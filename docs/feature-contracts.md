@@ -207,6 +207,14 @@ reason never stored or sent as a failure code. Stop is never queued behind anoth
 wait of the one in flight (no alert, no failure) and drops those still waiting, and stays enabled
 while another mutation is pending. Closed values and one duration only.
 
+When a stored model connection has no API key at server startup, Keiko keeps the usable
+providers and withholds the affected model and its credential aliases. Settings > Models names
+them in one setup hint and explains how to restore the key and restart. Discovery cannot claim
+their IDs. A partial gateway is read-only on disk, and a missing central embedding model suspends
+search with that model until recovery. The file still has to pass structural validation. Setup and
+provisioning require all credentials. The Activity Log records the partial load under
+`gateway.config.load` with the `source-skipped` outcome and no model names.
+
 Keiko lists every model a gateway offers through metadata requests, which cost nothing, and sends
 an inference request only to a model a person activated (#4351, owner decision 2026-11-13; manual
 activation, product decision 2026-11-16): a check loads the model, which on a shared gateway evicts

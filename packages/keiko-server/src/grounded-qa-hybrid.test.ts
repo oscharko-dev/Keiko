@@ -4355,6 +4355,7 @@ const REPLACEMENT_WITNESS = "Replacement witness";
 async function seedCutoverPods(
   knowledgeStore: KnowledgeStore,
   count: number,
+  identity: EmbeddingModelIdentity = CUTOVER_OLD,
 ): Promise<readonly KnowledgeCapsuleId[]> {
   const ids: KnowledgeCapsuleId[] = [];
   for (let index = 0; index < count; index += 1) {
@@ -4364,7 +4365,7 @@ async function seedCutoverPods(
       displayName: label,
       ...seedIds(label),
       documentId: `doc-handover-${String(index)}`,
-      identity: CUTOVER_OLD,
+      identity,
       text: `The handover policy is documented. ${witness} ${String(index + 1)}.`,
       chunkingOptions: { maxTokens: 128, minTokens: 0, overlapTokens: 0 },
     });
@@ -4551,6 +4552,52 @@ function fixtureGroundedResponse(modelId: string, content: string): NormalizedRe
     },
   };
 }
+
+it.each([false, true])(
+  "ranks the editor retrieval route over more than eight passages (withdrawn: %s)",
+  async (withdrawn) => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    try {
+      const active: EmbeddingModelIdentity = { ...CUTOVER_OLD, normalization: "l2" };
+      adoptActiveCentralEmbedding(knowledgeStore, active);
+      const pods = await seedCutoverPods(knowledgeStore, 10, active);
+      const set = createCapsuleSet(knowledgeStore, {
+        id: "editor-ranking-set" as CapsuleSetId,
+        displayName: "Editor Set",
+        tags: [],
+        capsuleIds: pods,
+      });
+      const rank = vi.fn<NonNullable<UiHandlerDeps["rerankRequest"]>>((request) => {
+        const first = pods[0];
+        if (withdrawn && first !== undefined) updateCapsuleState(knowledgeStore, first, "stale");
+        return Promise.resolve(
+          successfulRerank(request.documents.map((_, index) => index).reverse()),
+        );
+      });
+      const result = await retrieveEditorLocalKnowledge(
+        {
+          ...cutoverDeps(rank),
+          redactor: (value: unknown): unknown =>
+            typeof value === "string" ? value.replaceAll("PRIVATE_EDITOR_TERM", "") : value,
+        },
+        knowledgeStore,
+        { kind: "capsule-set", capsuleSetId: set.id, connectedAtMs: NOW },
+        `${CUTOVER_QUESTION} PRIVATE_EDITOR_TERM`,
+        new AbortController().signal,
+        "editor-ranking",
+      );
+      expect(result.kind).toBe(withdrawn ? "not-ready" : "ok");
+      expect(rank).toHaveBeenCalledOnce();
+      expect(rank.mock.calls[0]?.[0].documents.length).toBeGreaterThan(8);
+      expect(rank.mock.calls[0]?.[0].query.trim()).toBe(CUTOVER_QUESTION);
+      if (result.kind === "ok") expect(result.references[0]?.capsuleId).toBe(pods.at(-1));
+    } finally {
+      knowledgeStore.close();
+    }
+  },
+);
 
 it.each(["local-knowledge/retrieve", "context"] as const)(
   "withholds editor evidence when retrieval spans a cutover for %s",

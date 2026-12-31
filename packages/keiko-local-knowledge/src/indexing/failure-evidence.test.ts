@@ -22,7 +22,7 @@ import type { KnowledgeStore } from "../store.js";
 
 import { deterministicVector, happyAdapter } from "./_support.js";
 import { INTERNAL_FAILURE_LIMIT, runIndexingJob } from "./orchestrator.js";
-import type { IndexingOptions } from "./types.js";
+import { IndexingError, type IndexingOptions } from "./types.js";
 
 const ROOT = "/srv/evidence";
 const POD = "cap-evidence" as KnowledgeCapsuleId;
@@ -396,6 +396,29 @@ describe("a folder that cannot be walked", () => {
 });
 
 describe("a job that is closed", () => {
+  it("keeps a typed failure code without storing its message when the iterator throws", async () => {
+    const iterator = run()[Symbol.asyncIterator]();
+    expect((await iterator.next()).value).toMatchObject({ kind: "job-started" });
+    const error = new IndexingError("PERSISTENCE_FAILED", SECRET);
+    await expect(iterator.throw?.(error)).rejects.toBe(error);
+    const row = store._internal.db
+      .prepare("SELECT status, last_error_code, last_error_message FROM indexing_jobs")
+      .get();
+    expect(row).toMatchObject({ status: "failed", last_error_code: error.code });
+    expect(row?.last_error_message).not.toContain(SECRET);
+    expect(stored("indexing.job.finished").failureKind).toBe(error.code);
+    expectEvidence("indexing.job.finished");
+  });
+
+  it("rejects a forged code even on a typed failure", async () => {
+    const iterator = run()[Symbol.asyncIterator]();
+    await iterator.next();
+    const error = new IndexingError("PERSISTENCE_FAILED", SECRET);
+    Object.defineProperty(error, "code", { value: "UNREGISTERED_FAILURE" });
+    await expect(iterator.throw?.(error)).rejects.toBe(error);
+    expect(stored("indexing.job.finished").failureKind).toBe("INDEXING_INTERNAL_ERROR");
+  });
+
   it("names the throw that ended it", async () => {
     store._internal.db.exec(
       "CREATE TRIGGER refuse BEFORE UPDATE OF total_documents ON indexing_jobs " +

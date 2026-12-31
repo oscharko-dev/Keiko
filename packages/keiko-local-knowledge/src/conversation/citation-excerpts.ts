@@ -120,11 +120,12 @@ function readPassageInView(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   citation: CitationReference,
-): { readonly passage: string; readonly view: string } | undefined {
+): { readonly passage: string; readonly view: string; readonly offset: number } | undefined {
   const { characterStart: start, characterEnd: end } = citation;
   if (start === undefined || end === undefined) {
     const view = readDocumentText(store, capsuleId, citation);
-    return view === undefined ? undefined : { passage: view.slice(start ?? 0, end), view };
+    const offset = start ?? 0;
+    return view === undefined ? undefined : { passage: view.slice(offset, end), view, offset };
   }
   const range = readDocumentTextRange(
     store._internal.db,
@@ -139,7 +140,11 @@ function readPassageInView(
   const boundary = end - range.from;
   const last = range.text.codePointAt(boundary - 1) ?? 0;
   const safeEnd = last > 0xffff ? boundary - 1 : boundary;
-  return { passage: range.text.slice(start - range.from, safeEnd), view: range.text };
+  return {
+    passage: range.text.slice(start - range.from, safeEnd),
+    view: range.text,
+    offset: start - range.from,
+  };
 }
 
 // The cut that made a passage may have split a credential into halves no rule recognises. Such a
@@ -149,13 +154,29 @@ function readWholePassage(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   citation: CitationReference,
-  secrets: readonly string[],
+  redact: ExcerptRedactor,
 ): string | undefined {
   const read = readPassageInView(store, capsuleId, citation);
   if (read === undefined) return undefined;
+  const secrets = redact.secrets ?? [];
   const alone = withoutCredentials(read.passage, secrets);
   const held = heldPart(alone, withoutCredentials(read.view, secrets));
-  return held === alone ? stripUnsafeFormatChars(read.passage) : held;
+  const passage = held === alone ? stripUnsafeFormatChars(read.passage) : held;
+  // A deployment rule can depend on a label just outside the citation. Keep the floor check
+  // independent: the policy sees the original context even when a credential crossed an edge.
+  const context = stripUnsafeFormatChars(read.view);
+  const projected = redact(context);
+  // A full-view citation already has its policy projection. A second call may see a later policy.
+  if (read.offset === 0 && read.passage === read.view && passage === context) return projected;
+  const candidate = redact(passage);
+  if (!projected.includes(candidate)) return heldPart(candidate, projected);
+  // A repeated word elsewhere in the context does not prove that this occurrence survived.
+  // If independent masking cannot establish its location, withhold the ambiguous match.
+  if (read.view.indexOf(candidate) !== read.view.lastIndexOf(candidate)) {
+    const prefix = redact(stripUnsafeFormatChars(read.view.slice(0, read.offset)));
+    if (!projected.startsWith(prefix + candidate)) return "";
+  }
+  return candidate;
 }
 
 /**
@@ -180,6 +201,6 @@ export function readCappedRedactedCitationExcerpt(
   maxChars = KNOWLEDGE_PASSAGE_MAX_CHARS,
 ): CappedExcerpt {
   if (hasPendingWithdrawal(store._internal.db, capsuleId, true)) return MISSING_EXCERPT;
-  const passage = readWholePassage(store, capsuleId, citation, redact.secrets ?? []);
-  return passage === undefined ? MISSING_EXCERPT : capExcerpt(redact(passage), maxChars);
+  const passage = readWholePassage(store, capsuleId, citation, redact);
+  return passage === undefined ? MISSING_EXCERPT : capExcerpt(passage, maxChars);
 }

@@ -79,10 +79,12 @@ evidence, type errors and SonarJS findings. Where Docker runs it also runs `gate
 so a finding on any line of a changed file is red, an old one included. It lints the parts of the repository lint
 the change grows (the ones owning its files, and the root part) and is red above 95 % of their memory budget.
 A machine without Docker or with less than 14 GiB of memory ends incomplete (exit status 3), never green.
+The package and interface tests measure as the coverage jobs do, a changed script is measured by the
+tests that import it, and new code below 85 % is red, a renamed file counted as new.
 `keiko-ui`'s own lint is not among them. `-- --list` shows what it runs and what it leaves out, with the
 reason. A command added to a step of a Linux job is included without a change here when its name says that it
 is a check: `npm run check:…`, `verify:…`, `typecheck`, `format:check` or `node scripts/check-…`. Commands of
-macOS and Windows jobs and of repository actions are not read. Coverage, package surface, the latency
+macOS and Windows jobs and of repository actions are not read. The repository's coverage floors, package surface, the latency
 and scale checks and checks that need a token stay out; `-- --list` names each. The context quality check
 holds time limits of its own, so it runs with nothing beside it. The secret scan is the job
 `secret-scan` of `ci.yml`: the same Gitleaks release, `.gitleaks.toml` and both scans, over the branch's
@@ -99,7 +101,8 @@ leaves them stale without anything looking stale. It asks that repository for th
 The release-only checks (`check-release-pr-evidence.mjs`) run here with the branch's base, so a release
 cut whose committed performance evidence fails them is red before the push (on other branches they
 warn); the evidence itself is renewed on its reference environment
-([`perf-evidence.md`](perf-evidence.md)). It runs in two stages: first what has turned pull requests red,
+([`perf-evidence.md`](perf-evidence.md)). The performance evidence gates, which CI runs on `dev` only,
+run here with the branch's base: a change that touched a measurement and left its evidence stale is red. It runs in two stages: first what has turned pull requests red,
 then the slow checks that have not (formatting, the supply chain, the native type check).
 After the first stage it says what is red and what is still unchecked.
 

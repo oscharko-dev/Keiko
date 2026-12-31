@@ -470,6 +470,18 @@ async function refreshConnectorLists(): Promise<void> {
   });
 }
 
+it("announces the processing count in German", async () => {
+  window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+  render(
+    <I18nProvider>
+      <ConnectorGraph
+        fetchCapsulesImpl={fetchWith([makeCapsule({ lifecycleState: "indexing" })])}
+      />
+    </I18nProvider>,
+  );
+  await waitFor(() => expect(podSummary()).toBe("1 Knowledge Pod, 1 wird eingelesen"));
+});
+
 /** The overview's one summary for screen readers. */
 function podSummary(): string | null | undefined {
   return screen
@@ -884,8 +896,24 @@ describe("ConnectorGraph — with capsules", () => {
       expect(screen.getByText("Reloaded Pod")).toBeVisible();
     } finally {
       view.unmount();
+      // Let jsdom finish the focus update queued by unmount before dropping the polling clock.
+      await vi.advanceTimersToNextTimerAsync();
       visibility.mockRestore();
       vi.useRealTimers();
+    }
+  });
+
+  it("moves focus from Settings to a Pod overview already on screen", async () => {
+    render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} />);
+    const overview = await screen.findByRole("heading", { level: 1, name: "Knowledge Pods" });
+    const settings = document.createElement("button");
+    document.body.append(settings);
+    try {
+      settings.focus();
+      requestOverview();
+      expect(overview).toHaveFocus();
+    } finally {
+      settings.remove();
     }
   });
 
@@ -1877,6 +1905,7 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     await user.type(within(dialog).getByLabelText(/pod display name/i), "   ");
     await user.click(within(dialog).getByRole("button", { name: /^create Knowledge Pod$/i }));
     expect(within(dialog).getByRole("alert")).toHaveTextContent("Pod display name is required.");
+    expect(within(dialog).getByRole("alert")).toHaveAttribute("data-tone", "warn");
     expect(createCapsuleImpl).not.toHaveBeenCalled();
   });
 
@@ -2230,6 +2259,8 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
       expect(fetchCapsulesImpl).toHaveBeenCalledTimes(2);
     } finally {
       view.unmount();
+      // Let jsdom finish the focus update queued by unmount before dropping the polling clock.
+      await vi.advanceTimersToNextTimerAsync();
       visibility.mockRestore();
       vi.useRealTimers();
     }
@@ -2708,6 +2739,15 @@ describe("ConnectorGraph — drag handle keyboard semantics (GEN-UI-KEYBOARD-004
       name: "Drag Knowledge Pod Set Set Handle to the workspace",
     });
     expect(handle).toHaveAttribute("tabindex", "-1");
+    const user = userEvent.setup();
+    handle.focus();
+    expect(handle).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: /Use in chat.*Set Handle/u })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Delete Set Handle" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "More for Set Handle" })).toHaveFocus();
   });
 });
 
@@ -3149,6 +3189,15 @@ describe("ConnectorGraph — responsive layout (AUDIT-E1821-004)", () => {
     );
     const lkPageBlock = /\.lk-page\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
     const mcDialogBlock = /\.mc-dialog\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
+    const detailCss = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "capsule-detail.module.css"),
+      "utf8",
+    );
+    const pageRules = detailCss.match(/\.detailPage\s*\{[^}]*\}/gu);
+    expect(pageRules).toBeDefined();
+    for (const rule of pageRules ?? []) {
+      expect(rule).not.toMatch(/(?:max-width|padding-inline):/u);
+    }
     expect(lkPageBlock).toMatch(/width:\s*100%/);
     expect(mcDialogBlock).toMatch(/width:\s*min\(/);
   });

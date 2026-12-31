@@ -302,6 +302,14 @@ function useConnectOne(
   };
 }
 
+// One file source can cover several picked files. A folder still counts as a single pick.
+function pickedCount(scopes: readonly ConnectCapsuleSourceScope[]): number {
+  return scopes.reduce(
+    (count, scope) => count + (scope.kind === "files" ? scope.files.length : 1),
+    0,
+  );
+}
+
 type RunConnect = (
   pending: Omit<PendingBroadFolder, "confirmation">,
   confirmFirst: boolean,
@@ -333,7 +341,17 @@ function useRunConnect(
       }
       state.reset();
     } catch (error) {
-      state.setError(formatError(error, t));
+      const reason = formatError(error, t);
+      const count = pickedCount(added);
+      state.setError(
+        count === 0
+          ? reason
+          : t("localKnowledge.add.partial", {
+              count,
+              total: pickedCount(pending.added) + pickedCount(pending.remaining),
+              reason,
+            }),
+      );
     } finally {
       state.setBusy(false);
     }

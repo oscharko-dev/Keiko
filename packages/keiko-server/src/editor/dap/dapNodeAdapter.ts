@@ -1,3 +1,4 @@
+import { prepareTempDirectory } from "@oscharko-dev/keiko-security";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { DebugProcessErrorCode } from "@oscharko-dev/keiko-contracts";
@@ -54,7 +55,11 @@ const CAPSULE_RUNTIME_PATH = "/opt/keiko-runtime";
 function createDebugRuntimeDirectory(): DapEphemeralDirectory & { readonly root: string } {
   // The POSIX socket pathname must remain within the strict 100-byte endpoint ceiling.
   const parent = realpathSync("/tmp");
-  const root = realpathSync(mkdtempSync(join(parent, "keiko-debug-root-")));
+  return prepareTempDirectory("keiko-debug-root-", initializeDebugRuntime, parent);
+}
+
+function initializeDebugRuntime(made: string): DapEphemeralDirectory & { readonly root: string } {
+  const root = realpathSync(made);
   chmodSync(root, 0o700);
   const stat = lstatSync(root);
   const qualified =
@@ -64,7 +69,6 @@ function createDebugRuntimeDirectory(): DapEphemeralDirectory & { readonly root:
     (stat.mode & 0o777) === 0o700 &&
     realpathSync(root) === root;
   if (!qualified) {
-    rmSync(root, { recursive: true, force: true });
     throw new DapAdapterPreflightError();
   }
   const path = mkdtempSync(join(root, "session-"));

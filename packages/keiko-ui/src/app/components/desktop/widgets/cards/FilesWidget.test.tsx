@@ -807,13 +807,14 @@ describe("FilesWidget", () => {
       reason: "timeout",
     });
     render(<FilesWidget root="/diff-repo" />);
-    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+    const notice = await screen.findByText("Git took too long, so Keiko stopped.");
+    expect(notice).toHaveStyle({ whiteSpace: "normal", overflowWrap: "anywhere" });
     await userEvent.click(screen.getByRole("button", { name: /^Retry: / }));
     expect(await findDiffButton("first.ts")).toBeInTheDocument();
   });
 
   it.each(["timeout", "git-error"] as const)(
-    "shows loading while a failed (%s) Git status is read again",
+    "keeps the failed (%s) Git status in place during a focus refresh",
     async (reason) => {
       mockDiffFiles();
       let answer: (status: GitRepositoryStatusResponse) => void = () => undefined;
@@ -839,8 +840,9 @@ describe("FilesWidget", () => {
 
       window.dispatchEvent(new Event("focus"));
 
-      expect(await screen.findByText("Git status loading")).toBeInTheDocument();
-      expect(screen.queryByText(failed)).toBeNull();
+      await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
+      expect(await screen.findByText(failed)).toBeInTheDocument();
+      expect(screen.queryByText("Git status loading")).toBeNull();
       await act(async () => {
         answer(availableGitStatus([]));
         await Promise.resolve();
@@ -4237,23 +4239,31 @@ describe("FilesWidget file operations", () => {
 // an adversarial "run of separators + one other character" input. They now share
 // trimTrailingSeparators, a plain backward scan with no backtracking.
 describe("FilesWidget path helpers (S8786 regex-safety)", () => {
-  it("stays fast on an adversarial separator run that never reaches a trailing match", () => {
+  it("stops each suffix scan at the last character without matching the separator run", () => {
     const { trimTrailingSeparators, parentDir, parentRelativePath, displayPath } =
       filesWidgetTestInternals;
-    // 20,000 separators followed by a non-separator character: the old `+$` regex would explore
-    // every (start position × backtrack length) pair — O(n^2) — because it can never match.
-    const adversarial = `${"/".repeat(20_000)}x`;
-
-    const start = Date.now();
-    const trimmed = trimTrailingSeparators(adversarial, "/\\");
-    parentDir(adversarial);
-    parentRelativePath(adversarial);
-    displayPath(adversarial, "src/index.ts");
-    const elapsed = Date.now() - start;
-
-    expect(trimmed).toBe(adversarial); // nothing trailing to strip
-    // A measured duration is judged only where wall-clock budgets are enforced (ADR-0139 D1).
-    if (process.env.KEIKO_ENFORCE_WALL_CLOCK_BUDGETS === "1") expect(elapsed).toBeLessThan(1000);
+    const run = "/".repeat(20_000);
+    const path = `${run}x`;
+    const reads = vi.spyOn(String.prototype, "charAt");
+    const matches = vi.spyOn(RegExp.prototype, "exec");
+    try {
+      const trimmed = trimTrailingSeparators(path, "/\\");
+      const parent = parentDir(path);
+      const relative = parentRelativePath(path);
+      const display = displayPath(path, "src/index.ts");
+      // Each helper inspects the final x once. The Windows drive check may match the parent.
+      const offsets = reads.mock.calls.map(([index]) => index);
+      const matchedPath = matches.mock.calls.some(([input]) => input === path);
+      expect(matchedPath).toBe(false);
+      expect(offsets).toEqual([run.length, run.length, run.length, run.length]);
+      expect(trimmed).toBe(path);
+      expect(parent).toBe(run.slice(1));
+      expect(relative).toBe(parent);
+      expect(display).toBe(`${path}/src/index.ts`);
+    } finally {
+      matches.mockRestore();
+      reads.mockRestore();
+    }
   });
 
   it("trims trailing separators the same way the original regexes did", () => {

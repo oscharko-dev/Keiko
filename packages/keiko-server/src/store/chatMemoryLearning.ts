@@ -75,6 +75,8 @@ export interface ChatMemoryLearningStore {
     mark: MemoryLearningMark,
     use?: MemoryLearningUse,
   ) => boolean;
+  /** Changes with local writes and with commits from another connection. */
+  readonly learningRevision: () => string;
   /**
    * The pending erasures written after this position, in Chat order. Returns at most `limit` rows;
    * a caller that receives `limit` rows cannot tell that none follow.
@@ -402,6 +404,18 @@ function lazyStatement(db: DatabaseSync, sql: string): () => StatementSync {
   return () => (statement ??= db.prepare(sql));
 }
 
+function revisionReader(db: DatabaseSync): () => string {
+  const revision = lazyStatement(
+    db,
+    "SELECT total_changes() || ':' || data_version AS revision FROM pragma_data_version",
+  );
+  return (): string => {
+    const current = revision().get()?.revision;
+    if (typeof current !== "string") throw new Error("Cannot read the chat learning revision.");
+    return current;
+  };
+}
+
 function pendingChatReader(db: DatabaseSync): () => StatementSync {
   let pendingChats: StatementSync | undefined;
   let pendingChatSeeks: StatementSync | undefined;
@@ -433,6 +447,7 @@ export function createChatMemoryLearningStore(db: DatabaseSync): ChatMemoryLearn
   const pendingChatsStatement = pendingChatReader(db);
   return {
     markMessage: (messageId, mark, use) => markLearningSource(db, messageId, mark, use),
+    learningRevision: revisionReader(db),
     listPendingErasures: (chatId, after, limit): readonly PendingLearningErasure[] =>
       listPendingErasures(pendingErasures(), chatId, after, limit),
     mayStillLearn: (messageId) => learnable().get(messageId) !== undefined,

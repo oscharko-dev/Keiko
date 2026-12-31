@@ -24,6 +24,40 @@
     <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="file-types.css" />
     <style>
+      .c-rail:has([data-launcher]) {
+        gap: var(--space-5);
+      }
+      .c-rail [data-launcher] {
+        position: relative;
+        background: transparent;
+      }
+      .c-rail [data-launcher="full"] {
+        cursor: default;
+        margin-block-start: calc(var(--space-6) - var(--space-5));
+      }
+      .c-rail [data-launcher]:not([data-launcher="idle"]) {
+        border-color: var(--action-primary);
+      }
+      .c-rail [data-launcher] > span:last-child:not([hidden]) {
+        position: absolute;
+        inset: -6px -5px auto auto;
+        width: 18px;
+        border-radius: 50%;
+        font: 600 11px/16px var(--font-ui);
+        color: var(--text-on-accent);
+        background: var(--action-primary);
+        border: 1px solid currentColor;
+        box-shadow: 0 0 0 2px var(--nav-surface);
+      }
+      .c-rail [data-launcher="full"] > span:last-child {
+        color: var(--feedback-warning);
+        background: var(--nav-surface);
+      }
+      @media (forced-colors: active) {
+        .c-rail [data-launcher]:not([data-launcher="idle"]) {
+          border-style: dashed;
+        }
+      }
       .sp-tiles {
         display: grid;
         grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -31,6 +65,9 @@
       }
       .sp-tile {
         display: grid;
+        grid-template-rows: 64px 30px auto auto;
+        align-items: center;
+        align-content: start;
         justify-items: center;
         gap: 10px;
         padding: 18px 12px 16px;
@@ -74,11 +111,21 @@
         min-width: 0;
       }
       .sp-stage {
-        padding: 150px 18px 18px;
+        padding: var(--space-7);
         border: 1px solid var(--line);
         border-radius: var(--radius);
         background: var(--card);
         box-shadow: var(--shadow-card);
+      }
+      .sp-model-speed {
+        display: flex;
+        align-items: center;
+        gap: var(--space-4);
+        min-inline-size: 0;
+        max-inline-size: 100%;
+      }
+      .sp-model-speed .cmpModelChip {
+        min-inline-size: 0;
       }
       .sp-comp {
         padding: 12px 12px 10px;
@@ -501,8 +548,28 @@
         <div class="card demo-card">
           <div style="display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start">
             <div class="c-rail">
-              <button class="c-rail-new" aria-label="New">
+              <button class="c-rail-new" data-launcher="idle" data-count="0" aria-label="New chat">
                 <span class="ico" data-licon="compose" data-size="20"></span>
+                <span hidden></span>
+              </button>
+              <button
+                class="c-rail-new"
+                data-launcher="open"
+                data-count="2"
+                aria-label="New Coding Workbench, 2 open"
+              >
+                <span class="ico" data-licon="terminal" data-size="20"></span>
+                <span>2</span>
+              </button>
+              <button
+                class="c-rail-new"
+                data-launcher="full"
+                data-count="5"
+                aria-label="New chat, 5 open, limit reached"
+                aria-disabled="true"
+              >
+                <span class="ico" data-licon="compose" data-size="20"></span>
+                <span>5</span>
               </button>
               <div class="c-rail-div"></div>
               <button class="c-rail-btn" aria-current="true" aria-label="Files">
@@ -553,13 +620,44 @@
             <span class="cls">.tr-row</span> (file tree)
           </p>
           <p class="muted-cap">
+            <button type="button" class="c-pill" id="reset-launchers">Reset examples</button>
+            Try the idle, open and full examples above. Each click adds one window to the example up
+            to five.
+          </p>
+          <script id="launcher-demo">
+            for (const button of document.querySelectorAll("#rail [data-launcher]")) {
+              const start = Number(button.dataset.count);
+              const name = button.getAttribute("aria-label").split(",")[0];
+              const badge = button.lastElementChild;
+              function show(count) {
+                const full = count === 5;
+                badge.hidden = count === 0;
+                badge.textContent = count ? String(count) : "";
+                const busy = count ? "open" : "idle";
+                button.dataset.launcher = full ? "full" : busy;
+                button.setAttribute("aria-disabled", String(full));
+                button.setAttribute(
+                  "aria-label",
+                  name + (count ? ", " + count + " open" : "") + (full ? ", limit reached" : ""),
+                );
+              }
+              button.addEventListener("click", () => {
+                if (button.dataset.launcher !== "full") show(Number(badge.textContent) + 1);
+              });
+              document
+                .getElementById("reset-launchers")
+                .addEventListener("click", () => show(start));
+            }
+          </script>
+          <p class="muted-cap">
             Launchers: New chat and Coding Workbench open one more window per click up to the
-            parallel-session limit, so they sit as a pair a step closer together (--space-4) than to
-            Files below them (--space-5). All three share the outline-only
+            parallel-session limit, so they sit as a pair a step closer together (--space-5) than to
+            Files below them (--space-6). All three share the outline-only
             <span class="cls">.rail-new</span> look; a launcher with open windows draws its outline
             in the full accent tone and carries an open-count badge over its top-right corner, which
             turns to an outlined warning tone at the limit. The pair gap keeps the lower badge and
-            its ring clear of the upper launcher.
+            its ring clear of the upper launcher. Keep the ring inside the narrow rail. In forced
+            colours, give an open launcher a dashed outline and an idle one a solid outline.
           </p>
         </div>
       </section>
@@ -918,49 +1016,51 @@
                         height="18"
                       ></svg></span
                   ></span>
-                  <span class="c-pill cmpModelChip"
-                    ><span class="ico" data-licon="model" data-size="14"></span
-                    ><span class="cmp-name">gpt-4o</span></span
-                  >
-                  <span class="c-speed" data-level="fast"
-                    ><button
-                      type="button"
-                      class="c-speed-face"
-                      aria-label="Model speed: Fast, about 23 tokens per second. First output of the measured step after 1.2 s."
-                      data-copy-label="sp.aria.fast"
-                      aria-describedby="sp-t1-foot"
+                  <span class="sp-model-speed"
+                    ><span class="c-pill cmpModelChip"
+                      ><span class="ico" data-licon="model" data-size="14"></span
+                      ><span class="cmp-name">gpt-4o</span></span
                     >
-                      <svg
-                        width="20"
-                        height="20"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke-width="1.7"
-                        stroke-linecap="round"
-                        aria-hidden="true"
+                    <span class="c-speed" data-level="fast"
+                      ><button
+                        type="button"
+                        class="c-speed-face"
+                        aria-label="Model speed: Fast, about 23 tokens per second. First output of the measured step after 1.2 s."
+                        data-copy-label="sp.aria.fast"
+                        aria-describedby="sp-t1-foot"
                       >
-                        <path class="dial" d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10" />
-                        <path
-                          class="fill"
-                          pathLength="100"
-                          d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10"
-                        />
-                        <path class="needle" d="M12 14 V8.6" />
-                      </svg></button
-                    ><span class="c-speed-tip" role="tooltip" id="sp-t1"
-                      ><span class="hd"
-                        ><i></i><span data-copy="sp.title">Model speed</span> ·
-                        <span data-copy="sp.fast">Fast</span></span
-                      ><span class="rate" style="display: block"
-                        >23<small data-copy="sp.unit">tokens/s</small></span
-                      ><span class="row" style="display: block" data-copy="sp.fast.first"
-                        >First output of the measured step after 1.2 s</span
-                      ><span id="sp-t1-foot" class="ft" style="display: block" data-copy="sp.ft"
-                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
-                        the model streams.</span
-                      ></span
-                    >
-                  </span>
+                        <svg
+                          width="20"
+                          height="20"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke-width="1.7"
+                          stroke-linecap="round"
+                          aria-hidden="true"
+                        >
+                          <path class="dial" d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10" />
+                          <path
+                            class="fill"
+                            pathLength="100"
+                            d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10"
+                          />
+                          <path class="needle" d="M12 14 V8.6" />
+                        </svg></button
+                      ><span class="c-speed-tip" role="tooltip" id="sp-t1"
+                        ><span class="hd"
+                          ><i></i><span data-copy="sp.title">Model speed</span> ·
+                          <span data-copy="sp.fast">Fast</span></span
+                        ><span class="rate" style="display: block"
+                          >23<small data-copy="sp.unit">tokens/s</small></span
+                        ><span class="row" style="display: block" data-copy="sp.fast.first"
+                          >First output of the measured step after 1.2 s</span
+                        ><span id="sp-t1-foot" class="ft" style="display: block" data-copy="sp.ft"
+                          >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the
+                          text the model streams.</span
+                        ></span
+                      >
+                    </span></span
+                  >
 
                   <span class="sp-ctx"
                     ><svg
@@ -1020,49 +1120,51 @@
                         height="18"
                       ></svg></span
                   ></span>
-                  <span class="c-pill cmpModelChip"
-                    ><span class="ico" data-licon="model" data-size="14"></span
-                    ><span class="cmp-name">gpt-4o</span></span
-                  >
-                  <span class="c-speed" data-level="moderate"
-                    ><button
-                      type="button"
-                      class="c-speed-face"
-                      aria-label="Model speed: Moderate, about 11 tokens per second. First output of the measured step after 2.4 s."
-                      data-copy-label="sp.aria.moderate"
-                      aria-describedby="sp-t2-foot"
+                  <span class="sp-model-speed"
+                    ><span class="c-pill cmpModelChip"
+                      ><span class="ico" data-licon="model" data-size="14"></span
+                      ><span class="cmp-name">gpt-4o</span></span
                     >
-                      <svg
-                        width="20"
-                        height="20"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke-width="1.7"
-                        stroke-linecap="round"
-                        aria-hidden="true"
+                    <span class="c-speed" data-level="moderate"
+                      ><button
+                        type="button"
+                        class="c-speed-face"
+                        aria-label="Model speed: Moderate, about 11 tokens per second. First output of the measured step after 2.4 s."
+                        data-copy-label="sp.aria.moderate"
+                        aria-describedby="sp-t2-foot"
                       >
-                        <path class="dial" d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10" />
-                        <path
-                          class="fill"
-                          pathLength="100"
-                          d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10"
-                        />
-                        <path class="needle" d="M12 14 V8.6" />
-                      </svg></button
-                    ><span class="c-speed-tip" role="tooltip" id="sp-t2"
-                      ><span class="hd"
-                        ><i></i><span data-copy="sp.title">Model speed</span> ·
-                        <span data-copy="sp.moderate">Moderate</span></span
-                      ><span class="rate" style="display: block"
-                        >11<small data-copy="sp.unit">tokens/s</small></span
-                      ><span class="row" style="display: block" data-copy="sp.moderate.first"
-                        >First output of the measured step after 2.4 s</span
-                      ><span id="sp-t2-foot" class="ft" style="display: block" data-copy="sp.ft"
-                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
-                        the model streams.</span
-                      ></span
-                    >
-                  </span>
+                        <svg
+                          width="20"
+                          height="20"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke-width="1.7"
+                          stroke-linecap="round"
+                          aria-hidden="true"
+                        >
+                          <path class="dial" d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10" />
+                          <path
+                            class="fill"
+                            pathLength="100"
+                            d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10"
+                          />
+                          <path class="needle" d="M12 14 V8.6" />
+                        </svg></button
+                      ><span class="c-speed-tip" role="tooltip" id="sp-t2"
+                        ><span class="hd"
+                          ><i></i><span data-copy="sp.title">Model speed</span> ·
+                          <span data-copy="sp.moderate">Moderate</span></span
+                        ><span class="rate" style="display: block"
+                          >11<small data-copy="sp.unit">tokens/s</small></span
+                        ><span class="row" style="display: block" data-copy="sp.moderate.first"
+                          >First output of the measured step after 2.4 s</span
+                        ><span id="sp-t2-foot" class="ft" style="display: block" data-copy="sp.ft"
+                          >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the
+                          text the model streams.</span
+                        ></span
+                      >
+                    </span></span
+                  >
                   <span class="c-pill"
                     ><span class="ico" data-licon="shield" data-size="14"></span
                     ><span data-copy="sp.mode">Ask for approval</span></span
@@ -1102,49 +1204,51 @@
                         height="18"
                       ></svg></span
                   ></span>
-                  <span class="c-pill cmpModelChip"
-                    ><span class="ico" data-licon="model" data-size="14"></span
-                    ><span class="cmp-name">gpt-4o</span></span
-                  >
-                  <span class="c-speed" data-level="slow"
-                    ><button
-                      type="button"
-                      class="c-speed-face"
-                      aria-label="Model speed: Slow, about 3 tokens per second. First output of the measured step after 9.8 s."
-                      data-copy-label="sp.aria.slow"
-                      aria-describedby="sp-t3-foot"
+                  <span class="sp-model-speed"
+                    ><span class="c-pill cmpModelChip"
+                      ><span class="ico" data-licon="model" data-size="14"></span
+                      ><span class="cmp-name">gpt-4o</span></span
                     >
-                      <svg
-                        width="20"
-                        height="20"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke-width="1.7"
-                        stroke-linecap="round"
-                        aria-hidden="true"
+                    <span class="c-speed" data-level="slow"
+                      ><button
+                        type="button"
+                        class="c-speed-face"
+                        aria-label="Model speed: Slow, about 3 tokens per second. First output of the measured step after 9.8 s."
+                        data-copy-label="sp.aria.slow"
+                        aria-describedby="sp-t3-foot"
                       >
-                        <path class="dial" d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10" />
-                        <path
-                          class="fill"
-                          pathLength="100"
-                          d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10"
-                        />
-                        <path class="needle" d="M12 14 V8.6" />
-                      </svg></button
-                    ><span class="c-speed-tip" role="tooltip" id="sp-t3"
-                      ><span class="hd"
-                        ><i></i><span data-copy="sp.title">Model speed</span> ·
-                        <span data-copy="sp.slow">Slow</span></span
-                      ><span class="rate" style="display: block"
-                        >3<small data-copy="sp.unit">tokens/s</small></span
-                      ><span class="row" style="display: block" data-copy="sp.slow.first"
-                        >First output of the measured step after 9.8 s</span
-                      ><span id="sp-t3-foot" class="ft" style="display: block" data-copy="sp.ft"
-                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
-                        the model streams.</span
-                      ></span
-                    >
-                  </span>
+                        <svg
+                          width="20"
+                          height="20"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke-width="1.7"
+                          stroke-linecap="round"
+                          aria-hidden="true"
+                        >
+                          <path class="dial" d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10" />
+                          <path
+                            class="fill"
+                            pathLength="100"
+                            d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10"
+                          />
+                          <path class="needle" d="M12 14 V8.6" />
+                        </svg></button
+                      ><span class="c-speed-tip" role="tooltip" id="sp-t3"
+                        ><span class="hd"
+                          ><i></i><span data-copy="sp.title">Model speed</span> ·
+                          <span data-copy="sp.slow">Slow</span></span
+                        ><span class="rate" style="display: block"
+                          >3<small data-copy="sp.unit">tokens/s</small></span
+                        ><span class="row" style="display: block" data-copy="sp.slow.first"
+                          >First output of the measured step after 9.8 s</span
+                        ><span id="sp-t3-foot" class="ft" style="display: block" data-copy="sp.ft"
+                          >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the
+                          text the model streams.</span
+                        ></span
+                      >
+                    </span></span
+                  >
 
                   <span class="sp-ctx"
                     ><svg
@@ -1204,52 +1308,54 @@
                         height="18"
                       ></svg></span
                   ></span>
-                  <span class="c-pill cmpModelChip"
-                    ><span class="ico" data-licon="model" data-size="14"></span
-                    ><span class="cmp-name">gpt-4o</span></span
-                  >
-                  <span class="c-speed"
-                    ><button
-                      type="button"
-                      class="c-speed-face"
-                      aria-label="Model speed. Last measured speed: about 31 tokens per second."
-                      data-copy-label="sp.aria.rest"
-                      aria-describedby="sp-t4-foot"
+                  <span class="sp-model-speed"
+                    ><span class="c-pill cmpModelChip"
+                      ><span class="ico" data-licon="model" data-size="14"></span
+                      ><span class="cmp-name">gpt-4o</span></span
                     >
-                      <svg
-                        width="20"
-                        height="20"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke-width="1.7"
-                        stroke-linecap="round"
-                        aria-hidden="true"
+                    <span class="c-speed"
+                      ><button
+                        type="button"
+                        class="c-speed-face"
+                        aria-label="Model speed. Last measured speed: about 31 tokens per second."
+                        data-copy-label="sp.aria.rest"
+                        aria-describedby="sp-t4-foot"
                       >
-                        <path class="dial" d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10" />
-                        <path
-                          class="fill"
-                          pathLength="100"
-                          d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10"
-                        />
-                        <path class="needle" d="M12 14 V8.6" />
-                      </svg></button
-                    ><span class="c-speed-tip" role="tooltip" id="sp-t4"
-                      ><span class="hd" data-copy="sp.title">Model speed</span
-                      ><span
-                        class="row"
-                        style="display: block; margin-top: 6px"
-                        data-copy="sp.rest.last"
-                        >Last measured speed: 31 tokens/s</span
-                      ><span
-                        id="sp-t4-foot"
-                        class="ft"
-                        style="display: block"
-                        data-copy="sp.rest.ft"
-                        >Shown live while the model answers. Green from 20 tokens/s, amber from 5,
-                        red below 5. Estimated from the text the model streams.</span
-                      ></span
-                    >
-                  </span>
+                        <svg
+                          width="20"
+                          height="20"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke-width="1.7"
+                          stroke-linecap="round"
+                          aria-hidden="true"
+                        >
+                          <path class="dial" d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10" />
+                          <path
+                            class="fill"
+                            pathLength="100"
+                            d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10"
+                          />
+                          <path class="needle" d="M12 14 V8.6" />
+                        </svg></button
+                      ><span class="c-speed-tip" role="tooltip" id="sp-t4"
+                        ><span class="hd" data-copy="sp.title">Model speed</span
+                        ><span
+                          class="row"
+                          style="display: block; margin-top: 6px"
+                          data-copy="sp.rest.last"
+                          >Last measured speed: 31 tokens/s</span
+                        ><span
+                          id="sp-t4-foot"
+                          class="ft"
+                          style="display: block"
+                          data-copy="sp.rest.ft"
+                          >Shown live while the model answers. Green from 20 tokens/s, amber from 5,
+                          red below 5. Estimated from the text the model streams.</span
+                        ></span
+                      >
+                    </span></span
+                  >
                   <span class="c-pill"
                     ><span class="ico" data-licon="shield" data-size="14"></span
                     ><span data-copy="sp.mode">Ask for approval</span></span

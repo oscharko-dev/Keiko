@@ -206,6 +206,7 @@ describe("portable release-trust workflow", () => {
       "assemble",
       "stage-npm-root",
       "attest-npm-root",
+      "release-packages",
     ]);
     expect(portableWorkflow).not.toMatch(
       /AZURE_|APPLE_|artifact-signing-action|notarytool|codesign/u,
@@ -237,6 +238,13 @@ describe("portable release-trust workflow", () => {
   it("takes a pull request's files only after their attestation and every file verified", () => {
     const job = workflowJob("release-files");
     for (const [name, value] of Object.entries(job.outputs)) {
+      if (name === "build-attempt") {
+        expect(value).toBe("${{ steps.plan.outputs.build-attempt }}");
+        expect(job.steps.find((step) => step.id === "plan").run).toContain(
+          'echo "build-attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"',
+        );
+        continue;
+      }
       if (name === "build") continue;
       expect(value, name).toBe(
         `\${{ steps.verify.outcome == 'success' && steps.plan.outputs.${name} || '' }}`,
@@ -277,6 +285,15 @@ describe("portable release-trust workflow", () => {
       "stage-npm-root"
     ];
     expect(root.if).toContain("github.event_name == 'pull_request'");
+    const recorded = root.steps.find((step) => step.id === "stage");
+    expect(recorded.run).toContain("A changed archive invalidates earlier qualification");
+    expect(recorded.run).toContain('>> "$GITHUB_STEP_SUMMARY"');
+    const digest = reviewed.steps.find((step) => step.id === "stage");
+    expect(digest.run).toContain('if [[ "$GITHUB_RUN_ATTEMPT" -gt 1 ]]');
+    expect(digest.run).toContain(
+      "A changed archive invalidates earlier runtime receipts and signed Mac evidence.",
+    );
+    expect(digest.run).toContain('>> "$GITHUB_STEP_SUMMARY"');
     expect(reviewed.if).toContain(
       "github.event_name == 'push' && needs.release-files.result == 'success'",
     );
@@ -666,7 +683,7 @@ describe("stable release rehearsal on dev", () => {
       if (job.uses !== undefined) continue;
       const checkout = job.steps.find((step) => String(step.uses).startsWith("actions/checkout@"));
       expect(checkout, `${jobName} checkout`).toBeDefined();
-      if (jobName === "input-plan") {
+      if (jobName === "input-plan" || jobName === "release-packages") {
         expect(checkout.with.ref).toBe("${{ github.event.pull_request.base.sha }}");
         expect(checkout.with["persist-credentials"]).toBe(false);
         continue;

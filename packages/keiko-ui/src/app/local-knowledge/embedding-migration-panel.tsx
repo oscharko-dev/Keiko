@@ -10,7 +10,9 @@
 // re-indexed or deleted without that choice; the server owns the migration and its atomic cutover.
 
 import {
+  Fragment,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -24,6 +26,7 @@ import type {
   EmbeddingMigrationStatusResponse,
   EmbeddingMigrationTargetModel,
 } from "@oscharko-dev/keiko-contracts";
+import { SearchModelSettingsContext } from "./search-model-settings-context";
 import { useFocusFallback } from "@/app/components/desktop/useFocusFallback";
 import { useDialogTabTrap } from "@/app/components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
@@ -39,6 +42,7 @@ import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
+import { createVisibilityPoller } from "@/lib/visibility-poller";
 import { formatError } from "./format-error";
 import { useConfirmDialogEscape } from "./disconnect-dialog";
 import { LevelGlyph } from "./level-glyph";
@@ -201,9 +205,17 @@ function usePollWhileRunning(
     if (wasRunning.current && !running) onSettled();
     wasRunning.current = running;
     if (!running) return undefined;
-    const timer = setTimeout(reload, POLL_INTERVAL_MS);
+    // Arm just one read. Its settlement schedules the next one, even after a failure.
+    const poller = createVisibilityPoller(() => {
+      poller.stop();
+      document.removeEventListener("visibilitychange", poller.sync);
+      reload();
+    }, POLL_INTERVAL_MS);
+    document.addEventListener("visibilitychange", poller.sync);
+    poller.start();
     return (): void => {
-      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", poller.sync);
+      poller.stop();
     };
   }, [running, settled, reload, onSettled]);
 }
@@ -475,6 +487,19 @@ function bannerText(
   mode: Mode,
   t: I18nTranslate,
 ): string {
+  const summary = migrationSummary(status, mode, t);
+  const usesEarlierModel =
+    mode === "change" &&
+    status.activeConfigured &&
+    status.pods.some((pod) => pod.reindexRequired === true && pod.onTargetModel !== true);
+  return usesEarlierModel ? `${summary} ${t("localKnowledge.migration.earlierModel")}` : summary;
+}
+
+function migrationSummary(
+  status: EmbeddingMigrationStatusResponse,
+  mode: Mode,
+  t: I18nTranslate,
+): string {
   if (status.starting === true) {
     return t("localKnowledge.migration.starting", runValues(status));
   }
@@ -534,6 +559,11 @@ function progressSummary(
       : "";
   }
   const chosen = status.pods.filter((pod) => pod.choice === "reindex");
+  if (chosen.length === 1) {
+    return t("localKnowledge.migration.summary.single", {
+      done: chosen[0]?.state === "ready" ? "1" : "0",
+    });
+  }
   return t("localKnowledge.migration.summary.running", {
     done: chosen.filter((pod) => pod.state === "ready").length.toString(),
     total: chosen.length.toString(),
@@ -814,10 +844,13 @@ function ConfirmStep({ status }: { readonly status: EmbeddingMigrationStatusResp
           : t("localKnowledge.migration.confirm.bodyUnconfigured", modelValues(status))}
       </p>
       <p className="mc-dialog-body">
-        {t("localKnowledge.migration.confirm.counts", {
-          podCount: status.pods.length.toString(),
-          documentCount: documentCount.toString(),
-        })}
+        {status.pods.length === 1
+          ? t("localKnowledge.migration.confirm.onePod")
+          : t("localKnowledge.set.podCountText", { count: status.pods.length.toString() })}
+        {" · "}
+        {documentCount === 1
+          ? t("localKnowledge.pod.meta.documents.one")
+          : t("localKnowledge.pod.meta.documents.many", { count: documentCount.toString() })}
       </p>
     </>
   );
@@ -991,6 +1024,8 @@ function ChooseStep({
   const offered = options.filter((choice) =>
     pods.some((pod) => optionsFor(pod, options).includes(choice)),
   );
+  const commonChoice = allChoice(pods, choices, offered);
+  const mixed = commonChoice === undefined && undecidedCount(pods, choices) === 0;
   // A pod that cannot take the answer keeps only "leave": an earlier "delete" never stays unnoticed
   // beside another answer for all, so that pod is asked again.
   const setAll = (choice: EmbeddingMigrationRequestChoice): void => {
@@ -1008,7 +1043,8 @@ function ChooseStep({
       <ChoiceGroup
         legend={t("localKnowledge.migration.choose.all")}
         options={offered}
-        value={allChoice(pods, choices, offered)}
+        value={commonChoice}
+        note={mixed ? t("localKnowledge.migration.choose.mixed") : undefined}
         onChange={setAll}
       />
       <PodChoiceList {...{ pods, to, options, choices, onChoices }} />
@@ -1441,6 +1477,7 @@ function MigrationDialog(props: DialogProps): ReactNode {
       dialogRef={dialogRef}
       titleRef={titleRef}
       title={t(STEP_TITLE_KEYS[step])}
+      {...(step === "choose" && choices.toDelete.names.length > 0 ? { role: "alertdialog" } : {})}
       className={styles.cmpMigrationDialog}
       busy={starting}
     >
@@ -1800,6 +1837,46 @@ function PanelDialog({
   );
 }
 
+function useMissingModelNotice(status: EmbeddingMigrationStatusResponse | undefined): ReactNode {
+  const onOpenModelSettings = useContext(SearchModelSettingsContext);
+  const t = useTranslate();
+  if (status?.active === undefined || status.activeConfigured) return null;
+  return (
+    <InlineMessage
+      tone="warn"
+      announce="now"
+      title={t("localKnowledge.compatibility.label.notConfigured")}
+      body={status.active.modelId}
+      icon={<LevelGlyph level="warn" />}
+      actions={
+        onOpenModelSettings === undefined ? undefined : (
+          <Button variant="ghost" onClick={onOpenModelSettings}>
+            {t("localKnowledge.searchModel.action")}
+          </Button>
+        )
+      }
+    />
+  );
+}
+
+function useMigrationNotices(
+  state: MigrationState,
+  mode: Mode | undefined,
+  notice: ReactNode,
+): ReactNode {
+  const missingModel = useMissingModelNotice(state.status);
+  const check = failedCheck(state, mode);
+  if (missingModel === null && check === null && notice === null) return null;
+  // Keep the focused notice mounted when the last banner leaves and this becomes the only child.
+  return (
+    <Fragment key="notices">
+      {missingModel}
+      {check}
+      {notice}
+    </Fragment>
+  );
+}
+
 export function EmbeddingMigrationPanel({
   onPodsChanged,
   overviewRevision = 0,
@@ -1812,12 +1889,12 @@ export function EmbeddingMigrationPanel({
   const focus = useFocusFallback<HTMLDivElement>(remaining);
   const mode = status === undefined ? undefined : modeOf(status);
   const { dialog, open, close, refusal, setRefusal, setStarting } = usePanelDialog(state, mode);
-  const checkElement = failedCheck(state, mode);
+  const notices = useMigrationNotices(state, mode, noticeElement);
   if (status === undefined || mode === undefined) {
-    return checkElement === null && noticeElement === null ? null : (
+    if (notices === null) return null;
+    return (
       <div {...focus} className={styles.cmpMigrationFocus}>
-        {checkElement}
-        {noticeElement}
+        {notices}
       </div>
     );
   }
@@ -1833,12 +1910,9 @@ export function EmbeddingMigrationPanel({
   });
   return (
     <div {...focus} className={styles.cmpMigrationFocus}>
-      {checkElement}
-      {noticeElement}
+      {notices}
       <MigrationBanner
-        status={status}
-        mode={mode}
-        headingRef={bannerRef}
+        {...{ status, mode, headingRef: bannerRef }}
         onChoose={choose}
         onReload={reload}
         onDiscarded={discarded}

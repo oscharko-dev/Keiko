@@ -58,6 +58,7 @@ import {
 // Factory + store seams so the CLI tests can drive fail-closed live config and capture evidence
 // writes without real config or disk. Defaults compose the real audit store + gateway provider.
 export interface EvalRunnerDeps {
+  readonly onContainerEnginePassedOver?: ((engine: "docker" | "podman") => void) | undefined;
   readonly modelProviderFactory?:
     ((fixture: EvaluationFixture, mode: EvaluationMode, modelId: string) => ModelPort) | undefined;
   readonly store?: EvidenceStore | undefined;
@@ -123,6 +124,7 @@ function resolveModelPort(
 }
 
 interface RunDeps {
+  readonly onContainerEnginePassedOver: EvalRunnerDeps["onContainerEnginePassedOver"];
   readonly model: ModelPort;
   readonly writer: RecordingWriter;
   readonly sink: RecordingSink;
@@ -143,6 +145,7 @@ async function runWorkflow(
   deps: RunDeps,
 ): Promise<Record<string, unknown>> {
   const common = {
+    onContainerEnginePassedOver: deps.onContainerEnginePassedOver,
     model: deps.model,
     writer: deps.writer,
     sink: deps.sink,
@@ -299,14 +302,14 @@ async function runFixture(
   const runId = idSource();
   try {
     const startedAt = now();
+    const spawn =
+      fixture.apply === true ? fakeSpawn(fixture.applyVerificationExitCode ?? 0, "ok") : undefined;
     const report = await runWorkflow(fixture, workspace.root, modelId, {
+      onContainerEnginePassedOver: deps.onContainerEnginePassedOver,
       model: resolveModelPort(fixture, options, deps, modelId),
       writer,
       sink,
-      spawn:
-        fixture.apply === true
-          ? fakeSpawn(fixture.applyVerificationExitCode ?? 0, "ok")
-          : undefined,
+      spawn,
       now,
       idSource,
     });
@@ -369,7 +372,7 @@ export async function runEvaluationSuite(
   const fixtureResults: FixtureRunResult[] = [];
   const evidenceRefs: string[] = [];
   for (const fixture of options.fixtures) {
-    const fixtureRun = await runFixture(fixture, options, deps, store);
+    const fixtureRun = await runFixture(fixture, options, deps, store); // NOSONAR typescript:S9382 -- fixtures run one after another on purpose
     fixtureResults.push(fixtureRun.result);
     evidenceRefs.push(fixtureRun.evidenceRef);
   }

@@ -918,6 +918,7 @@ export interface CapsuleActionsProps {
    */
   readonly podStateKind?: PodRowStateKind;
   /** The pod is processed again and still answers from its index, as the server reports it. */
+  readonly documentCount?: number | undefined;
   readonly answersWhileIndexing?: boolean;
   readonly vectorCompatible?: boolean;
   readonly contextualRebuildRequired?: boolean;
@@ -1496,6 +1497,10 @@ function DialogsPart({
   );
 }
 
+function processingStateNeedsAction(kind: PodRowStateKind | undefined): boolean {
+  return kind === "paused" || kind === "interrupted" || kind === "needs-processing";
+}
+
 // Process now (Continue when paused) is offered while the pod is not ready to answer: never
 // processed, paused, stale, failed, or processed with a search model that is no longer active.
 function processNowDue(props: CapsuleActionsProps, indexBusy: boolean): boolean {
@@ -1505,8 +1510,7 @@ function processNowDue(props: CapsuleActionsProps, indexBusy: boolean): boolean 
   // A sync cannot be continued: it is started again.
   if (props.interrupted === true && props.connectorAuthRef === undefined) return false;
   return (
-    props.podStateKind === "paused" ||
-    props.podStateKind === "interrupted" ||
+    processingStateNeedsAction(props.podStateKind) ||
     props.lifecycleState !== "ready" ||
     props.vectorCompatible === false
   );

@@ -330,7 +330,10 @@ it("asks before discarding comment text and keeps an oversized batch editable", 
     target: { value: "x".repeat(CODING_WORKBENCH_TASK_INTENT_MAX_CHARS) },
   });
   expect(review.getByRole("button", { name: "Add to draft (1)" })).toBeDisabled();
-  expect(review.getByText(/Shorten the comments/u)).toBeVisible();
+  const warning = review.getByText(/Shorten the comments/u);
+  expect(warning).toBeVisible();
+  expect(warning.closest("section")).toHaveAttribute("data-tone", "warn");
+  expect(warning.closest("output")).toBeInTheDocument();
   fireEvent.change(input, { target: { value: "Still needed" } });
   fireEvent.click(review.getByRole("button", { name: "Add comment" }));
   fireEvent.click(review.getByRole("button", { name: "Clear selections" }));
@@ -391,7 +394,10 @@ it("keeps review editable when the existing draft has no room for its comments",
   fireEvent.click(review.getByRole("button", { name: /Comment on line 1 of/u }));
   fireEvent.change(review.getByRole("textbox"), { target: { value: "Keep me." } });
   fireEvent.click(review.getByRole("button", { name: "Add to draft (1)" }));
-  expect(review.getByText(/Shorten the comments/u)).toBeVisible();
+  const warning = review.getByText(/Shorten the comments/u);
+  expect(warning).toBeVisible();
+  expect(warning.closest("section")).toHaveAttribute("data-tone", "warn");
+  expect(warning.closest("output")).toBeInTheDocument();
   expect(review.getByRole("textbox")).toHaveValue("Keep me.");
   expect(receive).not.toHaveBeenCalled();
   fireEvent.click(review.getByRole("button", { name: "Remove this line" }));

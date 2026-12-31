@@ -315,6 +315,19 @@ function copyFeedbackLabel(
   return buttonLabel;
 }
 
+// Keep a long option on the next line as a whole. Preserve every space for selection and copying.
+function commandOptions(text: string): ReactNode {
+  return Array.from(text.matchAll(/[^ ]+| +/gu), (match) => {
+    const word = match[0];
+    if (!word.startsWith("--")) return word;
+    return (
+      <span className={styles.cmpCommandOption} key={match.index}>
+        {word}
+      </span>
+    );
+  });
+}
+
 function ManualInstructionCopyTarget({
   command,
   text,
@@ -327,7 +340,7 @@ function ManualInstructionCopyTarget({
   if (command) {
     return (
       <code ref={targetRef} className={styles.cmpCommandCopyCode}>
-        {text}
+        {commandOptions(text)}
       </code>
     );
   }

@@ -1,3 +1,4 @@
+import { deferred } from "@/app/memoriaviva/components/__tests__/test-support";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -146,6 +147,58 @@ afterEach(() => {
   vi.doUnmock("./chat-attachment-upload");
   vi.doUnmock("@/lib/chat-tool-consent");
   vi.doUnmock("@/lib/chat-buffered-model-status");
+});
+
+it("refuses a second window after the captured model loses readiness", async () => {
+  const { result } = await renderReadySession();
+  vi.mocked(fetchModels).mockResolvedValueOnce({
+    models: [{ ...model, conversationReady: false }],
+  });
+  act(() => requestGatewayModelCatalogRefresh());
+  await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+  expect(result.current.selectedModel).toBeUndefined();
+  await act(async () => {
+    await result.current.openNewChat(project, "Another Chat", "another-window", {
+      kind: "explicit",
+      modelId: model.id,
+      carried: true,
+    });
+  });
+  expect(createDesktopChat).not.toHaveBeenCalled();
+  expect(result.current.error).toContain("temporarily unavailable");
+});
+
+it("retains the unsent draft and the failed read when creation finishes after a catalog failure", async () => {
+  const { result } = await renderReadySession();
+  const created = { ...chat, id: "created" };
+  const pending = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+  vi.mocked(createDesktopChat).mockReturnValueOnce(pending.promise);
+  let opened: Promise<Chat | undefined> | undefined;
+  act(() => {
+    opened = result.current.openNewChat();
+  });
+  expect(createDesktopChat).toHaveBeenCalledOnce();
+  vi.mocked(fetchModels).mockRejectedValueOnce(new Error("Catalog unavailable"));
+  act(() => requestGatewayModelCatalogRefresh());
+  await waitFor(() => expect(result.current.modelCatalogStatus).toBe("failed"));
+  await act(async () => {
+    pending.resolve({
+      chat: created,
+      project,
+      projects: [project],
+      chats: [created],
+      messages: [],
+    });
+    await opened;
+  });
+  expect(result.current.activeChat?.id).toBe(created.id);
+  act(() => result.current.setDraft("Keep my draft"));
+  await act(async () => {
+    await result.current.sendMessage();
+  });
+  expect(result.current.draft).toBe("Keep my draft");
+  expect(result.current.error).toBeDefined();
+  expect(sendDesktopChatStream).not.toHaveBeenCalled();
 });
 
 it("keeps the catalog error when New is pressed during a failed model read", async () => {

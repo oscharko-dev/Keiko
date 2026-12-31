@@ -98,6 +98,7 @@ describe("ui.ts activity log proofs", () => {
       const line = formatActivityLogProofLine(heartbeat ?? {});
 
       const resources = expectActivityLogProof("process.heartbeat.resources", line);
+      expect(resources.tempHandoffFailures).toBe(0);
       expect(typeof resources.rssBytes).toBe("number");
       expect(typeof resources.heapUsedBytes).toBe("number");
       expect(typeof resources.heapTotalBytes).toBe("number");
@@ -119,6 +120,8 @@ describe("ui.ts activity log proofs", () => {
         cwd: staticRoot,
         activityLog: sink,
         createServer: () => fakeServer(),
+        recoverTemp: () => ({ removed: 2, retained: 1, failed: 1 }),
+        installModeProbe: () => Promise.resolve(undefined),
       };
 
       const code = await runUiCli([], io, { KEIKO_LOG_LEVEL: "debug" }, deps);
@@ -127,6 +130,11 @@ describe("ui.ts activity log proofs", () => {
       const started = sink.events.find((event) => event.op === "process.started");
       const line = formatActivityLogProofLine(started ?? {});
 
+      expect(expectActivityLogProof("process.started.temp-recovery", line)).toMatchObject({
+        tempRemoved: 2,
+        tempRetained: 1,
+        tempFailed: 1,
+      });
       const runtimeRecord = expectActivityLogProof("process.started.runtime", line);
       expect(runtimeRecord).toMatchObject({
         nodeVersion: process.version,

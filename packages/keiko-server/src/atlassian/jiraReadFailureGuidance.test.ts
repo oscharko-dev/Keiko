@@ -382,6 +382,11 @@ describe("one sentence per class, from closed facts only", () => {
     expect(Buffer.byteLength(result?.text ?? "")).toBeLessThanOrEqual(GUIDANCE_MAX_BYTES);
     expect(result?.text).toMatch(/^[ -~]+$/u);
   });
+  it("asks the person to verify the connection before making another Jira read", () => {
+    const guidance = jiraReadFailureGuidance({ ...facts, reason: "auth-unverified" });
+    expect(guidance?.text).toContain("Open Knowledge Pods and verify the Jira connection.");
+    expect(guidance?.text).not.toMatch(/did not accept|expired|not sent/iu);
+  });
   it("says nothing for a word it does not know, rather than inventing a class", () => {
     expect(jiraReadFailureGuidance({ ...facts, reason: "something-new" })).toBeUndefined();
   });

@@ -4114,7 +4114,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       "Retry: Check Git status",
       "Retry: List branches",
       "Retry: Read branch overview",
-      "Retry: List remotes",
+      "Retry: Load Git remotes",
     ];
     await waitFor(() => {
       expect(screen.getAllByRole("button", { name: /^Retry/u })).toHaveLength(names.length);
@@ -4388,11 +4388,14 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
 
     expect(await screen.findByText("Could not load the repository status.")).toBeInTheDocument();
+    const changesTab = screen.getByRole("tab", { name: "Changes" });
+    expect(changesTab).toHaveTextContent(/^Changes$/u);
     expect(screen.queryByText("This folder is not a Git repository.")).not.toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /^Retry/ }));
 
     expect(await screen.findByText("No changes")).toBeInTheDocument();
+    expect(changesTab).toHaveTextContent(/^Changes0$/u);
     expect(screen.queryByText("Could not load the repository status.")).not.toBeInTheDocument();
     expect(settlements()).toEqual([
       {
@@ -4457,7 +4460,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
         },
       ]);
       // The retry's request carried the settlement's own id, so the server's lines for that read join
-      // it; the automatic read before it sent none of its own (PR #3625 review).
+      // it. The automatic read before it has a different id and no retry attempt.
       const [settlement] = settlements() as ClientDiagnosticMeta[];
       expect(getStatus).toHaveBeenLastCalledWith(REPO_A.path, {
         hideKeikoFiles: true,
@@ -4465,7 +4468,9 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
         signal: expect.any(AbortSignal),
       });
       expect(getStatus.mock.calls[0]?.[0]).toBe(REPO_A.path);
-      expect(getStatus.mock.calls[0]?.[1]?.correlationId).toBeUndefined();
+      const automaticId = getStatus.mock.calls[0]?.[1]?.correlationId;
+      expect(automaticId).toEqual(expect.any(String));
+      expect(automaticId).not.toBe(settlement?.correlationId);
     },
   );
 
@@ -4743,7 +4748,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     vi.mocked(client.getRemotes).mockResolvedValueOnce(remotesFailure("timeout"));
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^Retry/ }));
+    await user.click(screen.getByRole("button", { name: "Retry: Load Git remotes" }));
     expect(client.getRemotes).toHaveBeenCalledTimes(2);
     await waitFor(() =>
       expect(screen.queryByText("Git took too long, so Keiko stopped.")).not.toBeInTheDocument(),
@@ -4893,6 +4898,16 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     await screen.findByRole("button", { name: "Initialize Git repository" });
     expect(client.getRemotes).toHaveBeenCalled();
     expect(screen.queryByText("Could not load the Git remotes.")).not.toBeInTheDocument();
+  });
+
+  it("clears a failed remotes notice when refreshing the repository recovers it", async () => {
+    const client = makeClient();
+    vi.mocked(client.getRemotes).mockResolvedValueOnce(remotesFailure("timeout"));
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    const notice = await screen.findByText("Git took too long, so Keiko stopped.");
+    await act(async () => notifyGitRepositoryStateInvalidated(REPO_A.path));
+    await waitFor(() => expect(notice).not.toBeInTheDocument());
+    expect(client.getRemotes).toHaveBeenCalledTimes(2);
   });
 
   it("does not read the remotes again when only the repository state changed", async () => {
@@ -6314,6 +6329,32 @@ describe("GitClientWindow — empty / loading / error states", () => {
   // PR #3625 review: a manual retry mints its own correlation id and reports an attempt line before
   // the request even starts; its settlement (recovered here) reuses the SAME id, so the pair is
   // reconstructable as one timeline regardless of which server request the retry itself carried.
+  it.each(["rejected", "unavailable"] as const)(
+    "records one automatic read failure (%s)",
+    async (kind) => {
+      const reports: ClientDiagnosticMeta[] = [];
+      setClientDiagnosticWriter((message, meta) => {
+        if (message === "git-client: automatic status-read failed" && meta !== undefined)
+          reports.push(meta);
+      });
+      const getStatus = vi.fn<GitClientSeam["getStatus"]>(async () => {
+        if (kind === "rejected") throw new Error("private-repository");
+        return makeStatus({ available: false, state: "unavailable", reason: "git-error" });
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={makeClient({ getStatus })} />);
+      await screen.findByRole("alert");
+      expect(reports).toEqual([
+        expect.objectContaining({
+          errorKind: expect.any(String),
+          correlationId: expect.any(String),
+        }),
+      ]);
+      expect(reports[0]?.correlationId).toBe(getStatus.mock.calls[0]?.[1]?.correlationId);
+      expect(JSON.stringify(reports)).not.toContain("private-repository");
+      expect(reports[0]?.gitRetryAttemptReport).toBeUndefined();
+    },
+  );
+
   it("joins a retry attempt to its recovered settlement under one correlation id", async () => {
     const attempts: { operation: string; correlationId: string }[] = [];
     const settlements: { correlationId?: string | undefined; gitClientOperation?: unknown }[] = [];

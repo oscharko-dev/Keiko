@@ -23611,6 +23611,18 @@
               "required": false
             },
             {
+              "name": "shellEndCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "shellLaunchCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "signalCount",
               "type": "integer",
               "dataClass": "count",
@@ -31675,7 +31687,11 @@
       "lifecycleTransitions": ["end", "failure", "start", "state"],
       "lifecycleOperations": {
         "start": ["embedding-migration.started"],
-        "state": ["embedding-migration.pod-settled", "embedding-migration.waiting"],
+        "state": [
+          "embedding-migration.pod-settled",
+          "embedding-migration.round",
+          "embedding-migration.waiting"
+        ],
         "end": ["embedding-migration.cancelled", "embedding-migration.cut-over"],
         "failure": ["embedding-migration.refused", "embedding-migration.run-failed"],
         "loss": []
@@ -31698,6 +31714,10 @@
           "mode": "correlation"
         },
         {
+          "op": "embedding-migration.round",
+          "mode": "correlation"
+        },
+        {
           "op": "embedding-migration.run-failed",
           "mode": "correlation"
         },
@@ -31715,6 +31735,7 @@
         "embedding-migration.cancelled",
         "embedding-migration.cut-over",
         "embedding-migration.pod-settled",
+        "embedding-migration.round",
         "embedding-migration.started",
         "embedding-migration.waiting"
       ],
@@ -31809,7 +31830,7 @@
             {
               "name": "podErrorKind",
               "type": "string",
-              "dataClass": "error-kind",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -31819,14 +31840,7 @@
               "required": true
             }
           ],
-          "evidenceClasses": [
-            "closed-enum",
-            "completeness-state",
-            "count",
-            "digest",
-            "error-kind",
-            "loss-state"
-          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
@@ -31856,6 +31870,36 @@
             "causeChain": false
           },
           "proofIds": ["embedding-migration.refused.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "embedding-migration.round",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "reopenedPodCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "round",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["embedding-migration.round.line"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -50085,6 +50129,24 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "tempFailed",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "tempRemoved",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "tempRetained",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             }
           ],
           "evidenceClasses": [
@@ -50100,7 +50162,11 @@
             "frames": false,
             "causeChain": false
           },
-          "proofIds": ["process.started.runtime", "process.started.configuration"],
+          "proofIds": [
+            "process.started.runtime",
+            "process.started.configuration",
+            "process.started.temp-recovery"
+          ],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -50618,6 +50684,12 @@
             },
             {
               "name": "exactTermPassageCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "excessiveGroupCount",
               "type": "integer",
               "dataClass": "count",
               "required": true
@@ -53853,6 +53925,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "tempHandoffFailures",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             }
           ],
           "evidenceClasses": [
@@ -56530,6 +56608,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "tempHandoffFailures",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             }
           ],
           "evidenceClasses": [
@@ -56845,6 +56929,24 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "tempFailed",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "tempRemoved",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "tempRetained",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             }
           ],
           "evidenceClasses": [
@@ -56860,7 +56962,11 @@
             "frames": false,
             "causeChain": false
           },
-          "proofIds": ["process.started.runtime", "process.started.configuration"],
+          "proofIds": [
+            "process.started.runtime",
+            "process.started.configuration",
+            "process.started.temp-recovery"
+          ],
           "replayReferences": [],
           "missingObligations": []
         }

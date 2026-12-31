@@ -442,6 +442,8 @@ export interface OpenCodeRuntimeAdapterPorts {
     readonly sessionEcho: () => Promise<string>;
     readonly takeSafeActivity?:
       ((identityKey: string) => CodingSafeActivitySignal | undefined) | undefined;
+    /** Apply only after the reconciler commits, in producer order alongside tool settlements. */
+    readonly commitShell?: ((identityKey: string) => void) | undefined;
     readonly clearSafeActivity?: (() => void) | undefined;
   };
   readonly governedSink: {
@@ -1188,7 +1190,6 @@ async function applyHistoryPlan(
   planned: NonNullable<ReturnType<typeof planHistory>>,
   prepared: Extract<OpenCodeReconciliationPreparation, { readonly ok: true }>,
 ): Promise<void> {
-  const activity = takeSafeActivity(ports, planned.events);
   for (const event of prepared.projections) {
     const identity = eventIdentity(event);
     const receipt: unknown = await ports.governedSink.execute(identity, event); // NOSONAR typescript:S9382 -- receipts settle in projection order
@@ -1205,10 +1206,7 @@ async function applyHistoryPlan(
   replaceMap(state.terminalFailureCheckpoints, planned.terminalFailureCheckpoints);
   replaceMap(state.recent, planned.recent);
   replaceMap(state.observedIds, planned.observedIds);
-  for (const signal of activity) {
-    // The sink owns rejection accounting and records the projection-specific closed reason.
-    ports.safeActivitySink?.ingest(signal);
-  }
+  ingestHistoryActivity(ports, planned.events);
 }
 
 interface ReconnectPressure {
@@ -1437,16 +1435,16 @@ function registeredCompactionFinishReason(value: string): RegisteredCompactionFi
   }
 }
 
-function takeSafeActivity(
+function ingestHistoryActivity(
   ports: OpenCodeRuntimeAdapterPorts,
   events: readonly OpenCodeReconciliationEvent[],
-): readonly CodingSafeActivitySignal[] {
-  const signals: CodingSafeActivitySignal[] = [];
+): void {
   for (const event of events) {
-    const signal = ports.readiness.takeSafeActivity?.(eventIdentity(event));
-    if (signal !== undefined) signals.push(signal);
+    const key = eventIdentity(event);
+    ports.readiness.commitShell?.(key);
+    const signal = ports.readiness.takeSafeActivity?.(key);
+    if (signal !== undefined) ports.safeActivitySink?.ingest(signal);
   }
-  return signals;
 }
 
 interface HistoryPlanDraft {

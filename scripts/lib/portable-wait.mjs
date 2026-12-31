@@ -132,8 +132,19 @@ function recordedDraft(read, signed, drafts) {
     throw new Error("missing or changed private draft");
 }
 
+function requireMatchingPublication(input, signed, prior) {
+  const { previous } = input;
+  if (
+    signed.previous?.tag !== previous ||
+    signed.previous.id !== prior.id ||
+    prior.tag !== previous ||
+    !registryMatches(input, signed)
+  )
+    throw new Error("portable receipt does not match this publication");
+}
+
 function measuredRelease(input, read, sha, run) {
-  const { repository, tag, previous } = input;
+  const { repository, tag } = input;
   const current = read("releases/latest");
   const prior = requirePredecessor(current, tag);
   const statement = (input.readReceipt ?? readHandoff)({ repository, run, runGh: input.runGh });
@@ -144,13 +155,10 @@ function measuredRelease(input, read, sha, run) {
   );
   recordedDraft(read, signed, input.drafts);
   assertPublisher(signed, { repository, tag, sha, run });
-  if (
-    signed.previous?.tag !== previous ||
-    signed.previous.id !== prior.id ||
-    prior.tag !== previous ||
-    !registryMatches(input, signed)
-  )
-    throw new Error("portable receipt does not match this publication");
+  requireMatchingPublication(input, signed, prior);
+  // The registry or draft read can finish after the verified observation window closed.
+  if ((input.now ?? new Date()).valueOf() >= Date.parse(signed.waitUntil))
+    throw new Error("portable observation window expired");
   return signed.waitUntil;
 }
 

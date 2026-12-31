@@ -13,6 +13,8 @@ The transcript study leaves frame, long-session navigation, disclosures, interru
   unsent answers. Cancel returns focus to the first unsent answer and explains beside Send how
   to finish or clear it. Browser navigation uses the draft
   warning. Clearing an answer releases its hold.
+- When a verification process survives a restart, the blocked commit explains that the check
+  still runs in this checkout. The person can retry the same commit once the check finishes.
 - Thinking, agent and tool rows
 - Progress, retry and trust
 - Review. Selecting a changed line opens a comment field beside the diff. Keiko keeps the words
@@ -54,6 +56,7 @@ The transcript study leaves frame, long-session navigation, disclosures, interru
 - [CodingWorkbenchTurnLines.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchTurnLines.tsx)
 - [CodingWorkbenchTurnSummary.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchTurnSummary.module.css)
 - [useWorkbenchStopShortcut.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/useWorkbenchStopShortcut.tsx)
+- [CodingWorkbenchJiraRead.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJiraRead.module.css)
 - [CodingWorkbenchJourneyOutcome.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJourneyOutcome.module.css)
 - [CodingWorkbenchJourneyOutcome.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJourneyOutcome.tsx)
 - [CodingWorkbenchJumpToLatest.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJumpToLatest.tsx)

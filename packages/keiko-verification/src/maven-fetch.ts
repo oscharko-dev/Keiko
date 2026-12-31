@@ -1,3 +1,4 @@
+import { prepareTempDirectory, redact } from "@oscharko-dev/keiko-security";
 // The host fetch before a Maven test step (#4931): the step's sandbox has no network and runs
 // `mvn -o`, so what it needs is fetched first. Maven on this machine never sees the project: a pom
 // that names the project's parent would load whatever extension the parent declares. Instead Maven's
@@ -14,9 +15,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { redact } from "@oscharko-dev/keiko-security";
 import {
   CommandCancelledError,
   CommandTimeoutError,
@@ -323,7 +322,7 @@ export async function fetchMavenPackages(
   deps: MavenFetchDeps,
 ): Promise<DependencyBootstrapOutcome> {
   const startedAt = deps.now();
-  const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-maven-fetch-")));
+  const scratch = prepareTempDirectory("keiko-maven-fetch-", (path) => realpathSync.native(path));
   try {
     return await fetchInto({
       deps,

@@ -17,6 +17,7 @@ import type { SpawnFn, WorkspaceWriter } from "@oscharko-dev/keiko-tools";
 import type { TestFramework, WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 import type {
   NetworkEnforcementMode,
+  VerificationDeps,
   VerificationAuditSummary,
 } from "@oscharko-dev/keiko-verification";
 import type { WorkflowEventSink } from "./events.js";
@@ -110,6 +111,7 @@ export interface UnitTestWorkflowDeps {
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
   // Optional verification egress policy override. Left unset, the verification orchestrator's own
   // fail-closed policy applies — it is never inferred from which other dependencies are injected.
+  readonly onContainerEnginePassedOver?: VerificationDeps["onContainerEnginePassedOver"];
   readonly verificationNetworkEnforcement?: NetworkEnforcementMode | undefined;
   readonly verificationEnforcedNetworkAvailable?: boolean | undefined;
   // #4878: the host's step scope for the verify stage (see planned-verification.ts).

@@ -1,0 +1,13 @@
+.cmpVerification {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--feedback-warning);
+}
+
+/* The first mark in this summary shows the same waiting state as the connection notice. */
+details[data-tool-state="failed"]
+  > summary:has(> .cmpVerification)
+  > span[aria-hidden="true"]:first-child {
+  color: var(--feedback-warning);
+}

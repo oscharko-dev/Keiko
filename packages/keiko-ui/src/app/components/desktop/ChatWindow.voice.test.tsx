@@ -305,8 +305,9 @@ describe("ChatWindow dictation integration", () => {
     const mic = await screen.findByRole("button", { name: "Dictate a message" });
     await userEvent.click(mic);
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/Microphone access was denied/u);
+    const hint = await screen.findByText(/Microphone access was denied/u);
+    expect(hint.closest("output")).toHaveAttribute("data-tone", "hint");
+    expect(hint).toHaveTextContent(/Allow microphone access/u);
     // The composer is still fully usable after a denied permission.
     expect(screen.getByRole("textbox", { name: "Chat message" })).toBeInTheDocument();
   });

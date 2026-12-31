@@ -114,10 +114,16 @@
   gap: 6px;
 }
 
-/* The next step is the secondary button (components.html c-btn): it keeps one width, so the
-   column of actions lines up from row to row. */
-.cmpNext {
-  min-inline-size: 10.5rem;
+/* Allow a second line instead of shifting the whole row when the label changes. */
+.cmpPodActions .cmpNext {
+  inline-size: var(--pod-action-width, 12rem);
+  min-inline-size: 0;
+  height: auto;
+  min-height: var(--control-height);
+  padding-block: var(--space-1);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: var(--leading-normal);
 }
 
 /* Delete is an icon button (c-iconbtn--destructive): no frame at rest, neutral colour, red only
@@ -266,10 +272,9 @@
 }
 
 /* A section that renders nothing (Jira without pods) may stand first: the band after it is first. */
-.cmpFrame > :empty:first-child + * .cmpGroup:first-child,
-.cmpFrame > :empty:first-child + .cmpGroup,
-.cmpFrame > :first-child .cmpGroup:first-child,
-.cmpFrame > .cmpGroup:first-child {
+.cmpFrame > :is(:first-child, :empty:first-child + *) .cmpGroup:first-child,
+.cmpFrame > .cmpGroup:first-child,
+.cmpFrame > :empty:first-child + .cmpGroup {
   border-radius: calc(var(--cmp-frame-radius, 10px) - 1px) calc(var(--cmp-frame-radius, 10px) - 1px)
     0 0;
 }
@@ -294,6 +299,11 @@
 
 .cmpDialogInput:disabled {
   opacity: 0.6;
+}
+
+:root[data-input-modality="keyboard"] .cmpDialogInput:focus:not([aria-invalid="true"]) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-glow);
 }
 
 .cmpDialogInput:focus-visible {

@@ -289,7 +289,14 @@ const READ_AND_IDENTITY_PROBE = ["GET", "GET"];
 async function ask(f: Fixture): Promise<RouteResult> {
   const result = await handleGroundedAsk(f.context, f.deps);
   // The HTTP cancellation can win before the tool settles; wait behind its retained Chat lock.
-  await runSerializedChatTurn(f.deps, f.chatId, new AbortController().signal, () => undefined);
+  await runSerializedChatTurn(
+    f.deps,
+    f.chatId,
+    new AbortController().signal,
+    () => undefined,
+    undefined,
+    "test-chat-turn",
+  );
   return result;
 }
 
@@ -409,7 +416,14 @@ describe("ordinary Jira Chat authentication failure", () => {
     const f = fixture(remote.status, remote.anonymous);
     const { context } = normalChatContext(f);
     const result = await handleSendDesktopChat(context, f.deps);
-    await runSerializedChatTurn(f.deps, f.chatId, new AbortController().signal, () => undefined);
+    await runSerializedChatTurn(
+      f.deps,
+      f.chatId,
+      new AbortController().signal,
+      () => undefined,
+      undefined,
+      "test-chat-turn",
+    );
     expect(f.fetches).toEqual(READ_AND_IDENTITY_PROBE);
     expect(result).toMatchObject({
       status: 409,
@@ -426,7 +440,14 @@ describe("ordinary Jira Chat authentication failure", () => {
       const f = fixture(remote.status, remote.anonymous);
       const { context, response } = normalChatContext(f);
       const result = await handleSendDesktopChatStream(context, f.deps);
-      await runSerializedChatTurn(f.deps, f.chatId, new AbortController().signal, () => undefined);
+      await runSerializedChatTurn(
+        f.deps,
+        f.chatId,
+        new AbortController().signal,
+        () => undefined,
+        undefined,
+        "test-chat-turn",
+      );
       expect(result).toBe(STREAMING);
       expect(response.statusCode()).toBe(200);
       expect(f.fetches).toEqual(READ_AND_IDENTITY_PROBE);

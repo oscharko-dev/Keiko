@@ -797,6 +797,7 @@ describe("GroundedAnswer", () => {
       </ConnectorWindowsProvider>,
     );
     const notice = screen.getByRole("note");
+    expect(notice).not.toHaveClass("grounded-meta");
     expect(notice).toHaveTextContent(
       "Field Manual needs to be processed again with the current search model before it can answer.",
     );

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
@@ -18,6 +18,14 @@ const reportClientDiagnosticMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/client-diagnostics", () => ({
   reportClientDiagnostic: reportClientDiagnosticMock,
 }));
+
+function isCommand(text: string | RegExp): (value: string, element: Element | null) => boolean {
+  return (_, element) => {
+    if (element?.tagName !== "CODE") return false;
+    const command = element.textContent;
+    return typeof text === "string" ? command === text : text.test(command);
+  };
+}
 
 function preflight(overrides: Partial<UpdatePreflightReport> = {}): UpdatePreflightReport {
   return {
@@ -1458,20 +1466,26 @@ describe("UpdateWindow", () => {
     expect(screen.getByText("npm")).toBeInTheDocument();
     expect(screen.getByText("Yarn")).toBeInTheDocument();
     expect(
-      screen.queryByText("npm install --global --ignore-scripts @oscharko-dev/keiko@latest"),
+      screen.queryByText(
+        isCommand("npm install --global --ignore-scripts @oscharko-dev/keiko@latest"),
+      ),
     ).toBeNull();
-    expect(screen.getByText(npmTargetCommand)).toBeInTheDocument();
+    expect(screen.getByText(isCommand(npmTargetCommand))).toBeInTheDocument();
     expect(
-      screen.queryByText("yarn global add --ignore-scripts @oscharko-dev/keiko@latest"),
+      screen.queryByText(isCommand("yarn global add --ignore-scripts @oscharko-dev/keiko@latest")),
     ).toBeNull();
-    expect(screen.getByText(yarnTargetCommand)).toBeInTheDocument();
+    expect(screen.getByText(isCommand(yarnTargetCommand))).toBeInTheDocument();
 
-    const npmCommand = screen.getByText(npmTargetCommand);
+    const npmCommand = screen.getByText(isCommand(npmTargetCommand));
     const commandCopyCodeClass = styles.cmpCommandCopyCode;
     if (commandCopyCodeClass === undefined) throw new Error("Expected command wrap class");
     expect(npmCommand).toHaveClass(commandCopyCodeClass);
     expect(npmCommand).not.toHaveAttribute("tabindex");
     expect(npmCommand.textContent).toBe(npmTargetCommand);
+    const option = within(npmCommand).getByText("--global");
+    const optionClass = styles.cmpCommandOption;
+    if (optionClass === undefined) throw new Error("Expected command option class");
+    expect(option).toHaveClass(optionClass);
     expect(await axe(container)).toHaveNoViolations();
 
     const npmCopyButton = screen.getByRole("button", { name: "Copy npm command" });
@@ -1555,10 +1569,12 @@ describe("UpdateWindow", () => {
 
     expect(screen.getByText("npm")).toBeInTheDocument();
     expect(
-      screen.getByText("npm install --global --ignore-scripts @oscharko-dev/keiko@0.2.10"),
+      screen.getByText(
+        isCommand("npm install --global --ignore-scripts @oscharko-dev/keiko@0.2.10"),
+      ),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText("yarn global add --ignore-scripts @oscharko-dev/keiko@latest"),
+      screen.queryByText(isCommand("yarn global add --ignore-scripts @oscharko-dev/keiko@latest")),
     ).toBeNull();
     expect(screen.queryByText("Yarn")).toBeNull();
   });
@@ -2286,7 +2302,9 @@ describe("UpdateWindow", () => {
     expect(screen.getByText("Restart Keiko")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "keiko restart --port 1990 --host 127.0.0.1 --state-dir '/tmp/keiko update state'",
+        isCommand(
+          "keiko restart --port 1990 --host 127.0.0.1 --state-dir '/tmp/keiko update state'",
+        ),
       ),
     ).toBeInTheDocument();
     expect(restartDetails).not.toContainElement(button);
@@ -2348,7 +2366,9 @@ describe("UpdateWindow", () => {
     expect(screen.getByText("Keiko 0.2.10 is ready. Finish with one restart.")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "keiko restart --port 1990 --host 127.0.0.1 --state-dir '/tmp/keiko update state'",
+        isCommand(
+          "keiko restart --port 1990 --host 127.0.0.1 --state-dir '/tmp/keiko update state'",
+        ),
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Update failed")).not.toBeInTheDocument();
@@ -3205,7 +3225,9 @@ describe("UpdateWindow for an npm installation", () => {
     });
     render(<UpdateWindow api={apiFor({ report })} />);
     expect(await screen.findByText(reason)).toBeInTheDocument();
-    expect(screen.getByText(/npm install --global --ignore-scripts/u)).toBeInTheDocument();
+    expect(
+      screen.getByText(isCommand(/npm install --global --ignore-scripts/u)),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Install update" })).toBeNull();
   });
 
@@ -3441,7 +3463,7 @@ describe("UpdateWindow for an npm installation", () => {
     });
     render(<UpdateWindow api={apiFor({ status })} />);
     expect(await screen.findByText(/First stop Keiko in the terminal/u)).toBeVisible();
-    expect(screen.getByText("keiko start --port 1990")).toBeVisible();
+    expect(screen.getByText(isCommand("keiko start --port 1990"))).toBeVisible();
     expect(screen.queryByRole("button", { name: "Restart Keiko" })).toBeNull();
   });
 

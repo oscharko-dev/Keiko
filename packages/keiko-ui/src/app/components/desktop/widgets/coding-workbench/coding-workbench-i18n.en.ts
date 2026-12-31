@@ -8,6 +8,7 @@ const EDITS_BLOCKED = `Keiko stopped this run because it could not safely apply 
 export const EN_CODING_WORKBENCH_MESSAGES = {
   ...EN_AUTONOMY_MODE_LABELS,
   "codingWorkbench.progress.review": "Review now",
+  "codingWorkbench.progress.refresh": "Refresh status",
   "codingWorkbench.progress.answer": "Answer question",
   "codingWorkbench.attach.preparing":
     "Your files are still being prepared. Send again in a moment.",
@@ -185,6 +186,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.missedWhy.check-failed": "A check failed.",
   "codingWorkbench.turnSummary.missedWhy.conflicts": "Files still hold merge conflicts.",
   "codingWorkbench.turnSummary.missedWhy.failed": "Git reported an error.",
+  "codingWorkbench.turnSummary.missedWhy.verification-unconfirmed":
+    "Keiko could not confirm that all verification processes stopped after the restart. This checkout stays locked until Keiko can confirm they have finished. Retry the commit to check again.",
+  "codingWorkbench.turnSummary.missedWhy.verification-running":
+    "A verification process was still running after the restart. Wait for it to finish, then retry the commit.",
   "codingWorkbench.turnSummary.missedWhy.git-busy":
     "Another run or Git step was using this folder.",
   "codingWorkbench.turnSummary.missedWhy.git-refused":
@@ -1553,6 +1558,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The approval no longer matches this proposal. Request a fresh review.",
   "codingWorkbench.commitResult.reason.authority-denied":
     "Current authority does not permit this commit.",
+  "codingWorkbench.commitResult.reason.verification-unconfirmed":
+    "Keiko could not confirm that all verification processes stopped after the restart. This checkout stays locked until Keiko can confirm they have finished. Retry the commit to check again.",
+  "codingWorkbench.commitResult.reason.verification-running":
+    "A verification process from before the restart is still running in this checkout. Wait for it to finish, then retry the commit.",
   "codingWorkbench.commitResult.reason.checkout-busy":
     "Another Coding run or Git operation is using this checkout. Wait until it is finished, then try the same commit again.",
   "codingWorkbench.commitResult.reason.verification-missing":
@@ -2009,7 +2018,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.runtime-supervisor-image-path":
     "Keiko could not start the coding run on this Windows computer because the path of Keiko's folder is too long. Move the Keiko folder to a shorter path, for example directly below your user folder, then start Keiko and the task again.",
   "codingWorkbench.event.failure.runtime-supervisor-refused":
-    "Keiko could not start the coding run on this Windows computer because Windows refused the start. Start the task again. If it happens again, ask your administrator.",
+    "Keiko couldn’t start the coding task on this Windows computer. Ask your IT team to check whether application control allows Keiko to start OpenCode, then try again.",
   "codingWorkbench.event.failure.runtime-path-lookup-denied":
     "Windows denied a folder lookup needed to start the coding run on this Windows computer. Create an error report below and share it with your support team.",
   "codingWorkbench.event.failure.generic":

@@ -79,11 +79,8 @@ export function UnreadList({
   const retry = useFocusHandOver(focusPanel);
   return (
     <div className={`acx-actions ${styles.cmpPodUnread}`}>
-      {reading ? (
-        <output>{t("githubPods.loading")}</output>
-      ) : (
-        <ConnectorMessage tone="danger">{failure}</ConnectorMessage>
-      )}
+      {!reading ? <ConnectorMessage tone="danger">{failure}</ConnectorMessage> : null}
+      <output>{reading ? t("githubPods.loading") : null}</output>
       <Button
         ref={retry}
         variant="ghost"

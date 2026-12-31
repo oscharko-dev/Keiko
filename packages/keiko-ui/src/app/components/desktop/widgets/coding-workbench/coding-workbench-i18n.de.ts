@@ -9,6 +9,7 @@ const EDITS_BLOCKED = `Keiko hat diesen Lauf beendet, weil sich eine Änderung n
 export const DE_CODING_WORKBENCH_MESSAGES = {
   ...DE_AUTONOMY_MODE_LABELS,
   "codingWorkbench.progress.review": "Jetzt prüfen",
+  "codingWorkbench.progress.refresh": "Status aktualisieren",
   "codingWorkbench.progress.answer": "Frage beantworten",
   "codingWorkbench.attach.preparing":
     "Deine Dateien werden noch vorbereitet. Sende gleich noch einmal.",
@@ -198,6 +199,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.missedWhy.check-failed": "Eine Prüfung ist fehlgeschlagen.",
   "codingWorkbench.turnSummary.missedWhy.conflicts": "In Dateien stehen noch Merge-Konflikte.",
   "codingWorkbench.turnSummary.missedWhy.failed": "Git hat einen Fehler gemeldet.",
+  "codingWorkbench.turnSummary.missedWhy.verification-unconfirmed":
+    "Nach dem Neustart konnte Keiko das Ende aller Prüfprozesse noch nicht bestätigen. Der Checkout bleibt bis dahin gesperrt. Versuche den Commit erneut, damit Keiko noch einmal nachsieht.",
+  "codingWorkbench.turnSummary.missedWhy.verification-running":
+    "Nach dem Neustart lief noch eine Prüfung. Warte, bis sie fertig ist, und versuche den Commit erneut.",
   "codingWorkbench.turnSummary.missedWhy.git-busy":
     "Ein anderer Lauf oder Git-Schritt hat diesen Ordner gerade benutzt.",
   "codingWorkbench.turnSummary.missedWhy.git-refused":
@@ -1617,6 +1622,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Freigabe passt nicht mehr zu diesem Vorschlag. Fordere eine neue Prüfung an.",
   "codingWorkbench.commitResult.reason.authority-denied":
     "Die aktuelle Berechtigung erlaubt diesen Commit nicht.",
+  "codingWorkbench.commitResult.reason.verification-unconfirmed":
+    "Nach dem Neustart konnte Keiko das Ende aller Prüfprozesse noch nicht bestätigen. Der Checkout bleibt bis dahin gesperrt. Versuche den Commit erneut, damit Keiko noch einmal nachsieht.",
+  "codingWorkbench.commitResult.reason.verification-running":
+    "In diesem Checkout läuft noch eine Prüfung aus der Zeit vor dem Neustart. Warte, bis sie fertig ist, und versuche den Commit erneut.",
   "codingWorkbench.commitResult.reason.checkout-busy":
     "Ein anderer Coding-Lauf oder Git-Vorgang verwendet diesen Checkout. Warte, bis er fertig ist, und versuche denselben Commit erneut.",
   "codingWorkbench.commitResult.reason.verification-missing":
@@ -2089,7 +2098,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.runtime-supervisor-image-path":
     "Keiko konnte den Coding-Lauf auf diesem Windows-Computer nicht starten, weil der Pfad des Keiko-Ordners zu lang ist. Verschiebe den Keiko-Ordner an einen kürzeren Pfad, zum Beispiel direkt unter deinen Benutzerordner, und starte Keiko und die Aufgabe dann erneut.",
   "codingWorkbench.event.failure.runtime-supervisor-refused":
-    "Keiko konnte den Coding-Lauf auf diesem Windows-Computer nicht starten, weil Windows den Start verweigert hat. Starte die Aufgabe erneut. Tritt es wieder auf, bitte deine Administration um Hilfe.",
+    "Keiko konnte die Aufgabe auf diesem Windows-Computer nicht starten. Bitte dein IT-Team zu prüfen, ob die Anwendungssteuerung Keiko erlaubt, OpenCode zu starten. Versuche es danach erneut.",
   "codingWorkbench.event.failure.runtime-path-lookup-denied":
     "Windows hat eine Ordnerabfrage verweigert, die Keiko zum Start des Coding-Laufs auf diesem Windows-Computer benötigt. Erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.event.failure.generic":

@@ -50,6 +50,7 @@ import type {
   PodModelReplacement,
 } from "./indexing/types.js";
 import type { KnowledgeLogSink } from "./knowledge-log.js";
+import { sameModelRef } from "./retrieval/central-embedding-model.js";
 import { resolveCapsuleModelUsePolicy } from "./model-use-policy.js";
 import type { KnowledgeStore } from "./store.js";
 
@@ -137,10 +138,6 @@ export function adoptActiveCentralEmbedding(
   return active;
 }
 
-function sameModelRef(left: CentralEmbeddingModelRef, right: CentralEmbeddingModelRef): boolean {
-  return left.modelId === right.modelId && left.provider === right.provider;
-}
-
 export function readEmbeddingMigrationTarget(
   store: KnowledgeStore,
 ): EmbeddingMigrationTarget | undefined {
@@ -183,8 +180,7 @@ const COUNT_SHADOW_SQL = "SELECT COUNT(*) AS n FROM vectors_shadow WHERE capsule
 // shadow work never mixes with the earlier one.
 function sameTarget(left: EmbeddingModelIdentity, right: EmbeddingModelIdentity): boolean {
   return (
-    left.modelId === right.modelId &&
-    left.provider === right.provider &&
+    sameModelRef(left, right) &&
     left.vectorDimensions === right.vectorDimensions &&
     left.vectorMetric === right.vectorMetric &&
     left.modelRevision === right.modelRevision &&

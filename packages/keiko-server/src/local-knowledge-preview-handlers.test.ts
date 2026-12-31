@@ -1,3 +1,5 @@
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createServerLogger, setServerLogger, type ServerLogEvent } from "./observability/index.js";
 import { announceKeikoDataFolders } from "./keiko-data-folders.js";
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
@@ -59,6 +61,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetServerLogger();
   store.close();
   rmSync(tmp, { recursive: true, force: true });
 });
@@ -83,7 +86,7 @@ function request(body: Record<string, unknown>): IncomingMessage {
 
 function ctx(path: string, body: Record<string, unknown>): RouteContext {
   return {
-    correlationId: undefined,
+    correlationId: "preview-source-143",
     req: request(body),
     res: {} as never,
     params: {},
@@ -677,6 +680,10 @@ describe("local-knowledge preview handlers", () => {
     const [source] = listCapsuleSources(knowledgeStore, fixture.capsuleId);
     knowledgeStore.close();
     if (source === undefined || source.scope.kind === "repository") throw new Error("no source");
+    const events: ServerLogEvent[] = [];
+    setServerLogger(
+      createServerLogger({ sink: { write: (event) => events.push(event) }, level: "info" }),
+    );
     announceKeikoDataFolders([source.scope.rootPath]);
 
     const result = await handleAuthorizePdfCitationPreview(
@@ -689,6 +696,11 @@ describe("local-knowledge preview handlers", () => {
       deps(),
     );
     announceKeikoDataFolders([]);
+    const denied = events.filter((event) => event.op === "workspace.root.denied");
+    expect(denied).toMatchObject([
+      { correlationId: "preview-source-143", errorKind: "authority-denied" },
+    ]);
+    expect(JSON.stringify(denied)).not.toContain(source.scope.rootPath);
 
     expect(result.body).toMatchObject({ outcome: "rejected", reason: "source-needs-rebind" });
   });

@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
-import { describe, expect, it } from "vitest";
+import * as fs from "node:fs";
+import { vi, describe, expect, it } from "vitest";
 
 import { makeWorkspace, memoryFs, recordingSpawn, scriptChildClose } from "./_support.js";
 import { fetchPythonPackages, type PythonFetchDeps } from "./python-fetch.js";
@@ -126,4 +127,22 @@ describe("the Python fetch before a test step (#4931)", () => {
 
     expect(spawned.calls()[0]?.options.env.PIP_CONFIG_FILE).toBe(value);
   });
+});
+
+it("releases the allocated scratch when canonicalization fails", async () => {
+  const { deps } = setup("pytest\n");
+  const parent = mkdtempSync(join(tmpdir(), "fetch-fault-"));
+  vi.stubEnv("TMPDIR", parent);
+  vi.stubEnv("TEMP", parent);
+  const fault = vi.spyOn(fs.realpathSync, "native").mockImplementationOnce(() => {
+    throw new Error("canonicalization failed");
+  });
+  try {
+    await expect(fetchPythonPackages(deps)).rejects.toThrow("canonicalization failed");
+    expect(fs.readdirSync(parent)).toEqual([]);
+  } finally {
+    fault.mockRestore();
+    vi.unstubAllEnvs();
+    rmSync(parent, { recursive: true, force: true });
+  }
 });

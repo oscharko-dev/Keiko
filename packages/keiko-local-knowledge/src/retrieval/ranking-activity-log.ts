@@ -59,6 +59,7 @@ const KNOWLEDGE_POD_RANKED = defineActivityLogOperation({
     lexicalZeroCoverageCount: COUNT,
     lexicalCountQueryCount: COUNT,
     weightedTermGroupCount: COUNT,
+    excessiveGroupCount: COUNT,
     weighedPassageCount: COUNT,
     weightRaisedPassageCount: COUNT,
     exactTermPassageCount: COUNT,
@@ -168,6 +169,7 @@ export function logKnowledgePodRanking(
 function lexicalActivityFields(activity: LexicalActivity): {
   readonly lexicalCountQueryCount: number;
   readonly weightedTermGroupCount: number;
+  readonly excessiveGroupCount: number;
   readonly weighedPassageCount: number;
   readonly weightRaisedPassageCount: number;
   readonly exactTermPassageCount: number;
@@ -179,6 +181,7 @@ function lexicalActivityFields(activity: LexicalActivity): {
   return {
     lexicalCountQueryCount: activity.countQueries,
     weightedTermGroupCount: activity.weightedGroups,
+    excessiveGroupCount: activity.excessiveGroupCounts,
     weighedPassageCount: activity.weighedPassages,
     weightRaisedPassageCount: activity.weightRaisedPassages,
     exactTermPassageCount: activity.exactTermPassages,

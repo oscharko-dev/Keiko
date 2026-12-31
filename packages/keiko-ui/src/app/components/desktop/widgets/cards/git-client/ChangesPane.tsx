@@ -141,7 +141,7 @@ export function ChangesPane({
   const t = useTranslate();
   const tablistRef = useRef<HTMLDivElement | null>(null);
   const baseId = useId();
-  const changeCount = status?.changes.length ?? 0;
+  const changeCount = status?.available === true ? status.changes.length : undefined;
 
   const onTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>): void => {
     const index = TABS.findIndex((entry) => entry.id === tab);
@@ -183,7 +183,7 @@ export function ChangesPane({
               onKeyDown={onTabKeyDown}
             >
               {t(entry.label)}
-              {entry.id === "changes" ? (
+              {entry.id === "changes" && changeCount !== undefined ? (
                 <span aria-hidden="true" className={styles.cmpBadge}>
                   {changeCount}
                 </span>

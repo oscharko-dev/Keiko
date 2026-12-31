@@ -1,6 +1,8 @@
 import {
   windowsCreationUnavailable,
   windowsHostResourcesExhausted,
+  makeTempDirectory,
+  lendTempDirectories,
 } from "@oscharko-dev/keiko-security";
 import {
   unavailableHelperReason,
@@ -20,7 +22,7 @@ import {
   fstatSync,
   lstatSync,
   openSync,
-  mkdtempSync,
+  rmdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -105,6 +107,7 @@ import {
   runtimeProfileAttestsGit,
 } from "./runtimeGatewayProcessSandbox.js";
 import {
+  WindowsRuntimeStartRefused,
   WindowsWorkspaceVolumeUnsupported,
   type PreparedRuntimeSandboxLaunch,
   type RuntimeProcessBackend,
@@ -301,17 +304,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       prepared?.discard();
       // The person's choice was recorded where it was asked.
       if (error instanceof UnguardedChoiceRequiredError) throw error;
-      const runtimeFailure = error instanceof WindowsRuntimeCreationFailure;
-      const original = runtimeFailure ? error.cause : error;
-      const cause = original instanceof HelperNotCreated ? await original.creationError : original;
-      if (nativeConfinementErrorKind(cause) === "cancelled") throw cause;
-      recordNativeConfinementFailure(
-        this.options.activityLog,
-        request.runId,
-        cause,
-        runtimeFailure,
-      );
-      throw cause;
+      return reportWindowsStartFailure(this.options.activityLog, request.runId, error);
     }
   };
 
@@ -1186,6 +1179,24 @@ function resolvedWindowsFilesystemGrants(
   return grants.map((grant) => ({ ...grant, path: safeRealDirectory(grant.path) }));
 }
 
+async function reportWindowsStartFailure(
+  sink: ServerLogSink,
+  runId: string,
+  error: unknown,
+): Promise<never> {
+  const runtimeFailure = error instanceof WindowsRuntimeCreationFailure;
+  const original = runtimeFailure ? error.cause : error;
+  const cause = original instanceof HelperNotCreated ? await original.creationError : original;
+  if (nativeConfinementErrorKind(cause) === "cancelled") throw cause;
+  recordNativeConfinementFailure(sink, runId, cause, runtimeFailure);
+  // Windows can refuse OpenCode itself even when no helper is required. The OS result
+  // identifies the failed creation, never which application control rule was active.
+  const evidence = original instanceof HelperNotCreated ? "no-pid" : "spawn-call";
+  if (runtimeFailure && windowsCreationUnavailable(cause, evidence))
+    throw new WindowsRuntimeStartRefused();
+  throw cause;
+}
+
 function windowsRuntimeSpawnReason(
   error: unknown,
 ): "missing" | "access-denied" | "resources-exhausted" | "unknown" | "other" {
@@ -1532,7 +1543,9 @@ function spawnHelperCopy(
   try {
     const options = nativeSpawnOptions(executionCopy.path);
     prepared?.beforeSpawn();
+    const recordChild = lendTempDirectories([dirname(executionCopy.path)]);
     const child = spawnHelper(executionCopy.path, args, options);
+    recordChild(child.pid);
     child.onExit(discard);
     child.onError(discard);
     return child;
@@ -1750,6 +1763,15 @@ async function writeWindowsHelperCopyAsync(
   }
 }
 
+function identifyNewHelperDirectory(path: string): HelperCopyDirectory {
+  try {
+    return { path, identity: lstatSync(path, { bigint: true }) };
+  } catch (error) {
+    rmdirSync(path);
+    throw error;
+  }
+}
+
 function allocateHelperCopy(
   root: string,
   content: VerifiedHelperBytes,
@@ -1758,8 +1780,8 @@ function allocateHelperCopy(
   readonly directory: HelperCopyDirectory;
   readonly copy: VerifiedHelperExecutionCopy;
 } {
-  const path = mkdtempSync(join(root, "keiko-native-runtime-"));
-  const directory = { path, identity: lstatSync(path, { bigint: true }) };
+  const path = makeTempDirectory("keiko-native-runtime-", root);
+  const directory = identifyNewHelperDirectory(path);
   let removal: Promise<void> | undefined;
   return {
     directory,

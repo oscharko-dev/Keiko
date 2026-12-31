@@ -11,6 +11,7 @@ import {
   handleGetCodingModelChoice,
   handlePutCodingModelChoice,
   rememberChatModelChoice,
+  savedChatModelChoice,
 } from "./model-choice-handlers.js";
 import type { GatewayStreamChunk, NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
 import {
@@ -150,6 +151,23 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
     expect(choiceOf(await restart(first))).toBe("chat-b");
   });
 
+  it("returns unavailable when there is no installation identity to bind the pick to", async () => {
+    const deps = start();
+    const store = { ...deps.store, browserApprovals: undefined };
+    const put = await handlePutCodingModelChoice(context("PUT", { modelId: "chat-a" }), {
+      ...deps,
+      store,
+    });
+    expect(put).toMatchObject({ status: 503, body: { error: { code: "UNAVAILABLE" } } });
+  });
+
+  it("returns record failed when the configured pick cannot be written", async () => {
+    const deps = start();
+    mkdirSync(join(dir, MODEL_CHOICE_FILES["coding-workbench"], "in-the-way"), { recursive: true });
+    const put = await handlePutCodingModelChoice(context("PUT", { modelId: "chat-a" }), deps);
+    expect(put).toMatchObject({ status: 500, body: { error: { code: "RECORD_FAILED" } } });
+  });
+
   it("does not call the choice none while the installation identity cannot be read", async () => {
     const deps = start();
     activate(deps, "chat-a", "chat-b");
@@ -238,6 +256,25 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
       cwd.mockRestore();
     }
   }
+
+  it("reads the saved choice once when creation rejects the elected fallback", async () => {
+    const deps = start();
+    const holder = deps.gatewayConfig;
+    const config = holder?.current();
+    if (holder === undefined || config === undefined) throw new TypeError("No configuration.");
+    holder.set({ ...config, providers: [] }, true, "corr-empty");
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+
+    expect(await handleCreateDesktopChat(context("POST", {}), deps)).toMatchObject({ status: 400 });
+    const lines = sink.events.filter((line) => line.correlationId === "corr-model-choice");
+    expect(
+      lines.filter(
+        (line) => line.op === "gateway.model-choice.persistence" && line.extra?.action === "read",
+      ),
+    ).toHaveLength(1);
+    expect(lines.filter((line) => line.op === "chat.creation.rejected")).toHaveLength(1);
+  });
 
   it("starts a new Chat after a restart with the chat model the person picked last", async () => {
     const first = start();
@@ -421,14 +458,32 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
       expect(await newChatModel(await restart(deps))).toBe("chat-a");
     });
 
-    it("remembers the model of a turn sent after the pick", async () => {
+    it("keeps the previous pick when the model fails before answering", async () => {
       const deps = start();
       activate(deps, "chat-a", "chat-b");
       const chat = await newChat(deps, { modelId: "chat-a" });
       await pickInChat(deps, await newChat(deps, { modelId: "chat-a" }), "chat-b");
-      await answer(answering(deps, nothing), chat);
-      expect(await newChatModel(await restart(deps))).toBe("chat-a");
+      const failing = answering(deps, () => Promise.reject(new Error("model unavailable")));
+
+      await expect(handleSendDesktopChat(sent(chat), failing)).rejects.toThrow("model unavailable");
+      expect(await newChatModel(await restart(deps))).toBe("chat-b");
     });
+
+    it.each(Object.entries(turns))(
+      "remembers the non-default model sent after a pick for %s",
+      async (_kind, send) => {
+        const deps = start();
+        activate(deps, "chat-a", "chat-b");
+        const chat = await newChat(deps, { modelId: "chat-a" });
+        await answer(answering(deps, nothing), chat);
+        await pickInChat(deps, await newChat(deps, { modelId: "chat-a" }), "chat-b");
+        expect(await newChatModel(deps)).toBe("chat-b");
+
+        await send(answering(deps, nothing), chat);
+        expect(savedChatModelChoice(deps, "corr-turn")).toBe("chat-a");
+        expect(await newChatModel(await restart(deps))).toBe("chat-a");
+      },
+    );
   });
 
   it("keeps the choice when a Chat goes on with the default while its model is not ready", async () => {

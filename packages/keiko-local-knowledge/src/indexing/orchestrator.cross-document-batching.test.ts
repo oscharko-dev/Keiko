@@ -206,6 +206,23 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(JSON.stringify(run.logs)).not.toContain("Short abstract");
   });
 
+  it.each(["PDF", "png"])(
+    "settles waiting documents before a slow %s extraction",
+    async (suffix) => {
+      const slow = `scan.${suffix}`;
+      const recorded = recordingAdapter();
+      const run = await indexFiles({ ...shortFiles(2), [slow]: "scan" }, recorded.adapter);
+      const discovery = run.events.findIndex(
+        (event) => event.kind === "document-discovered" && event.relativePath === slow,
+      );
+      expect(discovery).toBeGreaterThan(0);
+      expect(embeddedIds(run.events.slice(0, discovery))).toEqual(
+        Object.keys(shortFiles(2)).map(idOf),
+      );
+      expect(startedLines(run.logs)[0]?.extra).toMatchObject({ flushDocumentCount: 2 });
+    },
+  );
+
   it("never puts more than the batch size into one call", async () => {
     const recorded = recordingAdapter();
     await indexFiles(shortFiles(7), recorded.adapter, { batchSize: 3 });
@@ -253,9 +270,9 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
       concurrency: 4,
     });
 
-    // One answered call, one unanswered window of four, then single requests until the breaker
-    // has counted five unanswered calls.
-    expect(recorded.calls).toEqual([2, 2, 2, 2, 2, 2, 2, 2, 2]);
+    // One answer, four failed requests in one window, then the fifth failure trips the breaker.
+    expect(recorded.calls).toEqual([2, 2, 2, 2, 2, 2]);
+    expect(run.failedInJobRow).toBe(10);
     const terminal = run.events.at(-1);
     expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
       EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
@@ -304,6 +321,21 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(run.vectorsOf("b-short.txt")).toBe(1);
   });
 
+  it("isolates a single refusal logarithmically and keeps both clean subtrees", async () => {
+    const recorded = recordingAdapter((inputs) =>
+      inputs.some((input) => input.includes(POISON))
+        ? { ok: false, kind: "invalid-response" }
+        : undefined,
+    );
+    const run = await indexFiles({ ...shortFiles(15), "z.txt": POISON }, recorded.adapter, {
+      batchSize: 16,
+    });
+    expect(recorded.calls).toEqual([16, 8, 8, 4, 4, 2, 2, 1, 1]);
+    expect(run.events.filter((event) => event.kind === "document-failed")).toHaveLength(1);
+    expect(run.vectorCount).toBe(15);
+    expect(run.vectorsOf("z.txt")).toBe(0);
+  });
+
   it("fails only the document whose input is refused and stores the others", async () => {
     const files = { ...shortFiles(3), "doc-poison.txt": `${POISON} abstract.` };
     // A deterministic refusal of every call that carries the poisoned input.
@@ -318,15 +350,15 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(failed).toHaveLength(1);
     expect(run.vectorsOf("doc-poison.txt")).toBe(0);
     for (const path of Object.keys(shortFiles(3))) expect(run.vectorsOf(path)).toBe(1);
-    // One shared call failed; each of its four documents was then embedded alone.
-    expect(recorded.calls).toEqual([4, 1, 1, 1, 1]);
+    // The clean half succeeds together. Only the rejected pair needs singleton calls.
+    expect(recorded.calls).toEqual([4, 2, 2, 1, 1]);
     const retried = startedLines(run.logs).filter((line) => line.extra?.isolationRetry === true);
-    expect(retried).toHaveLength(4);
+    expect(retried).toHaveLength(6);
   });
 
-  it("stops retrying documents alone once one retry proves the embedding identity wrong", async () => {
+  it("stops both halves once one retry proves the embedding identity wrong", async () => {
     const calls: number[] = [];
-    // The shared call is refused deterministically; every single-input call then answers in a
+    // Shared calls are refused deterministically. Each single-input call then answers in a
     // different vector space, which no further retry of this run can repair.
     const drifted = DEFAULT_EMBEDDING.vectorDimensions + 1;
     const adapter: OpenAIEmbeddingAdapter = {
@@ -351,44 +383,57 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
       },
     };
     const run = await indexFiles(shortFiles(4), adapter, { batchSize: 8 });
-    expect(calls).toEqual([4, 1]);
+    expect(calls).toEqual([4, 2, 1]);
     expect(run.vectorCount).toBe(0);
     const retried = startedLines(run.logs).filter((line) => line.extra?.isolationRetry === true);
-    expect(retried).toHaveLength(1);
+    expect(retried).toHaveLength(3);
   });
 
-  it("starts no later flush group once an earlier group failed on the embedding identity", async () => {
-    const calls: string[] = [];
-    const drifted = DEFAULT_EMBEDDING.vectorDimensions + 1;
-    const answer = (input: string): { readonly vector: Float32Array; readonly modelId: string } =>
-      input.includes("DRIFT")
-        ? { vector: deterministicVector(input, drifted), modelId: DEFAULT_EMBEDDING.modelId }
-        : vectorFor(input);
-    const adapter: OpenAIEmbeddingAdapter = {
-      ...recordingAdapter().adapter,
-      request: (req): Promise<OpenAIEmbeddingOutcome> => {
-        if (!isProbe(req.input)) calls.push(req.input.includes("DRIFT") ? "drift" : "other");
-        return Promise.resolve({ ok: true, value: answer(req.input) });
-      },
-      requestBatch: (req): Promise<OpenAIEmbeddingBatchOutcome> => {
-        if (!req.inputs.every(isProbe)) {
-          calls.push(req.inputs.some((input) => input.includes("DRIFT")) ? "drift" : "other");
-        }
-        return Promise.resolve({ ok: true, value: req.inputs.map(answer) });
-      },
-    };
-    const long = "Paragraph with several words in it.\n\n".repeat(400);
-    // A one-chunk document and a document larger than one batch form two flush groups.
-    const run = await indexFiles({ "a-short.txt": "DRIFT line.", "b-long.txt": long }, adapter, {
-      batchSize: 4,
-    });
-    expect(calls).toEqual(["drift"]);
-    expect(run.vectorsOf("b-long.txt")).toBe(0);
-    const terminal = run.events.at(-1);
-    expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
-      "INCOMPATIBLE_EMBEDDING_IDENTITY",
-    );
-  });
+  it.each(["b-long.txt", "b-scan.pdf"])(
+    "stops work on %s after embedding identity drift",
+    async (next) => {
+      const calls: string[] = [];
+      const drifted = DEFAULT_EMBEDDING.vectorDimensions + 1;
+      const answer = (
+        input: string,
+      ): { readonly vector: Float32Array; readonly modelId: string } =>
+        input.includes("DRIFT")
+          ? { vector: deterministicVector(input, drifted), modelId: DEFAULT_EMBEDDING.modelId }
+          : vectorFor(input);
+      const adapter: OpenAIEmbeddingAdapter = {
+        ...recordingAdapter().adapter,
+        request: (req): Promise<OpenAIEmbeddingOutcome> => {
+          if (!isProbe(req.input)) calls.push(req.input.includes("DRIFT") ? "drift" : "other");
+          return Promise.resolve({ ok: true, value: answer(req.input) });
+        },
+        requestBatch: (req): Promise<OpenAIEmbeddingBatchOutcome> => {
+          if (!req.inputs.every(isProbe)) {
+            calls.push(req.inputs.some((input) => input.includes("DRIFT")) ? "drift" : "other");
+          }
+          return Promise.resolve({ ok: true, value: req.inputs.map(answer) });
+        },
+      };
+      const long = "Paragraph with several words in it.\n\n".repeat(400);
+      // A one-chunk document and a document larger than one batch form two flush groups.
+      const run = await indexFiles({ "a-short.txt": "DRIFT line.", [next]: long }, adapter, {
+        batchSize: 4,
+      });
+      expect(calls).toEqual(["drift"]);
+      expect(run.vectorsOf(next)).toBe(0);
+      if (next.endsWith(".pdf")) {
+        expect(run.events).not.toContainEqual(
+          expect.objectContaining({ kind: "document-discovered", relativePath: next }),
+        );
+        expect(
+          run.logs.filter((event) => event.op === "indexing.document.extraction-started"),
+        ).toHaveLength(1);
+      }
+      const terminal = run.events.at(-1);
+      expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
+        "INCOMPATIBLE_EMBEDDING_IDENTITY",
+      );
+    },
+  );
 
   it("gives a waiting document its stored vectors back when the consumer closes the run", async () => {
     const recorded = recordingAdapter();
@@ -479,20 +524,19 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
 
   // CodeRabbit on #4831: retries alone after a failed shared call were counted by the breaker only
   // once the whole group settled, so a gateway outage during them still got one call per document.
-  it("stops retrying documents alone once the breaker's limit of failed calls is reached", async () => {
+  it("withholds the final half once the breaker's limit of failed calls is reached", async () => {
     const recorded = recordingAdapter((inputs) => {
       if (inputs.some((input) => input.includes(POISON)))
         return { ok: false, kind: "invalid-response" };
-      if (inputs.length === 1) return { ok: false, kind: "timeout" };
-      return undefined;
+      return { ok: false, kind: "timeout" };
     });
     const files: Record<string, string> = { "a-poison.txt": `${POISON} abstract.` };
-    for (let index = 0; index < 7; index += 1)
+    for (let index = 0; index < 63; index += 1)
       files[`b-${String(index)}.txt`] = `Text ${String(index)}.`;
-    const run = await indexFiles(files, recorded.adapter, { batchSize: 8 });
-    // The shared call, the poisoned document alone, then five failed calls trip the breaker.
-    expect(recorded.calls).toEqual([8, 1, 1, 1, 1, 1, 1]);
-    expect(run.events.filter((event) => event.kind === "document-failed")).toHaveLength(8);
+    const run = await indexFiles(files, recorded.adapter, { batchSize: 64 });
+    // The left branch isolates the poisoned document. The next five calls trip the breaker.
+    expect(recorded.calls).toEqual([64, 32, 16, 8, 4, 2, 1, 1, 2, 4, 8, 16]);
+    expect(run.events.filter((event) => event.kind === "document-failed")).toHaveLength(64);
     const terminal = run.events.at(-1);
     expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
       EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
@@ -513,7 +557,7 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
       "z-slow.txt": "Last timeout.",
     };
     const run = await indexFiles(files, recorded.adapter, { batchSize: 8 });
-    expect(recorded.calls).toEqual([7, 1, 1, 1, 1, 1, 1, 1]);
+    expect(recorded.calls).toEqual([7, 3, 1, 1, 1, 4, 2, 1, 1, 2, 1, 1]);
     expect(run.vectorsOf("x-answer.txt")).toBe(1);
     expect(run.failedInJobRow).toBe(6);
   });
@@ -644,8 +688,8 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
       // [a1 b1] lost, [b2 b3] answered: it settles after the document that got nothing.
       { order: "after", long: ["LOST", "KEPT", "KEPT"], longName: "b", shortName: "a" },
     ])(
-      "counts as one failed call when the partly answered document settles $order the other",
-      async ({ long, longName, shortName }) => {
+      "resets the streak in request order when the partly answered document settles $order the other",
+      async ({ order, long, longName, shortName }) => {
         const files: Record<string, string> = {
           // Answered, so that every later flush fills both slots.
           "0-warm-up.txt": passages("warm-up", ["KEPT", "KEPT"]),
@@ -657,13 +701,14 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
         const recorded = recordingAdapter(failLost);
         const run = await indexFiles(files, recorded.adapter, slots);
 
-        expect(terminalCode(run)).toBe(EMBEDDING_GATEWAY_UNAVAILABLE_CODE);
-        // The warm-up call, then five flushes of two requests each; the last two pairs are spared.
-        expect(recorded.calls).toEqual(Array.from({ length: 11 }, () => 2));
-        expect(Math.max(...streaks(run).map(Number))).toBe(5);
+        expect(terminalCode(run)).toBe("EMBEDDING_ADAPTER_FAILED");
+        expect(recorded.calls).toEqual(Array.from({ length: 15 }, () => 2));
+        expect(streaks(run)).toEqual(
+          Array.from({ length: 14 }, () => (order === "before" ? 1 : 0)),
+        );
         // No document that lacks a vector is reported as embedded.
         expect(embeddedIds(run.events)).toEqual([idOf("0-warm-up.txt")]);
-        expect(run.events.filter((event) => event.kind === "document-failed")).toHaveLength(10);
+        expect(run.events.filter((event) => event.kind === "document-failed")).toHaveLength(14);
       },
     );
 
@@ -698,7 +743,7 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
       [`${name}-short.txt`]: passages(`${name} short`, ["LOST"]),
     });
 
-    it("goes on when most of every shared call was answered but one document got nothing", async () => {
+    it("counts the last failed request even when most of the window was answered", async () => {
       const files: Record<string, string> = {
         "0-warm-up.txt": passages("warm-up", ["KEPT", "KEPT"]),
       };
@@ -707,23 +752,23 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
       const run = await indexFiles(files, recorded.adapter, eightPassages);
 
       expect(terminalCode(run)).toBe("EMBEDDING_ADAPTER_FAILED");
-      expect(streaks(run)).toEqual(Array.from({ length: 14 }, () => 0));
+      expect(streaks(run)).toEqual(Array.from({ length: 14 }, () => 1));
       // The warm-up call, then four requests for each of the seven pairs: every one is attempted.
       expect(recorded.calls).toEqual(Array.from({ length: 29 }, () => 2));
       expect(embeddedIds(run.events)).toEqual([idOf("0-warm-up.txt")]);
     });
 
-    it("neither ends nor lengthens the streak by a mostly answered shared call", async () => {
+    it("counts consecutive failures across a window boundary until the next answer", async () => {
       const files: Record<string, string> = {
         "0-warm-up.txt": passages("warm-up", ["KEPT", "KEPT"]),
       };
-      // Four calls that answered two of eight passages, one that answered six, two more of two.
-      for (const [index, kept] of [2, 2, 2, 2, 6, 2, 2].entries())
+      // Three losses after an answer, then one after three answers. Five consecutive losses span two windows.
+      for (const [index, kept] of [2, 6, 0, 2].entries())
         Object.assign(files, pairOf(String(index + 1), kept));
       const recorded = recordingAdapter(failLost);
       const run = await indexFiles(files, recorded.adapter, eightPassages);
 
-      expect(streaks(run)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 4, 4, 5, 5]);
+      expect(streaks(run)).toEqual([3, 3, 1, 1, 5, 5]);
       expect(terminalCode(run)).toBe(EMBEDDING_GATEWAY_UNAVAILABLE_CODE);
     });
 
@@ -785,8 +830,7 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     });
   });
 
-  // FU-1219-06.1: a shared call that lost half of its passages is unanswered, but a document it
-  // still answered in full is an answer, so a run that keeps completing documents goes on.
+  // FU-1219-06.1: a fully answered request breaks the streak in either slot of the window.
   it.each([
     { position: "first", answeredName: "a", lostName: "b" },
     { position: "last", answeredName: "b", lostName: "a" },
@@ -820,12 +864,12 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
         flushChunkCount: 4,
       });
       expect(embeddedIds(run.events)).toHaveLength(8);
-      // Each call ends the streak first and is then counted itself.
+      // Only a timeout after the answer carries into the next window.
       expect(
         run.logs
           .filter((line) => line.op === "indexing.document.failed")
           .map((line) => line.extra?.consecutiveTransientEmbedFailures),
-      ).toEqual([1, 1, 1, 1, 1, 1, 1]);
+      ).toEqual(Array.from({ length: 7 }, () => (answeredName === "a" ? 1 : 0)));
     },
   );
 

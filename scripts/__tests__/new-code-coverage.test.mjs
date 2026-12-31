@@ -1,5 +1,7 @@
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
@@ -354,6 +356,37 @@ describe("evaluate", () => {
     expect(verdict.ok).toBe(true);
     expect(verdict.failures).toEqual([]);
     expect(verdict.summary).toContain("100.0%");
+  });
+
+  // SonarCloud counts a renamed file as new code (#5057), so the diff must not follow renames.
+  it("counts every line of a renamed file as new, from git's own diff", () => {
+    const repo = mkdtempSync(join(tmpdir(), "keiko-renamed-"));
+    const git = (args) =>
+      execFileSync(
+        "git",
+        ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...args],
+        { cwd: repo, encoding: "utf8", windowsHide: true },
+      );
+    try {
+      git(["init", "-q", "-b", "base"]);
+      mkdirSync(join(repo, "src"));
+      writeFileSync(join(repo, "src/old.ts"), "one\ntwo\n");
+      git(["add", "-A"]);
+      git(["commit", "-qm", "base"]);
+      git(["switch", "-qc", "head"]);
+      git(["mv", "src/old.ts", "src/a.ts"]);
+      git(["commit", "-qm", "rename"]);
+      const verdict = evaluate({
+        argv: ["--base=base"],
+        exists: () => true,
+        read: () => "SF:src/a.ts\nDA:1,1\nDA:2,0",
+        run: git,
+      });
+      expect(verdict.ok).toBe(false);
+      expect(verdict.failures.join("\n")).toContain("src/a.ts:2 uncovered new line");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   it("honours an explicit --base", () => {

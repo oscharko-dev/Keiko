@@ -36,7 +36,13 @@ import {
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
 import { judgeReview } from "../lib/review-record/check.mjs";
-import { lintHeadroomGate, sonarGate } from "../lib/push-gates.mjs";
+import {
+  dataFlowUnchecked,
+  lintHeadroomGate,
+  shellRuleGate,
+  sonarGate,
+} from "../lib/push-gates.mjs";
+import { coverageGate, dropCoverageReports } from "../lib/push-coverage.mjs";
 import { secretScan } from "../lib/secret-scan.mjs";
 import { workflowScan } from "../lib/workflow-scan.mjs";
 import { checkProperty } from "../../tests/support/property-testing.ts";
@@ -75,11 +81,20 @@ vi.mock("../lib/secret-scan.mjs", () => ({ secretScan: vi.fn(() => undefined) })
 // The same for the workflow scan, which workflow-scan.test.mjs covers.
 vi.mock("../lib/workflow-scan.mjs", () => ({ workflowScan: vi.fn(() => undefined) }));
 
-// Both start programs of their own; push-gates.test.mjs covers them. Nothing to judge by default.
+// push-gates.test.mjs covers what they judge. Nothing to judge by default.
+vi.mock("../lib/push-coverage.mjs", () => ({
+  COVERAGE_GATE: "coverage on new code (npm run check:coverage:new-code)",
+  coverageGate: vi.fn(() => undefined),
+  coverageNotMeasured: vi.fn(() => undefined),
+  dropCoverageReports: vi.fn(),
+  scriptCoverageRuns: vi.fn(() => []),
+}));
 vi.mock("../lib/push-gates.mjs", () => ({
   LINT_BUDGET_PERCENT: 95,
   sonarGate: vi.fn(() => undefined),
   lintHeadroomGate: vi.fn(() => undefined),
+  shellRuleGate: vi.fn(() => undefined),
+  dataFlowUnchecked: vi.fn(() => undefined),
 }));
 
 // These synthetic workflows have no hygiene or CodeQL jobs. push-analysis.test.mjs exercises both.
@@ -210,6 +225,7 @@ describe("the commands read from the workflows", () => {
     expect(plan(commands, "x64", [], "linux")).toEqual({
       run: [],
       leftOut: [{ command, reason: "it needs Windows" }],
+      based: [],
     });
     expect(plan(commands, "x64", [], "win32").run).toEqual([command]);
   });
@@ -301,8 +317,8 @@ describe("the commands read from the workflows", () => {
     for (const command of ["npm ci --ignore-scripts", "npm run lint", "npm run smoke:install"]) {
       expect(commands).toContain(command);
     }
-    const { run, leftOut } = plan(commands, "x64");
-    const named = [...run, ...leftOut.map(({ command }) => command), ...PREPARATION];
+    const { run, leftOut, based } = plan(commands, "x64");
+    const named = [...run, ...based, ...leftOut.map(({ command }) => command), ...PREPARATION];
     expect(commands.filter((command) => !named.includes(command))).toEqual([]);
     const used = new Set(leftOut.map(({ reason }) => reason));
     expect(LEFT_OUT.filter(({ reason }) => !used.has(reason))).toEqual([]);
@@ -811,8 +827,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     vi.stubEnv("KEIKO_EVIDENCE_DIR", "");
     expect(await main([], root, CAPABLE)).toBe(0);
     expect(runs()).toEqual([
-      "run --config vitest.coverage.packages.config.ts packages/keiko-server/src/",
-      "run --config packages/keiko-ui/vitest.coverage.config.ts",
+      "run --config vitest.coverage.packages.config.ts packages/keiko-server/src/ tests/ --coverage --coverage.reporter=lcovonly",
+      "run --config packages/keiko-ui/vitest.coverage.config.ts --coverage --coverage.reporter=lcovonly",
     ]);
     // Their jobs set neither the base nor the folder for evidence.
     expect(readFileSync(join(root, "environment"), "utf8")).toBe("[][]");
@@ -838,7 +854,20 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     commitSigned();
     expect(await main([], root, CAPABLE)).toBe(0);
     expect(runs()[0]).toContain("packages/keiko-contracts/src/");
-    expect(runs()).toContain("run --config packages/keiko-ui/vitest.coverage.config.ts");
+    expect(runs()).toContain(
+      `run --config packages/keiko-ui/vitest.coverage.config.ts --coverage --coverage.reporter=lcovonly`,
+    );
+  }, 60_000);
+
+  // PR 5057 was red on SonarCloud for coverage that no local step had measured.
+  it("is red when the measured new code is under the bar, and judges it after the suites", async () => {
+    packages()("packages/keiko-ui/src/app/page.ts");
+    const output = "new-code-coverage: 71.9% covered";
+    vi.mocked(coverageGate).mockReturnValueOnce({ code: 1, output, ms: 1 });
+    expect(await main([], root, CAPABLE)).toBe(1);
+    expect(dropCoverageReports).toHaveBeenCalledWith(root);
+    expect(printed).toContain(output);
+    expect(printed.slice(printed.indexOf("RED:"))).toContain("coverage on new code");
   }, 60_000);
 
   it("stops where Git cannot say what changed, instead of running no tests", async () => {
@@ -877,7 +906,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     packages()("scripts/lib/sizes.mjs");
     expect(await main([], root, CAPABLE)).toBe(0);
     expect(runs()).toEqual([
-      "run --config vitest.coverage.packages.config.ts packages/keiko-cli/src/",
+      "run --config vitest.coverage.packages.config.ts packages/keiko-cli/src/ tests/ --coverage --coverage.reporter=lcovonly",
     ]);
   }, 60_000);
 
@@ -888,8 +917,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       (n) => `packages/keiko-${n}/src/`,
     );
     expect(runs()).toEqual([
-      `run --config vitest.coverage.packages.config.ts ${folders.join(" ")}`,
-      "run --config packages/keiko-ui/vitest.coverage.config.ts",
+      `run --config vitest.coverage.packages.config.ts ${folders.join(" ")} tests/ --coverage --coverage.reporter=lcovonly`,
+      "run --config packages/keiko-ui/vitest.coverage.config.ts --coverage --coverage.reporter=lcovonly",
     ]);
   }, 60_000);
 
@@ -1045,6 +1074,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   it.each([
     ["SonarSource's analyzer on every changed file", sonarGate, "css:S4666 on an old line"],
     ["the repository lint below 95 % of its memory budget", lintHeadroomGate, "above 95 %"],
+    ["shell rules SonarCloud applies", shellRuleGate, "shelldre:S7688 a.sh:2"],
   ])(
     "is red when %s is, and not green when it cannot run",
     async (name, gate, output) => {
@@ -1061,6 +1091,14 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     },
     60_000,
   );
+
+  it("names a changed script's unmeasured taint rules without turning red", async () => {
+    checkout();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    dataFlowUnchecked.mockReturnValueOnce("data-flow rules: unchecked for scripts/a.mjs");
+    expect(await main([], root)).toBe(0);
+    expect(printed).toContain("⚠ data-flow rules: unchecked for scripts/a.mjs");
+  }, 60_000);
 
   it("says on a red run too that no reading test was found", async () => {
     checkout({ "check:a": 'node -e "process.exit(1)"' });
@@ -1198,6 +1236,23 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(await main([], root)).toBe(1);
     expect(printed).toContain(`✘ ${release}`);
   }, 30_000);
+
+  it.each(["check:perf-evidence", "check:perf-evidence:coding-runtime"])(
+    "runs %s against the base, which dev would otherwise be the first to judge",
+    async (name) => {
+      checkout({
+        [name]:
+          'node -e "process.exit(process.env.KEIKO_PERF_EVIDENCE_BASE_REF?.length === 40 ? 1 : 0)"',
+      });
+      const file = join(root, ".github", "workflows", "ci.yml");
+      writeFileSync(file, workflow(`npm run ${name}`));
+      git("add", ".");
+      commitSigned();
+      expect(await main([], root)).toBe(1);
+      expect(printed).toContain(`✘ npm run ${name}`);
+    },
+    30_000,
+  );
 
   it("shows the warning of a check that passed", async () => {
     checkout({

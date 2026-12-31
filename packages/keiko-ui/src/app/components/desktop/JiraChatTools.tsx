@@ -31,6 +31,7 @@ import {
   jiraToolDetailsLabel,
   JIRA_CATALOG_TOOLS,
   isKnownJiraToolAlias,
+  jiraToolOnlyReads,
   jiraToolLabel,
   jiraToolRegionLabel,
   jiraToolState,
@@ -41,6 +42,8 @@ import {
 } from "./jira-tool-presentation";
 import styles from "./JiraChatTools.module.css";
 import { JiraReportCard } from "./JiraReportCard";
+import { unverifiedJiraRead } from "./jira-read-verification";
+import { JiraSignInCheck } from "./JiraPodWait";
 import { jiraReportView } from "./jira-report-view";
 import { ChatProcessingPipeline } from "./ChatProcessingPipeline";
 import { chatProcessingSteps } from "./chat-processing-pipeline";
@@ -514,6 +517,17 @@ function JiraResultProblems({ view }: { readonly view: JiraToolOutcomeView }): R
     </>
   );
 }
+
+function needsJiraSignInCheck(exchange: ChatToolExchange): boolean {
+  const result = exchange.result;
+  return (
+    result?.status === "failed" &&
+    result.reason === "provider-reported-error" &&
+    jiraToolOnlyReads(exchange) &&
+    unverifiedJiraRead(result.data)
+  );
+}
+
 /** Read the saved receipt directly; reloading a Chat neither fetches Jira nor repeats a write. */
 function JiraToolOutcome({ exchange }: { readonly exchange: ChatToolExchange }): ReactNode {
   const t = useTranslate();
@@ -535,6 +549,18 @@ function JiraToolOutcome({ exchange }: { readonly exchange: ChatToolExchange }):
     </>
   );
 }
+function jiraExchangeHelp(
+  exchange: ChatToolExchange,
+  turnState: ChatTurnState | undefined,
+  state: WidgetMessageKey,
+): WidgetMessageKey | undefined {
+  // A settled review failure already identifies its cause while outer synthesis continues.
+  return (
+    knowledgeReviewFailureNotice(exchange) ??
+    (turnState === "pending" ? undefined : jiraToolOutcomeHelp(state))
+  );
+}
+
 function JiraToolExchange({
   exchange,
   turnState,
@@ -547,21 +573,23 @@ function JiraToolExchange({
   const t = useTranslate();
   const mcp = exchange.call.name.startsWith("mcp_");
   const state = knowledgeSearchStop(exchange) ?? jiraToolState(exchange, turnState);
-  // A settled review failure already identifies its cause while outer synthesis continues.
-  const help =
-    knowledgeReviewFailureNotice(exchange) ??
-    (turnState === "pending" ? undefined : jiraToolOutcomeHelp(state));
+  const help = jiraExchangeHelp(exchange, turnState, state);
   const report = jiraReportOf(exchange);
+  const checkSignIn = report === undefined && needsJiraSignInCheck(exchange);
   const localDenial = jiraLocalAccessDenialNotice(exchange);
   const known = isKnownJiraToolAlias(exchange.call.name);
   const body = (
     <JiraCardBody label={known ? t(jiraToolLabel(exchange)) : undefined}>
       <strong>{mcp ? exchange.call.name : t(jiraToolLabel(exchange))}</strong>
-      <output>{t(state)}</output>
+      {checkSignIn ? null : <output>{t(state)}</output>}
       {help === undefined ? null : <p>{t(help)}</p>}
       {localDenial === undefined ? null : <p>{t(localDenial)}</p>}
       <BatchProgress exchange={exchange} turnState={turnState} />
-      <JiraToolContents exchange={exchange} report={report} chatId={chatId} />
+      {checkSignIn ? (
+        <JiraSignInCheck />
+      ) : (
+        <JiraToolContents exchange={exchange} report={report} chatId={chatId} />
+      )}
     </JiraCardBody>
   );
   return <JiraCardFrame exchange={exchange}>{body}</JiraCardFrame>;

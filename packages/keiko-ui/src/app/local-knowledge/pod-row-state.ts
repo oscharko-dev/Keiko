@@ -140,6 +140,7 @@ function searchModelChanged(capsule: CapsuleListEntry): boolean {
 export interface PodStateInput {
   readonly lifecycleState: CapsuleListEntry["lifecycleState"];
   readonly sourceCount: number;
+  readonly documentCount?: number | undefined;
   /** The central search model is no longer the one the pod was processed with. */
   readonly searchModelChanged: boolean;
   /** The current failed documents; old list responses only report the run count. */
@@ -193,7 +194,7 @@ function podStateKind(input: PodStateInput): PodRowStateKind {
   const runKind = pausedOrErrorKind(input);
   if (runKind !== undefined) return runKind;
   if (input.sourceCount === 0) return "empty";
-  if (lifecycleState === "ready") return readyKind(input);
+  if (lifecycleState === "ready" && input.documentCount !== 0) return readyKind(input);
   return "needs-processing";
 }
 
@@ -205,6 +206,7 @@ function capsuleRowStateKind(capsule: CapsuleListEntry): PodRowStateKind {
   return podStateKind({
     lifecycleState: capsule.lifecycleState,
     sourceCount: capsule.sourceCount,
+    documentCount: capsule.knowledgePod?.counts?.documentCount,
     searchModelChanged: searchModelChanged(capsule),
     failedDocuments: capsule.failedDocuments,
     latestRun: capsule.latestRun,

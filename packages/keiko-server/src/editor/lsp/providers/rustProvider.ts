@@ -1,15 +1,14 @@
+import { prepareTempDirectory } from "@oscharko-dev/keiko-security";
 import {
   chmodSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
   statSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 
@@ -345,7 +344,10 @@ interface RustRuntimeState {
 }
 
 function createRustRuntimeState(): RustRuntimeState {
-  const root = mkdtempSync(join(tmpdir(), "keiko-rust-lsp-"));
+  return prepareTempDirectory("keiko-rust-lsp-", initializeRustRuntime);
+}
+
+function initializeRustRuntime(root: string): RustRuntimeState {
   chmodSync(root, 0o700);
   const cargoHome = privateDirectory(root, "cargo-home");
   const rustupHome = privateDirectory(root, "rustup-home");

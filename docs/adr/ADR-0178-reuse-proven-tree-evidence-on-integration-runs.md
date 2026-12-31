@@ -373,9 +373,15 @@ the released history; and the downloaded files are exactly the listed ones. A fa
   publishing stay after the merge, on the tag, in the protected environments.
 - The files name the pull request's head commit and its run. The publisher binds that commit and run
   itself before it accepts manifests that name another build than the tag's.
-- A partial re-run of the pull request's build keeps files of an earlier attempt, which cannot be
-  assembled with the new ones. The tag refuses the set. Re-run every PR build job before merging.
-- A release pull request merged before its build finished releases as before.
+- On a release PR a Linux report checks the current attempt's native jobs, including uploads
+  for both Mac architectures. Review it before merging. It is advisory for integration. The release
+  checks still verify the complete signed evidence independently.
+- Re-run all jobs of Portable assets together. A partial retry can leave an earlier job green while
+  invalidating the evidence set. Stop before staging or attesting against that set and name the
+  recovery action. ADR-0161 covers automatic recovery from an unassigned Mac.
+- Next uses the existing SHA-256 of the static export inputs as its build ID. The same inputs on the
+  governed builder produce the same inline scripts and CSP hashes across attempts. A fresh attempt
+  still produces its own evidence. The publisher checks the measured archive digest independently.
 
 ### Amendment 2026-12-27 — Intel secure-read runs in nightly full control
 

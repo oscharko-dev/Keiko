@@ -24,8 +24,13 @@ import {
 import { scriptedAdapter } from "@oscharko-dev/keiko-local-knowledge/testing";
 import type { NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
+import {
+  compileExternalCatalogSchema,
+  describeCatalogSchemaMismatch,
+} from "@oscharko-dev/keiko-tool-catalog";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { KNOWLEDGE_RESULT_SCHEMA } from "./knowledgeDocumentsTool.js";
 import { podFixture, type PodFixture } from "./_requirementSupport.js";
 import {
   createBufferedServerLogSink,
@@ -626,6 +631,7 @@ describe("follow-up search of a document over the whole-read bound", () => {
       { knowledgeRetrievalTurn: turn },
     );
 
+    expect(page.nextStep).not.toContain("sourceUnavailable");
     expect(items(page)).toMatchObject([{ cite: "[1]", text: passage }]);
     expect(lastActivity()).toMatchObject({ boundedPassageCount: 1 });
   });
@@ -693,6 +699,43 @@ describe("follow-up search of a document over the whole-read bound", () => {
     expect(lastActivity()).not.toHaveProperty("boundedPassageCount");
   });
 
+  it("fits guidance for both unavailable and shortened passages after a keyword search", async () => {
+    const f = await twoPods("The archive needle is here. A full account follows.");
+    sql(f, "DELETE FROM document_texts WHERE document_id = ?", WANTED);
+    const turn = createKnowledgeRetrievalTurn();
+    turn.citationBase = 0;
+    const page = await call(
+      {
+        ...f,
+        deps: {
+          ...f.deps,
+          config: {
+            providers: [],
+            circuitBreaker: { failureThreshold: 3, cooldownMs: 1_000, halfOpenProbes: 1 },
+            grounding: { maxExcerptChars: 20 },
+          },
+        },
+      },
+      "knowledge.documents",
+      { view: "retrieve", query: "archive needle" },
+      { knowledgeRetrievalTurn: turn },
+    );
+
+    expect(items(page)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sourceUnavailable: true }),
+        expect.objectContaining({ shortened: true, cite: "[1]" }),
+      ]),
+    );
+    expect(page.nextStep).toContain("keywords only");
+    expect(page.nextStep).toContain("shortened to fit");
+    expect(page.nextStep).toContain("sourceUnavailable");
+    expect(page.nextStep).toContain("Never cite an unavailable passage");
+    expect(
+      describeCatalogSchemaMismatch(compileExternalCatalogSchema(KNOWLEDGE_RESULT_SCHEMA), page),
+    ).toBeUndefined();
+  });
+
   it("withholds a passage when a required stored window is disconnected", async () => {
     const f = await longDocument();
     sql(
@@ -712,6 +755,10 @@ describe("follow-up search of a document over the whole-read bound", () => {
     );
 
     expect(items(page)).toMatchObject([{ sourceUnavailable: true }]);
+    expect(page.nextStep).toContain(
+      "For sourceUnavailable, try view read if scope and digest are present",
+    );
+    expect(page.nextStep).toContain("Never cite an unavailable passage");
     expect(items(page)[0]).not.toHaveProperty("cite");
     expect(lastActivity()).not.toHaveProperty("boundedPassageCount");
   });
@@ -838,6 +885,36 @@ describe("a follow-up search that misses a document a run rebuilds in place", ()
     expect(page).toMatchObject({ evidence: "found", newPassageCount: 0 });
     expectIncomplete(page);
     expect(turn).toMatchObject({ searches: 2, emptyStreak: 0 });
+  });
+
+  it("keeps the retrieval budget and seen passages on a reused tool context without an explicit turn", async () => {
+    const f = await twoPods();
+    const tool = createKnowledgeRequirementsProvider(f.deps)
+      .tools()
+      .find((candidate) => candidate.name === "knowledge.documents");
+    if (tool === undefined) throw new Error("Expected the shared Knowledge tool.");
+    const context: RequirementsToolContext = {
+      chatId: f.chatId,
+      userMessageId: "indexing-turn",
+      invocationId: "one-request",
+      correlationId: "catalog",
+      signal: new AbortController().signal,
+      beforeEffect: () => true,
+      meterModel: (model) => model,
+    };
+    const args = { view: "retrieve", query: "needle" };
+    const first = await tool.execute(args, context);
+    const second = await tool.execute(args, context);
+    expect(first.data).toMatchObject({ evidence: "found" });
+    expect(second.data).toMatchObject({
+      newPassageCount: 0,
+      remainingSearches: KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - 2,
+    });
+    const independent = await tool.execute(args, {
+      ...context,
+      signal: new AbortController().signal,
+    });
+    expect(independent.data).toEqual(first.data);
   });
 
   it("asks for no further search once the searches of the turn are spent", async () => {

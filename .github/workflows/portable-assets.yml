@@ -136,6 +136,7 @@ jobs:
     # full build, and the publish refuses such a run.
     timeout-minutes: 55
     outputs:
+      build-attempt: ${{ steps.plan.outputs.build-attempt }}
       build: ${{ steps.plan.outputs.build }}
       run-id: ${{ steps.verify.outcome == 'success' && steps.plan.outputs.run-id || '' }}
       run-attempt: ${{ steps.verify.outcome == 'success' && steps.plan.outputs.run-attempt || '' }}
@@ -162,6 +163,7 @@ jobs:
           KEIKO_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           set -euo pipefail
+          echo "build-attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           node scripts/release-prebuild.mjs
           pending="$(sed -n 's/^waiting-for=//p' "$GITHUB_OUTPUT")"
           if [[ -n "$pending" ]]; then
@@ -231,6 +233,12 @@ jobs:
       id-token: write
     timeout-minutes: 20
     steps:
+      - name: Refuse a partial release PR attempt
+        if: github.event_name == 'pull_request' && needs.release-files.outputs.build-attempt != github.run_attempt
+        shell: bash
+        run: |
+          echo "::error::Partial retry invalidates this release PR build. Re-run all jobs in Portable assets to rebuild and attest one complete attempt."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.KEIKO_BUILD_SHA }}
@@ -264,6 +272,7 @@ jobs:
       - name: Upload the file list
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          overwrite: ${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}
           name: release-file-digests
           path: release-files.sha256
           include-hidden-files: true
@@ -292,6 +301,12 @@ jobs:
       contents: read
     timeout-minutes: 60
     steps:
+      - name: Refuse a partial release PR attempt
+        if: github.event_name == 'pull_request' && needs.release-files.outputs.build-attempt != github.run_attempt
+        shell: bash
+        run: |
+          echo "::error::Partial retry invalidates this release PR build. Re-run all jobs in Portable assets to rebuild and attest one complete attempt."
+          exit 1
       - name: Report the scope of this dev push
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
         shell: bash
@@ -364,6 +379,7 @@ jobs:
       - name: Upload staged target artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          overwrite: ${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}
           name: portable-stage-${{ matrix.platform_target }}${{ github.event_name == 'workflow_dispatch' && inputs.evaluation_build && '-evaluation-unsigned' || '' }}
           path: .portable-runtime/staging/${{ matrix.platform_target }}
           # The portable contract stores its evidence under .portable/ (runtime-activation.json,
@@ -581,7 +597,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  # One immutable tarball per release PR. The stable npm caller takes the
+  # One immutable tarball per complete release PR attempt. The stable npm caller takes the
   # independently attested archive and the portable workflow attests its
   # digest a second time together with every native build.
   stage-npm-root:
@@ -594,9 +610,16 @@ jobs:
       contents: read
     timeout-minutes: 45
     outputs:
+      build-attempt: ${{ needs.release-files.outputs.build-attempt }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.stage.outputs.sha256 }}
     steps:
+      - name: Refuse a partial release PR attempt
+        if: github.event_name == 'pull_request' && needs.release-files.outputs.build-attempt != github.run_attempt
+        shell: bash
+        run: |
+          echo "::error::Partial retry invalidates this release PR build. Re-run all jobs in Portable assets to rebuild and attest one complete attempt."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.KEIKO_BUILD_SHA }}
@@ -630,6 +653,10 @@ jobs:
         run: |
           sha256="$(sha256sum "$RUNNER_TEMP/keiko-root.tgz" | cut -d' ' -f1)"
           test -n "$sha256"
+          printf "Staged npm archive SHA-256: \`%s\`\n" "$sha256" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$GITHUB_RUN_ATTEMPT" -gt 1 ]]; then
+            echo "::notice::Compare this SHA-256 with the previous attempt. A changed archive invalidates earlier qualification and signed Mac evidence. Review and qualify the new archive before signing."
+          fi
           printf 'Staged npm archive SHA-256: %s\n' "$sha256"
           printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
       - name: Retain the immutable root tarball
@@ -655,6 +682,12 @@ jobs:
       id-token: write
     timeout-minutes: 10
     steps:
+      - name: Refuse a partial release PR attempt
+        if: github.event_name == 'pull_request' && needs.stage-npm-root.outputs.build-attempt != github.run_attempt
+        shell: bash
+        run: |
+          echo "::error::Partial retry invalidates this release PR build. Re-run all jobs in Portable assets to rebuild and attest one complete attempt."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.KEIKO_BUILD_SHA }}
@@ -677,3 +710,36 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: prebuilt/npm-root/keiko-root.tgz
+
+  # A missing Mac runner cannot report itself. This read-only summary runs even after a
+  # failed matrix and checks only this attempt, before the release PR is integrated.
+  release-packages:
+    name: Report release PR packages
+    needs: [release-files, stage, attest-release-files, attest-npm-root]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.release-files.outputs.build == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - name: Refuse a partial release PR attempt
+        if: github.event_name == 'pull_request' && needs.release-files.outputs.build-attempt != github.run_attempt
+        shell: bash
+        run: |
+          echo "::error::Partial retry invalidates this release PR build. Re-run all jobs in Portable assets to rebuild and attest one complete attempt."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Read the jobs of this attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/package-jobs.json"
+      - name: Check both Mac package uploads in this attempt
+        run: |
+          set -euo pipefail
+          node scripts/report-portable-macs.mjs < "$RUNNER_TEMP/package-jobs.json" | tee -a "$GITHUB_STEP_SUMMARY"

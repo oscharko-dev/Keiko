@@ -12,7 +12,7 @@ export { percentile } from "./lib/percentile.mjs";
 // only the measured durations vary, and the budget is a ceiling, not an exact match.
 //
 // SCOPE — read this before citing the gate (KEIKO-0234). Despite the name "retrieval-latency", this
-// measures ONLY the LEXICAL keiko-workspace `searchText` engine. It does NOT cover Local Knowledge's
+// measures workspace searchText and the Pod keyword coverage loop separately. It does NOT cover Local Knowledge's
 // USearch/HNSW ANN semantic retrieval path (ADR-0164). That path is gated separately by
 // `check:knowledge-m2-closeout`, whose ann-active proof carries absolute build/query ceilings
 // against the production timeouts (KEIKO-0362). A green run here is not evidence about it. Same
@@ -26,6 +26,12 @@ import { fileURLToPath } from "node:url";
 import { TextEncoder } from "node:util";
 
 import { DEFAULT_SEARCH_LIMITS, searchText } from "@oscharko-dev/keiko-workspace";
+
+import {
+  lexicalGroupMatch,
+  lexicalGroupWeight,
+  lexicalQueryTermGroups,
+} from "../packages/keiko-local-knowledge/dist/retrieval/lexical-normalization.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_BUDGET_PATH = resolve(HERE, "check-retrieval-latency.budget.json");
@@ -217,6 +223,37 @@ async function measureLatency(budget, onFail) {
   return samples;
 }
 
+// Isolate per-passage scoring from index reads. Model a 50k-passage Pod with common,
+// rare and absent groups. Exercise both candidate pools at capacity, with long partial matches.
+function measureKeywordCoverage(budget, onLog, onFail) {
+  const groups = lexicalQueryTermGroups(["project", "handler", "configuration", "rollback"]);
+  const weights = {
+    groups: [25000, 500, 3, 0].map((count) => lexicalGroupWeight(count, 50000)),
+    identifying: lexicalGroupWeight(1, 50000),
+    absent: lexicalGroupWeight(0, 50000),
+  };
+  const passages = Array.from({ length: 600 }, (_, index) => {
+    const words = Array.from({ length: 180 }, (_, word) => `module${index}value${word}`);
+    return `project ${words.join(" ")} ${index < 3 ? "configuration" : "handler"}`;
+  });
+  const samples = [];
+  for (let i = 0; i < budget.warmupIterations + budget.iterations; i += 1) {
+    const start = performance.now();
+    for (const passage of passages) {
+      const { share } = lexicalGroupMatch(passage, groups, weights);
+      if (share !== 0.5) throw new Error("Unexpected keyword coverage in fixture");
+    }
+    if (i >= budget.warmupIterations) samples.push(performance.now() - start);
+  }
+  const observedMs = percentile(samples, budget.percentile);
+  const { budgetMs } = budget.keywordCoverage;
+  const result = evaluateLatencyBudget({ observedMs, budgetMs });
+  const summary = `keyword coverage: p${String(budget.percentile)}=${observedMs.toFixed(1)}ms over ${String(passages.length)} passages (budget ${String(budgetMs)}ms)`;
+  onLog(summary);
+  if (!result.ok) onFail(summary);
+  return result;
+}
+
 export async function runRetrievalLatencyCheck({
   budgetPath = DEFAULT_BUDGET_PATH,
   log,
@@ -245,7 +282,8 @@ export async function runRetrievalLatencyCheck({
       `p${String(budget.percentile)} ${observedMs.toFixed(1)}ms exceeds budget ${String(budget.budgetMs)}ms`,
     );
   }
-  return result;
+  const keywordCoverage = measureKeywordCoverage(budget, onLog, onFail);
+  return { ...result, keywordCoverage, ok: result.ok && keywordCoverage.ok };
 }
 
 // Run when invoked directly, not when imported by a test.

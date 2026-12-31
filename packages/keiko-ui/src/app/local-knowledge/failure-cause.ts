@@ -53,11 +53,22 @@ export function onEarlierSearchModel(capsule: {
  */
 export function shownLifecycleState<State extends string>(capsule: {
   readonly lifecycleState: State;
+  readonly sourceCount?: number | undefined;
   readonly latestRun?: LocalKnowledgeCapsuleRunSummary | undefined;
   readonly knowledgePod?:
-    { readonly embeddingCompatibilityStatus?: string | undefined } | undefined;
+    | {
+        readonly counts?: { readonly documentCount: number } | undefined;
+        readonly embeddingCompatibilityStatus?: string | undefined;
+      }
+    | undefined;
 }): State | "stale" {
   const { lifecycleState, latestRun } = capsule;
-  if (lifecycleState === "ready" && onEarlierSearchModel(capsule)) return "stale";
+  if (
+    lifecycleState === "ready" &&
+    (onEarlierSearchModel(capsule) ||
+      capsule.sourceCount === 0 ||
+      capsule.knowledgePod?.counts?.documentCount === 0)
+  )
+    return "stale";
   return lifecycleState === "error" && stoppedByChangedModel(latestRun) ? "stale" : lifecycleState;
 }

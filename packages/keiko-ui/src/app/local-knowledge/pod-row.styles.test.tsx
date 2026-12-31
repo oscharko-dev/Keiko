@@ -55,3 +55,42 @@ it.each([
     "justify-items": alignment,
   });
 });
+
+it.each(["documents", "jira", "github", "sets"])(
+  "rounds only the first band when %s leads",
+  (first) => {
+    const { container } = render(
+      <div className="cmpFrame">
+        {first === "documents" && (
+          <div>
+            <h2 className="cmpGroup">Documents</h2>
+            <ul />
+          </div>
+        )}
+        <div>
+          {first === "jira" && (
+            <section>
+              <h2 className="cmpGroup">Jira</h2>
+              <ul />
+            </section>
+          )}
+        </div>
+        {first !== "sets" && (
+          <section>
+            <h2 className="cmpGroup">GitHub</h2>
+            <ul />
+          </section>
+        )}
+        <h2 className="cmpGroup">Collections</h2>
+      </div>,
+    );
+    const rounded = new Set<Element>();
+    styles.walkRules((rule) => {
+      if (!rule.selector.includes(".cmpGroup")) return;
+      rule.walkDecls("border-radius", () => {
+        for (const heading of container.querySelectorAll(rule.selector)) rounded.add(heading);
+      });
+    });
+    expect([...rounded]).toEqual([container.querySelector("h2")]);
+  },
+);

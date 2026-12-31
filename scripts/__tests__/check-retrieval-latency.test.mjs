@@ -52,7 +52,15 @@ describe("runRetrievalLatencyCheck", () => {
         readFileSync(new URL("../check-retrieval-latency.budget.json", import.meta.url), "utf8"),
       );
       const budgetPath = join(root, "budget.json");
-      writeFileSync(budgetPath, JSON.stringify({ ...budget, warmupIterations: 0, iterations: 1 }));
+      writeFileSync(
+        budgetPath,
+        JSON.stringify({
+          ...budget,
+          warmupIterations: 0,
+          iterations: 1,
+          keywordCoverage: { ...budget.keywordCoverage, budgetMs: 0 },
+        }),
+      );
       const logs = [];
       const failures = [];
       const result = await runRetrievalLatencyCheck({
@@ -62,9 +70,12 @@ describe("runRetrievalLatencyCheck", () => {
       });
       expect(result.observedMs).toBeGreaterThan(0);
       expect(result.budgetMs).toBe(budget.budgetMs);
-      expect(logs).toHaveLength(1);
+      expect(logs[1]).toContain("keyword coverage");
+      expect(logs[1]).toContain("600 passages");
+      expect(result.keywordCoverage.ok).toBe(false);
+      expect(failures).toContainEqual(expect.stringContaining("keyword coverage"));
       expect(logs[0]).toContain(`on a ${String(budget.fixtureFileCount)}-file fixture`);
-      expect(failures).toHaveLength(result.ok ? 0 : 1);
+      expect(failures).toHaveLength(result.observedMs <= result.budgetMs ? 1 : 2);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

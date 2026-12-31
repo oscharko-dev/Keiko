@@ -330,6 +330,19 @@ describe("ConnectorPickerWidget", () => {
     expect(screen.queryByRole("option", { name: /All Sources/i })).toBeNull();
   });
 
+  it.each([true, false])("names a withheld pod beside ready choices: %s", async (hasReady) => {
+    mockFetchCapsules.mockResolvedValue({
+      capsules: hasReady ? [READY_CAPSULE, INDEXING_CAPSULE] : [INDEXING_CAPSULE],
+    });
+    mockFetchCapsuleSets.mockResolvedValue({ capsuleSets: [] });
+    render(<ConnectorPickerWidget onSelect={vi.fn()} />);
+    expect(await screen.findByText("Not ready yet: Handbook (Processing)")).toBeVisible();
+    if (hasReady) {
+      await userEvent.click(screen.getByRole("combobox"));
+      expect(screen.queryByRole("option", { name: /Handbook/u })).toBeNull();
+    }
+  });
+
   it("says how many Knowledge Pod Sets it withheld instead of letting them vanish", async () => {
     const unusableSet: CapsuleSetListEntry = {
       ...CAPSULE_SET,

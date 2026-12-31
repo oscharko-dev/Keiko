@@ -136,13 +136,28 @@ function listed(runGh, path, key, label) {
   return entries;
 }
 
+// GitHub can carry successful jobs forward with a new attempt number and the
+// original execution times. Bind the execution as well as the displayed number.
+function successfulJobOf(job, run) {
+  return (
+    job?.run_id === run.id &&
+    job.run_attempt === run.run_attempt &&
+    job.head_sha === run.head_sha &&
+    inCurrentAttempt(job.started_at, run) &&
+    job.status === "completed" &&
+    job.conclusion === "success"
+  );
+}
+
 function assertEveryBuildJobSucceeded(runGh, repository, run) {
   const path = `repos/${repository}/actions/runs/${String(run.id)}/jobs?filter=latest&per_page=${String(PAGE_SIZE)}`;
   const jobs = listed(runGh, path, "jobs", "the build jobs");
   for (const name of PREBUILD_JOB_NAMES) {
     const matching = jobs.filter((job) => job?.name === name);
-    if (matching.length !== 1 || matching[0].conclusion !== "success") {
-      refuse(`job "${name}" did not succeed in build run ${String(run.id)}`);
+    if (matching.length !== 1 || !successfulJobOf(matching[0], run)) {
+      refuse(
+        `job "${name}" did not succeed in build run ${String(run.id)} in this attempt. Re-run all jobs of Portable assets on the release PR.`,
+      );
     }
   }
 }
@@ -157,16 +172,12 @@ function requireRootEvidence(runGh, repository, run) {
   );
   for (const name of ["Stage the single root npm tarball", "Attest the reviewed npm root"]) {
     const matches = jobs.filter((job) => job.name === name);
-    const job = matches[0];
-    if (
-      matches.length !== 1 ||
-      job.run_id !== run.id ||
-      job.run_attempt !== run.run_attempt ||
-      job.head_sha !== run.head_sha ||
-      job.status !== "completed" ||
-      job.conclusion !== "success"
-    )
-      refuse("missing successful root job " + name);
+    if (matches.length !== 1 || !successfulJobOf(matches[0], run))
+      refuse(
+        "missing successful root job " +
+          name +
+          ". Re-run all jobs of Portable assets on the release PR.",
+      );
   }
   return reviewedArtifact(runGh, base, run);
 }
@@ -184,14 +195,16 @@ function reviewedArtifact(runGh, base, run) {
   if (
     selected.length !== 1 ||
     !artifactBoundToRun(artifact, run) ||
-    !uploadedThisAttempt(artifact, run)
+    !inCurrentAttempt(artifact.created_at, run)
   )
-    refuse("no immutable root in this PR attempt");
+    refuse(
+      "no immutable root in this PR attempt. Re-run all jobs of Portable assets on the release PR.",
+    );
   return artifact.id;
 }
 
-function uploadedThisAttempt(artifact, run) {
-  const created = Date.parse(artifact.created_at);
+function inCurrentAttempt(timestamp, run) {
+  const created = Date.parse(timestamp);
   const started = Date.parse(run.run_started_at);
   return Number.isFinite(created) && Number.isFinite(started) && created >= started;
 }
@@ -226,9 +239,8 @@ function artifactBoundToRun(artifact, run) {
 function artifactIds(runGh, repository, run, names) {
   const path = `repos/${repository}/actions/runs/${String(run.id)}/artifacts?per_page=${String(PAGE_SIZE)}`;
   // A re-run keeps the uploads of earlier attempts listed; only the current attempt's count.
-  const artifacts = listed(runGh, path, "artifacts", "the build artifacts").filter(
-    (artifact) =>
-      Date.parse(String(artifact?.created_at)) >= Date.parse(String(run.run_started_at)),
+  const artifacts = listed(runGh, path, "artifacts", "the build artifacts").filter((artifact) =>
+    inCurrentAttempt(artifact?.created_at, run),
   );
   const unexpected = artifacts.filter((artifact) => !names.includes(artifact?.name));
   if (unexpected.length > 0) refuse("the build run carries files no build job names");

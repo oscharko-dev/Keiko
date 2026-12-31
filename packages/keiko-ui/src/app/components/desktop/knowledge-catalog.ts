@@ -373,7 +373,9 @@ export function clearKnowledgeCatalogCacheForTests(): void {
  * previous index while it is processed again. A pod on an earlier search model answers neither way.
  */
 export function isReadyCapsule(capsule: CapsuleListEntry): boolean {
-  if (onEarlierSearchModel(capsule)) return false;
+  if (onEarlierSearchModel(capsule) || capsule.knowledgePod?.counts?.documentCount === 0)
+    return false;
+  if (capsule.sourceCount === 0) return false;
   return capsule.lifecycleState === "ready" || capsule.knowledgePod?.answersWhileIndexing === true;
 }
 

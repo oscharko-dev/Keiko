@@ -40,3 +40,5 @@ Setup and history need rules for independent slots, source changes, scheduling a
 - [CodingWorkbenchUnprotectedChoice.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchUnprotectedChoice.tsx)
 - [CodingWorkbenchSetupHint.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchSetupHint.tsx)
 - [CodingWorkbenchTrustAffordance.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchTrustAffordance.tsx)
+
+- [CodingHistoryPanel.bench.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/__tests__/CodingHistoryPanel.bench.tsx)

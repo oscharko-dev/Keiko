@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 import { join } from "node:path";
+import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resolveDeclaredKnipEntry, run } from "../check-knip.mjs";
@@ -8,7 +9,11 @@ import { resolveDeclaredKnipEntry, run } from "../check-knip.mjs";
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
 function knipConfig() {
-  return JSON.parse(readFileSync(join(repoRoot, "knip.json"), "utf8"));
+  // knip reads its configuration with comments, so the pins read it the same way.
+  const path = join(repoRoot, "knip.json");
+  const { config, error } = ts.parseConfigFileTextToJson(path, readFileSync(path, "utf8"));
+  expect(error).toBeUndefined();
+  return config;
 }
 
 // The dead-code / unused-export gate (knip.json) must fail closed: a clean run passes, any reported

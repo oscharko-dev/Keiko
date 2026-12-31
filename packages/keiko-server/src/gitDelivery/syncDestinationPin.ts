@@ -1,3 +1,4 @@
+import { makeTempDirectory, lendTempDirectories, redact } from "@oscharko-dev/keiko-security";
 // A Chat fetch or pull runs against the address the person approved on its card, never against a
 // remote read again after that approval (#4617). The remote's configuration can change between the
 // check that it still names the reviewed address and the moment Git contacts the network: a pull
@@ -9,8 +10,7 @@
 // card showed, named to Git.
 import type { PullJoinWitness } from "./syncPullRecovery.js";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
@@ -24,7 +24,6 @@ import {
   type GitProcessResult,
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
-import { redact } from "@oscharko-dev/keiko-security";
 import {
   ACTIVITY_FAILURE_DIAGNOSTIC_FIELDS,
   thrownActivityFields,
@@ -541,9 +540,9 @@ async function writePinConfiguration(
   }
 }
 
-async function pinScratch(scope: SyncDestinationPinScope): Promise<string | undefined> {
+function pinScratch(scope: SyncDestinationPinScope): string | undefined {
   try {
-    return await mkdtemp(join(tmpdir(), "keiko-sync-pin-"));
+    return makeTempDirectory("keiko-sync-pin-");
   } catch (error) {
     recordPinStop(scope, "scratch-unavailable", error);
     return undefined;
@@ -622,7 +621,7 @@ async function runPinned(
   const remote = privateRemote();
   const configuration = pinConfiguration(remote, target.address, target.plan, target.settings);
   if (configuration === undefined) return stopped(scope, "plan-unavailable");
-  const directory = await pinScratch(scope);
+  const directory = pinScratch(scope);
   // `pinScratch` has recorded why it could not make the directory.
   if (directory === undefined) return NOT_STARTED;
   try {
@@ -632,6 +631,7 @@ async function runPinned(
     // Every refspec of the remote is fetched first, as a plain pull does, so the remote-tracking
     // branches move and pruning applies; a pull then joins the card's upstream from the local
     // remote-tracking branch the fetch updated, never from the remote again.
+    lendTempDirectories([directory]);
     const fetched = await runner(pinnedArgs(options.cwd, path, remote.name, target), options);
     if (fetched.exitCode !== 0) return fetched;
     await followRemoteHead(runner, scope, { path, remote, target }, options);

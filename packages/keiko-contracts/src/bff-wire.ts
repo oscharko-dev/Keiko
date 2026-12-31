@@ -1520,6 +1520,8 @@ export interface ConversationMemoryContextWire {
   readonly lexicalEvidence?: {
     readonly poolSize: number;
     readonly commonQueryWords: number;
+    /** Absent when a topic word remains or the caller supplied no query text. */
+    readonly queryWordGap?: "no-topic" | "common-only";
     readonly floorDrops: number;
   };
   /** The semantic floor this question's recall was judged against; absent without semantic scores. */
@@ -2274,6 +2276,8 @@ export type CodingModelChoiceWire = { readonly choiceId?: string | undefined } &
 );
 
 export interface SafeGatewayConfig {
+  /** Model ids withheld at startup until the operator restores their credentials. */
+  readonly modelsMissingCredentials?: readonly string[];
   readonly providers: readonly SafeProviderConfig[];
   readonly circuitBreaker: SafeCircuitBreakerConfig;
   readonly capabilities?: readonly ModelCapability[];

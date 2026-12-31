@@ -5,6 +5,9 @@
 // rather than as a parallel implementation. Callers own the KnowledgeStore lifecycle and map the
 // discriminated outcome to their surface (omission vs RouteResult).
 
+import { isDeepStrictEqual } from "node:util";
+import { currentContentRedactor } from "../content-redactor.js";
+import { redactString } from "../grounded-qa.js";
 import type {
   CapsuleSetId,
   KnowledgeCapsuleId,
@@ -21,9 +24,13 @@ import type { RouteResult } from "../routes.js";
 import {
   captureScopedKnowledgeEmbeddingEpoch,
   createEmbeddingAdapter,
+  currentGroundingLimits,
+  LOCAL_KNOWLEDGE_RETRIEVAL_CANDIDATES,
+  referenceRerankerForScope,
   openStoreForDeps,
   scopeStateFailure,
   selectedCapsulesForScope,
+  type SelectedLocalKnowledgeScope,
 } from "../local-knowledge-grounded-qa.js";
 import {
   type KnowledgeEmbeddingEpoch,
@@ -119,6 +126,61 @@ function staleRetrieval(
   return { kind: "not-ready", reason: changed.code, message: changed.message };
 }
 
+function scopeFilter(
+  scope: ChatLocalKnowledgeScope,
+): { readonly capsuleId: KnowledgeCapsuleId } | { readonly capsuleSetId: CapsuleSetId } {
+  return scope.kind === "capsule"
+    ? { capsuleId: scope.capsuleId }
+    : { capsuleSetId: scope.capsuleSetId };
+}
+
+function evidenceGuard(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+  scope: ChatLocalKnowledgeScope,
+  selected: SelectedLocalKnowledgeScope,
+  epoch: KnowledgeEmbeddingEpoch,
+  signal: AbortSignal,
+): () => boolean {
+  return (): boolean => {
+    const now = selectedCapsulesForScope(scope, store);
+    signal.throwIfAborted();
+    return (
+      knowledgeEmbeddingEpochIsCurrent(deps, store, epoch) &&
+      !("status" in now) &&
+      isDeepStrictEqual(now.capsules, selected.capsules) &&
+      scopeStateFailure(store, now) === undefined
+    );
+  };
+}
+
+interface EditorRanking {
+  readonly deps: UiHandlerDeps;
+  readonly store: KnowledgeStore;
+  readonly selected: SelectedLocalKnowledgeScope;
+  readonly limits: ReturnType<typeof currentGroundingLimits>;
+  readonly correlationId: string | undefined;
+  readonly current: () => boolean;
+}
+
+async function rankEditorPassages(
+  { deps, store, selected, limits, correlationId, current }: EditorRanking,
+  input: Parameters<ReturnType<typeof referenceRerankerForScope>["rerank"]>[0],
+): Promise<readonly RetrievalReference[] | undefined> {
+  const ranker = referenceRerankerForScope(deps, store, selected, limits, {
+    correlationId,
+    assertCurrent: () => {
+      if (!current()) throw new KnowledgeEmbeddingEpochChanged();
+    },
+  });
+  try {
+    return (await ranker.rerank(input)).references;
+  } catch (error) {
+    if (error instanceof KnowledgeEmbeddingEpochChanged) return undefined;
+    throw error;
+  }
+}
+
 export async function retrieveEditorLocalKnowledge(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
@@ -141,6 +203,31 @@ export async function retrieveEditorLocalKnowledge(
   if ("status" in adapter) {
     return { kind: "conflict", routeResult: adapter };
   }
+  const current = evidenceGuard(deps, store, scope, selected, epoch, signal);
+  const limits = currentGroundingLimits(deps);
+  const admission = { deps, store, selected, limits, correlationId, current };
+  const query = {
+    text: redactString(currentContentRedactor(deps), queryText),
+    ...scopeFilter(scope),
+  };
+  return retrieveAdmittedEvidence(admission, { epoch, adapter, query, signal, operation });
+}
+
+interface EditorSearch {
+  readonly epoch: KnowledgeEmbeddingEpoch;
+  readonly adapter: Parameters<typeof runLocalKnowledgeRetrieval>[0]["embeddingAdapter"];
+  readonly query: Omit<Parameters<typeof runLocalKnowledgeRetrieval>[1], "topK">;
+  readonly signal: AbortSignal;
+  readonly operation: EditorContextOperation | "local-knowledge/retrieve";
+}
+
+async function retrieveAdmittedEvidence(
+  admission: EditorRanking,
+  { epoch, adapter, query, signal, operation }: EditorSearch,
+): Promise<EditorLocalKnowledgeOutcome> {
+  const { deps, store, limits, correlationId, current } = admission;
+  // Context packs rank all admitted sources together after applying their byte budget.
+  const standalone = operation === "local-knowledge/retrieve";
   const retrieval = await runLocalKnowledgeRetrieval(
     {
       store,
@@ -150,19 +237,25 @@ export async function retrieveEditorLocalKnowledge(
       ...(correlationId === undefined ? {} : { logContext: { correlationId } }),
     },
     {
-      text: queryText,
-      ...(scope.kind === "capsule" ? { capsuleId: scope.capsuleId } : {}),
-      ...(scope.kind === "capsule-set" ? { capsuleSetId: scope.capsuleSetId } : {}),
+      ...query,
+      topK: standalone ? LOCAL_KNOWLEDGE_RETRIEVAL_CANDIDATES : limits.maxPromptReferences,
     },
   );
-  // The model or its index can change while retrieval is waiting for the provider.
-  if (!knowledgeEmbeddingEpochIsCurrent(deps, store, epoch)) {
-    return staleRetrieval(deps, correlationId, operation);
-  }
+  // Scope and model identity can change during either provider request.
+  if (!current()) return staleRetrieval(deps, correlationId, operation);
+  const references =
+    standalone && retrieval.references.length > 0
+      ? await rankEditorPassages(admission, {
+          query: { conversationId: correlationIdOrUnknown(correlationId), ...query },
+          references: retrieval.references,
+          signal,
+        })
+      : retrieval.references;
+  if (references === undefined || !current()) return staleRetrieval(deps, correlationId, operation);
   return {
     kind: "ok",
     epoch,
-    references: retrieval.references,
+    references,
     noEvidence: retrieval.noEvidence,
     reason: retrieval.reason,
   };

@@ -1,3 +1,8 @@
+import {
+  makeTempDirectory,
+  lendTempDirectories,
+  resolveWindowsSystemDirectory,
+} from "@oscharko-dev/keiko-security";
 // #4492 (ADR-0043 D21): the patched Node.js a confined Windows verification step runs. Official
 // Node.js 26.13.1 hangs inside an AppContainer on any child with piped stdio, a fork or
 // `node --test` (libuv#5181, fixed in libuv 1.53, which no official Node.js carries yet), so the
@@ -8,15 +13,13 @@
 
 import { spawn } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync, type Stats } from "node:fs";
-import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { WindowsStepNode } from "@oscharko-dev/keiko-contracts";
-import { resolveWindowsSystemDirectory } from "@oscharko-dev/keiko-security";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { NPM_LANE_RUNTIME_APPROVALS } from "../coding-runtime/npmLaneRuntimeApprovals.js";
 import type { NpmLaneStepNodeApproval } from "../coding-runtime/npmLaneRuntimeApprovals.js";
@@ -285,6 +288,7 @@ async function probeStepNode(input: StepNodeStartProbe): Promise<WindowsLaunchPr
     {
       program: "step-node",
       spawn: () => {
+        const recordProbe = lendTempDirectories([dirname(executable)]);
         const child = spawn(executable, ["--version"], {
           cwd: dirname(executable),
           env: { SYSTEMROOT: resolveWindowsSystemDirectory() },
@@ -292,6 +296,7 @@ async function probeStepNode(input: StepNodeStartProbe): Promise<WindowsLaunchPr
           stdio: ["pipe", "pipe", "pipe"],
           windowsHide: true,
         });
+        recordProbe(child.pid);
         requireCreatedChild(child);
         return child;
       },
@@ -320,7 +325,7 @@ export interface StepNodeCopyPorts {
 
 export const nodeStepNodeCopyPorts: StepNodeCopyPorts = {
   pin: windowsStepNodePin,
-  makeDirectory: () => mkdtemp(join(tmpdir(), "keiko-step-node-")),
+  makeDirectory: () => Promise.resolve(makeTempDirectory("keiko-step-node-")),
   copyFile: (from, to) => copyFile(from, to),
   sizeOf: async (path) => (await stat(path)).size,
   sha256: sha256FileAsync,

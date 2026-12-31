@@ -32,7 +32,7 @@ on:
       - Coding Workbench customer-shape qualification
       - macOS native boundary
       - Nightly test control
-      # Stable tags and dev pushes may retry. The scheduled build is measured once.
+      # Stable tags, dev pushes and release PRs without a Mac runner may retry.
       - Portable assets
       # Observed but never re-run: every one of these re-reads live external state or measures
       # wall-clock, so a second execution would not assert what the first one did. ADR-0156 rejects
@@ -70,8 +70,8 @@ permissions: {}
 # One observation per observed run, and never cancelled: a superseded observer would leave the run it
 # was classifying without a decision record. The sweep and the observers of portable builds that no pull
 # request started share one group, so two of them never re-run the same build; a waiting one that
-# GitHub drops is covered by the next sweep. A pull-request build is never re-run, so its observer
-# keeps a group of its own. The nightly observer also owns a separate group by run id.
+# GitHub drops is covered by the next sweep. Pull-request builds have their own group per run. Only
+# the completion observer retries a missing release PR Mac, always as a whole build.
 concurrency:
   group: >-
     infra-failure-retry-${{ github.event_name == 'workflow_dispatch' && inputs.run_id

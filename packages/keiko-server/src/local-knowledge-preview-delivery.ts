@@ -27,7 +27,7 @@ import {
 import type { UiHandlerDeps } from "./deps.js";
 import { openStoreForDeps } from "./local-knowledge-grounded-qa.js";
 import type { PdfCitationPreviewAuthority } from "./local-knowledge-preview-service.js";
-import { refusesPodSource, sourceScopeDenial } from "./local-knowledge-source-access.js";
+import { refusesPodSource, recordedSourceDenial } from "./local-knowledge-source-access.js";
 
 export const MAX_PDF_PREVIEW_BYTES = 1024 * 1024 * 1024;
 export const MAX_PDF_PREVIEW_RANGE_BYTES = 4 * 1024 * 1024;
@@ -137,14 +137,15 @@ export function probeKnowledgeCitationEditorSource(
   if (source === undefined) return { kind: "rejected", reason: "preview-source-missing" };
   if (!unrestrictedFolder(source.scope))
     return { kind: "rejected", reason: "editor-scope-unsupported" };
-  return resolveEditorSourcePath(source, document);
+  return resolveEditorSourcePath(source, document, authority.correlationId);
 }
 
 function resolveEditorSourcePath(
   source: KnowledgeSource,
   document: ExistingDocumentRow,
+  correlationId: string | undefined,
 ): KnowledgeCitationEditorSource {
-  const target = verifySourcePath(source, document.document_path);
+  const target = verifySourcePath(source, document.document_path, correlationId);
   if (target === undefined) return { kind: "rejected", reason: "source-needs-rebind" };
   const { realBase: root, path: absolutePath } = target;
   // Do not follow even contained links. Check the saved spelling before using the canonical
@@ -269,10 +270,11 @@ function containedSourcePath(
 function verifySourcePath(
   source: KnowledgeSource,
   documentPath: string,
+  correlationId: string | undefined,
 ): ReturnType<typeof containedRealPathInfo> | undefined {
   const root = sourceRoot(source.scope);
   if (
-    sourceScopeDenial(source.scope) !== undefined ||
+    recordedSourceDenial(source.scope, correlationId) !== undefined ||
     !allowsDocumentPath(source.scope, documentPath)
   ) {
     return undefined;
@@ -440,7 +442,7 @@ function resolveBlobSource(
   const citation = authority.citation;
   const { capsuleId, sourceId } = citation.lineage;
   // Before any stored byte: the retained copy of a refused source is not served either.
-  if (refusesPodSource(store, capsuleId, undefined, String(sourceId))) {
+  if (refusesPodSource(store, capsuleId, authority.correlationId, String(sourceId))) {
     return { kind: "rejected", reason: "source-needs-rebind" };
   }
   const blob = readPdfDocumentBlobByContentHash(
@@ -476,7 +478,11 @@ function resolveFilesystemSource(
   if (source === undefined) {
     return { kind: "rejected", reason: "preview-source-missing" };
   }
-  const absolutePath = verifySourcePath(source, document.document_path)?.path;
+  const absolutePath = verifySourcePath(
+    source,
+    document.document_path,
+    authority.correlationId,
+  )?.path;
   if (absolutePath === undefined || !nodeWorkspaceFs.exists(absolutePath)) {
     return { kind: "rejected", reason: "source-needs-rebind" };
   }

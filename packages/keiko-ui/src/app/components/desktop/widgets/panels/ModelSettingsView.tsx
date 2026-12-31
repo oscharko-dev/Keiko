@@ -16,7 +16,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
 import { applyGatewayVerifiedCapabilities, type VerifiedGatewayCapabilityFields } from "@/lib/api";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import { formatClockTime } from "@/lib/format";
+import { formatClockTime, formatMediumDateTime } from "@/lib/format";
 import { useLocale, useTranslate as useGlobalTranslate } from "@/lib/i18n";
 import type {
   GatewayReadinessProbeResult,
@@ -431,8 +431,8 @@ interface RowStatus {
 
 const STATUS_GLYPH: Readonly<Record<StatusTone, (typeof Icons)[keyof typeof Icons]>> = {
   ok: Icons.success,
-  neutral: Icons.clock,
-  info: Icons.info,
+  neutral: Icons.info,
+  info: Icons.regenerate,
   danger: Icons.error,
 };
 
@@ -445,7 +445,7 @@ function StatusLabel({
   readonly testId?: string | undefined;
   readonly innerTestId?: string | undefined;
 }): ReactNode {
-  const Glyph = status.tone === "info" ? Icons.regenerate : STATUS_GLYPH[status.tone];
+  const Glyph = STATUS_GLYPH[status.tone];
   return (
     <span className={styles.cmpModelStatus} data-tone={status.tone} data-testid={testId}>
       <Glyph size={15} />
@@ -635,9 +635,12 @@ function probeOutcome(probe: GatewayReadinessProbeResult, t: I18nTranslate): Row
 function CheckFooter({ report }: { readonly report: GatewayReadinessReport }): ReactNode {
   const t = useTranslate();
   const locale = useLocale();
-  const parts = [
-    t("settings.models.checkedAt", { time: formatClockTime(report.checkedAt, locale, true) }),
-  ];
+  const at = report.checkedAt;
+  const today = new Date(at).toDateString() === new Date().toDateString();
+  const checked = today
+    ? t("settings.models.checkedAt", { time: formatClockTime(at, locale, true) })
+    : t("settings.models.checkedOn", { date: formatMediumDateTime(at, locale) });
+  const parts = [checked];
   const tested = report.verifiedCapabilities.testedContextTokens;
   if (tested !== undefined) {
     parts.push(
@@ -751,6 +754,7 @@ function useReportCopy(): {
   const [status, setStatus] = useState("");
   const [failed, setFailed] = useState(false);
   const copy = (report: GatewayReadinessReport): void => {
+    setStatus("");
     copyTextToClipboard(formatGatewayReadinessReport(report, globalT)).then(
       () => {
         setFailed(false);
@@ -778,6 +782,7 @@ function chatMenuItems(
     items.push({
       key: "deep",
       label: t("settings.models.deepProbes"),
+      description: t("settings.models.deepProbesHint"),
       onSelect: () => handlers.onRunReadiness(model.id, true),
     });
   }
@@ -813,17 +818,18 @@ function ChatRowActions({
   model,
   readiness,
   handlers,
+  copyReport,
 }: {
   readonly model: ModelCapability;
   readonly readiness: ReadinessRunState | undefined;
   readonly handlers: ChatRowHandlers;
+  readonly copyReport: (report: GatewayReadinessReport) => void;
 }): ReactNode {
   const t = useTranslate();
-  const report = useReportCopy();
   const running = readiness?.status === "running";
   const activated = chatReadinessPassed(readiness, model.conversationReady);
   const failed = chatReadinessFailed(readiness, model.conversationReady);
-  const items = chatMenuItems(model, readiness, handlers, report.copy, t);
+  const items = chatMenuItems(model, readiness, handlers, copyReport, t);
   return (
     <div className={styles.cmpModelActions}>
       <Button
@@ -841,13 +847,6 @@ function ChatRowActions({
         disabled={items.length === 0}
         testId={`model-menu-${model.id}`}
       />
-      <output
-        className="visually-hidden"
-        role={report.failed ? "alert" : undefined}
-        aria-live={report.failed ? undefined : "polite"}
-      >
-        {report.status}
-      </output>
     </div>
   );
 }
@@ -863,6 +862,7 @@ interface ModelRowProps {
 }
 
 function RowFrame({
+  busy,
   glyph: Glyph,
   name,
   meta,
@@ -877,6 +877,7 @@ function RowFrame({
   readonly name: string;
   readonly meta: string;
   readonly status: RowStatus;
+  readonly busy?: boolean;
   readonly actions?: ReactNode;
   readonly testId?: string;
   readonly innerTestId?: string;
@@ -885,7 +886,7 @@ function RowFrame({
   readonly children?: ReactNode;
 }): ReactNode {
   return (
-    <li className={styles.cmpModelItem} data-model-row={modelId}>
+    <li className={styles.cmpModelItem} data-model-row={modelId} aria-busy={busy}>
       <div className={styles.cmpModelRow}>
         <span className={styles.cmpModelGlyph} aria-hidden="true">
           <Glyph size={16} />
@@ -897,19 +898,22 @@ function RowFrame({
           <div className={styles.cmpModelMeta}>{meta}</div>
         </div>
         <StatusLabel status={status} testId={testId} innerTestId={innerTestId} />
-        <div className={styles.cmpModelActions}>{actions}</div>
+        {actions == null ? null : <div className={styles.cmpModelActions}>{actions}</div>}
       </div>
       {children}
     </li>
   );
 }
 
-function ChatModelRow(props: ModelRowProps): ReactNode {
+function ChatModelRow(
+  props: ModelRowProps & { readonly copyReport: (report: GatewayReadinessReport) => void },
+): ReactNode {
   const { model, readiness, handlers } = props;
   const t = useTranslate();
   const locale = useLocale();
   return (
     <RowFrame
+      busy={readiness?.status === "running"}
       glyph={Icons.llm}
       name={model.id}
       meta={chatMeta(model, t, locale)}
@@ -917,7 +921,14 @@ function ChatModelRow(props: ModelRowProps): ReactNode {
       testId={`model-status-${model.id}`}
       modelId={model.id}
       innerTestId="conv-elig-ok"
-      actions={<ChatRowActions model={model} readiness={readiness} handlers={handlers} />}
+      actions={
+        <ChatRowActions
+          model={model}
+          readiness={readiness}
+          handlers={handlers}
+          copyReport={props.copyReport}
+        />
+      }
     >
       {chatModelStatus(model, readiness, t).tone === "danger" ? (
         <p className={styles.cmpModelRowNote}>{t("settings.models.statusFailedNote")}</p>
@@ -1021,8 +1032,16 @@ interface ModelListProps extends Omit<ModelRowProps, "model" | "readiness"> {
 function ModelList(props: ModelListProps): ReactNode {
   const t = useTranslate();
   const groups = groupModels(props.models);
+  const report = useReportCopy();
   return (
     <div className={styles.cmpModelList}>
+      <output
+        className="visually-hidden"
+        role={report.failed ? "alert" : undefined}
+        aria-live={report.failed ? undefined : "polite"}
+      >
+        {report.status}
+      </output>
       {groups.chat.length > 0 ? (
         <ModelGroup label={t("settings.models.groupChat")}>
           {groups.chat.map((model) => (
@@ -1031,6 +1050,7 @@ function ModelList(props: ModelListProps): ReactNode {
               {...props}
               model={model}
               readiness={props.readiness[model.id]}
+              copyReport={report.copy}
             />
           ))}
         </ModelGroup>
@@ -1130,7 +1150,7 @@ function ConnectionSection({
           testId="gateway-status"
           actions={
             <Button size="sm" aligned onClick={onOpenSetup}>
-              {t("settings.models.updateCredentials")}
+              {t("settings.models.editConnection")}
             </Button>
           }
         >
@@ -1436,6 +1456,22 @@ function ModelsSection(props: Omit<ModelsTabContentProps, "onRetry">): ReactNode
   );
 }
 
+function CredentialHint({ config }: Pick<ModelsTabContentProps, "config">): ReactNode {
+  const t = useTranslate();
+  const missing = config?.modelsMissingCredentials;
+  if (missing === undefined || missing.length === 0) return null;
+  return (
+    <SetupHint
+      mark="model"
+      flush
+      title={t("settings.models.restoreKey", { models: missing.join(", ") })}
+      body={t("settings.models.restoreKeyBody")}
+      testId="models-credential-hint"
+      actions={[]}
+    />
+  );
+}
+
 export function ModelsTabContent(props: ModelsTabContentProps): ReactNode {
   const t = useTranslate();
   const error =
@@ -1475,6 +1511,7 @@ export function ModelsTabContent(props: ModelsTabContentProps): ReactNode {
   return (
     <div className={styles.cmpModelSettings}>
       {error}
+      <CredentialHint config={props.config} />
       <ConnectionSection
         models={props.models}
         readiness={props.readiness}

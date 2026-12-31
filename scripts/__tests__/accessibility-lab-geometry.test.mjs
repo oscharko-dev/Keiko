@@ -474,6 +474,26 @@ describe("accessibility lab layout facts", () => {
       box.showsContent,
     ]);
 
+  it.each([
+    [25, 0],
+    [111, 1],
+  ])("clips a nested SVG by its transformed viewport at x=%i", (x, expected) => {
+    document.body.innerHTML = `<section id="root">
+      <svg data-rect="0,0,300,300" data-client="300,300">
+        <svg style="overflow: hidden" data-rect="0,0,240,240" data-client="0,0">
+          <foreignObject><button data-rect="${x},20,20,20" data-top>Nested</button></foreignObject>
+        </svg>
+      </svg></section>`;
+    const nested = document.querySelector("svg svg");
+    Object.defineProperties(nested, {
+      width: { value: { animVal: { value: 50 } } },
+      height: { value: { animVal: { value: 50 } } },
+      getScreenCTM: { value: () => ({ a: 2, b: 0, c: 0, d: 2, e: 10, f: 10 }) },
+    });
+    const measured = window.__a11yLab.layout(document.getElementById("root"));
+    expect(measured.lost).toHaveLength(expected);
+  });
+
   it("finds every visible box that scrolls horizontally, with the 2-D exemption per box", () => {
     const wide = 'data-client="300" data-scroll="900"';
     const boxes = `
@@ -805,8 +825,10 @@ describe("accessibility lab layout facts", () => {
 
   it.each([
     ["23 of 40 pixels of its width", 23, 40, 40, 1],
-    ["24 of 40 pixels of its width", 24, 40, 40, 0],
-    ["25 of 40 pixels of its width", 25, 40, 40, 0],
+    ["24 of 40 pixels of its width", 24, 40, 40, 1],
+    ["25 of 40 pixels of its width", 25, 40, 40, 1],
+    ["24 of 30 pixels of its width", 24, 30, 30, 0],
+    ["23 of 30 pixels of its width", 23, 30, 30, 1],
     ["23 of 40 pixels of its height", 40, 23, 40, 1],
     ["all of a control of 16 pixels", 16, 16, 16, 0],
     ["15 of 16 pixels of a small control", 15, 16, 16, 1],
@@ -814,6 +836,28 @@ describe("accessibility lab layout facts", () => {
     const found = factsOf(`<div style="overflow: hidden" data-rect="0,0,${width},${height}"
       data-client="${width},${height}"><button data-rect="0,0,${size},${size}" data-top>Cut</button></div>`);
     expect([found.lost.length, found.clipped.length]).toEqual([0, clipped]);
+  });
+
+  it.each([
+    ["a label cut off despite a usable target", 100, 40, 60, 40, 1],
+    ["a row cut across its height", 100, 80, 100, 48, 1],
+    ["a control with only its edge clipped", 100, 40, 98, 40, 0],
+    ["a control with exactly three quarters visible", 100, 40, 75, 40, 0],
+  ])("checks %s at the size of the whole button", (_name, width, height, w, h, clipped) => {
+    const found = factsOf(`<div style="overflow: hidden" data-rect="0,0,${w},${h}"
+      data-client="${w},${h}"><button data-rect="0,0,${width},${height}" data-top>Label</button></div>`);
+    expect([found.lost.length, found.clipped.length]).toEqual([0, clipped]);
+  });
+
+  it("reviews a covered label centre even when the remaining strip has a clear middle", () => {
+    document.elementsFromPoint = (x) => {
+      const button = document.querySelector("button");
+      return x >= 48 ? [document.querySelector("aside"), button] : [button];
+    };
+    const found = factsOf(`<div style="overflow: hidden" data-rect="0,0,80,40"
+      data-client="80,40"><button data-rect="0,0,100,40">Label</button></div>
+      <aside style="background: red"></aside>`);
+    expect([found.lost.length, found.clipped.length]).toEqual([0, 1]);
   });
 
   it("does not call a control clipped that shows fully at a later placement", () => {
@@ -848,6 +892,17 @@ describe("accessibility lab layout facts", () => {
     `<input type="radio" name="${name}" aria-label="${label}" ${attributes}>`;
 
   it.each([
+    [
+      "editing hosts and controlled media without explicit tab indices",
+      '<div contenteditable="plaintext-only" aria-label="Write"><span contenteditable="true">Text</span></div>' +
+        '<audio controls aria-label="Audio"></audio><video controls aria-label="Movie"></video>' +
+        '<div contenteditable="true" tabindex="-1">Skip</div><audio controls tabindex="-1"></audio>',
+      [
+        ["Write", 1],
+        ["Audio", 1],
+        ["Movie", 1],
+      ],
+    ],
     ["an unchecked group by one entry for both members", radio("A") + radio("B"), [["A", 2]]],
     ["a checked group by its checked member", radio("A") + radio("B", "checked"), [["B", 1]]],
     [

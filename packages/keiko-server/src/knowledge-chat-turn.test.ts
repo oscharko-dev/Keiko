@@ -25,6 +25,7 @@ import {
 import {
   createDefaultChatCapability,
   createDefaultEmbeddingCapability,
+  EMBEDDING_NORMALIZATION,
   findConfiguredCapability,
   CallerAttemptAdmissionError,
   ProviderError,
@@ -194,6 +195,7 @@ const CUTOVER_REPLACEMENT: EmbeddingModelIdentity = {
   provider: "openai",
   vectorDimensions: 1536,
   vectorMetric: "cosine",
+  normalization: EMBEDDING_NORMALIZATION,
 };
 const CUTOVER_ORIGINAL: EmbeddingModelIdentity = {
   ...CUTOVER_REPLACEMENT,

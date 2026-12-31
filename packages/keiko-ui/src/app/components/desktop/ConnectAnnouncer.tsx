@@ -40,7 +40,7 @@ function describeConnectEnd(
   const a = added !== undefined ? wins?.find((w) => w.id === added.a) : undefined;
   const b = added !== undefined ? wins?.find((w) => w.id === added.b) : undefined;
   return a !== undefined && b !== undefined
-    ? t("workspace.connect.connectedWith", { label: relLabel(a, b) })
+    ? t("workspace.connect.connectedWith", { label: relLabel(a, b, { t }) })
     : t("workspace.connect.connected");
 }
 
@@ -56,7 +56,7 @@ function describeConnectionOutcome(
   const a = wins?.find((win) => win.id === outcome.fromId);
   const b = wins?.find((win) => win.id === outcome.toId);
   return a !== undefined && b !== undefined
-    ? t("workspace.connect.connectedWith", { label: relLabel(a, b) })
+    ? t("workspace.connect.connectedWith", { label: relLabel(a, b, { t }) })
     : t("workspace.connect.connected");
 }
 

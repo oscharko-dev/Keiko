@@ -218,6 +218,7 @@ export interface CodingRuntimeStartupObservation {
 }
 
 export interface CodingRuntimeLaunchRequest {
+  readonly onVerificationRoot?: ((pid: number) => () => void) | undefined;
   readonly onWindowsRoot?: RuntimeSpawnAdmission["onWindowsRoot"];
   readonly runId: string;
   /** Opaque backend-owned 128-bit process-tree recovery identity (32 lowercase hex chars). */
@@ -529,6 +530,8 @@ export interface OpenCodeLifecycleAdapter {
  * left mid-turn is never taken for a settled one.
  */
 export interface OpenCodeLifecycleSettlement {
+  /** A root-only Windows receipt cannot retire checks still owned by descendants. */
+  readonly rootOnly?: true | undefined;
   readonly terminalStatus: CodingRuntimeTerminalStatus;
   readonly stopOrigin?: "app-shutdown" | undefined;
 }
@@ -1570,7 +1573,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       return this.failUnconfirmedStartup(request, active, deadline);
     const startupPaths =
       launched.sandboxAttestation.platform === "win32" ? windowsStartupPaths(launch) : undefined;
-    this.attachRuntime(active, startupPaths);
+    this.attachRuntime(active, startupPaths, request.onVerificationRoot);
     if (!observeSandboxAttestation(this.deps, request, launched)) {
       return this.failCodexStart(request, active, "runtime-egress-unenforceable");
     }
@@ -1801,7 +1804,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
     const active = createActiveRuntime(request, launched.tree, this.deps, undefined, adapter);
     this.active = active;
-    this.attachRuntime(active);
+    this.attachRuntime(active, undefined, request.onVerificationRoot);
     if (!observeSandboxAttestation(this.deps, request, launched)) {
       return await this.failCodexStart(request, active, "runtime-egress-unenforceable");
     }
@@ -2039,11 +2042,18 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
   }
 
-  private attachRuntime(active: ActiveRuntime, startupPaths?: WindowsStartupPaths): void {
+  private attachRuntime(
+    active: ActiveRuntime,
+    startupPaths?: WindowsStartupPaths,
+    track?: CodingRuntimeLaunchRequest["onVerificationRoot"],
+  ): void {
+    const pid = active.tree.verificationPid;
+    const forget = pid === undefined ? undefined : track?.(pid);
     if (active.openCodeLifecycleAdapter !== undefined) {
       active.startupStderr = createCodingRuntimeStartupStderr(startupPaths);
     }
     active.tree.onTreeExit((code) => {
+      forget?.();
       this.handleExit(active, code);
     });
     if (active.codexLifecycleAdapter === undefined) {
@@ -2366,6 +2376,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         !(await boundedLifecycleDisposal(
           (signal): boolean | Promise<boolean> =>
             active.openCodeLifecycleAdapter?.dispose?.(active.context.runId, signal, {
+              ...("rootOnly" in receipt ? { rootOnly: true as const } : {}),
               terminalStatus: active.orderlyStop === true ? active.stopResultStatus : "failed",
               ...(active.stopOrigin === undefined ? {} : { stopOrigin: active.stopOrigin }),
             }) ?? false,

@@ -9,6 +9,8 @@
 // CompositionError code `incompatible-embedding-identity`), which the capsule-set route maps to a
 // 400; this comment described that gate for a release in which it did not exist (0.3.0 audit).
 
+import { InlineMessage } from "@/app/components/desktop/widgets/shared/InlineMessage";
+import { LevelGlyph } from "./level-glyph";
 import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
@@ -271,9 +273,14 @@ export function CapsuleSetComposeDialog({
           )}
         </fieldset>
         {error !== null ? (
-          <div id={errorId} role="alert" aria-live="assertive" className="mc-dialog-error">
-            {error}
-          </div>
+          <InlineMessage
+            compact
+            id={errorId}
+            role="alert"
+            tone="warn"
+            title={error}
+            icon={<LevelGlyph level="warn" />}
+          />
         ) : null}
         {failure !== null ? <PodErrorNotice failed="createSet" message={failure} /> : null}
         <div className="mc-dialog-actions">

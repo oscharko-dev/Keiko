@@ -117,6 +117,32 @@ const MIGRATION_STARTED_OPERATION = defineActivityLogOperation({
   proofIds: ["embedding-migration.started.line"],
 });
 
+// Adapter codes and persisted records are untrusted at the evidence boundary.
+const POD_ERROR_KINDS = [
+  "chunk-text-unavailable",
+  "incomplete",
+  "changed-during-migration",
+  "shadow-identity-mismatch",
+  "cancelled",
+  "interrupted",
+  "policy-denied",
+  "source-refused",
+  "unexpected",
+  "target-changed",
+  "target-not-configured",
+  "CHUNKING_FAILED",
+  "EMBEDDING_ADAPTER_FAILED",
+  "INCOMPATIBLE_EMBEDDING_IDENTITY",
+  "CANCELLED",
+  "unknown",
+] as const;
+
+type PodErrorKind = (typeof POD_ERROR_KINDS)[number];
+
+function podErrorKind(code: string): PodErrorKind {
+  return POD_ERROR_KINDS.find((kind) => kind === code) ?? "unknown";
+}
+
 const MIGRATION_POD_SETTLED_OPERATION = defineActivityLogOperation({
   ...MIGRATION_OPERATION_BASE,
   op: "embedding-migration.pod-settled",
@@ -131,12 +157,28 @@ const MIGRATION_POD_SETTLED_OPERATION = defineActivityLogOperation({
     },
     chunkCount: COUNT_FIELD,
     embeddedCount: COUNT_FIELD,
-    podErrorKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
+    podErrorKind: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: POD_ERROR_KINDS,
+    },
   },
   causal: "correlation",
   lifecycle: "state",
   analyzerProjection: "timeline",
   proofIds: ["embedding-migration.pod-settled.line"],
+});
+
+const MIGRATION_ROUND_OPERATION = defineActivityLogOperation({
+  ...MIGRATION_OPERATION_BASE,
+  op: "embedding-migration.round",
+  emitter: "local-knowledge-embedding-migration.needsAnotherRound",
+  fields: { round: COUNT_FIELD, reopenedPodCount: COUNT_FIELD },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  proofIds: ["embedding-migration.round.line"],
 });
 
 const MIGRATION_WAITING_OPERATION = defineActivityLogOperation({
@@ -289,7 +331,7 @@ function logPodSettled(
         podState: pod.state,
         chunkCount: pod.chunkCount,
         embeddedCount: pod.embeddedCount,
-        ...(pod.errorCode === undefined ? {} : { podErrorKind: pod.errorCode.slice(0, 64) }),
+        ...(pod.errorCode === undefined ? {} : { podErrorKind: podErrorKind(pod.errorCode) }),
         ...BODY_FREE,
       },
     ),
@@ -389,9 +431,10 @@ export function readEmbeddingSelectionImpact(deps: UiHandlerDeps): EmbeddingSele
   const { store, dbPath } = opened;
   try {
     const active = readActiveCentralEmbedding(store);
+    const counts = countsByPod(store, "documents");
     const pods = listCapsules(store).map(({ id }) => ({
       id,
-      count: countFor(store, "documents", id),
+      count: counts.get(String(id)) ?? 0,
     }));
     return {
       active,
@@ -567,10 +610,18 @@ const MAX_MIGRATION_ROUNDS = 3;
 function needsAnotherRound(
   store: KnowledgeStore,
   attempted: Set<string>,
-  finalRound: boolean,
+  round: number,
   correlationId: string,
 ): boolean {
+  const finalRound = round === MAX_MIGRATION_ROUNDS;
   const changed = reopenChangedPods(store, { finalRound });
+  getServerLogger().info(
+    activityLogEvent(
+      MIGRATION_ROUND_OPERATION,
+      { correlationId },
+      { round, reopenedPodCount: finalRound ? 0 : changed.length, ...BODY_FREE },
+    ),
+  );
   for (const pod of changed) {
     if (finalRound) logPodSettled(correlationId, pod);
     else attempted.delete(String(pod.capsuleId));
@@ -609,7 +660,7 @@ async function reembedAndCutOver(
     if (isAborted()) return undefined;
     if (overtaken(store, runId)) break;
     round += 1;
-    if (!needsAnotherRound(store, attempted, round === MAX_MIGRATION_ROUNDS, correlationId)) break;
+    if (!needsAnotherRound(store, attempted, round, correlationId)) break;
   }
   return publishChange(deps, store, identity, correlationId, runId);
 }
@@ -690,14 +741,13 @@ function settleAfterFailure(
 }
 
 // Never rejects: opening the store, the run and closing the store each report a failure on the
-// run's correlation. A failed close after a failed run keeps the run's error as the reported one.
+// run's correlation, in occurrence order so a secondary close failure preserves the first error.
 async function runMigration(
   deps: UiHandlerDeps,
   signal: AbortSignal,
   correlationId: string,
 ): Promise<void> {
   let env: ReturnType<typeof openStoreForDeps> | undefined;
-  let failed = false;
   let runId: string | undefined;
   try {
     env = openStoreForDeps(deps);
@@ -705,14 +755,13 @@ async function runMigration(
     const reason = await migrateStore(deps, env.store, signal, correlationId);
     if (reason !== undefined) settleOwnPods(env.store, correlationId, runId, reason);
   } catch (error) {
-    failed = true;
     reportRunFailure(deps, correlationId, error);
     settleAfterFailure(deps, env?.store, correlationId, runId);
   }
   try {
     env?.close();
   } catch (error) {
-    if (!failed) reportRunFailure(deps, correlationId, error);
+    reportRunFailure(deps, correlationId, error);
   }
 }
 
@@ -730,15 +779,14 @@ function launchRun(
 }
 
 // ─── Status ──────────────────────────────────────────────────────────────────
-function countFor(
+function countsByPod(
   store: KnowledgeStore,
   table: "documents" | "chunks" | "vectors_shadow",
-  capsuleId: string,
-): number {
-  const row = store._internal.db
-    .prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE capsule_id = :c`)
-    .get({ c: capsuleId }) as { readonly n: number };
-  return row.n;
+): ReadonlyMap<string, number> {
+  const rows = store._internal.db
+    .prepare(`SELECT capsule_id, COUNT(*) AS n FROM ${table} GROUP BY capsule_id`)
+    .all();
+  return new Map(rows.map((row) => [String(row.capsule_id), Number(row.n)]));
 }
 
 // A pod indexed with another model than the active one: it was left as it is in an earlier change
@@ -767,15 +815,13 @@ interface PodStatusModels {
 // The pod's record counts its vectors only when it settles: while it is embedded, the shadow rows
 // themselves are the progress the person sees.
 function migrationFields(
-  store: KnowledgeStore,
+  shadow: ReadonlyMap<string, number>,
   pod: EmbeddingMigrationPod | undefined,
   running: boolean,
 ): Partial<EmbeddingMigrationPodStatus> {
   if (pod === undefined) return {};
   const embeddedCount =
-    pod.state === "reindexing"
-      ? countFor(store, "vectors_shadow", String(pod.capsuleId))
-      : pod.embeddedCount;
+    pod.state === "reindexing" ? (shadow.get(String(pod.capsuleId)) ?? 0) : pod.embeddedCount;
   const waiting = running && pod.choice === "reindex" && isPodBeingIndexed(pod.capsuleId);
   return {
     choice: pod.choice,
@@ -797,18 +843,23 @@ function podStatuses(
   // A start that still checks its model has recorded nothing: any record is an earlier run's.
   const recorded = models.starting ? [] : listEmbeddingMigrationPods(store);
   const migration = new Map(recorded.map((pod) => [String(pod.capsuleId), pod]));
+  const chunks = countsByPod(store, "chunks");
+  const documents = countsByPod(store, "documents");
+  const shadow = recorded.some((pod) => pod.state === "reindexing")
+    ? countsByPod(store, "vectors_shadow")
+    : new Map<string, number>();
   return listCapsules(store).map((capsule) => {
-    const chunkCount = countFor(store, "chunks", String(capsule.id));
+    const chunkCount = chunks.get(String(capsule.id)) ?? 0;
     const onTarget = isSameCentralModel(capsule.embeddingModelIdentity, models.target);
     return {
       capsuleId: String(capsule.id),
       displayName: capsule.displayName,
-      documentCount: countFor(store, "documents", String(capsule.id)),
+      documentCount: documents.get(String(capsule.id)) ?? 0,
       chunkCount,
       ...(isReindexRequired(capsule, chunkCount, models.active) ? { reindexRequired: true } : {}),
       ...(onTarget ? { onTargetModel: true } : {}),
       ...(deniesExternalEmbeddings(capsule) ? { externalEmbeddingsDenied: true } : {}),
-      ...migrationFields(store, migration.get(String(capsule.id)), models.running),
+      ...migrationFields(shadow, migration.get(String(capsule.id)), models.running),
     };
   });
 }

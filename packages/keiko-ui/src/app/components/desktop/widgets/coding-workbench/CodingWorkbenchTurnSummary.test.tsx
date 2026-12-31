@@ -135,6 +135,13 @@ describe("the result card", () => {
       expect(screen.getByText(/^Not listed here: 1\./u)).toBeVisible();
     });
 
+    it("never announces fewer changed files than the request card lists", () => {
+      const revert = { ...REVERT, fileCount: 1 };
+      render(card({ revert, list: turnFileList(revert, OPEN, NO_CHANGES) }));
+      expect(screen.getAllByRole("listitem")).toHaveLength(2);
+      expect(screen.getByRole("heading", { name: "2 files changed" })).toBeVisible();
+    });
+
     it("counts the open changes the folder has, not only those it sent", () => {
       const changes = { ...openChanges("a.ts", "b.ts"), totalFiles: 12 };
       render(card({ list: turnFileList(null, CLOSED, changes), changes }));

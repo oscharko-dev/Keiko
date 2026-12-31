@@ -20,6 +20,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.hub.kind.github.description": "Repositories, live from GitHub",
   "localKnowledge.hub.kind.collection": "Collection",
   "localKnowledge.hub.kind.collection.description": "Ask several pods together",
+  "localKnowledge.hub.processing.one": "1 is being processed",
+  "localKnowledge.hub.processing.many": "{count} are being processed",
   "localKnowledge.hub.group.documents": "Documents",
   "localKnowledge.hub.group.collections": "Collections",
   "localKnowledge.pod.state.empty": "Empty",
@@ -155,6 +157,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.add.manual.add": "Add",
   "localKnowledge.add.manual.placeholder": "Path to a folder or file on this computer",
   "localKnowledge.add.manual.filesPlaceholder": "One file per line, e.g. contract.pdf",
+  "localKnowledge.add.partial": "{count} of {total} items added. {reason}",
   "localKnowledge.add.added.many": "{count} folders and files",
   "localKnowledge.add.runNote":
     "You can close this window. Keiko keeps reading and the pod answers once it is ready.",
@@ -225,6 +228,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.picker.loadFailed": "Failed to load Knowledge Pods.",
   "localKnowledge.picker.retry": "Try again",
   "localKnowledge.picker.create": "Create a Knowledge Pod",
+  "localKnowledge.picker.notReady": "Not ready yet: {names}",
   "localKnowledge.picker.label": "Select Knowledge Pod source",
   "localKnowledge.picker.placeholder": "— choose a Knowledge Pod source —",
   "localKnowledge.picker.menuTitle": "Available Knowledge Pod sources",
@@ -417,7 +421,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.overview.backToPods.aria": "Back to all Knowledge Pods",
   "localKnowledge.overview.sectionLabel": "Knowledge Pods",
   "localKnowledge.overview.emptyTitle": "No Knowledge Pods yet",
-  "localKnowledge.overview.emptyBody": "Create a Knowledge Pod to process governed local sources.",
+  "localKnowledge.overview.emptyBody":
+    "Create a Knowledge Pod to ask questions about your documents.",
   "localKnowledge.overview.createFirst": "Create your first Knowledge Pod",
   "localKnowledge.overview.loadingPods": "Loading Knowledge Pods...",
   "localKnowledge.overview.podList": "Knowledge Pod list",
@@ -479,6 +484,10 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.runError.oversized":
     "A document or its unpacked content is larger than Keiko can process. Split it into smaller documents, then process the pod again.",
   "localKnowledge.runError.unsupported": "A document has a format Keiko cannot read.",
+  "localKnowledge.runError.brokenPdf":
+    "Keiko could not read this PDF. Check that it opens and try again.",
+  "localKnowledge.runError.diskFull": "Free up disk space and try again.",
+  "localKnowledge.runError.page": "Keiko could not read this page. Check the original document.",
   "localKnowledge.runError.notParsed":
     "The text of a document could not be read. The file may be damaged.",
   "localKnowledge.runError.documentInternal":
@@ -670,7 +679,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.help.indexMessage":
     "This message summarizes which documents or vectors still need attention.",
   "localKnowledge.detail.help.advanced":
-    "Opens technical details about sources, embeddings, retrieval, and job history. Use it when answers miss expected content.",
+    "Check when Keiko processed the documents, which search model it uses and whether the search index is ready.",
   "localKnowledge.detail.help.embeddingSection":
     "Embeddings turn text into search fingerprints. This section checks whether older and newer fingerprints still fit together.",
   "localKnowledge.detail.help.pinnedModel":
@@ -799,8 +808,10 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "Embedding stopped early: {message} {count} chunks still need vectors.",
   "localKnowledge.detail.index.missingVectors":
     "{count} chunks still need vectors for semantic search.",
+  "localKnowledge.detail.index.unsupportedDocuments.one":
+    "1 document needs to be saved in a supported format before Keiko can read it.",
   "localKnowledge.detail.index.unsupportedDocuments":
-    "{count} documents need a different extraction path before they can be processed.",
+    "{count} documents need to be saved in a supported format before Keiko can read them.",
   "localKnowledge.detail.index.aligned": "Index and vectors are aligned for processed documents.",
   "localKnowledge.detail.compatibility.title": "Embedding compatibility",
   "localKnowledge.detail.compatibility.compatible": "Compatible",
@@ -944,10 +955,12 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.large.phase.cancelled": "Cancelled",
   "localKnowledge.detail.large.phase.failed": "Failed",
   "localKnowledge.migration.title": "Search model change",
+  "localKnowledge.migration.earlierModel":
+    "Pods left on an earlier search model cannot answer during this change.",
   "localKnowledge.migration.needed":
-    "The search model changed from {from} to {to}. Each Knowledge Pod needs to be processed again with {to}. During the change, pods processed with {from} keep answering with it.",
+    "The search model changed from {from} to {to}. Pods still using {from} need to be processed again with {to}. During the change, pods processed with {from} keep answering with it.",
   "localKnowledge.migration.neededUnconfigured":
-    "Your Knowledge Pods were processed with {from}, which is no longer configured. Each pod needs to be processed again with {to} before it can answer.",
+    "Pods still using {from}, which is no longer configured, cannot answer. Each affected pod needs to be processed again with {to} before it can answer.",
   "localKnowledge.migration.failedSummary":
     "Processing with {to} failed for {failed} of {total} Knowledge Pods. The change completes once every pod is ready, deleted or left as it is. Until then, pods processed with {from} keep answering with it.",
   "localKnowledge.migration.failedSummaryUnconfigured":
@@ -970,16 +983,16 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.stop": "Stop processing",
   "localKnowledge.migration.stopping": "Stopping…",
   "localKnowledge.migration.stopNote":
-    "Stopping keeps {from} for every pod and drops what this change already processed with {to}. Stopping does not bring deleted pods back.",
+    "Stopping keeps each remaining pod on its current model and drops what this change already processed with {to}. Stopping does not bring deleted pods back.",
   "localKnowledge.migration.stopFailed": "Processing could not be stopped. Try again.",
   "localKnowledge.migration.confirm.title": "Change the search model?",
   "localKnowledge.migration.confirm.body":
     "Pods processed with {from} keep answering with it until the change completes. Then ready pods answer with {to}. Pods left on another model need to be processed again before they can answer.",
   "localKnowledge.migration.confirm.bodyUnconfigured":
     "Your Knowledge Pods were processed with {from}, which is no longer configured. Ready pods answer with {to} once the change completes. Pods left on another model need to be processed again before they can answer.",
-  "localKnowledge.migration.confirm.counts":
-    "Knowledge Pods affected: {podCount}. Documents: {documentCount}.",
+  "localKnowledge.migration.confirm.onePod": "1 Knowledge Pod",
   "localKnowledge.migration.choose.title": "What should happen to each Knowledge Pod?",
+  "localKnowledge.migration.choose.mixed": "The pods have different choices.",
   "localKnowledge.migration.choose.all": "For all pods",
   "localKnowledge.migration.choose.pod": "{name} · {documentCount} documents",
   "localKnowledge.migration.choose.pod.one": "{name} · 1 document",
@@ -1009,7 +1022,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.repairFailed":
     "Processing with {to} failed for {failed} of these Knowledge Pods. They can answer again once they are processed successfully.",
   "localKnowledge.migration.stopNoteUnconfigured":
-    "If you stop, what this change already processed with {to} is dropped, and each pod needs to be processed again before it can answer. Stopping does not bring deleted pods back.",
+    "If you stop, what this change already processed with {to} is dropped. Pods still using {from} need to be processed again before they can answer. Stopping does not bring deleted pods back.",
   "localKnowledge.migration.choose.needsAck": "Confirm the deletion to continue.",
   "localKnowledge.migration.starting": "Checking {to} before processing starts.",
   "localKnowledge.migration.unfinished":
@@ -1060,6 +1073,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.alreadyEnded": "This change had already ended.",
   "localKnowledge.migration.choose.apply": "Apply choices",
   "localKnowledge.migration.progress": "Progress",
+  "localKnowledge.migration.summary.single": "Processing: {done} of 1 pod ready.",
   "localKnowledge.migration.summary.running": "Processing: {done} of {total} pods ready.",
   "localKnowledge.migration.summary.failed": "Knowledge Pods that still need processing: {failed}.",
   "localKnowledge.migration.state.pending": "Waiting",

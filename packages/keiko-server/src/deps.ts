@@ -1956,22 +1956,27 @@ function localGatewayConfigPath(uiDbPath: string): string {
 // #4492 finding 7: a configuration file that exists but cannot be loaded is a failure the operator
 // must be able to find, not a silent "no gateway configured". The line names neither the path nor
 // the file's contents; the error's closed code and class say why.
-function recordConfigLoadFailure(
+function recordConfigLoadIssue(
   error: GatewayError,
   failure: {
     readonly correlationId: string;
     readonly diagnostics: ServerDiagnosticSink | undefined;
   },
+  outcome: "partial" | "failed" = "failed",
 ): void {
+  const record = serverDiagnosticFromError({
+    correlationId: failure.correlationId,
+    operation: "gateway.config.load",
+    source: "server.deps.resolveConfig",
+    error,
+    redact: () =>
+      outcome === "partial"
+        ? "Some models have no API key."
+        : "The gateway configuration file could not be loaded; Keiko runs without it.",
+  });
   emitServerDiagnostic(
     failure.diagnostics,
-    serverDiagnosticFromError({
-      correlationId: failure.correlationId,
-      operation: "gateway.config.load",
-      source: "server.deps.resolveConfig",
-      error,
-      redact: () => "The gateway configuration file could not be loaded; Keiko runs without it.",
-    }),
+    outcome === "partial" ? { ...record, diagnosticOutcome: "source-skipped" } : record,
   );
 }
 
@@ -2009,7 +2014,19 @@ function resolveConfig(
   const path = configPath ?? localConfigPath;
   try {
     const before = tryGatewayStorageRevision(path);
-    const config = loadConfigFromFile(path, env, { secretResolver });
+    const config = loadConfigFromFile(path, env, {
+      secretResolver,
+      isolateMissingProviderKeys: true,
+    });
+    if (config.modelsMissingCredentials !== undefined) {
+      recordConfigLoadIssue(
+        new ConfigInvalidError("Missing provider credential"),
+        failure,
+        "partial",
+      );
+      // A filtered view must never become the source for a read-modify-write.
+      return { config, configPresent: true, storageRevision: null };
+    }
     const after = tryGatewayStorageRevision(path);
     return {
       config,
@@ -2020,7 +2037,7 @@ function resolveConfig(
   } catch (error) {
     if (!(error instanceof GatewayError)) throw error;
     if (configPath !== undefined || existsSync(localConfigPath)) {
-      recordConfigLoadFailure(error, failure);
+      recordConfigLoadIssue(error, failure);
     }
     const config = resolveEnvOnlyConfig(env);
     return { config, configPresent: config !== undefined };
@@ -3688,7 +3705,10 @@ function composePersistence(
     }),
     store: createRelationshipStorePort({ db, redactString }),
   };
-  const runs = createCodingRuntimeRunStore(db, store.codingHistory);
+  const runs = createCodingRuntimeRunStore(db, store.codingHistory, {
+    diagnostics: runtime.diagnostics,
+    runId: runtime.bootstrapCorrelationId,
+  });
   return {
     store,
     dispose: idempotentDatabaseClose(db),

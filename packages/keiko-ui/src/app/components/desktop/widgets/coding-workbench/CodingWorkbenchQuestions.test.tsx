@@ -4,6 +4,7 @@ import { axe } from "jest-axe";
 import { createRef, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { AnnouncerProvider } from "../../context/AnnouncerContext";
 import { I18N_STORAGE_KEY, I18nProvider, resetLoadedMessageCatalogs } from "@/lib/i18n";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import {
@@ -342,6 +343,27 @@ describe("CodingWorkbenchQuestions", () => {
 
       expect(composer()).toHaveValue("2");
       expect(answer).toHaveBeenCalledOnce();
+    });
+
+    it("announces the next queued prompt without interrupting an editor", async () => {
+      const queued = (questions: Requests): ReactElement => (
+        <AnnouncerProvider>{workbench(questions)}</AnnouncerProvider>
+      );
+      const { rerender } = render(queued([asked, next]));
+      const editor = screen.getByRole("textbox", { name: "Code" });
+      editor.focus();
+      const announcements = screen.getByTestId("app-announcer-polite");
+      expect(announcements).toBeEmptyDOMElement();
+      rerender(queued([next]));
+      expect(editor).toHaveFocus();
+      expect(announcements).toHaveTextContent(first.question);
+      const content = announcements.textContent;
+      rerender(queued([next]));
+      expect(announcements.textContent).toBe(content);
+      rerender(queued([{ ...requests[0], id: "que_3" }]));
+      expect(announcements).toHaveTextContent(first.question);
+      expect(announcements.textContent).not.toBe(content);
+      expect(editor).toHaveFocus();
     });
 
     it("gives the next question focus once the person sent the answer", async () => {

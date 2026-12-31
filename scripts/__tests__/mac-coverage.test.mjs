@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -1214,13 +1215,16 @@ git --git-dir="$1" for-each-ref --format='%(objectname) %(refname)' refs/mac-cov
 
   it("has only ci.yml read and only containers used, and keeps the uploads", () => {
     const checks = coverageChecks(JSON.parse(readFileSync(join(ROOT, REGISTER_PATH), "utf8")));
-    const folder = join(root, "somewhere");
+    const alias = join(root, "alias");
+    mkdirSync(join(root, "fixture"));
+    symlinkSync(join(root, "fixture"), alias, "junction");
+    const folder = join(alias, "somewhere");
     const read = readOptions(localCiArguments({ checks, base: "b", tree: "t" }, folder));
     expect(read).toMatchObject({
       base: "b",
       tree: "t",
       containersOnly: true,
-      directory: folder,
+      directory: join(realpathSync(root), "fixture", "somewhere"),
       jobs: checks.map(({ name }) => name.toLowerCase()),
       keepArtifacts: true,
       list: false,

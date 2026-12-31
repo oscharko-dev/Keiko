@@ -63,11 +63,6 @@
   border-top: 1px solid var(--border-subtle);
 }
 
-/* The group band sits directly on its first row, as the Documents group does (pod-row.module.css). */
-.scope.cmpEmbedded .cmpPodSection {
-  gap: 0;
-}
-
 .scope.cmpEmbedded .cmpPodCard,
 .scope.cmpEmbedded .cmpPodUnread,
 .scope.cmpEmbedded .cmpPodEmpty {
@@ -84,6 +79,11 @@
 .scope.cmpEmbedded:focus-visible {
   outline: var(--focus-width, 2px) solid var(--focus-ring);
   outline-offset: calc(-1 * var(--focus-width, 2px));
+}
+
+/* Keep the announcement mounted before Retry without reserving another action gap. */
+.cmpPodUnread > output:empty {
+  position: absolute;
 }
 
 .scope.cmpEmbedded .cmpPodUnread > :first-child {

@@ -85,15 +85,14 @@ const SEARCH_FURTHER =
   "If they do not answer the question, search again with a different wording, a narrower term or one part of the question; the same words return the next best passages. Use view read with a passage's documentScope and revisionDigest for more of its document.";
 const LISTING_CHANGED =
   "The attached documents changed while this search ran, so it is not complete and passages may be missing.";
-const LISTING_CHANGED_AGAIN = `${LISTING_CHANGED} Do not conclude from it that the documents do not contain the answer. Search again with the same words for the documents as they are now, or say that the search was not complete.`;
+const LISTING_CHANGED_AGAIN = `${LISTING_CHANGED} Search again with the same words or say the search was not complete. Missing passages do not rule out an answer.`;
+export const UNAVAILABLE_PASSAGE_GUIDANCE =
+  "For sourceUnavailable, try view read if scope and digest are present. Never cite an unavailable passage.";
 const NEXT_STEP = {
   foundCitable: `Answer from these passages and cite each with its cite marker. ${SEARCH_FURTHER}`,
   found: `Answer from these passages and name their documents. ${SEARCH_FURTHER}`,
-  shortened:
-    " Passages marked shortened were shortened to fit. Read the corresponding documents before saying they lack the answer.",
+  shortened: " Read the full document for passages shortened to fit.",
   stale:
-    "No passage you had not seen. Answer from what you have, or search once more with clearly different words: one more search without new passages ends the searches of this turn.",
-  staleInRun:
     "No passage you had not seen. Answer from what you have, or search with clearly different words.",
   none: "No passage matched. Search again with other words, or say that the attached documents do not contain it.",
   noneByKeyword:
@@ -430,19 +429,31 @@ export function searchUnavailable(search: GroupSearch): boolean {
   );
 }
 
-function staleStep(turn: KnowledgeRetrievalTurn): string {
-  return turn.longTask ? NEXT_STEP.staleInRun : NEXT_STEP.stale;
-}
-
-// A Chat turn has one budget of searches and stops after two without a new passage. A Coding run's
-// message can be a long task: only searches in a row without a new passage spend its budget, which
-// keeps the guard against a runaway loop and lets a task that keeps finding go on.
+// A Chat turn spends a fixed budget even when it reformulates. A long Coding task counts
+// consecutive searches without new passages and recovers its budget on a fresh result.
 function spentSearches(turn: KnowledgeRetrievalTurn): number {
   return (turn.longTask ? turn.emptyStreak : turn.searches) + turn.inFlight;
 }
 
-function stoppedWithoutNewPassages(turn: KnowledgeRetrievalTurn): boolean {
-  return !turn.longTask && turn.emptyStreak >= EMPTY_SEARCH_STREAK_MAX;
+function recordSearchProgress(
+  turn: KnowledgeRetrievalTurn,
+  fresh: number,
+  listingChanged: boolean,
+  queryKey: string,
+): void {
+  if (fresh > 0) {
+    turn.emptyStreak = 0;
+    turn.emptyQueries.clear();
+  } else if (!listingChanged) {
+    turn.emptyStreak += 1;
+    if (!turn.longTask) turn.emptyQueries.add(queryKey);
+  }
+}
+
+function stoppedWithoutNewPassages(turn: KnowledgeRetrievalTurn, queryKey: string): boolean {
+  return (
+    !turn.longTask && turn.emptyStreak >= EMPTY_SEARCH_STREAK_MAX && turn.emptyQueries.has(queryKey)
+  );
 }
 
 // What is left once this result is delivered: in a run a new passage gives the whole budget back,
@@ -470,7 +481,7 @@ function nextStep(turn: KnowledgeRetrievalTurn, search: SettledSearch): string {
   const { returned, fresh, remaining, mode } = search;
   if (remaining === 0) return NEXT_STEP.spent;
   if (returned === 0) return mode === "hybrid" ? NEXT_STEP.none : NEXT_STEP.noneByKeyword;
-  if (fresh === 0) return staleStep(turn);
+  if (fresh === 0) return NEXT_STEP.stale;
   // Only a turn a grounded answer owns gives passages a cite marker to name.
   return turn.citationBase === undefined ? NEXT_STEP.found : NEXT_STEP.foundCitable;
 }
@@ -492,15 +503,30 @@ function queryOf(args: CatalogJsonObject): string | undefined {
   return query.length === 0 ? undefined : query.slice(0, QUERY_CHARS_MAX);
 }
 
-function admitSearch(turn: KnowledgeRetrievalTurn): KnowledgeToolRead | undefined {
+function admitSearch(
+  turn: KnowledgeRetrievalTurn,
+  queryKey: string,
+): KnowledgeToolRead | undefined {
   // Searches of one round run side by side: the running ones hold their place in the budget.
   if (spentSearches(turn) >= KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX)
     return {
       data: { ...knowledgeToolFailure("retrieval-budget-spent").data, nextStep: NEXT_STEP.spent },
     };
-  if (stoppedWithoutNewPassages(turn))
+  if (stoppedWithoutNewPassages(turn, queryKey))
     return { data: { ...knowledgeToolFailure("no-new-evidence").data, nextStep: NEXT_STEP.stale } };
   return undefined;
+}
+
+// Embedded callers can execute several searches with the same context. A weak
+// key gives those calls one reservation ledger without retaining a completed context.
+const implicitTurns = new WeakMap<KnowledgeToolEnvironment["context"], KnowledgeRetrievalTurn>();
+
+function retrievalTurn(context: KnowledgeToolEnvironment["context"]): KnowledgeRetrievalTurn {
+  const turn = context.knowledgeRetrievalTurn ?? implicitTurns.get(context);
+  if (turn !== undefined) return turn;
+  const fresh = createKnowledgeRetrievalTurn();
+  implicitTurns.set(context, fresh);
+  return fresh;
 }
 
 /** `knowledge.documents` view `retrieve`: ranked passages for the model's own question. */
@@ -510,8 +536,9 @@ export async function retrieveView(
 ): Promise<KnowledgeToolRead> {
   const query = queryOf(args);
   if (query === undefined) return knowledgeToolFailure("query-required");
-  const turn = environment.context.knowledgeRetrievalTurn ?? createKnowledgeRetrievalTurn();
-  const refused = admitSearch(turn);
+  const turn = retrievalTurn(environment.context);
+  const queryKey = sha256Hex(query.toLowerCase().replace(/\s+/gu, " "));
+  const refused = admitSearch(turn, queryKey);
   if (refused !== undefined) return refused;
   turn.inFlight += 1;
   const releaseReservation = (): void => {
@@ -520,7 +547,7 @@ export async function retrieveView(
   try {
     // The place is held until the search is counted or refused: given back here, a search started
     // in between would find neither the place taken nor the search counted.
-    return { ...(await settledRetrieve(environment, turn, query)), releaseReservation };
+    return { ...(await settledRetrieve(environment, turn, query, queryKey)), releaseReservation };
   } catch (error) {
     releaseReservation();
     throw error;
@@ -802,6 +829,13 @@ async function rankedPage(
   });
 }
 
+function passageGuidance(page: Page, step: string): string {
+  // Both notices and the mode warning must fit the 600-character nextStep field together.
+  const clipped = page.shortenedCount === 0 ? step : step + NEXT_STEP.shortened;
+  if (!page.items.some((item) => item.sourceUnavailable === true)) return clipped;
+  return `${clipped} ${UNAVAILABLE_PASSAGE_GUIDANCE}`;
+}
+
 /**
  * The result of a search and what it counts. The search reads the live index: once the document list
  * changed during the call, a document of the snapshot may have been missed while a run rebuilt it.
@@ -813,6 +847,7 @@ function retrieveResult(
   page: Page,
   outcomes: readonly SearchOutcome[],
   listingChanged: boolean,
+  queryKey: string,
 ): NonNullable<KnowledgeToolRead["whenListingChanged"]> {
   const { references, items } = page;
   const bounded = page.passageReadProofs.filter((proof) => proof.passage !== undefined).length;
@@ -835,17 +870,13 @@ function retrieveResult(
       newPassageCount: fresh,
       remainingSearches: remaining,
       retrievalMode: mode,
-      nextStep: withRetrievalLimit(
-        page.shortenedCount === 0 ? step : `${step}${NEXT_STEP.shortened}`,
-        mode,
-      ),
+      nextStep: withRetrievalLimit(passageGuidance(page, step), mode),
       items,
     },
     // The turn counts the search and its passages only once the result reached the model.
     confirmModelOperation: (): void => {
       turn.searches += 1;
-      if (fresh > 0) turn.emptyStreak = 0;
-      else if (!listingChanged) turn.emptyStreak += 1;
+      recordSearchProgress(turn, fresh, listingChanged, queryKey);
       for (const reference of references) turn.seen.add(passageId(reference));
       recordDeliveredPassages(turn, items);
     },
@@ -863,6 +894,7 @@ async function settledRetrieve(
   environment: KnowledgeToolEnvironment,
   turn: KnowledgeRetrievalTurn,
   query: string,
+  queryKey: string,
 ): Promise<KnowledgeToolRead> {
   const search = await searchForTurn(environment, turn, query);
   const { outcomes } = search;
@@ -872,9 +904,9 @@ async function settledRetrieve(
   const page = await rankedPage(environment, turn, search);
   if (page instanceof KnowledgeAdmissionLost) return knowledgeToolFailure(page.reason);
   return {
-    ...retrieveResult(turn, page, outcomes, false),
+    ...retrieveResult(turn, page, outcomes, false, queryKey),
     passageReadProofs: page.passageReadProofs,
-    whenListingChanged: retrieveResult(turn, page, outcomes, true),
+    whenListingChanged: retrieveResult(turn, page, outcomes, true, queryKey),
     assertEvidenceCurrent: (): void => {
       assertKnowledgeEmbeddingEpoch(environment.deps, environment.store, search.epoch);
     },

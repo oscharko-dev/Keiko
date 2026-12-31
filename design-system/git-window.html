@@ -384,7 +384,7 @@
         font-weight: 700;
       }
       .gw-status.M {
-        color: var(--info);
+        color: var(--fg);
         background: color-mix(in oklch, var(--info) 16%, transparent);
       }
       .gw-file.sel .gw-status {
@@ -848,7 +848,7 @@
         color: var(--ed-syn-property);
       }
       .t-op {
-        color: var(--ed-syn-operator);
+        color: var(--fg);
       }
       .t-cm {
         color: var(--ed-syn-comment);
@@ -978,7 +978,8 @@
       }
       /* State switcher (preview affordance only) */
       .gw-states {
-        margin: 0;
+        margin: 0 0 var(--space-4);
+        flex-wrap: wrap;
         min-inline-size: 0;
         display: inline-flex;
         align-items: center;
@@ -1278,43 +1279,19 @@
       </header>
 
       <section class="sec" id="showcase">
-        <div
-          class="sec-head"
-          style="
-            display: flex;
-            align-items: flex-end;
-            justify-content: space-between;
-            gap: 20px;
-            flex-wrap: wrap;
-          "
-        >
-          <div>
-            <div class="num">01 — SHOWCASE</div>
-            <h2>The window, in three states</h2>
-            <p>
-              Select a file in Changes to compare the index with HEAD (staged) or the working tree
-              with the index (unstaged). Each patch names its file, scope and revision. Press Right
-              Arrow on a file or choose View selected patch. Press Escape in the patch or choose
-              Back to file to return to the selected row. Explain diff opens a sample explanation.
-              In History, use the arrow keys to browse and Enter to inspect a commit’s metadata.
-              Never show a working change under a commit heading. The examples use fictional data.
-              Close repository (Repository schließen) returns this window to its start page,
-              including after reload. Remove {name} from Keiko ({name} aus Keiko entfernen) is
-              available on recent rows and in the repository menu, also with Delete on a focused
-              option. Use the Coding Workbench confirmation, including the extra confirmation for
-              task history. Files stay on disk. Repository commands illustrate placement and do not
-              run. Empty shows one
-              <a href="messages.html#hints">setup hint</a> and mutes the toolbar. Keep both choices
-              visible when the actions stack. Use the same primary ink and surface pair for Commit
-              and Connect.
-            </p>
-          </div>
-          <fieldset class="gw-states" aria-label="Preview state">
-            <button type="button" data-go="changes" class="on" aria-pressed="true">Changes</button>
-            <button type="button" data-go="history" aria-pressed="false">History</button>
-            <button type="button" data-go="empty" aria-pressed="false">Empty</button>
-          </fieldset>
+        <div class="sec-head">
+          <div class="num">01 — SHOWCASE</div>
+          <h2>The window, in three states</h2>
+          <p>
+            Select a file to compare changes or open History to inspect a commit. Empty shows how to
+            connect a repository. The examples use fictional data.
+          </p>
         </div>
+        <fieldset class="gw-states" aria-label="Preview state">
+          <button type="button" data-go="changes" class="on" aria-pressed="true">Changes</button>
+          <button type="button" data-go="history" aria-pressed="false">History</button>
+          <button type="button" data-go="empty" aria-pressed="false">Empty</button>
+        </fieldset>
 
         <div class="gw-frame">
           <div class="kx-win gw-win" id="gwWin" data-state="changes">
@@ -1996,6 +1973,25 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             </div>
           </div>
         </div>
+        <details>
+          <summary class="c-disclosure">Keyboard shortcuts and preview behaviour</summary>
+          <p>
+            Select a file in Changes to compare the index with HEAD (staged) or the working tree
+            with the index (unstaged). Each patch names its file, scope and revision. Press Right
+            Arrow on a file or choose View selected patch. Press Escape in the patch or choose Back
+            to file to return to the selected row. Explain diff opens a sample explanation. In
+            History, use the arrow keys to browse and Enter to inspect a commit’s metadata. Never
+            show a working change under a commit heading. Close repository (Repository schließen)
+            returns this window to its start page, including after reload. Remove {name} from Keiko
+            ({name} aus Keiko entfernen) is available on recent rows and in the repository menu,
+            also with Delete on a focused option. Use the Coding Workbench confirmation, including
+            the extra confirmation for task history. Files stay on disk. Repository commands
+            illustrate placement and do not run. Empty shows one
+            <a href="messages.html#hints">setup hint</a> and mutes the toolbar. Keep both choices
+            visible when the actions stack. Use the same primary ink and surface pair for Commit and
+            Connect.
+          </p>
+        </details>
       </section>
 
       <section class="sec" id="reads">
@@ -2028,7 +2024,7 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             <div class="c-msg-bd">
               <output class="c-msg-tt">Git took too long, so Keiko stopped.</output>
               <div class="c-msg-act">
-                <button class="c-btn" aria-label="Retry: List remotes" aria-disabled="true">
+                <button class="c-btn" aria-label="Retry: Load Git remotes" aria-disabled="true">
                   Retry
                 </button>
               </div>

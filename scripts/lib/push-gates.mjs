@@ -1,17 +1,23 @@
-// Two gates of the quick check before a push that the pull request's own jobs judge later: what
-// SonarCloud says about every changed file, old lines included, and whether a lint partition still
-// has room under its memory budget (PR 5049 went red on both).
+// Gates of the quick check before a push that the pull request's own jobs judge later: what
+// SonarCloud says about every changed file, old lines included, whether a lint partition still has
+// room under its memory budget (PR 5049 went red on both), and what the local analyzer cannot
+// measure at all (PR 5055).
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { totalmem } from "node:os";
 import { join } from "node:path";
 
 import { resolveHostExecutable } from "./host-executable.mjs";
+import { shellRuleFindings } from "./shell-rules.mjs";
 
 const ANALYZER = "docker/gates/run-sonar.sh";
 const LINT = "scripts/lint-repository.mjs";
 const CODE = /\.(?:[cm]?[jt]sx?)$/u;
+const SCRIPT = /\.[cm]?[jt]s$/u;
+const TEST_CODE = /(?:^|\/)__tests__\/|\.test\./u;
+const OUTSIDE_INPUT = /process\.(?:argv|env)\b/u;
+const REACHES_SYSTEM = /["']node:(?:fs|fs\/promises|child_process)["']/u;
 const GIB = 1024 ** 3;
 /** The largest lint partition needs close to its 12 GiB budget. */
 const LINT_MEMORY_BYTES = 14 * GIB;
@@ -92,4 +98,30 @@ export function lintHeadroomGate({
   const result = run(process.execPath, [LINT], options);
   const output = outputOf(result);
   return { code: result.status === 0 ? 0 : 1, output, ms: Date.now() - started };
+}
+
+// The caller lists no deleted file; a name without a file holds no line to judge.
+const fromDisk = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "");
+
+/** The shell rules over every changed script as a whole. Undefined without a changed script. */
+export function shellRuleGate({ cwd, files, read = fromDisk }) {
+  const scripts = files.filter((file) => file.endsWith(".sh"));
+  if (scripts.length === 0) return undefined;
+  const started = Date.now();
+  const found = scripts.flatMap((file) => shellRuleFindings(file, read(join(cwd, file))));
+  return { code: found.length === 0 ? 0 : 1, output: found.join("\n"), ms: Date.now() - started };
+}
+
+/**
+ * Names the changed scripts whose paths or commands may come from arguments or the environment: the
+ * taint rules that judge them run only on SonarCloud, so a local 0 does not cover them.
+ */
+export function dataFlowUnchecked({ cwd, files, read = fromDisk }) {
+  const scripts = files.filter((file) => SCRIPT.test(file) && !TEST_CODE.test(file));
+  const open = scripts.filter((file) => {
+    const text = read(join(cwd, file));
+    return OUTSIDE_INPUT.test(text) && REACHES_SYSTEM.test(text);
+  });
+  if (open.length === 0) return undefined;
+  return `data-flow rules (paths and commands from input): unchecked for ${open.join(", ")}`;
 }

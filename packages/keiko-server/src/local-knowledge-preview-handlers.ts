@@ -410,7 +410,7 @@ export async function handleGetPdfCitationPreviewStatus(
       ...base,
       ...(marker !== undefined ? { marker } : {}),
     };
-    return { status: 200, body: getPdfCitationPreviewStatus(deps, input) };
+    return { status: 200, body: getPdfCitationPreviewStatus(deps, input, ctx.correlationId) };
   } catch (error) {
     if (error instanceof InvalidRequest) {
       return invalidRequestResult(error.message);
@@ -429,7 +429,7 @@ export async function handleAuthorizePdfCitationPreview(
     return {
       status: 200,
       body: projectPdfCitationPreviewAuthorizationResponse(
-        authorizePdfCitationPreview(deps, input),
+        authorizePdfCitationPreview(deps, input, ctx.correlationId),
       ),
     };
   } catch (error) {
@@ -447,7 +447,7 @@ export async function handleOpenPdfCitationPreviewSession(
   try {
     const body = await readJsonObject(ctx.req);
     const input = selectionInput(body);
-    const authorized = authorizePdfCitationPreview(deps, input);
+    const authorized = authorizePdfCitationPreview(deps, input, ctx.correlationId);
     if ("kind" in authorized) {
       return rejectedOpenResult(authorized.reason, authorized.display);
     }
@@ -874,7 +874,7 @@ async function serveOpenPdfPreviewSession(
   }
   const verified = loadPdfPreviewSourceForSession(
     deps,
-    lookup.session.authority,
+    { ...lookup.session.authority, correlationId: ctx.correlationId },
     lookup.session.source,
   );
   if (verified.kind !== "ok") {

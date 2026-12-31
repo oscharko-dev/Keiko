@@ -59,6 +59,29 @@ describe("parseArgs", () => {
     });
   });
 
+  it.for([[], ["--public-release"], ["--run-id", ""], ["--run-id", "latest"], ["--run-id", "0"]])(
+    "requires an existing numeric run for a preview before any external command (%j)",
+    (args) => {
+      const calls = [];
+      const runner = (command, argv) => {
+        calls.push([command, argv]);
+        return { status: 1, stdout: "", stderr: "unexpected command" };
+      };
+      expect(() =>
+        withProcessRunner(runner, () => runPortablePrerelease(["--plan-only", ...args])),
+      ).toThrowError(/--plan-only requires --run-id/u);
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it.each(["--ref", "--run-id", "--tag"])("rejects a missing %s value before a preview", (flag) => {
+    const runner = vi.fn(ghDoubleStub());
+    expect(() =>
+      withProcessRunner(runner, () => runPortablePrerelease([flag, "--plan-only"])),
+    ).toThrowError(/usage:/u);
+    expect(runner).not.toHaveBeenCalled();
+  });
+
   it("accepts the documented flags", () => {
     expect(
       parseArgs(["--plan-only", "--ref", "dev", "--tag", "v0.3.0-beta.9", "--run-id", "42"]),
@@ -110,7 +133,7 @@ describe("beta tag arithmetic", () => {
     // own verification run then stays red. One format, owned here.
     expect(() =>
       withProcessRunner(ghDoubleStub(), () =>
-        runPortablePrerelease(["--tag", "v0.3.0-beta.00", "--plan-only"]),
+        runPortablePrerelease(["--tag", "v0.3.0-beta.00", "--plan-only", "--run-id", "42"]),
       ),
     ).toThrowError(/beta index|does not match the governed beta tag shape/u);
   });

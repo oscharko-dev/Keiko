@@ -18,7 +18,7 @@ import {
 } from "./connectionUtils";
 import { loadLocaleMessages, translate } from "@/lib/i18n";
 import type { ChatConnectedScope } from "@/lib/types";
-import { TYPE_ORDER, WIN_TYPES, type WindowType } from "./WindowsRegistry";
+import { WIN_TYPES, type WindowType } from "./WindowsRegistry";
 
 function snap(type: WinSnapshot["type"], cfg: Record<string, unknown> = {}): WinSnapshot {
   return { id: `${type}-1`, type, x: 0, y: 0, w: 10, h: 10, cfg };
@@ -316,13 +316,6 @@ describe("window-type table integrity", () => {
         expect(WIN_TYPE_SET.has(peer)).toBe(true);
       }
     }
-  });
-
-  it("orders only real, unique WindowTypes in TYPE_ORDER", () => {
-    for (const type of TYPE_ORDER) {
-      expect(WIN_TYPE_SET.has(type)).toBe(true);
-    }
-    expect(new Set(TYPE_ORDER).size).toBe(TYPE_ORDER.length);
   });
 });
 
