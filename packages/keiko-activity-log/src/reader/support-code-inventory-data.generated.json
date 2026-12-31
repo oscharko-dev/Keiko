@@ -4010,6 +4010,7 @@
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useDockEnd",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useInComposer",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useNewTaskPlace",
+    "keiko-ui/app/components/desktop/widgets/coding-workbench/usePersonPicks",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/usePromptDeliveryNotice",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useRepositoryReconnect",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useSecondClock",

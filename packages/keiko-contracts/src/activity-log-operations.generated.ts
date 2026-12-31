@@ -8389,6 +8389,19 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         values: ["started", "recovered", "exhausted"],
       },
+      startCancelReason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "by-person",
+          "draft-changed",
+          "selection-changed",
+          "workspace-changed",
+          "blocked",
+          "window-closed",
+        ],
+      },
       startBlocker: {
         type: "string",
         dataClass: "closed-enum",
@@ -21091,7 +21104,13 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["run-active", "workspace-inactive", "retrying", "unprotected-choice"],
+        values: [
+          "run-active",
+          "workspace-inactive",
+          "retrying",
+          "unprotected-choice",
+          "new-message",
+        ],
       },
       refusal: {
         type: "string",
