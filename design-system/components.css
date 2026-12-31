@@ -686,8 +686,7 @@
 .c-composer-bar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-4);
+  gap: 6px;
   margin-top: var(--space-4);
 }
 .c-composer-send {
@@ -705,8 +704,11 @@
 .c-composer :is(.cmp-context, .cmp-actions) {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  max-inline-size: 100%;
+  gap: 6px;
+  min-inline-size: 0;
+}
+.c-composer .cmp-actions {
+  flex: none;
 }
 .cmp-attachment {
   max-inline-size: 100%;

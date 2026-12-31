@@ -832,29 +832,60 @@
             <tr>
               <td>Bar</td>
               <td>
-                Context controls start with Attach, the model chip and its
-                <a href="#speed">speed gauge</a>. Chat adds the context meter, skills and
-                connectors. The Workbench adds reasoning, mode, connectors and agent. Dictation and
-                Send or Stop align to the end of the bar. The action group moves to its own row when
-                both groups cannot fit. Pause sits beside Stop where available.
+                One row, always (<span class="cls">ComposerBar</span>). From the left: ＋, the model
+                chip and its <a href="#speed">speed gauge</a>, then in Chat the context ring and a
+                chosen skill, in the Workbench the chip for how Keiko works, then connectors while
+                any is on. At the end: dictation, in Chat the voice conversation and reading aloud,
+                in the Workbench Pause and Queue, then Stop and, always last, Send. Nothing moves to
+                a second row; the <a href="#composer-narrow">order below</a> says what gives way.
               </td>
             </tr>
             <tr>
               <td>Model chip</td>
               <td>
                 Both windows use <span class="cls">cmpModelChip</span> with a cube in the text
-                colour. The approved narrow Chat bar uses an icon alone with the full name as a
-                tooltip and accessible name to stay on one row.
-                <a href="DECISIONS.md">Pending shared layout</a> · Keep a visible model label up to
-                <code>--composer-chip-limit</code> or the available width. Truncate a long name with
-                an ellipsis. Keep the full name as the accessible name, tooltip and picker entry.
+                colour. It is as wide as its name, up to <code>--composer-chip-limit</code>; a long
+                name is shortened with an ellipsis, and when the row has no room for words the cube
+                stands alone. The full name stays the accessible name, tooltip and picker entry. A
+                thinking effort is chosen in the model list and stands behind the name.
+              </td>
+            </tr>
+            <tr>
+              <td>＋ (Add and more)</td>
+              <td>
+                Always the first control, and always a small list: Attach file, in Chat Skills,
+                Connectors, in the Workbench the place of the task, then whatever gave way in the
+                row, with its reading or name at the end of the line. If something that is on has no
+                room in the row, ＋ carries a mark in the accent colour, and its tooltip and
+                accessible name say what it is ("Add and more. Active: Connectors: 2").
+              </td>
+            </tr>
+            <tr>
+              <td>How Keiko works</td>
+              <td>
+                Workbench only: one chip for Build, Plan or an own agent and for what Keiko may do
+                without asking. The icon belongs to the rights (terminal: asks first, eye:
+                supervised, open lock: full access) and always stays, so full access is told apart
+                without a word or a colour (<a href="coding-workbench-frame.html#wf-composer"
+                  >specimens</a
+                >).
+              </td>
+            </tr>
+            <tr>
+              <td>Voice conversation</td>
+              <td>
+                Chat only, and only while a realtime model is connected: the Keiko logo, without a
+                frame, after the microphone. The microphone is for writing by voice, the logo for
+                talking. Without a realtime model there is neither a button nor a gap. While it
+                runs, the logo ends it and stays in view.
               </td>
             </tr>
             <tr>
               <td>Chips</td>
               <td>
-                Every chip in the bar has the same height (34 px), subtle border, 10 px radius and
-                12.5 px label. A chip shows its state only through its label and icon.
+                Every chip and icon button in the bar has the same height (34 px), subtle border, 10
+                px radius and 12.5 px label, 6 px apart; the gauge, the context ring and the plug
+                are such buttons too. A chip shows its state only through its label and icon.
               </td>
             </tr>
             <tr>
@@ -892,18 +923,99 @@
               <td>Themes &amp; languages</td>
               <td>
                 Built from card, input and button tokens only, so light, dark and high contrast
-                follow. Check English and German at 320 CSS pixels. Both bars wrap the same way.
-                Move actions to the next row before shortening a model label or shrinking a target.
+                follow. Check English and German at 320 CSS pixels and in a window of 330 px: both
+                composers keep one row, and no target shrinks.
               </td>
             </tr>
           </tbody>
         </table>
+        <h3 id="composer-narrow" style="margin-top: 28px">The narrow row</h3>
+        <p>
+          One order for both composers (<span class="cls">COMPOSER_GIVE_WAY_ORDER</span>). The row
+          gives up as many steps as it needs, always from the top, and takes them back in reverse.
+          What moves behind ＋ works there as before.
+        </p>
+        <table class="tbl map-table">
+          <thead>
+            <tr>
+              <th scope="col">Step</th>
+              <th scope="col">Gives way</th>
+              <th scope="col">Becomes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td>Connectors that are on</td>
+              <td>Behind ＋, with the mark</td>
+            </tr>
+            <tr>
+              <td>2</td>
+              <td>Speed gauge</td>
+              <td>Behind ＋, as a reading; before the first one it says "No measurement yet"</td>
+            </tr>
+            <tr>
+              <td>3</td>
+              <td>Context ring</td>
+              <td>Behind ＋, with the percentage; the mark only when it is nearly full</td>
+            </tr>
+            <tr>
+              <td>4</td>
+              <td>Reading answers aloud</td>
+              <td>Behind ＋</td>
+            </tr>
+            <tr>
+              <td>5</td>
+              <td>Queue message</td>
+              <td>Behind ＋; Ctrl or Cmd + Enter stays</td>
+            </tr>
+            <tr>
+              <td>6</td>
+              <td>A chosen skill</td>
+              <td>Behind ＋, with the mark and its name</td>
+            </tr>
+            <tr>
+              <td>7</td>
+              <td>The one line of the mode chip</td>
+              <td>
+                Two small lines (11 px) in the same 34 px: Build or Plan above the rights. "Full
+                access" stays a readable word; longer names are shortened
+              </td>
+            </tr>
+            <tr>
+              <td>8</td>
+              <td>The model's name</td>
+              <td>Shortened first; below 110 px the cube, with tooltip and accessible name</td>
+            </tr>
+            <tr>
+              <td>9</td>
+              <td>Dictation at rest</td>
+              <td>Behind ＋; while it records it stays in the row</td>
+            </tr>
+            <tr>
+              <td>10</td>
+              <td>Pause or Resume</td>
+              <td>Behind ＋</td>
+            </tr>
+            <tr>
+              <td>Never</td>
+              <td>＋, Build or Plan, the voice conversation, Stop, Send</td>
+              <td>Always in the row</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="muted-cap">
+          Above the input of a new task, project, location and branch share one line: narrow, the
+          location is its icon and the branch is shortened before the project.
+        </p>
+
         <div class="note" style="margin-top: 18px">
           <span class="tag" style="color: var(--fg-faint)">Chat may add</span>
           <div>
-            Controls that only make sense in a conversation — the context meter, skills, connectors,
-            dictation. The Workbench adds run controls (Pause, Stop, delivery). Each addition uses
-            the bar's chip or icon-button form and its place in the order above.
+            Controls that only make sense in a conversation: the context ring, skills, reading aloud
+            and the voice conversation. The Workbench adds how Keiko works and the run controls
+            (Pause, Queue, Stop). Each addition uses the bar's chip or icon-button form and has its
+            place in the narrow row's order.
           </div>
         </div>
       </section>

@@ -1313,7 +1313,7 @@
 .wf-composers {
   display: grid;
   gap: 18px;
-  max-width: 760px;
+  max-width: 880px;
   margin: 12px 0;
 }
 .wf-composers > div {
@@ -1337,6 +1337,158 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+/* The specimens of the shared composer stand in its real size (components.html#composer). */
+.wf-composers .wf-one {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.wf-composers .wf-where {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.wf-composers .wf-chip {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  min-height: 34px;
+  gap: 8px;
+  padding: 0 11px;
+  border-color: var(--line-strong);
+  border-radius: 10px;
+  color: var(--fg);
+  font-size: 12.5px;
+}
+.wf-composers .wf-chip.mono {
+  display: inline-flex;
+  line-height: 1.5;
+}
+.wf-composers .wf-item.wf-on {
+  border-radius: 8px;
+  background: color-mix(in oklch, var(--accent) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent) 34%, var(--border));
+}
+.wf-composers .wf-chip.wf-short {
+  flex: 0 1 auto;
+  max-width: 136px;
+  min-width: 0;
+}
+.wf-composers :is(.wf-short, .wf-two) .ico {
+  flex: none;
+}
+.wf-composers .wf-short .tx {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wf-composers .wf-chip.wf-two {
+  flex: 0 1 auto;
+  gap: 4px;
+  padding-inline: 8px;
+  min-width: 0;
+}
+.wf-composers .wf-lines {
+  display: grid;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.2;
+}
+.wf-composers .wf-lines > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-composers .wf-chip.wf-sq {
+  min-width: 34px;
+  justify-content: center;
+  padding: 0;
+}
+.wf-composers .wf-chip.wf-count {
+  gap: 5px;
+  padding: 0 9px;
+}
+.wf-composers .wf-chip.wf-skill {
+  flex: 0 1 auto;
+}
+.wf-composers .wf-halt {
+  border-color: var(--line-strong);
+  background: var(--card-2);
+}
+.wf-composers .wf-send {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  margin: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--line-strong);
+  color: var(--bg);
+}
+.wf-composers .wf-halt .ico path {
+  fill: currentColor;
+}
+.wf-composers .wf-box {
+  padding: 8px;
+  border-color: var(--fg-muted);
+  border-radius: 16px;
+}
+.wf-composers .ph {
+  padding: 3px 4px;
+  font-size: 15px;
+}
+.wf-gap {
+  flex: 1 1 0;
+}
+.wf-talk {
+  display: inline-grid;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  place-items: center;
+}
+.wf-ring {
+  width: 18px;
+  height: 18px;
+  border: 3px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+}
+.wf-mark {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 2px solid var(--card);
+  border-radius: 50%;
+  background: var(--accent);
+}
+.wf-pairs,
+.wf-menus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  align-items: flex-start;
+}
+.wf-pairs .wf-one {
+  width: 100%;
+}
+.wf-menus > .wf-side {
+  min-width: 230px;
+  flex: 1 1 230px;
+}
+.wf-menus .end.on {
+  color: var(--accent);
+  font-weight: 600;
+}
+.wf-menus .wf-item .sb {
+  white-space: normal;
+}
+.wf-nocheck {
+  display: inline-block;
+  width: 14px;
 }
 .wf-notes {
   color: var(--fg-muted);

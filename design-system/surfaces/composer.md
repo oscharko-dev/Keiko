@@ -1,6 +1,6 @@
 # Shared composer and attachments
 
-ComposerShell exists. Slot wrapping, code editing, file rejection, speed readings and failure recovery need one visual contract.
+ComposerShell exists. The one-row footer and its narrow order (components.html#composer-narrow), code editing, file rejection, speed readings and failure recovery need one visual contract.
 
 [Usage, cautions and accessibility](../guide.html#composer) · [Shared states](../controls.html#matrix) · [Tokens](../tokens.html) · [Source index](../inventory/composer.txt)
 
