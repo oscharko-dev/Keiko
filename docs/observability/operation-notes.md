@@ -1143,7 +1143,6 @@ path is recorded, and a dry run writes no line.
 the Memory key after the other owned files in its folder. If a Memory database file cannot be
 removed, its key stays available for a retry after the lock or permission issue is cleared.
 
-
 ## Chat citations
 
 `client.citation.activated` records a citation click and its source selection under the

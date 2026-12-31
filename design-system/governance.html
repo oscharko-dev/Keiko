@@ -324,8 +324,10 @@
             Check the reference from the repository root with
             <code>node --test design-system/reference.test.js</code> for both themes. Check the
             Workbench frame's German state selector with
-            <code>npx playwright test --config tests/e2e/config/playwright.config.ts --project=chromium tests/e2e/workbench-frame-4876.spec.ts --grep "the frame prototype"</code>.
-            Reproduce the <a href="AUDIT.md">source inventory</a> with
+            <code
+              >npx playwright test --config tests/e2e/config/playwright.config.ts --project=chromium
+              tests/e2e/workbench-frame-4876.spec.ts --grep "the frame prototype"</code
+            >. Reproduce the <a href="AUDIT.md">source inventory</a> with
             <code>node design-system/inventory.js</code>. Review keyboard flow and the visible
             result at narrow widths before submitting the change.
           </p>

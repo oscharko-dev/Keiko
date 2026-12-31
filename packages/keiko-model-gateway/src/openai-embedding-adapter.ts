@@ -850,7 +850,10 @@ const MAX_INPUT_TRUNCATIONS = 3;
 const INPUT_SIZE_REJECTION_STATUSES: ReadonlySet<number> = new Set([400, 413, 422, 500]);
 const inputCharCaps = new Map<string, number>();
 
-function embeddingModelKey(request: { readonly endpoint: string; readonly modelId: string }): string {
+function embeddingModelKey(request: {
+  readonly endpoint: string;
+  readonly modelId: string;
+}): string {
   return JSON.stringify([request.endpoint, request.modelId]);
 }
 

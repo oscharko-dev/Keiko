@@ -59,15 +59,23 @@ describe("CI test selection", () => {
   });
 
   it.each([
-    ["vitest.config.ts", 'const target = new URL("../keiko-editor/src/range.ts", import.meta.url);'],
+    [
+      "vitest.config.ts",
+      'const target = new URL("../keiko-editor/src/range.ts", import.meta.url);',
+    ],
     ["vitest.coverage.config.mts", 'const target = resolve(here, "..", "keiko-editor", "src");'],
   ])("includes a Vitest-only consumer through %s even with an unrelated alias", (file, target) => {
     const path = `packages/keiko-security/${file}`;
     const graph = workspaceGraph(workspaces, [
-      { path, source: () => `${target} export default { resolve: { alias: { ranges: target } } };` },
+      {
+        path,
+        source: () => `${target} export default { resolve: { alias: { ranges: target } } };`,
+      },
       { path: "packages/keiko-security/src/key.test.ts", source: () => 'import "ranges";' },
     ]);
-    expect(selectPackages(graph, ["packages/keiko-editor/src/range.ts"])).toContain("keiko-security");
+    expect(selectPackages(graph, ["packages/keiko-editor/src/range.ts"])).toContain(
+      "keiko-security",
+    );
     expect(isTestCode(path)).toBe(true);
   });
 
