@@ -23,17 +23,11 @@ described in the [release policy](docs/release/release-policy.md).
 ### Fixed
 
 - Coding Workbench: A due scheduled continuation no longer says that it waits for a current run when something else holds its start. #5012
-### Fixed
-
 - Chat: when a turn ends early after a Git or GitHub change whose outcome is unknown, the answer now lists it as sent but not confirmed and asks you to check before retrying, instead of counting it as failed (#4994).
 - Chat: When an answer is cut off at the model’s length limit after Keiko only looked things up, you now keep the text written so far, marked as unfinished, instead of a list of steps. #4994
 - Chat: When a turn ends early after Keiko committed, pushed or changed something on GitHub, the list of what was done now names it instead of counting it as a read. #4994
-### Fixed
-
 - Coding Workbench: Comments you write on changed lines are saved with the task. They are still there after a reload, a restart, the task's next run or a look at another task, and Keiko tells you when those lines may have changed. #5012
 - Updates and installation: When Keiko starts and has to update a long history, it now waits while that work goes on, and says so. Before, the start gave up and began again each time. #5048
-### Fixed
-
 - Files: Keiko now shows the icon of a file’s type in more places, for example in the sources of an answer, Git diffs, Knowledge Pods and Workbench steps. #5012
 
 ## 1.15.0
