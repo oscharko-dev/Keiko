@@ -3,7 +3,6 @@
 // architecture rules treat it as production source but the trust-8 rule still excludes it
 // from publication when callers stick to the `parsers/index.ts` barrel.
 
-import { createHash } from "node:crypto";
 import type { DocumentId } from "@oscharko-dev/keiko-contracts";
 import { Buffer } from "node:buffer";
 import { deflateRawSync } from "node:zlib";
@@ -286,51 +285,14 @@ function encryptDictionary(encrypted: Exclude<TextPdfOptions["encrypted"], undef
 
 const FILE_ID = "00112233445566778899aabbccddeeff";
 
-const PASSWORD_PADDING = Buffer.from(
-  "28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a",
-  "hex",
-);
-
-function md5(...parts: readonly Buffer[]): Buffer {
-  return createHash("md5").update(Buffer.concat(parts)).digest();
-}
-
-function rc4(key: Buffer, data: Buffer): Buffer {
-  const state = Array.from({ length: 256 }, (_, index) => index);
-  const swap = (a: number, b: number): void => {
-    [state[a], state[b]] = [state[b] ?? 0, state[a] ?? 0];
-  };
-  let j = 0;
-  for (let i = 0; i < 256; i += 1) {
-    j = (j + (state[i] ?? 0) + (key[i % key.length] ?? 0)) % 256;
-    swap(i, j);
-  }
-  let i = 0;
-  j = 0;
-  return Buffer.from(
-    data.map((byte) => {
-      i = (i + 1) % 256;
-      j = (j + (state[i] ?? 0)) % 256;
-      swap(i, j);
-      return byte ^ (state[((state[i] ?? 0) + (state[j] ?? 0)) % 256] ?? 0);
-    }),
-  );
-}
-
 // A protection the empty password opens, whose streams name a method no reader knows. The engine
-// loads such a file and refuses it only when it decrypts a page (ISO 32000-1, 7.6.3, revision 4).
+// loads such a file and refuses it only when it decrypts a page. The user entry is the one the
+// standard computes for this owner entry, these permissions and the file id above (ISO 32000-1,
+// 7.6.3, revision 4).
 function unknownCryptFilterDictionary(): string {
-  const owner = Buffer.alloc(32, 0xab);
-  const permissions = Buffer.from([0xfc, 0xff, 0xff, 0xff]);
-  const id = Buffer.from(FILE_ID, "hex");
-  let key = md5(PASSWORD_PADDING, owner, permissions, id);
-  for (let round = 0; round < 50; round += 1) key = md5(key);
-  let user = md5(PASSWORD_PADDING, id);
-  for (let round = 0; round < 20; round += 1) {
-    user = rc4(Buffer.from(key.map((byte) => byte ^ round)), user);
-  }
-  const userEntry = Buffer.concat([user, Buffer.alloc(16)]).toString("hex");
-  return `<< /Filter /Standard /V 4 /R 4 /Length 128 /P -4 /O <${owner.toString("hex")}> /U <${userEntry}> /CF << /StdCF << /CFM /Foo /Length 16 >> >> /StmF /StdCF /StrF /StdCF >>`;
+  const owner = "ab".repeat(32);
+  const user = `0f42064f6a0413f1820b8b64b7e75d67${"00".repeat(16)}`;
+  return `<< /Filter /Standard /V 4 /R 4 /Length 128 /P -4 /O <${owner}> /U <${user}> /CF << /StdCF << /CFM /Foo /Length 16 >> >> /StmF /StdCF /StrF /StdCF >>`;
 }
 
 const FIRST_PAGE_OBJECT = 4;
