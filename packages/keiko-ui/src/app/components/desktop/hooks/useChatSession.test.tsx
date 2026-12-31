@@ -918,6 +918,53 @@ describe("useChatSession bootstrap", () => {
       },
     );
 
+    // The second New chat fails: a pick made while the first was pending stays with the open chat.
+    it.each(["first", "second"] as const)(
+      "saves a pick with the open chat when the later creation fails (%s settles first)",
+      async (order) => {
+        const open = { ...stored, selectedModel: "chat-first" };
+        const { result, settle } = await sessionWithPendingCatalog([open]);
+        await act(async () => settle());
+        await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+        const first = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+        const second = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+        vi.mocked(createDesktopChat)
+          .mockReturnValueOnce(first.promise)
+          .mockReturnValueOnce(second.promise);
+        vi.mocked(updateChat).mockClear();
+        const opening: Promise<unknown>[] = [];
+        act(() => {
+          opening.push(result.current.openNewChat());
+        });
+        act(() => result.current.setSelectedModel("chat-second"));
+        act(() => {
+          opening.push(result.current.openNewChat());
+        });
+        const created = { ...stored, id: "chat-created", selectedModel: "chat-second" };
+        const answer = {
+          chat: created,
+          project: project("/repo"),
+          projects: [project("/repo")],
+          chats: [created, open],
+          messages: [],
+        };
+        const settlements = [
+          async (): Promise<void> => {
+            first.resolve(answer);
+            await opening[0];
+          },
+          async (): Promise<void> => {
+            second.reject(new Error("refused"));
+            await opening[1];
+          },
+        ];
+        if (order === "second") settlements.reverse();
+        for (const step of settlements) await act(step);
+        expect(vi.mocked(updateChat).mock.calls.map(([id]) => id)).toContain(open.id);
+        expect(result.current.activeChat?.selectedModel).toBe("chat-second");
+      },
+    );
+
     it("holds the chosen model of a chat that was being created when the list changed", async () => {
       const { result, settle } = await sessionWithPendingCatalog([]);
       await act(async () => settle());

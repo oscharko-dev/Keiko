@@ -5159,17 +5159,15 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   pickedRef.current = picked;
   // The navigation of the latest creation still pending. It answers false once the person moved on.
   const creationRef = useRef<() => boolean>(undefined);
-  const saveModelChoice = useCallback((session: SessionState, chat: Chat, id: string): void => {
+  // The pick made while a creation was pending, until one of the creations has settled it.
+  const pickedForCreationRef = useRef<{ readonly modelId: string }>(undefined);
+  // `confirmed` is what a failed save brings back.
+  const saveModelChoice = useCallback((confirmed: SavedModelChoice, id: string): void => {
+    const { chat } = confirmed;
     const pending = pendingChoicesRef.current;
-    // A held choice is remembered as well: a failed save must bring it back, not elect another.
-    const before = rememberedSessionSelection(session);
     const choice: PendingModelChoice = {
       selectedModel: id,
-      saved: pending.get(chat.id)?.saved ?? {
-        chat,
-        selectedModel: before.id,
-        elected: before.elected,
-      },
+      saved: pending.get(chat.id)?.saved ?? confirmed,
     };
     pending.set(chat.id, choice);
     void persistModelChoice(chat.id, id)
@@ -5217,8 +5215,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         }
         return kept;
       });
-      if (chat === undefined) return setPicked({ modelId: id });
-      saveModelChoice(session, chat, id);
+      if (chat === undefined) {
+        const pick = { modelId: id };
+        if (forNewChat) pickedForCreationRef.current = pick;
+        return setPicked(pick);
+      }
+      // A held choice is remembered as well: a failed save must bring it back, not elect another.
+      const before = rememberedSessionSelection(session);
+      saveModelChoice({ chat, selectedModel: before.id, elected: before.elected }, id);
     },
     [saveModelChoice],
   );
@@ -5272,15 +5276,15 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   // What was picked while the chat was being created, when that creation does not open its chat:
   // it goes to the chat created behind the person's back, or else to the one still open.
   const settleLatePick = useCallback(
-    (pickedBefore: typeof picked, current: () => boolean, created?: Chat): void => {
+    (current: () => boolean, created?: Chat): void => {
       const latePick = pickedRef.current;
-      if (latePick === undefined || latePick === pickedBefore) return;
+      if (latePick === undefined || latePick !== pickedForCreationRef.current) return;
       // A later creation is still on its way: the pick is for its chat.
       if (creationRef.current !== undefined) return;
       const session = sessionStateRef.current;
       const open = current() ? session.activeChat : undefined;
       setPicked(undefined);
-      if (created !== undefined) saveModelChoice(session, created, latePick.modelId);
+      if (created !== undefined) saveModelChoice(confirmedModelChoice(created), latePick.modelId);
       else if (open !== undefined)
         selectModelIn({ ...session, selectedModel: open.selectedModel }, latePick.modelId);
     },
@@ -5347,20 +5351,20 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         settleCreation();
         if (complete.removed === true) {
           showWithoutRemovedChat(current, setState, complete);
-          settleLatePick(pickedBefore, current);
+          settleLatePick(current);
           return undefined;
         }
         notifyChatUpsert(complete.chat);
         if (!current()) {
           reportSupersededChatNavigation();
-          settleLatePick(pickedBefore, current, complete.chat);
+          settleLatePick(current, complete.chat);
           return complete.chat;
         }
         openCreatedChat(complete, preservedSelection, pickedBefore);
         return complete.chat;
       } catch (error_) {
         settleCreation();
-        settleLatePick(pickedBefore, current);
+        settleLatePick(current);
         if (current()) setReportedError(errorMessage(error_));
         else reportSupersededChatNavigation();
         return undefined;
