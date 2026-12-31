@@ -3117,7 +3117,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.hint.tokenExpired":
     "Das Token ist abgelaufen. Ersetze es, bevor du diesen Pod verwendest.",
   "githubPods.hint.tokenRefused":
-    "GitHub hat das Token bei der letzten Prüfung abgelehnt. Ersetze es, bevor du diesen Pod verwendest.",
+    "GitHub hat den Zugriff bei der letzten Prüfung abgelehnt. Erneuere ihn auf GitHub oder ersetze das Token, bevor du diesen Pod verwendest.",
   "githubPods.updateConnection": "Verbindung aktualisieren",
   "githubPods.tokenExpires": "Token läuft am {time} ab",
   "githubPods.account": "Angemeldet als {account} · {baseUrl}",
@@ -7798,6 +7798,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.diff": "Diff",
   "gitClientWindow.ui.loadingDiff": "Diff wird geladen…",
   "gitClientWindow.ui.noDiff": "Kein Diff-Inhalt für diese Änderung.",
+  "gitClientWindow.ui.noConflictDiff":
+    "Diese Datei ist im Konflikt und lässt sich nicht zeilenweise vergleichen: Eine Seite hat sie gelöscht, oder sie ist keine Textdatei. Behalte die Fassung, die du willst, und merke die Datei dann vor.",
   "gitClientWindow.ui.selectChange": "Wähle eine Änderung, um ihren Diff zu sehen.",
   "gitClientWindow.ui.loadingHistory": "Verlauf wird geladen…",
   "gitClientWindow.ui.historyAfterSelect":

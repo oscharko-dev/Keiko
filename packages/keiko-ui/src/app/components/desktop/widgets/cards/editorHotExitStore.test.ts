@@ -730,6 +730,29 @@ describe("editorHotExitStore", () => {
       await Promise.all([writing, givingUp]);
     });
 
+    // Requests that change something have no deadline: one that stalls must not hold up any file.
+    it("lets every other file open while a write for one file stalls", async () => {
+      let answer: () => void = () => undefined;
+      const stored = await writeEditorHotExitContent(snapshot());
+      vi.mocked(writeEditorHotExitContent).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = (): void => {
+              resolve(stored);
+            };
+          }),
+      );
+      const stalled = writeEditorHotExitSnapshot(snapshot());
+      const givenUp = deleteEditorHotExitSnapshot("/repo", "src/given-up.ts");
+      await expect(readEditorHotExitSnapshot("/repo", "src/other.ts")).resolves.toBeNull();
+      await expect(readEditorHotExitSnapshot("/repo", "src/given-up.ts")).resolves.toBeNull();
+      await vi.waitFor(() => {
+        expect(writeEditorHotExitContent).toHaveBeenCalled();
+      });
+      answer();
+      await Promise.all([stalled, givenUp]);
+    });
+
     it("has its index as soon as the write is answered", async () => {
       markEditorHotExitPending(HASH);
       await writeEditorHotExitSnapshot(snapshot());

@@ -1621,8 +1621,8 @@ async function runDiff(
     staged ? "--cached" : "--ours",
     ...diffPathArgs(relativePath, bounds.exactPath === true),
   ];
-  const result = withoutUnmergedNotes(
-    byteCapCutAsBoundedDiff(
+  const result = byteCapCutAsBoundedDiff(
+    withoutUnmergedNotes(
       await options.runner(args, {
         ...gitProcessOptions(repo, options, maxBytes),
         expectedTruncation: true,

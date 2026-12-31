@@ -24,6 +24,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { thrownActivityFields } from "../activity-line-fields.js";
 import { correlationIdOrUnknown } from "../correlation.js";
+import { gitConnectorDispatch } from "../gitConnectorDispatch.js";
 import { observedGitRunner } from "../gitProcessActivity.js";
 import { fetchSourceDirectory } from "./fetchedBranchHeads.js";
 import { makeGitHubFetchScratch } from "../github/nativeFetchScratch.js";
@@ -106,23 +107,13 @@ function nativeFetchRunner({
   activityLog,
   correlationId,
 }: GitHubNativeFetchOptions): GitProcessRunner {
-  const spawn = credential.wrapSpawn(nodeSpawnFn);
+  const dispatch = gitConnectorDispatch(credential.wrapSpawn(nodeSpawnFn));
   return observedGitRunner(
     createGitConnectorFetchRunner(
       credential.configArgs,
       (command, args, cwd, environment) => {
-        const env: Record<string, string> = {};
-        for (const [name, value] of Object.entries(environment)) {
-          if (value !== undefined) env[name] = value;
-        }
         const record = lendTempDirectories([cwd, ...args]);
-        const child = spawn(command, args, {
-          cwd,
-          env,
-          shell: false,
-          windowsHide: true,
-          detached: false,
-        });
+        const child = dispatch(command, args, cwd, environment);
         record(child.pid);
         return child;
       },

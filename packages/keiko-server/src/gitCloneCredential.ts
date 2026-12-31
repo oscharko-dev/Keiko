@@ -16,6 +16,7 @@ import {
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import type { UiHandlerDeps } from "./deps.js";
+import { gitConnectorDispatch } from "./gitConnectorDispatch.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { inspectGitHubWorkspaceRemote } from "./github/workspaceBinding.js";
 import { currentGatewayEgressConfig } from "./redaction-secrets.js";
@@ -223,19 +224,7 @@ export function planCloneCredential(
       observe(
         createGitConnectorCloneRunner(
           credential.configArgs,
-          (command, args, cwd, environment) => {
-            const env: Record<string, string> = {};
-            for (const [key, value] of Object.entries(environment)) {
-              if (value !== undefined) env[key] = value;
-            }
-            return spawn(command, args, {
-              cwd,
-              env,
-              shell: false,
-              windowsHide: true,
-              detached: false,
-            });
-          },
+          gitConnectorDispatch(spawn),
           transport,
         ),
       ),

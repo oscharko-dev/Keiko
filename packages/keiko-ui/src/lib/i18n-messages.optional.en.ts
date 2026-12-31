@@ -2943,7 +2943,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The token of this connection was changed. Update the connection before you use this Pod.",
   "githubPods.hint.tokenExpired": "The token has expired. Replace it before you use this Pod.",
   "githubPods.hint.tokenRefused":
-    "GitHub refused the token at the last check. Replace it before you use this Pod.",
+    "GitHub refused access at the last check. Renew it on GitHub or replace the token before you use this Pod.",
   "githubPods.updateConnection": "Update connection",
   "githubPods.tokenExpires": "Token expires on {time}",
   "githubPods.account": "Signed in as {account} · {baseUrl}",
@@ -7440,6 +7440,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.diff": "Diff",
   "gitClientWindow.ui.loadingDiff": "Loading diff…",
   "gitClientWindow.ui.noDiff": "No diff content for this change.",
+  "gitClientWindow.ui.noConflictDiff":
+    "This file is in conflict and cannot be compared line by line: one side deleted it, or it is not a text file. Keep the version you want, then stage the file.",
   "gitClientWindow.ui.selectChange": "Select a change to view its diff.",
   "gitClientWindow.ui.loadingHistory": "Loading history…",
   "gitClientWindow.ui.historyAfterSelect": "Commit history appears after selecting a repository.",

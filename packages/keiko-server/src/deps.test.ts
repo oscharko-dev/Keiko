@@ -390,7 +390,12 @@ it("ends an abandoned Git transfer on Windows with the verified tree kill", asyn
   });
   try {
     const child = { pid: 4242, kill: vi.fn() };
-    signalGitTree(child as unknown as Parameters<typeof signalGitTree>[0], "SIGTERM", "win32");
+    signalGitTree(
+      child as unknown as Parameters<typeof signalGitTree>[0],
+      "SIGTERM",
+      "timeout",
+      "win32",
+    );
     expect(ended).toEqual([4242]);
     expect(child.kill).not.toHaveBeenCalled();
   } finally {

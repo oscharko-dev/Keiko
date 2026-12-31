@@ -129,8 +129,12 @@ function recordTtlBasis(record: EditorHotExitIndexRecordV2): number {
 // write runs after it, never concurrently. This closes the discard/in-flight-write race: when an
 // explicit Discard deletes a snapshot while the editor's dirty-write effect still has a write in
 // flight for the same key, serialization guarantees the delete is the last word and the discarded
-// buffer is not resurrected. Reads are not serialized — they never mutate.
+// buffer is not resurrected. Reads are not serialized — they never mutate, and one stalled request
+// must not keep another file from opening. A read only honours a deletion of its own file.
 let storeMutationQueue: Promise<unknown> = Promise.resolve();
+
+/** The files whose last queued change is a deletion, each with that deletion's own mark. */
+const queuedDeletions = new Map<string, symbol>();
 
 function serializeMutation<T>(op: () => Promise<T>): Promise<T> {
   const run = storeMutationQueue.then(op, op);
@@ -225,7 +229,7 @@ export async function readEditorHotExitSnapshot(
 ): Promise<EditorHotExitSnapshotV1 | null> {
   const hash = editorHotExitLocatorHash(workspaceRoot, relativePath);
   // A deletion that was asked for first counts, also while it waits behind a running write.
-  await storeMutationQueue;
+  if (queuedDeletions.has(hash)) return null;
   const db = await openDb();
   if (db === null) return null;
   const record = await localIndexRecord(db, hash);
@@ -261,6 +265,7 @@ export async function readEditorHotExitSnapshot(
 export async function writeEditorHotExitSnapshot(snapshot: EditorHotExitSnapshotV1): Promise<void> {
   if (snapshot.schemaVersion !== EDITOR_HOT_EXIT_SCHEMA_VERSION) return;
   const hash = editorHotExitLocatorHash(snapshot.workspaceRoot, snapshot.relativePath);
+  queuedDeletions.delete(hash);
   return serializeMutation(async () => {
     const db = await openDb();
     if (db === null) return;
@@ -296,6 +301,8 @@ export async function deleteEditorHotExitSnapshot(
   relativePath: string,
 ): Promise<void> {
   const hash = editorHotExitLocatorHash(workspaceRoot, relativePath);
+  const mark = Symbol(hash);
+  queuedDeletions.set(hash, mark);
   return serializeMutation(async () => {
     const db = await openDb();
     if (db === null) return;
@@ -314,5 +321,7 @@ export async function deleteEditorHotExitSnapshot(
     }
     await deleteLocalIndexRecord(db, hash);
     if (remoteDeleteError !== undefined) throw remoteDeleteError;
+  }).finally(() => {
+    if (queuedDeletions.get(hash) === mark) queuedDeletions.delete(hash);
   });
 }

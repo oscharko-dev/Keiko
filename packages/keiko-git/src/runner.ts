@@ -369,8 +369,15 @@ function newRunState(): RunState {
   };
 }
 
+/** Why a run is ended before its own end. */
+export type GitRunEndReason = "abort" | "timeout" | "output-cap";
+
 /** Ends a Windows process with everything it started; true once that has happened. */
-export type EndWindowsProcessTree = (pid: number, env: NodeJS.ProcessEnv) => boolean;
+export type EndWindowsProcessTree = (
+  pid: number,
+  env: NodeJS.ProcessEnv,
+  reason: GitRunEndReason,
+) => boolean;
 
 let endWindowsProcessTree: EndWindowsProcessTree | undefined;
 
@@ -379,8 +386,37 @@ export function endGitProcessTreesWith(end: EndWindowsProcessTree | undefined): 
   endWindowsProcessTree = end;
 }
 
-/** The children that lead a process group of their own, as `spawnGitProcess` starts them. */
-const groupLeaders = new WeakSet<ChildProcess>();
+/**
+ * Whether a Git child is started detached: in a group of its own on macOS and Linux, so that ending
+ * it reaches the helpers it started. On Windows `detached` would open a console and groups do not
+ * exist; the tree is ended by process id there.
+ */
+export const GIT_CHILD_DETACHED: boolean = process.platform !== "win32";
+
+/** The running children that lead a group of their own. */
+const groupLeaders = new Set<ChildProcess>();
+let endsGroupsAtExit = false;
+
+/**
+ * Registers a child started with `detached: GIT_CHILD_DETACHED`. Every dispatch that starts Git for
+ * this runner passes its child through here. The terminal no longer reaches such a group when the
+ * person stops Keiko there, so Keiko ends what still runs when it goes.
+ */
+export function ownGitProcessGroup<T extends ChildProcess>(child: T): T {
+  if (!GIT_CHILD_DETACHED) return child;
+  groupLeaders.add(child);
+  child.once("close", () => groupLeaders.delete(child));
+  if (!endsGroupsAtExit) {
+    endsGroupsAtExit = true;
+    process.once("exit", endRunningGitGroups);
+  }
+  return child;
+}
+
+/** Ends every Git run that is still going, with its helpers. Runs when Keiko's process ends. */
+export function endRunningGitGroups(): void {
+  for (const child of groupLeaders) signalGitTree(child, "SIGTERM");
+}
 
 /**
  * Signals Git and every process it started. Git hands a transfer to a helper (`git-remote-https`,
@@ -390,11 +426,13 @@ const groupLeaders = new WeakSet<ChildProcess>();
 export function signalGitTree(
   child: ChildProcess,
   signal: "SIGTERM" | "SIGKILL",
+  reason: GitRunEndReason = "abort",
   platform: NodeJS.Platform = process.platform,
 ): void {
   if (child.pid !== undefined) {
     // Windows has no signal a tree could answer, so the first one already ends it.
-    if (platform === "win32" && endWindowsProcessTree?.(child.pid, process.env) === true) return;
+    if (platform === "win32" && endWindowsProcessTree?.(child.pid, process.env, reason) === true)
+      return;
     if (groupLeaders.has(child) && signalledGroup(child.pid, signal)) return;
   }
   child.kill(signal);
@@ -410,11 +448,17 @@ function signalledGroup(leader: number, signal: "SIGTERM" | "SIGKILL"): boolean 
   }
 }
 
+function endReason(state: RunState): GitRunEndReason {
+  if (state.aborted) return "abort";
+  return state.timedOut ? "timeout" : "output-cap";
+}
+
 function terminateWithEscalation(state: RunState, child: ChildProcess): void {
   if (state.killTimer !== undefined) return;
-  signalGitTree(child, "SIGTERM");
+  const reason = endReason(state);
+  signalGitTree(child, "SIGTERM", reason);
   state.killTimer = setTimeout(() => {
-    signalGitTree(child, "SIGKILL");
+    signalGitTree(child, "SIGKILL", reason);
   }, KILL_GRACE_MS);
   state.killTimer.unref();
 }
@@ -635,7 +679,7 @@ function wireGitProcessEvents(
   });
 }
 
-type GitProcessSpawn = (
+export type GitProcessSpawn = (
   command: string,
   args: readonly string[],
   cwd: string,
@@ -643,19 +687,16 @@ type GitProcessSpawn = (
 ) => ChildProcess;
 
 const spawnGitProcess: GitProcessSpawn = (command, args, cwd, env) => {
-  // Its own group on macOS and Linux, so that ending Git reaches the helpers it started. On Windows
-  // `detached` would open a console and groups do not exist; the tree is ended by process id there.
-  const ownGroup = process.platform !== "win32";
-  const child = spawn(command, args, {
-    cwd,
-    env,
-    shell: false,
-    windowsHide: true,
-    detached: ownGroup,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  if (ownGroup) groupLeaders.add(child);
-  return child;
+  return ownGitProcessGroup(
+    spawn(command, args, {
+      cwd,
+      env,
+      shell: false,
+      windowsHide: true,
+      detached: GIT_CHILD_DETACHED,
+      stdio: ["ignore", "pipe", "pipe"],
+    }),
+  );
 };
 
 function superviseGitProcess(

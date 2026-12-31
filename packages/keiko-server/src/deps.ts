@@ -312,7 +312,11 @@ import {
   keikoDataFolderNames,
   uiDatabaseFolder,
 } from "./launch-directory.js";
-import { containsPath, endGitProcessTreesWith } from "@oscharko-dev/keiko-git";
+import {
+  containsPath,
+  endGitProcessTreesWith,
+  type GitRunEndReason,
+} from "@oscharko-dev/keiko-git";
 import { announceKeikoDataFolders } from "./keiko-data-folders.js";
 import type { CodexSubscriptionProfileCoordinator } from "./coding-codex-subscription.js";
 import {
@@ -469,6 +473,24 @@ function logWorktreeTermination(
   return (evidence: CommandTerminationEvidence): void => {
     logCommandTermination(processServerLogSink(), correlationId, evidence);
   };
+}
+
+// Ends a Git run and its helpers on Windows. A kill that did not succeed leaves a transfer running
+// that the person has cancelled, so its disposition is logged. The leaf runner knows no operation:
+// `childPid` joins the line to that operation's own line of the ended run.
+function endAbandonedGitTree(
+  pid: number,
+  env: NodeJS.ProcessEnv,
+  reason: GitRunEndReason,
+): boolean {
+  const windowsTreeKill = nodeWindowsTreeKill(pid, env);
+  if (windowsTreeKill !== "succeeded")
+    logCommandTermination(processServerLogSink(), UNKNOWN_CORRELATION_ID, {
+      reason,
+      childPid: pid,
+      windowsTreeKill,
+    });
+  return windowsTreeKill === "succeeded";
 }
 
 function createGitWorktreeAdapterFactory(
@@ -5177,7 +5199,7 @@ function composePersistenceTaskWorkspaceServices(
 } {
   const workspaceScriptTrust = composedWorkspaceScriptTrust(options, persistence, resolvedUiDbPath);
   keepGitLockRecordsIn(join(dirname(resolvedUiDbPath), "git-locks"));
-  endGitProcessTreesWith((pid, env) => nodeWindowsTreeKill(pid, env) === "succeeded");
+  endGitProcessTreesWith(endAbandonedGitTree);
   const mutex = createWorkspaceMutexRegistry();
   const services = composeTaskWorkspaceServices({
     options,

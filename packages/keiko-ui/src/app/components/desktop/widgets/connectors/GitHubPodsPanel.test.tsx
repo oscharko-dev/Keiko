@@ -131,7 +131,7 @@ const LABELS = {
     missing: "Connection missing",
     expired: "Token expired",
     refused: "Renew access",
-    refusedHint: /GitHub refused the token at the last check\./u,
+    refusedHint: /GitHub refused access at the last check\./u,
     account: "Signed in as synthetic-github · https://github.com",
     loadFailed: "GitHub Pods could not be loaded.",
     connectionsFailed: "GitHub connections could not be loaded.",
@@ -176,7 +176,7 @@ const LABELS = {
     missing: "Verbindung fehlt",
     expired: "Token abgelaufen",
     refused: "Zugriff erneuern",
-    refusedHint: /GitHub hat das Token bei der letzten Prüfung abgelehnt\./u,
+    refusedHint: /GitHub hat den Zugriff bei der letzten Prüfung abgelehnt\./u,
     account: "Angemeldet als synthetic-github · https://github.com",
     loadFailed: "GitHub-Pods konnten nicht geladen werden.",
     connectionsFailed: "GitHub-Verbindungen konnten nicht geladen werden.",
@@ -541,11 +541,13 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
   const labels = LABELS[locale];
 
   // The row stayed green ("Connected") beside GitHub's own refusal, and offered Use in chat.
-  it("does not call a Pod connected whose token GitHub just refused, and offers a new one", async () => {
-    vi.mocked(verifyGitHubConnection).mockResolvedValue({
-      status: "failed",
-      reason: "invalid-or-expired-token",
-    });
+  it.each([
+    { status: "failed", reason: "invalid-or-expired-token" },
+    { status: "failed", reason: "missing-permission", permissions: ["contents"] },
+    { status: "failed", reason: "access-forbidden" },
+    { status: "failed", reason: "sso-authorization-required" },
+  ] as const)("does not call a Pod connected after a refusal: $reason", async (refusal) => {
+    vi.mocked(verifyGitHubConnection).mockResolvedValue(refusal);
     const user = userEvent.setup();
     await showPods(locale, { pods: [POD] });
     const card = within(await choose(user, labels.more, labels.verify));
@@ -567,7 +569,16 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(card.getByTestId("github-pod-state")).toHaveTextContent(labels.refused);
     await user.click(card.getByRole("button", { name: labels.cancel }));
 
-    // GitHub accepts it again, as after an outage of its own: the next check says so.
+    // A later check that does not reach GitHub leaves the refusal, and its next step, in place.
+    vi.mocked(verifyGitHubConnection).mockResolvedValue({
+      status: "failed",
+      reason: "unreachable",
+    });
+    await choose(user, labels.more, labels.verify);
+    expect(await card.findByRole("alert")).toBeVisible();
+    expect(card.getByText(labels.refusedHint)).toBeVisible();
+
+    // GitHub accepts it again, for example once the person renewed the access there.
     vi.mocked(verifyGitHubConnection).mockResolvedValue({
       status: "saved",
       connection: CONNECTION,

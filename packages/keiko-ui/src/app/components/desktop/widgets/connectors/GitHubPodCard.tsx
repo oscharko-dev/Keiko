@@ -39,6 +39,7 @@ import { repositoryLabel } from "./GitHubRepositoryPicker";
 import type { ActionsMenuItem } from "../shared/ActionsMenu";
 import { TextField } from "./TextField";
 import {
+  isAccessRefusal,
   useGitHubPodCard,
   type GitHubPodCardController,
   type GitHubTokenReplacementNotice,
@@ -634,7 +635,7 @@ export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
       </div>
       <StatusHint
         // Right after the check the card's own notice names the refused token already.
-        state={state === "refused" && ctrl.problem !== undefined ? "ready" : state}
+        state={state === "refused" && isAccessRefusal(ctrl.problem) ? "ready" : state}
         connection={connection}
         // The card's own notice says the same right after the replacement paused.
         rotation={ctrl.problem === undefined ? pod.rotation : undefined}

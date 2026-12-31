@@ -52,7 +52,7 @@ export interface GitHubPodCardController {
   readonly problem: GitHubPodProblem | undefined;
   /** A check run in this view ended well; a state loaded with the card is not news. */
   readonly verified: boolean;
-  /** GitHub refused the stored token when this card last used it; only a new token repairs that. */
+  /** GitHub refused the stored token when this card last used it; the row asks to renew the access. */
   readonly tokenRefused: boolean;
   readonly open: (panel: GitHubPodCardPanel) => void;
   readonly close: () => void;
@@ -110,17 +110,28 @@ const IDLE: CardState = {
 
 type Outcome = Partial<Pick<CardState, "problem" | "verified" | "panel" | "refused">>;
 
+/** The answers with which GitHub refuses the token itself, not one request or one moment. */
+const ACCESS_REFUSALS: ReadonlySet<GitHubConnectionFailure["reason"]> = new Set([
+  "access-forbidden",
+  "invalid-or-expired-token",
+  "missing-permission",
+  "sso-authorization-required",
+]);
+
+/** Whether a problem the card shows is GitHub's refusal of a token. */
+export function isAccessRefusal(problem: GitHubPodProblem | undefined): boolean {
+  return typeof problem === "object" && "reason" in problem && ACCESS_REFUSALS.has(problem.reason);
+}
+
 /**
- * What GitHub's refusal of a stored token means for the card. A refused *new* token says nothing
+ * What a failed use of the stored token means for the card. A refused *new* token says nothing
  * about the one in use, so a token replacement never comes through here.
  */
 function storedTokenProblem(
   connection: GitHubConnectionView,
   problem: GitHubConnectionFailure,
 ): Outcome {
-  return problem.reason === "invalid-or-expired-token"
-    ? { problem, refused: connection }
-    : { problem };
+  return isAccessRefusal(problem) ? { problem, refused: connection } : { problem };
 }
 
 function isSameConnection(

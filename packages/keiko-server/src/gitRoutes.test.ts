@@ -2002,6 +2002,30 @@ describe("GET /api/git/diff", () => {
     expect(all).toContain("two");
     expect(all).toContain('"truncated":false,"totalFiles":2');
 
+    // A capped view that starts with Git's note about the conflict is still a bounded diff.
+    const capped = await handleGitDiff(
+      ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree`),
+      routeDeps,
+      {
+        runner: async (args, options) => {
+          const result = await defaultGitProcessRunner(args, options);
+          return args.includes("--ours")
+            ? {
+                ...result,
+                exitCode: null,
+                signal: "SIGTERM",
+                truncated: true,
+                stdout: `* Unmerged path price.txt\n${result.stdout}`,
+              }
+            : result;
+        },
+        maxDiffBytes: 4_096,
+        maxStatusBytes: 4_096,
+        maxChanges: 10,
+      },
+    );
+    expect(capped).toMatchObject({ status: 200, body: { truncated: true } });
+
     await runRealGit(["add", "other.txt"]);
     const staged = await read("scope=staged");
     expect(staged).toContain("two");
