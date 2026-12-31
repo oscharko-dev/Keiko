@@ -12,8 +12,8 @@ import type { OpenCodeNativeEditChange } from "./opencodeNativeEditReview.js";
  * OpenCode writes a file in place: it empties the file and then fills it (`writeFile` in the shipped
  * macOS and Windows runtime alike). On a full disk the second half fails and the file stays cut off.
  * Keiko cannot change how the runtime writes, so it lets an edit through only while the disk has
- * room for the whole new content beside the old one. Undo restores a file if another program fills
- * the disk between this look and the write.
+ * room for the whole new content beside the old one. For a recorded turn, Undo restores a file if
+ * another program fills the disk between this look and the write.
  */
 
 /** What a volume keeps free beside the edit, for its own bookkeeping (blocks, journal, directory). */

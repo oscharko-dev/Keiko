@@ -1345,7 +1345,9 @@ async function checkOfflineUndo(
   correlationId: string,
 ): Promise<readonly CheckResult[]> {
   if (inspectStateRoot(stateDir).status !== "directory") return [];
-  if (readUiLifecycleTracking(join(stateDir, "ui.pid")).kind !== "absent") return [];
+  // An empty file is what a write on a full disk left behind: no Keiko runs behind it.
+  const tracking = readUiLifecycleTracking(join(stateDir, "ui.pid")).kind;
+  if (tracking !== "absent" && tracking !== "empty") return [];
   const found = await maintainWindowsUndo(stateDir, parsed.dryRun, correlationId);
   if (found === "none") return [];
   const label = "Workbench Undo";

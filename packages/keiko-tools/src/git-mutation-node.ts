@@ -562,11 +562,10 @@ function failureFromIndexThrow(error: unknown): GitDeliveryExecutionResult {
 }
 
 // The person's own unstaging takes back whole rows of the Git window. Git lists a staged rename as one
-// row under its new name, while the index holds two changes: naming only the new file left the old
-// one's deletion staged, and the next commit deleted the file (#3012). Every selected row's index
-// entries are written exactly as HEAD holds them, never by pathspec, which would also match the files
-// of a folder that carries a restored file's name. Both names of a rename share one Git process, so
-// no failure leaves half a rename.
+// row under its new name, while the index holds two changes: naming only the new file takes back
+// one half (#3012). Every selected row's index entries are written exactly as HEAD holds them, never
+// by pathspec, which would also match the files of a folder that carries a restored file's name.
+// Both names of a rename share one Git process, so no failure leaves half a rename.
 async function execUnstageRows(
   ctx: RunContext,
   pathspecs: readonly string[],

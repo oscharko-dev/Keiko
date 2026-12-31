@@ -407,6 +407,10 @@ describe("runRepairCli — offline Windows Undo", () => {
       expect(sweep).not.toHaveBeenCalled();
       await runRepairCli([], makeIo().io, {}, deps);
       expect(sweep).toHaveBeenLastCalledWith(state, false, expect.any(String));
+      sweep.mockClear();
+      writeFileSync(join(state, "ui.pid"), "");
+      await runRepairCli(["--dry-run"], makeIo().io, {}, deps);
+      expect(sweep).toHaveBeenCalledWith(state, true, expect.any(String));
       sweep.mockResolvedValue("left");
       const left = makeIo();
       await runRepairCli([], left.io, {}, deps);

@@ -1476,7 +1476,7 @@ describe("a branch switch of a checkout a Workbench uses", () => {
 });
 
 // #3012: the Git window shows a staged rename as one row under its new name. Taking that row back
-// left the old name's deletion staged, and the person's next commit deleted the file.
+// takes back both names.
 describe("taking back a staged rename (real Git)", () => {
   const UNSTAGE = "/api/git-delivery/staging/unstage";
   const gitIn = (...args: string[]): string =>
