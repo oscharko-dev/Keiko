@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL, URL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { CaseFailure } from "../testing/gateway-lab/cases.mjs";
+import { CaseFailure, closedCode } from "../testing/gateway-lab/cases.mjs";
 import { startDenyProxy } from "../testing/gateway-lab/deny-proxy.mjs";
 import {
   isDirectStart,
@@ -196,5 +196,16 @@ describe("gateway lab instruments", () => {
       nexus: "http://127.0.0.1:8081",
       setup: true,
     });
+  });
+});
+
+describe("gateway lab failure reasons", () => {
+  it("admits a plain code and replaces free text", () => {
+    expect(closedCode("integrity-mismatch")).toBe("integrity-mismatch");
+    expect(closedCode(undefined)).toBe("none");
+    expect(closedCode(undefined, "not-covered")).toBe("not-covered");
+    for (const text of ["GET https://host/x failed", "/home/me/pkg", "Line\nbreak", 7]) {
+      expect(closedCode(text)).toBe("unrecognized");
+    }
   });
 });

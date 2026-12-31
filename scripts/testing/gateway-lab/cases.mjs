@@ -26,6 +26,13 @@ async function load(ctx, relative) {
 
 export class CaseFailure extends Error {}
 
+// The report is an evidence artifact: a product value enters a failure reason only as a plain code,
+// never as free text that could carry a path or a server's answer.
+export function closedCode(value, missing = "none") {
+  if (value === undefined || value === null || value === "") return missing;
+  return typeof value === "string" && /^[a-z-]+$/u.test(value) ? value : "unrecognized";
+}
+
 function expectThat(condition, reason) {
   if (!condition) throw new CaseFailure(reason);
 }
@@ -76,7 +83,10 @@ async function updateCheck(ctx) {
       event.errorKind === "permission-denied",
   );
   expectThat(!refused, "update-host-blocked-before-proxy");
-  expectThat(outcome.status === "ok", `outcome-${outcome.status}:${outcome.failure ?? "none"}`);
+  expectThat(
+    outcome.status === "ok",
+    `outcome-${closedCode(outcome.status)}:${closedCode(outcome.failure)}`,
+  );
   expectThat(outcome.latestVersion === latest, "latest-version-differs-from-gateway");
   expectThat(ctx.tap.served("keiko", since) > 0, "gateway-did-not-serve-the-check");
   return { latestVersion: latest };
@@ -165,7 +175,7 @@ async function labUpdateManager(ctx, installation, target) {
     target,
     "gateway-lab-review",
   );
-  expectThat(review?.status === "reviewed", `review-${review?.code ?? "not-covered"}`);
+  expectThat(review?.status === "reviewed", `review-${closedCode(review?.code, "not-covered")}`);
   const { impact } = impacts.impactFromCatalog(review.catalog, LAB_CURRENT_VERSION, target);
   expectThat(impact !== undefined, "target-has-no-impact-entry");
   return session.createUpdateSessionManager({
@@ -286,7 +296,7 @@ async function verifierInstall(ctx) {
     undefined,
     registry,
   );
-  expectThat(plan.kind !== "refused", `bootstrap-refused:${String(plan.reason)}`);
+  expectThat(plan.kind !== "refused", `bootstrap-refused:${closedCode(plan.reason)}`);
   const outcome = await dependencies.runDependencyBootstrap(plan, {
     workspace,
     fs,
@@ -296,7 +306,7 @@ async function verifierInstall(ctx) {
     ...(registry === undefined ? {} : { registry }),
   });
   const { state, reason } = outcome.summary;
-  expectThat(state === "installed", `bootstrap-${String(state)}:${String(reason ?? "")}`);
+  expectThat(state === "installed", `bootstrap-${closedCode(state)}:${closedCode(reason)}`);
   expectThat(
     existsSync(join(root, "node_modules", NPM_PACKAGE.name, "package.json")),
     "package-not-installed",
