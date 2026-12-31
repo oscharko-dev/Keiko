@@ -3134,6 +3134,18 @@ export function sessionCatalogState(
   };
 }
 
+function failedConversationCheck(
+  capabilities: readonly ModelCapability[],
+  modelId: string,
+): boolean {
+  return capabilities.some(
+    (model) =>
+      model.id === modelId &&
+      isConversationEligibleModel(model) &&
+      model.conversationReady === false,
+  );
+}
+
 // Why a held choice cannot be used: the model is listed but not ready, or a list that was read no
 // longer offers it. Only a list that was read can say a model is gone; without one, the last list
 // still says which models were not ready.
@@ -5248,10 +5260,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         return false;
       }
       // A window can carry a choice from before the latest readiness check. Keep its explicit
-      // intent for retry and never submit it while the gateway lists that model as unavailable.
+      // intent for retry and never submit it while the gateway says that its check failed. A model
+      // that only waits for activation has no verdict: its chat opens and names that step.
       if (
         originalModelChoice?.kind === "explicit" &&
-        state.unreadyConversationModelIds.includes(originalModelChoice.modelId)
+        failedConversationCheck(state.catalogCapabilities, originalModelChoice.modelId)
       ) {
         setReportedError(heldSelectionText("unready", t));
         reportSessionSelection(sessionStateRef.current, "refused");
@@ -5259,7 +5272,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       return true;
     },
-    [creationModelMissing, heldReason, refuseHeldSelection, state.unreadyConversationModelIds, t],
+    [creationModelMissing, heldReason, refuseHeldSelection, state.catalogCapabilities, t],
   );
   const openNewChat = useCallback(
     async (
