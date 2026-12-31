@@ -158,8 +158,8 @@ describe("createProgressivePdfExtractor over the real pdfjs engine", () => {
     expect(typeof runtimePresent).toBe("boolean");
   });
 
-  it("ends on a page protection instead of passing the page on as unreadable", async () => {
-    if (!pdfRuntimePresent()) return; // guarded by the fail-closed CI sentinel above
+  it("ends on a page protection instead of passing the page on as unreadable", async ({ skip }) => {
+    if (!pdfRuntimePresent()) skip(); // guarded by the fail-closed CI sentinel above
 
     const bytes = buildTextPdf(["Secret clause"], { encrypted: "unknown-crypt-filter" });
     const source: ProgressiveExtractionSource = {
