@@ -2288,7 +2288,7 @@ function withWorkbenchInformationGuidance(
   if (!tools?.some(({ name }) => name === WORKBENCH_ASK_HUMAN_ACTION)) return messages;
   const binding = gatewayToolBinding(gatewayReadinessRegistry(deps), authentication);
   if (!binding.mappedMcpTools?.has(WORKBENCH_ASK_HUMAN_ACTION)) return messages;
-  const last = messages.findLastIndex(({ role }) => role === "system");
+  const last = messages.map(({ role }) => role).lastIndexOf("system");
   if (last < 0) return [{ role: "system", content: ASK_HUMAN_GUIDANCE }, ...messages];
   return messages.map((message, index) =>
     index === last ? { ...message, content: `${message.content} ${ASK_HUMAN_GUIDANCE}` } : message,

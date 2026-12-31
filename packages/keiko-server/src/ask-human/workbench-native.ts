@@ -167,9 +167,9 @@ export function gatewayMatchesWake(
   if (!wakePresent(history, checkpoint)) return false;
   const users = messages.filter((message) => message.role === "user");
   const wake = workbenchWakePrompt(checkpoint);
-  const index = users.findLastIndex(({ content }) => content === wake);
+  const index = users.map(({ content }) => content).lastIndexOf(wake);
   if (index < 0) return false;
-  const nativeWake = history.findLastIndex((message) => message.type === "user");
+  const nativeWake = history.map((message) => message.type).lastIndexOf("user");
   return users.slice(index + 1).every(({ content }, offset) => {
     const report = history[nativeWake + offset + 1];
     const metadata = object(report?.metadata);
