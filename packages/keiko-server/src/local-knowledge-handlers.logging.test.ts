@@ -1352,6 +1352,11 @@ describe("a broad folder is added only after the person confirmed its file count
     const moved = await rebind(true);
     expect(moved.status, JSON.stringify(moved.body)).toBe(200);
     expect(JSON.stringify(moved.body)).toContain("everything");
+    const added = sink.events.filter(
+      (event) => event.op === SOURCE_CONNECT && event.extra?.["outcome"] === "connected",
+    );
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({ extra: { route: "rebind", confirmed: true } });
   });
 
   it("saves a source with its current broad folder without asking again", async () => {

@@ -51447,6 +51447,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: true,
       },
+      confirmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       outcome: {
         type: "string",
         dataClass: "closed-enum",

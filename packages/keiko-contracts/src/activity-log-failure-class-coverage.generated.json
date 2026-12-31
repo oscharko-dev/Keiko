@@ -49984,6 +49984,12 @@
               "required": false
             },
             {
+              "name": "confirmed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "failureKind",
               "type": "string",
               "dataClass": "error-kind",

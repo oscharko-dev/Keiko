@@ -1888,6 +1888,7 @@ Every request that connects a source to a pod, gives it a new root or removes on
 `local-knowledge.source.connect` line under its own correlation, with the pod's digest. `route` is
 `connect`, `rebind` or `remove`; `scopeKind` is `folder`, `files` or `repository`, and `unknown` when the
 request ended before its source was known; `typedFile` is true when a typed path named one file.
+A `connected` line carries `confirmed`, true when the person had confirmed how much the folder holds.
 `outcome` is `connected`, `already-connected`, `removed`, `confirmation-required` (the broad folder's count is on
 `local-knowledge.source.confirmation-required`), `refused` or `failed`. A refusal names one closed
 `reason`: `invalid-request`, `body-too-large`, `denied-location`, `denied-file`, `path-unavailable`,

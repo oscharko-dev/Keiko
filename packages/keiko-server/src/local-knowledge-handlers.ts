@@ -4004,6 +4004,7 @@ const SOURCE_CONNECT_OPERATION = defineActivityLogOperation({
       values: ["folder", "files", "repository", "unknown"],
     },
     typedFile: { type: "boolean", dataClass: "closed-enum", required: true },
+    confirmed: { type: "boolean", dataClass: "closed-enum", required: false },
     outcome: {
       type: "string",
       dataClass: "closed-enum",
@@ -4102,7 +4103,9 @@ interface SourceConnectAttempt<Route extends SourceLinkRoute = SourceLinkRoute> 
 }
 
 type SourceConnectSettlement =
-  | { readonly outcome: "connected" | "already-connected" | "removed" | "confirmation-required" }
+  // `confirmed`: the folder was added after the person had confirmed how much it holds.
+  | { readonly outcome: "connected"; readonly confirmed: boolean }
+  | { readonly outcome: "already-connected" | "removed" | "confirmation-required" }
   | { readonly outcome: "refused"; readonly reason: SourceRefusal }
   | { readonly outcome: "failed"; readonly error: unknown };
 
@@ -4153,6 +4156,7 @@ function settleSourceConnect(
         scopeKind: attempt.scopeKind,
         typedFile: attempt.typedFile,
         outcome: settlement.outcome,
+        ...(settlement.outcome === "connected" ? { confirmed: settlement.confirmed } : {}),
         ...(settlement.outcome === "refused" ? { reason: settlement.reason } : {}),
         ...(settlement.outcome === "failed" ? sourceConnectFailureEvidence(settlement.error) : {}),
         completeness: "complete",
@@ -4499,7 +4503,7 @@ export async function handleConnectLocalKnowledgeCapsule(
         },
         createSqliteAuditSink(env.store),
       );
-      settleSourceConnect(attempt, { outcome: "connected" });
+      settleSourceConnect(attempt, { outcome: "connected", confirmed: confirmBroadFolder });
       return await refreshedCapsuleResponse(deps, env, capsule, 201, ctx.correlationId);
     });
   });
@@ -4620,7 +4624,12 @@ export async function handleRebindLocalKnowledgeCapsuleSource(
         if (confirmation !== undefined) return confirmation;
         persistSourceRootRebind(env.store, capsule, source, guarded);
       }
-      settleSourceConnect(attempt, { outcome: moved ? "connected" : "already-connected" });
+      settleSourceConnect(
+        attempt,
+        moved
+          ? { outcome: "connected", confirmed: confirmBroadFolder }
+          : { outcome: "already-connected" },
+      );
       return await refreshedCapsuleResponse(deps, env, capsule, 200, ctx.correlationId);
     });
   });
