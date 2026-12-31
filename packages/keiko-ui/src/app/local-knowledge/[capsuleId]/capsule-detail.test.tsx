@@ -1696,6 +1696,20 @@ function detailWithLargeDocs(health: CapsuleLargeDocumentHealth): CapsuleDetailD
 }
 
 describe("CapsuleDetail — large-document progress", () => {
+  it("shows a PDF read as text only calmly and in plain words", async () => {
+    const health = largeDocumentHealth();
+    const progress = health.progress.map((entry) => ({ ...entry, coverage: "text-only" as const }));
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={resolveDetail(detailWithLargeDocs({ ...health, progress }))}
+      />,
+    );
+
+    const label = await screen.findByText("All text covered");
+    expect(label).toHaveAttribute("data-tone", "ok");
+    expect(screen.queryByText("text-only coverage")).toBeNull();
+  });
+
   it("renders per-document phase progress, partial-coverage badge, and quality warnings", async () => {
     render(
       <CapsuleDetail fetchDetailImpl={resolveDetail(detailWithLargeDocs(largeDocumentHealth()))} />,

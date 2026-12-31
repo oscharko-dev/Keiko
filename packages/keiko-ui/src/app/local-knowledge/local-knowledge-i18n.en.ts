@@ -926,6 +926,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.large.inProgress": "In progress: {phases}",
   "localKnowledge.detail.large.idle": "Idle",
   "localKnowledge.detail.large.coverage": "{coverage} coverage",
+  "localKnowledge.detail.large.coverage.textOnly": "All text covered",
   "localKnowledge.detail.large.pages": "{count} pages",
   "localKnowledge.detail.large.chunksEmbedded": "{embedded}/{chunks} chunks embedded",
   "localKnowledge.detail.large.resumable": "resumable",

@@ -941,6 +941,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.large.inProgress": "In Bearbeitung: {phases}",
   "localKnowledge.detail.large.idle": "Inaktiv",
   "localKnowledge.detail.large.coverage": "{coverage}-Abdeckung",
+  "localKnowledge.detail.large.coverage.textOnly": "Gesamter Text erfasst",
   "localKnowledge.detail.large.pages": "{count} Seiten",
   "localKnowledge.detail.large.chunksEmbedded": "{embedded}/{chunks} Chunks mit Embedding",
   "localKnowledge.detail.large.resumable": "fortsetzbar",

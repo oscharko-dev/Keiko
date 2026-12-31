@@ -38,6 +38,7 @@ import { seedCapsuleWithVectors } from "@oscharko-dev/keiko-local-knowledge/test
 import type {
   CapsuleHealth,
   CapsuleLargeDocumentHealth,
+  CoverageQuality,
   DocumentId,
   CapsuleSetId,
   KnowledgeCapsuleId,
@@ -6312,6 +6313,7 @@ describe("local-knowledge large-document health (Issue #1286)", () => {
   function seedLargeDocumentCheckpoint(
     store: ReturnType<typeof openKnowledgeStore>,
     capId: KnowledgeCapsuleId,
+    coverage: CoverageQuality = "partial",
   ): void {
     upsertExtractionCheckpoint(store._internal.db, {
       capsuleId: capId,
@@ -6326,7 +6328,7 @@ describe("local-knowledge large-document health (Issue #1286)", () => {
       chunkCursor: 20,
       embeddedChunkCursor: 8,
       retryCount: 0,
-      coverage: "partial",
+      coverage,
       fingerprint: {
         sourceContentHash: "abcd",
         parserVersion: "progressive-pdf@1",
@@ -6353,6 +6355,29 @@ describe("local-knowledge large-document health (Issue #1286)", () => {
         m: "page has no extractable text layer; indexed with partial coverage",
       });
   }
+
+  it.each([
+    ["text-only", 0],
+    ["partial", 1],
+    ["none", 1],
+  ] as const)("counts a %s document as partly covered %i times", async (coverage, counted) => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const seeded = seedStore(tmp);
+    seedLargeDocumentCheckpoint(seeded.store, seeded.capId, coverage);
+    seeded.store.close();
+
+    const result = await handleGetLocalKnowledgeCapsule(
+      { ...baseCtx(tmp, "GET"), params: { capsuleId: "cap-1" } },
+      depsFor(tmp),
+    );
+
+    // A PDF read without a multimodal model has all of its text; only a real gap is counted.
+    expect(result.body).toMatchObject({
+      largeDocumentHealth: { partialCoverageDocuments: counted },
+      health: { partialCoverageDocuments: counted },
+    });
+  });
 
   it("surfaces resource policy, progress, partial coverage, quality warnings, and resumable docs", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));

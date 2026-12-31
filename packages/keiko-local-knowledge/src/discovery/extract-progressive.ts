@@ -408,7 +408,7 @@ function pinnedGenerationChangedDiagnostic(documentId: DocumentId): ParserDiagno
 function multimodalCapabilityDiagnostic(documentId: DocumentId): ParserDiagnostic {
   return parserDiagnostic(
     LARGE_DOCUMENT_DIAGNOSTIC_CODES.MULTIMODAL_CAPABILITY_UNAVAILABLE,
-    "page image and diagram semantics were not extracted because no multimodal capability is configured; indexed with text-only coverage",
+    "any page images and diagrams were not read because no multimodal capability is configured; the page text is indexed",
     documentId,
     "warning",
   );
@@ -426,6 +426,12 @@ function capabilityDiagnostics(
   return [multimodalCapabilityDiagnostic(documentId)];
 }
 
+// A page whose text read was stopped early: the text behind the stop is missing.
+const CUT_SHORT_PAGE_CODES: ReadonlySet<string> = new Set([
+  "OBJECT_LIMIT_REACHED",
+  "PARSER_TIMEOUT",
+]);
+
 function coverageWithDiagnostics(
   base: CoverageQuality,
   diagnostics: readonly ParserDiagnostic[],
@@ -435,7 +441,8 @@ function coverageWithDiagnostics(
     diagnostics.some(
       (diagnostic) =>
         diagnostic.code === LARGE_DOCUMENT_DIAGNOSTIC_CODES.PARTIAL_COVERAGE ||
-        diagnostic.code === LARGE_DOCUMENT_DIAGNOSTIC_CODES.OCR_CAPABILITY_UNAVAILABLE,
+        diagnostic.code === LARGE_DOCUMENT_DIAGNOSTIC_CODES.OCR_CAPABILITY_UNAVAILABLE ||
+        CUT_SHORT_PAGE_CODES.has(diagnostic.code),
     )
   ) {
     return base === "none" ? "none" : "partial";

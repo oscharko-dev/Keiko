@@ -999,6 +999,35 @@ describe("extractDocument — a progressive extractor that throws", () => {
   });
 });
 
+describe("extractDocument — a page cut short in a PDF read as text only", () => {
+  it.each(["OBJECT_LIMIT_REACHED", "PARSER_TIMEOUT"] as const)(
+    "stays partly covered after %s",
+    async (code) => {
+      const base = createProgressivePdfExtractor();
+      const cut: ProgressiveExtractor = {
+        ...base,
+        async *extractWindows(input, options): AsyncIterable<ProgressiveExtractionWindow> {
+          for await (const window of base.extractWindows(input, options)) {
+            const stop = {
+              code,
+              message: "page text cut short",
+              documentId: options.documentId,
+              severity: "info",
+            } as const;
+            yield { ...window, diagnostics: [...window.diagnostics, stop] };
+          }
+        },
+      };
+
+      await readPdfInWindows(buildTextPdf(["A page"]), cut);
+
+      expect(
+        store._internal.db.prepare("SELECT coverage FROM extraction_checkpoints").get()?.coverage,
+      ).toBe("partial");
+    },
+  );
+});
+
 describe("extractDocument — progressive cancellation", () => {
   it("persists partial progress and records a cancelled checkpoint", async () => {
     const content = syntheticDoc(2, 8);

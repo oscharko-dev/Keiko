@@ -1191,7 +1191,8 @@ function countPartialCoverageDocuments(
 ): number {
   const row = store._internal.db
     .prepare(
-      "SELECT COUNT(*) AS n FROM extraction_checkpoints WHERE capsule_id = :c AND coverage <> 'complete'",
+      // "text-only" has all the text; only a PDF's images were not looked at, which its warning says.
+      "SELECT COUNT(*) AS n FROM extraction_checkpoints WHERE capsule_id = :c AND coverage NOT IN ('complete', 'text-only')",
     )
     .get({ c: capsuleId }) as { readonly n: number };
   return row.n;

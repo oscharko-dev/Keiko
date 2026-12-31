@@ -1765,7 +1765,8 @@ function phaseLabel(phase: ExtractionPhase, t: I18nTranslate): string {
 }
 
 function coverageTone(coverage: CoverageQuality): StatusTone {
-  if (coverage === "complete") return "ok";
+  // "text-only" has all the text; only a PDF's images were not looked at.
+  if (coverage === "complete" || coverage === "text-only") return "ok";
   if (coverage === "none") return "danger";
   return "warn";
 }
@@ -1844,7 +1845,9 @@ function LargeDocumentRow({
       </div>
       <div className="lkd-metric-meta">
         <span data-tone={coverageTone(progress.coverage)}>
-          {t("localKnowledge.detail.large.coverage", { coverage: progress.coverage })}
+          {progress.coverage === "text-only"
+            ? t("localKnowledge.detail.large.coverage.textOnly")
+            : t("localKnowledge.detail.large.coverage", { coverage: progress.coverage })}
         </span>
         {" · "}
         {t("localKnowledge.detail.large.pages", { count: progress.processedPages })}
