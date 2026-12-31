@@ -7,7 +7,6 @@
 // Parser diagnostics NEVER render raw extracted text — only severity/code/message/page_number.
 // State is split into capsule-detail-state.ts to keep each file under 400 LOC.
 
-import type { CapsuleLifecycleState } from "@oscharko-dev/keiko-contracts";
 import { FileTypeIcon } from "../../components/desktop/files/FileTypeIcon";
 import { useLocale } from "@/lib/i18n";
 import {
@@ -29,6 +28,7 @@ import type {
   CapsuleHealth,
   CoverageQuality,
   ExtractionPhase,
+  CapsuleLifecycleState,
   KnowledgeCapsuleId,
   LargeDocumentJobProgress,
   ParserDiagnostic,
