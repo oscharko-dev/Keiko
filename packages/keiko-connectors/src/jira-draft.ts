@@ -1630,6 +1630,18 @@ function summaryWords(fields: Readonly<Record<string, unknown>>): string {
   return (bareSummary(fields).match(/[\p{L}\p{N}\p{M}]+/gu) ?? []).join(" ");
 }
 
+const EDGE_PUNCTUATION = /[^\p{L}\p{N}\p{M}]/u;
+
+/** Linear on purpose: a regular expression anchored at the end backtracks over a long word. */
+function withoutEdgePunctuation(word: string): string {
+  const characters = Array.from(word);
+  let start = 0;
+  let end = characters.length;
+  while (start < end && EDGE_PUNCTUATION.test(characters[start] ?? "")) start += 1;
+  while (end > start && EDGE_PUNCTUATION.test(characters[end - 1] ?? "")) end -= 1;
+  return characters.slice(start, end).join("");
+}
+
 /**
  * Only whole plain words go to Jira: a possessive, contraction or number is indexed differently,
  * and a required word Jira never stored would hide the issue. The comparison above stays exact.
@@ -1637,7 +1649,7 @@ function summaryWords(fields: Readonly<Record<string, unknown>>): string {
 function searchWords(fields: Readonly<Record<string, unknown>>): string {
   return bareSummary(fields)
     .split(/[\s\-/]+/u)
-    .map((word) => word.replace(/^[^\p{L}\p{N}\p{M}]+|[^\p{L}\p{N}\p{M}]+$/gu, ""))
+    .map(withoutEdgePunctuation)
     .filter((word) => PLAIN_WORD.test(word))
     .join(" ");
 }
