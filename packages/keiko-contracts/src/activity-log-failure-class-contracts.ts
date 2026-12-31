@@ -9234,7 +9234,9 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredLifecycleOperations: {
       start: ["embedding-migration.started"],
       state: [
+        "embedding-migration.model-adopted",
         "embedding-migration.pod-settled",
+        "embedding-migration.pod-started",
         "embedding-migration.round",
         "embedding-migration.waiting",
       ],
@@ -9245,7 +9247,9 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredCausalOperations: [
       "embedding-migration.cancelled",
       "embedding-migration.cut-over",
+      "embedding-migration.model-adopted",
       "embedding-migration.pod-settled",
+      "embedding-migration.pod-started",
       "embedding-migration.refused",
       "embedding-migration.round",
       "embedding-migration.run-failed",
@@ -9256,7 +9260,9 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProofOperations: [
       "embedding-migration.cancelled",
       "embedding-migration.cut-over",
+      "embedding-migration.model-adopted",
       "embedding-migration.pod-settled",
+      "embedding-migration.pod-started",
       "embedding-migration.refused",
       "embedding-migration.round",
       "embedding-migration.run-failed",
@@ -9267,7 +9273,9 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredResourceOperations: [
       "embedding-migration.cancelled",
       "embedding-migration.cut-over",
+      "embedding-migration.model-adopted",
       "embedding-migration.pod-settled",
+      "embedding-migration.pod-started",
       "embedding-migration.round",
       "embedding-migration.started",
       "embedding-migration.waiting",

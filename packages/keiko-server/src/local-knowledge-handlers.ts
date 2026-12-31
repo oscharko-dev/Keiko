@@ -34,6 +34,7 @@ import {
   capsuleAnswersWhileIndexing,
   capsuleCanAnswer,
   readActiveCentralEmbedding,
+  type CentralEmbeddingModelRef,
   readActiveCentralEmbeddingEpoch,
   readEmbeddingMigrationTarget,
   openKnowledgeStore,
@@ -1744,6 +1745,50 @@ export function centralEmbeddingModel(
   return { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
 }
 
+const CENTRAL_MODEL_ADOPTED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  category: "indexing",
+  owner: "keiko-server",
+  releaseImpact: "patch",
+  failureClasses: ["embedding-migration"],
+  op: "embedding-migration.model-adopted",
+  emitter: "local-knowledge-handlers.adoptAndLogCentralEmbedding",
+  fields: {
+    modelIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 16 },
+    // The store had no search model of its own before.
+    firstAdoption: { type: "boolean", dataClass: "closed-enum", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  proofIds: ["embedding-migration.model-adopted.line"],
+});
+
+// Records the store's search model (#4821) and says so in the log when that changes what is stored.
+function adoptAndLogCentralEmbedding(
+  store: KnowledgeStore,
+  configured: CentralEmbeddingModelRef,
+  correlationId: string,
+): CentralEmbeddingModelRef {
+  const before = readActiveCentralEmbedding(store);
+  const active = adoptActiveCentralEmbedding(store, configured);
+  if (before?.modelId === active.modelId && before.provider === active.provider) return active;
+  getServerLogger().info(
+    activityLogEvent(
+      CENTRAL_MODEL_ADOPTED_OPERATION,
+      { correlationId },
+      {
+        modelIdDigest: createHash("sha256").update(active.modelId).digest("hex").slice(0, 16),
+        firstAdoption: before === undefined,
+        completeness: "complete",
+        loss: "none",
+      },
+    ),
+  );
+  return active;
+}
+
 // Pod management records the initial model. Questions resolve exactly the same identity without
 // a write, even on an upgraded store. Configuration only names the target until cutover. If the
 // active endpoint is no longer configured, the target guard refuses the retired indexes.
@@ -1751,15 +1796,16 @@ export function activeCentralEmbeddingProvider(
   config: GatewayConfig | undefined,
   store: KnowledgeStore,
   purpose: "query" | "manage" = "query",
+  correlationId?: string,
 ): ModelProviderConfig | undefined {
   const providers = configuredEmbeddingProviders(config);
   const [target] = providers;
   if (target === undefined) return undefined;
-  const select = purpose === "manage" ? adoptActiveCentralEmbedding : resolveActiveCentralEmbedding;
-  const active = select(store, {
-    modelId: target.modelId,
-    provider: embeddingProviderIdentity(target),
-  });
+  const configured = { modelId: target.modelId, provider: embeddingProviderIdentity(target) };
+  const active =
+    purpose === "manage"
+      ? adoptAndLogCentralEmbedding(store, configured, correlationIdOrUnknown(correlationId))
+      : resolveActiveCentralEmbedding(store, configured);
   return (
     providers.find(
       (provider) =>
@@ -1773,8 +1819,9 @@ export function activeCentralEmbeddingModel(
   config: GatewayConfig | undefined,
   store: KnowledgeStore,
   purpose: "query" | "manage" = "query",
+  correlationId?: string,
 ): CentralEmbeddingModel | undefined {
-  const provider = activeCentralEmbeddingProvider(config, store, purpose);
+  const provider = activeCentralEmbeddingProvider(config, store, purpose, correlationId);
   if (provider === undefined) return undefined;
   return { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
 }

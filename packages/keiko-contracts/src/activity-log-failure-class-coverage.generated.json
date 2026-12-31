@@ -31903,7 +31903,9 @@
       "lifecycleOperations": {
         "start": ["embedding-migration.started"],
         "state": [
+          "embedding-migration.model-adopted",
           "embedding-migration.pod-settled",
+          "embedding-migration.pod-started",
           "embedding-migration.round",
           "embedding-migration.waiting"
         ],
@@ -31921,7 +31923,15 @@
           "mode": "correlation"
         },
         {
+          "op": "embedding-migration.model-adopted",
+          "mode": "correlation"
+        },
+        {
           "op": "embedding-migration.pod-settled",
+          "mode": "correlation"
+        },
+        {
+          "op": "embedding-migration.pod-started",
           "mode": "correlation"
         },
         {
@@ -31949,7 +31959,9 @@
       "resourceSignals": [
         "embedding-migration.cancelled",
         "embedding-migration.cut-over",
+        "embedding-migration.model-adopted",
         "embedding-migration.pod-settled",
+        "embedding-migration.pod-started",
         "embedding-migration.round",
         "embedding-migration.started",
         "embedding-migration.waiting"
@@ -32017,6 +32029,36 @@
           "missingObligations": []
         },
         {
+          "op": "embedding-migration.model-adopted",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "firstAdoption",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "modelIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["embedding-migration.model-adopted.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
           "op": "embedding-migration.pod-settled",
           "owner": "keiko-server",
           "category": "indexing",
@@ -32061,6 +32103,36 @@
             "causeChain": false
           },
           "proofIds": ["embedding-migration.pod-settled.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "embedding-migration.pod-started",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "capsuleIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "joinedDuringRun",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["embedding-migration.pod-started.line"],
           "replayReferences": [],
           "missingObligations": []
         },

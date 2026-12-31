@@ -917,6 +917,23 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(podModel(tmp, moved)).toBe(NEW_MODEL);
   });
 
+  it("records when the store takes its first search model, once (FU-1218-65.1)", async () => {
+    const tmp = tempWorkspace();
+    const deps = depsFor(tmp, OLD_MODEL);
+    const sink = capture();
+    await indexedPod(deps, tmp, "alpha");
+    await indexedPod(deps, tmp, "beta");
+
+    const adopted = sink.events.filter((line) => line.op === "embedding-migration.model-adopted");
+    expect(adopted).toHaveLength(1);
+    expect(
+      expectActivityLogProof(
+        "embedding-migration.model-adopted.line",
+        formatActivityLogProofLine(adopted[0] as ServerLogEvent),
+      ),
+    ).toMatchObject({ firstAdoption: true });
+  });
+
   it("re-embeds the chosen pods, cuts over at once and leaves the kept pod on its old model", async () => {
     const tmp = tempWorkspace();
     const oldDeps = depsFor(tmp, OLD_MODEL);
@@ -958,6 +975,13 @@ describe("central embedding-model migration routes (#4821)", () => {
         formatActivityLogProofLine(lineFor(sink, "embedding-migration.pod-settled")),
       ),
     ).toMatchObject({ podState: "ready" });
+    // A long change shows which pod it is working on before that pod settles (FU-1218-65.1).
+    expect(
+      expectActivityLogProof(
+        "embedding-migration.pod-started.line",
+        formatActivityLogProofLine(lineFor(sink, "embedding-migration.pod-started")),
+      ),
+    ).toMatchObject({ joinedDuringRun: false });
     expect(
       expectActivityLogProof(
         "embedding-migration.cut-over.line",
@@ -980,6 +1004,7 @@ describe("central embedding-model migration routes (#4821)", () => {
     const migration = timeline?.lines.map((line) => line.op) ?? [];
     expect(migration.filter((op) => op.startsWith("embedding-migration."))).toEqual([
       "embedding-migration.started",
+      "embedding-migration.pod-started",
       "embedding-migration.pod-settled",
       "embedding-migration.round",
       "embedding-migration.cut-over",
