@@ -150,6 +150,19 @@ const LOADED_WRITES = {
     "const ready = (function () { probe.state = 1; })();",
 };
 
+// Code that runs when the test file loads, in declarations that no code names.
+const UNNAMED_RUNS = {
+  "new plain call in an unnamed declaration": "const quiet = probe.install();",
+  "new call in an unnamed function called in place": "const quiet = (() => probe.install())();",
+  "new static initializer in an unnamed class": "class Quiet { static ready = probe.install(); }",
+};
+
+// Neither a function body nor an instance field runs when the file loads.
+const DEFERRED_CODE = {
+  "new function that writes when called": "const later = () => { probe.state = 1; };",
+  "new instance field in an unnamed class": "class Later { ready = probe.install(); }",
+};
+
 // Change one part of a test file after its proofs were reviewed. Only text that a named proof runs
 // or reads may ask for a new review.
 // A module mock is hoisted over the whole file, under either name of Vitest's helpers.
@@ -194,14 +207,14 @@ function proofSliceControls() {
       "changed test environment",
       stale("import { before", "// @vitest-environment jsdom\nimport { before"),
     ],
-    ...Object.entries(LOADED_WRITES).map(([name, statement]) => [
+    ...Object.entries({ ...LOADED_WRITES, ...UNNAMED_RUNS }).map(([name, statement]) => [
       name,
       stale("const LIMIT", statement + "\nconst LIMIT"),
     ]),
-    [
-      "new function that writes when called",
-      change("const LIMIT", "const later = () => { probe.state = 1; };\nconst LIMIT"),
-    ],
+    ...Object.entries(DEFERRED_CODE).map(([name, statement]) => [
+      name,
+      change("const LIMIT", statement + "\nconst LIMIT"),
+    ]),
     [
       "whole-file pin on a test",
       refusals(review([wholeFile], DOCUMENT, SLICED), "installed evidence requires a named entry"),
