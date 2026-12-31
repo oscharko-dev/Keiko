@@ -1664,3 +1664,35 @@ describe("a repository pod refresh that waits for its turn", () => {
     await awaitDetachedCapsuleIndexing(capsuleId);
   });
 });
+
+describe("a damaged job history entry", () => {
+  it("is named once, under the request, without its content", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    store._internal.db
+      .prepare(
+        "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, status, total_documents, processed_documents, failed_documents, skipped_documents, cancellation_requested) VALUES ('job-damaged', :c, '{broken', 1, 'failed', 0, 0, 0, 0, 0)",
+      )
+      .run({ c: capsuleId });
+    store.close();
+    const record = vi.fn();
+
+    const result = await handleGetLocalKnowledgeCapsule(
+      { ...ctx("GET"), correlationId: "corr-detail", params: { capsuleId } },
+      { ...deps, diagnostics: { record } },
+    );
+
+    expect(result.status).toBe(200);
+    expect(record).toHaveBeenCalledOnce();
+    expect(record.mock.calls[0]?.[0]).toMatchObject({
+      correlationId: "corr-detail",
+      operation: "local-knowledge.job-history",
+      source: "local-knowledge.damaged-job-entry",
+    });
+    expect(JSON.stringify(record.mock.calls)).not.toContain("{broken");
+  });
+});

@@ -3000,6 +3000,31 @@ describe("local-knowledge handlers", () => {
     });
   });
 
+  it.each([
+    ["unreadable JSON", "{broken"],
+    ["a list that is no list of ids", "[1,2]"],
+  ])("opens the pod beside a job entry with %s", async (_name, sourceIdsJson) => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId } = seedStore(tmp);
+    store._internal.db
+      .prepare(
+        "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, finished_at, status, total_documents, processed_documents, failed_documents, skipped_documents, last_error_code, last_error_message, resume_token, cancellation_requested) VALUES ('job-damaged', :c, :sources, 12, 13, 'who-knows', 1, 1, 0, 0, NULL, NULL, NULL, 0)",
+      )
+      .run({ c: capId, sources: sourceIdsJson });
+    store.close();
+
+    const result = await handleGetLocalKnowledgeCapsule(
+      { ...baseCtx(tmp, "GET"), params: { capsuleId: "cap-1" } },
+      depsFor(tmp),
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      indexingJobs: [{ id: "job-damaged", sourceIds: [], status: "failed" }],
+    });
+  });
+
   it("counts unsupported documents in skipped health totals", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);

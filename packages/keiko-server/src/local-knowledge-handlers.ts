@@ -40,6 +40,8 @@ import {
   refreshRepositoryPod,
   removeSourceFromCapsule,
   resolveActiveCentralEmbedding,
+  rowToIndexingJobRecord,
+  type IndexingJobRow,
   runIndexingJob,
   storedEmbeddingProviderMatches,
   updateSourceScopeInCapsule,
@@ -1053,58 +1055,15 @@ function loadUnsupportedGuidanceCodes(
   return [...codes];
 }
 
-interface IndexingJobRow {
-  readonly id: string;
-  readonly capsule_id: string;
-  readonly source_ids_json: string;
-  readonly started_at: number;
-  readonly finished_at: number | null;
-  readonly status: string;
-  readonly total_documents: number;
-  readonly processed_documents: number;
-  readonly failed_documents: number;
-  readonly skipped_documents: number;
-  readonly last_error_code: string | null;
-  readonly last_error_message: string | null;
-}
-
 interface FailedSourceIdRow {
   readonly source_id: string;
 }
 
-function parseSourceIds(json: string): readonly KnowledgeSourceId[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch (cause) {
-    throw new KnowledgeStoreError(
-      `Corrupt indexing_jobs.source_ids_json: ${
-        cause instanceof Error ? cause.message : String(cause)
-      }`,
-    );
-  }
-  if (!Array.isArray(parsed)) return [];
-  return parsed
-    .filter((entry): entry is string => typeof entry === "string")
-    .map((entry) => entry as KnowledgeSourceId);
-}
-
-function rowToIndexingJobRecord(row: IndexingJobRow): IndexingJobRecord {
-  return {
-    id: row.id,
-    capsuleId: row.capsule_id as KnowledgeCapsule["id"],
-    sourceIds: parseSourceIds(row.source_ids_json),
-    startedAt: row.started_at,
-    ...(row.finished_at !== null ? { finishedAt: row.finished_at } : {}),
-    status: row.status as IndexingJobRecord["status"],
-    totalDocuments: row.total_documents,
-    processedDocuments: row.processed_documents,
-    failedDocuments: row.failed_documents,
-    skippedDocuments: row.skipped_documents,
-    ...(row.last_error_code !== null && row.last_error_message !== null
-      ? { lastError: { code: row.last_error_code, message: row.last_error_message } }
-      : {}),
-  };
+// An entry the one job reader had to repair: its source list or its status is not what was written.
+function isDamagedJobEntry(row: IndexingJobRow, job: IndexingJobRecord): boolean {
+  return (
+    job.status !== row.status || (job.sourceIds.length === 0 && row.source_ids_json !== "[]")
+  );
 }
 
 interface IndexingJobsPage {
@@ -1112,9 +1071,30 @@ interface IndexingJobsPage {
   readonly total: number;
 }
 
+// The Pod still opens; the repaired entries are named, never silently.
+function reportDamagedJobEntries(
+  deps: UiHandlerDeps,
+  damagedCount: number,
+  correlationId: string | undefined,
+): void {
+  emitServerDiagnostic(
+    deps.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(correlationId),
+      operation: "local-knowledge.job-history",
+      source: "local-knowledge.damaged-job-entry",
+      error: new KnowledgeStoreError(`${String(damagedCount)} damaged indexing job entries`),
+      summary: "Damaged indexing job entries were shown in their repaired form.",
+      redact: (message): string => String(deps.redactor(message)),
+    }),
+  );
+}
+
 function loadIndexingJobs(
+  deps: UiHandlerDeps,
   store: ReturnType<typeof openKnowledgeStore>,
-  capsuleId: string,
+  capsuleId: KnowledgeCapsuleId,
+  correlationId: string | undefined,
 ): IndexingJobsPage {
   const rows = store._internal.db
     .prepare(
@@ -1136,6 +1116,8 @@ function loadIndexingJobs(
     .prepare("SELECT COUNT(*) AS n FROM indexing_jobs WHERE capsule_id = :c")
     .get({ c: capsuleId }) as { readonly n: number };
   const items = rows.map((row) => rowToIndexingJobRecord(row));
+  const damaged = items.filter((job, index) => isDamagedJobEntry(rows[index]!, job)).length;
+  if (damaged > 0) reportDamagedJobEntries(deps, damaged, correlationId);
   return { items, total: totalRow.n };
 }
 
@@ -1570,7 +1552,7 @@ async function buildCapsuleResponseBody(
     const capsule = withRefusedSources(store, stored, correlationId);
     const connectorOnly = hasOnlyConnectorSources(store, stored);
     const diagnostics = loadParserDiagnostics(store, capsule.id);
-    const jobs = loadIndexingJobs(store, capsule.id);
+    const jobs = loadIndexingJobs(deps, store, capsule.id, correlationId);
     return {
       capsule,
       ...connectorPodSyncState(store, capsule, resolveAtlassianSyncJobRegistry(deps)),
