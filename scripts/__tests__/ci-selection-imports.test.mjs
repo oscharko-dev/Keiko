@@ -23,6 +23,19 @@ function checkout() {
   return { write, root };
 }
 
+// The test selection reads the Vitest configuration and setup, so what they name is run, not skipped.
+it("accepts a consumer the selection already knows from its Vitest setup or alias", async () => {
+  const { root, write } = checkout();
+  write("packages/keiko-consumer/src/index.ts", 'export * from "@fixture/ui/subpath";');
+  write("packages/keiko-consumer/src/other.ts", 'export * from "@fixture/editor";');
+  write("packages/keiko-consumer/vitest.setup.ts", 'import "@fixture/ui";');
+  write(
+    "packages/keiko-consumer/vitest.config.ts",
+    'const alias = { code: new URL("../keiko-editor/src/index.ts", import.meta.url) };',
+  );
+  expect(await checkArchitectureImportPolicy(root)).toEqual([]);
+});
+
 it("blocks test-only consumers a scoped package change would skip", async () => {
   const { root, write } = checkout();
   write("packages/keiko-consumer/src/index.ts", 'export * from "@fixture/ui/subpath";');
@@ -31,11 +44,6 @@ it("blocks test-only consumers a scoped package change would skip", async () => 
     "packages/keiko-consumer/src/__tests__/alias.ts",
     'require(// helper\n"../../../keiko-ui/src/x")',
   );
-  write(
-    "packages/keiko-consumer/vitest.config.ts",
-    'const alias = { code: new URL("../keiko-editor/src/index.ts", import.meta.url) };',
-  );
-  write("packages/keiko-consumer/vitest.setup.ts", 'import "@fixture/ui";');
   write("packages/keiko-consumer/src/legacy.cts", 'import ui = require("@fixture/ui");');
   const violations = await checkArchitectureImportPolicy(root);
   expect(violations.map(({ file }) => file)).toEqual([
@@ -43,8 +51,6 @@ it("blocks test-only consumers a scoped package change would skip", async () => 
     "packages/keiko-consumer/src/example.test.ts",
     "packages/keiko-consumer/src/index.ts",
     "packages/keiko-consumer/src/legacy.cts",
-    "packages/keiko-consumer/vitest.config.ts",
-    "packages/keiko-consumer/vitest.setup.ts",
   ]);
   expect(violations.every(({ rule }) => rule === "ci-scoped-import-missing-edge")).toBe(true);
 });

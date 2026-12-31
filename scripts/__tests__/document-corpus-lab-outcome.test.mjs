@@ -495,7 +495,13 @@ function unionMembers(file, typeName) {
   // Without comments: one inside the union may hold the semicolon that would end it early.
   const text = readFileSync(join(PRODUCT_SRC, file), "utf8").replaceAll(/\/\/.*$/gmu, "");
   const start = text.indexOf(`export type ${typeName} =`);
-  const body = text.slice(start, text.indexOf(";", start));
+  let body = text.slice(start, text.indexOf(";", start));
+  // A union derived from a list, `(typeof LIST)[number]`, has its members in the list.
+  const list = /\(typeof (\w+)\)\[number\]/u.exec(body)?.[1];
+  if (list !== undefined) {
+    const from = text.indexOf(`const ${list} = [`);
+    body = text.slice(from, text.indexOf("]", from));
+  }
   return [...body.matchAll(/"([A-Z_]+)"/g)].map((match) => match[1]);
 }
 

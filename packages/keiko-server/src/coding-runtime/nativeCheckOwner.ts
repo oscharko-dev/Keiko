@@ -139,7 +139,11 @@ export function verificationProcesses(
     if (process.platform === "win32") return windowsTable();
     if (process.platform === "darwin") {
       const { table, starts } = darwinVerificationProcesses((file, args, options) =>
-        execFileSync(file, args, { ...options, stdio: ["ignore", "pipe", "ignore"] }),
+        execFileSync(file, args, {
+          ...options,
+          stdio: ["ignore", "pipe", "ignore"],
+          windowsHide: true,
+        }),
       );
       return darwinOwners(table.records, starts);
     }
