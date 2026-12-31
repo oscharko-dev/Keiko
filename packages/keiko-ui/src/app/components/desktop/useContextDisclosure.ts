@@ -107,30 +107,32 @@ function hasActionAhead(target: Node, end: Node, backwards: boolean): boolean {
 /**
  * A panel beside its trigger. `anchor` stands in for the trigger: the composer's plus, whose menu
  * opened the panel. The plus opens its own menu, so a press on it closes this panel (`borrowed`).
+ * `trigger` is always the caller's own button: handing it the anchor's ref would let a hidden button
+ * take the plus's place there, and clear it when the control moves back into the row.
  */
 export function useContextDisclosure(
   anchor?: RefObject<HTMLButtonElement | null>,
   borrowed = false,
 ): ContextDisclosure {
   const own = useRef<HTMLButtonElement>(null);
-  const trigger = anchor ?? own;
+  const beside = anchor ?? own;
   const panel = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
-  const position = useOverlayPosition(open, trigger, panel);
+  const position = useOverlayPosition(open, beside, panel);
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Tab") {
-        if (routePanelTab(event, trigger, panel)) setOpen(false);
+        if (routePanelTab(event, beside, panel)) setOpen(false);
       } else if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        trigger.current?.focus();
+        beside.current?.focus();
         setOpen(false);
       }
     };
     const dismissOutside = (event: Event): void => {
-      const onTrigger = borrowed && event.type === "pointerdown" ? undefined : trigger;
+      const onTrigger = borrowed && event.type === "pointerdown" ? undefined : beside;
       if (!insideDisclosure(event.target, onTrigger, panel)) setOpen(false);
     };
     document.addEventListener("keydown", onKeyDown, true);
@@ -141,6 +143,12 @@ export function useContextDisclosure(
       document.removeEventListener("pointerdown", dismissOutside, true);
       document.removeEventListener("focusin", dismissOutside);
     };
-  }, [borrowed, open, trigger]);
-  return { trigger, panel, open, position, toggle: (): void => setOpen((current) => !current) };
+  }, [beside, borrowed, open]);
+  return {
+    trigger: own,
+    panel,
+    open,
+    position,
+    toggle: (): void => setOpen((current) => !current),
+  };
 }

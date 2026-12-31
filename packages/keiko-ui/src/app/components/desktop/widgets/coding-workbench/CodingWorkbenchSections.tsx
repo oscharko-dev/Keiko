@@ -41,12 +41,12 @@ import {
   useCodingWorkbenchAttachments,
   type WorkbenchAttachments,
 } from "./useCodingWorkbenchAttachments";
-import { offeredAgents, type OfferedAgent } from "./codingWorkbenchOfferedAgents";
+import { offeredAgents, shownAgent, type OfferedAgent } from "./codingWorkbenchOfferedAgents";
 import {
   ComposerBar,
   chipWidth,
   STACKED_CHIP_WIDTH,
-  modelChipWidth,
+  useModelPlace,
   useComposerControl,
 } from "../../composer/ComposerBar";
 import { COMPOSER_ICON_WIDTH } from "../../composer/composerBarPlan";
@@ -1105,6 +1105,21 @@ function composerPlaceholder(input: TaskStartSectionProps, t: CodingWorkbenchTra
   );
 }
 
+/** Project, location and branch: their names arrive late and move the chips under a press. */
+function PlaceLine({
+  open,
+  children,
+}: {
+  readonly open: boolean;
+  readonly children: ReactNode;
+}): ReactNode {
+  return (
+    <div data-place-open={open} {...useComposerMenuPress()}>
+      {children}
+    </div>
+  );
+}
+
 function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode {
   const place = useComposerPlace(input);
   const wid = useWorkbenchDomId();
@@ -1113,7 +1128,7 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
     input.runState === "running" && !controller.deliveryEnabled && input.taskIntent.trim() !== "";
   return (
     <>
-      <div data-place-open={place.open}>{input.workspaceControls}</div>
+      <PlaceLine open={place.open}>{input.workspaceControls}</PlaceLine>
       <div
         className={`cmp-box ${COMPOSER_BOX_CLASS}`}
         onCompositionStart={controller.composeOverDeferredStart}
@@ -1336,7 +1351,6 @@ function DictationControl({
       onStart={controller.dictation.start}
       onStop={controller.dictation.stop}
       buttonRef={controller.micButtonRef}
-      compact
     />
   ) : null;
 }
@@ -1449,6 +1463,8 @@ interface ModelChip {
   readonly placeholder: string;
   readonly label: string | undefined;
   readonly iconOnly: boolean;
+  /** Read behind the plus while a recording needs the room of its icon. */
+  readonly inMenu: boolean;
 }
 
 /** What the model chip says, and whether the row still has room for the words. */
@@ -1461,27 +1477,23 @@ function useModelChip(
   const effort = chosenEffort(input, t);
   const placeholder = modelPlaceholder(input, setupStep, t);
   const label = effort === undefined ? undefined : `${placeholder} · ${effort}`;
-  const { reduced: iconOnly } = useComposerControl(
-    shown
-      ? {
-          id: "model",
-          width: modelChipWidth(label ?? placeholder),
-          shortWidth: COMPOSER_ICON_WIDTH,
-        }
-      : null,
+  const place = useModelPlace(
+    label ?? placeholder,
+    t("codingWorkbench.composer.model.label"),
+    shown,
   );
-  return { effort, placeholder, label, iconOnly };
+  return { effort, placeholder, label, ...place };
 }
 
 function CodingModelControl({ input, t }: ControlProps): ReactNode {
   const pickers = useContext(WorkbenchPickers);
   const shown = input.runtimePreference === "managed-gateway";
   const empty = shown && input.models.length === 0;
-  const { effort, placeholder, label, iconOnly } = useModelChip(input, shown, t);
+  const { effort, placeholder, label, iconOnly, inMenu } = useModelChip(input, shown, t);
   useEffect(() => {
     if (empty) reportCodingWorkbenchInteraction({ interaction: "model-menu-unavailable" });
   }, [empty]);
-  if (!shown) return null;
+  if (!shown || inMenu) return null;
   const options = input.models.map((model) => ({ value: model.id, label: model.id }));
   const naming = modelChipNaming(input, effort, t);
   return (
@@ -1591,7 +1603,7 @@ interface ModeChip {
 /** What the chip says: what Keiko does and what it may do, side by side or one above the other. */
 function useModeChip(input: TaskStartSectionProps, t: CodingWorkbenchTranslate): ModeChip {
   const agents = offeredAgents(input.offeredAgents, useCustomPrimaryAgents(input), t);
-  const agent = agents.find((offered) => offered.agent === input.agent);
+  const agent = shownAgent(agents, input.agent, t);
   const shownMode = input.activeRunMode ?? input.requestedMode;
   const rights = t(`codingWorkbench.mode.${shownMode}.label`);
   const whole = agent === undefined ? rights : `${agent.label} · ${rights}`;
@@ -1730,6 +1742,8 @@ function StopControl({ input, t }: Pick<ComposerViewProps, "input" | "t">): Reac
   );
 }
 
+const QUEUE_SHORTCUTS = "Control+Enter Meta+Enter";
+
 function QueueControl({ input, controller, t }: ComposerViewProps): ReactNode {
   const blocked = controller.deliveryBlocked;
   const label = t("codingWorkbench.composer.queue");
@@ -1739,7 +1753,10 @@ function QueueControl({ input, controller, t }: ComposerViewProps): ReactNode {
     menu: {
       label,
       icon: <LayersIcon size={16} />,
-      disabled: input.mutationPending || blocked,
+      disabled: input.mutationPending,
+      blocked,
+      help: t("codingWorkbench.composer.queue.help"),
+      keyShortcuts: QUEUE_SHORTCUTS,
       onSelect: () => controller.submit("queue"),
     },
   });
@@ -1750,7 +1767,7 @@ function QueueControl({ input, controller, t }: ComposerViewProps): ReactNode {
       type="button"
       data-tip={t("codingWorkbench.composer.queue.help")}
       aria-label={label}
-      aria-keyshortcuts="Control+Enter Meta+Enter"
+      aria-keyshortcuts={QUEUE_SHORTCUTS}
       aria-disabled={blocked}
       disabled={input.mutationPending}
       onClick={(): void => controller.submit("queue")}

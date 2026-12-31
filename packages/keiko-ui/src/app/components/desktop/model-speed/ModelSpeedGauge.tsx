@@ -332,16 +332,7 @@ function GaugeTip({
   );
 }
 
-/**
- * The composer's model speed gauge (owner decision 2026-12-18): always present right of the model
- * chip, coloured while the window's model answers, grey at rest. It is a button that only reveals
- * its details: they open on hover, on keyboard focus and on a tap (a second tap closes them), never
- * by themselves; Escape hides them and keeps focus where it is, until the pointer or focus returns.
- */
-/**
- * The gauge's place in the row. In the plus menu it is one line that says the same; before the
- * first measurement there is nothing to say, so there is no line.
- */
+/** The gauge's place in the row; in the plus menu it is one line that says the same. */
 function useGaugePlace(
   snapshot: ReturnType<typeof useModelSpeedGaugeSnapshot>,
   thresholds: ReturnType<typeof useModelSpeedThresholds>,
@@ -350,6 +341,9 @@ function useGaugePlace(
   const locale = useLocale();
   const reading = snapshot.live ?? snapshot.last;
   const level = snapshot.live?.level;
+  const withoutReading = snapshot.outputSeen
+    ? "modelSpeed.gauge.unratedShort"
+    : "modelSpeed.gauge.noneShort";
   const detail = [
     ...(level === undefined ? [] : [t(LEVEL_KEYS[level])]),
     ...(reading === undefined
@@ -366,11 +360,17 @@ function useGaugePlace(
     menu: {
       label: t("modelSpeed.gauge.title"),
       icon: <Dial />,
-      detail: detail === "" ? t("modelSpeed.gauge.noneShort") : detail,
+      detail: detail === "" ? t(withoutReading) : detail,
     },
   }).reduced;
 }
 
+/**
+ * The composer's model speed gauge (owner decision 2026-12-18): always present right of the model
+ * chip, coloured while the window's model answers, grey at rest. It is a button that only reveals
+ * its details: they open on hover, on keyboard focus and on a tap (a second tap closes them), never
+ * by themselves; Escape hides them and keeps focus where it is, until the pointer or focus returns.
+ */
 export function ModelSpeedGauge(): ReactNode {
   const t = useOptionalWidgetTranslate();
   const locale = useLocale();

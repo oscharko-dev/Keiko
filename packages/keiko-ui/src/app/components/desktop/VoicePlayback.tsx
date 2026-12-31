@@ -69,28 +69,33 @@ interface VoicePlaybackMuteButtonProps {
   readonly muted: boolean;
   readonly onToggle: () => void;
   readonly buttonRef?: Ref<HTMLButtonElement> | undefined;
-  readonly compact?: boolean | undefined;
 }
 
 export function VoicePlaybackMuteButton({
   muted,
   onToggle,
   buttonRef,
-  compact = false,
 }: VoicePlaybackMuteButtonProps): ReactNode {
   const t = useTranslate();
   const label = muted ? t("voice.playback.unmute") : t("voice.playback.mute");
+  const privacy = t("voice.playback.privacy");
   const { reduced } = useComposerControl({
     id: "playback",
     width: COMPOSER_ICON_WIDTH,
-    menu: { label, icon: <SpeakerGlyph muted={muted} />, active: muted, onSelect: onToggle },
+    menu: {
+      label,
+      icon: <SpeakerGlyph muted={muted} />,
+      active: muted,
+      help: privacy,
+      onSelect: onToggle,
+    },
   });
   if (reduced) return null;
   return (
     <button
       type="button"
       ref={buttonRef}
-      className={`cmp-icon cmp-voice ui-tip${compact ? " cmp-mode-compact" : ""}`}
+      className="cmp-icon cmp-voice ui-tip"
       data-muted={muted ? "true" : "false"}
       data-tip={label}
       aria-label={label}
@@ -100,7 +105,7 @@ export function VoicePlaybackMuteButton({
     >
       <SpeakerGlyph muted={muted} />
       <span id={PLAYBACK_PRIVACY_HINT_ID} className="sr-only">
-        {t("voice.playback.privacy")}
+        {privacy}
       </span>
     </button>
   );

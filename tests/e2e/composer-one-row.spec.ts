@@ -175,7 +175,8 @@ for (const state of [null, "running", "paused"] as const) {
       if (state === null) {
         expect(await placeRow(frame), `place at ${String(width)} px`).toEqual({ rows: 1, cut: [] });
       } else {
-        await expect(frame.locator("[data-place-open] [role=combobox]:visible")).toHaveCount(0);
+        // The transcript has the whole room of the place line again (workbench-frame-4876.spec.ts).
+        await expect(frame.locator("[data-place-open]")).toBeHidden();
         await expect(bar.getByRole("button", { name: "Stop run", exact: true })).toBeVisible();
       }
     }
@@ -203,6 +204,52 @@ test("what leaves the Workbench row stands behind the plus and works there @smok
   );
   await menu.getByRole("button", { name: "Pause run" }).click();
   await paused;
+});
+
+test("a recording in the narrowest running task takes the room of the model's icon @smoke", async ({
+  page,
+}) => {
+  const frame = await openWorkbench(page, "running");
+  const bar = frame.locator(".cmp-box .cmp-bar").first();
+  await setWindowWidth(frame, 330);
+  await bar.locator("[data-composer-plus]").click();
+  const menu = page.getByRole("region", { name: "Add and more" });
+  await menu.getByRole("button", { name: /Dictate/u }).click();
+  await expect(bar.locator('.cmp-voice[data-recording="true"]')).toBeVisible();
+  await expectOneRow(bar, 330);
+  await expect(bar.getByRole("button", { name: "Stop run", exact: true })).toBeVisible();
+  const rights = bar
+    .getByRole("combobox", { name: "Run authority" })
+    .locator("span", { hasText: /^(?:Ask for approval|Supervised workspace|Full access)$/u })
+    .last();
+  await expect(rights).toBeVisible();
+  await expect(bar.getByRole("combobox")).toHaveCount(1);
+  await bar.locator("[data-composer-plus]").click();
+  await expect(menu).toContainText("Model");
+  await expectInside(menu, frame);
+});
+
+test("a press on a chip counts when the chip moves away under the pointer @smoke", async ({
+  page,
+}) => {
+  const frame = await openWorkbench(page, null);
+  for (const name of ["Choose coding branch", "Run authority"]) {
+    const chip = frame.getByRole("combobox", { name });
+    await expect(chip).toBeEnabled();
+    const before = await chip.boundingBox();
+    if (before === null) throw new Error(`${name} is not shown.`);
+    await page.mouse.move(before.x + 6, before.y + before.height / 2);
+    await page.mouse.down();
+    // A name that arrives late widens the chip in front; here the shift itself stands in for it.
+    await chip.evaluate((node) => {
+      node.style.position = "relative";
+      node.style.left = "40px";
+    });
+    expect((await chip.boundingBox())?.x).toBeGreaterThan(before.x + 6);
+    await page.mouse.up();
+    await expect(chip).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+  }
 });
 
 test("the choice of how Keiko works marks both choices and stays in the window @smoke", async ({
@@ -262,5 +309,15 @@ for (const realtime of [true, false]) {
       // The model keeps its name, shortened where it must be.
       await expect(bar.getByRole("combobox")).toContainText("e2e");
     }
+    // With the realtime model the context ring stands behind the plus here; what opens there stays
+    // inside the window, and the focus returns to the plus.
+    await bar.locator("[data-composer-plus]").click();
+    const menu = page.getByRole("region", { name: "Add and more" });
+    await expectInside(menu, frame);
+    if (!realtime) return;
+    await menu.getByRole("button", { name: /Conversation context/u }).click();
+    await expectInside(page.getByRole("region", { name: "Conversation context" }), frame);
+    await page.keyboard.press("Escape");
+    await expect(bar.locator("[data-composer-plus]")).toBeFocused();
   });
 }

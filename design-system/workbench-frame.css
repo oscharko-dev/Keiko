@@ -1312,6 +1312,7 @@
 }
 .wf-composers {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   max-width: 880px;
   margin: 12px 0;
@@ -1343,6 +1344,14 @@
   display: grid;
   gap: 8px;
   min-width: 0;
+}
+/* The wide row in its real width: a narrow page scrolls it instead of showing another layout. */
+.wf-composers .wf-wide {
+  position: relative;
+  overflow-x: auto;
+}
+.wf-composers .wf-wide > * {
+  min-width: max-content;
 }
 .wf-composers .wf-where {
   flex-wrap: nowrap;

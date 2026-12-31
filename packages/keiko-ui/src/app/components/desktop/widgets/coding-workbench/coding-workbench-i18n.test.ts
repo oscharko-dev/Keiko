@@ -968,7 +968,7 @@ describe("Coding Workbench native profile copy", () => {
         const text = translateCodingWorkbench(locale, `codingWorkbench.mode.${mode}.description`);
         expect(text).toContain(".env");
         expect(text).toMatch(
-          locale === "en" ? /agent’s direct file access/u : /direkten Dateizugriff des Agenten/u,
+          locale === "en" ? /Keiko’s direct file access/u : /direkten Dateizugriff von Keiko/u,
         );
         expect(text).toContain("Keiko");
         expect(text).not.toMatch(

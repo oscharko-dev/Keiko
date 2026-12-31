@@ -735,14 +735,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.source.label": "Model source",
   "codingWorkbench.composer.source.menu": "Choose model source",
   "codingWorkbench.composer.effort.label": "Reasoning effort",
-  "codingWorkbench.composer.effort.menu": "Choose reasoning effort",
   "codingWorkbench.composer.effort.minimal": "Minimal",
   "codingWorkbench.composer.effort.low": "Low",
   "codingWorkbench.composer.effort.medium": "Medium",
   "codingWorkbench.composer.effort.high": "High",
   "codingWorkbench.composer.effort.xhigh": "Extra high",
   "codingWorkbench.composer.authority.label": "Run authority",
-  "codingWorkbench.composer.authority.menu": "Choose authority",
   "codingWorkbench.composer.authority.ceiling":
     "{requested} is above this installation's authority limit, so runs start with {ceiling}.",
   "codingWorkbench.composer.authority.error.hydrate":
@@ -758,7 +756,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.agent.build.description":
     "Keiko changes files and runs commands within the selected mode.",
   "codingWorkbench.composer.agent.plan.description":
-    "Keiko analyzes the project and proposes a plan. The selected permissions still apply.",
+    "Keiko is instructed to analyze the project and propose a plan. The selected permissions still apply.",
   "codingWorkbench.composer.agent.custom.description":
     "A primary agent this repository defines; it works within the selected mode.",
   "codingWorkbench.composer.enterIgnored":

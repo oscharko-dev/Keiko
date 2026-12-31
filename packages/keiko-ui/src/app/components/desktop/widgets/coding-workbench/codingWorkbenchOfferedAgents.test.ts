@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { offeredAgents } from "./codingWorkbenchOfferedAgents";
+import { offeredAgents, shownAgent } from "./codingWorkbenchOfferedAgents";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 
 const t = ((key: string) => key) as CodingWorkbenchTranslate;
@@ -32,5 +32,16 @@ describe("the agents the composer offers", () => {
     const offered = offeredAgents(["build", "plan"], own, t);
     expect(offered[2]).toMatchObject({ label: "reviewer", description: "Reviews the change." });
     expect(offered[3]?.description).toBe("codingWorkbench.composer.agent.custom.description");
+  });
+
+  it("names a running run's own agent, which only a paused run lists", () => {
+    const agents = offeredAgents(["build", "plan"], [], t);
+    expect(shownAgent(agents, "reviewer", t)).toMatchObject({
+      agent: "reviewer",
+      label: "reviewer",
+    });
+    expect(shownAgent(agents, "plan", t)).toBe(agents[1]);
+    // Where nothing can be chosen, the chip names no agent at all.
+    expect(shownAgent([], "build", t)).toBeUndefined();
   });
 });

@@ -210,8 +210,7 @@ import { dictationCaptureSupported } from "./hooks/dictation-recorder";
 import { realtimeVoiceTransportSupported } from "./hooks/voice-rtc-transport";
 import { VoiceDictationButton, VoiceDictationComposerStatus } from "./VoiceDictation";
 import { VoiceDictationWaveform } from "./VoiceDictationWaveform";
-import { ComposerBar, modelChipWidth, useComposerControl } from "./composer/ComposerBar";
-import { COMPOSER_ICON_WIDTH } from "./composer/composerBarPlan";
+import { ComposerBar, useModelPlace } from "./composer/ComposerBar";
 import { useAssistantSpeech } from "./hooks/useAssistantSpeech";
 import { VoicePlaybackMuteButton } from "./VoicePlayback";
 import { useVoiceDialogMode } from "./hooks/useVoiceDialogMode";
@@ -2619,16 +2618,14 @@ function composerModelCatalogReady(status: ChatSessionApi["modelCatalogStatus"])
   return status === undefined || status === "ready";
 }
 
-// The compact chip shows only its icon, so its accessible name and tip carry the selected model
-// (#4883), as the Coding Workbench chip does.
+// The chip shortens the name or shows only its icon, so its accessible name and tip always carry the
+// selected model (#4883), as the Coding Workbench chip does.
 function composerModelNaming(
   status: string | undefined,
   selected: string | undefined,
-  compact: boolean,
   t: I18nTranslate,
 ): { readonly modelName: string; readonly modelTip: string | undefined } {
   const menu = t("chat.model.menuTitle");
-  if (!compact) return { modelName: menu, modelTip: undefined };
   if (status !== undefined) return { modelName: menu, modelTip: status };
   if (selected === undefined) return { modelName: menu, modelTip: t("chat.model.change") };
   const named = t("chat.model.selected", { model: selected });
@@ -2660,51 +2657,52 @@ function ComposerContextControls({
   const status = composerModelStatus(session, t);
   const selectDescribedBy = noEligibleModels ? NO_MODEL_ALERT_ID : undefined;
   const selectValue = composerModelValue(status, selectedModel);
-  const { reduced: iconOnly } = useComposerControl({
-    id: "model",
-    width: modelChipWidth(status ?? selectedModel ?? t("chat.model.menuTitle")),
-    shortWidth: COMPOSER_ICON_WIDTH,
-  });
-  const { modelName, modelTip } = composerModelNaming(status, selectedModel, iconOnly, t);
+  const { iconOnly, inMenu } = useModelPlace(
+    status ?? selectedModel ?? t("chat.model.menuTitle"),
+    t("chat.model.menuTitle"),
+  );
+  const { modelName, modelTip } = composerModelNaming(status, selectedModel, t);
 
   return (
     <div className="cmp-bar-model">
       <AttachButton model={selectedModelCapability} onFiles={onAttachFiles} />
-      <div
-        className={`cmp-model mono ui-tip ${iconOnly ? "cmp-model-compact cmp-tip-start" : (composerParts.cmpModelChip ?? "")}`}
-        data-tip={modelTip}
-      >
-        <KeikoSelect
-          triggerClassName={MODEL_CHIP_SELECT_CLASS}
-          value={selectValue}
-          ariaLabel={modelName}
-          ariaDescribedBy={selectDescribedBy}
-          disabled={loading}
-          placeholder={status ?? t("chat.model.menuTitle")}
-          leadingVisual={<CubeIcon size={iconOnly ? 16 : 14} />}
-          menuTitle={t("chat.model.menuTitle")}
-          menuPlacement="up"
-          attached={false}
-          menuPopoverMinWidth={300}
-          searchPlaceholder={composerModelSearch(models, t)}
-          searchEmptyLabel={t("chat.model.searchEmpty")}
-          menuClassName="cmp-model-menu"
-          menuMinWidth={iconOnly ? 118 : 280}
-          mono
-          onOpen={() => {
-            refreshComposerModels(session.modelCatalogStatus);
-          }}
-          sections={[
-            {
-              options: composerModelOptions(status, models),
-            },
-          ]}
-          onValueChange={(next) => {
-            if (status !== undefined) return;
-            setSelectedModel(next);
-          }}
-        />
-      </div>
+      {inMenu ? null : (
+        <div
+          className={`cmp-model mono ui-tip ${iconOnly ? "cmp-model-compact cmp-tip-start" : (composerParts.cmpModelChip ?? "")}`}
+          data-tip={modelTip}
+        >
+          <KeikoSelect
+            triggerClassName={MODEL_CHIP_SELECT_CLASS}
+            value={selectValue}
+            ariaLabel={modelName}
+            ariaDescribedBy={selectDescribedBy}
+            disabled={loading}
+            placeholder={status ?? t("chat.model.menuTitle")}
+            leadingVisual={<CubeIcon size={iconOnly ? 16 : 14} />}
+            menuTitle={t("chat.model.menuTitle")}
+            menuPlacement="up"
+            attached={false}
+            menuPopoverMinWidth={300}
+            searchPlaceholder={composerModelSearch(models, t)}
+            searchEmptyLabel={t("chat.model.searchEmpty")}
+            menuClassName="cmp-model-menu"
+            menuMinWidth={iconOnly ? 118 : 280}
+            mono
+            onOpen={() => {
+              refreshComposerModels(session.modelCatalogStatus);
+            }}
+            sections={[
+              {
+                options: composerModelOptions(status, models),
+              },
+            ]}
+            onValueChange={(next) => {
+              if (status !== undefined) return;
+              setSelectedModel(next);
+            }}
+          />
+        </div>
+      )}
       <ModelSpeedGauge />
       <ChatContextMeterContainer session={session} />
       <ChatSkillControl session={session} />

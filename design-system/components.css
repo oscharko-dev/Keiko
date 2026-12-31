@@ -710,6 +710,15 @@
 .c-composer .cmp-actions {
   flex: none;
 }
+/* Words give way inside their chip; the row itself never wraps. */
+.c-composer-bar :is(.c-pill, .c-pill > span:not(.ico)) {
+  min-inline-size: 0;
+}
+.c-composer-bar .c-pill > span:not(.ico) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .cmp-attachment {
   max-inline-size: 100%;
   margin-bottom: var(--space-3);

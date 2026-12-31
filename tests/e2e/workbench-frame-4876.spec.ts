@@ -123,7 +123,8 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await expect(changes).toBeFocused();
   // The fixture model may add its tool-calling notice above the transcript.
   // The header and the dock leave three quarters of the frame to both together. The line with
-  // project, location and branch belongs to a new task only and leaves with the first message.
+  // project, location and branch belongs to a new task only and leaves with the first message
+  // (composer-one-row.spec.ts proves that it is gone while a task runs).
   const notice = window.getByRole("alert");
   await expect(notice.filter({ hasNotText: MODEL_CHECK_NOTICE })).toHaveCount(0);
   const [frame, transcript, place, noticeBox] = await Promise.all([

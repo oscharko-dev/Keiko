@@ -440,7 +440,10 @@ function knowledgePodSummary(
   };
 }
 
-async function openCombobox(user: ReturnType<typeof userEvent.setup>, name: string): Promise<void> {
+async function openCombobox(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string | RegExp,
+): Promise<void> {
   await user.click(await screen.findByRole("combobox", { name }));
 }
 
@@ -3710,7 +3713,7 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
         activeChat: makeChat(),
       }),
     );
-    await openCombobox(user, "Models");
+    await openCombobox(user, /^(?:Models$|Chat model: )/u);
     expect(screen.getByRole("option", { name: "test-chat-1" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "test-chat-2" })).toBeInTheDocument();
   });
@@ -3730,9 +3733,9 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
         }),
       );
 
-      await openCombobox(user, "Models");
+      await openCombobox(user, /^(?:Models$|Chat model: )/u);
       await user.keyboard("{Escape}");
-      await openCombobox(user, "Models");
+      await openCombobox(user, /^(?:Models$|Chat model: )/u);
 
       expect(onCatalogRefresh).toHaveBeenCalledTimes(2);
       for (const [event] of onCatalogRefresh.mock.calls as [Event][]) {
@@ -3759,7 +3762,7 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
         activeChat: makeChat(),
       }),
     );
-    await openCombobox(user, "Models");
+    await openCombobox(user, /^(?:Models$|Chat model: )/u);
     expect(screen.queryByRole("option", { name: "test-embedding-1" })).toBeNull();
     expect(screen.getByRole("option", { name: "test-chat-1" })).toBeInTheDocument();
   });
@@ -3822,7 +3825,9 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
 
     expect(screen.queryByRole("button", { name: "Launch workflow" })).toBeNull();
     expect(container.querySelector(".cmp-model")).not.toHaveClass("cmp-model-compact");
-    expect(screen.getByRole("combobox", { name: "Models" })).toHaveTextContent("test-chat-1");
+    expect(screen.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u })).toHaveTextContent(
+      "test-chat-1",
+    );
   });
 
   // 2026-11-29: a screenshot pasted into the chat composer is attached like a dropped one.
@@ -3869,7 +3874,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
     const leftGroup = container.querySelector(".cmp-bar-model");
     const rightGroup = container.querySelector(".cmp-bar-main:not(.cmp-bar-main-voice-dialog)");
     const plus = screen.getByRole("button", { name: "Add and more" });
-    const modelTrigger = screen.getByRole("combobox", { name: "Models" });
+    const modelTrigger = screen.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u });
     const sendButton = screen.getByRole("button", { name: "Send message" });
 
     expect(leftGroup).toContainElement(modelTrigger);
@@ -3899,7 +3904,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
           <ChatWindow />
         </ChatSessionProvider>,
       );
-      await user.click(screen.getByRole("combobox", { name: "Models" }));
+      await user.click(screen.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u }));
       expect(screen.queryByRole("searchbox", { name: "Search models..." }) !== null).toBe(
         count >= 10,
       );

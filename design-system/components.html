@@ -933,7 +933,9 @@
         <p>
           One order for both composers (<span class="cls">COMPOSER_GIVE_WAY_ORDER</span>). The row
           gives up as many steps as it needs, always from the top, and takes them back in reverse.
-          What moves behind ＋ works there as before.
+          What moves behind ＋ works there as before, with the same help, shortcut and reason. A
+          focused control that leaves the row hands its focus to ＋, and what ＋ opens stands beside
+          ＋.
         </p>
         <table class="tbl map-table">
           <thead>
@@ -952,7 +954,7 @@
             <tr>
               <td>2</td>
               <td>Speed gauge</td>
-              <td>Behind ＋, as a reading; before the first one it says "No measurement yet"</td>
+              <td>Behind ＋, as a reading; without one it says why: "No measurement yet"</td>
             </tr>
             <tr>
               <td>3</td>
@@ -972,7 +974,7 @@
             <tr>
               <td>6</td>
               <td>A chosen skill</td>
-              <td>Behind ＋, with the mark and its name</td>
+              <td>Behind ＋, with the mark and its name, and a line to remove it</td>
             </tr>
             <tr>
               <td>7</td>
@@ -998,6 +1000,11 @@
               <td>Behind ＋</td>
             </tr>
             <tr>
+              <td>11</td>
+              <td>The model's icon, only while a dictation is recorded</td>
+              <td>Behind ＋, as the model's name; it returns when the recording ends</td>
+            </tr>
+            <tr>
               <td>Never</td>
               <td>＋, Build or Plan, the voice conversation, Stop, Send</td>
               <td>Always in the row</td>
@@ -1005,8 +1012,10 @@
           </tbody>
         </table>
         <p class="muted-cap">
-          Above the input of a new task, project, location and branch share one line: narrow, the
-          location is its icon and the branch is shortened before the project.
+          While a dictation is recorded, its level fills the room that is left; without room for it,
+          Stop on the microphone shows the recording. Above the input of a new task, project,
+          location and branch share one line: narrow, the location is its icon and the branch is
+          shortened before the project. A very long draft scrolls this line out above the input.
         </p>
 
         <div class="note" style="margin-top: 18px">

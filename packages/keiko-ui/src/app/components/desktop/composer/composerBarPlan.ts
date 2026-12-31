@@ -13,6 +13,7 @@ export const COMPOSER_GIVE_WAY_ORDER = [
   "model",
   "dictation",
   "pause",
+  "model-icon",
 ] as const;
 
 export type ComposerControlId = (typeof COMPOSER_GIVE_WAY_ORDER)[number];

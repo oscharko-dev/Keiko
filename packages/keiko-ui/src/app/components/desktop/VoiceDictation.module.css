@@ -7,6 +7,15 @@
   min-height: 36px;
   overflow: hidden;
   color: var(--text-secondary);
+  container-type: inline-size;
+}
+
+/* A sliver of a trace or of a word says nothing; the microphone's Stop shows the recording. */
+@container (max-width: 39px) {
+  .cmpWaveform > svg,
+  .cmpWaveform > .cmpStatus {
+    opacity: 0;
+  }
 }
 
 .cmpWaveform[data-recording="true"] {

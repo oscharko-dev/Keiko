@@ -678,7 +678,9 @@ function upwardMenuBounds(
 
 function KeikoSelectMenuHead(props: KeikoSelectMenuProps): ReactNode {
   const t = useTranslate();
-  const count = props.flatOptions.length;
+  // The title names the main choice, so a second one is not part of its number.
+  const main = props.flatOptions.filter((option) => option.choice === undefined);
+  const count = (main.length === 0 ? props.flatOptions : main).length;
   return (
     <div className="ksel-menu-head">
       <div className="ksel-menu-title">
@@ -958,6 +960,11 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
   const selectedIndex = flatOptions.findIndex(
     (option) => option.choice === undefined && option.value === value,
   );
+  // Without a main choice the menu opens on what the second choice has, never on another value.
+  const openingIndex =
+    selectedIndex >= 0
+      ? selectedIndex
+      : flatOptions.findIndex((option) => option.choice?.value === option.value);
   const selectedOption = sections
     .filter((section) => section.choice === undefined)
     .flatMap((section) => section.options)
@@ -986,7 +993,7 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
 
   const openMenu = (preferredIndex?: number): void => {
     if (disabled || busy || flatOptions.length === 0) return;
-    const fallbackIndex = resolveOpenMenuIndex(flatOptions, preferredIndex, selectedIndex);
+    const fallbackIndex = resolveOpenMenuIndex(flatOptions, preferredIndex, openingIndex);
     window.dispatchEvent(new Event(SELECT_OPEN_EVENT));
     setOpen(true);
     setActiveIndex(fallbackIndex);
@@ -1158,7 +1165,7 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
     if (disabled || busy) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      openMenu(selectedIndex >= 0 ? selectedIndex : firstEnabledIndex(flatOptions));
+      openMenu(openingIndex >= 0 ? openingIndex : firstEnabledIndex(flatOptions));
       return;
     }
     if (event.key === "Enter" || event.key === " ") {
@@ -1242,14 +1249,14 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
       if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
         if (isTextEntryTarget(event.target)) return;
         const query = event.key.toLowerCase();
-        const start = resolveTypeaheadStartIndex(activeIndex, selectedIndex);
+        const start = resolveTypeaheadStartIndex(activeIndex, openingIndex);
         const matchIndex = findTypeaheadIndex(flatOptions, start, query);
         if (matchIndex !== -1) setActiveIndex(matchIndex);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, activeIndex, closeMenu, flatOptions, selectedIndex]);
+  }, [open, activeIndex, closeMenu, flatOptions, openingIndex]);
 
   const noChoices = !open && flatOptions.length === 0;
   const popup = menuReady ? (

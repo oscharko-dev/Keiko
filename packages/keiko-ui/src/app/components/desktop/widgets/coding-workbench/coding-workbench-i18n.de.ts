@@ -788,14 +788,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.source.label": "Modellquelle",
   "codingWorkbench.composer.source.menu": "Modellquelle auswählen",
   "codingWorkbench.composer.effort.label": "Reasoning-Stufe",
-  "codingWorkbench.composer.effort.menu": "Reasoning-Stufe auswählen",
   "codingWorkbench.composer.effort.minimal": "Minimal",
   "codingWorkbench.composer.effort.low": "Niedrig",
   "codingWorkbench.composer.effort.medium": "Mittel",
   "codingWorkbench.composer.effort.high": "Hoch",
   "codingWorkbench.composer.effort.xhigh": "Extra hoch",
   "codingWorkbench.composer.authority.label": "Rechte für diesen Lauf",
-  "codingWorkbench.composer.authority.menu": "Rechte auswählen",
   "codingWorkbench.composer.authority.ceiling":
     "{requested} liegt über der Berechtigungsgrenze dieser Installation, daher starten Läufe mit {ceiling}.",
   "codingWorkbench.composer.authority.error.hydrate":
@@ -811,7 +809,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.agent.build.description":
     "Keiko ändert Dateien und führt Befehle im gewählten Modus aus.",
   "codingWorkbench.composer.agent.plan.description":
-    "Keiko analysiert das Projekt und schlägt einen Plan vor. Die gewählten Rechte gelten weiterhin.",
+    "Keiko soll das Projekt analysieren und einen Plan vorschlagen. Die gewählten Rechte gelten weiterhin.",
   "codingWorkbench.composer.agent.custom.description":
     "Ein Primär-Agent, den dieses Repository definiert; er arbeitet im gewählten Modus.",
   "codingWorkbench.composer.enterIgnored":

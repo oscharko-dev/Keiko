@@ -56,3 +56,17 @@ export function offeredAgents(
   const offered = [...builtIns, ...customs];
   return offered.length < 2 ? [] : offered;
 }
+
+/** The run's agent. An own one is listed only while the run is paused and is named all the same. */
+export function shownAgent(
+  agents: readonly OfferedAgent[],
+  agent: CodingWorkbenchAgent,
+  t: CodingWorkbenchTranslate,
+): OfferedAgent | undefined {
+  const listed = agents.find((offered) => offered.agent === agent);
+  if (listed !== undefined || agents.length === 0 || isCodingWorkbenchBuiltInAgent(agent)) {
+    return listed;
+  }
+  const description = t("codingWorkbench.composer.agent.custom.description");
+  return { agent, label: agent, description };
+}

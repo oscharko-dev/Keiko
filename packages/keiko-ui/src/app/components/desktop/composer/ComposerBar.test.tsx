@@ -3,7 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { ComposerBar, useComposerControl, type ComposerControl } from "./ComposerBar";
+import {
+  ComposerBar,
+  useComposerControl,
+  useModelPlace,
+  type ComposerControl,
+} from "./ComposerBar";
 import { openComposerMenu } from "./_composerMenuTestSupport";
 
 let rowWidth = 0;
@@ -136,6 +141,73 @@ describe("ComposerBar", () => {
     expect(screen.getByRole("button", { name: "Attach" })).toHaveFocus();
     await user.keyboard("{ArrowUp}");
     expect(screen.getByRole("button", { name: "Connectors" })).toHaveFocus();
+  });
+
+  it("keeps a blocked entry in reach, with the help of its button in the row", async () => {
+    const user = userEvent.setup();
+    rowWidth = 80;
+    const queue = menu("Queue", {
+      blocked: true,
+      help: "Sends it after this turn",
+      keyShortcuts: "Control+Enter",
+    });
+    render(
+      <ComposerBar actions={1}>
+        <Control id="queue" width={34} menu={queue} />
+      </ComposerBar>,
+    );
+    const entry = openComposerMenu().getByRole("button", { name: "Queue" });
+    expect(entry).toBeEnabled();
+    expect(entry).toHaveAttribute("aria-disabled", "true");
+    expect(entry).toHaveAttribute("aria-keyshortcuts", "Control+Enter");
+    expect(entry).toHaveAccessibleDescription("Sends it after this turn");
+    await user.click(entry);
+    expect(queue.onSelect).toHaveBeenCalledOnce();
+  });
+
+  it("hands the focus of a control that leaves the row to the plus, never one a person moved", () => {
+    rowWidth = 80;
+    const bar = (pinned: boolean): ReactNode => (
+      <ComposerBar actions={1}>
+        <Control id="dictation" width={34} pinned={pinned} menu={menu("Dictate")} />
+        <Control id="attach" width={0} always menu={menu("Attach")} />
+      </ComposerBar>
+    );
+    const { rerender } = render(bar(true));
+    screen.getByRole("button", { name: "dictation in row" }).focus();
+    rerender(bar(false));
+    expect(screen.queryByRole("button", { name: "dictation in row" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add and more" })).toHaveFocus();
+    rerender(bar(true));
+    const inRow = screen.getByRole("button", { name: "dictation in row" });
+    inRow.focus();
+    inRow.blur();
+    rerender(bar(false));
+    expect(document.body).toHaveFocus();
+  });
+
+  it("gives the model's icon away only to a recording, and still says which model it is", () => {
+    function Model(): ReactNode {
+      const { iconOnly, inMenu } = useModelPlace("gemma-4-31b-it", "Model");
+      return inMenu ? null : (
+        <button type="button">{iconOnly ? "model icon" : "model name"}</button>
+      );
+    }
+    // Plus, Stop and Send, the model's icon, the rights in two lines and the microphone.
+    rowWidth = 290;
+    const bar = (recording: boolean): ReactNode => (
+      <ComposerBar actions={2}>
+        <Model />
+        <Control id="rights" width={170} shortWidth={112} />
+        <Control id="dictation" width={34} pinned={recording} menu={menu("Dictate")} />
+      </ComposerBar>
+    );
+    const { rerender } = render(bar(false));
+    expect(screen.getByRole("button", { name: "model icon" })).toBeVisible();
+    rerender(bar(true));
+    expect(screen.getByRole("button", { name: "dictation in row" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^model/u })).toBeNull();
+    expect(openComposerMenu().getByText("gemma-4-31b-it")).toBeVisible();
   });
 
   it("shows no plus where nothing stands behind it", () => {

@@ -7889,6 +7889,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Green from {fast} tokens/s, amber from {slow}, red below {slow}. Estimated from the text the model streams.",
   "modelSpeed.gauge.last": "Last measured speed: {rate} tokens/s",
   "modelSpeed.gauge.noneShort": "No measurement yet",
+  "modelSpeed.gauge.unratedShort": "Too few samples",
   "modelSpeed.gauge.none": "No answer measured yet.",
   "modelSpeed.gauge.unrated": "Output received. Too few samples to estimate speed.",
   "modelSpeed.gauge.unratedLabel":

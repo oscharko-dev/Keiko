@@ -12,6 +12,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -21,6 +22,7 @@ import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "../Icons";
 import { useContextDisclosure } from "../useContextDisclosure";
 import {
+  COMPOSER_BAR_GAP,
   COMPOSER_GIVE_WAY_ORDER,
   COMPOSER_ICON_WIDTH,
   planComposerBar,
@@ -29,9 +31,10 @@ import {
 import styles from "./ComposerBar.module.css";
 
 const PlusIcon = Icons.plus;
+const CubeIcon = Icons.cube;
 
-/** The entries of the plus menu, top to bottom; the first four are always there. */
-const MENU_ORDER = ["attach", "skill", "connectors", "place"] as const;
+/** The entries of the plus menu, top to bottom; the first ones come before what gave way. */
+const MENU_ORDER = ["attach", "skill", "skill-remove", "connectors", "place"] as const;
 export type ComposerEntryId = ComposerControlId | (typeof MENU_ORDER)[number];
 
 interface ComposerMenuEntry {
@@ -42,6 +45,12 @@ interface ComposerMenuEntry {
   /** On, chosen or in need of attention: the plus shows it while the entry stands in the menu. */
   readonly active?: boolean;
   readonly disabled?: boolean;
+  /** Cannot act now but keeps the focus and still answers a press, as its button in the row does. */
+  readonly blocked?: boolean;
+  /** What the button in the row says beside its name: its help or its privacy text. */
+  readonly help?: string;
+  readonly keyShortcuts?: string;
+  readonly opensDialog?: boolean;
   /** Absent for a reading, which has nothing to press. */
   readonly onSelect?: (() => void) | undefined;
 }
@@ -82,7 +91,7 @@ export function chipWidth(text: string): number {
   return Math.ceil(CHIP_CHROME + LETTER * text.length);
 }
 
-export function modelChipWidth(name: string): number {
+function modelChipWidth(name: string): number {
   return Math.min(MODEL_CHIP_MIN, chipWidth(name));
 }
 
@@ -99,6 +108,8 @@ function layoutKey(control: ComposerControl): string {
     menu?.detail,
     menu?.active,
     menu?.disabled,
+    menu?.blocked,
+    menu?.help,
     menu?.onSelect === undefined,
   ]);
 }
@@ -122,6 +133,32 @@ export function useComposerControl(control: ComposerControl | null): {
     return (): void => set(id, null);
   }, [id, set]);
   return { reduced: id !== undefined && bar?.reduced.has(id) === true, plus: bar?.plus };
+}
+
+/**
+ * The model chip's place, one rule for both composers: its name, then its icon alone, and while the
+ * narrowest row records a dictation a line behind the plus that still says which model it is.
+ */
+export function useModelPlace(
+  name: string,
+  label: string,
+  shown = true,
+): { readonly iconOnly: boolean; readonly inMenu: boolean } {
+  const words = useComposerControl(
+    shown
+      ? { id: "model", width: modelChipWidth(name) - COMPOSER_ICON_WIDTH - COMPOSER_BAR_GAP }
+      : null,
+  );
+  const icon = useComposerControl(
+    shown
+      ? {
+          id: "model-icon",
+          width: COMPOSER_ICON_WIDTH,
+          menu: { label, icon: <CubeIcon size={16} />, detail: name },
+        }
+      : null,
+  );
+  return { iconOnly: words.reduced, inMenu: icon.reduced };
 }
 
 function roomOf(control: ComposerControl): { full: number; reduced: number } {
@@ -168,9 +205,13 @@ function reducedControls(
   width: number | null,
   actions: number,
 ): ReadonlySet<ComposerEntryId> {
+  // The model's icon leaves only for a dictation that is being recorded in the narrowest window.
+  const recording = controls.get("dictation")?.pinned === true;
   const rooms = COMPOSER_GIVE_WAY_ORDER.flatMap((id) => {
     const control = controls.get(id);
-    return control === undefined ? [] : [{ id, ...roomOf(control) }];
+    if (control === undefined) return [];
+    const kept = id === "model-icon" && !recording;
+    return [{ id, ...roomOf(kept ? { ...control, pinned: true } : control) }];
   });
   const fixed = Array.from({ length: actions + 1 }, () => COMPOSER_ICON_WIDTH);
   const reduced = planComposerBar(width, fixed, rooms);
@@ -201,6 +242,30 @@ function hiddenActivity(
   });
 }
 
+interface FocusKept {
+  readonly onFocus: (event: FocusEvent) => void;
+  readonly onBlur: (event: FocusEvent) => void;
+}
+
+/** A focused control that leaves the row, for the menu or for good, hands its focus to the plus. */
+function useFocusKept(plus: RefObject<HTMLButtonElement | null>): FocusKept {
+  const focused = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const last = focused.current;
+    if (last === null || (last.isConnected && last.closest("[hidden]") === null)) return;
+    focused.current = null;
+    if (document.activeElement === document.body) plus.current?.focus();
+  });
+  return {
+    onFocus: (event): void => {
+      focused.current = event.target;
+    },
+    onBlur: (event): void => {
+      if (event.target.isConnected) focused.current = null;
+    },
+  };
+}
+
 /**
  * The composer's row. `actions` counts the controls that never give way beside the plus: Send, Stop
  * and the voice conversation.
@@ -220,9 +285,15 @@ export function ComposerBar({
     [actions, controls, width],
   );
   const registry = useMemo(() => ({ set, plus, reduced }), [reduced, set]);
+  const keepFocus = useFocusKept(plus);
   return (
     <ComposerBarContext value={registry}>
-      <div ref={row} className={`cmp-bar ${styles.cmpBar ?? ""}`} data-composer-bar="">
+      <div
+        ref={row}
+        className={`cmp-bar ${styles.cmpBar ?? ""}`}
+        data-composer-bar=""
+        {...keepFocus}
+      >
         <ComposerPlusMenu
           entries={menuEntries(controls, reduced)}
           reduced={reduced}
@@ -358,6 +429,10 @@ function MenuRow({
       className={styles.cmpMenuRow}
       data-composer-entry={id}
       disabled={menu.disabled}
+      aria-disabled={menu.blocked}
+      aria-haspopup={menu.opensDialog === true ? "dialog" : undefined}
+      aria-keyshortcuts={menu.keyShortcuts}
+      title={menu.help}
       onClick={onPress}
       onKeyDown={onKeyDown}
     >

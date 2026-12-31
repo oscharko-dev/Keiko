@@ -62,7 +62,6 @@ interface VoiceDictationButtonProps {
   readonly onStart: () => void;
   readonly onStop: () => void;
   readonly buttonRef?: Ref<HTMLButtonElement> | undefined;
-  readonly compact?: boolean | undefined;
   readonly insertionPending?: boolean | undefined;
 }
 
@@ -89,12 +88,13 @@ function useMicrophonePlace(
   label: string,
   inUse: readonly boolean[],
   onStart: () => void,
+  privacy: string,
 ): boolean {
   return useComposerControl({
     id: "dictation",
     width: COMPOSER_ICON_WIDTH,
     pinned: inUse.includes(true),
-    menu: { label, icon: <MicIcon size={16} />, onSelect: onStart },
+    menu: { label, icon: <MicIcon size={16} />, help: privacy, onSelect: onStart },
   }).reduced;
 }
 
@@ -103,7 +103,6 @@ export function VoiceDictationButton({
   onStart,
   onStop,
   buttonRef,
-  compact = false,
   insertionPending = false,
 }: VoiceDictationButtonProps): ReactNode {
   const t = useTranslate();
@@ -113,12 +112,13 @@ export function VoiceDictationButton({
   // recording. The transient requesting / transcribing states are announced but not clickable.
   const busy = dictationBusy(phase);
   const label = insertionPending ? t("voice.dictation.insertAria") : micLabel(phase, t);
-  const reduced = useMicrophonePlace(label, [live, busy, insertionPending], onStart);
+  const privacy = t("voice.dictation.privacy");
+  const reduced = useMicrophonePlace(label, [live, busy, insertionPending], onStart, privacy);
   return reduced ? null : (
     <button
       type="button"
       ref={buttonRef}
-      className={`cmp-icon cmp-voice ui-tip${compact ? " cmp-mode-compact" : ""}`}
+      className="cmp-icon cmp-voice ui-tip"
       data-recording={live ? "true" : "false"}
       data-tip={label}
       aria-label={label}
@@ -134,7 +134,7 @@ export function VoiceDictationButton({
     >
       {live ? <span className={styles.cmpStop} aria-hidden="true" /> : <MicIcon size={16} />}
       <span id={VOICE_PRIVACY_HINT_ID} className="sr-only">
-        {t("voice.dictation.privacy")}
+        {privacy}
       </span>
     </button>
   );

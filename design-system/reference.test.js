@@ -548,14 +548,14 @@ async function narrowComposer(page) {
         label: model.dataset.referenceTip,
         width: picker.width,
         action: action.width,
-        wrapped: action.top >= picker.bottom,
+        oneRow: action.top < picker.bottom && action.bottom > picker.top,
         fits: form.scrollWidth <= form.clientWidth,
       };
     }),
   );
   assert.deepEqual(layouts[0], layouts[1]);
   assert.equal(layouts[0].label, name);
-  assert.ok(layouts[0].wrapped && layouts[0].fits && layouts[0].width > layouts[0].action);
+  assert.ok(layouts[0].oneRow && layouts[0].fits && layouts[0].width > layouts[0].action);
 }
 
 /** @param {import("@playwright/test").Page} page */

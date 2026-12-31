@@ -269,12 +269,7 @@ export function VoiceDialogControls({
         onSelect={onSelectPersona}
         compact={compact}
       />
-      <VoicePlaybackMuteButton
-        muted={muted}
-        onToggle={onToggleMute}
-        buttonRef={muteButtonRef}
-        compact={compact}
-      />
+      <VoicePlaybackMuteButton muted={muted} onToggle={onToggleMute} buttonRef={muteButtonRef} />
       {onInterrupt !== undefined ? (
         <VoiceDialogInterruptButton canInterrupt={canInterrupt} onInterrupt={onInterrupt} />
       ) : null}

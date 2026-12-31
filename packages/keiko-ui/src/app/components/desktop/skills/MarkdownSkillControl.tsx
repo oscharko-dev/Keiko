@@ -47,7 +47,36 @@ function useSkillPlace(
             icon: <SkillIcon size={16} />,
             detail: chosen,
             active: chosen !== undefined,
+            opensDialog: true,
             onSelect: open,
+          },
+        }
+      : null,
+  );
+}
+
+function removeSkill(skill: ChatMarkdownSkill): void {
+  void skill.select(null).catch(() => undefined);
+}
+
+/** The chip's Remove, which goes behind the plus together with the chip. */
+function useSkillRemoval(
+  skill: ChatMarkdownSkill | undefined,
+  moved: boolean,
+  locked: boolean,
+): void {
+  const t = useTranslate();
+  useComposerControl(
+    moved && skill !== undefined
+      ? {
+          id: "skill-remove",
+          width: 0,
+          always: true,
+          menu: {
+            label: t("chat.skills.remove"),
+            icon: <CloseIcon size={16} />,
+            disabled: locked || skill.busy,
+            onSelect: (): void => removeSkill(skill),
           },
         }
       : null,
@@ -68,6 +97,7 @@ export function MarkdownSkillControl({
   const offered = skill?.chatId !== undefined;
   const chosen = selectedSkillName(skill, t);
   const { reduced, plus } = useSkillPlace(offered, chosen, () => setOpen(true));
+  useSkillRemoval(skill, reduced && chosen !== undefined, disabled);
   if (!offered) return null;
   const inMenu = plus !== undefined;
   return (
@@ -134,9 +164,7 @@ function SelectedSkillChip({
         type="button"
         aria-label={t("chat.skills.remove")}
         disabled={disabled || skill.busy}
-        onClick={() => {
-          void skill.select(null).catch(() => undefined);
-        }}
+        onClick={() => removeSkill(skill)}
       >
         <CloseIcon size={14} />
       </button>

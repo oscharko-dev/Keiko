@@ -201,7 +201,9 @@ describe("Composer model chip styles", () => {
     expect(start).toBeGreaterThanOrEqual(0);
     const block = shared.slice(start, shared.indexOf("}", start) + 1);
 
-    expect(block).toContain("flex: 0 1 auto;");
+    // Its name gives way first, down to a few readable letters; then the row takes the icon alone.
+    expect(block).toContain("flex: 0 100 auto;");
+    expect(block).toContain("min-width: 110px;");
     expect(block).toMatch(/max-width: min\(\d+rem, 100%\);/u);
     // The fixed 9rem chip of #3873 must not return in either stylesheet.
     expect(shared).not.toMatch(/flex: 0 0 9rem;/u);

@@ -922,7 +922,7 @@ test("keeps model selection and context disclosure inside a short viewport @smok
 }) => {
   await page.setViewportSize({ width: 1116, height: 850 });
   await openFixtureComposer(page, request);
-  const model = page.getByRole("combobox", { name: "Models", exact: true });
+  const model = page.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u });
   await model.click();
   await expect(page.getByPlaceholder("Search models...")).toHaveCount(0);
   const menu = page.getByRole("listbox");
@@ -970,7 +970,7 @@ test("scrolls and searches twelve models while offering attachments to text-only
   await page.locator("[data-composer-plus]").click();
   await expect(page.getByRole("button", { name: "Attach file", exact: true })).toBeEnabled();
   await page.keyboard.press("Escape");
-  await page.getByRole("combobox", { name: "Models", exact: true }).click();
+  await page.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u }).click();
   const menu = page.getByRole("listbox");
   await menu.hover();
   await page.mouse.wheel(0, 1000);
