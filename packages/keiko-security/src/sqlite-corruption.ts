@@ -4,8 +4,9 @@
 // the SqliteErrorLike shape, the SqliteQuickCheckError sentinel, and the four inspection helpers.
 // Only that pure, no-fs / no-node:sqlite subset is hoisted here so the corruption vocabulary can
 // never drift; the whole-file check they share lives in data-upgrade-notice.ts. The fs-bound
-// recovery machinery (quarantine, preparedDatabase, openXxx) stays per-package: those carry store-specific divergence (WAL sidecar snapshotting,
-// diagnostic `store` tags, KnowledgeStoreError wrapping) and are intentionally NOT shared.
+// recovery machinery (quarantine, preparedDatabase, openXxx) stays per-package: those carry store-
+// specific divergence (WAL sidecar snapshotting, diagnostic `store` tags, KnowledgeStoreError
+// wrapping) and are intentionally NOT shared.
 //
 // This module MUST NOT import node:fs or node:sqlite — it operates purely over unknown/Error inputs.
 

@@ -185,11 +185,18 @@ function recoveryForPreflight(
   };
 }
 
-function recoveryForExecution(result: GitDeliveryExecutionResult): GitDeliveryRecoveryMetadata {
+function recoveryForExecution(
+  result: GitDeliveryExecutionResult,
+  known: GitMutationLifecycleResult["recovery"],
+): GitDeliveryRecoveryMetadata {
   const code = result.errorCode ?? "internal-error";
-  return {
+  const { disposition, actionHint } = known ?? {
     disposition: gitDeliveryRecoveryDispositionForExecutionError(code),
     actionHint: ACTION_HINT_BY_EXECUTION_ERROR[code],
+  };
+  return {
+    disposition,
+    ...(actionHint !== undefined ? { actionHint } : {}),
     ...(result.errorCode !== undefined ? { executionErrorCode: result.errorCode } : {}),
   };
 }
@@ -215,7 +222,7 @@ function recoveryForRecoveryRequired(
 }
 
 function recoveryFor(
-  outcome: GitMutationOutcome,
+  { outcome, recovery }: GitMutationLifecycleResult,
   inputs: GitDeliveryResolvedInputs,
 ): GitDeliveryRecoveryMetadata {
   switch (outcome.status) {
@@ -228,7 +235,7 @@ function recoveryFor(
         ? recoveryForBlockReason(outcome.blockReason)
         : recoveryForPreflight(outcome.findings);
     case "failed":
-      return recoveryForExecution(outcome.executionResult);
+      return recoveryForExecution(outcome.executionResult, recovery);
     case "recovery-required":
       return recoveryForRecoveryRequired(outcome.executionResult, inputs);
     default:
@@ -419,7 +426,7 @@ export function buildGitDeliveryEvidenceRecord(
     ...(preview !== undefined ? { preview } : {}),
     ...(execution !== undefined ? { execution } : {}),
     repoContext: repoContextFor(inputs, input.snapshot, input.repoId, hash),
-    recovery: recoveryFor(outcome, inputs),
+    recovery: recoveryFor(input.result, inputs),
     recordedAtMs: deps.now(),
     ...(input.authoritySource === undefined ? {} : { authoritySource: input.authoritySource }),
     ...(input.evidenceRef !== undefined ? { evidenceRef: input.evidenceRef } : {}),

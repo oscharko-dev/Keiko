@@ -210,12 +210,15 @@ const SENDING_BROKE_OFF: readonly string[] = [
   "unexpected disconnect while reading sideband packet",
   "error in sideband demultiplexer",
   "send disconnect: broken pipe",
+  "read from remote host",
+  "remote failed to report status",
   "rpc failed",
 ];
 // Older Git prints this for a host it never reached as well, so a named outage goes first.
 const REMOTE_HUNG_UP = "the remote end hung up unexpectedly";
 // The server did answer: a per-branch refusal, or an HTTP request it turned down (413 and the like).
-const SERVER_ANSWERED = /\[(?:remote )?rejected\]|rpc failed; http 4\d\d/u;
+const SERVER_ANSWERED =
+  /\[(?:remote )?rejected\]|rpc failed; (?:http|result=\d+, http code =) 4\d\d/u;
 
 function lostTheAnswer(haystack: string, reason: GitPublishRejectionReason | undefined): boolean {
   if (SERVER_ANSWERED.test(haystack)) return false;
@@ -913,8 +916,10 @@ export async function runGitPublish(
   // outcome (the run was cancelled) is not a remote rejection, so it carries no "user-fixable" recovery
   // hint — surfacing one would mislead the operator into thinking the remote refused the push.
   if (result.outcome !== "succeeded" && result.outcome !== "aborted") {
-    const reason = result.rejectionReason ?? "unknown";
-    return { lifecycle, rejection: gitPublishRejectionFor(reason) };
+    const rejection = gitPublishRejectionFor(result.rejectionReason ?? "unknown");
+    // The record keeps the recovery the person was told, not one read from the coarser error code.
+    const { disposition, actionHint } = rejection;
+    return { lifecycle: { ...lifecycle, recovery: { disposition, actionHint } }, rejection };
   }
   return { lifecycle };
 }
