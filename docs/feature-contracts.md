@@ -29,7 +29,8 @@ Connecting or rebinding a broad folder, for example a drive or the home folder, 
 the person confirms. The route answers HTTP 200 with `confirmationRequired` (`reason`, `fileCount`,
 `capped`), so a client must check for that field and not treat 200 as done. Sending the request again
 with `confirmBroadFolder: true` connects the folder. A request that stores nothing, the identical
-folder again or a duplicate, is answered without the question.
+folder again or a duplicate, is answered without the question. A folder that was connected before the
+confirmation existed (before 1.7.0) stays connected and is not asked about again.
 
 ```bash
 npm install                # install all workspaces from the single root lockfile
