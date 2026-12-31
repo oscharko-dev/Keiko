@@ -29,6 +29,12 @@ import {
   sonarExclusionMatchers,
   sonarWildcardMatcher,
 } from "./sonar-analysis-scope.mjs";
+import {
+  KEIKO_SONAR_PREFIX,
+  STARTS_ENDS_RULE,
+  keikoSonarPlugin,
+  onAddedLines,
+} from "./sonar-starts-ends-rule.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LINTABLE = /\.(?:ts|tsx|mjs|cjs|js|jsx)$/u;
@@ -75,6 +81,7 @@ export function isNamedTestFile(path) {
 export const RULE_ENGINE_FILES = Object.freeze([
   "scripts/check-sonar-rules.mjs",
   "scripts/sonar-quality-profile.json",
+  "scripts/sonar-starts-ends-rule.mjs",
 ]);
 export const RULE_ENGINE_PACKAGES = Object.freeze([
   "eslint",
@@ -136,13 +143,17 @@ function suppressedLines(result, readSource) {
   );
 }
 
+function isSonarRule(rule) {
+  return rule.startsWith("sonarjs/") || rule.startsWith(KEIKO_SONAR_PREFIX);
+}
+
 export function summarise(results, readSource = (path) => readFileSync(path, "utf8")) {
   const findings = [];
   for (const result of results) {
     // A file the engine could not parse (or type) was not analysed at all; passing it would hide
     // every finding it holds, so it fails like a finding.
     const sonarMessages = result.messages.filter(
-      (message) => message.fatal === true || String(message.ruleId ?? "").startsWith("sonarjs/"),
+      (message) => message.fatal === true || isSonarRule(String(message.ruleId ?? "")),
     );
     if (sonarMessages.length === 0) continue;
     // A fatal message is never suppressed, and a file that did not parse has no comment tokens.
@@ -304,6 +315,12 @@ export function createEngine() {
         rules: testFileRules("javascript"),
       },
       {
+        files: [...TYPESCRIPT_FILES, ...JAVASCRIPT_FILES],
+        ignores: NAMED_TEST_FILES,
+        plugins: { "keiko-sonar": keikoSonarPlugin },
+        rules: { [STARTS_ENDS_RULE]: "error" },
+      },
+      {
         // No tsconfig includes a JSX file outside the UI (the design-system icon specification), so
         // the project service cannot open it and the file failed as unparseable. It is parsed like
         // the repository's `.js` files, without type information, as SonarCloud analyses it (#4667).
@@ -453,7 +470,8 @@ export async function evaluate({
   if (input.failure !== undefined) return { failures: [input.failure], ok: false };
   const { scope, base } = input;
   const { files, whole, timingFiles } = filesToLint({ run, base, exists, analysed, scope });
-  const sonar = await checkFiles(files, whole, scope, lint, ignored);
+  const diffOf = (path) => run(["diff", "-U0", `${base}..HEAD`, "--", path]);
+  const sonar = await checkFiles({ files, whole, scope, lint, ignored, diffOf });
   // Core quality runs the changed scope. Keep timing diagnostics independent of the
   // SonarCloud profile and its issue exclusions, including when both checks fail.
   const timing = changedUiTimingFailures(timingFiles, run);
@@ -461,9 +479,10 @@ export async function evaluate({
   return { failures: [...timing, ...sonar.failures], ok: false };
 }
 
-async function checkFiles(files, whole, scope, lint, ignored) {
+async function checkFiles({ files, whole, scope, lint, ignored, diffOf }) {
   if (files.length === 0) return { failures: [], ok: true, summary: emptySummary(scope) };
-  const findings = summarise(await lint(files)).filter((finding) => !ignored(finding));
+  const reported = summarise(await lint(files)).filter((finding) => !ignored(finding));
+  const findings = onAddedLines(reported, diffOf);
   return verdictFor(findings, files.length, whole);
 }
 
