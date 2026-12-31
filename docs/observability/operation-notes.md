@@ -1855,6 +1855,10 @@ after a refused replacement. `indexing.document.skipped` with `recognition-retai
 the same file left its coverage unchanged. It can carry the recognition refusal even though no
 replacement was written.
 
+`batchCount` on `indexing.document.embedding-started` is the number of embedding requests planned
+for the document at `batchSize`, written before the first one is sent; it is not the number of
+requests that were made. A document in a shared request reads 1.
+
 Documents can share one embedding request. `indexing.document.embedding-started` then carries
 `flushDocumentCount` and `flushChunkCount`, the documents and chunks in that request. When a shared
 request fails and a document is sent again on its own, its line carries `isolationRetry: true`. That line still gives the counts of the failed shared
