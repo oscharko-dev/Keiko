@@ -31,7 +31,7 @@ const REFUSALS: Readonly<Record<UiStartRefusal, RefusalText>> = {
   "update-record-damaged": {
     mark: "r",
     sentence:
-      "An update was not finished and its record can't be read, so Keiko can't tell which version is in place. Your chats and settings were not changed. Install the current Keiko version again; if that does not help, create the support report with `keiko support export` and send it to support.",
+      "An update was not finished and its record can't be used, so Keiko can't tell which version is in place. Your chats and settings were not changed. Install the current Keiko version again; if that does not help, create the support report with `keiko support export` and send it to support.",
   },
 };
 
@@ -58,7 +58,7 @@ const REFUSAL_CODES: ReadonlyMap<string, UiStartRefusal> = new Map([
   ["UI_STORE_SCHEMA_NEWER", "data-from-newer-version"], // keiko-server store/schema.ts
   // ui.ts, start-up recovery of an update
   ["PORTABLE_UPDATE_RECOVERY_CORRUPT", "update-record-damaged"],
-  ["PORTABLE_UPDATE_RECOVERY_INCOMPATIBLE", "data-from-newer-version"],
+  ["PORTABLE_UPDATE_RECOVERY_INCOMPATIBLE", "update-record-damaged"],
 ]);
 
 /** The refusal an error of a starting UI process stands for, or `undefined` for any other error. */

@@ -40,6 +40,10 @@ describe("the reasons a UI process refuses to start for", () => {
     expect(uiStartRefusalOf(coded("PORTABLE_UPDATE_RECOVERY_CORRUPT"))).toBe(
       "update-record-damaged",
     );
+    // Also a record that does not match the update it belongs to; no newer version is meant.
+    expect(uiStartRefusalOf(coded("PORTABLE_UPDATE_RECOVERY_INCOMPATIBLE"))).toBe(
+      "update-record-damaged",
+    );
     expect(uiStartRefusalOf(coded("PORTABLE_UPDATE_RECOVERY_INTERRUPTED"))).toBeUndefined();
     expect(uiStartRefusalOf(coded(11))).toBeUndefined();
     expect(uiStartRefusalOf(new Error("DATA_FOLDER_IN_USE"))).toBeUndefined();

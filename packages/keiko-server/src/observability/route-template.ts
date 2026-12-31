@@ -69,7 +69,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "challenge channel chat chats check citation-preview cleanup client clone code " +
     "codex-subscription coding-sidecar coding-workbench commands commit commit-drafts compact completion " +
     "completions config connect connection connections containers content " +
-    "context control copy correct create credentials damaged deactivate " +
+    "context control copy correct create credentials damaged-data deactivate " +
     "deactivation debug delete dependencies description-draft desktop diagnostics diff directories " +
     "document download draft drafts dryrun-figma dryrun-jira edit editor editor-target " +
     "embedding-migration enablement end " +
@@ -91,7 +91,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "schedules scopes screens screenshot search select selection semantic-tokens sent-picture session " +
     "sessions set " +
     "settings setup sign-out skill skills snapshot snapshots snippets sources speak stack " +
-    "stage staging state status stop stored-data stream streams structured summary switch sync-jobs takeover " +
+    "stage staging state status stop stream streams structured summary switch sync-jobs takeover " +
     "task-workspaces telemetry terminal test-generation text token tombstones tool tool-detail " +
     "traceability transcribe tree trust turn turns unpin unprotected-choice unstage update validate variables verification verify " +
     "verify-restart voice watches workflows workspace workspace-search workspace-symbols " +

@@ -380,6 +380,8 @@ function seedRuntimeState(root: string): string {
   touch(join(stateDir, "keiko-ui.db"));
   touch(join(stateDir, "keiko-ui.db-wal"));
   touch(join(stateDir, "keiko-ui.db-shm"));
+  touch(join(stateDir, "keiko-ui.db.owner")); // the hold of a running Keiko
+  touch(join(stateDir, "keiko-ui.db.owner-journal"));
   touch(join(stateDir, "keiko-ui.db.corrupt.2026-06-20T12-00-00-000Z")); // quarantined db
   touch(join(stateDir, "keiko.config.json"));
   touch(join(stateDir, "credentials", "provider-credentials.vault"));
@@ -600,6 +602,8 @@ describe("scanRuntimeState — runtime-state manifest", () => {
     expect(categoryOf(scan, "portable-install-state.json")).toBe("launcher");
     expect(categoryOf(scan, "keiko-ui.db")).toBe("ui-database");
     expect(categoryOf(scan, "keiko-ui.db-wal")).toBe("ui-database");
+    expect(categoryOf(scan, "keiko-ui.db.owner")).toBe("ui-database");
+    expect(categoryOf(scan, "keiko-ui.db.owner-journal")).toBe("ui-database");
     expect(categoryOf(scan, "keiko.config.json")).toBe("gateway-config");
     expect(categoryOf(scan, "credentials/provider-credentials.vault")).toBe("credential-vault");
     expect(categoryOf(scan, "credentials/provider-credentials-vault.key")).toBe("credential-vault");

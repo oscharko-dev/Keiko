@@ -427,7 +427,7 @@ typedef struct {
   L"Use the Keiko window that is open, or end that Keiko and start again. Nothing was changed."
 #define KEIKO_FAILURE_DATA_IN_USE_DE \
   L"Keiko l\x00e4" L"uft bereits mit denselben Daten.\r\n\r\n" \
-  L"Benutze das offene Keiko-Fenster oder beende dieses Keiko und starte neu. Es wurde nichts ge\x00e4" L"ndert."
+  L"Benutze das offene Keiko-Fenster oder beende das laufende Keiko und starte neu. Es wurde nichts ge\x00e4" L"ndert."
 
 #define KEIKO_FAILURE_DATA_NEWER_EN \
   L"Your data was last opened with a newer Keiko version, and this older version can't read it.\r\n\r\n" \

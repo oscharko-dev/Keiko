@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import {
   closeDamagedDataMessage,
@@ -41,40 +42,37 @@ function useDamagedData(): {
   readonly close: (latest: DamagedDataFile) => void;
 } {
   const [files, setFiles] = useState<readonly DamagedDataFile[]>([]);
-  // An answer that was on its way while the person closed a message must not bring it back.
-  const turn = useRef(0);
+  // Closed in this page at once. One that Keiko could not remember comes back with the next page.
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const failed = useRef(false);
-  const read = useCallback(async (): Promise<void> => {
-    const mine = ++turn.current;
-    try {
-      const answer = await fetchDamagedData();
-      failed.current = false;
-      if (mine === turn.current) setFiles(answer);
-    } catch (error) {
-      if (!failed.current) reportFailure("read", error);
-      failed.current = true;
-    }
-  }, []);
+  const redemptions = useCodingAppSessionRedemptions();
   useEffect(() => {
+    let gone = false;
+    const read = async (): Promise<void> => {
+      try {
+        const answer = await fetchDamagedData();
+        failed.current = false;
+        if (!gone) setFiles(answer);
+      } catch (error) {
+        if (!failed.current) reportFailure("read", error);
+        failed.current = true;
+      }
+    };
     void read();
     const timer = globalThis.setInterval(() => void read(), HEALTH_POLL_INTERVAL_MS);
     return (): void => {
-      turn.current += 1;
+      gone = true;
       globalThis.clearInterval(timer);
     };
-  }, [read]);
-  const close = useCallback((latest: DamagedDataFile): void => {
-    const mine = ++turn.current;
-    closeDamagedDataMessage(latest).then(
-      (answer) => {
-        if (mine === turn.current) setFiles(answer);
-      },
-      (error: unknown) => {
-        reportFailure("close", error);
-      },
-    );
-  }, []);
-  return { files, close };
+  }, [redemptions]);
+  const close = (latest: DamagedDataFile): void => {
+    const shown = files.filter(({ store }) => store === latest.store).map(({ path }) => path);
+    setClosed((before) => new Set([...before, ...shown]));
+    closeDamagedDataMessage(latest).catch((error: unknown) => {
+      reportFailure("close", error);
+    });
+  };
+  return { files: files.filter(({ path }) => !closed.has(path)), close };
 }
 
 function DamagedDataMessage({

@@ -174,7 +174,7 @@ describe("the Windows launcher's failure box", () => {
     ],
     KEIKO_FAILURE_DATA_IN_USE: [
       "Keiko is already running with the same data.\r\n\r\nUse the Keiko window that is open, or end that Keiko and start again. Nothing was changed.",
-      "Keiko läuft bereits mit denselben Daten.\r\n\r\nBenutze das offene Keiko-Fenster oder beende dieses Keiko und starte neu. Es wurde nichts geändert.",
+      "Keiko läuft bereits mit denselben Daten.\r\n\r\nBenutze das offene Keiko-Fenster oder beende das laufende Keiko und starte neu. Es wurde nichts geändert.",
     ],
     KEIKO_FAILURE_DATA_NEWER: [
       "Your data was last opened with a newer Keiko version, and this older version can't read it.\r\n\r\nInstall the newer version again to continue. Nothing was changed.",

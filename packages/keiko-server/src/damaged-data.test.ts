@@ -20,13 +20,14 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import { serializeSessionCookies } from "./coding-app-session/sessionCookie.js";
 import { closeDamagedDataNotice, readDamagedData, unreadDamagedData } from "./damaged-data.js";
 import type { UiHandlerDeps } from "./deps.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { API_ROUTES, type RouteContext } from "./routes.js";
 import { createNodeUiStore } from "./store/index.js";
 
-const PATTERN = "/api/stored-data/damaged";
+const PATTERN = "/api/workspace/damaged-data";
 const DAMAGE = "this was a database once";
 
 let root: string;
@@ -184,6 +185,13 @@ describe("the message about data Keiko could not read", () => {
     writeFileSync(file, DAMAGE);
     expect(await closeDamagedDataNotice(put(body), deps())).toMatchObject({ status: 400 });
     expect(existsSync(`${file}.acknowledged`)).toBe(false);
+  });
+
+  it("lies below a path the browser session is sent to", () => {
+    const paths = serializeSessionCookies("token", { secure: false, maxAgeSeconds: 60 })
+      .filter((cookie) => !cookie.includes("Max-Age=0"))
+      .map((cookie) => /Path=([^;]+)/u.exec(cookie)?.[1] ?? "");
+    expect(paths.some((path) => PATTERN.startsWith(`${path}/`))).toBe(true);
   });
 
   it("is served by the two routes of the interface", () => {

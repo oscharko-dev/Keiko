@@ -1,6 +1,6 @@
 import { bffFetchJson } from "./http";
 
-const DAMAGED_DATA_PATH = "/api/stored-data/damaged";
+const DAMAGED_DATA_PATH = "/api/workspace/damaged-data";
 const DAMAGED_DATA_STORES = ["chats", "knowledge", "memory"] as const;
 
 export type DamagedDataStore = (typeof DAMAGED_DATA_STORES)[number];
@@ -33,9 +33,12 @@ function filesOf(answer: { readonly files?: unknown }): readonly DamagedDataFile
 /** The files whose message nobody has closed, the latest first. */
 export async function fetchDamagedData(): Promise<readonly DamagedDataFile[]> {
   return filesOf(
-    await bffFetchJson<{ readonly files?: unknown }>(DAMAGED_DATA_PATH, {
-      signal: AbortSignal.timeout(15_000),
-    }),
+    await bffFetchJson<{ readonly files?: unknown }>(
+      DAMAGED_DATA_PATH,
+      { signal: AbortSignal.timeout(15_000) },
+      // A browser that is not connected is told so elsewhere; it asks again once it is.
+      { unpairedProjection: () => ({ files: [] }) },
+    ),
   );
 }
 

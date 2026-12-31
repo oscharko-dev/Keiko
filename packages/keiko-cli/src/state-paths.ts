@@ -1107,7 +1107,7 @@ export type RuntimeStateCategory =
 // is left as an unrecognized entry and is never chmod-ed or deleted.
 //   `<base>`                                   the live database
 //   `<base>-wal`, `<base>-shm`                 WAL/SHM sidecars
-//   `<base>.owner`                             the running Keiko's hold (keiko-server data-folder-hold.ts)
+//   `<base>.owner`, `<base>.owner-journal`     the running Keiko's hold (keiko-server data-folder-hold.ts)
 //   `<base>-wal.corrupt.<ts>`, `-shm.corrupt`  quarantined sidecars (keiko-memory-vault db.ts)
 //   `<base>.corrupt.<ts>`                      quarantined database (keiko-server store/db.ts)
 function isSqliteFamily(base: string, name: string): boolean {
@@ -1116,6 +1116,7 @@ function isSqliteFamily(base: string, name: string): boolean {
     name === `${base}-wal` ||
     name === `${base}-shm` ||
     name === `${base}.owner` ||
+    name === `${base}.owner-journal` ||
     name.startsWith(`${base}-wal.corrupt.`) ||
     name.startsWith(`${base}-shm.corrupt.`) ||
     name.startsWith(`${base}.corrupt.`)

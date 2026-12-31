@@ -45,6 +45,13 @@ function show(): ReturnType<typeof render> {
   );
 }
 
+/** Without the lifecycle lines of a shown message, which ride the same channel. */
+function failures(): unknown[] {
+  return reported.mock.calls.filter(([message]) =>
+    String(message).includes("damaged data message:"),
+  );
+}
+
 function closes(): unknown[] {
   return request.mock.calls
     .filter(([, init]) => init?.method === "PUT")
@@ -108,33 +115,53 @@ describe("DamagedDataNotice", () => {
     expect(message).toHaveTextContent(/Wenn du eine Sicherung/u);
   });
 
-  it("closes one message for the file it showed and leaves the others", async () => {
-    let files: unknown[] = [LATE, EARLY, MEMORY];
-    request.mockImplementation((_url, init) => {
-      if (init?.method === "PUT") files = [MEMORY];
-      return answer(files);
-    });
+  it("closes one message at once, for the file it showed, and leaves the others", async () => {
+    request.mockImplementation(() => answer([LATE, EARLY, MEMORY]));
     show();
     const chats = await screen.findByRole("region", { name: /chats and projects/u });
     fireEvent.click(within(chats).getByRole("button", { name: "Close message" }));
-    await waitFor(() => {
-      expect(screen.getAllByRole("region")).toHaveLength(1);
-    });
-    expect(closes()).toEqual([{ store: "chats", through: LATE.at }]);
+    expect(screen.getAllByRole("region")).toHaveLength(1);
     expect(screen.getByRole("region", { name: /memories/u })).toBeVisible();
+    await waitFor(() => {
+      expect(closes()).toEqual([{ store: "chats", through: LATE.at }]);
+    });
   });
 
-  it("keeps the message when Keiko could not remember that it was closed", async () => {
+  it("reports a close Keiko could not remember, and shows damage found later", async () => {
+    vi.useFakeTimers();
+    let files = [EARLY];
     request.mockImplementation((_url, init) =>
-      init?.method === "PUT" ? Promise.reject(new TypeError("offline")) : answer([LATE]),
+      init?.method === "PUT" ? Promise.reject(new TypeError("offline")) : answer(files),
     );
     show();
-    fireEvent.click(await screen.findByRole("button", { name: "Close message" }));
-    await waitFor(() => {
-      expect(reported).toHaveBeenCalledOnce();
-    });
-    expect(screen.getByRole("region", { name: /chats and projects/u })).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fireEvent.click(screen.getByRole("button", { name: "Close message" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(failures()).toHaveLength(1);
     expect(JSON.stringify(reported.mock.calls)).not.toContain("/data/ui");
+    expect(screen.queryByRole("region")).toBeNull();
+    files = [LATE, EARLY];
+    await act(() => vi.advanceTimersByTimeAsync(HEALTH_POLL_INTERVAL_MS));
+    expect(screen.getByRole("region")).toHaveTextContent(LATE.path);
+    expect(screen.getByRole("region")).not.toHaveTextContent(EARLY.path);
+  });
+
+  it("stays silent in a browser that is not connected yet", async () => {
+    request.mockImplementation(() =>
+      Promise.resolve(
+        Response.json(
+          { error: { code: "BROWSER_SESSION_REQUIRED", message: "Connect a browser." } },
+          { status: 401 },
+        ),
+      ),
+    );
+    const { container } = show();
+    await waitFor(() => {
+      expect(request).toHaveBeenCalled();
+    });
+    await act(() => Promise.resolve());
+    expect(container).toBeEmptyDOMElement();
+    expect(failures()).toHaveLength(0);
   });
 
   it("looks again with the health of Keiko, and reports one lost connection once", async () => {
@@ -142,7 +169,7 @@ describe("DamagedDataNotice", () => {
     request.mockImplementation(() => answer([{ store: "files" }]));
     show();
     await act(() => vi.advanceTimersByTimeAsync(HEALTH_POLL_INTERVAL_MS));
-    expect(reported).toHaveBeenCalledOnce();
+    expect(failures()).toHaveLength(1);
     request.mockImplementation(() => answer([LATE]));
     await act(() => vi.advanceTimersByTimeAsync(HEALTH_POLL_INTERVAL_MS));
     expect(screen.getByRole("region", { name: /chats and projects/u })).toBeVisible();

@@ -1989,8 +1989,8 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     handler: handlePutCodingModelChoice,
   },
   // Databases Keiko could not read and put aside: shown until the person closes the message.
-  { method: "GET", pattern: "/api/stored-data/damaged", handler: readDamagedData },
-  { method: "PUT", pattern: "/api/stored-data/damaged", handler: closeDamagedDataNotice },
+  { method: "GET", pattern: "/api/workspace/damaged-data", handler: readDamagedData },
+  { method: "PUT", pattern: "/api/workspace/damaged-data", handler: closeDamagedDataNotice },
   // The native Windows notice belongs to the installation. Fallback notices last one start.
   {
     method: "GET",
