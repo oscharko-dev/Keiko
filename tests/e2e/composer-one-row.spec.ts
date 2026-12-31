@@ -192,7 +192,9 @@ test("a long draft of a new task keeps project, location and branch in view @smo
   await expect
     .poll(() => draft.evaluate((node) => node.scrollHeight > node.clientHeight))
     .toBe(true);
-  for (const chip of await frame.locator("[data-place-open]").getByRole("combobox").all()) {
+  const chips = frame.locator("[data-place-open]").getByRole("combobox");
+  await expect(chips).toHaveCount(3);
+  for (const chip of await chips.all()) {
     await expect(chip).toBeInViewport({ ratio: 1 });
   }
   await expect(draft).toBeInViewport({ ratio: 1 });

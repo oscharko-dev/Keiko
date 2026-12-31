@@ -3,6 +3,7 @@ import type { CodingWorkbenchRuntimeReadiness } from "@oscharko-dev/keiko-contra
 import { openChatComposerHere } from "./support/chat-composer.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { cleanupEditorWorkspaces, createGitEditorWorkspace } from "./support/editorWorkspace.js";
+import { savedDraftRead } from "./support/saved-draft.js";
 
 const MODEL_CHECK_NOTICE = /^The tool-calling check found no tool calling, which coding needs\./u;
 
@@ -45,15 +46,6 @@ function waitForLocalBinding(page: Page): ReturnType<Page["waitForResponse"]> {
     (response) =>
       new URL(response.url()).pathname === "/api/task-workspaces/local" &&
       response.request().method() === "POST",
-  );
-}
-
-/** The draft lives on the server and outlives a test, so each test starts from an empty one. */
-function waitForSavedDraft(page: Page): ReturnType<Page["waitForResponse"]> {
-  return page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/"),
   );
 }
 
@@ -102,7 +94,7 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await page.goto("/");
 
   const binding = waitForLocalBinding(page);
-  const savedDraft = waitForSavedDraft(page);
+  const draftRead = savedDraftRead(page);
   await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
   expect((await binding).ok()).toBe(true);
 
@@ -116,7 +108,8 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await expect(repo).toContainText(checkout);
   await expect(form.getByRole("combobox", { name: "Choose coding branch" })).toContainText("main");
   await expect(form.getByRole("combobox", { name: "Work in" })).toContainText("Local");
-  await (await savedDraft).finished();
+  // The draft lives on the server and outlives a test, so each test starts from an empty one.
+  await draftRead();
   await taskInstructions.fill("");
   await expect(repo).toBeInViewport({ ratio: 1 });
   await expect(window.getByText(/The selected checkout could not be opened/u)).toHaveCount(0);
@@ -178,7 +171,7 @@ test("keeps the empty Workbench input to one visible line on a narrow window @sm
 
   const launcher = page.getByRole("button", { name: /^(Coding Workbench|Coding-Workbench)$/u });
   const binding = waitForLocalBinding(page);
-  const savedDraft = waitForSavedDraft(page);
+  const draftRead = savedDraftRead(page);
   await launcher.press("Enter");
   expect((await binding).ok()).toBe(true);
   // The keyboard launcher brings its new Workbench to the front even if another slot was restored.
@@ -196,7 +189,8 @@ test("keeps the empty Workbench input to one visible line on a narrow window @sm
   await expect(repository).toBeFocused();
 
   const input = window.getByRole("textbox", { name: "Aufgabenanweisungen" });
-  await (await savedDraft).finished();
+  // The draft lives on the server and outlives a test, so each test starts from an empty one.
+  await draftRead();
   await input.fill("");
   await expect(input).toHaveValue("");
   await input.focus();
