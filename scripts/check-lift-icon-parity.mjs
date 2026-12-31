@@ -589,6 +589,27 @@ function parseAttrList(attrsSrc) {
   return attrs;
 }
 
+/** Every primitive of a raw string, in encounter order. */
+function rawPrimitives(raw) {
+  const primitives = [];
+  for (const m of raw.matchAll(CIRCLE_RE)) {
+    primitives.push({ start: m.index, kind: "circle", ...parseAttrList(m[1]) });
+  }
+  for (const m of raw.matchAll(RECT_RE)) {
+    primitives.push({ start: m.index, kind: "rectPrimitive", ...parseAttrList(m[1]) });
+  }
+  const leftover = raw.replace(CIRCLE_RE, "").replace(RECT_RE, "").trim();
+  if (leftover !== "") {
+    throw new Error(`unrecognised markup in a raw string: ${leftover.slice(0, 80)}`);
+  }
+  primitives.sort((a, b) => a.start - b.start);
+  return primitives.map((primitive) => {
+    const rest = { ...primitive };
+    delete rest.start;
+    return rest;
+  });
+}
+
 function normaliseFromJs(ops) {
   const out = [];
   for (const op of ops) {
@@ -597,25 +618,7 @@ function normaliseFromJs(ops) {
     } else if (op.kind === "path") {
       out.push({ kind: "path", value: op.value });
     } else if (op.kind === "raw") {
-      // Extract each primitive in encounter order.
-      const raw = op.value;
-      const primitives = [];
-      for (const m of raw.matchAll(CIRCLE_RE)) {
-        primitives.push({ start: m.index, kind: "circle", ...parseAttrList(m[1]) });
-      }
-      for (const m of raw.matchAll(RECT_RE)) {
-        primitives.push({ start: m.index, kind: "rectPrimitive", ...parseAttrList(m[1]) });
-      }
-      const leftover = raw.replace(CIRCLE_RE, "").replace(RECT_RE, "").trim();
-      if (leftover !== "") {
-        throw new Error(`unrecognised markup in a raw string: ${leftover.slice(0, 80)}`);
-      }
-      primitives.sort((a, b) => a.start - b.start);
-      for (const p of primitives) {
-        const rest = { ...p };
-        delete rest.start;
-        out.push(rest);
-      }
+      out.push(...rawPrimitives(op.value));
     }
   }
   return out;

@@ -1758,9 +1758,10 @@ async function sameTitledIssue(
   // A renamed id's title with nothing Jira can be asked for proves no absence: the person settles it.
   // An ordinary title like that would be refused even in an empty project, so it is not compared.
   if (query === "") return renamed ? identityConflict([]) : undefined;
+  // A renamed item keeps its type; an issue written by hand may have any type of the project.
+  const type = renamed ? ` AND issuetype = ${item.issueTypeId}` : "";
   const base = new URLSearchParams({
-    // A renamed item keeps its type; an issue written by hand may have any type of the project.
-    jql: `project = ${item.projectId}${renamed ? ` AND issuetype = ${item.issueTypeId}` : ""} AND summary ~ ${jqlString(query)}`,
+    jql: `project = ${item.projectId}${type} AND summary ~ ${jqlString(query)}`,
     fields: ["summary", "description", "labels", ...item.parentFields].join(","),
     maxResults: String(JIRA_DRAFT_SEARCH_PAGE_SIZE),
   });

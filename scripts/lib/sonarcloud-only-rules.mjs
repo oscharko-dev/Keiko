@@ -6,12 +6,25 @@ import ts from "typescript";
 
 export const POWERSHELL_COMPLEXITY_LIMIT = 15;
 
+// What PowerShell reads as text, not code: block comment, both here-strings, both quotes, comment.
+const POWERSHELL_TEXT = new RegExp(
+  [
+    /<#[\s\S]*?#>/u,
+    /@"\r?\n[\s\S]*?\n"@/u,
+    /@'\r?\n[\s\S]*?\n'@/u,
+    /'(?:[^']|'')*'/u,
+    /"(?:`[\s\S]|""|[^"`])*"/u,
+    /#[^\n]*/u,
+  ]
+    .map((part) => part.source)
+    .join("|"),
+  "gu",
+);
+
 // Blanks comments and string contents but keeps every line, so that only code is judged.
 export function powershellCode(source) {
   const blank = (text) => text.replace(/[^\n]/gu, " ");
-  const tokens =
-    /<#[\s\S]*?#>|@"\r?\n[\s\S]*?\n"@|@'\r?\n[\s\S]*?\n'@|'(?:[^']|'')*'|"(?:`[\s\S]|""|[^"`])*"|#[^\n]*/gu;
-  return source.replace(tokens, blank);
+  return source.replace(POWERSHELL_TEXT, blank);
 }
 
 export function powershellNegations(source) {

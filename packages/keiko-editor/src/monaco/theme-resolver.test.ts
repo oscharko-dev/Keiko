@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "../../vitest.setup.js";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EDITOR_THEME_TOKEN_NAMES } from "./theme.js";
 import {
@@ -198,6 +198,22 @@ describe("DOM editor token resolver", () => {
     const deps = createDomEditorTokenResolverDeps(root, view);
     expect(deps.readResolvedColor("--ed-bg")).toBe("");
     deps.dispose();
+  });
+
+  it("reads the declared token colour also in forced colours", () => {
+    const probe = { style: {} as Record<string, string>, remove: vi.fn() };
+    const view = {
+      document: {
+        createElement: (tag: string): unknown =>
+          tag === "canvas" ? { getContext: (): unknown => ({}) } : probe,
+      },
+    };
+    const root = { appendChild: vi.fn() };
+    createDomEditorTokenResolverDeps(
+      root as unknown as HTMLElement,
+      view as unknown as Window,
+    ).dispose();
+    expect(probe.style.forcedColorAdjust).toBe("none");
   });
 
   it("normalises browser-computed oklch colours", () => {

@@ -3,6 +3,7 @@
 // function holds a changed line or starts on one.
 import { execFileSync } from "node:child_process";
 
+import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { sonarCloudOnlyFindings } from "./lib/sonarcloud-only-rules.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 
@@ -74,7 +75,9 @@ function main([base, head = "HEAD"]) {
     console.error("Usage: node scripts/check-sonarcloud-only-rules.mjs <base> [head]");
     return 2;
   }
-  const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 2 ** 27 });
+  // The trusted Git binary, never one found through PATH (javascript:S4036).
+  const binary = resolveHostExecutable("git");
+  const git = (...args) => execFileSync(binary, args, { encoding: "utf8", maxBuffer: 2 ** 27 });
   const findings = judge(base, head, git);
   for (const finding of findings) console.log(shown(finding));
   console.log(
