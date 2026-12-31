@@ -5,6 +5,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { gatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
 import { OpenAiAdapter, resetChatCompatibilityMemoForTests } from "./openai-adapter.js";
+import { createDefaultChatCapability } from "./capabilities.js";
+import { Gateway } from "./gateway.js";
 import { CallerAttemptAdmissionError } from "./gateway-attempt-admission.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
 import type { GatewayRequest, ModelProviderConfig, NormalizedResponse } from "./types.js";
@@ -405,6 +407,70 @@ describe("OpenAiAdapter reasoningPreference low", () => {
     await expect(ask(h, LOW)).resolves.toMatchObject({ content: "ok" });
     await ask(h, LOW);
     expect(sentEfforts(h)).toEqual([undefined, "low", undefined, undefined]);
+  });
+
+  // FU-1218-17.1: the capability's own list lets "low" go out before the deployment was seen
+  // reasoning. A list can be wrong, so a refusal costs one retry and is remembered.
+  function declaredGateway(
+    reasoningEfforts: readonly ("low" | "high")[],
+    respond: (body: Record<string, unknown>) => Response,
+  ): { readonly gateway: Gateway } & Pick<Harness, "bodies" | "events"> {
+    const bodies: Record<string, unknown>[] = [];
+    const events: ModelGatewayLogEvent[] = [];
+    const gateway = new Gateway(
+      {
+        providers: [CONFIG],
+        capabilities: [{ ...createDefaultChatCapability(CONFIG.modelId), reasoningEfforts }],
+        circuitBreaker: { failureThreshold: 3, cooldownMs: 1000, halfOpenProbes: 1 },
+      },
+      {
+        fetchImpl: (_url, init): Promise<Response> => {
+          const body = bodyOf(init);
+          bodies.push(body);
+          return Promise.resolve(respond(body));
+        },
+        log: { write: (event): void => void events.push(event) },
+      },
+    );
+    return { gateway, bodies, events };
+  }
+
+  it("sends low at once where the capability lists it", async () => {
+    const h = declaredGateway(["low", "high"], () => reasoned("none"));
+    await h.gateway.chat(LOW);
+    expect(h.bodies.map((body) => body.reasoning_effort)).toEqual(["low"]);
+  });
+
+  it("still holds low back where the capability lists other levels only", async () => {
+    const h = declaredGateway(["high"], () => reasoned("none"));
+    await h.gateway.chat(LOW);
+    expect(h.bodies.map((body) => body.reasoning_effort)).toEqual([undefined]);
+  });
+
+  it("answers without a listed low the provider refuses, remembers it and logs both", async () => {
+    const h = declaredGateway(["low"], (body) =>
+      "reasoning_effort" in body
+        ? rejection("Unsupported parameter: 'reasoning_effort'", "reasoning_effort")
+        : reasoned("none"),
+    );
+    const logContext = { correlationId: "run-listed-low" };
+    await expect(h.gateway.chat({ ...LOW, logContext })).resolves.toMatchObject({ content: "ok" });
+    await expect(h.gateway.chat({ ...LOW, logContext })).resolves.toMatchObject({ content: "ok" });
+
+    expect(h.bodies.map((body) => body.reasoning_effort)).toEqual(["low", undefined, undefined]);
+    const dispatches = h.events.filter((event) => event.op === "chat.request.dispatch");
+    expect(dispatches.map((event) => event.extra?.reasoningPreference)).toEqual([
+      "sent",
+      "omitted",
+      "omitted",
+    ]);
+    const retries = h.events.filter((event) => event.op === "chat.request.compatibility-retry");
+    expect(retries).toHaveLength(1);
+    expect(retries[0]).toMatchObject({
+      correlationId: "run-listed-low",
+      status: 400,
+      extra: { omittedField: "reasoning_effort" },
+    });
   });
 
   it("does not drop low because the same deployment rejected none", async () => {

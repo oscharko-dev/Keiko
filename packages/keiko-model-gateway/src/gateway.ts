@@ -3379,6 +3379,7 @@ export class Gateway {
         requestId,
         costClass: route.capability.costClass,
         compatibilityMemoScope: route.compatibilityMemoScope,
+        declaredReasoningEfforts: route.capability.reasoningEfforts,
         compatibilityCallScope: {},
         now: this.wallNow,
         catalogNow: (): number => callClock.now(),

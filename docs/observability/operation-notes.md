@@ -2687,7 +2687,7 @@ attempt and failure. Only an admitted send records the Chat dispatch before its 
 `reasoningEffort` on that line is the value sent, not always one a person chose. The server can also send an effort that it merely prefers (memory learning prefers `low`, Jira draft batches prefer no reasoning, sent as
 `none`), and `none` also replaces the selected effort on a model that requires it for tool calls.
 `reasoningPreference` says what became of such a preferred effort: `sent`, `held-back` (the
-deployment has not been seen reasoning yet), `omitted` (the provider rejected the value) or
+model does not list the effort and the deployment has not been seen reasoning yet), `omitted` (the provider rejected the value) or
 `overridden` (an explicit effort or the tool-calling rule decided).
 
 Circuit admission that cannot fit a caller's remaining budget emits `gateway.circuit.wait` with

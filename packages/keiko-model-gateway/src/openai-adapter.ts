@@ -193,9 +193,9 @@ const CHAT_REQUEST_DISPATCH_OPERATION = defineActivityLogOperation({
     // Sampling fields left out because the deployment refused them before; absent when none.
     omittedSamplingFieldCount: { type: "integer", dataClass: "count", required: false },
     // What became of a preference the server only asked for (`reasoningPreference`): `sent`;
-    // `held-back` ("low" for a deployment not yet seen reasoning); `omitted` (the provider rejected
-    // the value); `overridden` (an explicit effort or the tool-calling rule decided). Absent when
-    // the request preferred nothing.
+    // `held-back` ("low" neither listed by the capability nor for a deployment seen reasoning yet);
+    // `omitted` (the provider rejected the value); `overridden` (an explicit effort or the
+    // tool-calling rule decided). Absent when the request preferred nothing.
     reasoningPreference: {
       type: "string",
       dataClass: "closed-enum",
@@ -348,8 +348,8 @@ function rememberChatCompatibility(
 let reasoningOmittedEndpoints = new WeakMap<object, Set<string>>();
 
 // Deployments seen reasoning: an answer that reported reasoning tokens or returned reasoning text
-// (#4844). A "low" preference is sent only to them, so it can only lower what a model already
-// spends and never switch reasoning on for a model that answers without it by default. Learned from
+// (#4844). A "low" preference is sent only to them and to a model whose capability lists "low", so it
+// never switches reasoning on for an undeclared model that answers without it by default. Learned from
 // the provider's own answers, never from a list of model names; keyed and bounded like the memos
 // above.
 let reasoningObservedEndpoints = new WeakMap<object, Set<string>>();
@@ -554,6 +554,8 @@ export interface AdapterDeps {
   readonly costClass: CostClass;
   /** Stable, credential-scoped provider identity before per-call timeout copies are made. */
   readonly compatibilityMemoScope?: object | undefined;
+  /** The reasoning levels the routed model's capability lists; a preferred "low" among them is sent. */
+  readonly declaredReasoningEfforts?: readonly ModelReasoningEffort[] | undefined;
   /**
    * One gateway call's own scope, shared by every attempt of that call (its outage retries too):
    * a request-shape correction the call proved (the output-token field the provider named as
@@ -3082,7 +3084,8 @@ export class OpenAiAdapter implements ProviderAdapter {
   }
 
   // Whether this deployment gets the request's reasoning preference: not after it rejected that
-  // value, and "low" only where it was seen reasoning (reasoningObservedEndpoints).
+  // value, and "low" only where its capability lists that level or it was seen reasoning
+  // (reasoningObservedEndpoints). A list can be wrong, so a listed level is dropped on a refusal too.
   private mayPreferReasoning(
     request: ProviderGatewayRequest,
     preference: ReasoningPreference,
@@ -3093,7 +3096,9 @@ export class OpenAiAdapter implements ProviderAdapter {
     if (reasoningDroppedRequests.has(request)) return false;
     if (reasoningOmitted(scope, reasoningMemoKey(url, config.modelId, preference))) return false;
     return (
-      preference === "off" || reasoningObserved(scope, reasoningEndpointKey(url, config.modelId))
+      preference === "off" ||
+      this.deps.declaredReasoningEfforts?.includes(preference) === true ||
+      reasoningObserved(scope, reasoningEndpointKey(url, config.modelId))
     );
   }
 
