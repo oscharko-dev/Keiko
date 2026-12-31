@@ -653,7 +653,7 @@ describe("CapsuleDetail — the documents' state follows the page's state", () =
     expect(within(folders).getByTestId("pod-source-state")).not.toHaveTextContent(
       "Being processed",
     );
-    await user.click(screen.getByRole("button", { name: "Process this Knowledge Pod now" }));
+    await user.click(screen.getByRole("button", { name: "Process now: this Knowledge Pod" }));
     await waitFor(() => {
       expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Processing/u);
     });
@@ -810,7 +810,7 @@ describe("CapsuleDetail — Technical details", () => {
     }
     for (const name of [
       /Repair failed files for Knowledge Pod Fresh Pod/u,
-      /Full rebuild Knowledge Pod Fresh Pod/u,
+      /Full rebuild \/ rechunk: Knowledge Pod Fresh Pod/u,
     ]) {
       expect(details.getByRole("button", { name })).toBeVisible();
     }
@@ -906,7 +906,7 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     expect(hint).toHaveTextContent(/2 documents were not processed\./u);
     // One next step: the header's Process now. Repairing single files would not help.
     expect(within(hint as HTMLElement).queryByRole("button")).toBeNull();
-    expect(screen.getByRole("button", { name: "Process this Knowledge Pod now" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Process now: this Knowledge Pod" })).toBeVisible();
     expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Needs processing/u);
     // A document that kept its previous text is not a file that could not be read.
     expect(screen.getByTestId("pod-source-state")).toHaveTextContent("2 documents not processed");
@@ -1094,7 +1094,7 @@ describe("CapsuleDetail — partly read and search model hints", () => {
       />,
     );
     expect(await screen.findByText("Activate a search model to process documents")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Process now: this Knowledge Pod" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Open Settings › Models" }));
     expect(onOpenModelSettings).toHaveBeenCalledOnce();
   });

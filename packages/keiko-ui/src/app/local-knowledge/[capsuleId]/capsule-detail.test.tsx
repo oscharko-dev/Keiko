@@ -1159,10 +1159,9 @@ describe("CapsuleDetail — contextual retrieval section", () => {
     });
     expect(screen.getByText("7")).toBeInTheDocument();
     expect(screen.getByText(/1 degraded/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /full rebuild Knowledge Pod/i })).toHaveAttribute(
-      "data-recommended",
-      "true",
-    );
+    expect(
+      screen.getByRole("button", { name: /full rebuild \/ rechunk: Knowledge Pod/i }),
+    ).toHaveAttribute("data-recommended", "true");
   });
 });
 
@@ -1571,7 +1570,9 @@ describe("CapsuleDetail — vectorCompatible=false", () => {
     await waitFor(() => {
       expect(screen.getAllByText(/Incompatible/i).length).toBeGreaterThan(0);
     });
-    expect(screen.getByRole("button", { name: /current embedding model/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /full re-embed current model/i }),
+    ).toBeInTheDocument();
   });
 
   it("renders stale-reason list items when staleReasons is non-empty", async () => {

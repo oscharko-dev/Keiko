@@ -141,7 +141,7 @@ function uiFixture(options = {}) {
       state.addOptionsOpen = true;
     } else if (name === "Add") {
       addSource(capsulePath);
-    } else if (name === "Process this Knowledge Pod now") {
+    } else if (name === "Process now: this Knowledge Pod") {
       startIndexing(capsulePath);
     } else if (role === "option") {
       state.grounding = name;

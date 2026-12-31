@@ -237,7 +237,9 @@ describe("CapsuleActions — modal open and close", () => {
     render(<CapsuleActions {...defaultProps()} />);
 
     await openMaintenance(user);
-    await user.click(screen.getByRole("button", { name: /full rebuild Knowledge Pod/i }));
+    await user.click(
+      screen.getByRole("button", { name: /full rebuild \/ rechunk: Knowledge Pod/i }),
+    );
 
     const dialog = screen.getByRole("dialog");
     expect(dialog).toBeInTheDocument();
@@ -417,7 +419,7 @@ describe("CapsuleActions — refresh action", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /process this Knowledge Pod now/i }));
+    await user.click(screen.getByRole("button", { name: /process now: this Knowledge Pod/i }));
 
     // The 202 resolved long ago, yet the run is visibly active from the polled job row: the pod
     // page's run card counts the documents of the running job (knowledge-pods.html#mock-long).
@@ -465,7 +467,7 @@ describe("CapsuleActions — refresh action", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /process this Knowledge Pod now/i }));
+    await user.click(screen.getByRole("button", { name: /process now: this Knowledge Pod/i }));
 
     // Several polls deliver only the stale row; the watch must stay busy and error-free.
     await waitFor(() => {
@@ -507,7 +509,7 @@ describe("CapsuleActions — refresh action", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /process this Knowledge Pod now/i }));
+    await user.click(screen.getByRole("button", { name: /process now: this Knowledge Pod/i }));
     await waitFor(() => {
       expect(fetchCapsuleDetailImpl.mock.calls.length).toBeGreaterThan(2);
     });
@@ -683,7 +685,7 @@ describe("CapsuleActions — refresh action", () => {
           within(screen.getByRole("dialog")).getByRole("button", { name: /^refresh$/i }),
         );
       } else {
-        await user.click(screen.getByRole("button", { name: "Process this Knowledge Pod now" }));
+        await user.click(screen.getByRole("button", { name: "Process now: this Knowledge Pod" }));
       }
 
       const title = "The search model was being changed";
@@ -899,13 +901,13 @@ describe("CapsuleActions — full re-embed action", () => {
     const user = userEvent.setup();
     const { rerender } = render(<CapsuleActions {...defaultProps()} />);
     await openMaintenance(user);
-    expect(screen.getByRole("button", { name: /current embedding model/i })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: /full re-embed current model/i })).toHaveAttribute(
       "data-recommended",
       "false",
     );
 
     rerender(<CapsuleActions {...defaultProps({ vectorCompatible: false })} />);
-    expect(screen.getByRole("button", { name: /current embedding model/i })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: /full re-embed current model/i })).toHaveAttribute(
       "data-recommended",
       "true",
     );
@@ -922,7 +924,7 @@ describe("CapsuleActions — full re-embed action", () => {
     );
 
     await openMaintenance(user);
-    await user.click(screen.getByRole("button", { name: /current embedding model/i }));
+    await user.click(screen.getByRole("button", { name: /full re-embed current model/i }));
 
     const dialog = screen.getByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: /re-embed/i }));
@@ -945,7 +947,7 @@ describe("CapsuleActions — ready Pod reindex access", () => {
     const user = userEvent.setup();
     const refreshCapsuleImpl = vi.fn().mockImplementation(() => okAction(DEFAULT_ID));
     render(<CapsuleActions {...defaultProps({ lifecycleState: "ready", refreshCapsuleImpl })} />);
-    expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Process now: this Knowledge Pod" })).toBeNull();
     await openRefresh(user);
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /refresh/i }));
     await waitFor(() => expect(refreshCapsuleImpl).toHaveBeenCalledExactlyOnceWith(DEFAULT_ID));
@@ -955,13 +957,13 @@ describe("CapsuleActions — ready Pod reindex access", () => {
     const user = userEvent.setup();
     const startIndexingImpl = vi.fn().mockImplementation(() => okAction(DEFAULT_ID));
     render(<CapsuleActions {...defaultProps({ lifecycleState: "stale", startIndexingImpl })} />);
-    await user.click(screen.getByRole("button", { name: "Process this Knowledge Pod now" }));
+    await user.click(screen.getByRole("button", { name: "Process now: this Knowledge Pod" }));
     await waitFor(() => expect(startIndexingImpl).toHaveBeenCalledExactlyOnceWith(DEFAULT_ID));
   });
 
   it("does not offer indexing without an attached source", () => {
     render(<CapsuleActions {...defaultProps({ lifecycleState: "ready", sourceCount: 0 })} />);
-    expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Process now: this Knowledge Pod" })).toBeNull();
   });
 });
 
@@ -977,7 +979,9 @@ describe("CapsuleActions — full rebuild action", () => {
     render(<CapsuleActions {...defaultProps({ rebuildCapsuleImpl })} />);
 
     await openMaintenance(user);
-    await user.click(screen.getByRole("button", { name: /full rebuild Knowledge Pod/i }));
+    await user.click(
+      screen.getByRole("button", { name: /full rebuild \/ rechunk: Knowledge Pod/i }),
+    );
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /rebuild/i }));
 
     const notice = await screen.findByText(message);
@@ -997,7 +1001,9 @@ describe("CapsuleActions — full rebuild action", () => {
     render(<CapsuleActions {...defaultProps({ rebuildCapsuleImpl, onActionComplete })} />);
 
     await openMaintenance(user);
-    await user.click(screen.getByRole("button", { name: /full rebuild Knowledge Pod/i }));
+    await user.click(
+      screen.getByRole("button", { name: /full rebuild \/ rechunk: Knowledge Pod/i }),
+    );
 
     const dialog = screen.getByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: /rebuild/i }));
@@ -1170,7 +1176,7 @@ describe("CapsuleActions — adding documents", () => {
     // A setup state is a calm hint, never an alert or a coloured error block.
     expect(hint.closest("[role='alert']")).toBeNull();
     expect(startIndexingImpl).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Process now: this Knowledge Pod" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Open Settings › Models" }));
     expect(onOpenModelSettings).toHaveBeenCalledOnce();
   });

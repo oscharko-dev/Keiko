@@ -766,7 +766,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.actions.reembed.confirm": "Vektoren neu erstellen",
   "localKnowledge.detail.actions.reembed.button": "Vektoren für aktuelles Modell neu erstellen",
   "localKnowledge.detail.actions.reembed.aria":
-    "Vektoren von Knowledge Pod {name} für das aktuelle Embedding-Modell neu erstellen",
+    "Vektoren für aktuelles Modell neu erstellen: Knowledge Pod {name}",
   "localKnowledge.detail.actions.rebuild.title": "Vollständig neu aufbauen",
   "localKnowledge.detail.actions.rebuild.description":
     "Verarbeitet alle Quellen erneut, baut Chunks und Retrieval-Texte neu auf und erstellt Embeddings mit dem aktuellen Modell. Nutze diese Aktion nach Änderungen an Tokenizer, Analyse oder kontextuellem Retrieval.",
@@ -785,7 +785,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.actions.repair.confirm": "Reparieren",
   "localKnowledge.detail.actions.repair.button": "Fehlgeschlagene Dateien reparieren",
   "localKnowledge.detail.actions.repair.aria":
-    "Fehlgeschlagene Dateien für Knowledge Pod {name} reparieren",
+    "Fehlgeschlagene Dateien reparieren: Knowledge Pod {name}",
   "localKnowledge.detail.deleteAffectedSets.title": "Mitgliedschaft in Knowledge Pod Sets geändert",
   "localKnowledge.detail.deleteAffectedSets.description.one":
     "Dieser Knowledge Pod wurde aus einem Knowledge Pod Set entfernt, zu dem er gehörte.",

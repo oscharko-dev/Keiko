@@ -382,7 +382,7 @@ describe("the page of a connector pod", () => {
     const user = userEvent.setup();
     const { container } = renderPage(detail("stale"));
     const start = await screen.findByRole("button", { name: "Start sync: Team Wiki" });
-    expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Process now: this Knowledge Pod" })).toBeNull();
     expect(screen.queryByText("Maintenance")).toBeNull();
     expect(await axe(container)).toHaveNoViolations();
 

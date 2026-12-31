@@ -749,21 +749,20 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.actions.group": "Actions for Knowledge Pod {name}",
   "localKnowledge.detail.actions.maintenance": "Maintenance",
   "localKnowledge.detail.actions.index.button": "Process now",
-  "localKnowledge.detail.actions.index.aria": "Process this Knowledge Pod now",
+  "localKnowledge.detail.actions.index.aria": "Process now: this Knowledge Pod",
   "localKnowledge.detail.actions.delete.aria": "Delete Knowledge Pod {name}",
   "localKnowledge.detail.actions.reembed.title": "Full re-embed for current model",
   "localKnowledge.detail.actions.reembed.description":
     "Rebuilds every vector for the current embedding model. Use it after changing the configured embedding model or gateway.",
   "localKnowledge.detail.actions.reembed.confirm": "Re-embed",
   "localKnowledge.detail.actions.reembed.button": "Full re-embed current model",
-  "localKnowledge.detail.actions.reembed.aria":
-    "Full re-embed Knowledge Pod {name} for current embedding model",
+  "localKnowledge.detail.actions.reembed.aria": "Full re-embed current model: Knowledge Pod {name}",
   "localKnowledge.detail.actions.rebuild.title": "Full rebuild / rechunk",
   "localKnowledge.detail.actions.rebuild.description":
     "Reprocesses every source, rebuilds chunks and retrieval text, and embeds with the current model. Use it after tokenizer, analyzer, or contextual retrieval changes.",
   "localKnowledge.detail.actions.rebuild.confirm": "Rebuild",
   "localKnowledge.detail.actions.rebuild.button": "Full rebuild / rechunk",
-  "localKnowledge.detail.actions.rebuild.aria": "Full rebuild Knowledge Pod {name}",
+  "localKnowledge.detail.actions.rebuild.aria": "Full rebuild / rechunk: Knowledge Pod {name}",
   "localKnowledge.detail.actions.refresh.title": "Refresh changed files",
   "localKnowledge.detail.actions.refresh.description":
     "Runs an incremental refresh. Unchanged files stay in place, changed files are processed again, and removed files are cleaned up.",

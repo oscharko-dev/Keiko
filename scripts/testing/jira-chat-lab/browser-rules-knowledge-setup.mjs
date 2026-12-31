@@ -289,7 +289,7 @@ async function indexedBrowserPod(page, capsuleId, expected) {
   if (jobId === undefined) {
     expected.signal?.throwIfAborted();
     const admitted = await responseAfter(page, "POST", `${path}/index`, () =>
-      page.getByRole("button", { name: "Process this Knowledge Pod now", exact: true }).click(),
+      page.getByRole("button", { name: "Process now: this Knowledge Pod", exact: true }).click(),
     );
     assert.equal(admitted.status(), 202);
     ({ jobId } = await admitted.json());
