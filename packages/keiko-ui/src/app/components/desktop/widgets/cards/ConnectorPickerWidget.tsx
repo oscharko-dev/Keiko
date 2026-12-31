@@ -41,7 +41,7 @@ import {
   type LocalKnowledgeMessageKey,
 } from "@/app/local-knowledge/local-knowledge-i18n";
 import { STATUS_LABEL_KEYS } from "@/app/local-knowledge/connector-graph-types";
-import { shownLifecycleState } from "@/app/local-knowledge/failure-cause";
+import { type RunNamedState, shownLifecycleState } from "@/app/local-knowledge/failure-cause";
 import { isLiveConnectorKind } from "@/app/local-knowledge/connector-drag";
 import { PodIcon } from "@/app/local-knowledge/pod-icon";
 import KeikoSelect from "../../KeikoSelect";
@@ -68,18 +68,21 @@ export interface ConnectorPickerWidgetProps {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-/** The option names the pod's lifecycle, except that a cut-off run is not being processed. */
+/** The option names the pod's lifecycle, except where a cut-off or paused run says more. */
 function optionState(
   capsule: CapsuleListEntry,
-): CapsuleListEntry["lifecycleState"] | "interrupted" {
-  return shownLifecycleState(capsule) === "interrupted" ? "interrupted" : capsule.lifecycleState;
+): CapsuleListEntry["lifecycleState"] | RunNamedState {
+  const shown = shownLifecycleState(capsule);
+  return shown === "interrupted" || shown === "paused" ? shown : capsule.lifecycleState;
 }
 
 function lifecycleLabel(
   t: LocalKnowledgeTranslate,
-  state: CapsuleListEntry["lifecycleState"] | "interrupted",
+  state: CapsuleListEntry["lifecycleState"] | RunNamedState,
 ): string {
   switch (state) {
+    case "paused":
+      return t("localKnowledge.pod.state.paused");
     case "interrupted":
       return t("localKnowledge.pod.state.interrupted");
     case "ready":

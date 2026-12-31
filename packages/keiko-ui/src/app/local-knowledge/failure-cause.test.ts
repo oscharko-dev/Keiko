@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { failureCause, shownLifecycleState } from "./failure-cause";
+import { badgeState, failureCause, shownLifecycleState } from "./failure-cause";
 
 describe("failureCause", () => {
   it("names the search model for the indexer's model codes only", () => {
@@ -67,6 +67,13 @@ describe("a pod whose run a restart cut off", () => {
     expect(shownLifecycleState({ lifecycleState: "error", latestRun: settled })).toBe(
       "interrupted",
     );
+  });
+
+  it("names a paused first run paused, not failed", () => {
+    const paused = { ...run, status: "cancelled" } as const;
+    const pod = { lifecycleState: "error", sourceCount: 1, latestRun: paused } as const;
+    expect(shownLifecycleState(pod)).toBe("paused");
+    expect(badgeState("paused")).toBe("draft");
   });
 
   it("keeps the processing name while a run works on it", () => {

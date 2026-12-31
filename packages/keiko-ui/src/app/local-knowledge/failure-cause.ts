@@ -62,9 +62,16 @@ export function runWasInterrupted(
   );
 }
 
-/** A badge has no own tone for an interrupted pod: it is amber, like one that needs processing. */
-export function badgeState<State extends string>(state: State): State | "stale" {
-  return state === "interrupted" ? "stale" : state;
+/** How a pod is named when its newest run says more than its lifecycle. */
+export type RunNamedState = "interrupted" | "paused";
+
+/**
+ * A badge has no own tone for these: an interrupted pod is amber, like one that needs processing,
+ * and a paused one is neutral, like a draft.
+ */
+export function badgeState<State extends string>(state: State): State | "stale" | "draft" {
+  if (state === "interrupted") return "stale";
+  return state === "paused" ? "draft" : state;
 }
 
 /** A ready pod that answers nothing: left behind by a model change, or with nothing in it. */
@@ -76,11 +83,27 @@ function cannotAnswer(capsule: Parameters<typeof shownLifecycleState>[0]): boole
   );
 }
 
+/** What the newest run says beyond the lifecycle; neither case is a failure, so never red. */
+function runNamedState({
+  lifecycleState,
+  latestRun,
+  sourceCount,
+}: Parameters<typeof shownLifecycleState>[0]): RunNamedState | undefined {
+  if (lifecycleState !== "indexing" && lifecycleState !== "error") return undefined;
+  // A cut-off run that cannot be continued settles the pod as an error.
+  if (runWasInterrupted(latestRun)) return "interrupted";
+  // A first run a person paused has nothing to search yet, which the server records as an error.
+  if (lifecycleState === "error" && latestRun?.status === "cancelled" && sourceCount !== 0)
+    return "paused";
+  return undefined;
+}
+
 /**
  * The lifecycle state a pod is named with. The server marks a pod whose run ended on a changed
  * search model as an error; for a person it needs processing, and no surface may call it failed. A
  * ready pod that was left behind by a change of the search model needs processing as well. A pod
- * whose run a restart cut off is not being processed and has not failed: it is interrupted.
+ * whose run a restart cut off is not being processed and has not failed: it is interrupted. One a
+ * person paused is paused.
  */
 export function shownLifecycleState<State extends string>(capsule: {
   readonly lifecycleState: State;
@@ -92,11 +115,10 @@ export function shownLifecycleState<State extends string>(capsule: {
         readonly embeddingCompatibilityStatus?: string | undefined;
       }
     | undefined;
-}): State | "stale" | "interrupted" {
+}): State | "stale" | RunNamedState {
   const { lifecycleState, latestRun } = capsule;
-  // A cut-off run that cannot be continued settles the pod as an error: not a failure, never red.
-  if ((lifecycleState === "indexing" || lifecycleState === "error") && runWasInterrupted(latestRun))
-    return "interrupted";
+  const named = runNamedState(capsule);
+  if (named !== undefined) return named;
   if (lifecycleState === "ready" && cannotAnswer(capsule)) return "stale";
   return lifecycleState === "error" && stoppedByChangedModel(latestRun) ? "stale" : lifecycleState;
 }

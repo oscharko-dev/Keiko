@@ -66,6 +66,7 @@ import {
   searchModelBeingChanged,
   shownLifecycleState,
   badgeState,
+  type RunNamedState,
   type FailureCause,
 } from "../failure-cause";
 import {
@@ -537,9 +538,11 @@ function failedSkippedLabel(data: CapsuleDetailData, t: I18nTranslate): string {
     : t("localKnowledge.detail.index.failedSkipped", { failed, skipped });
 }
 
-// The reasons below the status know no interrupted pod: it reads as one that is being processed.
-function staleReasonState(state: CapsuleLifecycleState | "interrupted"): CapsuleLifecycleState {
-  return state === "interrupted" ? "indexing" : state;
+// The reasons below the status know lifecycle states only: an interrupted pod reads as one that is
+// being processed, and a paused one as the error the server recorded for it.
+function staleReasonState(state: CapsuleLifecycleState | RunNamedState): CapsuleLifecycleState {
+  if (state === "interrupted") return "indexing";
+  return state === "paused" ? "error" : state;
 }
 
 function indexedDocumentsTone(data: CapsuleDetailData): StatusTone {

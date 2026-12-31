@@ -1,5 +1,6 @@
 // Issue #197 — shared types for the connector graph surface.
 
+import type { RunNamedState } from "./failure-cause";
 import type {
   KnowledgeCapsuleId,
   CapsuleLifecycleState,
@@ -87,10 +88,11 @@ export interface ConnectorGraphState {
 
 // Catalog keys of the lifecycle badges, translated where they render.
 export const STATUS_LABEL_KEYS: Record<
-  CapsuleLifecycleState | "interrupted",
+  CapsuleLifecycleState | RunNamedState,
   LocalKnowledgeMessageKey
 > = {
   interrupted: "localKnowledge.pod.state.interrupted",
+  paused: "localKnowledge.pod.state.paused",
   draft: "localKnowledge.state.draft",
   indexing: "localKnowledge.state.indexing",
   ready: "localKnowledge.state.ready",

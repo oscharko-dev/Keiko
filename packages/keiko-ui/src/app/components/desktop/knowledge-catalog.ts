@@ -32,7 +32,11 @@ import {
   useCodingAppSessionRedemptions,
 } from "@/lib/coding-app-session-client";
 import { bffRequestErrorKind } from "@/lib/http";
-import { onEarlierSearchModel, shownLifecycleState } from "@/app/local-knowledge/failure-cause";
+import {
+  onEarlierSearchModel,
+  type RunNamedState,
+  shownLifecycleState,
+} from "@/app/local-knowledge/failure-cause";
 
 import {
   capsulesForKnowledgePodUi,
@@ -409,11 +413,12 @@ export function modelMayReadKnowledgePod(entry: CapsuleListEntry | CapsuleSetLis
 
 // A ready pod is named bare, so it has no state label.
 const CAPSULE_STATE_LABEL_KEYS: Readonly<
-  Record<Exclude<CapsuleLifecycleState, "ready"> | "interrupted", MessageKey>
+  Record<Exclude<CapsuleLifecycleState, "ready"> | RunNamedState, MessageKey>
 > = {
   draft: "chat.grounding.state.draft",
   indexing: "chat.grounding.state.indexing",
   interrupted: "chat.grounding.state.interrupted",
+  paused: "chat.grounding.state.paused",
   stale: "chat.grounding.state.stale",
   deleting: "chat.grounding.state.deleting",
   error: "chat.grounding.state.error",
