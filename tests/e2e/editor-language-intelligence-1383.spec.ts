@@ -338,7 +338,7 @@ async function attemptUnavailableFormat(page: Page, workspace: Locator): Promise
 
 async function assertAvailableStatus(workspace: Locator): Promise<void> {
   const statusBar = workspace.locator(EDITOR_SELECTORS.statusBar).first();
-  await expect(statusBar).toHaveAttribute("role", "group");
+  await expect(statusBar).toHaveRole("group");
   await expect(statusBar).toHaveAttribute("aria-label", "Editor status");
   await expect(statusField(workspace, "language")).toHaveText("TypeScript");
   await expect(statusField(workspace, "language")).toHaveAttribute(
