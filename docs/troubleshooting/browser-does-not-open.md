@@ -20,7 +20,10 @@ Keiko hands its sign-in link to the browser through a program of the operating s
 on macOS, Windows PowerShell on Windows, `xdg-open` or the browser itself on Linux. Keiko never
 places the link in that program's arguments. Application control on a managed computer can refuse that
 program. On macOS Keiko then makes one further attempt with a one-time local page opened by
-`/usr/bin/open`; a browser policy that blocks `file:` pages refuses that attempt too. See
+`/usr/bin/open`; a browser policy that blocks `file:` pages refuses that attempt too. On Linux the
+one-time local page is the only way, so Keiko cannot open a browser that refuses `file:` pages by
+policy, or one that is packaged without access to hidden folders. Make another browser the default
+on such a computer. See
 [ADR-0141](../adr/ADR-0141-authenticated-local-app-session-channel.md), Opener delivery.
 
 **Diagnostic Steps**
