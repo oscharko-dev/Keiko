@@ -1534,6 +1534,7 @@ describe("isClientGitRetryAttemptIngestRequest", () => {
       "history-read": true,
       "diff-read": true,
       "blame-read": true,
+      "commit-preview": true,
     };
     for (const operation of Object.keys(retriable)) {
       expect(isClientGitRetryAttemptIngestRequest({ ...attemptRequest(), operation })).toBe(true);

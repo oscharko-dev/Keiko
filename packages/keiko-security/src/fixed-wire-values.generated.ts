@@ -2579,6 +2579,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "commentId",
   "commit",
   "commit-or-stash-required",
+  "commit-preview",
   "commit-protected-branch",
   "commit-rejected",
   "commit-result",

@@ -8033,6 +8033,7 @@ describe("GitClientWindow — commit composer (Issue #1575)", () => {
       .mockRejectedValueOnce(new Error("preview route unavailable"))
       .mockReturnValueOnce(pending);
     const client = makeClient({ getStatus: vi.fn(async () => makeStatusRich()), commitPreview });
+    const settlements = captureRetrySettlements();
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
 
     const retry = await screen.findByRole("button", { name: "Retry preview" });
@@ -8047,6 +8048,13 @@ describe("GitClientWindow — commit composer (Issue #1575)", () => {
       finishRetry(makeCommitPreview());
     });
     expect(retry).not.toBeInTheDocument();
+    expect(settlements()).toEqual([
+      {
+        kind: "other",
+        correlationId: expect.any(String),
+        gitClientOperation: { operation: "commit-preview", outcome: "retry-recovered" },
+      },
+    ]);
   });
 
   it("keeps Retry preview focused when a newer preview replaces the repeated one", async () => {

@@ -8897,6 +8897,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "history-read",
           "diff-read",
           "blame-read",
+          "commit-preview",
         ],
       },
       gitClientOperationOutcome: {
@@ -9325,6 +9326,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "history-read",
           "diff-read",
           "blame-read",
+          "commit-preview",
           "repository-clone",
           "repository-register",
         ],
@@ -9370,6 +9372,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "history-read",
           "diff-read",
           "blame-read",
+          "commit-preview",
         ],
       },
       outcome: {

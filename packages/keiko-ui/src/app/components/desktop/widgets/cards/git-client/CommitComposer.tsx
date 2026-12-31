@@ -74,6 +74,8 @@ interface CommitComposerProps {
   readonly previewRevision: number;
   readonly layout?: CommitComposerLayout | undefined;
   readonly onPreview: (messageDraft: string) => void;
+  /** The person asked for a failed preview again. */
+  readonly onRetryPreview: (messageDraft: string) => void;
   readonly draftController: CommitDraftController;
   readonly onCommit: (message: string) => void;
   readonly onCreateBranch?: ((trigger: HTMLButtonElement) => void) | undefined;
@@ -1474,7 +1476,7 @@ function CommitComposerContents({
         branchName={props.branchName}
         outcome={props.outcome}
         error={props.error}
-        onRetryPreview={() => props.onPreview(controller.state.message)}
+        onRetryPreview={() => props.onRetryPreview(controller.state.message)}
         t={t}
       />
     </>

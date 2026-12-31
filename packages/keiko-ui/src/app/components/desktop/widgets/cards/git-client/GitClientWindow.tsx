@@ -3243,12 +3243,15 @@ export function GitClientWindow({
     [resizeSidebar, sidebarWidth],
   );
   const previewCommitDraft = useCallback(
-    (messageDraft: string): void => {
+    (messageDraft: string, retried?: GitReadRetryReport): void => {
       if (hasActiveConflicts) return;
-      runCommitPreview(messageDraft, commitPreviewRevision);
+      runCommitPreview(messageDraft, commitPreviewRevision, retried);
     },
     [commitPreviewRevision, hasActiveConflicts, runCommitPreview],
   );
+  const retryCommitPreview = (messageDraft: string): void => {
+    if (!hasActiveConflicts) previewCommitDraft(messageDraft, beginGitReadRetry("commit-preview"));
+  };
   const remoteMissing = hasNoRemote(activeSummary, activeRemotes);
   useLayoutEffect((): void => {
     remoteMissingRef.current = remoteMissing;
@@ -3274,6 +3277,7 @@ export function GitClientWindow({
       draftController={draftController}
       layout={composerLayout}
       onPreview={previewCommitDraft}
+      onRetryPreview={retryCommitPreview}
       onCommit={commitChanges}
       onCreateBranch={unlessOperationIn(activeStatus, openNewBranchDialog)}
       operationInProgress={activeStatus?.operationInProgress}
