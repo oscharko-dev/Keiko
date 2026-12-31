@@ -2194,6 +2194,8 @@ export interface FileWriteTestControl {
 // writeResolvedFilesContent stays within its function-length bound.
 async function verifyThenWrite(args: {
   readonly target: ResolvedTarget;
+  /** The byte order mark the file starts with, or nothing. */
+  readonly mark: string;
   readonly content: string;
   readonly expectedModifiedAt?: number | undefined;
   readonly baseVersion?: EditorDocumentVersion | undefined;
@@ -2238,8 +2240,17 @@ async function verifyThenWrite(args: {
   }
   return {
     localHistoryProtection: protection,
-    updatedStats: await writeExistingResolvedFile(args.target, args.content),
+    updatedStats: await writeExistingResolvedFile(args.target, args.mark + args.content),
   };
+}
+
+// The byte order mark is the file's encoding signature, not text: reading strips it, so the person
+// never sees it and cannot mean to remove it. A save keeps the mark the file has, as a patch does.
+const BYTE_ORDER_MARK = "\uFEFF";
+const BYTE_ORDER_MARK_BYTES = Buffer.from(BYTE_ORDER_MARK, "utf8");
+function byteOrderMarkToKeep(current: Buffer, content: string): string {
+  const marked = current.subarray(0, BYTE_ORDER_MARK_BYTES.length).equals(BYTE_ORDER_MARK_BYTES);
+  return marked && !content.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : "";
 }
 
 async function writeResolvedFilesContent(args: {
@@ -2268,7 +2279,8 @@ async function writeResolvedFilesContent(args: {
   ) {
     throw new FilesError(400, "UNSUPPORTED_FILE", "This file cannot be edited in the workspace.");
   }
-  if (Buffer.byteLength(args.content, "utf8") > MAX_TEXT_PREVIEW_BYTES) {
+  const mark = byteOrderMarkToKeep(prefix.buffer, args.content);
+  if (Buffer.byteLength(mark + args.content, "utf8") > MAX_TEXT_PREVIEW_BYTES) {
     throw new FilesError(
       413,
       "FILE_TOO_LARGE",
@@ -2286,7 +2298,10 @@ async function writeResolvedFilesContent(args: {
   // so the person's edit is the newer one (`nativeWriteGate.ts`).
   const { localHistoryProtection, updatedStats } = await runHumanWriteOrBusy(
     args.target.realRoot,
-    () => fileWriteMutex.runExclusive(fileWriteKeys(args.target.path), () => verifyThenWrite(args)),
+    () =>
+      fileWriteMutex.runExclusive(fileWriteKeys(args.target.path), () =>
+        verifyThenWrite({ ...args, mark }),
+      ),
     args.correlationId,
   );
   return {
