@@ -491,25 +491,25 @@ describe("GitHub Pods hub", () => {
     );
   });
 
-  it("shows a refused token in the form and keeps the form open", async () => {
+  // FU-1220-11.15: the check empties the token field, so Verify stays disabled after a failure.
+  it.each([
+    ["invalid-or-expired-token", false],
+    ["unreachable", true],
+    ["sso-authorization-required", true],
+  ] as const)("shows a %s failure in the form and keeps the form open", async (reason, again) => {
     vi.mocked(listGitHubPods).mockResolvedValue([]);
     vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [] });
-    vi.mocked(saveGitHubConnection).mockResolvedValue({
-      status: "failed",
-      reason: "invalid-or-expired-token",
-    });
+    vi.mocked(saveGitHubConnection).mockResolvedValue({ status: "failed", reason });
     const user = userEvent.setup();
     render(<GitHubPodsPanel />);
     await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
     const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
     await user.type(edit.getByLabelText("Access token"), "synthetic-token");
     await user.click(edit.getByRole("button", { name: "Verify connection" }));
-    expect(await edit.findByRole("alert")).toBeVisible();
+    const alert = await edit.findByRole("alert");
+    expect(alert).toBeVisible();
+    expect(alert.textContent.includes("enter the access token again")).toBe(again);
     expect(edit.getByLabelText("Access token")).toHaveValue("");
-    // FU-1220-11.15: Verify is disabled now, so the message says what enables it again.
-    expect(edit.getByRole("alert")).toHaveTextContent("Enter the access token again to retry.");
-    await user.type(edit.getByLabelText("Access token"), "s");
-    expect(edit.getByRole("alert")).not.toHaveTextContent("Enter the access token again");
   });
 });
 

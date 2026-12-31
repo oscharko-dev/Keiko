@@ -428,6 +428,16 @@ function ScopeFields({
   );
 }
 
+// The other failures already ask for another token, another step or a new form.
+const ASKS_SOMETHING_ELSE: ReadonlySet<string> = new Set([
+  "request",
+  "storage",
+  "authorization-changed",
+  "connection-changed",
+  "invalid-arguments",
+  "invalid-or-expired-token",
+]);
+
 function PodSaveProblem({
   problem,
   tokenCleared = false,
@@ -442,7 +452,9 @@ function PodSaveProblem({
       : githubFailureMessage(settings, problem, locale);
   return (
     <ConnectorMessage tone="danger">
-      {tokenCleared ? `${reason} ${t("githubPods.tokenAgain")}` : reason}
+      {tokenCleared && !ASKS_SOMETHING_ELSE.has(problem === "request" ? problem : problem.reason)
+        ? `${reason} ${t("githubPods.tokenAgain")}`
+        : reason}
     </ConnectorMessage>
   );
 }
@@ -598,7 +610,7 @@ function PodEditorForm(props: EditorProps): ReactNode {
       )}
       <PodSaveProblem
         problem={draft === undefined ? editor.problem : draft.problem}
-        tokenCleared={draft !== undefined && draft.token === ""}
+        tokenCleared={draft !== undefined}
       />
       <PodEditorActions pod={pod} editor={editor} draft={draft} onClose={onClose} />
     </form>

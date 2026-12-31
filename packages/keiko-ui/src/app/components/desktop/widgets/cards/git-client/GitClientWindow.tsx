@@ -1092,6 +1092,21 @@ const UNFILTERED_STATUS_READ: GitReadSpec<GitRepositoryStatusResponse> = {
 };
 
 /** Keiko's own files stay out of the changes until the person asks, per repository and per visit. */
+// Adding a remote changes no `git status`, so nothing else re-reads it: while none is known, the
+// person's return to the window does (FU-1220-11.14).
+function useRemoteRecheck(): {
+  readonly revision: number;
+  readonly missingRef: RefObject<boolean>;
+  readonly onReturn: () => void;
+} {
+  const [revision, setRevision] = useState(0);
+  const missingRef = useRef(false);
+  const onReturn = useCallback((): void => {
+    if (missingRef.current) setRevision((value): number => value + 1);
+  }, []);
+  return { revision, missingRef, onReturn };
+}
+
 function useKeikoFileReveal(selectedPath: string | null): {
   readonly hideKeikoFiles: boolean;
   readonly statusSpec: GitReadSpec<GitRepositoryStatusResponse>;
@@ -2070,10 +2085,15 @@ export function GitClientWindow({
   // switching and New branch with no explanation and no retry.
   const branchesRead = useGitRead({ ...readInput, spec: BRANCHES_READ });
   // The repository summary carries upstream/ahead/behind/remotes for the #1576 sync control.
-  const summaryRead = useGitRead({ ...readInput, spec: SUMMARY_READ });
+  const remoteRecheck = useRemoteRecheck();
+  const remoteReadInput = {
+    ...readInput,
+    statusRevision: readInput.statusRevision + remoteRecheck.revision,
+  };
+  const summaryRead = useGitRead({ ...remoteReadInput, spec: SUMMARY_READ });
   // Dedicated remotes data may contain provider URLs for safe owner/repo inference. The compact
   // summary remains alias-only so sync state never needs URL metadata.
-  const remotesRead = useGitRead({ ...readInput, spec: REMOTES_READ });
+  const remotesRead = useGitRead({ ...remoteReadInput, spec: REMOTES_READ });
   const projectKey = selectedPath ?? "";
   const {
     mutationRepositoryRoot,
@@ -2431,6 +2451,7 @@ export function GitClientWindow({
     shownStatusRef.current = statusRead.projectKey === selectedPath ? statusRead.response : null;
     windowBusyRef.current = windowBusy;
   }, [selectedPath, statusRead.projectKey, statusRead.response, windowBusy]);
+  const { onReturn: onReturnWithoutRemote, missingRef: remoteMissingRef } = remoteRecheck;
   const ambientRefresh = useMemo(
     (): AmbientRefresh => ({
       // No probe or focus check runs while a read or a mutation is in flight.
@@ -2442,6 +2463,7 @@ export function GitClientWindow({
       // file that was already unstaged and changed again keeps its path, status and counters.
       refreshDiff: (): void => {
         setDiffRevision((revision): number => revision + 1);
+        onReturnWithoutRemote();
       },
       // A minimized window stays mounted under a hidden ancestor while the document is visible.
       isPaused: (): boolean => workspaceRef.current?.checkVisibility?.() === false,
@@ -2476,7 +2498,7 @@ export function GitClientWindow({
         return changed;
       },
     }),
-    [client, selectedPath, hideKeikoFiles],
+    [client, selectedPath, hideKeikoFiles, onReturnWithoutRemote],
   );
   useRepositoryStatusRefresh(selectedPath, mutationRepositoryRoot, refreshStatus, ambientRefresh);
 
@@ -3198,6 +3220,14 @@ export function GitClientWindow({
     },
     [commitPreviewRevision, hasActiveConflicts, runCommitPreview],
   );
+  // Only where neither read names a remote: a single one is enough to leave the way open.
+  const remoteMissing =
+    activeSummary?.available === true &&
+    activeSummary.remotes.length === 0 &&
+    activeRemotes.length === 0;
+  useLayoutEffect((): void => {
+    remoteMissingRef.current = remoteMissing;
+  }, [remoteMissing, remoteMissingRef]);
   const commitComposer = (
     <CommitComposer
       draftNotice={commitDraftNotice}
@@ -3224,12 +3254,7 @@ export function GitClientWindow({
       operationInProgress={activeStatus?.operationInProgress}
       onCreatePullRequest={() => openRightPane("pull-request")}
       onMerge={() => openRightPane("merge")}
-      // Only where neither read names a remote: a single one is enough to leave the way open.
-      remoteMissing={
-        activeSummary?.available === true &&
-        activeSummary.remotes.length === 0 &&
-        activeRemotes.length === 0
-      }
+      remoteMissing={remoteMissing}
     />
   );
 
