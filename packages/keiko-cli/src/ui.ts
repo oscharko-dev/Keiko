@@ -56,7 +56,7 @@ import {
   writeInstallLayoutOverrideEvidence,
   writeInstallLayoutOverrideEvidenceWithFactory,
 } from "./install-layout.js";
-import { launcherSecretFilePath } from "./launcher-secret-file.js";
+import { launcherSecretFilePath } from "./launcher-handoff-file.js";
 // GEN-PERF-CLI-001 — the server module graph (routes, local-knowledge/sqlite wiring,
 // ws, …) loads on FIRST USE, not when this module is parsed. The CLI barrel evaluates
 // ui.ts on every `keiko` invocation, and this one eager import accounted for most of

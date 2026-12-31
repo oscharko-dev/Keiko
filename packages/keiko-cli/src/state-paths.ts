@@ -63,7 +63,7 @@ import {
   BROWSER_HANDOFF_DIRECTORY_NAME,
   isBrowserHandoffPageName,
 } from "@oscharko-dev/keiko-security";
-import { isLauncherSecretFileName } from "./launcher-secret-file.js";
+import { isLauncherSecretFileName } from "./launcher-handoff-file.js";
 import { isSafeArtifactStageFileName } from "@oscharko-dev/keiko-security/fs-hardening";
 import {
   assertRealpathContained,
@@ -999,7 +999,7 @@ export function classifyPid(
 //     ui.pid, ui.log, ui.shutdown           lifecycle.ts
 //     ui.starting, ui.browser-open          ui-startup-progress.ts, state-paths.ts (start records)
 //     operator-capability-<port>.json       keiko-server  operator-capability.ts
-//     launcher-secret-<launchId>            launcher-secret-file.ts
+//     launcher-secret-<launchId>            launcher-handoff-file.ts
 //     browser-handoff/handoff-<hex>.html    keiko-security browser-handoff-page.ts (also below ui/)
 //     launcher-state.json                   launcher-state.ts
 //     portable-install-state.json           portable.ts
