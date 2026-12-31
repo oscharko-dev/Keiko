@@ -133,7 +133,13 @@ function draftQueryMatcher(jql: string): (issue: StoredIssue) => boolean {
     return (issue) =>
       Array.isArray(issue.fields.labels) && issue.fields.labels.some((label) => labels.has(label));
   const phrase = /summary ~ "\\"(.*)\\""/u.exec(jql)?.[1]?.replace(/\\(["\\])/gu, "$1");
-  return (issue) => phrase !== undefined && String(issue.fields.summary).includes(phrase);
+  if (phrase !== undefined) return (issue) => String(issue.fields.summary).includes(phrase);
+  // Without quotes Jira's text match finds every word, wherever it stands.
+  const words = /summary ~ "([^\\"]+)"$/u.exec(jql)?.[1]?.split(" ") ?? [];
+  return (issue) => {
+    const summary = String(issue.fields.summary).toLowerCase();
+    return words.length > 0 && words.every((word) => summary.includes(word));
+  };
 }
 
 export function matchesDraftQuery(issue: StoredIssue, jql: string): boolean {

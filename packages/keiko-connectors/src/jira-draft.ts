@@ -13,6 +13,7 @@ import {
   type AtlassianConnectorWriteFailureReason,
   type JiraFieldMetadata,
   type JiraMutationAttempt,
+  JIRA_REQUIREMENT_LABEL_PREFIX,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
@@ -27,6 +28,7 @@ import {
   type JiraTraceRequest,
   type JiraTraceSource,
   type JiraTraceSourceComparison,
+  isGeneratedRequirementId,
 } from "./jira-requirement-trace.js";
 import { compareByCodeUnit } from "./adf-to-text.js";
 import { asArray, asRecord } from "./atlassian-sync-classify.js";
@@ -1612,8 +1614,61 @@ function ambiguousMatches(
   );
 }
 
+// A generated reference as a model may quote it in a summary: document scope, id and criterion.
+const QUOTED_REFERENCE = /(?:[0-9a-f]{1,64}:)?DRV-[A-P]{8}(?:[#/]AC\d{1,3})?/gu;
+
+/** The words of a summary without any generated reference, for comparison and Jira's text match. */
+function summaryWords(fields: Readonly<Record<string, unknown>>): string {
+  const bare = normalizedSummary(fields).replace(QUOTED_REFERENCE, " ").toLowerCase();
+  return (bare.match(/[\p{L}\p{N}]+/gu) ?? []).join(" ");
+}
+
+/** Whether a rename of the item's requirement ids could hide an issue it already has. */
+function idsMayBeRenamed(item: SearchItem): boolean {
+  const summary = normalizedSummary(item.fields);
+  if (summary.search(QUOTED_REFERENCE) >= 0) return true;
+  return [...(item.source ?? unresolvedSource(item)).requirements].some((label) =>
+    isGeneratedRequirementId(label.slice(JIRA_REQUIREMENT_LABEL_PREFIX.length)),
+  );
+}
+
+/** Another requirement of the very same document is other work, however alike it is titled. */
+function otherRequirementOfSameDocument(candidate: Candidate, item: SearchItem): boolean {
+  const theirs = jiraTraceSource(candidate.fields.description, candidate.fields.labels).documents;
+  const ours = (item.source ?? unresolvedSource(item)).documents;
+  return theirs.size > 0 && theirs.size === ours.size && [...theirs].every((doc) => ours.has(doc));
+}
+
+/**
+ * A generated id changes when its Pod is added again, and with it every label the identity search
+ * reads. So before such an item is created, the titles are compared without the ids. A title alone
+ * proves nothing either way: a hit, like a search that cannot be completed, goes to the person.
+ */
+async function sameTitledIssue(
+  request: JiraMutationRequest,
+  item: SearchItem,
+  assigned: ReadonlySet<string>,
+): Promise<JiraDraftReconciliation | undefined> {
+  const words = summaryWords(item.fields);
+  if (words === "" || !idsMayBeRenamed(item)) return undefined;
+  const base = new URLSearchParams({
+    jql: `project = ${item.projectId} AND issuetype = ${item.issueTypeId} AND summary ~ ${jqlString(words)}`,
+    fields: ["summary", "description", "labels", ...item.parentFields].join(","),
+    maxResults: String(JIRA_DRAFT_SEARCH_PAGE_SIZE),
+  });
+  const found = await collectCandidates({ request, base, parentFields: item.parentFields }, 0, []);
+  if (!found.ok) return identityConflict([]);
+  const hits = found.candidates.filter(
+    (issue) =>
+      !assigned.has(issue.key) &&
+      summaryWords(issue.fields) === words &&
+      !otherRequirementOfSameDocument(issue, item),
+  );
+  return hits.length === 0 ? undefined : identityConflict(hits);
+}
+
 /** Find exactly one matching issue before a draft, single or bulk create or recovery. */
-export async function reconcileJiraDraftItem(
+async function reconcileByIdentity(
   request: JiraMutationRequest,
   draft: JiraDraftItem,
   metadata: readonly JiraFieldMetadata[],
@@ -1646,6 +1701,21 @@ export async function reconcileJiraDraftItem(
   )
     return reconcileCandidates(matches, item, parentKey, true);
   return recoverSelection({ request, item, parentKey, keys, assigned }, matches);
+}
+
+/** The identity search, and behind an absence the comparison of titles without generated ids. */
+export async function reconcileJiraDraftItem(
+  request: JiraMutationRequest,
+  draft: JiraDraftItem,
+  metadata: readonly JiraFieldMetadata[],
+  parentKey: string | undefined,
+  keys: ReadonlyMap<string, string> = new Map(),
+  mode: "approval" | "settled" | JiraDraftSettlement = "approval",
+): Promise<JiraDraftReconciliation> {
+  const known = await reconcileByIdentity(request, draft, metadata, parentKey, keys, mode);
+  if (known.kind !== "absent" || mode !== "approval") return known;
+  const item = searchItem(draft, metadata);
+  return (await sameTitledIssue(request, item, new Set(keys.values()))) ?? known;
 }
 
 async function searchBySummary(

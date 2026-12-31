@@ -1822,6 +1822,94 @@ describe("a draft item's identity binds its relation scope", () => {
       },
     );
 
+    // Rest of FU-1222-12.2: the model may quote the generated id in the summary it writes. The
+    // first issue carries today's identity marker, so this also covers issues created before a fix.
+    it.each([true, false])(
+      "never creates a second issue when the summary quotes an id a re-added Pod renamed (labels: %s)",
+      async (labels) => {
+        const jira = syntheticJira({ labels, description: true });
+        const run = (id: string, document: string, revision: string): ReturnType<typeof runItem> =>
+          runItem(
+            jira,
+            draft([{ ...story("a", id), fields: { summary: `Export the report (${id})` } }]),
+            0,
+            new Map(),
+            tracedTo(id, revision, document),
+          );
+        await run("DRV-ABCDEFGH", "0123abcd", "0f0f0f0f0f0f");
+        expect(await run("DRV-IJKLMNOP", "feedbeef", "111111111111")).toMatchObject({
+          ok: false,
+          reason: "conflict",
+        });
+        expect(writes(jira)).toBe(1);
+      },
+    );
+
+    // Equal titles are legitimate: another requirement of the same document is other work.
+    it.each([true, false])(
+      "creates two equally titled requirements of one document (labels: %s)",
+      async (labels) => {
+        const jira = syntheticJira({ labels, description: true });
+        const run = (id: string, revision: string): ReturnType<typeof runItem> =>
+          runItem(
+            jira,
+            draft([{ ...story("a", id), fields: { summary: `Export the report (${id})` } }]),
+            0,
+            new Map(),
+            tracedTo(id, revision),
+          );
+        await run("DRV-ABCDEFGH", "0f0f0f0f0f0f");
+        expect(await run("DRV-IJKLMNOP", "111111111111")).toMatchObject({ ok: true });
+        expect(writes(jira)).toBe(2);
+      },
+    );
+
+    it("asks about an earlier issue titled without the generated id, naming it", async () => {
+      const jira = syntheticJira({ labels: true, description: true });
+      const run = (summary: string, id: string, document: string): ReturnType<typeof runItem> =>
+        runItem(
+          jira,
+          draft([{ ...story("a", id), fields: { summary } }]),
+          0,
+          new Map(),
+          tracedTo(id, "0f0f0f0f0f0f", document),
+        );
+      await run("Export the report", "DRV-ABCDEFGH", "0123abcd");
+      expect(
+        await run("Export the report (DRV-IJKLMNOP)", "DRV-IJKLMNOP", "feedbeef"),
+      ).toMatchObject({
+        ok: false,
+        reason: "conflict",
+        detail: { needsPerson: true, identityConflict: { issueKeys: ["SYN-1"] } },
+      });
+      expect(writes(jira)).toBe(1);
+    });
+
+    it.each([403, 500])("creates nothing when the title search answers %s", async (status) => {
+      const jira = syntheticJira({ labels: true, description: true });
+      const answer = jira.http.getMockImplementation();
+      jira.http.mockImplementation((request) =>
+        // Only the word search fails; the quoted phrase searches before it still answer.
+        /summary ~ "[^\\]/u.test(new URL(request.url).searchParams.get("jql") ?? "")
+          ? Promise.resolve(response({}, status))
+          : (answer?.(request) ?? Promise.resolve(response({}))),
+      );
+      expect(
+        await runItem(
+          jira,
+          draft([story("a", "DRV-ABCDEFGH")]),
+          0,
+          new Map(),
+          tracedTo("DRV-ABCDEFGH"),
+        ),
+      ).toMatchObject({
+        ok: false,
+        reason: "conflict",
+        detail: { needsPerson: true, identityConflict: { issueKeys: [] } },
+      });
+      expect(writes(jira)).toBe(0);
+    });
+
     it("lets a single create of another requirement pass, and refuses one of the same", async () => {
       const jira = syntheticJira({ labels: true, description: true });
       await runItem(jira, draft([story("a", "REQ-1")]), 0, new Map(), tracedTo("REQ-1"));
