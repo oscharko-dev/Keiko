@@ -143,16 +143,18 @@ export function hasRefusedModelFile(): boolean {
  * overwrites or deletes. A refused file is moved aside under a new name, bytes and permissions
  * unchanged. A rename that fails stops the write.
  */
-export function setRefusedModelFileAside(path: string, maxBytes: number): boolean {
+export function setRefusedModelFileAside(
+  path: string,
+  maxBytes: number,
+  reportUnreadable: (error: unknown) => void,
+): boolean {
   try {
     readModelMemoryFile(path, maxBytes, "request");
     return false;
   } catch (error) {
-    // Refused now or earlier in this process. A file merely held by another program is written as
-    // before; `readModelMemoryFile` counts one it may not open as refused.
-    const refused =
-      error instanceof OwnerPrivateFileRefused && error.reason === "not-owner-private";
-    if (!refused && !refusedModelFiles.has(path)) return false;
+    reportUnreadable(error);
+    // Refused now or earlier in this process; a file merely held by another program is not.
+    if (!refusedModelFiles.has(path)) return false;
   }
   renameSync(path, `${path}.refused-${String(Date.now())}-${randomBytes(4).toString("hex")}`);
   refusedModelFiles.delete(path);

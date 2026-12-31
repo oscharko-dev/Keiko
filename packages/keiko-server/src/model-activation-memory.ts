@@ -844,7 +844,10 @@ class FileModelActivationMemory implements ModelActivationMemory {
   }
 
   private setAside(correlationId: string): void {
-    if (setRefusedModelFileAside(this.options.path, MAX_FILE_BYTES))
+    const reportUnreadable = (error: unknown): void => {
+      reportActivationFailure(this.options, "gateway.activation.restore", error, correlationId);
+    };
+    if (setRefusedModelFileAside(this.options.path, MAX_FILE_BYTES, reportUnreadable))
       this.logChange("set-aside", undefined, 1, correlationId, undefined, "unknown");
   }
 

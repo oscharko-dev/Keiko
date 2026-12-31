@@ -281,7 +281,9 @@ function saveChoice(
   if (!configuredModelIds.includes(modelId)) return { outcome: "not-configured", setAside: false };
   let setAside = false;
   try {
-    setAside = setRefusedModelFileAside(options.path, MAX_FILE_BYTES);
+    setAside = setRefusedModelFileAside(options.path, MAX_FILE_BYTES, (error) => {
+      reportChoiceFailure(options, "gateway.model-choice.read", error, correlationId);
+    });
     savePrivateJson(options.path, {
       schemaVersion: SCHEMA_VERSION,
       installationDigest: installationDigest(options.installationId),
