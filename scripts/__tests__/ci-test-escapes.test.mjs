@@ -308,6 +308,26 @@ describe("CI test escape report and green receipts", () => {
     expect(() => reportEscapes(directory, env)).toThrow("Invalid skipped-test evidence");
   });
 
+  it.each([
+    [Object.assign(new Error("Command failed: gh api\n    at x"), { status: 4 }), "exit 4"],
+    [Object.assign(new Error("spawnSync gh ETIMEDOUT"), { code: "ETIMEDOUT" }), "ETIMEDOUT"],
+  ])("ends red with one bounded line when GitHub cannot answer (%#)", (failure, label) => {
+    const env = fixture({ failure: skipped });
+    mockGitHub();
+    shell.exec.mockImplementation((exe) => {
+      if (basename(exe) === "git") return commit;
+      throw failure;
+    });
+    const io = { error: vi.fn() };
+    expect(runReportEscapes(["node", "script", directory], env, io)).toBe(1);
+    expect(io.error).toHaveBeenCalledExactlyOnceWith(
+      `report-ci-test-escapes: FAIL the escape report could not be completed (${label})`,
+    );
+    for (const [exe, , options] of shell.exec.mock.calls) {
+      if (basename(exe) === "gh") expect(options.timeout).toBeGreaterThan(0);
+    }
+  });
+
   it("fails a partial full control and reports the missing inventories", () => {
     const env = fixture();
     mockGitHub();

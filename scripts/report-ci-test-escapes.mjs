@@ -18,6 +18,8 @@ import { permittedDirectoryPath } from "./lib/json-argument.mjs";
 const SHA = /^[a-f0-9]{40}$/u;
 const SKIP_ARTIFACT = "ci-skipped-tests-v1";
 const CONTROL_ARTIFACT = "ci-green-test-control-v1";
+// One stalled GitHub request must not hold an already red run until the job is killed.
+const GH_TIMEOUT_MS = 60_000;
 
 function json(file) {
   return JSON.parse(readFileSync(file, "utf8"));
@@ -103,13 +105,12 @@ function gitAncestor(ancestor, descendant) {
   throw new Error("Cannot verify whether the recorded pull request is in the control tree");
 }
 
+function gh(args, options) {
+  return execFileSync(resolveHostExecutable("gh"), args, { ...options, timeout: GH_TIMEOUT_MS });
+}
+
 function ghJson(...args) {
-  return JSON.parse(
-    execFileSync(resolveHostExecutable("gh"), args, {
-      encoding: "utf8",
-      maxBuffer: 32 * 1024 * 1024,
-    }),
-  );
+  return JSON.parse(gh(args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }));
 }
 
 function retainedArtifacts(repo, name) {
@@ -131,11 +132,9 @@ function retainedArtifacts(repo, name) {
 
 function artifactJson(repo, run, name, filename, scratch) {
   const directory = join(scratch, name, String(run));
-  execFileSync(
-    resolveHostExecutable("gh"),
-    ["run", "download", String(run), "--repo", repo, "--name", name, "--dir", directory],
-    { stdio: "pipe" },
-  );
+  gh(["run", "download", String(run), "--repo", repo, "--name", name, "--dir", directory], {
+    stdio: "pipe",
+  });
   return json(join(directory, filename));
 }
 
@@ -318,7 +317,21 @@ export function runReportEscapes(argv, env, io = console) {
     );
     return 1;
   }
-  return reportEscapes(directory, env);
+  try {
+    return reportEscapes(directory, env);
+  } catch (error) {
+    // The raw error carries the command line and a stack; one bounded line names the class.
+    io.error(
+      `report-ci-test-escapes: FAIL the escape report could not be completed (${failureClass(error)})`,
+    );
+    return 1;
+  }
+}
+
+function failureClass(error) {
+  if (error.code !== undefined) return String(error.code).slice(0, 40);
+  if (Number.isInteger(error.status)) return `exit ${String(error.status)}`;
+  return String(error.message).split("\n")[0].slice(0, 120);
 }
 
 function gitSha(ref) {
