@@ -304,3 +304,55 @@ test("shows the same speed gauge at rest in the Coding Workbench composer", asyn
   await rest.hover();
   await expect(page.getByRole("tooltip")).toBeVisible();
 });
+
+// The gauge is a button that only shows its details. These are the ways to open and close it that
+// hover and focus above do not cover.
+test("closes the gauge details with Escape and keeps the focus on the gauge", async ({
+  page,
+  request,
+}) => {
+  const chat = await openChat(page, request, "Gauge keys");
+  const button = speedButton(chat);
+  const tip = page.getByRole("tooltip");
+  await chat.getByRole("textbox", { name: "Chat message" }).focus();
+  // A real key press, so the browser shows the gauge as keyboard focused.
+  for (let step = 0; step < 30; step += 1) {
+    if (await button.evaluate((node) => node === document.activeElement)) break;
+    await page.keyboard.press("Tab");
+  }
+  await expect(button).toBeFocused();
+  await expect(tip).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tip).toBeHidden();
+  await expect(button).toBeFocused();
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  test("opens the gauge details with a tap and closes them with a second tap", async ({
+    page,
+    request,
+  }) => {
+    const chat = await openChat(page, request, "Gauge touch");
+    const tip = page.getByRole("tooltip");
+    await speedButton(chat).tap();
+    await expect(tip).toBeVisible();
+    await speedButton(chat).tap();
+    await expect(tip).toBeHidden();
+  });
+});
+
+test("keeps the gauge's needle apart from its track in forced colours", async ({
+  page,
+  request,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  const chat = await openChat(page, request, "Gauge forced colours");
+  await expect(speedGauge(chat)).toBeVisible();
+  const [track, , needle] = await speedGauge(chat)
+    .locator("svg path")
+    .evaluateAll((paths) => paths.map((path) => getComputedStyle(path).stroke));
+  expect(needle).not.toBe("none");
+  expect(needle).not.toBe(track);
+});
