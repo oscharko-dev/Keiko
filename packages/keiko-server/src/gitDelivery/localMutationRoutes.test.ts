@@ -55,6 +55,7 @@ import {
 } from "./localMutationRoutes.js";
 import { createInMemoryGitDeliveryApprovalStore } from "./approvalStore.js";
 import type { GitDeliveryExecutionSeams } from "./execution.js";
+import { parseStatus } from "../gitRoutes.js";
 import { permittedGitDeliveryAuthority } from "./runBoundAuthority.test-support.js";
 import {
   deriveManagedWorktreePath,
@@ -1471,5 +1472,66 @@ describe("a branch switch of a checkout a Workbench uses", () => {
     } finally {
       release?.();
     }
+  });
+});
+
+// #3012: the Git window shows a staged rename as one row under its new name. Taking that row back
+// left the old name's deletion staged, and the person's next commit deleted the file.
+describe("taking back a staged rename (real Git)", () => {
+  const UNSTAGE = "/api/git-delivery/staging/unstage";
+  const gitIn = (...args: string[]): string =>
+    execFileSync("git", ["-c", "commit.gpgsign=false", ...args], {
+      cwd: projectId,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Keiko Test",
+        GIT_AUTHOR_EMAIL: "keiko@example.invalid",
+        GIT_COMMITTER_NAME: "Keiko Test",
+        GIT_COMMITTER_EMAIL: "keiko@example.invalid",
+      },
+    });
+
+  it("keeps the file in the next commit and logs how many old names came back", async () => {
+    gitIn("init", "-q", "-b", "main");
+    writeFileSync(join(projectId, "old.txt"), "one\ntwo\nthree\n");
+    writeFileSync(join(projectId, "other.txt"), "other\n");
+    gitIn("add", "-A");
+    gitIn("commit", "-qm", "base");
+    gitIn("mv", "old.txt", "new.txt");
+    const row = parseStatus(
+      gitIn("status", "--porcelain=v1", "-z"),
+      projectId,
+      projectId,
+      "",
+      10,
+      false,
+    ).changes[0];
+    expect(row).toMatchObject({ path: "new.txt", oldPath: "old.txt", staged: true });
+    const events: ServerLogEvent[] = [];
+    const unstage = createGitDeliveryLocalMutationRouteGroup({
+      execution: {
+        policyPacks: { repoPack: ALLOW_LOCAL_PACK },
+        activityLog: { write: (event) => events.push(event) },
+      },
+    }).find((route) => route.pattern === UNSTAGE);
+
+    const res = (await unstage?.handler(
+      ctxFor(UNSTAGE, { schemaVersion: "1", projectId, pathspecs: [row?.path] }),
+      deps(),
+    )) as RouteResult;
+
+    expect(res.body).toMatchObject({ status: "succeeded", actionKind: "unstage" });
+    expect(
+      events.find((event) => event.op === "git.delivery.mutation.completed")?.extra,
+    ).toMatchObject({ actionKind: "unstage", status: "succeeded", renameSourceCount: 1 });
+    writeFileSync(join(projectId, "other.txt"), "edited\n");
+    gitIn("add", "other.txt");
+    gitIn("commit", "-qm", "only the other file");
+    expect(gitIn("ls-tree", "--name-only", "HEAD").trim().split("\n")).toEqual([
+      "old.txt",
+      "other.txt",
+    ]);
+    expect(readFileSync(join(projectId, "new.txt"), "utf8")).toBe("one\ntwo\nthree\n");
   });
 });

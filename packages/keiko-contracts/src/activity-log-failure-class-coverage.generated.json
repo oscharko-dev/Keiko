@@ -41922,6 +41922,12 @@
               "required": false
             },
             {
+              "name": "renameSourceCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "requiredApproverCount",
               "type": "integer",
               "dataClass": "count",

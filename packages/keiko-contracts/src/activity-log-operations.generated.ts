@@ -36093,6 +36093,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      renameSourceCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       startPointKind: {
         type: "string",
         dataClass: "closed-enum",

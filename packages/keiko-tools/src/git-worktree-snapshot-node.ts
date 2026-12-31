@@ -1605,6 +1605,57 @@ export async function readStagedPaths(deps: NodeGitWorktreeReaderDeps): Promise<
   return parseNulPathList(output);
 }
 
+/** One rename as `git status` lists it. Both names are relative to the repository. */
+export interface GitStatusRename {
+  readonly path: string;
+  readonly source: string;
+  readonly staged: boolean;
+}
+
+/**
+ * The renames `git status` lists, by the rename detection the person's own Git settings choose: the
+ * same command the Git window's list comes from, so a row there and an entry here are the same
+ * change. A copy is not a rename: its source is a change of its own.
+ */
+export async function readGitStatusRenames(
+  deps: NodeGitWorktreeReaderDeps,
+): Promise<readonly GitStatusRename[]> {
+  const records = parseNulRecords(
+    await runRead(metadataReadContext(deps), [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=no",
+      "--",
+    ]),
+  );
+  const renames: GitStatusRename[] = [];
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index] ?? "";
+    // A rename or copy, on either side, is followed by one record with its old name.
+    if (!/^(?:[RC]|.[RC])/u.test(record)) continue;
+    index += 1;
+    const source = records[index];
+    if (source === undefined) throw new GitWorktreeReadError("git status listing is incomplete");
+    const staged = record.startsWith("R");
+    if (staged || record.startsWith("R", 1))
+      renames.push({ path: record.slice(3), source, staged });
+  }
+  return renames;
+}
+
+function parseNulRecords(output: string): readonly string[] {
+  if (output === "") return [];
+  if (!output.endsWith("\0")) throw new GitWorktreeReadError("git status listing is incomplete");
+  return output.slice(0, -1).split("\0");
+}
+
+/** The opened folder below the repository's top, as Git writes it: empty, or ending in a slash. */
+export async function readGitFolderPrefix(deps: NodeGitWorktreeReaderDeps): Promise<string> {
+  const output = await runRead(metadataReadContext(deps), ["rev-parse", "--show-prefix"]);
+  return output.endsWith("\n") ? output.slice(0, -1) : output;
+}
+
 /**
  * Resolves one configured remote URL for a trusted remote alias. The URL never crosses the tools
  * boundary into a response or evidence document; the server consumes it only to derive the bounded

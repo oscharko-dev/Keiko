@@ -64,7 +64,9 @@ import {
   readGitCommitIdentity,
   readGitRevision,
   readGitTreeDigest,
+  readGitFolderPrefix,
   readGitHeadState,
+  readGitStatusRenames,
   readGitCheckoutBranch,
   readGitBranchRefFacts,
   readGitBaseState,
@@ -531,11 +533,57 @@ const AUTOCRLF_LINE_ENDINGS: ReadonlyMap<string, GitStageLineEndings> = new Map(
   ["input", "autocrlf-input"],
 ]);
 
+// Git's status, and so the Git window, lists a rename as one change under its new name, while the
+// index holds two: the new name added and the old name deleted. A selection that carries no review of
+// its own names the change, so the old name goes with it; left alone, its deletion stayed staged and
+// the next commit deleted the file (#3012). A staged rename has no index entry under the old name,
+// so nothing staged can be lost by restoring it. A verified selection names each side itself.
+async function selectedRenameSources(
+  ctx: RunContext,
+  pathspecs: readonly string[],
+  staged: boolean,
+): Promise<readonly string[]> {
+  const deps = commitReadDeps(ctx);
+  const renames = (await readGitStatusRenames(deps)).filter((rename) => rename.staged === staged);
+  if (renames.length === 0) return [];
+  const prefix = await readGitFolderPrefix(deps);
+  const selected = pathspecs.map((path) => (path === "." ? prefix : `${prefix}${path}/`));
+  return renames
+    .filter(({ path }) => selected.some((folder) => `${path}/`.startsWith(folder)))
+    .map(({ source }) => source);
+}
+
+async function execSelection(
+  ctx: RunContext,
+  pathspecs: readonly string[],
+  staged: boolean,
+  build: (renameSources: readonly string[]) => Promise<GitMutationArgvPlan>,
+): Promise<GitDeliveryExecutionResult> {
+  let renameSources: readonly string[];
+  let plan: GitMutationArgvPlan;
+  try {
+    renameSources = await selectedRenameSources(ctx, pathspecs, staged);
+    plan = await build(renameSources);
+  } catch (error) {
+    // Which changes the selection holds is unknown, so nothing is changed. A failed read carries the
+    // caller's own cancellation or timeout as its cause.
+    const cause = error instanceof GitWorktreeReadFailure ? (error.cause ?? error) : error;
+    return failureFromThrow(cause, 0, 0);
+  }
+  const result = await runPlan(ctx, plan);
+  return renameSources.length === 0
+    ? result
+    : { ...result, renameSourceCount: renameSources.length };
+}
+
 async function execStage(
   ctx: RunContext,
   request: GitStageExecRequest,
 ): Promise<GitDeliveryExecutionResult> {
-  if (request.verified === undefined) return execPlan(ctx, () => buildStageArgv(request));
+  if (request.verified === undefined)
+    return execSelection(ctx, request.pathspecs, false, (sources) =>
+      Promise.resolve(buildStageArgv(request, sources)),
+    );
   try {
     const lineEndings = await configuredStageLineEndings(ctx);
     if (lineEndings === undefined || !(await verifiedFactsMatch(ctx, request)))
@@ -569,7 +617,10 @@ async function execUnstage(
   ctx: RunContext,
   request: GitUnstageExecRequest,
 ): Promise<GitDeliveryExecutionResult> {
-  if (request.verified === undefined) return execPlan(ctx, () => buildUnstageArgv(request));
+  if (request.verified === undefined)
+    return execSelection(ctx, request.pathspecs, true, async (sources) =>
+      buildUnstageArgv(request, sources, await readGitHeadState(commitReadDeps(ctx))),
+    );
   if (!(await verifiedFactsMatch(ctx, request))) return failureFromExit(0, 0);
   if (ctx.signal.aborted || ctx.beforeIndexUpdate?.() === false) return failureFromExit(0, 0);
   try {

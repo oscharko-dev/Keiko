@@ -16,11 +16,12 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import type {
   GitDeliveryRepoPolicyPack,
   GitDeliveryApprovalRequirement,
@@ -1292,6 +1293,199 @@ describe("node git mutation adapter — successful local mutations", () => {
     const unstaged = await ad.unstage({ pathspecs: ["b.txt"] });
     expect(unstaged.outcome).toBe("succeeded");
     expect(git(["diff", "--cached", "--name-only"]).trim()).toBe("");
+  });
+
+  // One row of the Git window is one change. Git lists a staged rename as one row under its new
+  // name; taking back only that name left the old name's deletion staged, and the next commit
+  // deleted the file (#3012).
+  describe("a rename is staged and unstaged as one change", () => {
+    const TEXT = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+    const staged = (): string => git(["diff", "--cached", "--no-renames", "--name-status"]).trim();
+    const commitAll = (files: Readonly<Record<string, string>>): void => {
+      for (const [path, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(root, path)), { recursive: true });
+        writeFileSync(join(root, path), text, "utf8");
+      }
+      git(["add", "-A"]);
+      git(["commit", "-qm", "base"]);
+    };
+
+    it.each<[string, () => void, readonly string[]]>([
+      ["a plain rename", (): void => void git(["mv", "old.txt", "new.txt"]), ["new.txt"]],
+      [
+        "a rename with staged and unstaged edits",
+        (): void => {
+          git(["mv", "old.txt", "new.txt"]);
+          appendFileSync(join(root, "new.txt"), "nine\n");
+          git(["add", "new.txt"]);
+          appendFileSync(join(root, "new.txt"), "ten\n");
+        },
+        ["new.txt"],
+      ],
+      [
+        "a rename into another folder with a space and an umlaut",
+        (): void => {
+          mkdirSync(join(root, "Übersicht neu"));
+          git(["mv", "old.txt", "Übersicht neu/alt.txt"]);
+        },
+        ["Übersicht neu/alt.txt"],
+      ],
+      [
+        "a rename whose new file is gone from the folder",
+        (): void => {
+          git(["mv", "old.txt", "new.txt"]);
+          rmSync(join(root, "new.txt"));
+        },
+        ["new.txt"],
+      ],
+      [
+        "several renames beside other changes",
+        (): void => {
+          git(["mv", "old.txt", "new.txt"]);
+          git(["mv", "second.txt", "moved.txt"]);
+          writeFileSync(join(root, "added.txt"), "added\n");
+          git(["add", "added.txt"]);
+          git(["rm", "-q", "third.txt"]);
+        },
+        ["new.txt", "moved.txt", "added.txt", "third.txt"],
+      ],
+    ])("takes %s back whole", async (_name, change, pathspecs) => {
+      commitAll({ "old.txt": TEXT, "second.txt": `second\n${TEXT}`, "third.txt": "third\n" });
+      change();
+      const tree = git(["rev-parse", "HEAD^{tree}"]);
+
+      const result = await adapter().unstage({ pathspecs });
+
+      expect(result).toMatchObject({ outcome: "succeeded" });
+      expect(staged()).toBe("");
+      expect(git(["write-tree"])).toBe(tree);
+    });
+
+    it("leaves every other staged change alone when one rename is taken back", async () => {
+      commitAll({ "old.txt": TEXT, "second.txt": `second\n${TEXT}`, "third.txt": "third\n" });
+      git(["mv", "old.txt", "new.txt"]);
+      git(["mv", "second.txt", "moved.txt"]);
+      git(["rm", "-q", "third.txt"]);
+
+      const result = await adapter().unstage({ pathspecs: ["new.txt"] });
+
+      expect(result).toMatchObject({ outcome: "succeeded", renameSourceCount: 1 });
+      expect(staged().split("\n")).toEqual(["A\tmoved.txt", "D\tsecond.txt", "D\tthird.txt"]);
+      expect(readFileSync(join(root, "new.txt"), "utf8")).toBe(TEXT);
+    });
+
+    // The source of a copy is no part of the copy: it keeps what the person staged on it.
+    it("keeps the staged edit of a copy's source", async () => {
+      git(["config", "status.renames", "copies"]);
+      commitAll({ "old.txt": TEXT });
+      writeFileSync(join(root, "copy.txt"), TEXT);
+      appendFileSync(join(root, "old.txt"), "nine\n");
+      git(["add", "-A"]);
+      expect(git(["status", "--porcelain"])).toContain("C  old.txt -> copy.txt");
+
+      const result = await adapter().unstage({ pathspecs: ["copy.txt"] });
+
+      expect(result).toMatchObject({ outcome: "succeeded" });
+      expect(result.renameSourceCount).toBeUndefined();
+      expect(staged()).toBe("M\told.txt");
+    });
+
+    // One deleted file with two new names: Git lists one as the rename and the other as its copy.
+    it.each([["first.txt"], ["other.txt"]])(
+      "never leaves a deletion without a row when %s of two new names is taken back first",
+      async (first) => {
+        commitAll({ "old.txt": TEXT });
+        git(["mv", "old.txt", "first.txt"]);
+        writeFileSync(join(root, "other.txt"), TEXT);
+        git(["add", "other.txt"]);
+
+        await adapter().unstage({ pathspecs: [first] });
+        await adapter().unstage({
+          pathspecs: [first === "first.txt" ? "other.txt" : "first.txt"],
+        });
+
+        expect(staged()).toBe("");
+      },
+    );
+
+    it("takes back a rename from outside the opened folder", async () => {
+      commitAll({ "old.txt": TEXT, "app/keep.txt": "keep\n" });
+      git(["mv", "old.txt", "app/new.txt"]);
+      const inApp = createNodeGitMutationAdapter({
+        workspace: workspaceInfo(join(root, "app")),
+        processEnv: { PATH: process.env.PATH ?? "" },
+      });
+
+      const result = await inApp.unstage({ pathspecs: ["new.txt"] });
+
+      expect(result).toMatchObject({ outcome: "succeeded", renameSourceCount: 1 });
+      expect(staged()).toBe("");
+    });
+
+    // macOS and Windows: both names are one file on disk, and only the index tells them apart.
+    it("takes back a rename that only changes upper and lower case", async () => {
+      commitAll({ "Readme.txt": TEXT });
+      git(["config", "core.ignorecase", "true"]);
+      git(["mv", "-f", "Readme.txt", "README.txt"]);
+      expect(staged().split("\n").sort()).toEqual(["A\tREADME.txt", "D\tReadme.txt"]);
+
+      const result = await adapter().unstage({ pathspecs: ["README.txt"] });
+
+      expect(result).toMatchObject({ outcome: "succeeded" });
+      expect(staged()).toBe("");
+      expect(git(["ls-files"]).trim()).toBe("Readme.txt");
+    });
+
+    // `status.renames=false` gives each side a row of its own, so each is its own choice.
+    it("leaves the deletion to its own row when Git is set to list no renames", async () => {
+      commitAll({ "old.txt": TEXT });
+      git(["config", "status.renames", "false"]);
+      git(["mv", "old.txt", "new.txt"]);
+
+      await adapter().unstage({ pathspecs: ["new.txt"] });
+
+      expect(staged()).toBe("D\told.txt");
+    });
+
+    it("stages both sides of a rename Git found in the working tree", async () => {
+      commitAll({ "old.txt": TEXT });
+      renameSync(join(root, "old.txt"), join(root, "new.txt"));
+      git(["add", "--intent-to-add", "new.txt"]);
+      expect(git(["status", "--porcelain"])).toContain(" R old.txt -> new.txt");
+
+      const result = await adapter().stage({ pathspecs: ["new.txt"] });
+
+      expect(result).toMatchObject({ outcome: "succeeded", renameSourceCount: 1 });
+      expect(staged().split("\n")).toEqual(["A\tnew.txt", "D\told.txt"]);
+    });
+
+    it("changes nothing when the list of renames cannot be read", async () => {
+      commitAll({ "old.txt": TEXT });
+      git(["mv", "old.txt", "new.txt"]);
+      const before = git(["ls-files", "--stage"]);
+      const blind = createNodeGitMutationAdapter({
+        workspace: info,
+        processEnv: { PATH: process.env.PATH ?? "" },
+        spawn: (command, args, options) =>
+          nodeSpawnFn(command, args.includes("status") ? ["not-a-command"] : args, options),
+      });
+
+      const result = await blind.unstage({ pathspecs: ["new.txt"] });
+
+      expect(result).toMatchObject({ outcome: "failed", errorCode: "internal-error" });
+      expect(git(["ls-files", "--stage"])).toBe(before);
+    });
+  });
+
+  it("unstages a file before the first commit", async () => {
+    writeFileSync(join(root, "a.txt"), "hello\n", "utf8");
+    git(["add", "a.txt"]);
+
+    const result = await adapter().unstage({ pathspecs: ["a.txt"] });
+
+    expect(result).toMatchObject({ outcome: "succeeded" });
+    expect(git(["ls-files"]).trim()).toBe("");
+    expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("hello\n");
   });
 
   it("treats pathspec-magic-looking filenames as literal files (#1575)", async (context) => {

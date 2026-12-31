@@ -196,6 +196,14 @@ export function commitSigningReadFailureOf(
     : undefined;
 }
 
+function renameSourceCountOf(outcome: GitMutationLifecycleResult["outcome"]): {
+  readonly renameSourceCount?: number;
+} {
+  const count =
+    "executionResult" in outcome ? outcome.executionResult.renameSourceCount : undefined;
+  return count === undefined ? {} : { renameSourceCount: count };
+}
+
 const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -235,6 +243,8 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
     preflightFindingCount: { type: "integer", dataClass: "count", required: true },
     preflightBlockingCount: { type: "integer", dataClass: "count", required: true },
     requiredApproverCount: { type: "integer", dataClass: "count", required: true },
+    // Old names of selected renames a stage or unstage changed together with the new ones.
+    renameSourceCount: { type: "integer", dataClass: "count", required: false },
     // A branch that starts at a commit or detached HEAD rather than at a local branch (#4615).
     startPointKind: {
       type: "string",
@@ -1977,6 +1987,7 @@ export function logGitDeliveryMutation(
         requiredApproverCount:
           outcome.status === "approval-required" ? outcome.requiredApprovers.length : 0,
         ...branchStartPointOf(envelope),
+        ...renameSourceCountOf(outcome),
         ...(blockReason === undefined ? {} : { blockReason }),
         ...(executionErrorCode === undefined ? {} : { executionErrorCode }),
         ...(signing === undefined ? {} : { signing }),

@@ -41,6 +41,21 @@ async function continuePastLazyFetchGuardProbe(rec: SpawnRecorder): Promise<void
   await expect.poll(() => rec.calls().length).toBe(before + 1);
 }
 
+// A stage without a review first asks Git's status which selected files are renames (#3012). That
+// read takes the guard probe; the `add` after it reuses the verdict and so reads the version once.
+async function answerRenameRead(rec: SpawnRecorder): Promise<void> {
+  const before = rec.calls().length;
+  expect(rec.calls()[before - 1]?.args).toEqual([
+    "status",
+    "--porcelain=v1",
+    "-z",
+    "--untracked-files=no",
+    "--",
+  ]);
+  rec.child.emit("close", 0, null);
+  await expect.poll(() => rec.calls().length).toBe(before + 1);
+}
+
 // A commit first reads Git's effective `commit.gpgsign` (a bare `git config` run, no guard probe) and
 // only then takes the lazy-fetch guard probe and its own spawn. `stdout` is the boolean Git answers.
 async function answerSigningRead(rec: SpawnRecorder, stdout: string, code = 0): Promise<void> {
@@ -62,17 +77,22 @@ describe("node git mutation adapter — governed argv reaches the spawn boundary
     const ad = makeAdapter(rec);
     const pending = ad.stage({ pathspecs: ["src/x.ts"] });
     await continuePastLazyFetchGuardProbe(rec);
+    await answerRenameRead(rec);
+    expect(rec.calls()[2]?.args).toEqual(["version"]);
+    rec.child.stdout.emit("data", Buffer.from("git version 2.50.0\n"));
+    rec.child.emit("close", 0, null);
+    await expect.poll(() => rec.calls()).toHaveLength(4);
     rec.child.emit("close", 0, null);
     const result = await pending;
     expect(result.outcome).toBe("succeeded");
-    expect(rec.calls()).toHaveLength(2);
+    expect(rec.calls()).toHaveLength(4);
     expect(rec.calls()[0]?.args).toEqual([
       "config",
       "--get-regexp",
       String.raw`^remote\..*\.(promisor|partialclonefilter)$`,
     ]);
-    expect(rec.calls()[1]?.command).toBe("git");
-    expect(rec.calls()[1]?.args).toEqual([
+    expect(rec.calls()[3]?.command).toBe("git");
+    expect(rec.calls()[3]?.args).toEqual([
       ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
       "-c",
       "core.fsmonitor=false",
@@ -97,7 +117,7 @@ describe("node git mutation adapter — governed argv reaches the spawn boundary
       ":(literal)src/x.ts",
     ]);
     // The spawn is shell-less by construction.
-    expect(rec.calls()[1]?.options.shell).toBe(false);
+    expect(rec.calls()[3]?.options.shell).toBe(false);
   });
 });
 
@@ -192,10 +212,11 @@ describe("node git mutation adapter — lazy-fetch guard, version-gated and fail
     rec.child.stdout.emit("data", Buffer.from("git version 2.45.0\n", "utf8"));
     rec.child.emit("close", 0, null);
     await expect.poll(() => rec.calls()).toHaveLength(3);
+    await answerRenameRead(rec);
     rec.child.emit("close", 0, null);
     const result = await pending;
     expect(result.outcome).toBe("succeeded");
-    expect(rec.calls()[2]?.args.at(-1)).toBe(":(literal)a");
+    expect(rec.calls()[3]?.args.at(-1)).toBe(":(literal)a");
   });
 });
 
