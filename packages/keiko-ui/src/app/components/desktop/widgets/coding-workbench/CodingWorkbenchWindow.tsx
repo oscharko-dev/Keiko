@@ -65,7 +65,11 @@ import { useTypedInComposer } from "./useTypedInComposer";
 import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSession";
 import { usePromptDeliveryNotice } from "./usePromptDeliveryNotice";
 import { useActiveRunConflictNotice } from "./useActiveRunConflictNotice";
-import { useClearedDraft, type ComposerDraftLine } from "./CodingWorkbenchDraftLine";
+import {
+  draftClearable,
+  useClearedDraft,
+  type ComposerDraftLine,
+} from "./CodingWorkbenchDraftLine";
 import {
   CodingTaskPreview,
   CodingTaskSessionBar,
@@ -4421,22 +4425,20 @@ function draftScope(owner: number, history: CodingTaskSession): string {
   return [owner, history.detail?.task.id, history.conversationId].join("|");
 }
 
-// Only the window's own saved draft, read and in order, can be cleared: not a held or offered task.
 function draftLineOf(
   cleared: ReturnType<typeof useClearedDraft>,
   props: WorkbenchColumnsProps,
   requestShown: boolean,
 ): ComposerDraftLine {
   const saved = props.draftPersistence;
-  const settled = saved !== undefined && savedDraftRead(saved) && !draftNeedsAttention(saved);
   return {
     ...cleared,
-    // A history still loading may move the field to another task, which would end the offer.
-    clearable:
-      settled &&
-      !requestShown &&
-      !props.history.pending &&
-      props.taskIntent === props.savedDraftText,
+    clearable: draftClearable({
+      saved: savedDraftRead(saved) ? saved : undefined,
+      requestShown,
+      historyPending: props.history.pending,
+      heldTask: props.taskIntent !== props.savedDraftText,
+    }),
   };
 }
 

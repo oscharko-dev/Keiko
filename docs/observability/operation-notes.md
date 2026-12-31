@@ -3033,6 +3033,10 @@ It records `draft-size-refused` when the edit itself exceeds the save limit and 
 in the composer.
 `submission: accepted-turn` records that the private response retained only the unsent part of a
 composer edit already held by the canonical conversation.
+"Clear" under the Workbench input records `coding-task-draft-cleared` as a
+`client.composer.activity`, and "Undo" records `coding-task-draft-restored` with the same
+correlation id. Neither carries the task text.
+
 When text was typed before the saved draft was first read, `client.composer.activity` records
 `saved-draft-joined` once both texts were joined in the composer, in Chat and in the Coding
 Workbench. A send that took the typed text first leaves only the older draft and records no join.

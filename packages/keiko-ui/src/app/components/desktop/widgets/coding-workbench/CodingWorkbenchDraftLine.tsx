@@ -1,9 +1,12 @@
 "use client";
 
-import { useState, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 
+import { draftNeedsAttention } from "../../ChatDraftStatus";
+import type { ChatDraftPersistence } from "../../hooks/useChatDraft";
 import composerParts from "../../composer/composerParts.module.css";
 import { Button } from "../shared/Button";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
@@ -15,6 +18,24 @@ export interface ComposerDraftLine {
   /** Whether the text in the field is the window's own saved draft, which "Clear" may take out. */
   readonly clearable: boolean;
   readonly setCleared: (text: string | undefined) => void;
+}
+
+/** Only the window's own saved draft, read and in order, can be cleared: no held or offered task. */
+export function draftClearable({
+  saved,
+  requestShown,
+  historyPending,
+  heldTask,
+}: {
+  /** How the draft is saved, once it was read; absent where nothing is kept or it is not read. */
+  readonly saved: ChatDraftPersistence | undefined;
+  readonly requestShown: boolean;
+  /** A history still loading may move the field to another task, which would end the offer. */
+  readonly historyPending: boolean;
+  readonly heldTask: boolean;
+}): boolean {
+  if (saved === undefined || draftNeedsAttention(saved)) return false;
+  return !requestShown && !historyPending && !heldTask;
 }
 
 /**
@@ -35,8 +56,10 @@ export function useClearedDraft(
   };
 }
 
-function reportDraftLine(cleared: boolean): void {
+// The same correlation id ties a restore to its clear.
+function reportDraftLine(cleared: boolean, correlationId: string): void {
   reportClientDiagnostic(`Coding Workbench ${cleared ? "cleared" : "restored"} the task draft.`, {
+    correlationId,
     composerActivity: cleared ? "coding-task-draft-cleared" : "coding-task-draft-restored",
   });
 }
@@ -55,6 +78,7 @@ export function ComposerDraftNote({
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const cleared = text === "" ? line.cleared : undefined;
+  const clearId = useRef("");
   if (cleared === undefined && !(line.clearable && text.trim() !== "")) return null;
   return (
     <div className={composerParts.cmpComposerDraft}>
@@ -68,7 +92,8 @@ export function ComposerDraftNote({
         onClick={(): void => {
           line.setCleared(cleared === undefined ? text : undefined);
           onChange(cleared ?? "");
-          reportDraftLine(cleared === undefined);
+          if (cleared === undefined) clearId.current = newClientCorrelationId();
+          reportDraftLine(cleared === undefined, clearId.current);
           inputRef.current?.focus();
         }}
       >

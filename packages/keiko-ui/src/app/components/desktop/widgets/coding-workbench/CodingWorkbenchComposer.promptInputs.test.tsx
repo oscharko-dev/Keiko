@@ -287,6 +287,21 @@ describe("Send now and Queue while a turn runs", () => {
   });
 });
 
+describe("the draft line", () => {
+  it.each([
+    ["an action is pending", { mutationPending: true }],
+    ["the draft is held for another task", { draftHeld: true }],
+  ])("is absent while %s", (_case, locked) => {
+    const line = { cleared: undefined, clearable: true, setCleared: vi.fn() };
+    render(
+      <TaskStartSection
+        {...props("idle", actions(), { taskIntent: "Fix it", draftLine: line, ...locked })}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+  });
+});
+
 describe("the @ file picker", () => {
   async function typeMention(query = "app"): Promise<ReturnType<typeof userEvent.setup>> {
     const user = userEvent.setup();
