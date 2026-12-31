@@ -290,12 +290,39 @@ export class ChatDraftActions {
     entry.phase = "saving";
     this.state.changed();
     try {
-      await this.writeComposer(chatId, entry, entry.base.revision);
+      await this.writeOverSameText(chatId, entry, entry.base.revision);
     } catch (error) {
       if (entry.disposed) return;
       reportDraftFailure(this.state.surface, entry, error, "save");
     } finally {
       this.settled(chatId, entry);
+    }
+  }
+
+  /**
+   * A refused revision says that the saved draft changed, not that it differs. After a failed turn
+   * the server gives the question back under a new revision, and this window puts the same question
+   * back into the composer: there is nothing to choose between. The saved text is therefore read
+   * once, and what the composer holds now is written over it, so that this window owns the draft
+   * again.
+   */
+  private async writeOverSameText(
+    chatId: string,
+    entry: DraftEntry,
+    revision: number,
+  ): Promise<void> {
+    const refused = durableText(entry);
+    try {
+      await this.writeComposer(chatId, entry, revision);
+    } catch (error) {
+      // A send whose outcome is still open may take exactly this text back, so the same words saved
+      // by another window stay a choice until then.
+      const settled = !entry.disposed && entry.holds.size === 0;
+      if (!settled || failurePhase(error, "save") !== "conflict") throw error;
+      const saved = await this.transport.read(chatId);
+      if (entry.disposed || saved.text !== refused) throw error;
+      entry.base = saved;
+      await this.writeComposer(chatId, entry, saved.revision);
     }
   }
 

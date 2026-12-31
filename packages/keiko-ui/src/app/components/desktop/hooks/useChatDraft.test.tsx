@@ -763,6 +763,74 @@ describe("private chat drafts", () => {
     });
   });
 
+  it("asks for no choice when the saved draft that refused the revision is the same text", async () => {
+    // A failed turn: the server gives the question back under a new revision, this window puts the
+    // same question back into its composer.
+    vi.mocked(readChatDraft)
+      .mockResolvedValueOnce({ text: "", revision: 1 })
+      .mockResolvedValue({ text: "question", revision: 2 });
+    vi.mocked(writeChatDraft).mockRejectedValueOnce(
+      new ApiError("INVALID_REQUEST", "Conflict", 409),
+    );
+    const draft = controller();
+    await draft.refresh("a");
+    draft.setText("a", "question", true);
+    await draft.save("a");
+    expect(draft.entry("a")).toMatchObject({
+      text: "question",
+      phase: "saved",
+      conflict: false,
+      base: { text: "question", revision: 3 },
+    });
+    expect(vi.mocked(writeChatDraft)).toHaveBeenLastCalledWith(
+      "a",
+      expect.objectContaining({ text: "question", expectedRevision: 2 }),
+    );
+    expect(reportClientDiagnostic).not.toHaveBeenCalledWith(
+      "Private chat draft save failed.",
+      expect.anything(),
+    );
+    expect(draft.hasUnsaved()).toBe(false);
+  });
+
+  it("keeps what was typed while the same saved text was being read", async () => {
+    const saved = deferred<ChatDraft>();
+    vi.mocked(readChatDraft)
+      .mockResolvedValueOnce({ text: "", revision: 1 })
+      .mockReturnValueOnce(saved.promise);
+    vi.mocked(writeChatDraft).mockRejectedValueOnce(
+      new ApiError("INVALID_REQUEST", "Conflict", 409),
+    );
+    const draft = controller();
+    await draft.refresh("a");
+    draft.setText("a", "question");
+    const saving = draft.save("a");
+    await vi.waitFor(() => expect(readChatDraft).toHaveBeenCalledTimes(2));
+    draft.setText("a", "question, and more");
+    saved.resolve({ text: "question", revision: 2 });
+    await saving;
+    expect(draft.entry("a")).toMatchObject({ text: "question, and more", phase: "saved" });
+    expect(vi.mocked(writeChatDraft)).toHaveBeenLastCalledWith(
+      "a",
+      expect.objectContaining({ text: "question, and more", expectedRevision: 2 }),
+    );
+  });
+
+  it("keeps the text and says it is not saved when the saved draft can't be read again", async () => {
+    vi.mocked(readChatDraft)
+      .mockResolvedValueOnce({ text: "", revision: 1 })
+      .mockRejectedValue(new Error("offline"));
+    vi.mocked(writeChatDraft).mockRejectedValueOnce(
+      new ApiError("INVALID_REQUEST", "Conflict", 409),
+    );
+    const draft = controller();
+    await draft.refresh("a");
+    draft.setText("a", "question");
+    await draft.save("a");
+    expect(draft.entry("a")).toMatchObject({ text: "question", phase: "failed" });
+    expect(draft.hasUnsaved()).toBe(true);
+  });
+
   it("never replays a conflicting mutation on focus or repeated refresh", async () => {
     const draft = controller();
     await draft.refresh("a");
