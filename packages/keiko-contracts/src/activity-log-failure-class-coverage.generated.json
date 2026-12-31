@@ -7321,6 +7321,12 @@
           "analyzerProjection": "failure-cluster",
           "safeContextFields": [
             {
+              "name": "abandoned",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
               "name": "answerWaiting",
               "type": "boolean",
               "dataClass": "closed-enum",

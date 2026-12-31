@@ -64,6 +64,7 @@ const SETTLEMENT_REFUSED = defineActivityLogOperation({
   fields: {
     ...ENDING_FIELDS,
     answerWaiting: FLAG_FIELD,
+    abandoned: FLAG_FIELD,
     failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 128 },
     ...ACTIVITY_FAILURE_DIAGNOSTIC_FIELDS,
     completeness: { type: "string", dataClass: "completeness-state", required: true },
@@ -103,8 +104,9 @@ function logRefused(
   ending: RefusedEnding,
   correlationId: string | undefined,
   error: unknown,
+  abandoned = false,
 ): void {
-  if (!isReportedRefusal(ending.refusals)) return;
+  if (!abandoned && !isReportedRefusal(ending.refusals)) return;
   try {
     processServerLogSink().write(
       activityLogEvent(
@@ -118,6 +120,7 @@ function logRefused(
           state: ending.state,
           refusalCount: ending.refusals,
           answerWaiting: ending.withText !== undefined,
+          abandoned,
           ...thrownActivityFields(error),
           completeness: "complete",
           loss: "none",
@@ -257,12 +260,7 @@ class RefusedEndings implements ChatTurnSettlements {
     if (ending.withText !== undefined) {
       if (this.attempt(ending, ending.withText) === undefined) return undefined;
     }
-    const refusal = this.attempt(ending, ending.plain);
-    if (refusal === undefined || isStorageRefusal(refusal.error)) return refusal;
-    // Not a matter of space or access: repeating it would only fail again and hold up every later
-    // question of the chat. The next start settles the turn.
-    this.completed(ending.storedTurnId);
-    return undefined;
+    return this.attempt(ending, ending.plain);
   }
 
   private attempt(ending: RefusedEnding, write: () => unknown): Refusal | undefined {
@@ -270,9 +268,15 @@ class RefusedEndings implements ChatTurnSettlements {
     try {
       stored = write();
     } catch (error) {
+      // Not a matter of space or access: repeating the plain ending would only fail again and hold
+      // up every later question of the chat. It is given up, and the next start settles the turn.
+      const abandoned = write === ending.plain && !isStorageRefusal(error);
       ending.refusals += 1;
-      logRefused(ending, this.correlations.get(ending.storedTurnId), error);
-      return { error };
+      const correlationId = this.correlations.get(ending.storedTurnId);
+      logRefused(ending, correlationId, error, abandoned);
+      if (!abandoned) return { error };
+      this.completed(ending.storedTurnId);
+      return undefined;
     }
     this.recovered(ending, stored);
     return undefined;

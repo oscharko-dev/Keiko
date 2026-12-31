@@ -254,6 +254,7 @@ describe("a turn whose end storage refused", () => {
     expect(() => {
       store.failChatTurn(chatId, TURN);
     }).toThrow();
+    page();
     refuseWrites(false);
     db.exec(
       "CREATE TRIGGER broken BEFORE UPDATE ON chat_messages WHEN NEW.client_turn_state = 'failed' BEGIN SELECT RAISE(ABORT, 'broken'); END",
@@ -263,7 +264,16 @@ describe("a turn whose end storage refused", () => {
       ["Question", "pending"],
       ["Next", "pending"],
     ]);
-    expect(events.filter((event) => event.op === "chat.turn.settlement-refused")).toHaveLength(2);
+    // The third refusal is no doubling; giving up is reported all the same.
+    expect(
+      events
+        .filter((event) => event.op === "chat.turn.settlement-refused")
+        .map((event) => event.extra),
+    ).toEqual([
+      expect.objectContaining({ refusalCount: 1, abandoned: false }),
+      expect.objectContaining({ refusalCount: 2, abandoned: false }),
+      expect.objectContaining({ refusalCount: 3, abandoned: true }),
+    ]);
   });
 
   it("is not kept for a failure that is no refusal of storage", () => {

@@ -5923,6 +5923,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: true,
       },
+      abandoned: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: true,
+      },
       failureKind: {
         type: "string",
         dataClass: "error-kind",
