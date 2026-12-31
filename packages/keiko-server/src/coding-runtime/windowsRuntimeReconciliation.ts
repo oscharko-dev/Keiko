@@ -237,7 +237,7 @@ export class WindowsJobObservation {
   private exited = false;
   private acknowledged = false;
   private familySeen = false;
-  private captureFailed = false;
+  private captureState: "ready" | "missed-exit" | "failed" = "ready";
   private checking = false;
 
   private readonly host: UnguardedProcessHost;
@@ -280,10 +280,10 @@ export class WindowsJobObservation {
   private async stopPolling(): Promise<void> {
     try {
       await this.snapshot;
-      if (!this.captureFailed) this.host.releaseProcessTable?.();
+      if (this.captureState === "ready") this.host.releaseProcessTable?.();
       await this.host.waitForProcessTableClose?.();
     } catch (error) {
-      this.captureFailed = true;
+      this.captureState = "failed";
       reportRuntimeCleanupFailure(this.context, "windows-reader-stop", error);
     }
   }
@@ -291,17 +291,25 @@ export class WindowsJobObservation {
   private async capture(pid: number): Promise<void> {
     try {
       const rows = await this.host.listProcesses();
-      this.captureFailed = !rows?.length;
-      if (rows?.length) this.remember(pid, rows);
+      if (rows?.length) {
+        this.captureState = "ready";
+        this.remember(pid, rows);
+      } else {
+        // An unavailable first poll that finishes after exit gives no family evidence.
+        // Only the independent final reader can now establish a root-only result.
+        this.captureState =
+          this.exited && this.possibleParents.size === 0 ? "missed-exit" : "failed";
+      }
     } catch (error) {
-      this.captureFailed = true;
+      this.captureState = "failed";
       reportRuntimeCleanupFailure(this.context, "windows-job-capture", error);
     }
-    if (this.captureFailed) {
+    if (this.captureState !== "ready") {
       if (processTableStaysClosed(this.host)) clearInterval(this.poll);
       try {
         this.host.releaseProcessTable?.();
       } catch (error) {
+        this.captureState = "failed";
         reportRuntimeCleanupFailure(this.context, "windows-reader-stop", error);
       }
     }
@@ -358,8 +366,8 @@ export class WindowsJobObservation {
     this.checking = true;
     try {
       await this.stopped;
-      if (this.captureFailed) {
-        this.captureFailed = false;
+      if (this.captureState === "failed") {
+        this.captureState = "ready";
         return false;
       }
       if (signal?.aborted) return false;
