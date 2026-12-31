@@ -15299,11 +15299,18 @@ describe("the result card of the window", () => {
       "This loses the last row.",
     );
     // The new run may have moved the line: the comment says so until the person confirms it.
-    const outdated = /^A new run has started since you commented/u;
+    const outdated = /^These lines may have changed since you marked them/u;
     expect(screen.getByText(outdated)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
     expect(screen.queryByText(outdated)).toBeNull();
     expect(screen.getByRole("button", { name: "Add to draft (1)" })).toBeEnabled();
+    // Once another task ran here, this task's run is no longer known: the doubt comes back.
+    view.rerender(
+      liveState({ canStart: true, run: { status: "empty", error: null, value: null } }),
+    );
+    expect(screen.getByText(outdated)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Lines checked" }));
+    expect(screen.queryByText(outdated)).toBeNull();
     api.mockRestore();
   });
 

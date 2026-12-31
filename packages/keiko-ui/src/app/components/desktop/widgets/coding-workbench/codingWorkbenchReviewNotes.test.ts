@@ -3,7 +3,7 @@ import {
   createReviewNotes,
   hasWords,
   NO_MARKED_LINES,
-  predatesRun,
+  mayHaveChanged,
   reviewTask,
   type MarkedLines,
 } from "./codingWorkbenchReviewNotes";
@@ -48,9 +48,11 @@ describe("the review comments of a Workbench window", () => {
     expect(reviewTask(null, undefined, null)).toBe("");
   });
 
-  it("knows a comment written before the run on screen", () => {
-    expect(predatesRun(line("x"), "run-1")).toBe(false);
-    expect(predatesRun(line("x"), "run-2")).toBe(true);
-    expect(predatesRun(line("x"), undefined)).toBe(false);
+  it("doubts a line read in another run, or in one that is no longer known", () => {
+    expect(mayHaveChanged(line("x"), "run-1")).toBe(false);
+    expect(mayHaveChanged(line("x"), "run-2")).toBe(true);
+    expect(mayHaveChanged(line("x"), undefined)).toBe(true);
+    expect(mayHaveChanged(line(""), "run-2")).toBe(true);
+    expect(mayHaveChanged(NO_MARKED_LINES, undefined)).toBe(false);
   });
 });

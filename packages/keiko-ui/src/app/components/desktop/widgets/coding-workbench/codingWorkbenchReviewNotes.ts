@@ -31,9 +31,12 @@ export function hasWords({ items, edit }: MarkedLines): boolean {
   return Boolean(edit?.previous?.trim()) || items.some(({ comment }) => comment.trim() !== "");
 }
 
-/** Whether a later run may have changed a commented line since the person looked at it. */
-export function predatesRun({ items }: MarkedLines, runId: string | undefined): boolean {
-  return runId !== undefined && items.some((line) => line.runId !== runId);
+/**
+ * Whether a marked line may have changed since the person looked at it: another run is on screen, or
+ * the run they read is no longer known, as after another task ran in this Workbench.
+ */
+export function mayHaveChanged({ items }: MarkedLines, runId: string | undefined): boolean {
+  return items.some((line) => line.runId !== runId);
 }
 
 /**

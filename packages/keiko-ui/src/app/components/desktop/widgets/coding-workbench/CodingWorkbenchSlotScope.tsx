@@ -156,7 +156,7 @@ export function useAnswerClose(): AnswerClose {
       },
       ready: (): boolean =>
         Array.from(edits ?? []).every((edit) => accepted.has(edit)) &&
-        notes?.unsent() === acceptedNotes,
+        [undefined, acceptedNotes].includes(notes?.unsent()),
     };
   }, [edits, notes, t, windowId]);
 }

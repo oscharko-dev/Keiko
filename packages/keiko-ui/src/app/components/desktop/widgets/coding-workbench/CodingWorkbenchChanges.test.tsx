@@ -411,6 +411,15 @@ describe("leaving a Workbench that holds review comments", () => {
     expect(close.ready()).toBe(false);
   });
 
+  it("closes when the comments are gone by the time the window closes", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    mountReview();
+    const review = await writeReviewComment("Handed over meanwhile.");
+    await expect(closing().prepare()).resolves.toBe(true);
+    fireEvent.click(review.getByRole("button", { name: "Remove this line" }));
+    expect(closing().ready()).toBe(true);
+  });
+
   it("still asks while an earlier task's preview covers the Workbench", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const cover = mountReview();

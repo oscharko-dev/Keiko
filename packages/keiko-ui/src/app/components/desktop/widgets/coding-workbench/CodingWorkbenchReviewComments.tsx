@@ -20,7 +20,7 @@ import { useWorkbenchReviewNotes } from "./CodingWorkbenchSlotScope";
 import {
   createReviewNotes,
   hasWords,
-  predatesRun,
+  mayHaveChanged,
   NO_MARKED_LINES,
   type MarkedLines,
   type ReviewLine,
@@ -36,6 +36,8 @@ export interface ReviewReferences extends MarkedLines {
   readonly clear: () => void;
   /** A later run may have changed the commented lines. */
   readonly outdated: boolean;
+  /** The person looked at the marked lines again and they still fit. */
+  readonly confirmLines: () => void;
   readonly text: string;
 }
 
@@ -108,7 +110,11 @@ export function useReviewReferences(scope: string, runId?: string): ReviewRefere
       region.current?.focus();
       store(NO_MARKED_LINES);
     },
-    outdated: predatesRun(current, runId),
+    outdated: mayHaveChanged(current, runId),
+    confirmLines: (): void => {
+      region.current?.focus();
+      store({ ...current, items: current.items.map((line) => ({ ...line, runId })) });
+    },
     text: current.items
       .map(({ reference, comment }) =>
         comment.trim() === "" ? reference : `${reference} ${comment}`,
@@ -227,7 +233,7 @@ function useAddReviewLines(
 const AlertIcon = Icons.alert;
 const InfoIcon = Icons.info;
 
-function NotesBeforeRun(): ReactNode {
+function LinesMayHaveChanged({ confirm }: { readonly confirm: () => void }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
     <div className={notes.cmpHelp}>
@@ -236,7 +242,12 @@ function NotesBeforeRun(): ReactNode {
         announce
         tone="info"
         icon={<InfoIcon />}
-        title={t("codingWorkbench.changes.notesBeforeRun")}
+        title={t("codingWorkbench.changes.linesMayHaveChanged")}
+        actions={
+          <Button variant="ghost" onClick={confirm}>
+            {t("codingWorkbench.changes.linesChecked")}
+          </Button>
+        }
       />
     </div>
   );
@@ -282,7 +293,7 @@ export function ReviewDraftActions({
     <div className={`${styles.cmpReviewFooter} ${notes.cmpControls}`}>
       {line === undefined ? null : <ReviewComment line={line} references={references} />}
       {hasNotes || line === undefined ? <ReviewLines references={references} /> : null}
-      {references.outdated ? <NotesBeforeRun /> : null}
+      {references.outdated ? <LinesMayHaveChanged confirm={references.confirmLines} /> : null}
       {tooLong ? <NotesTooLong /> : null}
       <Button
         ref={clear}
