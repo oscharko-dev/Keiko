@@ -1027,6 +1027,19 @@ export function storedVectorOf(
   return row?.embedding_space_fingerprint === space ? row : undefined;
 }
 
+// Where a reading left off counts on the stored text. A checkpoint can stay compatible with the
+// identity a pod moves to, so whenever a pod moves without taking its vectors along, no page and no
+// passage may count as read: the text behind them may be unreadable, and the run would resume after
+// the last page (FU-1229-02.6). The retries already spent stay.
+export function forgetReadPages(store: KnowledgeStore, capsuleId: KnowledgeCapsuleId): void {
+  store._internal.db
+    .prepare(
+      "UPDATE extraction_checkpoints SET page_cursor = 0, chunk_cursor = 0, " +
+        "embedded_chunk_cursor = 0 WHERE capsule_id = :c",
+    )
+    .run({ c: String(capsuleId) });
+}
+
 // The one case without a replacement to publish: the pod's stored text cannot be read, so only a new
 // extraction can build one. The old index goes with the old identity in one transaction; the pod
 // never carries vectors of a model it does not name. Its documents are marked for a new extraction:
@@ -1042,12 +1055,7 @@ export function dropPodIndexForModel(
     db.prepare(
       "UPDATE documents SET status = 'pending' WHERE capsule_id = :c AND status IN ('extracted', 'extracted-image')",
     ).run({ c: String(capsuleId) });
-    // Where a reading left off counts on the stored text, which is what the pod could not read. A
-    // checkpoint can stay compatible with the new identity, so no page of it may count as read
-    // (FU-1229-02.6). The retries already spent stay.
-    db.prepare("UPDATE extraction_checkpoints SET page_cursor = 0 WHERE capsule_id = :c").run({
-      c: String(capsuleId),
-    });
+    forgetReadPages(store, capsuleId);
     writeCapsuleEmbeddingIdentity(db, capsuleId, identity, store._internal.now());
   });
 }

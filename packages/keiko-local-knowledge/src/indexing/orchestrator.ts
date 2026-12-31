@@ -161,6 +161,7 @@ import {
 } from "./gateway-evidence.js";
 import {
   dropPodIndexForModel,
+  forgetReadPages,
   POD_INDEX_INCOMPLETE_CODE,
   POD_INDEX_TEXT_UNAVAILABLE_CODE,
   readActiveCentralEmbeddingEpoch,
@@ -5379,6 +5380,7 @@ async function moveOntoReplacementModel(state: RunState): Promise<IndexingJobErr
     return replacementFailure(SEARCH_MODEL_CHANGED_CODE);
   }
   if (sameSpace || countVectorsForCapsule(store._internal.db, capsuleId) === 0) {
+    if (!sameSpace) forgetReadPages(store, capsuleId);
     state.capsule = updateCapsuleEmbeddingModelIdentity(store, capsuleId, identity);
     return undefined;
   }

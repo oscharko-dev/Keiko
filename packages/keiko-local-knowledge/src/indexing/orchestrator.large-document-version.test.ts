@@ -537,6 +537,11 @@ describe("a large document of a pod that moves onto another search model", () =>
     replacementIdentity: { identity: inputForm, modelEpoch: 0, reembedOnly: true },
   };
 
+  function expectEveryPageBack(): void {
+    expect(version().vectors).toHaveLength(PAGES.totalPages);
+    expect(version().document_text_windows).toHaveLength(PAGES.totalPages / PAGES.pagesPerWindow);
+  }
+
   it("reads a partly indexed document again when only the input form changes", async () => {
     await run(large("A"), { embeddingAdapter: failingAdapter(3) });
     loseStoredText();
@@ -544,7 +549,7 @@ describe("a large document of a pod that moves onto another search model", () =>
     const events = await run(large("A"), newInputForm);
 
     expect(events.at(-1)?.kind).toBe("job-completed");
-    expect(version().vectors).toHaveLength(PAGES.totalPages);
+    expectEveryPageBack();
   });
 
   it("still reads it again when the run that dropped the index was stopped first", async () => {
@@ -571,7 +576,26 @@ describe("a large document of a pod that moves onto another search model", () =>
     const events = await run(large("A"), newInputForm);
 
     expect(events.at(-1)?.kind).toBe("job-completed");
-    expect(version().vectors).toHaveLength(PAGES.totalPages);
+    expectEveryPageBack();
+  });
+
+  // A run stopped before anything was embedded leaves no vector, so no index is dropped: the move
+  // only renames the pod, and the read pages must not count then either.
+  it("reads it again when the pod had no vector yet", async () => {
+    const stop = new AbortController();
+    await run(large("A"), {
+      signal: stop.signal,
+      embeddingAdapter: adapterWith(() => {
+        stop.abort();
+      }),
+    });
+    expect(version().vectors).toHaveLength(0);
+    loseStoredText();
+
+    const events = await run(large("A"), newInputForm);
+
+    expect(events.at(-1)?.kind).toBe("job-completed");
+    expectEveryPageBack();
   });
 
   it("embeds every passage once in a full rebuild", async () => {
