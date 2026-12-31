@@ -340,3 +340,66 @@ test("Models applies the verified window only after confirmation @smoke", async 
   await expect(differences).toHaveCount(0);
   expect(writes).toEqual([{ fields: { contextWindow: 32_000 } }]);
 });
+
+// The other rows and the other words: a check that fails, the row of a search model, in German.
+test("Models names a failed check and the search model's row in German @smoke", async ({
+  page,
+}) => {
+  const [chat] = alternateModelCatalog().models;
+  const embedding = { ...chat, id: "fixture-embedding", kind: "embedding" as const };
+  await page.addInitScript(() => {
+    window.localStorage.setItem("keiko.locale", "de");
+  });
+  await page.route(MODEL_CATALOG, (route) =>
+    route.fulfill({ json: { models: [{ ...chat, conversationReady: false }, embedding] } }),
+  );
+  await page.route("**/api/gateway/readiness", (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    return route.fulfill({
+      json: {
+        modelId: E2E_CHAT_MODEL_ID,
+        checkedAt: new Date().toISOString(),
+        overallStatus: "failed",
+        probes: [{ name: "chat", status: "failed", latencyMs: 12, evidence: "Checked locally" }],
+        verifiedCapabilities: {},
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+  const settings = page.getByRole("region", { name: /^Einstellungen/u });
+  const row = chatRow(settings);
+  // The shared server may still hold an earlier verdict, and the button then says to check again.
+  await row.getByRole("button", { name: /^(Aktivieren|Erneut prüfen)$/u }).click();
+  await expect(row.getByTestId(`model-status-${E2E_CHAT_MODEL_ID}`)).toHaveText(
+    /Prüfung fehlgeschlagen/u,
+  );
+  await expect(row).toContainText("Im Chat erst nutzbar, wenn eine Prüfung besteht.");
+  const search = settings.locator(`li[data-model-row="${embedding.id}"]`);
+  await expect(settings.getByRole("heading", { name: "Suche (Embedding)" })).toBeVisible();
+  await expect(search.getByTestId(`model-status-${embedding.id}`)).toHaveText(
+    /In Gebrauch|Bereit/u,
+  );
+});
+
+// The journey above checks the narrow rows of the default window; a wide window puts them in one line.
+test("Models keeps each row's action beside its name in a wide window @smoke", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.route(MODEL_CATALOG, (route) =>
+    route.fulfill({ json: { models: [{ ...TOOL_MODEL, conversationReady: false }, voice] } }),
+  );
+  const settings = await openModelSettings(page);
+  await settings.getByRole("button", { name: /full screen settings window/iu }).click();
+  const row = chatRow(settings);
+  const action = row.getByRole("button", { name: /^(Activate|Check again)$/u });
+  await expect(action).toBeVisible();
+  const listWidth = await row.evaluate((node) => node.parentElement?.getBoundingClientRect().width);
+  expect(listWidth).toBeGreaterThan(640);
+  const name = await row.locator("[data-row-name]").boundingBox();
+  const button = await action.boundingBox();
+  if (name === null || button === null) throw new Error("The row is not rendered");
+  expect(button.x).toBeGreaterThan(name.x + name.width);
+  expect(Math.abs(button.y + button.height / 2 - (name.y + name.height / 2))).toBeLessThan(
+    button.height,
+  );
+});
