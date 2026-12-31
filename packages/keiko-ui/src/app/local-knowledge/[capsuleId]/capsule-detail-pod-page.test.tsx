@@ -1132,3 +1132,23 @@ describe("the unreadable documents of an interrupted pod", () => {
     ).toBeVisible();
   });
 });
+
+describe("Technical details of a paused first run", () => {
+  it("says Paused and gives no reason from the error the server recorded", async () => {
+    const data = {
+      ...PAUSED_POD,
+      capsule: { ...PAUSED_POD.capsule, lifecycleState: "error" },
+      health: {
+        ...PAUSED_POD.health,
+        lifecycleState: "error",
+        documentCount: 0,
+        staleReasons: ["The last run ended with errors."],
+      },
+    } as CapsuleDetailData;
+    const user = userEvent.setup();
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    await user.click(await screen.findByText("Technical details"));
+    expect(screen.getByLabelText(/Status: Paused/u)).toHaveAttribute("data-state", "draft");
+    expect(screen.queryByText("The last run ended with errors.")).toBeNull();
+  });
+});

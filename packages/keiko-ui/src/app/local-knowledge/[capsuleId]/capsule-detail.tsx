@@ -539,10 +539,10 @@ function failedSkippedLabel(data: CapsuleDetailData, t: I18nTranslate): string {
 }
 
 // The reasons below the status know lifecycle states only: an interrupted pod reads as one that is
-// being processed, and a paused one as the error the server recorded for it.
+// being processed. A paused pod shows no reasons: the server's are those of the error it recorded.
 function staleReasonState(state: CapsuleLifecycleState | RunNamedState): CapsuleLifecycleState {
   if (state === "interrupted") return "indexing";
-  return state === "paused" ? "error" : state;
+  return state === "paused" ? "draft" : state;
 }
 
 function indexedDocumentsTone(data: CapsuleDetailData): StatusTone {
@@ -804,6 +804,7 @@ function OverviewSection({ data }: { readonly data: CapsuleDetailData }): ReactN
   const shownState = shownLifecycleState({
     lifecycleState: capsule.lifecycleState,
     latestRun: podPageRun(data),
+    sourceCount: data.sources.length,
     knowledgePod: { embeddingCompatibilityStatus: health.embeddingCompatibility?.status },
   });
 
@@ -876,7 +877,7 @@ function OverviewSection({ data }: { readonly data: CapsuleDetailData }): ReactN
           help={t("localKnowledge.detail.help.overviewVectorCompatible")}
           value={overviewVectorCompatibleLabel(status, t)}
         />
-        {health.staleReasons.length > 0 ? (
+        {health.staleReasons.length > 0 && shownState !== "paused" ? (
           <OverviewRow
             label={t("localKnowledge.detail.overview.staleReasons")}
             help={t("localKnowledge.detail.help.overviewStaleReasons")}
