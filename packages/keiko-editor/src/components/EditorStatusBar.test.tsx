@@ -24,7 +24,7 @@ function renderBar(overrides: Partial<EditorStatusBarInput> = {}): HTMLElement {
 describe("EditorStatusBar", () => {
   it("is a labelled group of status fields", () => {
     const bar = renderBar();
-    expect(bar).toHaveAttribute("role", "group");
+    expect(screen.getByRole("group", { name: "Editor status" })).toBe(bar);
     expect(bar).toHaveAttribute("aria-label", "Editor status");
     expect(within(bar).getByLabelText("Language: TypeScript")).toBeInTheDocument();
   });
