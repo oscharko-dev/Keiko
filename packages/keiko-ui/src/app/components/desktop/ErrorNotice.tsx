@@ -4,7 +4,12 @@ import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { CopyButton } from "./copy/CopyButton";
 import { Icons } from "./Icons";
-import { toUserErrorNotice, type UserErrorNotice } from "./format-error";
+import {
+  isSetupNotice,
+  noticeLevel,
+  toUserErrorNotice,
+  type UserErrorNotice,
+} from "./format-error";
 import { SupportReportButton } from "./SupportReportButton";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
@@ -18,12 +23,22 @@ import actionStyles from "./SupportReportButton.module.css";
 import { InlineMessage } from "./widgets/shared/InlineMessage";
 import { requestModelSettings } from "./widgets/panels/settingsPanelEvents";
 
-const ErrorIcon = Icons.error;
-const WarningIcon = Icons.warning;
+const LEVEL_ICONS = {
+  hint: Icons.cube,
+  info: Icons.info,
+  warn: Icons.warning,
+  danger: Icons.error,
+} as const;
 
-// Codes that wait on the person rather than report a failure
-// (design-system/messages.html#mapping).
-const WAITING_CODES: ReadonlySet<string> = new Set(["GATEWAY_CONTEXT_OVERFLOW"]);
+// The next step of these codes is the list of models in Settings.
+const MODEL_SETTINGS_ACTIONS: Readonly<
+  Record<string, "chat.error.modelNotReady.action" | "chat.error.openModels">
+> = {
+  CONVERSATION_MODEL_NOT_READY: "chat.error.modelNotReady.action",
+  NO_MODEL: "chat.error.openModels",
+  MODEL_SELECTION_HELD: "chat.error.openModels",
+  MODEL_SELECTION_REMOVED: "chat.error.openModels",
+};
 
 interface ErrorNoticeProps {
   readonly error: unknown;
@@ -68,6 +83,7 @@ function noticeFailure(
 
 /** What the person can pass on: the code and the support id, as they stand in the notice. */
 function noticeReferences(notice: UserErrorNotice, t: I18nTranslate): readonly string[] {
+  if (isSetupNotice(notice)) return [];
   return [
     ...(notice.code === undefined ? [] : [notice.code]),
     ...(notice.correlationId === undefined
@@ -96,6 +112,19 @@ function NoticeBody({
   );
 }
 
+function ModelSettingsAction({ code }: { readonly code: string | undefined }): ReactNode {
+  const t = useTranslate();
+  const label = code === undefined ? undefined : MODEL_SETTINGS_ACTIONS[code];
+  if (label === undefined) return null;
+  return (
+    <span className={actionStyles.cmpControl}>
+      <button type="button" className={actionStyles.cmpAction} onClick={requestModelSettings}>
+        {t(label)}
+      </button>
+    </span>
+  );
+}
+
 function ErrorNoticeActions({
   notice,
   noticeKey,
@@ -107,18 +136,13 @@ function ErrorNoticeActions({
   readonly failure: () => ClientOnlySupportReportInput["failure"];
   readonly references: readonly string[];
 }): ReactNode {
-  const t = useTranslate();
+  const settings = <ModelSettingsAction code={notice.code} />;
+  if (isSetupNotice(notice)) return settings;
   const words = [notice.title, notice.message, notice.remediation, ...references];
   const text = words.filter((line) => line !== undefined).join("\n");
   return (
     <>
-      {notice.code === "CONVERSATION_MODEL_NOT_READY" ? (
-        <span className={actionStyles.cmpControl}>
-          <button type="button" className={actionStyles.cmpAction} onClick={requestModelSettings}>
-            {t("chat.error.modelNotReady.action")}
-          </button>
-        </span>
-      ) : null}
+      {settings}
       <ErrorNoticeReportAction notice={notice} noticeKey={noticeKey} failure={failure} />
       {/* A new error starts with a button that has copied nothing yet. */}
       <CopyButton key={text} what="error" text={text} />
@@ -145,7 +169,8 @@ function ErrorNotice({
   const [dismissedKey, setDismissedKey] = useState<string | undefined>();
   if (dismissedKey === noticeKey) return null;
   const references = noticeReferences(notice, t);
-  const waits = WAITING_CODES.has(notice.code ?? "");
+  const level = noticeLevel(notice.code);
+  const LevelIcon = LEVEL_ICONS[level];
   const dismiss = (): void => {
     setDismissedKey(noticeKey);
     onDismiss?.();
@@ -154,9 +179,9 @@ function ErrorNotice({
     <div id={id} className={styles.cmpNotice} data-error-notice="">
       <InlineMessage
         compact
-        tone={waits ? "warn" : "danger"}
-        announce="now"
-        icon={waits ? <WarningIcon size={16} /> : <ErrorIcon size={16} />}
+        tone={level}
+        announce={level === "danger" || level === "warn" ? "now" : true}
+        icon={<LevelIcon size={16} />}
         title={notice.title}
         body={<NoticeBody notice={notice} references={references} />}
         close={dismissible ? { label: t("common.dismissError"), onClose: dismiss } : undefined}

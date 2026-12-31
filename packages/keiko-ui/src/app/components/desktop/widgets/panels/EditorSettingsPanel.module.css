@@ -62,7 +62,7 @@
   width: 100%;
   border-collapse: collapse;
   color: var(--text-primary);
-  font-size: 10px;
+  font-size: var(--text-caption);
 }
 
 .previewTable th,
@@ -83,7 +83,7 @@
   display: grid;
   gap: 4px;
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: var(--text-caption);
 }
 
 .input,
@@ -111,7 +111,7 @@
   gap: 7px;
   min-height: 32px;
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: var(--text-caption);
 }
 
 .checkbox {
@@ -126,7 +126,7 @@
   color: var(--text-primary);
   padding: 5px 9px;
   font: inherit;
-  font-size: 10px;
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 
@@ -191,7 +191,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
   color: var(--text-secondary);
-  font-size: 9px;
+  font-size: var(--text-caption);
   padding: 2px 6px;
 }
 
@@ -209,7 +209,7 @@
   background: var(--surface-inset);
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-caption);
   padding: 1px 5px;
 }
 

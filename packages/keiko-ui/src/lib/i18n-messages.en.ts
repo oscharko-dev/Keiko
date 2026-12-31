@@ -351,10 +351,7 @@ export const EN_MESSAGES = {
   "command.toggleTheme": "Toggle light / dark theme",
   "command.undoLabelled": "Undo: {label}",
 
-  "chat.modelSelectionRemoved":
-    "The model chosen for this chat is no longer available. Choose another model to continue.",
-  "chat.modelSelectionUnavailable":
-    "The selected model is temporarily unavailable. Choose another available model or wait for it to recover.",
+  "chat.error.openModels": "Open model settings",
   "chat.error.modelNotReady.action": "Open model verification",
   "chat.error.group.retry.message": "That did not go through just now. This is usually temporary.",
   // Editor-agent surface messages live in the lazy `editor-agent-i18n.ts` namespace so opening the

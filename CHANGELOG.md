@@ -11,6 +11,16 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Stop Keiko and copy your data folder before updating: the first start upgrades the database, which Keiko 1.14.x and 1.15.x cannot open afterwards, so restore your copy to go back.
 
+### Improved
+
+- Settings: The editor settings are fully translated into German and explain each option in plain words. #4963
+- Settings: Keiko explains why an AI function of the editor is off and who can change it, instead of showing an internal code. #4867
+
+### Fixed
+
+- Chat: When no model is set up or the chosen model can’t answer, Keiko shows a calm hint in your language with a button to the model settings, instead of a red error in English. #4867
+- Settings: Functions that a policy switches off no longer look like an error under Languages, Debugging and Editor. #4867
+
 ## 1.15.0
 
 ### Before you update

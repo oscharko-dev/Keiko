@@ -167,6 +167,17 @@ export const GATEWAY_ERROR_KEYS: Readonly<Record<string, GatewayErrorKeys>> = {
     message: "chat.error.modelNotReady.message",
     remediation: "chat.error.modelNotReady.remediation",
   },
+  // Both come from the session itself, not from the server (`lib/chat-session-error.ts`).
+  MODEL_SELECTION_HELD: {
+    title: "chat.error.modelHeld.title",
+    message: "chat.error.modelHeld.message",
+    remediation: "chat.error.modelHeld.remediation",
+  },
+  MODEL_SELECTION_REMOVED: {
+    title: "chat.error.modelRemoved.title",
+    message: "chat.error.modelRemoved.message",
+    remediation: "chat.error.modelRemoved.remediation",
+  },
   CONVERSATION_UNAVAILABLE_MODEL: {
     title: "chat.error.capabilityUnavailable.title",
     message: "chat.error.capabilityUnavailable.message",
@@ -407,6 +418,41 @@ function groupKeysForCode(
   return entry !== undefined && "group" in entry ? groupKeyOf(entry.group, part) : undefined;
 }
 
+/** The level of a notice (design-system/messages.html#mapping). */
+export type NoticeLevel = "hint" | "info" | "warn" | "danger";
+
+const CODE_LEVELS: Readonly<Record<string, NoticeLevel>> = {
+  // Not set up yet.
+  NO_MODEL: "hint",
+  // The person stopped it, or the previous answer is still being written: nothing failed.
+  REQUEST_CANCELLED: "info",
+  CANCELLED: "info",
+  GATEWAY_CANCELLED: "info",
+  CHAT_TURN_IN_PROGRESS: "info",
+  // Waits on the person: another model, a check, a shorter or a clearer question.
+  MODEL_SELECTION_HELD: "warn",
+  MODEL_SELECTION_REMOVED: "warn",
+  CONVERSATION_MODEL_NOT_READY: "warn",
+  GATEWAY_CONTEXT_OVERFLOW: "warn",
+  CLARIFICATION_NEEDED: "warn",
+};
+
+/** Red is earned: only a code without a calmer meaning is a failure. */
+export function noticeLevel(code: string | undefined): NoticeLevel {
+  return (code === undefined ? undefined : CODE_LEVELS[code]) ?? "danger";
+}
+
+/** Setup states the app itself knows: no request failed, so there is nothing to report or quote. */
+const SETUP_CODES: ReadonlySet<string> = new Set([
+  "NO_MODEL",
+  "MODEL_SELECTION_HELD",
+  "MODEL_SELECTION_REMOVED",
+]);
+
+export function isSetupNotice(notice: UserErrorNotice): boolean {
+  return notice.correlationId === undefined && SETUP_CODES.has(notice.code ?? "");
+}
+
 // Codes whose server text is English-only but whose notice needs no separate title or remediation:
 // the localized message already names the remedy.
 export const CODE_MESSAGE_KEYS: Readonly<Record<string, ErrorTextKey>> = {
@@ -437,7 +483,7 @@ function friendlyMessageForCode(
 
 function titleForError(message: string, code: string | undefined): string {
   if (isClarificationNeeded(code)) {
-    return "Keiko braucht mehr Kontext";
+    return errorTextForSelectedLocale("chat.error.clarification.title");
   }
   if (isTooBroadRepositoryQuestion(message, code)) {
     return errorTextForSelectedLocale("chat.error.title.tooBroad");
@@ -451,7 +497,7 @@ function titleForError(message: string, code: string | undefined): string {
 
 function remediationForError(message: string, code: string | undefined): string | undefined {
   if (isClarificationNeeded(code)) {
-    return "Nenne eine konkrete Datei, einen Identifier, eine Fehlermeldung oder eine exakte Phrase.";
+    return errorTextForSelectedLocale("chat.error.clarification.remediation");
   }
   if (isTooBroadRepositoryQuestion(message, code)) {
     return errorTextForSelectedLocale("chat.error.title.tooBroad.remediation");

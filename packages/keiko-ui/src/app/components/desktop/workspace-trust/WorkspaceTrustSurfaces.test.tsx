@@ -137,12 +137,13 @@ describe("Workspace Trust governance surfaces", () => {
           issue={undefined}
           surface="editor"
           onManage={onManage}
-          editor
         />
       </I18nProvider>,
     );
 
-    expect(screen.getByText("Trust expired because the workspace manifest changed.")).toBeVisible();
+    expect(
+      screen.getByText(/Trust expired because the workspace manifest changed\./u),
+    ).toBeVisible();
     expect(screen.getByTestId("workspace-trust-banner-editor")).toHaveAttribute(
       "data-trust",
       "restricted",
@@ -150,6 +151,24 @@ describe("Workspace Trust governance surfaces", () => {
     await user.click(screen.getByRole("button", { name: "Manage Workspace Trust" }));
     expect(onManage).toHaveBeenCalledOnce();
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  // design-system/messages.html#mapping: waiting for trust is a warning, a policy is by design, and
+  // only a refused read or change is a failure.
+  it.each([
+    ["warn", "manifest-changed", undefined],
+    ["info", "policy", undefined],
+    ["danger", "manifest-changed", "update"],
+  ] as const)("shows the %s level for %s", (tone, reason, issue) => {
+    render(
+      <I18nProvider>
+        <WorkspaceTrustBanner status={restrictedStatus(reason)} issue={issue} surface="languages" />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId("workspace-trust-banner-languages")).toHaveAttribute(
+      "data-tone",
+      tone,
+    );
   });
 
   it.each([

@@ -1,3 +1,4 @@
+import { chooseKeikoOption } from "@/test-utils/keiko-select";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -443,10 +444,9 @@ describe("ManagedLanguageSettings", () => {
     fetchSettingsMock.mockResolvedValue(initialConfigurationSnapshot("java"));
     renderSettings("/workspace/initial-invalid-java");
 
-    const source = await screen.findByRole("combobox", { name: "Java source level" });
-    const target = screen.getByRole("combobox", { name: "Java target level" });
-    fireEvent.change(source, { target: { value: "25" } });
-    fireEvent.change(target, { target: { value: "17" } });
+    await screen.findByRole("combobox", { name: "Java source level" });
+    chooseKeikoOption("Java source level", "25");
+    chooseKeikoOption("Java target level", "17");
 
     expect(screen.getByRole("alert")).toHaveTextContent(/source level cannot be newer/i);
     expect(screen.getByRole("button", { name: "Save settings" })).toBeDisabled();
@@ -458,8 +458,8 @@ describe("ManagedLanguageSettings", () => {
     fetchSettingsMock.mockResolvedValue(snapshot());
     const configured = renderSettings(root);
     const configuredMode = await screen.findByRole("combobox", { name: "Type-checking mode" });
-    fireEvent.change(configuredMode, { target: { value: "strict" } });
-    expect(configuredMode).toHaveValue("strict");
+    chooseKeikoOption("Type-checking mode", "Strict");
+    expect(configuredMode).toHaveTextContent("Strict");
     configured.unmount();
 
     fetchSettingsMock.mockResolvedValue(initialConfigurationSnapshot("python"));
@@ -467,7 +467,7 @@ describe("ManagedLanguageSettings", () => {
     renderSettings(root);
 
     const initialMode = await screen.findByRole("combobox", { name: "Type-checking mode" });
-    expect(initialMode).toHaveValue("standard");
+    expect(initialMode).toHaveTextContent("Standard");
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(mutateSettingsMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -534,12 +534,12 @@ describe("ManagedLanguageSettings", () => {
     mutateSettingsMock.mockRejectedValue(new ApiError("STALE_REVISION", "stale", 412));
     renderSettings("/workspace/configuration");
     const mode = await screen.findByRole("combobox", { name: "Type-checking mode" });
-    fireEvent.change(mode, { target: { value: "strict" } });
+    chooseKeikoOption("Type-checking mode", "Strict");
     expect(screen.getByText("Unsaved workspace settings")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/changed on the server/i);
-    expect(mode).toHaveValue("strict");
+    expect(mode).toHaveTextContent("Strict");
     expect(mutateSettingsMock).toHaveBeenCalledWith(
       expect.objectContaining({
         action: "configure",

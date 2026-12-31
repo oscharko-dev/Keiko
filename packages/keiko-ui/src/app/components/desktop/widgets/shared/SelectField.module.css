@@ -1,0 +1,8 @@
+/* The label sits above its select, like every other field in Settings. */
+.cmpSelectField {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}

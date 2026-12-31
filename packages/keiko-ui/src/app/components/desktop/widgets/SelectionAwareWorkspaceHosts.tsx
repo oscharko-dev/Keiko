@@ -23,6 +23,7 @@ import {
 
 import { ChatSessionProvider } from "../context/ChatSessionContext";
 import { ErrorNoticeFromError } from "../ErrorNotice";
+import { Icons } from "../Icons";
 import {
   usePublishChatWindowRuntime,
   type ChatWindowRuntimeTarget,
@@ -66,7 +67,11 @@ import { isManagedTaskWorkspaceRoot, managedTaskWorkspaceAccess } from "./Manage
 import { MultiRootEditorHost } from "./MultiRootEditorHost";
 import { useEditorAgentTranslate, type EditorAgentMessageKey } from "./cards/editor-agent-i18n";
 import { createWindowChunkFallback } from "./WindowChunkFallback";
+import { Button } from "./shared/Button";
+import { InlineMessage } from "./shared/InlineMessage";
 import { StagePlaceholder } from "./StagePlaceholder";
+
+const ErrorIcon = Icons.error;
 
 // Named for the same reason as the outer window chunk: `ChatWindow` is its own lazy chunk behind
 // the session bind, and an anonymous "Loading…" here would let a journey read "both named
@@ -1547,9 +1552,13 @@ function ChatHostAlert({
 }): ReactNode {
   const agentT = useEditorAgentTranslate();
   return messageKey === null ? null : (
-    <p className="lk-alert" role="alert">
-      {agentT(messageKey)}
-    </p>
+    <InlineMessage
+      compact
+      announce="now"
+      tone="danger"
+      icon={<ErrorIcon size={16} />}
+      title={agentT(messageKey)}
+    />
   );
 }
 
@@ -1727,11 +1736,7 @@ function ChatCreationRetry({
 }): ReactNode {
   const t = useTranslate();
   if (!chatCreationFailed(controls.creating)) return null;
-  return (
-    <button type="button" className="lk-btn" onClick={controls.retryCreation}>
-      {t("common.retry")}
-    </button>
-  );
+  return <Button onClick={controls.retryCreation}>{t("common.retry")}</Button>;
 }
 
 function useBoundChatWindowRuntime(

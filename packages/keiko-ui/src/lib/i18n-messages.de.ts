@@ -358,10 +358,7 @@ export const DE_MESSAGES = {
   "command.toggleTheme": "Hellen / dunklen Modus umschalten",
   "command.undoLabelled": "Rückgängig: {label}",
 
-  "chat.modelSelectionRemoved":
-    "Das für diesen Chat gewählte Modell ist nicht mehr verfügbar. Wähle ein anderes Modell, um fortzufahren.",
-  "chat.modelSelectionUnavailable":
-    "Das ausgewählte Modell ist vorübergehend nicht verfügbar. Wähle ein anderes verfügbares Modell oder warte auf seine Wiederherstellung.",
+  "chat.error.openModels": "Modelleinstellungen öffnen",
   "chat.error.modelNotReady.action": "Modellprüfung öffnen",
   "chat.error.group.retry.message":
     "Das hat gerade nicht geklappt. Das ist meistens nur vorübergehend.",

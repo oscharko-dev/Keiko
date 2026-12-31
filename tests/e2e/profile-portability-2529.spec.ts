@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
+import { chooseKeikoOption } from "./support/keiko-select.js";
 import { cleanupEditorWorkspaces, createEditorWorkspace } from "./support/editorWorkspace.js";
 
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
@@ -116,9 +117,8 @@ async function openEditorSettings(page: Page): Promise<ReturnType<Page["locator"
 async function downloadSelectedProfile(
   page: Page,
   window: Locator,
-  profileRef: string,
 ): Promise<Record<string, unknown>> {
-  await window.getByRole("combobox", { name: "Profile" }).selectOption(profileRef);
+  await chooseKeikoOption(window.getByRole("combobox", { name: "Profile" }), "Focus");
   const downloadPromise = page.waitForEvent("download");
   await window.getByRole("button", { name: "Export selected profile" }).click();
   const download = await downloadPromise;
@@ -185,9 +185,9 @@ test("profile export, hostile preview, import-as-new, switch, and reset stay det
   const created = await seedFocusProfile(request, workspace.root);
   await seedSettingsWindow(page);
   const window = await openEditorSettings(page);
-  const exported = await downloadSelectedProfile(page, window, created.profileRef);
+  const exported = await downloadSelectedProfile(page, window);
   await deleteExportSource(request, workspace.root, created.profileRef);
-  await expect(window.getByRole("combobox", { name: "Profile" })).toHaveValue("profile-default");
+  await expect(window.getByRole("combobox", { name: "Profile" })).toHaveText("Default");
   const corrupted = corruptExport(exported);
   await window.getByLabel("Import profile file").setInputFiles({
     name: "focus-corrupted.json",

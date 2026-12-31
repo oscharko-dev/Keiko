@@ -18,6 +18,8 @@ import {
 import type { EditorSettingsView } from "../cards/useEditorSettings";
 import { useSettingsTranslate as useTranslate, type I18nTranslate } from "./settings-i18n";
 
+import { Button } from "../shared/Button";
+import { SettingsIssue } from "./SettingsIssue";
 import styles from "./EditorSettingsPanel.module.css";
 
 const MAX_IMPORT_BYTES = 64 * 1024;
@@ -204,14 +206,9 @@ function PortabilityControls({
 }): ReactNode {
   return (
     <div className={styles.toolbar}>
-      <button
-        type="button"
-        className={styles.button}
-        disabled={disabled}
-        onClick={() => void onExport()}
-      >
+      <Button disabled={disabled} onClick={() => void onExport()}>
         {t("settings.profiles.export")}
-      </button>
+      </Button>
       <label className={styles.field}>
         {t("settings.profiles.importFile")}
         <input
@@ -245,9 +242,10 @@ function PortabilityStatus({
 }): ReactNode {
   if (state.issue !== undefined) {
     return (
-      <div className={styles.alert} role="alert">
-        {t(`settings.profiles.${state.issue}`)}
-      </div>
+      <SettingsIssue
+        waitsOnPerson={state.issue === "stale"}
+        title={t(`settings.profiles.${state.issue}`)}
+      />
     );
   }
   if (state.notice === "imported") return <output>{t("settings.profiles.imported")}</output>;
@@ -291,14 +289,9 @@ function ImportPreview({
           ))}
         </tbody>
       </table>
-      <button
-        type="button"
-        className={styles.button}
-        disabled={disabled}
-        onClick={() => void onApply()}
-      >
+      <Button disabled={disabled} onClick={() => void onApply()}>
         {t("settings.profiles.applyImport")}
-      </button>
+      </Button>
     </div>
   );
 }

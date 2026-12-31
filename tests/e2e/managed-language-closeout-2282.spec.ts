@@ -10,6 +10,7 @@ import {
 
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
 import { cleanupEditorWorkspaces, createEditorWorkspace } from "./support/editorWorkspace.js";
+import { chooseKeikoOption } from "./support/keiko-select.js";
 
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 const SETTINGS_SELECTOR = '.window[data-window-id="issue-2282-settings"]';
@@ -204,7 +205,7 @@ async function configureAndRestart(
 ): Promise<Locator> {
   const card = providerCard(settings, label);
   if (label === "Python") {
-    await card.getByLabel("Type-checking mode").selectOption("strict");
+    await chooseKeikoOption(card.getByLabel("Type-checking mode"), "Strict");
   } else {
     await card.getByRole("checkbox", { name: "Enable static analysis" }).check();
   }
@@ -237,7 +238,7 @@ async function configureRollbackAndRestart(
   root: string,
 ): Promise<Locator> {
   const python = providerCard(settings, "Python");
-  await python.getByLabel("Type-checking mode").selectOption("strict");
+  await chooseKeikoOption(python.getByLabel("Type-checking mode"), "Strict");
   await python.getByRole("button", { name: "Save settings" }).click();
   await expect(python.getByText(/Restart impact:.*settings/u)).toBeVisible();
   await mutateSettings(request, root, "python", "rollback");

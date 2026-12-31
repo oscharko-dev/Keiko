@@ -405,11 +405,10 @@ describe("formatUserError", () => {
     );
 
     expect(notice).toEqual({
-      title: "Keiko braucht mehr Kontext",
+      title: "Keiko needs more context",
       message: "Keiko braucht mehr Kontext, um die verbundenen Quellen gezielt zu durchsuchen.",
       code: "CLARIFICATION_NEEDED",
-      remediation:
-        "Nenne eine konkrete Datei, einen Identifier, eine Fehlermeldung oder eine exakte Phrase.",
+      remediation: "Name a specific file, an identifier, an error message, or an exact phrase.",
     });
   });
 

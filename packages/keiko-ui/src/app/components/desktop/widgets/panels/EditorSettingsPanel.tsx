@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { EDITOR_M11_DEFAULT_PROFILE_REF } from "@oscharko-dev/keiko-contracts/runtime/editor-m11-settings";
 import type {
   EditorM7AiActivationStatus,
+  EditorM7ReasonCode,
   EditorM7SettingDefinition,
   EditorM7SettingId,
   EditorM7SettingValue,
@@ -15,10 +16,15 @@ import { useEditorSettings, type EditorSettingsEditScope } from "../cards/useEdi
 import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../hooks/useModalInteractionLock";
 import {
+  isSettingsMessageKey,
   useSettingsTranslate as useTranslate,
   type I18nTranslate,
   type SettingsMessageKey,
 } from "./settings-i18n";
+import { Button } from "../shared/Button";
+import { SelectField } from "../shared/SelectField";
+import { StatusLabel, type StatusTone } from "../shared/StatusLabel";
+import { SettingsIssue } from "./SettingsIssue";
 import { KeyboardShortcutsPanel } from "./KeyboardShortcutsPanel";
 import { WorkspaceSnippetsPanel } from "./WorkspaceSnippetsPanel";
 import { EditorProfilesPanel } from "./EditorProfilesPanel";
@@ -74,30 +80,12 @@ export function EditorSettingsPanel({ root }: { readonly root?: string | undefin
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
-        <label className={styles.field}>
-          {t("settings.editor.scope")}
-          <select
-            className={styles.select}
-            value={scope}
-            onChange={(event) => setScope(event.target.value as EditorSettingsEditScope)}
-          >
-            <option value="user">{t("settings.editor.scopeUser")}</option>
-            <option value="workspace" disabled={root === undefined}>
-              {t("settings.editor.scopeWorkspace")}
-            </option>
-            <option value="root" disabled={root === undefined}>
-              {t("settings.editor.scopeRoot")}
-            </option>
-            <option
-              value="profile"
-              disabled={
-                activeProfile === undefined || activeProfile === EDITOR_M11_DEFAULT_PROFILE_REF
-              }
-            >
-              {t("settings.editor.scopeProfile")}
-            </option>
-          </select>
-        </label>
+        <SelectField
+          label={t("settings.editor.scope")}
+          value={scope}
+          options={scopeOptions(root, activeProfile, t)}
+          onChange={setScope}
+        />
         <label className={styles.checkboxField}>
           <input
             className={styles.checkbox}
@@ -107,31 +95,22 @@ export function EditorSettingsPanel({ root }: { readonly root?: string | undefin
           />
           {t("settings.editor.modifiedOnly")}
         </label>
-        <button
-          type="button"
-          className={styles.button}
-          disabled={view.mutating || rows.length === 0}
-          onClick={resetVisible}
-        >
+        <Button disabled={view.mutating || rows.length === 0} onClick={resetVisible}>
           {t("settings.editor.resetAll")}
-        </button>
+        </Button>
       </div>
       {requiresRoot(scope) && root === undefined ? (
         <p className={styles.empty}>{t("settings.editor.noWorkspace")}</p>
       ) : null}
       {view.issue !== undefined ? (
-        <div className={styles.alert} role="alert">
-          <span>{issueCopy(view.issue, t)}</span>
-          <button
-            type="button"
-            className={styles.button}
-            onClick={() => {
-              void view.refresh();
-            }}
-          >
-            {t("settings.editor.retry")}
-          </button>
-        </div>
+        <SettingsIssue
+          waitsOnPerson={view.issue === "conflict"}
+          title={issueCopy(view.issue, t)}
+          retryLabel={t("settings.editor.retry")}
+          onRetry={() => {
+            void view.refresh();
+          }}
+        />
       ) : null}
       {view.loading && view.snapshot === undefined ? (
         <output className={styles.empty}>{t("settings.editor.loading")}</output>
@@ -217,7 +196,8 @@ function filteredRows(
     const setting = settings.find((entry) => entry.id === definition.id);
     if (setting === undefined) return [];
     if (modifiedOnly && setting.source === "builtInDefault") return [];
-    const haystack = `${settingLabel(definition.id, t)} ${definition.description}`.toLowerCase();
+    const haystack =
+      `${settingLabel(definition.id, t)} ${settingHelp(definition.id, t)}`.toLowerCase();
     return normalized.length === 0 || haystack.includes(normalized)
       ? [{ definition, setting }]
       : [];
@@ -254,20 +234,13 @@ function EditorSettingCard({
           <div className={styles.name} id={`editor-setting-${definition.id}`}>
             {settingLabel(definition.id, t)}
           </div>
-          <div className={styles.help}>{definition.description}</div>
+          <div className={styles.help}>{settingHelp(definition.id, t)}</div>
         </div>
         <div className={styles.badges}>
           <span className={styles.badge}>{sourceLabel(setting.source, t)}</span>
           <span className={styles.badge}>{effectLabel(setting.effect, t)}</span>
-          {setting.policyLocked ? (
-            <span className={styles.badge} data-tone="danger">
-              {t("settings.editor.policyLocked", { reason: setting.reasonCode ?? "policy" })}
-            </span>
-          ) : null}
           {aiStatus === undefined ? null : (
-            <span className={styles.badge} data-tone={aiStatusTone(aiStatus)}>
-              {aiStatusLabel(aiStatus, t)}
-            </span>
+            <StatusLabel tone={aiStatusTone(aiStatus)}>{aiStatusLabel(aiStatus, t)}</StatusLabel>
           )}
         </div>
       </div>
@@ -279,20 +252,20 @@ function EditorSettingCard({
           onSet={onSet}
           t={t}
         />
-        <button
-          type="button"
-          className={styles.button}
+        <Button
           disabled={disabled || !settingSupportsScope(definition, scope)}
           onClick={() => onReset(definition.id)}
         >
           {t("settings.editor.reset")}
-        </button>
+        </Button>
       </div>
       <div className={styles.meta}>
         {t("settings.editor.source", { source: sourceLabel(setting.source, t) })}
       </div>
       {unavailableReason === undefined ? null : (
-        <div className={styles.meta}>{unavailableReason}</div>
+        <StatusLabel tone={setting.policyLocked ? "info" : "neutral"}>
+          {unavailableReason}
+        </StatusLabel>
       )}
     </article>
   );
@@ -324,7 +297,7 @@ function SettingControl({
             onSet(definition.id, event.target.checked);
           }}
         />
-        {String(setting.value)}
+        {t(setting.value === true ? "settings.editor.valueOn" : "settings.editor.valueOff")}
       </label>
     );
   }
@@ -347,45 +320,47 @@ function SettingControl({
   }
   if (definition.type === "enum") {
     return (
-      <select
-        aria-label={settingLabel(definition.id, t)}
-        className={styles.select}
+      <SelectField
+        label={settingLabel(definition.id, t)}
+        labelHidden
         value={typeof setting.value === "string" ? setting.value : ""}
         disabled={disabled}
-        onChange={(event) => onSet(definition.id, event.target.value as EditorM7SettingValue)}
-      >
-        {(definition.enumValues ?? []).map((value) => (
-          <option value={value} key={value}>
-            {value}
-          </option>
-        ))}
-      </select>
+        options={(definition.enumValues ?? []).map((value) => ({
+          value,
+          label: valueLabel(definition.id, value, t),
+        }))}
+        onChange={(value) => onSet(definition.id, value as EditorM7SettingValue)}
+      />
     );
   }
   return (
     <span className={styles.meta}>
-      {String(Array.isArray(setting.value) ? setting.value.length : 0)}
+      {t("settings.editor.entryCount", {
+        count: Array.isArray(setting.value) ? setting.value.length : 0,
+      })}
     </span>
   );
 }
 
-function aiStatusTone(status: EditorM7AiActivationStatus): "success" | "warning" | "danger" {
-  if (status.state === "active") return "success";
-  if (status.state === "denied") return "danger";
-  return "warning";
+/** design-system/messages.html#mapping: a ceiling is by design, a failed check is a failure. */
+const AI_REASON_TONE: Readonly<Partial<Record<EditorM7ReasonCode, StatusTone>>> = {
+  ACTIVE: "ok",
+  OPERATOR_CEILING_DENIED: "info",
+  SECURITY_PREREQUISITE_MISSING: "info",
+  PROVIDER_UNHEALTHY: "danger",
+};
+
+function aiStatusTone(status: EditorM7AiActivationStatus): StatusTone {
+  return AI_REASON_TONE[status.reasonCode] ?? "neutral";
 }
 
 /**
- * F-01: this badge is the operator's readout of whether AI assistance is actually live. The
- * unverified reason gets a sentence rather than the raw `PROVIDER_UNVERIFIED` code, because "no
- * readiness check has confirmed the gateway" is an actionable condition and the operator has to be
- * able to tell it apart from a provider that answered and failed.
+ * F-01: this label is the operator's readout of whether AI assistance is actually live. Every
+ * reason is a sentence that says why and who can change it; the raw code never reaches the screen.
  */
 function aiStatusLabel(status: EditorM7AiActivationStatus, t: I18nTranslate): string {
-  if (status.reasonCode === "PROVIDER_UNVERIFIED") {
-    return t("settings.editor.aiStatusUnverified");
-  }
-  return t("settings.editor.aiStatus", { state: status.state, reason: status.reasonCode });
+  const key = `settings.editor.aiReason.${status.reasonCode}`;
+  return t(isSettingsMessageKey(key) ? key : "settings.editor.aiReason.other");
 }
 
 function requiresAiConfirmation(id: EditorM7SettingId): boolean {
@@ -446,12 +421,8 @@ function AiActivationConfirmDialog({
           {aiActivationMessage(id, t)}
         </p>
         <div className={styles.confirmActions}>
-          <button type="button" className={styles.button} onClick={onDecline}>
-            {t("settings.editor.confirmDecline")}
-          </button>
-          <button type="button" className={styles.button} onClick={onAccept}>
-            {t("settings.editor.confirmAccept")}
-          </button>
+          <Button onClick={onDecline}>{t("settings.editor.confirmDecline")}</Button>
+          <Button onClick={onAccept}>{t("settings.editor.confirmAccept")}</Button>
         </div>
       </div>
     </div>
@@ -469,7 +440,7 @@ function unavailable(
   if (requiresRoot(scope) && root === undefined) return t("settings.editor.noWorkspace");
   if (!settingSupportsScope(definition, scope)) return t("settings.editor.scopeUnavailable");
   if (setting.policyLocked) {
-    return t("settings.editor.policyLocked", { reason: setting.reasonCode ?? "policy" });
+    return t("settings.editor.policyLocked");
   }
   if (definition.id === "externalReload") return t("settings.editor.followupExternalReload");
   return undefined;
@@ -499,11 +470,36 @@ const SETTING_LABEL_KEYS: Readonly<Record<EditorM7SettingId, SettingsMessageKey>
   modelRetentionBytes: "settings.editor.setting.modelRetentionBytes",
   gitCommitMessagePolicy: "settings.editor.setting.gitCommitMessagePolicy",
   keybindingOverrides: "settings.editor.setting.keybindingOverrides",
-  debuggingEnabled: "settings.editor.setting.keybindingOverrides",
+  debuggingEnabled: "settings.editor.setting.debuggingEnabled",
 };
 
 function settingLabel(id: EditorM7SettingId, t: I18nTranslate): string {
   return t(SETTING_LABEL_KEYS[id]);
+}
+
+function settingHelp(id: EditorM7SettingId, t: I18nTranslate): string {
+  return t(`settings.editor.help.${id}`);
+}
+
+/** The closed values of a setting in words; a value a newer server adds still shows as it is. */
+function valueLabel(id: EditorM7SettingId, value: string, t: I18nTranslate): string {
+  const key = `settings.editor.value.${id}.${value}`;
+  return isSettingsMessageKey(key) ? t(key) : value;
+}
+
+function scopeOptions(
+  root: string | undefined,
+  activeProfile: string | undefined,
+  t: I18nTranslate,
+): readonly { value: EditorSettingsEditScope; label: string; disabled: boolean }[] {
+  const noRoot = root === undefined;
+  const noProfile = activeProfile === undefined || activeProfile === EDITOR_M11_DEFAULT_PROFILE_REF;
+  return [
+    { value: "user", label: t("settings.editor.scopeUser"), disabled: false },
+    { value: "workspace", label: t("settings.editor.scopeWorkspace"), disabled: noRoot },
+    { value: "root", label: t("settings.editor.scopeRoot"), disabled: noRoot },
+    { value: "profile", label: t("settings.editor.scopeProfile"), disabled: noProfile },
+  ];
 }
 
 function settingSupportsScope(

@@ -7,11 +7,23 @@ import type {
   DebugActivationSummary,
 } from "@oscharko-dev/keiko-contracts";
 import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
+import { Button } from "../shared/Button";
+import { StatusLabel, type StatusTone } from "../shared/StatusLabel";
+import { SettingsIssue } from "./SettingsIssue";
 import styles from "./DebuggingSettings.module.css";
 import { type DebuggingTranslate, useDebuggingTranslate as useTranslate } from "./debugging-i18n";
 import { useDebuggingSettings } from "./useDebuggingSettings";
 
 type PanelState = DebugActivationSummary["state"] | "unavailable";
+
+/** design-system/messages.html#mapping: a policy is by design, an unread status is not a failure. */
+const STATE_TONE: Readonly<Record<PanelState, StatusTone>> = {
+  available: "ok",
+  disabledByPolicy: "info",
+  disabled: "neutral",
+  notProvisioned: "neutral",
+  unavailable: "neutral",
+};
 
 function stateFor(summary: DebugActivationSummary | undefined): PanelState {
   return summary?.state ?? "unavailable";
@@ -117,12 +129,11 @@ export function DebuggingSettings({ root }: { readonly root?: string | undefined
         </output>
       ) : null}
       {view.issue === undefined ? null : (
-        <div className={styles.alert} role="alert">
-          <span>{issueLabel(view.issue, t)}</span>
-          <button type="button" className={styles.button} onClick={() => void view.refresh()}>
-            {t("retry")}
-          </button>
-        </div>
+        <SettingsIssue
+          title={issueLabel(view.issue, t)}
+          retryLabel={t("retry")}
+          onRetry={() => void view.refresh()}
+        />
       )}
       {root === undefined ? null : (
         <article className={styles.card} aria-labelledby="debugging-state-title">
@@ -133,9 +144,9 @@ export function DebuggingSettings({ root }: { readonly root?: string | undefined
               </div>
               <p className={styles.reason}>{reasonLabel(view.summary?.reasonCode, t)}</p>
             </div>
-            <output className={styles.state} data-state={state}>
+            <StatusLabel as="output" state={state} tone={STATE_TONE[state]}>
               {stateLabel(state, t)}
-            </output>
+            </StatusLabel>
           </div>
           <p className={styles.guidance}>{guidance(view.summary, t)}</p>
           <div className={styles.optIn}>
@@ -181,21 +192,12 @@ export function DebuggingSettings({ root }: { readonly root?: string | undefined
               {t("confirmBody")}
             </p>
             <div className={styles.dialogActions}>
-              <button
-                ref={cancelRef}
-                type="button"
-                className={styles.button}
-                onClick={() => setConfirming(false)}
-              >
+              <Button ref={cancelRef} onClick={() => setConfirming(false)}>
                 {t("cancel")}
-              </button>
-              <button
-                type="button"
-                className={`${styles.button} ${styles.danger}`}
-                onClick={confirmDisable}
-              >
+              </Button>
+              <Button variant="danger" onClick={confirmDisable}>
                 {t("confirmDisable")}
-              </button>
+              </Button>
             </div>
           </div>
         </div>

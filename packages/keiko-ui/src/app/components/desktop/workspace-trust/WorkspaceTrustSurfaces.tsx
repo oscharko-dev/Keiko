@@ -10,6 +10,9 @@ import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widge
 import type { WorkspaceTrustFailure } from "@/lib/workspace-trust-api";
 import { useDialogTabTrap } from "../hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../hooks/useModalInteractionLock";
+import { Icons } from "../Icons";
+import { Button } from "../widgets/shared/Button";
+import { InlineMessage } from "../widgets/shared/InlineMessage";
 import styles from "./WorkspaceTrust.module.css";
 
 function confirmButtonLabel(
@@ -111,20 +114,36 @@ export function WorkspaceTrustBadge({
   );
 }
 
+/**
+ * design-system/messages.html#mapping: a refused read or change is a failure, a policy is by design,
+ * and a workspace that waits for trust waits on the person.
+ */
+const BANNER_LEVEL = {
+  failed: { tone: "danger", Glyph: Icons.error },
+  byPolicy: { tone: "info", Glyph: Icons.info },
+  waiting: { tone: "warn", Glyph: Icons.alert },
+} as const;
+
+function bannerLevel(
+  status: WorkspaceTrustStatus | undefined,
+  issue: WorkspaceTrustIssue | undefined,
+): keyof typeof BANNER_LEVEL {
+  if (issue !== undefined) return "failed";
+  return status?.reason === "policy" ? "byPolicy" : "waiting";
+}
+
 export function WorkspaceTrustBanner({
   status,
   issue,
   failure,
   surface,
   onManage,
-  editor = false,
 }: {
   readonly status: WorkspaceTrustStatus | undefined;
   readonly issue: WorkspaceTrustIssue | undefined;
   readonly failure?: WorkspaceTrustFailure | undefined;
   readonly surface: WorkspaceTrustSurface;
   readonly onManage?: (() => void) | undefined;
-  readonly editor?: boolean | undefined;
 }): ReactNode {
   const t = useTranslate();
   const trust = workspaceTrustBadgeState(status, issue);
@@ -140,37 +159,33 @@ export function WorkspaceTrustBanner({
     status === undefined
       ? t("workspaceTrust.reason.stateUnavailable")
       : t(workspaceTrustReasonKey(status.reason));
+  const { tone, Glyph } = BANNER_LEVEL[bannerLevel(status, issue)];
   return (
-    <div
-      role="note"
-      className={`${styles.cmpBanner} ${editor ? styles.cmpEditorBanner : ""}`}
-      aria-label={title}
+    <InlineMessage
+      compact
+      tone={tone}
+      icon={<Glyph size={18} />}
+      title={title}
       data-trust={trust}
       data-testid={`workspace-trust-banner-${surface}`}
+      actions={
+        onManage === undefined ? undefined : (
+          <Button size="sm" onClick={onManage}>
+            {t("workspaceTrust.manage")}
+          </Button>
+        )
+      }
+      body={unavailable ? t("workspaceTrust.loadFailed") : `${reason} ${t(SURFACE_KEYS[surface])}`}
     >
-      <div className={styles.cmpBannerCopy}>
-        <div className={styles.cmpBannerTitle}>{title}</div>
-        {unavailable ? (
-          <p className={styles.cmpBannerReason}>{t("workspaceTrust.loadFailed")}</p>
-        ) : (
-          <p className={styles.cmpBannerReason}>{reason}</p>
-        )}
-        <p className={styles.cmpBannerReason}>{t(SURFACE_KEYS[surface])}</p>
-        {issue === "update" ? (
-          <p className={styles.cmpBannerReason} role="alert">
-            {/* Direction-aware: the shared copy asserts the workspace "remains restricted", which is
-                false for a refused revoke and would tell the human the opposite of what happened. */}
-            {t(trusted ? "workspaceTrust.updateFailedTrusted" : "workspaceTrust.updateFailed")}
-          </p>
-        ) : null}
-        <WorkspaceTrustFailureDetails failure={failure} />
-      </div>
-      {onManage === undefined ? null : (
-        <button type="button" className={styles.cmpButton} onClick={onManage}>
-          {t("workspaceTrust.manage")}
-        </button>
-      )}
-    </div>
+      {issue === "update" ? (
+        <p className={styles.cmpBannerReason} role="alert">
+          {/* Direction-aware: the shared copy asserts the workspace "remains restricted", which is
+              false for a refused revoke and would tell the human the opposite of what happened. */}
+          {t(trusted ? "workspaceTrust.updateFailedTrusted" : "workspaceTrust.updateFailed")}
+        </p>
+      ) : null}
+      <WorkspaceTrustFailureDetails failure={failure} />
+    </InlineMessage>
   );
 }
 
