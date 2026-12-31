@@ -1864,6 +1864,25 @@ describe("a draft item's identity binds its relation scope", () => {
       },
     );
 
+    // A possessive, a number and an identifier are indexed differently: they are not searched for.
+    it("finds the earlier issue of a title with a possessive and a version number", async () => {
+      const jira = syntheticJira({ labels: true, description: true });
+      const run = (id: string, document: string): ReturnType<typeof runItem> =>
+        runItem(
+          jira,
+          draft([
+            { ...story("a", id), fields: { summary: `Export the user's report 3.5 (${id})` } },
+          ]),
+          0,
+          new Map(),
+          tracedTo(id, "0f0f0f0f0f0f", document),
+        );
+      await run("DRV-ABCDEFGH", "0123abcd");
+      expect(await run("DRV-IJKLMNOP", "feedbeef")).toMatchObject({ ok: false });
+      expect(jira.queries.at(-1)).toContain('summary ~ "export the report"');
+      expect(writes(jira)).toBe(1);
+    });
+
     it("asks about an earlier issue titled without the generated id, naming it", async () => {
       const jira = syntheticJira({ labels: true, description: true });
       const run = (summary: string, id: string, document: string): ReturnType<typeof runItem> =>
@@ -1885,7 +1904,10 @@ describe("a draft item's identity binds its relation scope", () => {
       expect(writes(jira)).toBe(1);
     });
 
-    it.each([403, 500])("creates nothing when the title search answers %s", async (status) => {
+    it.each([
+      [403, { reason: "conflict", detail: { needsPerson: true } }],
+      [500, { reason: "unavailable" }],
+    ])("creates nothing when the title search answers %s", async (status, refusal) => {
       const jira = syntheticJira({ labels: true, description: true });
       const answer = jira.http.getMockImplementation();
       jira.http.mockImplementation((request) =>
@@ -1902,11 +1924,7 @@ describe("a draft item's identity binds its relation scope", () => {
           new Map(),
           tracedTo("DRV-ABCDEFGH"),
         ),
-      ).toMatchObject({
-        ok: false,
-        reason: "conflict",
-        detail: { needsPerson: true, identityConflict: { issueKeys: [] } },
-      });
+      ).toMatchObject({ ok: false, ...refusal });
       expect(writes(jira)).toBe(0);
     });
 

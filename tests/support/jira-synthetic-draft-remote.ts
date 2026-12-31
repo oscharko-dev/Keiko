@@ -137,8 +137,13 @@ function draftQueryMatcher(jql: string): (issue: StoredIssue) => boolean {
   // Without quotes Jira's text match finds every word, wherever it stands.
   const words = /summary ~ "([^\\"]+)"$/u.exec(jql)?.[1]?.split(" ") ?? [];
   return (issue) => {
-    const summary = String(issue.fields.summary).toLowerCase();
-    return words.length > 0 && words.every((word) => summary.includes(word));
+    // Whole indexed words, as Jira matches them; a part of a word is no match.
+    const summary = new Set(
+      String(issue.fields.summary)
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}\p{M}]+/u),
+    );
+    return words.length > 0 && words.every((word) => summary.has(word));
   };
 }
 

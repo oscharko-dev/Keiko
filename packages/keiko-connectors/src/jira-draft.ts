@@ -1617,10 +1617,29 @@ function ambiguousMatches(
 // A generated reference as a model may quote it in a summary: document scope, id and criterion.
 const QUOTED_REFERENCE = /(?:[0-9a-f]{1,64}:)?DRV-[A-P]{8}(?:[#/]AC\d{1,3})?/gu;
 
-/** The words of a summary without any generated reference, for comparison and Jira's text match. */
+// What Jira's text index keeps as one word; anything else in a word splits or drops it there.
+const PLAIN_WORD = /^[\p{L}\p{N}\p{M}]+$/u;
+
+function bareSummary(fields: Readonly<Record<string, unknown>>): string {
+  const summary = normalizedSummary(fields).normalize("NFC").toLowerCase();
+  return summary.replace(new RegExp(QUOTED_REFERENCE.source, "giu"), " ");
+}
+
+/** The words of a summary without any generated reference, compared to tell equal titles. */
 function summaryWords(fields: Readonly<Record<string, unknown>>): string {
-  const bare = normalizedSummary(fields).replace(QUOTED_REFERENCE, " ").toLowerCase();
-  return (bare.match(/[\p{L}\p{N}]+/gu) ?? []).join(" ");
+  return (bareSummary(fields).match(/[\p{L}\p{N}\p{M}]+/gu) ?? []).join(" ");
+}
+
+/**
+ * Only whole plain words go to Jira: a possessive, contraction or number is indexed differently,
+ * and a required word Jira never stored would hide the issue. The comparison above stays exact.
+ */
+function searchWords(fields: Readonly<Record<string, unknown>>): string {
+  return bareSummary(fields)
+    .split(/\s+/u)
+    .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+    .filter((word) => PLAIN_WORD.test(word))
+    .join(" ");
 }
 
 /** Whether a rename of the item's requirement ids could hide an issue it already has. */
@@ -1639,6 +1658,15 @@ function otherRequirementOfSameDocument(candidate: Candidate, item: SearchItem):
   return theirs.size > 0 && theirs.size === ours.size && [...theirs].every((doc) => ours.has(doc));
 }
 
+function titleSearchFailed(attempt: JiraMutationAttempt): JiraDraftReconciliation {
+  const settled =
+    !attempt.ok &&
+    (attempt.reason === "bounds-exceeded" || SETTLED_READ_FAILURES.has(attempt.reason));
+  return settled
+    ? identityConflict([])
+    : { kind: "refused", attempt, searchFailure: "lookup-failed" };
+}
+
 /**
  * A generated id changes when its Pod is added again, and with it every label the identity search
  * reads. So before such an item is created, the titles are compared without the ids. A title alone
@@ -1650,14 +1678,16 @@ async function sameTitledIssue(
   assigned: ReadonlySet<string>,
 ): Promise<JiraDraftReconciliation | undefined> {
   const words = summaryWords(item.fields);
-  if (words === "" || !idsMayBeRenamed(item)) return undefined;
+  const query = searchWords(item.fields);
+  if (query === "" || !idsMayBeRenamed(item)) return undefined;
   const base = new URLSearchParams({
-    jql: `project = ${item.projectId} AND issuetype = ${item.issueTypeId} AND summary ~ ${jqlString(words)}`,
+    jql: `project = ${item.projectId} AND issuetype = ${item.issueTypeId} AND summary ~ ${jqlString(query)}`,
     fields: ["summary", "description", "labels", ...item.parentFields].join(","),
     maxResults: String(JIRA_DRAFT_SEARCH_PAGE_SIZE),
   });
   const found = await collectCandidates({ request, base, parentFields: item.parentFields }, 0, []);
-  if (!found.ok) return identityConflict([]);
+  // A refused or endless search is for the person; anything passing is retried. Neither creates.
+  if (!found.ok) return titleSearchFailed(found.attempt);
   const hits = found.candidates.filter(
     (issue) =>
       !assigned.has(issue.key) &&

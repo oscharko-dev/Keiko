@@ -36,7 +36,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Updates and installation: When Keiko starts and has to update a long history, it now waits while that work goes on, and says so. Before, the start gave up and began again each time. #5048
 - Files: Keiko now shows the icon of a file’s type in more places, for example in the sources of an answer, Git diffs, Knowledge Pods and Workbench steps. #5012
 - Jira: Backlog drafts no longer write a generated requirement id into an issue summary, which could create the same issue again after its Knowledge Pod was added again. #5012
-- Jira: Before creating an issue whose requirement ids Keiko generated, it now also compares titles without those ids, so a Knowledge Pod added again no longer leads to a second issue; a possible match, or a search that fails, is put to you instead of creating. #5012
+- Jira: Backlog drafts whose requirement ids Keiko generated now also compare titles without those ids before creating, so a Knowledge Pod added again does not lead to a second issue there; a possible match, or a search that fails, creates nothing. #5012
 - Jira: When two entries of a backlog draft share a summary, Keiko no longer tells them apart with a generated requirement id, which could create the same issue again after its Knowledge Pod was added again. #5012
 - Command line: A dry run of removing shortcuts no longer says it cleared the record of a shortcut that is already gone; it says the record would be cleared. #5012
 - Coding Workbench: The German texts now say “anhalten” everywhere for stopping a run, as its button does. #5012
