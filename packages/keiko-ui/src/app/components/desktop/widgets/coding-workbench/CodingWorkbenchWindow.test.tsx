@@ -3452,6 +3452,12 @@ describe("CodingWorkbenchWindow", () => {
       expect(input).toHaveValue("Investigate the failing test");
       expect(JSON.stringify(report.mock.calls)).toContain("coding-task-draft-cleared");
       expect(JSON.stringify(report.mock.calls)).toContain("coding-task-draft-restored");
+      const ids = report.mock.calls
+        .map(([, meta]) => meta as { composerActivity?: string; correlationId?: string })
+        .filter((meta) => meta.composerActivity?.startsWith("coding-task-draft-") === true)
+        .map((meta) => meta.correlationId);
+      expect(ids).toEqual([ids[0], ids[0]]);
+      expect(ids[0]).toEqual(expect.any(String));
       expect(JSON.stringify(report.mock.calls)).not.toContain("failing test");
       await waitFor(() =>
         expect(writeCodingWorkbenchDraft).toHaveBeenLastCalledWith("coding", {

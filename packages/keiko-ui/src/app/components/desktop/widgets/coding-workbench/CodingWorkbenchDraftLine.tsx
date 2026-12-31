@@ -17,7 +17,8 @@ export interface ComposerDraftLine {
   readonly cleared: string | undefined;
   /** Whether the text in the field is the window's own saved draft, which "Clear" may take out. */
   readonly clearable: boolean;
-  readonly setCleared: (text: string | undefined) => void;
+  /** Sets or ends the offer; returns the correlation id that ties a restore to its clear. */
+  readonly setCleared: (text: string | undefined) => string;
 }
 
 /** Only the window's own saved draft, read and in order, can be cleared: no held or offered task. */
@@ -48,11 +49,17 @@ export function useClearedDraft(
   scope: string,
 ): Pick<ComposerDraftLine, "cleared" | "setCleared"> {
   const [offer, setOffer] = useState<{ readonly text: string; readonly scope: string }>();
+  // Kept with the offer: the line itself leaves the screen while the field is locked.
+  const clearId = useRef("");
   const stale = offer !== undefined && (offer.scope !== scope || savedText !== "");
   if (stale) setOffer(undefined);
   return {
     cleared: stale ? undefined : offer?.text,
-    setCleared: (text): void => setOffer(text === undefined ? undefined : { text, scope }),
+    setCleared: (text): string => {
+      if (text !== undefined) clearId.current = newClientCorrelationId();
+      setOffer(text === undefined ? undefined : { text, scope });
+      return clearId.current;
+    },
   };
 }
 
@@ -78,7 +85,6 @@ export function ComposerDraftNote({
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const cleared = text === "" ? line.cleared : undefined;
-  const clearId = useRef("");
   if (cleared === undefined && !(line.clearable && text.trim() !== "")) return null;
   return (
     <div className={composerParts.cmpComposerDraft}>
@@ -90,10 +96,9 @@ export function ComposerDraftNote({
         variant="ghost"
         size="sm"
         onClick={(): void => {
-          line.setCleared(cleared === undefined ? text : undefined);
+          const correlationId = line.setCleared(cleared === undefined ? text : undefined);
           onChange(cleared ?? "");
-          if (cleared === undefined) clearId.current = newClientCorrelationId();
-          reportDraftLine(cleared === undefined, clearId.current);
+          reportDraftLine(cleared === undefined, correlationId);
           inputRef.current?.focus();
         }}
       >
