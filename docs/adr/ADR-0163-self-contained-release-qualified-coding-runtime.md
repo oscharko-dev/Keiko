@@ -359,8 +359,8 @@ The activation manager submits exactly Keiko's bundled extension through Apple's
 framework and keeps the request alive while local-user approval is pending. After system-extension
 activation, the monitor reports a closed `needs-full-disk-access` state when `es_new_client`
 returns Apple's `ES_NEW_CLIENT_RESULT_ERR_NOT_PERMITTED`. Keiko opens Apple's documented Full Disk
-Access settings page once, continues polling without admitting a runtime, and proceeds
-automatically when the monitor becomes `active`. MDM-preapproved machines skip these prompts.
+Access settings page once, continues polling, and the process guard takes effect when
+the monitor becomes `active`. MDM-preapproved machines skip these prompts.
 
 The system extension is an optional process guard on a signed install, not a precondition for
 starting. When it cannot start or become `active` within the launcher's eight-second availability
@@ -727,8 +727,8 @@ done exactly that; an evaluation runtime is not such a fact and stays in the det
 - Windows activation is tied to the exact shipped Job Object backend instead of a writable JSON
   receipt.
 - A release-signed macOS install explicitly pays the one-time administrator, System Extension, and
-  Full Disk Access approval cost when those permissions are not preapproved, and cannot start the
-  product runtime until the extension is active. An unsigned D9 evaluation install waives that
+  Full Disk Access approval cost when those permissions are not preapproved. Without them it starts
+  without the process guard, and the Workbench verifies Seatbelt isolation at run start (D4). An unsigned D9 evaluation install waives that
   activation (`waived-unsigned`) because the platform itself rules the extension out; it starts
   with the weaker, honestly declared containment instead.
 - A future Keiko Native distribution may replace the portable host and onboarding surface, but it
