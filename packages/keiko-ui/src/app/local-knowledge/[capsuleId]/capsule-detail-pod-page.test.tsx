@@ -915,7 +915,7 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     // Technical details say the same as the header, not that the pod failed.
     expect(screen.getByLabelText(/^Status: /u)).toHaveTextContent("Needs processing");
-    expect(screen.queryByText("The last run ended with errors.")).toBeNull();
+    expect(screen.queryByText("Stale reasons")).toBeNull();
     expect(screen.queryByText(/Use Repair failed files/u)).toBeNull();
   });
 
@@ -1149,6 +1149,6 @@ describe("Technical details of a paused first run", () => {
     render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
     await user.click(await screen.findByText("Technical details"));
     expect(screen.getByLabelText(/Status: Paused/u)).toHaveAttribute("data-state", "draft");
-    expect(screen.queryByText("The last run ended with errors.")).toBeNull();
+    expect(screen.queryByText("Stale reasons")).toBeNull();
   });
 });
