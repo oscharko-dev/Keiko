@@ -38,7 +38,16 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+  type MockInstance,
+} from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES,
   CODING_SAFE_ACTIVITY_MAX_TEXT_SEGMENT_CHARS,
@@ -12283,7 +12292,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(await axe(document.body)).toHaveNoViolations();
     });
 
-    const refusedRecord = () =>
+    const refusedRecord = (): MockInstance<typeof keikoApi.fetchConfig> =>
       vi.spyOn(keikoApi, "fetchConfig").mockResolvedValue({
         config: { modelMemoryRefused: true },
         configPresent: true,
@@ -12323,7 +12332,13 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
 
     it("keeps the setup hint when the record state cannot be read", async () => {
       publishCatalog([FRESH]);
-      const read = vi.spyOn(keikoApi, "fetchConfig").mockRejectedValue(new Error("offline"));
+      const written = vi.fn();
+      setClientDiagnosticWriter(written);
+      const read = vi.spyOn(keikoApi, "fetchConfig").mockRejectedValue(
+        Object.assign(new ApiError("CONFIG_UNREAD", "offline", 500), {
+          correlationId: "corr-config-1",
+        }),
+      );
       renderFirstStart("conversation-not-ready", { root: "/repo", onOpenSettings: vi.fn() });
 
       await waitFor(() => {
@@ -12335,6 +12350,15 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(screen.getByTestId("coding-workbench-setup-hint")).not.toHaveTextContent(
         "Saved model settings not used",
       );
+      expect(written).toHaveBeenCalledWith(
+        "[keiko] coding workbench setup hint: model record state unread",
+        expect.objectContaining({
+          correlationId: "corr-config-1",
+          errorKind: expect.any(String) as string,
+          errorEvidence: expect.anything() as unknown,
+        }),
+      );
+      resetClientDiagnosticWriter();
       read.mockRestore();
     });
 
