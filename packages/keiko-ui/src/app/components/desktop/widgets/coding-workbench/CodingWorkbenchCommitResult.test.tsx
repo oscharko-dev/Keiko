@@ -105,6 +105,20 @@ describe("verified commit outcome in the Code task", () => {
     ).toEqual(["Tests (packages/web)", "Lint (project root)"]);
   });
 
+  it("claims no checks for a commit it cannot say was made", () => {
+    const { headSha, committedTreeDigest, ...made } = receipt({
+      coveredChecks: [{ kind: "lint", packageDir: "." }],
+    });
+    expect([headSha, committedTreeDigest]).not.toContain(undefined);
+    const uncertain: VerifiedCommitResult = {
+      ...made,
+      status: "recovery-required",
+      reason: "execution-uncertain",
+    };
+    render(<CodingWorkbenchCommitResult result={uncertain} runId="run-1" />);
+    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
+  });
+
   it("shows the closed kernel policy reason as a finding, never as an approval", () => {
     render(<CodingWorkbenchCommitResult result={blocked()} runId="run-1" />);
     expect(screen.getByText("Commit blocked")).toBeInTheDocument();

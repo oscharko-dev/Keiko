@@ -58,7 +58,8 @@ export function CodingWorkbenchCommitResult({
       )}
       <CommitKernelFindings result={receipt} />
       <CoveredChecks
-        checks={receipt.coveredChecks}
+        // An uncertain commit claims no checks: they belong to a commit that was made.
+        checks={receipt.status === "succeeded" ? receipt.coveredChecks : undefined}
         title={t("codingWorkbench.commitResult.checks")}
         t={t}
       />

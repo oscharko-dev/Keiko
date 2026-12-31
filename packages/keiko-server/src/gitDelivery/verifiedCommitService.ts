@@ -1793,7 +1793,11 @@ class VerifiedCommitController implements VerifiedCommitService {
     context: VerifiedCommitRunContext,
     binding: VerifiedCommitBinding,
   ): VerifiedCommitResult | undefined {
-    const result = this.result(binding, "recovery-required", "execution-uncertain");
+    // reconcile() makes the receipt from this one, so it carries the checks as well.
+    const result = {
+      ...this.result(binding, "recovery-required", "execution-uncertain"),
+      ...this.coveredEvidence(context, binding).details,
+    };
     if (
       !this.persist(
         context,

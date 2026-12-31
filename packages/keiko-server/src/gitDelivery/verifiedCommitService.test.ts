@@ -1699,6 +1699,24 @@ describe("verified Code-task commit service", () => {
       });
     });
 
+    it("keeps the covered checks when an interrupted commit is reconciled", async () => {
+      await verify(lint(), { packageDir: "packages/web" });
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      const written = vi.spyOn(options.snapshots, "recordVerifiedCommit");
+      await service.execute(proposalId, await claim(proposalId));
+      const [writeAhead] = written.mock.calls[0] ?? [];
+      if (writeAhead === undefined) throw new Error("write-ahead unavailable");
+      expect(writeAhead.status).toBe("recovery-required");
+
+      options.snapshots.recordVerifiedCommit(writeAhead);
+      service = createVerifiedCommitService(options);
+
+      await expect(service.reconcile()).resolves.toMatchObject({
+        status: "succeeded",
+        coveredChecks: [{ kind: "lint", packageDir: "packages/web" }],
+      });
+    });
+
     it("still records the commit when the list of checks is too long to store", async () => {
       const green = report();
       const kinds = ["test", "targeted-test", "typecheck", "lint", "build"] as const;
