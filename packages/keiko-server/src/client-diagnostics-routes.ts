@@ -671,6 +671,7 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "files-project-selection",
   "window-folder-suggestion",
   "editor-project-selection",
+  "debug-frame-navigation",
   "editor-watch-recovery",
   "editor-replace-preview",
   "editor-replace-buffer-check",

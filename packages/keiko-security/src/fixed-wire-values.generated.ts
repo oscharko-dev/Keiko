@@ -2952,6 +2952,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "deadline-exceeded",
   "deadline-exhausted",
   "debug",
+  "debug-frame-navigation",
   "debug-runtime-selection",
   "debug-session-start",
   "debuggeeExit",
