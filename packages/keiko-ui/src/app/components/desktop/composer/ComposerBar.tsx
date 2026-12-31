@@ -35,7 +35,7 @@ const CubeIcon = Icons.cube;
 
 /** The entries of the plus menu, top to bottom; the first ones come before what gave way. */
 const MENU_ORDER = ["attach", "skill", "skill-remove", "connectors", "place"] as const;
-export type ComposerEntryId = ComposerControlId | (typeof MENU_ORDER)[number];
+type ComposerEntryId = ComposerControlId | (typeof MENU_ORDER)[number];
 
 interface ComposerMenuEntry {
   readonly label: string;
