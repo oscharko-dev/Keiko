@@ -62,9 +62,10 @@ exits 0 or 1 like a full one, but its report says "Partial run": it measures a s
    in "…", unselected tabs, the fixture items' entries and context menus. Up to three levels deep.
    It never presses a confirm, submit or send control and skips destructive, global or starting
    actions by name (English and German). Two documented exceptions: a dialog's "Open …" button (it
-   opens the window the dialog prepares), and any control or menu entry that ends in "…", whatever its
+   opens the window the dialog prepares), and a control or menu entry that ends in "…", whatever its
    verb: by convention it opens a dialog first (a confirmation or a form), which is measured and closed
-   with Escape, **never confirmed**. Every skipped control is listed in the report with its reason,
+   with Escape, **never confirmed**. Inside a dialog only its "Open …" button and popups are pressed;
+   its other openers, buttons ending in "…" among them, are skipped. Every skipped control is listed in the report with its reason,
    also one that opened nothing within its wait (2.5 s; 8 s for a popup, "…", rail or fixture entry), one a probe
    could not press and one discovery cannot find again for replay.
 
@@ -105,8 +106,10 @@ The standard run measures each criterion where it means something:
 | focus return         | every dialog opened from a control, both themes and languages, 100 %                             |
 | reduced motion       | every surface, both themes, English                                                              |
 
-Each step runs in four sessions (light/dark × en/de). `--full` runs axe, the walk and the zoom
-measurement under all nine contrast × zoom steps.
+A standard run has four sessions (light/dark × en/de) and measures reduced motion in English only.
+`--full` runs axe, the Tab walk and the zoom measurement under all nine contrast × zoom steps in all
+four sessions, adds pointer-only controls, tabindex and target size at 100 % in every contrast mode,
+and measures reduced motion in both languages. `--quick` has one session.
 
 ## Measurements, criteria and EN 301 549
 
