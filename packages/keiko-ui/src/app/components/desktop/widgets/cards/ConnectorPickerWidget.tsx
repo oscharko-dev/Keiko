@@ -328,12 +328,8 @@ const CONNECTOR_NODE_UNAVAILABLE = "unavailable";
 
 // The lifecycle states a connector node names; anything else reads as the unselected node.
 const CONNECTOR_NODE_STATE_KEYS: ReadonlyMap<string, LocalKnowledgeMessageKey> = new Map([
-  ["ready", STATUS_LABEL_KEYS.ready],
-  ["draft", STATUS_LABEL_KEYS.draft],
-  ["indexing", STATUS_LABEL_KEYS.indexing],
-  ["stale", STATUS_LABEL_KEYS.stale],
-  ["error", STATUS_LABEL_KEYS.error],
-  ["deleting", STATUS_LABEL_KEYS.deleting],
+  // Every state a pod is named with, so a new one is never read as an unselected node.
+  ...Object.entries(STATUS_LABEL_KEYS),
   [CONNECTOR_NODE_UNAVAILABLE, "localKnowledge.node.unavailable"],
 ]);
 

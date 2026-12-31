@@ -537,7 +537,7 @@ function failedSkippedLabel(data: CapsuleDetailData, t: I18nTranslate): string {
     : t("localKnowledge.detail.index.failedSkipped", { failed, skipped });
 }
 
-// The reasons below the status know no interrupted pod: it is still in its indexing lifecycle.
+// The reasons below the status know no interrupted pod: it reads as one that is being processed.
 function staleReasonState(state: CapsuleLifecycleState | "interrupted"): CapsuleLifecycleState {
   return state === "interrupted" ? "indexing" : state;
 }
