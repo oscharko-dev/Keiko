@@ -170,7 +170,9 @@ describe("DebuggingSettings", () => {
 
     expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
     expect(debuggingView.current.setEnabled).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(toggle).toHaveFocus());
     fireEvent.click(toggle);
@@ -194,7 +196,9 @@ describe("DebuggingSettings", () => {
     fireEvent.click(toggle);
 
     const cancelButton = await screen.findByRole("button", { name: "Cancel" });
-    expect(cancelButton).toHaveFocus();
+    await waitFor(() => {
+      expect(cancelButton).toHaveFocus();
+    });
     fireEvent.keyDown(cancelButton, { key: "Escape" });
 
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -215,13 +219,19 @@ describe("DebuggingSettings", () => {
     await screen.findByRole("alertdialog");
     const cancelButton = screen.getByRole("button", { name: "Cancel" });
     const confirmButton = screen.getByRole("button", { name: "Disable debugging" });
-    expect(cancelButton).toHaveFocus();
+    await waitFor(() => {
+      expect(cancelButton).toHaveFocus();
+    });
 
     fireEvent.keyDown(cancelButton, { key: "Tab", shiftKey: true });
-    expect(confirmButton).toHaveFocus();
+    await waitFor(() => {
+      expect(confirmButton).toHaveFocus();
+    });
 
     fireEvent.keyDown(confirmButton, { key: "Tab" });
-    expect(cancelButton).toHaveFocus();
+    await waitFor(() => {
+      expect(cancelButton).toHaveFocus();
+    });
   });
 
   it("does not show a workspace control before a workspace is selected", () => {

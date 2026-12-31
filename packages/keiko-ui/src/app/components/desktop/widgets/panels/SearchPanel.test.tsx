@@ -453,7 +453,9 @@ describe("SearchPanel", () => {
         preview.focus();
         fireEvent.click(preview);
         expect(await screen.findByText(expected)).toBeVisible();
-        expect(preview).toHaveFocus();
+        await waitFor(() => {
+          expect(preview).toHaveFocus();
+        });
       } finally {
         locale.mockRestore();
       }

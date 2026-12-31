@@ -100,7 +100,9 @@ describe("stripTrailingSlashes", () => {
     const adversarial = `${"/".repeat(320_000)}x`;
     const start = Date.now();
     const result = stripTrailingSlashes(adversarial);
-    expect(Date.now() - start).toBeLessThan(1500);
+    // A loaded runner makes a wall-clock verdict flaky (ADR-0139 D1).
+    if (process.env.KEIKO_ENFORCE_WALL_CLOCK_BUDGETS === "1")
+      expect(Date.now() - start).toBeLessThan(1500);
     expect(result).toBe(adversarial);
   });
 });

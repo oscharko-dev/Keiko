@@ -313,7 +313,7 @@ describe("CommitComposer — preview and outcomes", () => {
       expect(screen.getByTestId("git-commit-message-preview")).toHaveTextContent("Commit draft");
       await user.click(screen.getByRole("button", { name: "Copy commit draft" }));
       await waitFor(() => expect(writeText).toHaveBeenCalledWith(suggestedMessage));
-      expect(screen.getByText("Copied")).toBeInTheDocument();
+      expect(await screen.findByText("Copied")).toBeInTheDocument();
 
       await waitFor(() => expect(onPreview).toHaveBeenCalledWith(suggestedMessage));
     } finally {
