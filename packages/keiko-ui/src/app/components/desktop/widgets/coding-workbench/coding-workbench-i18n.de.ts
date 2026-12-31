@@ -2760,16 +2760,17 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.staged.settled":
     "Bis zu deiner nächsten Anfrage kannst du die Änderungen wiederherstellen, höchstens 30 Minuten nach dem Lauf.",
   "codingWorkbench.revert.sessionOnly":
-    "Beim Beenden von Keiko verfallen die Einträge für Rückgängig und Wiederherstellen. Eine Sicherung von .keiko kann sie nicht zurückholen.",
+    "Wenn du Keiko schließt, kannst du diese Änderungen hier nicht mehr rückgängig machen oder wiederherstellen. Das gilt auch, wenn du eine Sicherung von .keiko einspielst.",
   "codingWorkbench.revert.staged.restoreUnavailable":
     "Das Rückgängigmachen ist vorgemerkt. Keiko konnte den für die Wiederherstellung nötigen Dateizustand nicht bestätigen.",
   "codingWorkbench.revert.staged.keepUndo":
     "Halte den Lauf an, um das Rückgängigmachen beizubehalten.",
   "codingWorkbench.revert.unavailable.windows": "Unter Windows gibt es kein Rückgängig.",
+  "codingWorkbench.revert.unavailable.title": "Du kannst diese Änderungen nicht rückgängig machen",
   "codingWorkbench.revert.unavailable.state-path-too-long":
-    "Diese Anfrage lässt sich nicht rückgängig machen. Der Windows-Pfad für die Sicherung ist zu lang.",
+    "Der Windows-Pfad ist zu lang, um die früheren Dateiversionen zu speichern.",
   "codingWorkbench.revert.unavailable.turn-not-recorded":
-    "Diese Anfrage lässt sich nicht rückgängig machen. Keiko konnte die Änderungen dafür nicht aufzeichnen.",
+    "Keiko konnte die Änderungen für diese Anfrage nicht aufzeichnen.",
   "codingWorkbench.revert.undo": "Letzte Anfrage rückgängig machen",
   "codingWorkbench.revert.undo.short": "Rückgängig machen",
   "codingWorkbench.revert.undo.confirm":

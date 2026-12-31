@@ -302,12 +302,12 @@ describe("CodingTaskTranscript", () => {
   it("explains the lifetime of Undo when a backup reopens as history", () => {
     const saved = sessionWith(messages);
     const { rerender } = render(<CodingTaskTranscript session={saved} shownRun={undefined} />);
-    expect(screen.getByText(/A backup of \.keiko/u)).toBeVisible();
+    expect(screen.getByText(/restore a backup of \.keiko/u)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Undo last request" })).toBeNull();
     rerender(
       <CodingTaskTranscript session={{ ...saved, visibleRun: true }} shownRun={overflowOnly} />,
     );
-    expect(screen.queryByText(/A backup of \.keiko/u)).toBeNull();
+    expect(screen.queryByText(/restore a backup of \.keiko/u)).toBeNull();
   });
 
   it("shows every message when the timeline shows no run", () => {

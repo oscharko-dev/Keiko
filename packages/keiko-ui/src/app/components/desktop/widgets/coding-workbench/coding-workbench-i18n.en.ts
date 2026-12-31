@@ -2657,15 +2657,16 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.staged.settled":
     "You can restore the changes until your next request, for at most 30 minutes after the run.",
   "codingWorkbench.revert.sessionOnly":
-    "Undo and Restore expire when Keiko closes. A backup of .keiko cannot bring them back.",
+    "Once you close Keiko, you can no longer undo or restore these changes here. This also applies if you restore a backup of .keiko.",
   "codingWorkbench.revert.staged.restoreUnavailable":
     "Undo is staged. Keiko could not verify the file state needed to restore the changes.",
   "codingWorkbench.revert.staged.keepUndo": "Stop the run to keep the undo.",
   "codingWorkbench.revert.unavailable.windows": "Undo isn't available on Windows.",
+  "codingWorkbench.revert.unavailable.title": "You can’t undo these changes",
   "codingWorkbench.revert.unavailable.state-path-too-long":
-    "Undo isn't available on Windows for this request. The path for the undo record is too long.",
+    "The Windows path is too long for Keiko to save the previous file versions.",
   "codingWorkbench.revert.unavailable.turn-not-recorded":
-    "Undo isn't available for this request. Keiko couldn't record the changes needed to undo it.",
+    "Keiko couldn’t record the changes for this request.",
   "codingWorkbench.revert.undo": "Undo last request",
   "codingWorkbench.revert.undo.short": "Undo",
   "codingWorkbench.revert.undo.confirm":

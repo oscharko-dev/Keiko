@@ -315,7 +315,9 @@ describe("CodingWorkbenchRevertBar", () => {
     it("asks as before when Keiko's own edits explain every file", async () => {
       const group = await askFor(NEWEST);
       expect(group).toHaveTextContent("You can restore the changes until your next request");
-      expect(group).toHaveTextContent("A backup of .keiko");
+      expect(group).toHaveTextContent(
+        "Once you close Keiko, you can no longer undo or restore these changes here. This also applies if you restore a backup of .keiko.",
+      );
       expect(group).not.toHaveTextContent("Look at these files first");
       expect(group).not.toHaveAttribute("aria-describedby");
     });
@@ -507,7 +509,7 @@ describe("CodingWorkbenchRevertBar", () => {
     const { rerender } = render(bar(NEWEST));
     await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
     expect(screen.getByRole("group")).toHaveAccessibleName(
-      "3 files return to the state before your last request. You can restore the changes until your next request, for at most 30 minutes after the run.",
+      "3 files return to the state before your last request. You can restore the changes until your next request, for at most 30 minutes after the run. Once you close Keiko, you can no longer undo or restore these changes here. This also applies if you restore a backup of .keiko.",
     );
     rerender(bar(STAGED));
     expect(screen.getByRole("status")).toHaveTextContent("until your next request");
@@ -716,11 +718,23 @@ describe("CodingWorkbenchRevertBar where the system has no Undo", () => {
       unavailable: "state-path-too-long",
     });
 
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Undo isn't available on Windows for this request. The path for the undo record is too long.",
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("You can’t undo these changes");
+    expect(notice).toHaveTextContent(
+      "The Windows path is too long for Keiko to save the previous file versions.",
     );
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
     expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("addresses the person directly in the German notice", () => {
+    expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.unavailable.title"]).toBe(
+      "Du kannst diese Änderungen nicht rückgängig machen",
+    );
+    expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.sessionOnly"]).toContain(
+      "Wenn du Keiko schließt",
+    );
   });
 
   it("explains missing snapshots without assuming the operating system", () => {
@@ -733,7 +747,7 @@ describe("CodingWorkbenchRevertBar where the system has no Undo", () => {
     });
 
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Keiko couldn't record the changes needed to undo it.",
+      "Keiko couldn’t record the changes for this request.",
     );
     expect(screen.queryByRole("button")).toBeNull();
   });

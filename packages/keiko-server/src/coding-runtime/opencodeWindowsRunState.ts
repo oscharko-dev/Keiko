@@ -21,7 +21,8 @@ import { windowsRunStateCustody, type WindowsRunStateCustody } from "./windowsHe
 
 // The local marker contains no path. A copy of the state at a different location gets a different
 // namespace. Check the full digest inside the private base before letting the sweep touch anything.
-const INSTALLATION_LENGTH = 23;
+const LEGACY_LENGTH = 23;
+const INSTALLATION_LENGTH = 8;
 const MARK = /^\.undo-[0-9a-f]{32}$/u;
 
 function refused(): never {
@@ -82,6 +83,45 @@ function reserveParent(parent: string, create: boolean, custody: WindowsRunState
   return true;
 }
 
+// Each independent 40-bit slice fits in eight base-36 digits, even for a 35-unit profile.
+function shortName(key: string, offset: number): string {
+  return Number.parseInt(key.slice(offset, offset + 10), 16)
+    .toString(36)
+    .padStart(INSTALLATION_LENGTH, "0");
+}
+
+function candidates(key: string): readonly string[] {
+  return [shortName(key, 0), shortName(key, 10)];
+}
+
+function ownerKey(base: string): string {
+  const owners = readdirSync(base).filter((entry) => entry.startsWith(".owner-"));
+  const [mark] = owners;
+  if (owners.length !== 1 || mark === undefined || !/^\.owner-[0-9a-f]{64}$/u.test(mark)) {
+    return refused();
+  }
+  checkMark(join(base, mark));
+  return mark.slice(".owner-".length);
+}
+
+function existingBase(
+  parent: string,
+  binding: Installation,
+  custody: WindowsRunStateCustody,
+): PrivateBase | undefined {
+  const { key } = binding;
+  // Look up both short names before creating either. A collision can disappear between launches.
+  for (const name of [key.slice(0, LEGACY_LENGTH), ...candidates(key)]) {
+    const base = join(parent, name);
+    if (!directory(base)) continue;
+    custody.inspect(parent, base);
+    const digest = ownerKey(base);
+    if (digest === key) return { ...binding, base, owner: join(base, `.owner-${key}`) };
+    if (!candidates(digest).includes(name)) refused();
+  }
+  return undefined;
+}
+
 function privateBase(local: string, runId?: string): PrivateBase | undefined {
   const create = runId !== undefined;
   const existing = installation(local, false);
@@ -90,19 +130,27 @@ function privateBase(local: string, runId?: string): PrivateBase | undefined {
   const parent = join(custody.localAppData, WINDOWS_UNDO_DIRECTORY);
   if (create && parent.length + 1 + INSTALLATION_LENGTH >= local.length) return undefined;
   const binding = existing ?? installation(local, true) ?? refused();
-  // 92 bits leave 110 UTF-16 units for data with a 20-character login and a full 128-bit run.
-  // A prefix collision must still prove the entire digest before either use or removal.
-  const base = join(parent, binding.key.slice(0, INSTALLATION_LENGTH));
-  const owner = join(base, `.owner-${binding.key}`);
   if (!reserveParent(parent, create, custody)) return undefined;
-  const fresh = !directory(base);
-  if (fresh) {
-    if (!create) return undefined;
-    mkdirSync(base, { mode: 0o700 });
-    custody.protect(base);
-  }
+  const owned = existingBase(parent, binding, custody);
+  if (owned !== undefined || !create) return owned;
+
+  return allocateBase(parent, binding, custody);
+}
+
+function allocateBase(
+  parent: string,
+  binding: Installation,
+  custody: WindowsRunStateCustody,
+): PrivateBase {
+  const base = candidates(binding.key)
+    .map((name) => join(parent, name))
+    .find((path) => !directory(path));
+  if (base === undefined) return refused();
+  mkdirSync(base, { mode: 0o700 });
+  custody.protect(base);
   custody.inspect(parent, base);
-  if (fresh) writeFileSync(owner, "", { flag: "wx", mode: 0o600 });
+  const owner = join(base, `.owner-${binding.key}`);
+  writeFileSync(owner, "", { flag: "wx", mode: 0o600 });
   checkMark(owner);
   return { ...binding, base, owner };
 }

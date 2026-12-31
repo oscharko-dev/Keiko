@@ -7,6 +7,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, win32 } from "node:path";
@@ -46,33 +47,44 @@ beforeEach(() => {
   vi.mocked(windowsRunStateCustody).mockReturnValue({ localAppData: profile, protect, inspect });
 });
 
-afterEach(() => rmSync(root, { force: true, recursive: true }));
+afterEach(() => {
+  rmSync(root, { force: true, recursive: true });
+});
 
-it("fits the customer launch and the full Git init tree, including a maximum run id", () => {
-  const account = String.raw`C:\Users\abcdefghijklmnopqrst`;
+function ownershipFile(base: string): string {
+  const [owner] = readdirSync(base);
+  if (owner === undefined) throw new Error("expected an ownership marker");
+  return owner;
+}
+
+it.each([
+  ["abcdefghijklmnopqrst", 15],
+  ["abcdefghijklmnopqrst.COMPANYDOMAIN1", 0],
+] as const)("fits the full Git init tree for profile %s with a maximum run id", (folder, spare) => {
+  const account = win32.join("C:\\Users", folder);
   const start = win32.join(account, "Documents", "Projects", "customer-portal-backend");
   const base = windowsRunStateBase(old, runId);
   expect(dirname(base)).toBe(join(profile, "Koc"));
   const data = (path: string): string =>
     openCodeDataDirectory(openCodeRunRoot(path, runId, true), "standalone");
   const original = data(win32.join(start, ".keiko", "ui", "oc"));
-  expect(account).toHaveLength(29);
-  expect(start).toHaveLength(72);
-  expect(original).toHaveLength(124);
+  expect(folder).toHaveLength(35 - spare);
+  expect(start).toHaveLength(87 - spare);
+  expect(original).toHaveLength(139 - spare);
   expect(openCodeUndoRecordFits(original)).toBe(false);
-  expect(basename(base)).toMatch(/^[a-f0-9]{23}$/u);
+  expect(basename(base)).toMatch(/^[a-z0-9]{8}$/u);
   const shortened = data(win32.join(account, "AppData", "Local", "Koc", basename(base)));
-  expect(shortened).toHaveLength(110);
+  expect(shortened).toHaveLength(110 - spare);
   expect(openCodeUndoRecordFits(shortened)).toBe(true);
-  expect(openCodeUndoRecordFits(shortened + "x")).toBe(false);
+  expect(openCodeUndoRecordFits(shortened + "x".repeat(spare + 1))).toBe(false);
   const init = win32.join(
     shortened,
     "snapshot",
     "p".repeat(40),
     "w".repeat(40) + ".init-1234567-" + "r".repeat(12),
   );
-  expect(win32.join(init, "hooks", "fsmonitor-watchman.sample")).toHaveLength(259);
-  expect(win32.join(init, "objects", "info")).toHaveLength(240);
+  expect(win32.join(init, "hooks", "fsmonitor-watchman.sample")).toHaveLength(259 - spare);
+  expect(win32.join(init, "objects", "info")).toHaveLength(240 - spare);
   expect(protect).toHaveBeenCalledWith(dirname(base));
   expect(protect).toHaveBeenCalledWith(base);
   expect(inspect).toHaveBeenCalledWith(dirname(base), base);
@@ -168,6 +180,62 @@ it("recovers only its own base and retains the original decimal run id after a c
   expect(counts).toMatchObject({ removed: 1, retained: 1 });
   expect(existsSync(kept)).toBe(true);
   expect(existsSync(lost)).toBe(false);
+});
+
+it("reads and sweeps a 23-digit installation before allocating a compact one", () => {
+  const base = windowsRunStateBase(old, runId);
+  const owner = ownershipFile(base);
+  const legacy = join(dirname(base), owner.slice(".owner-".length, ".owner-".length + 23));
+  renameSync(base, legacy);
+  const kept = openCodeRunRoot(legacy, runId, true);
+  mkdirSync(kept);
+  sweepWindowsRunState(old, (id) => id === runId);
+  expect(windowsRunStateBase(old, runId)).toBe(legacy);
+  expect(existsSync(kept)).toBe(true);
+  sweepWindowsRunState(old, () => false);
+  expect(existsSync(legacy)).toBe(false);
+  expect(basename(windowsRunStateBase(old, runId))).toHaveLength(8);
+});
+
+function simulateCollision(base: string): void {
+  const owner = ownershipFile(base);
+  const other = owner.slice(0, -1) + (owner.endsWith("0") ? "1" : "0");
+  renameSync(join(base, owner), join(base, other));
+}
+
+it("leaves both foreign candidates alone when neither is available", () => {
+  const first = windowsRunStateBase(old, runId);
+  simulateCollision(first);
+  const second = windowsRunStateBase(old, runId);
+  simulateCollision(second);
+  expect(() => windowsRunStateBase(old, runId)).toThrow();
+  expect(windowsRunStateForSweep(old)).toBeUndefined();
+  sweepWindowsRunState(old, () => false);
+  expect(readdirSync(dirname(first)).sort()).toEqual([basename(first), basename(second)].sort());
+});
+
+it("recovers the second candidate even after the first becomes free", () => {
+  const first = windowsRunStateBase(old, runId);
+  simulateCollision(first);
+  const foreign = openCodeRunRoot(first, runId, true);
+  mkdirSync(foreign);
+  const second = windowsRunStateBase(old, runId);
+  expect(second).not.toBe(first);
+  expect(basename(second)).toHaveLength(8);
+  expect(existsSync(foreign)).toBe(true);
+  expect(windowsRunStateForSweep(old)).toBe(second);
+  rmSync(first, { recursive: true });
+  expect(windowsRunStateBase(old, runId)).toBe(second);
+  expect(cleanOfflineWindowsUndo(dirname(old), false)).toBe(true);
+  expect(existsSync(second)).toBe(false);
+});
+
+it("refuses an invalid ownership file instead of allocating a second base", () => {
+  const base = windowsRunStateBase(old, runId);
+  writeFileSync(join(base, ownershipFile(base)), "invalid");
+  expect(() => windowsRunStateBase(old, runId)).toThrow();
+  expect(() => windowsRunStateForSweep(old)).toThrow();
+  expect(readdirSync(dirname(base))).toEqual([basename(base)]);
 });
 
 it("leaves an unmarked replacement alone on launch and sweep", () => {

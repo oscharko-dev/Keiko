@@ -256,10 +256,22 @@ function UndoUnavailableNotice({
         compact
         announce
         icon={<InfoIcon size={18} />}
-        title={t(`codingWorkbench.revert.unavailable.${reason}`)}
+        title={t(
+          reason === "windows"
+            ? "codingWorkbench.revert.unavailable.windows"
+            : "codingWorkbench.revert.unavailable.title",
+        )}
+        body={reason === "windows" ? undefined : t(`codingWorkbench.revert.unavailable.${reason}`)}
       />
     </section>
   );
+}
+
+function undoUnavailableReason(
+  revert: CodingWorkbenchRuntimeRevertState | null,
+  unavailable: boolean | undefined,
+): CodingWorkbenchRuntimeRevertUnavailable | undefined {
+  return revert === null && unavailable === true ? "windows" : revert?.unavailable;
 }
 
 /**
@@ -274,10 +286,7 @@ export function CodingWorkbenchRevertBar({
   unavailable,
   ...row
 }: CodingWorkbenchRevertBarProps): ReactNode {
-  // One fact, one notice: the run's own state says it, or the system offers no Undo for any run.
-  const reason =
-    row.revert?.unavailable ??
-    (row.revert === null && unavailable === true ? "windows" : undefined);
+  const reason = undoUnavailableReason(row.revert, unavailable);
   if (reason !== undefined) return <UndoUnavailableNotice reason={reason} />;
   // Nothing is offered while the files settle neither state: the notice names the two ways out.
   return row.revert?.unsettled === true ? (
