@@ -16550,6 +16550,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "template-refused",
           "workspace-busy",
           "file-changed",
+          "disk-full",
         ],
       },
       toolKind: {
@@ -54174,6 +54175,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "data-folder-in-use",
           "data-from-newer-version",
           "update-record-damaged",
+          "disk-full",
+          "data-folder-not-writable",
           "identity-mismatch",
           "stop-failed",
           "browser-handoff",

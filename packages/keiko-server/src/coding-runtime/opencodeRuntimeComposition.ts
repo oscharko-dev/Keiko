@@ -329,6 +329,7 @@ import {
   verifyNativeEditArrival,
   type OpenCodeNativeEditMismatch,
 } from "./opencodeNativeEditBase.js";
+import { nativeEditHasRoom } from "./opencodeNativeEditRoom.js";
 import { withWorkspaceNames } from "./opencodeNativeSessionDirectory.js";
 import {
   mcpServersNeedingIssuerValidation,
@@ -6415,6 +6416,8 @@ async function settleNativePolicyOutcome(
   const decided = await humanDecidedOutcome(run, decision, request, signal, deps, context);
   if (!admittedNativeOutcome(decided.outcome)) return decided;
   const { outcome } = decided;
+  const withoutRoom = await editWithoutRoom(run, request, deps);
+  if (withoutRoom !== undefined) return withoutRoom;
   const admission = nativeEffectAdmission(
     deps,
     decision.classification.actionClass,
@@ -6444,6 +6447,21 @@ async function settleNativePolicyOutcome(
   });
   return { outcome, authority: { charge: admission.charge }, ...carried };
 }
+
+/** Asked in every mode, right before the runtime may write: a cut-off file helps nobody. */
+async function editWithoutRoom(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  deps: ToolBridgeExecutionDeps,
+): Promise<NativePolicySettlement | undefined> {
+  if (request.permission !== "edit") return undefined;
+  const log = { diagnostics: deps.diagnostics, correlationId: run.runId };
+  if (await nativeEditHasRoom(request, run.workspaceRoot, log)) return undefined;
+  return { outcome: "disk-full", refusal: NATIVE_EDIT_DISK_FULL };
+}
+
+const NATIVE_EDIT_DISK_FULL =
+  "Keiko refused this action: the disk is full. Writing the file now could cut off its existing content, so nothing was written. Tell the person that the disk is full and that they need to free some space, and repeat the edit afterwards.";
 
 /** At most this many approved external directories wait for their call's read at once. */
 const APPROVED_EXTERNAL_CALLS_MAX = 32;

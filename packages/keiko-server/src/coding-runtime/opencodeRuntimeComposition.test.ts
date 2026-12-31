@@ -6635,6 +6635,44 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
     },
   );
 
+  it.each(["autonomous-delivery", "supervised-coding"] as const)(
+    "refuses an edit the disk has no room for, before the runtime empties the file (%s)",
+    async (mode) => {
+      const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+      const activityLog = createBufferedServerLogSink();
+      const admit = admitWith(CHARGED);
+      const fixture = await startBridgeFixture(facadeWith(admit), undefined, {
+        mode,
+        runtimeEvents,
+        activityLog,
+      });
+      const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+      writeFileSync(join(workspaceRoot, "reviewed.md"), "one\n");
+      try {
+        const ask = JSON.parse(
+          nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+        ) as Record<string, unknown>;
+        const body = { ...ask, resources: ["reviewed.md"], patchBytes: Number.MAX_SAFE_INTEGER };
+        const response = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify(body),
+        });
+        expect(JSON.parse(response.body)).toMatchObject({
+          effect: "deny",
+          message: expect.stringContaining("the disk is full") as string,
+        });
+        expect(admit).not.toHaveBeenCalled();
+        expect(
+          activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided"),
+        ).toMatchObject({ correlationId: FIXTURE_RUN_ID, extra: { outcome: "disk-full" } });
+        expect(JSON.stringify(activityLog.events)).not.toContain("reviewed.md");
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
   it("does not ask about an edit whose file changed before the ask was handled, as after a pause", async () => {
     const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
     const activityLog = createBufferedServerLogSink();

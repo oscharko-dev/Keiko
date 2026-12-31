@@ -839,6 +839,8 @@ const WORKBENCH_DIAGNOSTIC_SUMMARIES = [
   // A file an edit ask names could not be read, so nobody can tell whether it is still the one the
   // edit was computed from; the edit is refused. The closed error class says why it was unreadable.
   "native-edit-base-unreadable",
+  // The free space of an edit's volume could not be read: the edit went on without that look.
+  "native-edit-room-unknown",
   // The waiting changes filled their room: the new ask kept its facts without its change, and its
   // card can only be denied.
   "approval-change-over-budget",
