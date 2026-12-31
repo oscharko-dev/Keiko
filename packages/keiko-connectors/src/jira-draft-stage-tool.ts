@@ -68,6 +68,8 @@ export interface JiraDraftActivity {
   /** A run only: items created, reconciled or deselected so far, and items not yet started. */
   readonly settledCount?: number;
   readonly pendingCount?: number;
+  /** A run: items left to the person because Jira may already hold them. */
+  readonly identityConflictCount?: number;
   /** A staging call or a create run: Jira reads it sent, and reads answered from the invocation's own memo. */
   readonly readCount?: number;
   readonly readReusedCount?: number;

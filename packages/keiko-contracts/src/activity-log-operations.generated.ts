@@ -1800,6 +1800,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      identityConflictCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       readCount: {
         type: "integer",
         dataClass: "count",

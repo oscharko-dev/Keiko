@@ -511,6 +511,10 @@ function timeIsUp(
 function settledCount(results: readonly DraftItemResult[]): number {
   return results.filter((result) => SETTLED_STATES.has(result.state)).length;
 }
+/** Items a person must settle: Jira may already hold them, or could not be asked. */
+function identityConflictCount(results: readonly DraftItemResult[]): number {
+  return results.filter((item) => item.detail?.identityConflict !== undefined).length;
+}
 function pendingCount(results: readonly DraftItemResult[]): number {
   return results.filter((result) => result.state === "pending").length;
 }
@@ -531,6 +535,7 @@ function reportRun(
     unresolvedRefCount: 0,
     violationCount: 0,
     settledCount: settledCount(results),
+    identityConflictCount: identityConflictCount(results),
     // Before the end, every item not yet looked at counts as still to do.
     pendingCount: phase === "executed" ? pendingCount(results) : total - results.length,
     ...(input.createReads === undefined
