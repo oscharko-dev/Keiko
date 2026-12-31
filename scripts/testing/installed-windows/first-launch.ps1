@@ -20,7 +20,7 @@ function Read-Owner {
     if ($process.StartTime -lt $since) { throw 'Pre-existing UI' }
     $health = Invoke-RestMethod 'http://127.0.0.1:1983/api/health' -NoProxy -MaximumRedirection 0
     if ($health.status -cne 'ok' -or $health.version -cne $Version -or
-        !$health.instanceId -or $health.launchId -cne $record[1]) { throw 'Unconfirmed UI' }
+        -not $health.instanceId -or $health.launchId -cne $record[1]) { throw 'Unconfirmed UI' }
     return @{ process = $process.Id; launch = $record[1]; instance = $health.instanceId }
 }
 
@@ -32,7 +32,7 @@ function Confirm-Ownership($Before, $After) {
 function Start-Candidate {
     if ($Entry -eq 'Native') {
         # Explorer supplies the ordinary desktop route without an inherited console.
-        if (!(Test-Path -LiteralPath (Join-Path $Root 'Keiko.exe') -PathType Leaf)) { throw 'Launcher missing' }
+        if (-not (Test-Path -LiteralPath (Join-Path $Root 'Keiko.exe') -PathType Leaf)) { throw 'Launcher missing' }
         Write-Host 'Double-click Keiko.exe in Explorer now. Return here for the witness.'
         return $null
     }
@@ -44,6 +44,45 @@ function Start-Candidate {
     return Start-Process -FilePath $node -WorkingDirectory $env:USERPROFILE -PassThru -ArgumentList @(
         ('"' + $cli + '"'), 'start', '--open'
     )
+}
+
+function Add-DecisionFacts($Summary, $Decision, [datetime]$Since) {
+    $Summary.outcome = $Decision.outcome
+    $Summary.bound = $Decision.launchBound
+    $Summary.owner = if ($Decision.Contains('lifeSigns')) { 'detached' } else { 'unobserved' }
+    $Summary.signs = $Decision['lifeSigns']
+    $Summary.unreadable = $Decision['unreadableSigns']
+    $Summary.confirmMs = (([datetimeoffset]$Decision.ts).UtcDateTime - $Since.ToUniversalTime()).TotalMilliseconds
+}
+
+function Confirm-Evidence($Summary, $Decision, $Opens, $Wrapper, $Feedback) {
+    if ($Decision.pid -isnot [long] -or $Decision.pid -le 0 -or
+        $Decision.outcome -cne 'healthy' -or $Decision.launchBound -isnot [bool] -or
+        -not $Decision.launchBound -or $Decision.completeness -cne 'complete' -or $Decision.loss -cne 'none' -or
+        $Decision.lifeSigns -isnot [long] -or $Decision.lifeSigns -lt 0 -or
+        $Decision.unreadableSigns -isnot [long] -or $Decision.unreadableSigns -ne 0 -or $Summary.confirmMs -lt 0 -or
+        $Opens[0].pid -isnot [long] -or $Opens[0].pid -ne $Decision.pid -or
+        $Opens[0].outcome -cne 'requested' -or $Opens[0].attestationProvided -isnot [bool] -or
+        -not $Opens[0].attestationProvided) { return $false }
+    if ($Feedback -cne '1' -and -not ($Feedback -ceq '2' -and
+        $Summary.confirmMs -lt 20000 -and $Summary.witnessMs -lt 20000)) { return $false }
+    if ($Entry -eq 'Cli' -and ($Wrapper.Id -ne $Decision.pid -or
+        $Wrapper.ExitTime.ToUniversalTime() -lt ([datetimeoffset]$Decision.ts).UtcDateTime)) {
+        return $false
+    }
+    return $true
+}
+
+function Confirm-Identity($First) {
+    if ($script:previous -ceq $First.launch) { return $false }
+    $script:previous = $First.launch
+    $after = Read-Owner
+    if (-not (Confirm-Ownership $First $after)) { return $false }
+    # Counter-check a responder from another generation with the same pid and server id.
+    $different = $after.Clone()
+    $different.launch = 'other'
+    if (Confirm-Ownership $First $different) { throw 'Foreign identity accepted' }
+    return $true
 }
 
 function Observe-Start([string]$Attempt) {
@@ -72,7 +111,7 @@ function Observe-Start([string]$Attempt) {
     $opens = @($events | Where-Object { $_.op -eq 'cli.lifecycle.browser-handoff' })
     $decision = $null
     if ($decisions.Count -eq 1) { $decision = $decisions[0] }
-    $exit = if (!$wrapper) { 'desktop' } elseif ($wrapper.HasExited) { $wrapper.ExitCode } else { 'pending' }
+    $exit = if (-not $wrapper) { 'desktop' } elseif ($wrapper.HasExited) { $wrapper.ExitCode } else { 'pending' }
     $summary = [ordered]@{
         identityConfirmed = $null -ne $first
         attempt = $Attempt
@@ -83,49 +122,21 @@ function Observe-Start([string]$Attempt) {
         recoveryShown = $answer -ceq '2'
         explained = $feedback -ceq '1'
     }
-    if ($decision) {
-        $summary.outcome = $decision.outcome
-        $summary.bound = $decision.launchBound
-        $summary.owner = if ($decision.Contains('lifeSigns')) { 'detached' } else { 'unobserved' }
-        $summary.signs = $decision['lifeSigns']
-        $summary.unreadable = $decision['unreadableSigns']
-        $summary.confirmMs = (([datetimeoffset]$decision.ts).UtcDateTime - $since.ToUniversalTime()).TotalMilliseconds
-    }
+    if ($decision) { Add-DecisionFacts $summary $decision $since }
     Write-Host ($summary | ConvertTo-Json -Compress)
-    if (!$ok -or $answer -cne '1' -or !$decision -or $opens.Count -ne 1 -or ($wrapper -and $exit -ne 0)) { return $false }
-    if ($decision.pid -isnot [long] -or $decision.pid -le 0 -or
-        $decision.outcome -cne 'healthy' -or $decision.launchBound -isnot [bool] -or
-        !$decision.launchBound -or $decision.completeness -cne 'complete' -or $decision.loss -cne 'none' -or
-        $decision.lifeSigns -isnot [long] -or $decision.lifeSigns -lt 0 -or
-        $decision.unreadableSigns -isnot [long] -or $decision.unreadableSigns -ne 0 -or $summary.confirmMs -lt 0 -or
-        $opens[0].pid -isnot [long] -or $opens[0].pid -ne $decision.pid -or
-        $opens[0].outcome -cne 'requested' -or $opens[0].attestationProvided -isnot [bool] -or
-        !$opens[0].attestationProvided) { return $false }
-    if ($feedback -cne '1' -and !($feedback -ceq '2' -and
-        $summary.confirmMs -lt 20000 -and $usableMs -lt 20000)) { return $false }
-    if ($Entry -eq 'Cli' -and ($wrapper.Id -ne $decision.pid -or
-        $wrapper.ExitTime.ToUniversalTime() -lt ([datetimeoffset]$decision.ts).UtcDateTime)) {
-        return $false
-    }
-    if ($script:previous -ceq $first.launch) { return $false }
-    $script:previous = $first.launch
-    $after = Read-Owner
-    if (!(Confirm-Ownership $first $after)) { return $false }
-    # Counter-check a responder from another generation with the same pid and server id.
-    $different = $after.Clone()
-    $different.launch = 'other'
-    if (Confirm-Ownership $first $different) { throw 'Foreign identity accepted' }
-    return $true
+    if (-not $ok -or $answer -cne '1' -or -not $decision -or $opens.Count -ne 1 -or ($wrapper -and $exit -ne 0)) { return $false }
+    if (-not (Confirm-Evidence $summary $decision $opens $wrapper $feedback)) { return $false }
+    return Confirm-Identity $first
 }
 
 try {
-    if (!$IsWindows -or $PSVersionTable.PSVersion -lt [version]'7.5') { throw 'Use Windows with pwsh 7.5' }
+    if (-not $IsWindows -or $PSVersionTable.PSVersion -lt [version]'7.5') { throw 'Use Windows with pwsh 7.5' }
     if ($env:KEIKO_STATE_DIR -or $env:KEIKO_UI_PORT -or $env:KEIKO_UI_HOST -or
         $env:KEIKO_START_TIMEOUT_SECS) { throw 'Use defaults' }
     $os = Get-CimInstance Win32_OperatingSystem
     $age = [int]((Get-Date) - $os.LastBootUpTime).TotalSeconds
     $patch = Get-CimInstance Win32_QuickFixEngineering -Filter "HotFixID='$Update'"
-    if (!$patch -or $age -lt 0 -or !$patch.InstalledOn -or [datetime]$patch.InstalledOn -gt $os.LastBootUpTime) { throw 'Update mismatch' }
+    if (-not $patch -or $age -lt 0 -or -not $patch.InstalledOn -or [datetime]$patch.InstalledOn -gt $os.LastBootUpTime) { throw 'Update mismatch' }
     $folder = if ($Entry -eq 'Standalone') { '.keiko-standalone' } else { '.keiko' }
     $state = Join-Path $env:USERPROFILE $folder
     $tracking = Join-Path $state 'ui.pid'
@@ -144,7 +155,7 @@ try {
         throw 'Control missing'
     }
     $secondPass = Observe-Start 'repeat'
-    if (!$firstPass -or !$secondPass) { throw 'Failed comparison' }
+    if (-not $firstPass -or -not $secondPass) { throw 'Failed comparison' }
     Write-Output "PASS entry=$Entry first=true repeat=true identityCountercheck=true"
 } catch {
     Write-Output "FAIL entry=$Entry stage=$($_.InvocationInfo.ScriptLineNumber)"

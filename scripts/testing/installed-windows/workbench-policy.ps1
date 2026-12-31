@@ -24,9 +24,9 @@ function Confirm-Block([string]$File, [datetime]$Since) {
     }
     foreach ($event in $events) {
         $data = ([xml]$event.ToXml()).SelectSingleNode("//*[local-name()='RuleAndFileData']")
-        if (!$data) { continue }
+        if (-not $data) { continue }
         $node = $data.SelectSingleNode("*[local-name()='FullFilePath' or local-name()='FilePath']")
-        if (!$node) { continue }
+        if (-not $node) { continue }
         $name = $node.InnerText
         $path = [Environment]::ExpandEnvironmentVariables($name.Replace('%OSDRIVE%', $env:SystemDrive))
         $user = & "$env:SystemRoot\System32\whoami.exe" /user /fo csv /nh |
@@ -53,17 +53,31 @@ function Confirm-Optional([string]$Image) {
             $denied = $true
         } else { throw }
     }
-    if (!$denied) { throw 'Missing creation refusal' }
+    if (-not $denied) { throw 'Missing creation refusal' }
     return Confirm-Block $Image $since
 }
 
 . (Join-Path $PSScriptRoot 'activity.ps1')
 
+function Confirm-Refusal($Run, $Failures) {
+    if ($Run.state -cne 'failed' -or $Run.failureCode -cne 'runtime-supervisor-refused' -or
+        $Failures.Count -ne 1 -or $Failures[0].launchPhase -cne 'process-spawn' -or
+        $Failures[0].windowsRuntimeSpawn -cnotin 'access-denied','unknown','other') {
+        throw 'Runtime creation failure lost or ambiguous'
+    }
+    $expected = if ($Language -eq 'en') {
+        "Keiko couldn’t start the coding task on this Windows computer. Ask your IT team to check whether application control allows Keiko to start OpenCode, then try again."
+    } else {
+        'Keiko konnte die Aufgabe auf diesem Windows-Computer nicht starten. Bitte dein IT-Team zu prüfen, ob die Anwendungssteuerung Keiko erlaubt, OpenCode zu starten. Versuche es danach erneut.'
+    }
+    if ((Read-Host 'Paste the displayed failure detail only') -cne $expected) { throw 'Wrong guidance' }
+}
+
 function Confirm-Run($Events) {
     $runs = @($Events | Where-Object {
         $_.op -eq 'coding-runtime.run.settled' -and $_.terminal -is [bool] -and $_.terminal
     })
-    if ($runs.Count -ne 1 -or !$runs[0].runId) { throw 'Need exactly one settled run' }
+    if ($runs.Count -ne 1 -or -not $runs[0].runId) { throw 'Need exactly one settled run' }
     $run = $runs[0]
     if ($run.requestedMode -cne 'supervised-coding' -or $run.runtimeSource -cne 'keiko-sidecar') {
         throw 'Unexpected mode or runtime'
@@ -78,24 +92,14 @@ function Confirm-Run($Events) {
         throw 'Unexpected search provider'
     }
     if ($Case -eq 'Runtime') {
-        if ($run.state -cne 'failed' -or $run.failureCode -cne 'runtime-supervisor-refused' -or
-            $failures.Count -ne 1 -or $failures[0].launchPhase -cne 'process-spawn' -or
-            $failures[0].windowsRuntimeSpawn -cnotin 'access-denied','unknown','other') {
-            throw 'Runtime creation failure lost or ambiguous'
-        }
-        $expected = if ($Language -eq 'en') {
-            "Keiko couldn’t start the coding task on this Windows computer. Ask your IT team to check whether application control allows Keiko to start OpenCode, then try again."
-        } else {
-            'Keiko konnte die Aufgabe auf diesem Windows-Computer nicht starten. Bitte dein IT-Team zu prüfen, ob die Anwendungssteuerung Keiko erlaubt, OpenCode zu starten. Versuche es danach erneut.'
-        }
-        if ((Read-Host 'Paste the displayed failure detail only') -cne $expected) { throw 'Wrong guidance' }
+        Confirm-Refusal $run $failures
     } elseif ($run.state -cne 'succeeded' -or $run['failureCode'] -or $failures.Count) {
         throw 'Control or optional program interrupted the task'
     }
 }
 
 try {
-    if (!$IsWindows -or $PSVersionTable.PSVersion -lt [version]'7.5') { throw 'Windows PowerShell 7.5 required' }
+    if (-not $IsWindows -or $PSVersionTable.PSVersion -lt [version]'7.5') { throw 'Windows PowerShell 7.5 required' }
     $groups = & "$env:SystemRoot\System32\whoami.exe" /groups /fo csv /nh |
         ConvertFrom-Csv -Header Account,Type,Sid,Flags
     if ($LASTEXITCODE -ne 0 -or $groups.Sid -contains 'S-1-5-32-544' -or
@@ -110,7 +114,7 @@ try {
         Runtime = 'runtime\sidecars\opencode-compatible\bin\opencode.exe'
     }
     foreach ($relative in $files.Values) {
-        if (!(Test-Path -LiteralPath (Join-Path $root $relative) -PathType Leaf)) { throw 'Image missing' }
+        if (-not (Test-Path -LiteralPath (Join-Path $root $relative) -PathType Leaf)) { throw 'Image missing' }
     }
     if ($env:KEIKO_STATE_DIR -or $env:KEIKO_UI_PORT -or $env:KEIKO_UI_HOST) { throw 'Use the default endpoint' }
     $state = Join-Path $env:USERPROFILE '.keiko'
@@ -139,7 +143,7 @@ try {
         foreach ($file in $files.Values) {
             $arg = '--version'
             $probe = Start-Process -FilePath (Join-Path $root $file) -ArgumentList $arg -PassThru -NoNewWindow
-            if (!$probe.WaitForExit(20000)) { throw 'Control could not prove executable startup' }
+            if (-not $probe.WaitForExit(20000)) { throw 'Control could not prove executable startup' }
         }
     }
     $began = Get-Date
