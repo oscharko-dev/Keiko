@@ -56633,6 +56633,18 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         values: ["early-exit", "table-denied", "unlinked-process"],
       },
+      unprovenStage: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "root-alive",
+          "root-unverified",
+          "table-unreadable",
+          "descendants-alive",
+          "root-unidentified",
+        ],
+      },
       trackedDescendantCount: {
         type: "integer",
         dataClass: "count",

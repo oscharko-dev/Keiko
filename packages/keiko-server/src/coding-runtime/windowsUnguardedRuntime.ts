@@ -77,6 +77,9 @@ export const DESCENDANT_POLL_MS = 10_000;
 const ROOT_EXIT_GRACE_MS = 5_000;
 type RootOnlyReason =
   (typeof RUNTIME_UNGUARDED_TREE_REAPED_OPERATION.fields.rootOnlyReason.values)[number];
+type UnprovenStage =
+  (typeof RUNTIME_UNGUARDED_TREE_REAPED_OPERATION.fields.unprovenStage.values)[number];
+
 // Bound only the extra observation on escalation, within the existing force window.
 const FORCE_OBSERVATION_MS = 1_000;
 
@@ -227,6 +230,8 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   private proof: Promise<boolean> | undefined;
   private rootOnly = false;
   /** The last list showed a process that may be the run's although no list linked it to the run. */
+  /** The last list still showed the run's own root. */
+  private rootListed = false;
   private unlinkedSeen = false;
 
   public get rootExitWithoutTable(): boolean {
@@ -416,7 +421,8 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     // during Stop can consume both shutdown windows before recording the root exit.
     if (this.processTableClosed()) {
       this.stopRootByHandle();
-      this.recordObservation(false, await this.waitForRootExit(), 0);
+      const exited = await this.waitForRootExit();
+      this.recordObservation(false, exited, 0, exited ? "table-unreadable" : "root-alive");
       return false;
     }
     const rootChecked = await this.stopTree();
@@ -425,29 +431,40 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     const observed = this.forceObservation === undefined || (await this.forceObservation);
     const signalled = await this.sweepDescendants();
     const remaining = await this.liveDescendants(true);
-    const killed =
-      remaining === undefined ? 0 : signalled.filter((pid) => !remaining.includes(pid)).length;
+    const killed = signalled.filter((pid) => remaining?.includes(pid) === false).length;
     // Proof needs the root's identity seen while it ran and a readable table now: an empty list
     // that was never read is not an absence.
     const clean = rootChecked && rootEnded && observed && remaining?.length === 0;
     // A process whose parent ended between two lists may be the run's or anyone's: it is never
     // signalled, and while it lives the end is confirmed for the root only.
     const proven = clean && this.rootCreatedAt !== undefined && !this.unlinkedSeen;
-    this.recordObservation(proven, clean, killed);
+    this.recordObservation(
+      proven,
+      clean,
+      killed,
+      unprovenStage({ rootEnded, rootListed: this.rootListed, rootChecked, observed, remaining }),
+    );
     return proven;
   }
 
-  private recordObservation(proven: boolean, confirmedExit: boolean, killed: number): void {
+  private recordObservation(
+    proven: boolean,
+    confirmedExit: boolean,
+    killed: number,
+    stage: UnprovenStage,
+  ): void {
     const rootOnlyReason = proven ? undefined : this.rootOnlyReason(confirmedExit);
     this.rootOnly = rootOnlyReason !== undefined;
     const unprovenOutcome = this.rootOnly ? "root-only" : "unproven";
+    const outcome = proven ? "proven" : unprovenOutcome;
     this.activityLog.write(
       activityLogEvent(
         RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
         { level: proven || this.rootOnly ? "info" : "warn", correlationId: this.launch.runId },
         {
-          outcome: proven ? "proven" : unprovenOutcome,
+          outcome,
           ...(rootOnlyReason === undefined ? {} : { rootOnlyReason }),
+          ...(outcome === "unproven" ? { unprovenStage: stage } : {}),
           trackedDescendantCount: this.descendants.size,
           killedDescendantCount: killed,
         },
@@ -601,16 +618,16 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     const table = await this.host.listProcesses(requireRootGone).catch(() => undefined);
     // Scan the proof snapshot too. A new descendant can outlive a previously tracked parent.
     this.observe(table);
+    this.rootListed = false;
     this.unlinkedSeen =
       table !== undefined &&
       this.rootCreatedAt !== undefined &&
       hasUnlinkedProcess(this.rootCreatedAt, table, this.foreignProcesses);
     if (table === undefined) return undefined;
-    if (
-      requireRootGone &&
-      table.some((entry) => entry.pid === this.child.pid && entry.createdAt === this.rootCreatedAt)
-    )
-      return undefined;
+    this.rootListed = table.some(
+      (entry) => entry.pid === this.child.pid && entry.createdAt === this.rootCreatedAt,
+    );
+    if (requireRootGone && this.rootListed) return undefined;
     return table
       .filter((entry) => this.descendants.get(entry.pid) === entry.createdAt)
       .map((entry) => entry.pid);
@@ -650,6 +667,20 @@ export function descendantsOf(
     }
   }
   return found;
+}
+
+/** Which stage of the stop gave no proof, the root's own end first. */
+function unprovenStage(stop: {
+  readonly rootEnded: boolean;
+  readonly rootListed: boolean;
+  readonly rootChecked: boolean;
+  readonly observed: boolean;
+  readonly remaining: readonly number[] | undefined;
+}): UnprovenStage {
+  if (!stop.rootEnded || stop.rootListed) return "root-alive";
+  if (!stop.observed || stop.remaining === undefined) return "table-unreadable";
+  if (stop.remaining.length > 0) return "descendants-alive";
+  return stop.rootChecked ? "root-unidentified" : "root-unverified";
 }
 
 function knownParents(

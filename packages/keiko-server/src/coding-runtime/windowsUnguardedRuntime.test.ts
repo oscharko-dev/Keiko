@@ -991,7 +991,7 @@ describe("a Windows run whose supervisor is blocked", () => {
     expect((await setup.supervisor.reconcile(result.tree)).status).toBe("recovery-required");
     expect(killProcess).toHaveBeenCalledExactlyOnceWith(child.pid);
     expect(os.table).toEqual([MACHINE, child]);
-    expectReapReceipt(setup.activityLog, "unproven");
+    expectReapReceipt(setup.activityLog, "unproven", "descendants-alive");
   });
 
   it("reports a complete end beside processes that cannot be the run's", async () => {
@@ -1046,7 +1046,7 @@ describe("a Windows run whose supervisor is blocked", () => {
     expect(reap.level).toBe("warn");
     expect(
       expectActivityLogProof("runtime.process-guard.unguarded-reap.emitted-line", reap.line),
-    ).toMatchObject({ outcome: "unproven" });
+    ).toMatchObject({ outcome: "unproven", unprovenStage: "table-unreadable" });
   });
 
   it("requires a real exit after a child error on a live process", async () => {
@@ -1070,6 +1070,7 @@ describe("a Windows run whose supervisor is blocked", () => {
     if (result?.ok !== true) throw new Error("expected the unguarded run to start");
     os.setListing(() => [root]);
     await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+    expectReapReceipt(setup.activityLog, "unproven", "root-alive");
   });
 
   it("rejects a new descendant found only after the last known parent was killed", async () => {
@@ -1171,7 +1172,11 @@ describe("a Windows run whose supervisor is blocked", () => {
       expect(killTree).not.toHaveBeenCalled();
       expect(stopRoot).toHaveBeenCalledOnce();
       expect(proof).toBe(false);
-      expectReapReceipt(setup.activityLog, "unproven");
+      expectReapReceipt(
+        setup.activityLog,
+        "unproven",
+        reason === "absent" ? "root-unverified" : undefined,
+      );
     },
   );
 
@@ -3465,7 +3470,11 @@ class ProcessTableChild extends EventEmitter {
   }
 }
 
-function expectReapReceipt(log: BufferedServerLogSink, outcome: "proven" | "unproven"): void {
+function expectReapReceipt(
+  log: BufferedServerLogSink,
+  outcome: "proven" | "unproven",
+  stage?: string,
+): void {
   const event = log.events.at(-1);
   if (!event) throw new Error("expected a cleanup receipt");
   expect(
@@ -3473,7 +3482,12 @@ function expectReapReceipt(log: BufferedServerLogSink, outcome: "proven" | "unpr
       "runtime.process-guard.unguarded-reap.emitted-line",
       formatActivityLogProofLine(event),
     ),
-  ).toMatchObject({ outcome, correlationId: "run-4931" });
+  ).toMatchObject({
+    outcome,
+    correlationId: "run-4931",
+    ...(stage === undefined ? {} : { unprovenStage: stage }),
+  });
+  if (outcome === "proven") expect(event.extra).not.toHaveProperty("unprovenStage");
 }
 
 describe("an interrupted unguarded Windows root", () => {

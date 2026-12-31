@@ -2283,7 +2283,11 @@ omitted both its PID and any possible child, and `unlinked-process`, when the ob
 and the final list shows a process as young as the run whose parent is gone or whose parent's PID was
 reused. The last reason applies when earlier process lists cannot establish foreign ancestry for
 that exact process identity. Keiko never signals the unattributed process. Only `proven` confirms
-complete cleanup of the observed tree.
+complete cleanup of the observed tree. An unproven outcome names in `unprovenStage` what gave no
+proof: `root-alive` (the child did not exit in time or the final list still shows it),
+`table-unreadable` (no usable process list), `descendants-alive`, `root-unverified` (Keiko could not
+confirm the child's identity before stopping it) or `root-unidentified` (it was never identified while
+it ran).
 
 `runtime.confinement.job-reconciled` records the cleanup check after a Windows supervisor
 exits and its control channel drains without a receipt. The `helper` source checks the original
