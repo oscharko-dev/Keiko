@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0abc09da1bd872152ed8d937944f691153578a3edbf6d7038e030024e36f8e7d",
+    "catalogDigest": "3a776693a3aa332e2e85f6979e1cbe446f64cf362d11975f9b4a6fa5c2e5fe59",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -9228,7 +9228,8 @@
               "remotes-read",
               "history-read",
               "diff-read",
-              "blame-read"
+              "blame-read",
+              "commit-preview"
             ]
           },
           "gitClientOperationOutcome": {
@@ -9672,6 +9673,7 @@
               "history-read",
               "diff-read",
               "blame-read",
+              "commit-preview",
               "repository-clone",
               "repository-register"
             ]
@@ -9718,7 +9720,8 @@
               "remotes-read",
               "history-read",
               "diff-read",
-              "blame-read"
+              "blame-read",
+              "commit-preview"
             ]
           },
           "outcome": {
@@ -16609,6 +16612,12 @@
             "dataClass": "count",
             "required": false
           },
+          "relayPythonIndexOwner": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["pip", "uv", "pip-and-uv"]
+          },
           "relayNpmTarballRouting": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -16658,8 +16667,8 @@
         "failureClasses": ["coding-runtime-native-policy"],
         "proofIds": ["coding-runtime.native-build-settings.admitted.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/nativeBuildSettings.ts:298",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/nativeBuildSettings.ts:812"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/nativeBuildSettings.ts:300",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/nativeBuildSettings.ts:823"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -53326,7 +53335,7 @@
         "failureClasses": ["indexing-route"],
         "proofIds": ["local-knowledge.source.confirmation-required.line"],
         "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3960",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:4247"]
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:4251"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -53369,6 +53378,11 @@
             "type": "boolean",
             "dataClass": "closed-enum",
             "required": true
+          },
+          "confirmed": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
           },
           "outcome": {
             "type": "string",
@@ -53430,7 +53444,7 @@
         "failureClasses": ["indexing-route"],
         "proofIds": ["local-knowledge.source.connect.line"],
         "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3988",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:4144"]
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:4147"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -57902,8 +57916,8 @@
         "failureClasses": ["http-request"],
         "proofIds": ["request.close-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/server.ts:617",
-        "emitterSites": ["packages/keiko-server/src/server.ts:718"]
+        "registrationSite": "packages/keiko-server/src/server.ts:618",
+        "emitterSites": ["packages/keiko-server/src/server.ts:719"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58232,7 +58246,7 @@
         "failureClasses": ["runtime-confinement"],
         "proofIds": ["runtime.confinement.job-reconciled.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:765",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:778",
         "emitterSites": [
           "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:898"
         ]
@@ -58749,7 +58763,7 @@
         "proofIds": ["runtime.process-guard.unavailable.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:698",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:137"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:140"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58781,6 +58795,18 @@
             "required": false,
             "values": ["early-exit", "table-denied", "unlinked-process"]
           },
+          "unprovenStage": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "root-alive",
+              "root-unverified",
+              "table-unreadable",
+              "descendants-alive",
+              "root-unidentified"
+            ]
+          },
           "trackedDescendantCount": {
             "type": "integer",
             "dataClass": "count",
@@ -58799,7 +58825,7 @@
         "proofIds": ["runtime.process-guard.unguarded-reap.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:733",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:445"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:461"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -69245,7 +69271,8 @@
               "portable-relaunch-result",
               "remediation-completed",
               "remediation-failed",
-              "remediation-deferred"
+              "remediation-deferred",
+              "remediation-blocked"
             ]
           },
           "occurredAt": {
@@ -69458,7 +69485,7 @@
         "proofIds": ["update.runtime.event.body-free"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/update-runtime-activity.ts:143",
-        "emitterSites": ["packages/keiko-server/src/update-runtime-activity.ts:363"]
+        "emitterSites": ["packages/keiko-server/src/update-runtime-activity.ts:364"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -69563,8 +69590,8 @@
         "failureClasses": ["update-runtime-legacy-import"],
         "proofIds": ["update.runtime.legacy-snapshot-imported.count"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/update-runtime-activity.ts:330",
-        "emitterSites": ["packages/keiko-server/src/update-runtime-activity.ts:420"]
+        "registrationSite": "packages/keiko-server/src/update-runtime-activity.ts:331",
+        "emitterSites": ["packages/keiko-server/src/update-runtime-activity.ts:421"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -102080,6 +102107,12 @@
                   "name": "relayPypiBoundCount",
                   "type": "integer",
                   "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "relayPythonIndexOwner",
+                  "type": "string",
+                  "dataClass": "closed-enum",
                   "required": false
                 },
                 {
@@ -134982,6 +135015,12 @@
                   "required": false
                 },
                 {
+                  "name": "confirmed",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "failureKind",
                   "type": "string",
                   "dataClass": "error-kind",
@@ -144267,6 +144306,12 @@
                   "type": "integer",
                   "dataClass": "count",
                   "required": true
+                },
+                {
+                  "name": "unprovenStage",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
                 }
               ],
               "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
@@ -159537,14 +159582,14 @@
     {
       "op": "coding-runtime.native-build-settings",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/nativeBuildSettings.ts:469",
+      "site": "packages/keiko-server/src/coding-runtime/nativeBuildSettings.ts:480",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.native-build-settings.admitted",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/nativeBuildSettings.ts:301",
+      "site": "packages/keiko-server/src/coding-runtime/nativeBuildSettings.ts:303",
       "package": "keiko-server"
     },
     {
@@ -163006,7 +163051,7 @@
     {
       "op": "request",
       "category": "http",
-      "site": "packages/keiko-server/src/server.ts:620",
+      "site": "packages/keiko-server/src/server.ts:621",
       "package": "keiko-server"
     },
     {
@@ -163036,7 +163081,7 @@
     {
       "op": "runtime.confinement.job-reconciled",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:768",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:781",
       "package": "keiko-server"
     },
     {
@@ -163296,7 +163341,7 @@
     {
       "op": "server.request",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/server.ts:750",
+      "site": "packages/keiko-server/src/server.ts:751",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -163852,7 +163897,7 @@
     {
       "op": "update.runtime.legacy-snapshot-imported",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-runtime-activity.ts:333",
+      "site": "packages/keiko-server/src/update-runtime-activity.ts:334",
       "package": "keiko-server"
     },
     {
