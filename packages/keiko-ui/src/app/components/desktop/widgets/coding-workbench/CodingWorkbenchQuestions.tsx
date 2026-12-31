@@ -390,12 +390,35 @@ function directQuestion(
   return question?.multiple === true || question?.custom === true ? undefined : question;
 }
 
-function focusFirstOpenQuestion(
-  form: HTMLFormElement | null,
-  answers: readonly (readonly string[])[],
-): void {
-  const index = answers.findIndex((answer) => answer.length === 0);
-  form?.querySelector<HTMLElement>(`[data-question-index="${String(index)}"] input`)?.focus();
+/** Whether a field already stands in the dock, above the row that names what is missing. */
+function standsInView(field: HTMLElement): boolean {
+  const dock = field.closest('[data-decision="true"]');
+  const row = field.closest("form")?.querySelector('[role="alert"]')?.parentElement;
+  if (dock === null || row === null || row === undefined) return false;
+  const box = field.getBoundingClientRect();
+  return (
+    box.top >= dock.getBoundingClientRect().top && box.bottom <= row.getBoundingClientRect().top
+  );
+}
+
+/**
+ * Focuses the first question a sent form left open, once its message stands: the message makes the
+ * dock taller, and a focus before that would scroll the title away for a field that then fits.
+ */
+function useFocusFirstOpenQuestion(
+  form: RefObject<HTMLFormElement | null>,
+): (answers: readonly (readonly string[])[]) => void {
+  const [open, setOpen] = useState<{ readonly index: number }>();
+  useEffect(() => {
+    if (open === undefined) return;
+    const field = `[data-question-index="${String(open.index)}"] input`;
+    const input = form.current?.querySelector<HTMLElement>(field);
+    // The browser would scroll even a field in view, to keep the room the row may need below it.
+    input?.focus({ preventScroll: standsInView(input) });
+  }, [form, open]);
+  return useCallback((answers) => {
+    setOpen({ index: answers.findIndex((answer) => answer.length === 0) });
+  }, []);
 }
 
 function QuestionRequestForm({
@@ -424,13 +447,14 @@ function QuestionRequestForm({
   const singleQuestion = request.questions.length === 1;
   const direct = directQuestion(request);
   const typing = useTypingOutlivesQuestion(draftTarget, latestCustomValues);
+  const focusFirstOpen = useFocusFirstOpenQuestion(form);
   const choose = (option: string): void => {
     if (!busy) void onAnswer(request.id, [[option]]);
   };
   const submit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault();
     setValidationVisible(!valid);
-    if (!valid) focusFirstOpenQuestion(form.current, answers);
+    if (!valid) focusFirstOpen(answers);
     if (!valid || busy) return;
     typing.onSent();
     void onAnswer(request.id, answers);
