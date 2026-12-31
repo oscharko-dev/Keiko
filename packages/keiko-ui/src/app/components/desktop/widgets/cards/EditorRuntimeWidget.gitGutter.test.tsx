@@ -409,6 +409,19 @@ describe("EditorRuntimeWidget Git gutter", () => {
       correlationId,
     );
     expectRetryOutcome("diff-read", "retry-failed", correlationId);
+
+    vi.mocked(fetchGitStructuredDiff).mockRejectedValueOnce(new Error("Read failed"));
+    await act(async () => {
+      await expect(surface.props?.editorGitGutter?.resolve(signal)).rejects.toThrow("Read failed");
+    });
+    expect(screen.getByRole("button", { name: "Retry" })).not.toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await act(async () => {
+      await surface.props?.editorGitGutter?.resolve(signal);
+    });
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("retries blame only while the same annotation request remains active", async () => {
@@ -487,6 +500,9 @@ describe("EditorRuntimeWidget Git gutter", () => {
       await resolve(new AbortController().signal);
     });
 
+    if (operation === "diff-read") {
+      expect(screen.queryByRole("button", { name: "Retry" }) !== null).toBe(unavailable);
+    }
     const settlements = vi
       .mocked(reportClientDiagnostic)
       .mock.calls.map(([, options]) => options)

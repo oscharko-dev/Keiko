@@ -1773,6 +1773,10 @@ export class Gateway {
     capability: ModelCapability,
   ): GatewayCallRequest {
     assertValidGatewaySamplingParameters(request);
+    const effort = request.reasoningEffort;
+    if (effort !== undefined && capability.reasoningEfforts?.includes(effort) !== true) {
+      request = { ...request, reasoningEffort: undefined };
+    }
     const provider = this.providers.get(request.modelId);
     if (provider !== undefined) {
       assertReasoningPolicyOwner(provider);

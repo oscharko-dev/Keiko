@@ -126,6 +126,20 @@ describe("Keiko's own data folders (#4847)", () => {
     expect(pathDenialCause(join(state, "ui"))).toBe("deny-list");
   });
 
+  it("recognizes the Windows runtime segment across backslashes and case", () => {
+    const { project } = layout();
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      const state = join(project, String.raw`nested\.KEIKO\state`);
+      expect(overlapsKeikoDataFolder(project, undefined, [state])).toBe(false);
+      expect(
+        overlapsKeikoDataFolder(project, undefined, [state.replace(".KEIKO", ".KEIKO-old")]),
+      ).toBe(true);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("refuses a project that holds runtime state under another name than `.keiko`", () => {
     const { project } = layout();
     const state = join(project, "keiko-state");
@@ -265,8 +279,8 @@ describe("the folder of the UI database (#4887)", () => {
   });
 
   it("is not named when it is a folder around the home folder", () => {
-    const around = join(sep, "home");
-    expect(uiDatabaseFolder(join(around, "keiko-ui.db"), join(around, "a"))).toBeUndefined();
+    const { root, project } = layout();
+    expect(uiDatabaseFolder(join(root, "keiko-ui.db"), project)).toBeUndefined();
   });
 
   it("is not named when it is the home folder under another, linked name", () => {

@@ -4460,6 +4460,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       // it; the automatic read before it sent none of its own (PR #3625 review).
       const [settlement] = settlements() as ClientDiagnosticMeta[];
       expect(getStatus).toHaveBeenLastCalledWith(REPO_A.path, {
+        hideKeikoFiles: true,
         correlationId: settlement?.correlationId,
         signal: expect.any(AbortSignal),
       });
@@ -4565,7 +4566,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
   });
 
   it.each([true, false])(
-    "drops the cancelled initialization error when reopened before settlement is %s (#4905)",
+    "only reports a pending initialization in a reopened question (reopened early: %s)",
     async (reopenEarly) => {
       const user = userEvent.setup();
       let reject!: (error: Error) => void;
@@ -4588,6 +4589,10 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       if (!reopenEarly) await user.click(await screen.findByRole("button", action));
       const question = within(screen.getByRole("alertdialog"));
       expect(question.queryByRole("alert")).not.toBeInTheDocument();
+      expect(question.queryByText("Late failure")).not.toBeInTheDocument();
+      const notice = question.queryByText("Repository initialization did not complete.");
+      if (reopenEarly) expect(notice).toHaveRole("status");
+      else expect(notice).not.toBeInTheDocument();
       expect(question.getByRole("button", action)).toHaveAttribute("aria-disabled", "false");
       expect(client.getStatus).toHaveBeenCalledTimes(2);
     },
@@ -7119,6 +7124,99 @@ describe("GitClientWindow — staging controls (Issue #1575)", () => {
         pathspecs: ["src/index.ts"],
       }),
     );
+  });
+
+  it("counts hidden Keiko files and stages only the listed project files (#5050)", async () => {
+    const project = ["logs/app.log", "node_modules/project/index.js", "evidence/run.json"];
+    const getStatus = vi.fn<GitClientSeam["getStatus"]>(async (_root, options) => {
+      const shown = options?.hideKeikoFiles === false;
+      const files = shown
+        ? [...project, "node_modules/@oscharko-dev/keiko/dist/index.js"]
+        : project;
+      return makeStatus({
+        clean: false,
+        untrackedCount: files.length,
+        hiddenKeikoCount: shown ? undefined : 501,
+        totalChanges: files.length,
+        changes: files.map((path) => change(path, { untracked: true })),
+      });
+    });
+    const client = makeClient({ getStatus });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    expect(await screen.findByText("Hidden Keiko files: 501")).toBeVisible();
+    expect(screen.getByText("3 changes")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Stage all" }));
+    await waitFor(() =>
+      expect(client.stage).toHaveBeenCalledWith({
+        projectId: REPO_A.path,
+        pathspecs: project,
+        includeUntracked: true,
+      }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Show Keiko files" }));
+    expect(await screen.findByText("4 changes")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Stage all" }));
+    await waitFor(() =>
+      expect(client.stage).toHaveBeenLastCalledWith({
+        projectId: REPO_A.path,
+        pathspecs: [...project, "node_modules/@oscharko-dev/keiko/dist/index.js"],
+        includeUntracked: true,
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Hide Keiko files" }));
+    expect(await screen.findByText("3 changes")).toBeVisible();
+  });
+
+  it("blocks bulk staging until the hidden view has replaced a revealed list (#5050)", async () => {
+    const next = deferred<GitRepositoryStatusResponse>();
+    const hidden = makeStatus({ clean: false, hiddenKeikoCount: 1, totalChanges: 0 });
+    const revealed = makeStatus({
+      clean: false,
+      untrackedCount: 1,
+      changes: [change("node_modules/@oscharko-dev/keiko/cli.js", { untracked: true })],
+    });
+    const client = makeClient({
+      getStatus: vi
+        .fn()
+        .mockResolvedValueOnce(hidden)
+        .mockResolvedValueOnce(revealed)
+        .mockReturnValue(next.promise),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    expect(await screen.findByText("Hidden Keiko files: 1")).toBeVisible();
+    expect(screen.getByText("No other changes to show.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Stage all" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show Keiko files" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Hide Keiko files" }));
+    const stage = screen.getByRole("button", { name: "Stage all" });
+    expect(stage).toBeDisabled();
+    fireEvent.click(stage);
+    expect(client.stage).not.toHaveBeenCalled();
+    next.resolve(hidden);
+    expect(await screen.findByText("Hidden Keiko files: 1")).toBeVisible();
+  });
+
+  it("blocks a recursive Stage all pathspec while it would reach hidden files (#5050)", async () => {
+    const status = makeStatus({
+      clean: false,
+      unstagedCount: 1,
+      hiddenKeikoCount: 1,
+      totalChanges: 1,
+      changes: [
+        change("node_modules", {
+          unstaged: true,
+          worktreeStatus: "D",
+          containsHiddenKeikoFiles: true,
+        }),
+      ],
+    });
+    const client = makeClient({ getStatus: vi.fn(async () => status) });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    const button = await screen.findByRole("button", { name: "Stage all" });
+    expect(button).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Stage node_modules" })).toBeDisabled();
+    fireEvent.click(button);
+    expect(client.stage).not.toHaveBeenCalled();
   });
 
   it("Stage all stages every unstaged and untracked path with includeUntracked", async () => {

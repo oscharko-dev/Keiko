@@ -89,3 +89,17 @@ missing).
 Run the lab with `--keiko-root` pointing at a built checkout without the #4877 fix
 (`npm run build:packages` there). On `dev` before #4877, five cases fail and pass with the fix;
 `coding-run-npm` passes on both, because the repository relay already served npm in Coding runs.
+
+### Automated update control
+
+The scheduled gateway control builds the parent of the registry repair and the current checkout.
+The same lab runs the update check against each build and an isolated loopback metadata fixture.
+The candidate must exit 0 after reading the advertised version through the recording tap. The
+older checkout must exit 1 because it selected a public registry behind the deny proxy. The
+gateway refuses that hostname before CONNECT under ADR-0038. The control checks the exact,
+body-free policy reason and requires an empty proxy trace on both runs. Exit 2, unrelated
+assertions, different instrument versions and missing reports all fail the control.
+
+Run `node scripts/testing/gateway-lab/negative-control.mjs /path/to/built-parent` from the built
+current checkout. The fixture accepts anonymous metadata reads on loopback. The full installation
+suite still needs a prepared artifact gateway and its package clients.

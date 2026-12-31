@@ -3298,8 +3298,9 @@ function probeFailureSeverity(evidence: ProbeFailureEvidence): number {
     : codeSeverity;
 }
 
-function isModelRejection({ code, httpStatus }: ProbeFailureEvidence): boolean {
-  return code === ERROR_CODES.UNKNOWN_MODEL || httpStatus === 400 || httpStatus === 404;
+function isModelRejection(evidence: ProbeFailureEvidence): boolean {
+  // A malformed request can also return 400. Use the same model evidence as the setup message.
+  return setupCandidateError(evidence) === SETUP_CANDIDATE_MODEL_FAILURE;
 }
 
 function mostSevereProbeFailure(

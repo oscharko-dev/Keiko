@@ -148,6 +148,16 @@ client must end both waits at the 10-second deadline and report the closed opera
 request correlation. The next mount must receive usable status and readiness. A premature abort
 or missing warning must fail the control.
 
+The snapshot read has a separate client check. The shipped UI has no caller of
+`getCodingWorkbenchRuntimeSnapshot`. The lab helper `fixtureRunSnapshot` in
+`scripts/testing/release-lab/workbench/chaos.mjs` reads the route directly through the request
+context and bypasses the client timer. Use the `snapshot` case in
+`packages/keiko-ui/src/lib/coding-workbench-runtime-api.deadline.test.ts` for client evidence.
+It stalls the request until its signal aborts, injects expiry, checks the 10,000 ms budget and
+requires one timeout report with the outgoing correlation ID. This proves the configured budget
+and attribution. Record installed timing only when a shipped interaction issues that read and
+the lab observes its elapsed time and correlated warning.
+
 LAB-0436 saves two distinct Workbench repository choices and draft revisions on the older
 installed binary. The original tab closes after the browser persists both window selections.
 A new tab in the same disposable Chromium profile pairs with the candidate. Before navigation

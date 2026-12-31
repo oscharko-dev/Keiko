@@ -243,7 +243,8 @@ export interface UiStore {
     projectPath: string | undefined,
     limit: number,
     cursor?: number,
-  ) => ChatHistoryPage;
+    visibleProjects?: readonly string[],
+  ) => ChatHistoryPage & { readonly withheldChatCount?: number };
   readonly findChatById: (id: string) => Chat | undefined;
   readonly replayChatCreation: (intent: ChatCreationIntent) => Chat | undefined;
   readonly readChatDraft: (id: string) => ChatDraft;

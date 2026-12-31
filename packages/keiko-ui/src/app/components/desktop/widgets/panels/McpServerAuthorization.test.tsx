@@ -237,6 +237,38 @@ it("does not replay a failed authorization POST", async () => {
   expect(api).toHaveBeenCalledTimes(1);
   expect(changed).not.toHaveBeenCalled();
 });
+it("keeps sign-out busy across panel mounts and refreshes the current panel", async () => {
+  let finish!: (answer: unknown) => void;
+  api.mockReturnValueOnce(
+    new Promise<unknown>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  panel(true);
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  cleanup();
+  const changed = panel(true);
+  const button = screen.getByRole("button", { name: "Sign out" });
+  expect(button).toBeDisabled();
+  fireEvent.click(button);
+  await act(async () => finish({ state: "revoked" }));
+  expect(api).toHaveBeenCalledOnce();
+  expect(changed).toHaveBeenCalledOnce();
+  expect(button).toBeEnabled();
+});
+it("lets a reopened panel retry a failed sign-out", async () => {
+  api.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ state: "revoked" });
+  panel(true);
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  cleanup();
+  const changed = panel(true);
+  await screen.findByRole("alert");
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  expect(api).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
 it("revokes centrally and requests an authoritative refresh", async () => {
   api.mockResolvedValueOnce({ state: "revoked" });
   const changed = panel(true);

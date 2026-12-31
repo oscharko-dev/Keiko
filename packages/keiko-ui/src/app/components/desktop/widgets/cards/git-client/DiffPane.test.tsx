@@ -180,6 +180,21 @@ describe("DiffPane — states", () => {
     ]);
   });
 
+  it("reports a failed Git command as an alert and clears it after a successful retry", async () => {
+    const getStructuredDiff = vi
+      .fn<GitClientSeam["getStructuredDiff"]>()
+      .mockRejectedValueOnce(new ApiError("GIT_DIFF_FAILED", "Git diff failed.", 500))
+      .mockResolvedValueOnce(makeDiffResponse());
+    renderPane({ client: makeSeam({ getStructuredDiff }) });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("GIT_DIFF_FAILED");
+    expect(screen.queryByText("This diff is unavailable")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Retry/ }));
+    expect(await screen.findByText("No diff content for this change.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("shows an error state when the diff request rejects", async () => {
     renderPane({
       client: makeSeam({

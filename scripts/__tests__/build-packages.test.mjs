@@ -1,10 +1,14 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { buildPackages, findEmptyPackageBuildOutputs } from "../build-packages.mjs";
+import {
+  buildPackages,
+  cleanPackageOutputs,
+  findEmptyPackageBuildOutputs,
+} from "../build-packages.mjs";
 
 const roots = [];
 
@@ -14,6 +18,16 @@ function fixture() {
   mkdirSync(join(root, "packages", "fixture", "dist"), { recursive: true });
   roots.push(root);
   return { root, output };
+}
+
+function writeSolution(root, names) {
+  const references = names.map((name) => {
+    mkdirSync(join(root, "packages", name), { recursive: true });
+    const path = `./packages/${name}/tsconfig.json`;
+    writeFileSync(join(root, path), JSON.stringify({ compilerOptions: { outDir: "dist" } }));
+    return { path };
+  });
+  writeFileSync(join(root, "tsconfig.packages.json"), JSON.stringify({ references }));
 }
 
 afterEach(() => {
@@ -97,6 +111,56 @@ describe("native TypeScript package build", () => {
       "packages/fixture/dist/a.js",
       "packages/fixture/dist/index.js",
     ]);
+  });
+
+  it("preserves dist when the project emits elsewhere", () => {
+    const { root, output } = fixture();
+    writeSolution(root, ["fixture"]);
+    writeFileSync(
+      join(root, "packages", "fixture", "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { outDir: "out" } }),
+    );
+    writeFileSync(output, "keep");
+
+    expect(() => cleanPackageOutputs(root)).toThrow("Unexpected package output");
+    expect(existsSync(output)).toBe(true);
+  });
+
+  it("keeps existing outputs when the caller compiles only a subset", () => {
+    const { root, output } = fixture();
+    writeSolution(root, ["fixture"]);
+    writeFileSync(output, "export {};\n");
+    buildPackages({ root, runCompiler: () => ({ status: 0 }) });
+    expect(existsSync(output)).toBe(true);
+  });
+
+  it("removes obsolete emits only from the projects in the forced build", () => {
+    const { root } = fixture();
+    writeSolution(root, ["fixture"]);
+    const stale = join(root, "packages", "fixture", "dist", "removed.d.ts");
+    writeFileSync(stale, "export {};\n");
+    const other = join(root, "packages", "other", "dist");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "keep.js"), "export {};\n");
+
+    cleanPackageOutputs(root);
+
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(join(root, "packages", "fixture", "dist"))).toBe(false);
+    expect(existsSync(join(other, "keep.js"))).toBe(true);
+  });
+
+  it.each(["link", "file"])("rejects a %s before deleting any project output", (kind) => {
+    const { root, output } = fixture();
+    writeSolution(root, ["fixture", "second"]);
+    writeFileSync(output, "export {};\n");
+    const dist = join(root, "packages", "second", "dist");
+    if (kind === "link") symlinkSync(join(root, "packages", "fixture", "dist"), dist, "junction");
+    else writeFileSync(dist, "keep");
+
+    expect(() => cleanPackageOutputs(root)).toThrow("Invalid package build directory");
+    expect(existsSync(output)).toBe(true);
+    expect(existsSync(dist)).toBe(true);
   });
 
   it("retries a successful compiler process that emits an empty file", () => {

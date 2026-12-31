@@ -185,6 +185,7 @@ describe("a review while an indexing run writes its Pod", () => {
     f: PodFixture & { readonly folder: string },
     edited: string,
     confirm: () => void,
+    duringAnswer?: () => void,
   ): Promise<{ readonly result: CatalogJsonObject; readonly stillRunning: boolean }> {
     const args = await documentArgs(f, "a.txt");
     writeFileSync(join(f.folder, edited), `Document ${edited}, second edition, with more text.`);
@@ -222,6 +223,7 @@ describe("a review while an indexing run writes its Pod", () => {
           )
             step = await run.next();
           stillRunning = step.done !== true;
+          duringAnswer?.();
           return answered;
         },
       }),
@@ -243,6 +245,18 @@ describe("a review while an indexing run writes its Pod", () => {
     expect(result).toMatchObject({ outcome: "succeeded", view: "review" });
     expect(confirm).toHaveBeenCalledOnce();
     expect(lastActivity()).toMatchObject({ operation: "review", disposition: "served" });
+  });
+
+  it("rechecks Pod selection even while an unrelated file is being indexed", async () => {
+    const f = await indexedFolder();
+    const confirm = vi.fn();
+    const { result, stillRunning } = await reviewDuringRun(f, "b.txt", confirm, () => {
+      f.deps.store.updateChat(f.chatId, { localKnowledgeScopes: [] });
+    });
+    expect(stillRunning).toBe(true);
+    expect(result).toMatchObject({ outcome: "failed", reason: "source-changed" });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(lastActivity()).toMatchObject({ operation: "review", sourceRefusal: "source-changed" });
   });
 
   it("refuses the review of the document that the run replaces", async () => {

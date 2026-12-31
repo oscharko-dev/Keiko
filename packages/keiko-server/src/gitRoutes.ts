@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, type BigIntStats } from "node:fs";
+import { constants, existsSync, type BigIntStats } from "node:fs";
 import {
   chmod,
   lstat,
@@ -13,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import type {
   GitChangedFile,
   GitOperationInProgress,
@@ -88,7 +88,9 @@ import { parseGitBlamePorcelain } from "./gitBlameParser.js";
 import { parseGitEditorUnifiedDiff } from "./gitDiffParser.js";
 import { redactedDiffViewBody, type DiffViewLog } from "./gitDiffView.js";
 import { isWriterStagingName } from "./gitPorcelainStatus.js";
-import { settleCapCutStatus } from "./gitStatusBounded.js";
+import { keikoDataFolders } from "./keiko-data-folders.js";
+import { keikoDataFolderNames, namesInstallationPayload } from "./launch-directory.js";
+import { logHiddenKeikoFiles, settleCapCutStatus } from "./gitStatusBounded.js";
 
 // The git core moved to @oscharko-dev/keiko-git (shared with keiko-tools). Route modules and
 // their tests keep importing the process surface from here so the BFF has one seam for it.
@@ -485,7 +487,14 @@ async function resolveAuthorizedGitRepository(
 }
 
 export type GitReadParameter =
-  "includeIgnored" | "path" | "scope" | "startLine" | "maxLines" | "limit" | "skip";
+  | "hideKeikoFiles"
+  | "includeIgnored"
+  | "path"
+  | "scope"
+  | "startLine"
+  | "maxLines"
+  | "limit"
+  | "skip";
 
 export interface GitReadRequest {
   readonly correlationId: RouteContext["correlationId"];
@@ -753,12 +762,57 @@ interface CollectedStatusChanges {
   readonly detached: boolean;
   readonly changes: GitChangedFile[];
   readonly scopedChangeCount: number;
+  readonly hiddenKeikoCount: number;
 }
 
 function hiddenWriterRecord(record: string): boolean {
   return (
     (record.startsWith("?? ") || record.startsWith("!! ")) && isWriterStagingName(record.slice(3))
   );
+}
+
+// The reviewed root is a real path, while a data folder may be configured through a link (macOS
+// temporary and home folders). Git can report a folder's rows before this process sees it, so a
+// missing folder is named through its nearest existing ancestor.
+function folderSpellings(folder: string): string[] {
+  let existing = folder;
+  while (!existsSync(existing) && dirname(existing) !== existing) existing = dirname(existing);
+  const rest = relative(existing, folder);
+  return keikoDataFolderNames([existing]).map((name) => join(name, rest));
+}
+
+// Only descendants of the running server's data folders and installation payloads
+// qualify. A project may itself be a managed checkout *inside* a data folder.
+export function keikoFileFilter(
+  root: string,
+  folders: readonly string[],
+): (path: string) => boolean {
+  const spell = (value: string): string =>
+    process.platform === "win32" ? value.toLowerCase() : value;
+  const prefixes = folders
+    .flatMap(folderSpellings)
+    .filter((folder) => containsPath(root, folder))
+    .map((folder) => relative(root, folder).split(sep).join("/"))
+    .filter((name) => name !== "")
+    .map((name) => `${spell(name)}/`);
+  return (path) =>
+    prefixes.some((prefix) => spell(path).startsWith(prefix)) ||
+    namesInstallationPayload(path.split("/"));
+}
+
+// Never hide an index entry, conflict or rename. A commit includes the whole index.
+function hideFromChanges(record: ParsedStatusRecord, owns?: (path: string) => boolean): boolean {
+  return (
+    owns !== undefined &&
+    (record.indexStatus === " " || isUntrackedStatus(record.indexStatus, record.worktreeStatus)) &&
+    record.oldRawPath === undefined &&
+    !isConflictedStatus(record.indexStatus, record.worktreeStatus) &&
+    owns(record.path)
+  );
+}
+
+function matchesStatusScope(record: ParsedStatusRecord, path: string | undefined): boolean {
+  return path === undefined || record.path === path;
 }
 
 // Walks the NUL-separated porcelain records once, splitting out the branch header from the
@@ -768,7 +822,9 @@ function collectStatusChanges(
   selectedRootPrefix: string,
   maxChanges: number,
   scopedPath: string | undefined,
+  owns?: (path: string) => boolean,
 ): CollectedStatusChanges {
+  const hidden: string[] = [];
   let branch: string | undefined;
   let detached = false;
   let scopedChangeCount = 0;
@@ -785,13 +841,45 @@ function collectStatusChanges(
     const parsed = parseStatusRecord(record, records[index + 1], selectedRootPrefix);
     if (parsed === null) continue;
     if (parsed.consumedOldPathRecord) index += 1;
-    if (scopedPath !== undefined && parsed.path !== scopedPath) continue;
+    if (!matchesStatusScope(parsed, scopedPath)) continue;
+    if (hideFromChanges(parsed, owns)) {
+      hidden.push(parsed.path);
+      continue;
+    }
     scopedChangeCount += 1;
     if (changes.length < maxChanges) {
       changes.push(buildChangedFile(parsed, selectedRootPrefix));
     }
   }
-  return { branch, detached, changes, scopedChangeCount };
+  return {
+    branch,
+    detached,
+    scopedChangeCount,
+    hiddenKeikoCount: hidden.length,
+    changes: protectHiddenDescendants(changes, hidden),
+  };
+}
+
+// Even :(literal) descends into a directory that replaced a tracked file. Never
+// let its checkbox or Stage all select the hidden files through that ancestor.
+function protectHiddenDescendants(
+  changes: GitChangedFile[],
+  hidden: readonly string[],
+): GitChangedFile[] {
+  if (hidden.length === 0) return changes;
+  return changes.map((change) => {
+    if (change.worktreeStatus !== "D") return change;
+    const prefix = `${change.path}/`;
+    return hidden.some((path) => path.startsWith(prefix))
+      ? { ...change, containsHiddenKeikoFiles: true }
+      : change;
+  });
+}
+
+/** Which changes a status answer is about: one path, and only the files a window may show. */
+interface StatusScope {
+  readonly scopedPath?: string | undefined;
+  readonly owns?: ((path: string) => boolean) | undefined;
 }
 
 // Porcelain parsing is intentionally centralized so Git XY semantics stay audited in one place.
@@ -802,10 +890,10 @@ export function parseStatus(
   selectedRootPrefix: string,
   maxChanges: number,
   processTruncated: boolean,
-  scopedPath?: string,
+  { scopedPath, owns }: StatusScope = {},
 ): GitRepositoryStatusResponse {
   const records = stdout.split("\0").filter((record) => record.length > 0);
-  const collected = collectStatusChanges(records, selectedRootPrefix, maxChanges, scopedPath);
+  const collected = collectStatusChanges(records, selectedRootPrefix, maxChanges, scopedPath, owns);
   const counts = computeStatusCounts(collected.changes);
   return {
     schemaVersion: GIT_REPOSITORY_SCHEMA_VERSION,
@@ -816,7 +904,8 @@ export function parseStatus(
     branch: collected.branch,
     detached: collected.detached,
     // A cut listing proves only the records it shows; the unseen remainder is not "clean".
-    clean: !counts.dirty && !processTruncated,
+    clean: !counts.dirty && !processTruncated && collected.hiddenKeikoCount === 0,
+    ...(owns === undefined ? {} : { hiddenKeikoCount: collected.hiddenKeikoCount }),
     stagedCount: counts.stagedCount,
     unstagedCount: counts.unstagedCount,
     untrackedCount: counts.untrackedCount,
@@ -1578,6 +1667,18 @@ async function pairedDraftIdentity(
   return commitDraftOwner === undefined ? {} : { commitDraftOwner };
 }
 
+function windowStatusFilter(
+  ctx: GitReadRequest,
+  root: string,
+  includeIgnored: boolean,
+  path: string | undefined,
+): ((path: string) => boolean) | undefined {
+  const hide = parseBooleanOption(ctx.parameter("hideKeikoFiles"), "hideKeikoFiles");
+  return hide && !includeIgnored && path === undefined
+    ? keikoFileFilter(root, keikoDataFolders())
+    : undefined;
+}
+
 export const handleGitStatus = gitHttpReadHandler(readGitStatus);
 export const handleHttpGitStatus = withGitReadCancellation(handleGitStatus);
 
@@ -1650,8 +1751,9 @@ export async function readGitStatus(
         repo.selectedRootPrefix,
         options.maxChanges,
         status.truncated,
-        path,
+        { scopedPath: path, owns: windowStatusFilter(ctx, repo.realRoot, includeIgnored, path) },
       );
+      logHiddenKeikoFiles(diffViewLog(ctx, deps, rawOptions), body, options.maxStatusBytes);
       const untrackedDirectories = includeIgnored
         ? await untrackedDirectoryMetadata(repo, options, body)
         : undefined;

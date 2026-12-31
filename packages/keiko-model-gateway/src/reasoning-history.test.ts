@@ -406,6 +406,26 @@ describe("what an unconfigured deployment keeps for one turn (#4351)", () => {
     ],
   });
 
+  it("evicts the oldest open turn even when later tool calls carry no reasoning", () => {
+    const { history, advance } = fixture();
+    history.remember(INITIAL, UNCONFIGURED, ANSWER);
+    history.remember(OTHER, UNCONFIGURED, ANSWER);
+    const plain = { ...ANSWER, reasoning: "" };
+    for (let index = 2; index < REASONING_HISTORY_MAX_ENTRIES; index++) {
+      history.remember(
+        { ...INITIAL, reasoningScope: `scope-extra-${String(index)}` },
+        UNCONFIGURED,
+        plain,
+      );
+    }
+    advance(REASONING_HISTORY_TTL_MS);
+    expect(history.canRestoreCurrentTurn(followup(), UNCONFIGURED)).toBe(true);
+    history.remember({ ...INITIAL, reasoningScope: "overflow" }, UNCONFIGURED, plain);
+    advance(REASONING_HISTORY_TTL_MS);
+    expect(history.canRestoreCurrentTurn(followup(), UNCONFIGURED)).toBe(false);
+    expect(history.canRestoreCurrentTurn(otherFollowup(), UNCONFIGURED)).toBe(true);
+  });
+
   it("holds the turn's reasoning until the turn ends, then nothing of it can be restored", () => {
     const { history } = fixture();
     history.remember(INITIAL, UNCONFIGURED, ANSWER);

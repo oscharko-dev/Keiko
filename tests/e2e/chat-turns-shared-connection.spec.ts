@@ -114,6 +114,21 @@ async function keepScreenshot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(directory, `${name}.png`) });
 }
 
+test("sends a plain chat turn with hidden memory disabled @smoke", async ({ page, request }) => {
+  const chat = await createChat(request, await createProject(request), "Memory disabled");
+  const [region] = await openChats(page, [chat]);
+  if (region === undefined) throw new Error("Missing Chat fixture");
+  const sent = page.waitForRequest(
+    (turn) => turn.method() === "POST" && new URL(turn.url()).pathname === TURN_PATH,
+  );
+  await region.getByRole("textbox", { name: "Chat message" }).fill("Summarize the release notes.");
+  await region.getByRole("button", { name: "Send message" }).click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    chatId: chat.id,
+    memory: { enabled: false },
+  });
+});
+
 test("five parallel answers share one connection and leave the page responsive @smoke", async ({
   page,
   request,

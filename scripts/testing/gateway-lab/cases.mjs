@@ -59,7 +59,7 @@ function run(command, args, options) {
 async function updateCheck(ctx) {
   const since = Date.now();
   const registry = await load(ctx, "packages/keiko-server/dist/update-preflight-registry.js");
-  const { sink } = silentSink();
+  const { sink, events } = silentSink();
   const deps = { env: ctx.env, activityLog: sink, egress: await egressOf(ctx) };
   const outcome = await registry.fetchRegistryLatestVersion(
     deps,
@@ -67,6 +67,15 @@ async function updateCheck(ctx) {
     "gateway-lab-update-check",
   );
   const latest = await gatewayLatest(ctx.nexus, ctx.credentials, KEIKO_PACKAGE);
+  // A build before #4877 selects the public registry. The gateway rejects a proxied host
+  // before CONNECT, so the proxy can stay silent even while the check took the wrong route.
+  const refused = events.some(
+    (event) =>
+      event.op === "http.gateway.fetch.failed" &&
+      event.extra?.policyReason === "undelegated-proxied-hostname" &&
+      event.errorKind === "permission-denied",
+  );
+  expectThat(!refused, "update-host-blocked-before-proxy");
   expectThat(outcome.status === "ok", `outcome-${outcome.status}:${outcome.failure ?? "none"}`);
   expectThat(outcome.latestVersion === latest, "latest-version-differs-from-gateway");
   expectThat(ctx.tap.served("keiko", since) > 0, "gateway-did-not-serve-the-check");

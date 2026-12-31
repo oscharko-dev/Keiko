@@ -64,12 +64,12 @@ export interface ArtifactServerOptions {
 
 // Earlier CLI versions prefer a built checkout at cwd. Package versions alone cannot distinguish
 // two builds of the same version, so check the served shell before accepting any artifact evidence.
-export async function assertArtifactShell(request: APIRequestContext): Promise<void> {
+export async function assertArtifactShell(request: APIRequestContext, origin = "/"): Promise<void> {
   const artifact = artifactUnderTest();
   if (artifact === undefined) return;
   const dist = dirname(dirname(realpathSync(artifact.bin)));
   const expected = readFileSync(join(dist, "ui", "static", "index.html"));
-  const response = await request.get("/", { maxRedirects: 0 });
+  const response = await request.get(origin, { maxRedirects: 0 });
   const hash = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
   if (response.status() !== 200 || hash(await response.body()) !== hash(expected)) {
     throw new Error("The release lab served a different UI from the installed artifact.");

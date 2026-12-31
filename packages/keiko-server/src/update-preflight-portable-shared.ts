@@ -235,6 +235,22 @@ async function continueAssetRedirect(
   }
 }
 
+// One hop at a time: the next address is only known from the answer to this one. The redirect count
+// ends the recursion, `continueAssetRedirect` refuses the hop past the maximum.
+async function followAssetRedirects(
+  currentUrl: string,
+  redirects: number,
+  visited: Set<string>,
+  fetchHop: (url: string) => Promise<Response>,
+): Promise<Response> {
+  visited.add(currentUrl);
+  const response = await fetchHop(currentUrl);
+  const nextUrl = await inspectedRedirectTarget(currentUrl, response);
+  if (nextUrl === undefined) return terminalAssetResponse(response);
+  await continueAssetRedirect(response, nextUrl, redirects, visited);
+  return followAssetRedirects(nextUrl, redirects + 1, visited, fetchHop);
+}
+
 export async function fetchGitHubReleaseAsset(
   initialUrl: string,
   fetchHop: (url: string) => Promise<Response>,
@@ -243,22 +259,16 @@ export async function fetchGitHubReleaseAsset(
   if (!isApprovedAssetUrl(initial, true)) {
     throw new PortableAssetRedirectError("unsafe-origin");
   }
-  const visited = new Set<string>();
-  let currentUrl = initial.toString();
-  for (let redirects = 0; redirects <= MAX_PORTABLE_ASSET_REDIRECTS; redirects += 1) {
-    visited.add(currentUrl);
-    const response = await fetchHop(currentUrl);
-    const nextUrl = await inspectedRedirectTarget(currentUrl, response);
-    if (nextUrl === undefined) return terminalAssetResponse(response);
-    await continueAssetRedirect(response, nextUrl, redirects, visited);
-    currentUrl = nextUrl;
-  }
-  throw new PortableAssetRedirectError("limit");
+  return followAssetRedirects(initial.toString(), 0, new Set<string>(), fetchHop);
 }
 
-const LEGACY_TARGETS: readonly UpdatePortableTarget[] = ["windows-x64", "macos-arm64", "macos-x64"];
+const CURRENT_TARGETS: readonly UpdatePortableTarget[] = [
+  "windows-x64",
+  "macos-arm64",
+  "macos-x64",
+];
 
-const CURRENT_TARGETS: readonly UpdatePortableTarget[] = ["linux-x64", ...LEGACY_TARGETS];
+const LEGACY_TARGETS: readonly UpdatePortableTarget[] = ["linux-x64", ...CURRENT_TARGETS];
 
 export function requiredAssetName(target: UpdatePortableTarget): string {
   return UPDATE_PORTABLE_TARGET_ASSET_NAMES[target];
@@ -270,7 +280,7 @@ export function firstClassArchiveSetComplete(assets: readonly GitHubAsset[]): bo
     .filter((name) => /^keiko-[a-z0-9-]+\.zip$/u.test(name));
   const actual = new Set(archiveNames);
   if (actual.size !== archiveNames.length) return false;
-  return [LEGACY_TARGETS, CURRENT_TARGETS].some((targets) => {
+  return [CURRENT_TARGETS, LEGACY_TARGETS].some((targets) => {
     const expected = new Set(targets.map(requiredAssetName));
     return actual.size === expected.size && archiveNames.every((name) => expected.has(name));
   });

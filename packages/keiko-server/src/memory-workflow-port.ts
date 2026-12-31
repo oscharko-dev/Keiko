@@ -23,6 +23,11 @@ import { recordMemoryAudit, recordMemoryAudits } from "./memory-audit-handler.js
 import { vaultAsQueryPort } from "./memory-query-port.js";
 import { isValidCorrelationId } from "./correlation.js";
 
+export type RecallScores = Pick<
+  MemoryRetrievalRequest,
+  "semanticById" | "semanticMinScore" | "scoredVersions"
+>;
+
 interface WorkflowMemoryPortOptions {
   readonly vault: MemoryVaultStore;
   readonly evidenceStore: EvidenceStore;
@@ -31,6 +36,7 @@ interface WorkflowMemoryPortOptions {
   readonly redactString: (input: string) => string;
   readonly now?: (() => number) | undefined;
   readonly isEnabled?: (() => boolean) | undefined;
+  readonly recallScores?: RecallScores | undefined;
   readonly strictRelevanceProfile?: MemoryRetrievalRequest["strictRelevanceProfile"];
   /** How often the person's own messages state a word, read afresh for each on-demand recall. */
   readonly wordBackground?: (() => MemoryWordBackground) | undefined;
@@ -246,11 +252,22 @@ function workflowRetrievalRequest(
     nowMs,
     ...(queryText === undefined ? {} : { queryText }),
     ...(budgetTokens === undefined ? {} : { budgetTokens }),
+    ...(onDemand ? options.recallScores : {}),
     strictRelevanceFloor: onDemand,
     strictRelevanceProfile: onDemand ? options.strictRelevanceProfile : undefined,
     ...(onDemand && options.wordBackground !== undefined
       ? { wordBackground: options.wordBackground() }
       : {}),
+  };
+}
+
+function recallCountsOf(
+  result: ReturnType<typeof retrieveMemoryContext>,
+): NonNullable<MemoryWorkflowContext["recallCounts"]> {
+  return {
+    selectedCount: result.included.length,
+    belowThresholdCount: result.omitted.filter((item) => item.reason === "below-threshold").length,
+    budgetOmittedCount: result.omitted.filter((item) => item.reason === "budget-exceeded").length,
   };
 }
 
@@ -288,6 +305,7 @@ function createWorkflowContextGetter(
       },
     );
     return Promise.resolve({
+      ...(onDemand ? { recallCounts: recallCountsOf(result) } : {}),
       text: result.contextBlock.text,
       includedMemoryIds: result.contextBlock.memories.map((item) => item.memoryId),
       entries: result.contextBlock.memories.map((item) => ({

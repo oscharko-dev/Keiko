@@ -725,6 +725,7 @@ describe("repository item admission", () => {
       const admission = await port.admitForRun({ runId: RUN_ID, discoveryRoot: root });
 
       expect([...admission.agents]).toEqual([]);
+      expect(admission.withheldAgents.has("by-file")).toBe(true);
       expect(admission.refusedAgents).toEqual([]);
       expect(written(root)).toEqual({});
     });

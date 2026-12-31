@@ -477,7 +477,7 @@ export function useCodingAppSessionChecks(): number {
   );
 }
 
-function subscribeToRedemptions(listener: () => void): () => void {
+export function subscribeToAppSessionRedemptions(listener: () => void): () => void {
   redemptionListeners.add(listener);
   return (): void => {
     redemptionListeners.delete(listener);
@@ -559,7 +559,7 @@ export function requestCodingAppSessionReinspection(): void {
 
 /** How many pairings or local restores this window completed after boot; session reads re-run on it. */
 export function useCodingAppSessionRedemptions(): number {
-  return useSyncExternalStore(subscribeToRedemptions, redemptionCount, () => 0);
+  return useSyncExternalStore(subscribeToAppSessionRedemptions, redemptionCount, () => 0);
 }
 
 /**

@@ -41,6 +41,9 @@ it("keeps a short memory queue visible after the Workbench run is admitted", () 
   const admitted = { state: "admitted" };
   expect(workbenchMemoryAdmissionQueued([admitted])).toBe(false);
   expect(
+    workbenchMemoryAdmissionQueued([{ state: "queued", reason: "os-memory-pressure" }, admitted]),
+  ).toBe(true);
+  expect(
     workbenchMemoryAdmissionQueued([{ state: "queued", reason: "memory-pressure" }, admitted]),
   ).toBe(true);
   expect(admittedWithoutWorkbenchMemoryWait({ state: "succeeded", memoryQueued: true })).toBe(

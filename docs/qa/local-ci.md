@@ -67,7 +67,7 @@ review. Each group reports only its own verdict.
 
 `npm run check:before-push` is red unless the local review of exactly the pushed content is recorded
 ([`pre-push-review.md`](pre-push-review.md), "The record"; a listed contributor's clone gets a hint). It also runs in this checkout the repository checks
-of the same workflows that need no container, except lint, then their secret scan, the tests that only read the repository and the
+of the same workflows that need no container, then their secret scan, the tests that only read the repository and the
 tests of every package the change reaches. On a 16-core Mac a run takes a quarter of an hour or more. A caller that runs the complete package and interface tests itself adds `-- --without-suites`: the run then names those tests as not run. The tests that only read the repository are the test files in
 `scripts/__tests__`, `tests/architecture`, `tests/design-system`, `tests/qa` and `tests/scripts` that
 themselves import no socket module and start no program but Git (a helper they import may), so a new guard
@@ -75,7 +75,11 @@ is included by itself, and every test file whose head says `// quick-check: guar
 needs a program or lives in a package. The guards of `keiko-ui` are not among them; they run with its
 package tests. On Windows these tests are not proven and therefore not run. It builds the packages and the UI once, because evidence such as
 the editor release evidence can only be judged on a fresh build. It finds stale generated files, stale
-evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
+evidence, type errors and SonarJS findings. Where Docker runs it also runs `gates:sonar` against the merge base,
+so a finding on any line of a changed file is red, an old one included. It lints the parts of the repository lint
+the change grows (the ones owning its files, and the root part) and is red above 95 % of their memory budget.
+A machine without Docker or with less than 14 GiB of memory ends incomplete (exit status 3), never green.
+`keiko-ui`'s own lint is not among them. `-- --list` shows what it runs and what it leaves out, with the
 reason. A command added to a step of a Linux job is included without a change here when its name says that it
 is a check: `npm run check:…`, `verify:…`, `typecheck`, `format:check` or `node scripts/check-…`. Commands of
 macOS and Windows jobs and of repository actions are not read. Coverage, package surface, the latency
@@ -187,7 +191,7 @@ the memory and processor seconds of each Linux job.
   and CodeQL.
 - macOS jobs that need administrator rights.
 - Steps that need a secret or the workflow token: the SonarCloud analysis, attestations, dependency
-  review. Run `npm run gates:sonar` as well ([`local-sonar.md`](local-sonar.md)).
+  review. The quick check runs `gates:sonar` where Docker runs ([`local-sonar.md`](local-sonar.md)).
 - The aggregate `ci` job, because it judges jobs that did not run here.
 - Repository variables. They read as empty here. While `KEIKO_CI_FULL_TESTS` is set on GitHub, the pull
   request runs every test and this command only those the change selects.

@@ -7148,6 +7148,15 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "pdfCitationPreviewWindow.loading.rendering": "Rendering verified PDF preview...",
   "pdfCitationPreviewWindow.loading.opening": "Opening verified PDF preview...",
   "pdfCitationPreviewWindow.scrollRegionLabel": "{documentLabel} PDF preview",
+  "gitClientWindow.changes.keikoHidden": "Hidden Keiko files: {count}",
+  "gitClientWindow.changes.keikoAtLeast": "Hidden Keiko files: at least {count}",
+  "gitClientWindow.changes.keikoShown":
+    "Stage all includes all listed unstaged files, including Keiko files.",
+  "gitClientWindow.changes.keikoDirectory":
+    "A folder contains hidden Keiko files. Show them before staging that folder or using Stage all.",
+  "gitClientWindow.changes.showKeiko": "Show Keiko files",
+  "gitClientWindow.changes.hideKeiko": "Hide Keiko files",
+  "gitClientWindow.changes.noVisible": "No other changes to show.",
   "gitClientWindow.changes.countOne": "{count} change",
   "gitClientWindow.changes.countMany": "{count} changes",
   "gitClientWindow.changes.stagedCount": "{count} staged",

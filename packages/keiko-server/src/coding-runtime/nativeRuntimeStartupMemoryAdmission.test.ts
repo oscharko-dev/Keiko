@@ -131,7 +131,7 @@ describe("native startup memory admission", () => {
 
   it.each([
     ["too little memory", GIB / 4, undefined, "memory-pressure"],
-    ["lasting pressure on macOS", 64 * GIB, "pressured", "memory-pressure"],
+    ["lasting pressure on macOS", 64 * GIB, "pressured", "os-memory-pressure"],
     ["memory that cannot be measured", 0, undefined, "observation-unavailable"],
   ] as const)("starts after the longest hold despite %s", async (_, available, level, reason) => {
     vi.useFakeTimers();
@@ -164,7 +164,7 @@ describe("native startup memory admission", () => {
     const pending = admission.acquire("run-held", new AbortController().signal);
     await vi.advanceTimersByTimeAsync(10 * LONGEST_MEMORY_HOLD_MS);
     expect(lines.map(({ extra }) => extra)).toMatchObject([
-      { state: "queued", reason: "memory-pressure", pressure: "critical" },
+      { state: "queued", reason: "os-memory-pressure", pressure: "critical" },
     ]);
     level = "pressured";
     await vi.advanceTimersByTimeAsync(1_000);
@@ -239,7 +239,7 @@ describe("native startup memory admission", () => {
     expect(admittedRuns(lines)).toEqual([]);
     expect(lines.at(-1)).toMatchObject({
       correlationId: "run-pressed",
-      extra: { state: "queued", reason: "memory-pressure" },
+      extra: { state: "queued", reason: "os-memory-pressure" },
     });
     level = "normal";
     await vi.advanceTimersByTimeAsync(1_000);
@@ -298,7 +298,11 @@ describe("native startup memory admission", () => {
     expect(lines).toHaveLength(1);
     // The line tells a real shortage from a level that could not be read.
     expect(lines[0]).toMatchObject({
-      extra: { state: "queued", reason: "memory-pressure", pressure: level ?? "unknown" },
+      extra: {
+        state: "queued",
+        reason: level === undefined ? "memory-pressure" : "os-memory-pressure",
+        pressure: level ?? "unknown",
+      },
     });
     changeAvailable(4 * GIB);
     await vi.advanceTimersByTimeAsync(1_000);

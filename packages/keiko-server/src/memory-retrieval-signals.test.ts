@@ -554,6 +554,11 @@ describe("semantic floor of the embedding model (#4228)", () => {
     expect((await floorFor("test-embedding")).semanticMinScore).toBe(0.3);
   });
 
+  it("binds a score to the candidate revision read before embedding", async () => {
+    const signals = await floorFor("test-embedding");
+    expect(signals.scoredVersions?.get(memoryId("alpha"))).toBe(100);
+  });
+
   it("carries no floor without semantic scores", async () => {
     const vault = vaultFor(() => [metadata(memoryId("alpha"), 100)], new Map());
     const signals = await collectSignals(vault);

@@ -304,7 +304,8 @@ export async function main(argv) {
   };
   const gateway = await prepareGateway(options, nexus);
   const python = process.platform === "win32" ? "python" : "python3";
-  requireClients(python);
+  // The metadata-only case uses no package manager. All installation cases retain the full preflight.
+  if (selected.some(({ id }) => id !== "update-check")) requireClients(python);
   const { cases, attempts } = await runSelectedCases(options, nexus, credentials, python, selected);
   const result = labResult(options, gateway, cases, attempts);
   mkdirSync(options.out, { recursive: true });

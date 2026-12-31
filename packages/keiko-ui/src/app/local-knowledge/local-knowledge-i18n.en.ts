@@ -74,6 +74,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.pod.state.partlyRead": "Partly read",
   "localKnowledge.pod.action.continue": "Continue",
   "localKnowledge.pod.action.show": "Show",
+  "localKnowledge.pod.meta.searchModelWait":
+    "Search model answers slowly · Keiko keeps waiting ({seconds} s)",
   "localKnowledge.pod.meta.runDocument": "Document {current} of {total}",
   "localKnowledge.pod.meta.timeLeft": "about {duration} left",
   "localKnowledge.pod.meta.pausedDone": "{done} of {total} done",

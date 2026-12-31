@@ -1207,16 +1207,20 @@ export async function startCodingRun(
  * review fetch has bound the evidence, so a visible prompt is regularly not yet answerable; and a
  * window raised over the Coding Workbench makes an otherwise ready control unclickable. Both are
  * states the next tick resolves -- neither is a reason to abandon a paid run. */
-export async function clickWhenActionable(control: Locator): Promise<void> {
-  if (!(await control.isVisible())) return;
-  if (!(await control.isEnabled())) return;
+export async function clickWhenActionable(
+  control: Pick<Locator, "isVisible" | "isEnabled" | "click">,
+): Promise<boolean> {
+  if (!(await control.isVisible())) return false;
+  if (!(await control.isEnabled())) return false;
   try {
     await control.click({ timeout: 5_000 });
+    return true;
   } catch (error) {
     // Occluded, detached, or still settling: the caller polls again in two seconds. The reason is
     // recorded rather than swallowed, so a control that never becomes clickable leaves a trail in
     // the lane log instead of a bare timeout at the end of a paid run.
     process.stderr.write(`[lane] click deferred: ${firstErrorLine(error)}\n`);
+    return false;
   }
 }
 
@@ -1308,8 +1312,10 @@ async function answerQuestionForm(form: Locator): Promise<void> {
       chosen.push("(free text)");
     }
   }
-  process.stderr.write(`[lane] answered runtime question: ${chosen.join(" | ")}\n`);
-  await clickWhenActionable(form.getByRole("button", { name: "Send answer", exact: true }));
+  const send = form.getByRole("button", { name: "Send answer", exact: true });
+  if (await clickWhenActionable(send)) {
+    process.stderr.write(`[lane] answered runtime question: ${chosen.join(" | ")}\n`);
+  }
 }
 
 // A single question whose listed choices answer it shows one button per choice and no Send.
@@ -1318,8 +1324,10 @@ async function answerDirectQuestion(form: Locator): Promise<boolean> {
   const options = await choices.evaluateAll(directChoiceLabels);
   const [answer] = planQuestionAnswers([{ field: 0, options, custom: false }]);
   if (answer?.kind !== "option") return false;
-  process.stderr.write(`[lane] answered runtime question: ${answer.label}\n`);
-  await clickWhenActionable(choices.nth(answer.option));
+  if (await clickWhenActionable(choices.nth(answer.option))) {
+    process.stderr.write(`[lane] answered runtime question: ${answer.label}\n`);
+  }
+  // A deferred direct choice still owns this form. Retry it on the next poll.
   return true;
 }
 

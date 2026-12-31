@@ -267,6 +267,10 @@ One information message per installation explains the rights and approvals. Run 
 the explanation. The installation's user preferences hold the display marker. Windows project
 checks outside the Workbench keep their own protection rules.
 
+When the Workbench restores a finished Windows run from before standalone execution, the
+installation notice uses the current runtime's command policy. The run details keep the recorded
+protection of that run. A live run still reports a supervisor failure of its own.
+
 ## Context
 
 The Keiko Editor epic's wave-2 surface (Issue #1202) generates unit tests and, before surfacing a

@@ -339,18 +339,30 @@ describe("GatewaySetupDialog", () => {
   it("submit button has aria-busy=true while the gateway test is in flight (FE-05)", async () => {
     // Never resolves — keeps the dialog in the busy state for the assertion.
     vi.mocked(setupGateway).mockImplementation(() => new Promise(() => undefined));
-    render(<GatewaySetupDialog />);
+    const { unmount } = render(<GatewaySetupDialog />);
 
     await userEvent.type(screen.getByLabelText(/base url/i), "https://llm-gateway.example.com/v1");
     await userEvent.type(screen.getByLabelText(/api token/i), "example-token");
-    await userEvent.click(screen.getByRole("button", { name: /test & save/i }));
-
-    // After clicking, the submit is in flight — aria-busy must flip to true.
-    expect(screen.getByRole("button", { name: /testing credentials/i })).toHaveAttribute(
-      "aria-busy",
-      "true",
-    );
-    expect(screen.getByRole("status")).toHaveTextContent(/testing credentials/i);
+    const submit = screen.getByRole("button", { name: /test & save/i });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(submit);
+      const status = screen.getByRole("status");
+      expect(status).toHaveTextContent(/testing credentials/i);
+      expect(status).not.toHaveTextContent(/waiting/i);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(57_000);
+      });
+      expect(status).toHaveTextContent(/waiting 57 s/i);
+      expect(screen.getByRole("button", { name: /testing credentials/i })).toHaveAttribute(
+        "aria-busy",
+        "true",
+      );
+    } finally {
+      unmount();
+      await vi.runOnlyPendingTimersAsync();
+      vi.useRealTimers();
+    }
   });
 
   it("prevents native cancellation while a gateway request is in flight", async () => {

@@ -1358,11 +1358,12 @@ describe("observer workflow wiring", () => {
     }
   });
 
-  it("observes the excluded wall-clock lanes so their exclusion is recorded, not silent", () => {
+  it("records exclusions for measurements and live external inputs", () => {
     for (const path of [
       ".github/workflows/nightly-perf-evidence.yml",
       ".github/workflows/mutation-security.yml",
       ".github/workflows/osv-scanner.yml",
+      ".github/workflows/sonar-dev-analysis.yml",
     ]) {
       expect(observedWorkflowNames).toContain(displayNameOf(path));
       expect(RERUN_ELIGIBLE_WORKFLOW_PATHS.has(path)).toBe(false);

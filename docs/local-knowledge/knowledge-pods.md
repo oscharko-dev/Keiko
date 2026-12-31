@@ -678,6 +678,13 @@ or its previous index was dropped.
 
 A pod on another model stays refused by the index guard until its replacement index is in service.
 
+#### While the search model answers
+
+After ten seconds the processing row shows how long the oldest outstanding embedding request
+has waited. A new request has its own clock. Completion, failure and cancellation clear the wait.
+The next poll restores the ordinary document progress and estimate. The count excludes time
+spent reading documents or waiting between retries.
+
 #### A document that cannot be read
 
 Such a document fails alone. The run records it, continues with the next document

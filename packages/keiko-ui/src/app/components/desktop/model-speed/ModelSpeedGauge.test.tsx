@@ -363,6 +363,34 @@ describe("ModelSpeedGauge", () => {
     expect(gauge()).not.toHaveAttribute("data-open");
   });
 
+  it("lets Escape reach another control while the pointer rests on the gauge", () => {
+    renderWindow("en", {});
+    fireEvent.pointerEnter(face(), { pointerType: "mouse" });
+    expect(screen.getByRole("tooltip")).toBeVisible();
+    const onKey = vi.fn();
+    document.body.addEventListener("keydown", onKey, { once: true });
+    try {
+      expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(true);
+      expect(onKey).toHaveBeenCalledOnce();
+      expect(gauge()).toHaveAttribute("data-dismissed");
+    } finally {
+      document.body.removeEventListener("keydown", onKey);
+    }
+  });
+
+  it("keeps the Escape that closes the tooltip from stopping a run", () => {
+    renderWindow("en", {});
+    fireEvent.pointerEnter(face(), { pointerType: "mouse" });
+    const field = document.body.appendChild(document.createElement("textarea"));
+    try {
+      expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(false);
+      expect(gauge()).toHaveAttribute("data-dismissed");
+      expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(true);
+    } finally {
+      field.remove();
+    }
+  });
+
   it("ignores other keys", () => {
     renderWindow("en", {});
     fireEvent.keyDown(face(), { key: "Enter" });

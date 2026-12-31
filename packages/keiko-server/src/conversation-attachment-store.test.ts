@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MAX_ATTACHMENT_MIME_BYTES } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import { SecretboxError } from "@oscharko-dev/keiko-security/errors";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
@@ -411,6 +411,31 @@ describe("conversation attachment store", () => {
       expect(() => store.resolve(staged, binding())).toThrow(ConversationAttachmentStoreError);
       clock.now = 1_000 + 30 * 60_000;
       expect(() => store.resolve(delivered, binding())).toThrow(ConversationAttachmentStoreError);
+    });
+
+    it("keeps a delivered image when writing the next image fails", () => {
+      const { store, vault, upload, deliver } = imageStore(1);
+      const first = upload();
+      deliver(first);
+      const failure = new InjectedVaultError("write refused");
+      vi.spyOn(vault, "set").mockImplementationOnce(() => {
+        throw failure;
+      });
+      expect(upload).toThrow(failure);
+      expect(store.resolve(first, binding())).toEqual(BYTES);
+    });
+
+    it("rolls back the new image when the old one cannot be released", () => {
+      const { store, vault, upload, deliver } = imageStore(1);
+      const first = upload();
+      deliver(first);
+      const failure = new InjectedVaultError("delete refused");
+      vi.spyOn(vault, "delete").mockImplementationOnce(() => {
+        throw failure;
+      });
+      expect(upload).toThrow(failure);
+      expect(vault.list()).toEqual([first]);
+      expect(store.resolve(first, binding())).toEqual(BYTES);
     });
 
     it("makes room for a new image, the longest delivered one first", () => {

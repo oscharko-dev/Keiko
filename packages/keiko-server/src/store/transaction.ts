@@ -22,6 +22,9 @@ export function afterCommit(db: DatabaseSync, effect: () => void): void {
 /** Keep nested store operations in the caller's atomic write without committing its transaction. */
 export function withImmediateTransaction<T>(db: DatabaseSync, operation: () => T): T {
   const nested = db.isTransaction;
+  // A caught statement can roll SQLite back before the previous wrapper unwinds.
+  // Its effects cannot belong to this new transaction.
+  if (!nested) afterOutermostCommit.delete(db);
   const pendingCount = afterOutermostCommit.get(db)?.length ?? 0;
   db.exec(nested ? "SAVEPOINT keiko_store_write" : "BEGIN IMMEDIATE");
   let result: T;

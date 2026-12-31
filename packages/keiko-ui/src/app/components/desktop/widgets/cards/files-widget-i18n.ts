@@ -46,10 +46,12 @@ const DE_FILES_WIDGET_MESSAGES = {
   "git.folder.conflicted": "Ordner enthält {count} Git-Änderungen, einschließlich Konflikten",
   "git.folder.deleted": "Ordner enthält {count} Git-Änderungen, einschließlich gelöschter Dateien",
   "git.ignored": "Von Git ignoriert",
-  "git.status.timedOut": "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
+  "git.status.timedOut":
+    "Keiko hat die Abfrage abgebrochen, weil das Lesen des Git-Status zu lange gedauert hat.",
   "git.status.failed": "Git konnte den Status nicht lesen.",
   "git.diff.failed": "Git konnte die Änderungen nicht lesen.",
-  "git.diff.timedOut": "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
+  "git.diff.timedOut":
+    "Keiko hat die Abfrage abgebrochen, weil das Lesen des Git-Diffs zu lange gedauert hat.",
   "git.diff.unavailable": "Der Git-Diff konnte nicht geladen werden.",
   "tree.hidden": "Versteckt",
   "tree.absolutePathRequired": "Absoluten Ordnerpfad eingeben.",

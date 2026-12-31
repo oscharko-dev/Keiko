@@ -186,6 +186,7 @@ it("LAB-0081 carries each gate's own outcome into a verdict that needs every row
   expect(rowsPassed(result)).toEqual(ids.map((id) => [id, id !== "perf-workspace"]));
   expect(result.passed).toBe(false);
   expect(allPassed([{ passed: true }, { passed: true }])).toBe(true);
+  expect(allPassed([{ passed: false }, { passed: true }])).toBe(false);
   expect(allPassed([{ passed: true }, { passed: false }])).toBe(false);
 });
 

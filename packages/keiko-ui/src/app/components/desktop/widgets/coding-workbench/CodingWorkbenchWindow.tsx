@@ -20,6 +20,7 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { CodingEarlierRunNotes, CodingShownRunNote } from "./CodingWorkbenchRunNote";
 import { lastRunAction } from "./codingWorkbenchRecovery";
 import { useReportWorkbenchAttention } from "../../context/WsContext";
+import { useWorkbenchWindowId } from "./CodingWorkbenchSlotScope";
 import {
   useRestartDraft,
   type DraftController,
@@ -4444,6 +4445,7 @@ function useWorkbenchDecisionDock({
   useReportWorkbenchAttention(
     unprotected !== undefined || (canWaitForDecision && pendingDecision),
     t("codingWorkbench.attention"),
+    useWorkbenchWindowId(),
   );
   const decisionKey = JSON.stringify([
     pendingPermissionKey(state),

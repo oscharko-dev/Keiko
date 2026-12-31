@@ -43,6 +43,10 @@ await test("the public site contains every linked local page and fragment, with 
     const source = await readFile(join(output, script), "utf8");
     assert.doesNotThrow(() => new Script(source, { filename: script }));
   }
+  const guide = await readFile(join(output, "guide.js"), "utf8");
+  const globals = { document: { querySelector: (): null => null } };
+  new Script(guide).runInNewContext(globals);
+  assert.deepEqual(Object.keys(globals), ["document"]);
   const pages = files.filter((name) => name.endsWith(".html"));
   const blog = await readFile(join(output, "blog.html"), "utf8");
   for (const name of pages) {

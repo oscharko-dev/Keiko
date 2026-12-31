@@ -7491,6 +7491,15 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "pdfCitationPreviewWindow.loading.rendering": "Verifizierte PDF-Vorschau wird gerendert…",
   "pdfCitationPreviewWindow.loading.opening": "Verifizierte PDF-Vorschau wird geöffnet…",
   "pdfCitationPreviewWindow.scrollRegionLabel": "{documentLabel} PDF-Vorschau",
+  "gitClientWindow.changes.keikoHidden": "Ausgeblendete Keiko-Dateien: {count}",
+  "gitClientWindow.changes.keikoAtLeast": "Mindestens {count} Keiko-Dateien ausgeblendet",
+  "gitClientWindow.changes.keikoShown":
+    "„Alle vormerken“ erfasst auch sichtbare Keiko-Dateien mit offenen Änderungen.",
+  "gitClientWindow.changes.keikoDirectory":
+    "Ein Ordner enthält ausgeblendete Keiko-Dateien. Zeige sie an, um den Ordner oder alle Dateien vorzumerken.",
+  "gitClientWindow.changes.showKeiko": "Keiko-Dateien anzeigen",
+  "gitClientWindow.changes.hideKeiko": "Keiko-Dateien ausblenden",
+  "gitClientWindow.changes.noVisible": "Keine weiteren Änderungen sichtbar.",
   "gitClientWindow.changes.countOne": "{count} Änderung",
   "gitClientWindow.changes.countMany": "{count} Änderungen",
   "gitClientWindow.changes.stagedCount": "{count} vorgemerkt",

@@ -1771,6 +1771,7 @@ export type CodingWorkbenchContextUsage =
 
 const CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS = [
   "memory-pressure",
+  "os-memory-pressure",
   "in-flight-starts",
   "observation-unavailable",
 ] as const;

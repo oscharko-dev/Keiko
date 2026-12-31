@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 469,
-  "completeClassCount": 469,
+  "supportedClassCount": 470,
+  "completeClassCount": 470,
   "completeness": "complete",
   "classes": [
     {
@@ -6812,6 +6812,12 @@
               "required": false
             },
             {
+              "name": "commonQueryWordCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "compactedHistoryMessages",
               "type": "integer",
               "dataClass": "count",
@@ -6858,6 +6864,18 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "lexicalFloorDropCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalPoolCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "omittedSummaryCategories",
@@ -7101,7 +7119,25 @@
               "required": false
             },
             {
+              "name": "commonQueryWordCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "earlierValueCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalFloorDropCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalPoolCount",
               "type": "integer",
               "dataClass": "count",
               "required": false
@@ -17095,6 +17131,18 @@
               "required": true
             },
             {
+              "name": "belowThresholdCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "budgetOmittedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "count",
               "type": "integer",
               "dataClass": "count",
@@ -17110,6 +17158,18 @@
               "name": "reason",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "scoredCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "selectedCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -34741,10 +34801,22 @@
               "required": true
             },
             {
+              "name": "providerCode",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "reason",
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "rejectedParameter",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "rejectedStatus",
@@ -45325,6 +45397,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "hiddenKeikoCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "maxBytes",
               "type": "integer",
               "dataClass": "count",
@@ -50948,6 +51026,68 @@
       "completeness": "complete"
     },
     {
+      "failureClass": "knowledge-store-migration",
+      "requirementContract": "knowledge-store-migration",
+      "productSurfaces": ["keiko-local-knowledge"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["knowledge.store.migrated"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "knowledge.store.migrated",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["knowledge.store.migrated"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "knowledge.store.migrated",
+          "owner": "keiko-local-knowledge",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "fromVersion",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "toVersion",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "vectorIndexBuilt",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["knowledge.store.migrated.upgrade"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
       "failureClass": "knowledge-store-reopen",
       "requirementContract": "knowledge-store-reopen",
       "productSurfaces": ["keiko-local-knowledge"],
@@ -53378,10 +53518,10 @@
       "failureClass": "memory-learning-pass",
       "requirementContract": "memory-learning-pass",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["end", "start"],
+      "lifecycleTransitions": ["end", "start", "state"],
       "lifecycleOperations": {
         "start": ["memory.learn.pass.started"],
-        "state": [],
+        "state": ["memory.learn.turn.abandoned"],
         "end": ["memory.learn.pass.settled"],
         "failure": [],
         "loss": []
@@ -53394,10 +53534,18 @@
         {
           "op": "memory.learn.pass.started",
           "mode": "parent-correlation"
+        },
+        {
+          "op": "memory.learn.turn.abandoned",
+          "mode": "parent-correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["memory.learn.pass.settled", "memory.learn.pass.started"],
+      "resourceSignals": [
+        "memory.learn.pass.settled",
+        "memory.learn.pass.started",
+        "memory.learn.turn.abandoned"
+      ],
       "replayReferences": [],
       "operations": [
         {
@@ -53547,6 +53695,30 @@
             "causeChain": false
           },
           "proofIds": ["memory.learn.pass.started.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "memory.learn.turn.abandoned",
+          "owner": "keiko-server",
+          "category": "memory",
+          "lifecycle": "state",
+          "causal": "parent-correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "attemptCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["memory.learn.turn.abandoned.line"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -54286,6 +54458,36 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "dialogBeforeSpawnMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "dialogCompileMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "dialogConfigMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "dialogFormsMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "dialogHostMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
               "name": "dialogMode",
               "type": "string",
               "dataClass": "closed-enum",
@@ -54296,6 +54498,24 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "dialogSetupMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "dialogShowCallMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "dialogVisibleMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
             },
             {
               "name": "directorySelectionCount",
@@ -54340,7 +54560,13 @@
               "required": true
             }
           ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "duration",
+            "loss-state"
+          ],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false

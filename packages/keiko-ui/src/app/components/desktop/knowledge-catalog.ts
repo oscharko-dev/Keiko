@@ -27,7 +27,10 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { newClientCorrelationId, responseCorrelationIdOf } from "@/lib/bff-correlation";
-import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
+import {
+  subscribeToAppSessionRedemptions,
+  useCodingAppSessionRedemptions,
+} from "@/lib/coding-app-session-client";
 import { bffRequestErrorKind } from "@/lib/http";
 import { onEarlierSearchModel, shownLifecycleState } from "@/app/local-knowledge/failure-cause";
 
@@ -135,6 +138,7 @@ let pendingLoad:
   { readonly promise: Promise<KnowledgeCatalogSnapshot>; readonly startedAt: number } | undefined;
 // A cleared cache must not be repopulated by a request that started before the clear.
 let cacheEpoch = 0;
+let stopSessionWatch: (() => void) | undefined;
 const selectionListeners = new Set<() => void>();
 let selectionRead = EMPTY_SELECTION_READ;
 
@@ -286,6 +290,9 @@ function cacheSnapshot(snapshot: KnowledgeCatalogSnapshot): void {
 export function loadKnowledgeCatalog(
   maxAgeMs: number = KNOWLEDGE_CATALOG_TTL_MS,
 ): Promise<KnowledgeCatalogSnapshot> {
+  // The cache outlives its last mounted reader, including during a session change.
+  if (typeof window !== "undefined" && stopSessionWatch === undefined)
+    stopSessionWatch = subscribeToAppSessionRedemptions(discardKnowledgeCatalogCache);
   const cached = reusableSnapshot(Date.now(), maxAgeMs);
   if (cached !== undefined) return Promise.resolve(cached);
   if (
@@ -356,6 +363,8 @@ export function markKnowledgeCatalogStale(): void {
 }
 
 export function clearKnowledgeCatalogCacheForTests(): void {
+  stopSessionWatch?.();
+  stopSessionWatch = undefined;
   discardKnowledgeCatalogCache();
 }
 
@@ -602,8 +611,7 @@ function settleForegroundRefresh(
 
 // A pairing, a restore or a re-inspection of the app session (the page's own signal for a lost or
 // replaced session, and so for a restarted server) drops what the previous server answered. Every
-// window reacts to the same change, but only the first one drops and re-reads.
-let discardedForRedemption = 0;
+// window reacts to the same change, and they share one new read.
 function useDiscardOnSessionChange(
   applyForeground: (load: () => Promise<KnowledgeCatalogSnapshot>) => void,
   setSnapshot: (snapshot: KnowledgeCatalogSnapshot) => void,
@@ -613,10 +621,6 @@ function useDiscardOnSessionChange(
   useEffect(() => {
     if (seenRef.current === redemptions) return;
     seenRef.current = redemptions;
-    if (discardedForRedemption !== redemptions) {
-      discardedForRedemption = redemptions;
-      discardKnowledgeCatalogCache();
-    }
     setSnapshot(EMPTY_KNOWLEDGE_CATALOG);
     applyForeground(loadKnowledgeCatalog);
   }, [redemptions, applyForeground, setSnapshot]);

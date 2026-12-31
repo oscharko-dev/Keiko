@@ -21,6 +21,7 @@ import {
   compareJiraTraceSources,
   descriptionWithoutFooter,
   declaredJiraTraceSource,
+  jiraDocumentScope,
   jiraTraceSource,
   matchesTracedDescription,
   type JiraTraceRequest,
@@ -362,14 +363,13 @@ function parseItems(input: readonly unknown[]): Checked<readonly ParsedJiraDraft
     : refuse("ref-duplicate");
 }
 
-const SCOPED_REFERENCE = /^[0-9a-f]{8,}:(.+)$/u;
-
 /** How one item spells each requirement it names: with its document, without it, or both ways. */
 function spellings(item: ParsedJiraDraftItem): ReadonlyMap<string, string> {
   const forms = new Map<string, Set<string>>();
   for (const written of item.requirementIds ?? []) {
     const id = written.trim();
-    const bare = SCOPED_REFERENCE.exec(id)?.[1];
+    const document = jiraDocumentScope(id);
+    const bare = document === undefined ? undefined : id.slice(document.length + 1);
     const name = bare ?? id;
     forms.set(name, (forms.get(name) ?? new Set()).add(bare === undefined ? "bare" : "scoped"));
   }
@@ -1266,9 +1266,11 @@ function occurrenceMatches(
 ): readonly Candidate[] | "reserved" | undefined {
   const positions = positionGroups(eligible, generationLabels(generation));
   const reserved = siblingSlots(item, generation);
-  const signatures = submittedTexts(item, eligible, generation).map((text) =>
-    identitySignature(item, relations, text),
-  );
+  // Allow one distinct approval text per search page across the entire search.
+  // Keep the full position range for each, or refuse before any partial match can win.
+  const texts = submittedTexts(item, eligible, generation);
+  if (texts.length > JIRA_DRAFT_SEARCH_PAGES_MAX) return undefined;
+  const signatures = texts.map((text) => identitySignature(item, relations, text));
   let rank = 0;
   for (const label of positionLabels(signatures)) {
     const group = positions.get(label);
@@ -1326,6 +1328,27 @@ function matchesScopeDigest(labels: readonly string[], signature: string): boole
   return false;
 }
 
+// A prior trace revision may have changed the signed text. Only replay the exact
+// stored approval when the trace writer explains the entire difference.
+function verifiesScopeText(
+  candidate: Candidate,
+  scoped: JiraDraftItem,
+  relations: ReadonlyMap<string, string>,
+  labels: readonly string[],
+): boolean {
+  if (labels.length === 0) return false;
+  const submitted = draftDescription(scoped);
+  if (matchesScopeDigest(labels, identitySignature(scoped, relations, submitted))) return true;
+  const stored = candidate.fields.description;
+  if (typeof stored !== "string") return false;
+  const text = stored.replaceAll("\r\n", "\n");
+  return (
+    text !== submitted &&
+    matchesTracedDescription(text, submitted) &&
+    matchesScopeDigest(labels, identitySignature(scoped, relations, text))
+  );
+}
+
 /** An omitted field says nothing about live links. A versioned digest can
  * still prove the original approval had no links, independently of that field. */
 function confirmedPlainApproval(
@@ -1335,8 +1358,7 @@ function confirmedPlainApproval(
 ): boolean {
   const marked = currentLabels(candidate.fields);
   if (item.links.length === 0 || marked.length !== 1) return false;
-  const signature = identitySignature({ ...item, links: [] }, relations, draftDescription(item));
-  return matchesScopeDigest(marked, signature);
+  return verifiesScopeText(candidate, { ...item, links: [] }, relations, marked);
 }
 
 function otherLinkScope(
@@ -1354,16 +1376,10 @@ function otherLinkScope(
   const signature = identitySignature(stored, relations, "");
   if (signature === identitySignature(item, relations, "")) return false;
   const marked = currentLabels(candidate.fields);
-  if (marked.length > 0)
-    return matchesScopeDigest(marked, identitySignature(stored, relations, draftDescription(item)));
+  if (marked.length > 0) return verifiesScopeText(candidate, stored, relations, marked);
   const labels = legacyLabels(candidate.fields);
-  if (matchesScopeDigest(labels, signature)) return true;
-  // A bare digest can also include the description. Verify it only against
-  // the exact submitted text, with the same resolved parent and stored links.
-  const description = draftDescription(item);
   return (
-    description !== "" &&
-    matchesScopeDigest(labels, identitySignature(stored, relations, description))
+    matchesScopeDigest(labels, signature) || verifiesScopeText(candidate, stored, relations, labels)
   );
 }
 
@@ -1469,6 +1485,13 @@ function watchReads(scope: ReconciliationScope): {
   };
 }
 
+/** An unassigned summary hit that lost its identity markers: it may belong to any approval. */
+function unidentifiedHit({ key, fields }: Candidate, assigned: ReadonlySet<string>): boolean {
+  return (
+    !assigned.has(key) && versionMarkers(fields).length === 0 && legacyLabels(fields).length === 0
+  );
+}
+
 /** A subset can omit items that gave an earlier approval its position. Verify
  * both generations in one scope before assigning any key to a new reference. */
 async function recoverSelection(
@@ -1493,6 +1516,9 @@ async function recoverSelection(
   const candidates = [...direct, ...additional];
   const unsettled = (): JiraDraftReconciliation =>
     reads.refusal() ?? identityConflict([...direct, ...plausible]);
+  // An unassigned summary hit can have lost its identity markers. Its text alone
+  // cannot establish which approval it represents or authorize another create.
+  if (plausible.some((issue) => unidentifiedHit(issue, assigned))) return unsettled();
   if (overlappingSource(candidates, item, parentKey)) return unsettled();
   if (
     candidates.some(

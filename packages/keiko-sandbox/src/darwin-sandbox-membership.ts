@@ -26,7 +26,7 @@ import type { Duplex } from "node:stream";
 // sweep turns the answers into a proof is darwin-descendant-sweep.ts's.
 
 const MEMBER_SCRIPT = [
-  '$SIG{$_} = "IGNORE" for qw(HUP INT TERM);',
+  '$SIG{$_} = "IGNORE" for qw(HUP INT TERM PIPE);',
   "$| = 1;",
   // PROC_PIDT_BSDINFOWITHUNIQID (18) is 192 bytes; p_uniqueid and p_puniqueid sit at offset 152.
   String.raw`sub identity { my $info = "\0" x 192; $! = 0; return syscall(336, 2, $_[0] + 0, 18, 0, $info, 192) == 192 ? unpack("Q Q", substr($info, 152, 16)) : (); }`,
@@ -64,7 +64,14 @@ const MEMBER_SCRIPT = [
   '  elsif ($command eq "kill") { syscall(37, -1, 9, 0); print "signalled\n"; }',
   '  elsif ($command eq "members") { my @found; for my $pid (@pids) { my ($id) = identity($pid); push @found, "$pid:$id" if defined $id; } print join(" ", "members", @found), "\n"; }',
   '  elsif ($command eq "resources") { print resources(@pids); }',
-  "  else { exit 0; }",
+  '  elsif ($line eq "exit") { exit 0; }',
+  "  else { last; }",
+  "}",
+  // Losing the host also loses its process-table reader. Repeat the in-instance broadcast
+  // to catch concurrent forks, bounded even when the kernel keeps counting zombies.
+  "for my $round (1..50) {",
+  "  last if syscall(37, -1, 9, 0) == -1 && $! + 0 == 3;",
+  "  select undef, undef, undef, 0.02 if $round < 50;",
   "}",
 ].join("\n");
 
@@ -85,7 +92,10 @@ const RESOURCES = /^resources (?:unavailable|(\d{1,3}) (\d{1,20}))$/u;
 /** The PIDs one question names at most; a longer list is asked in parts. */
 const MEMBERS_PER_QUESTION = 512;
 
-/** The command that starts `executable` as the run's service with its sandbox member beside it. */
+/**
+ * Starts the service beside its member. Launch only inside the same-sandbox signal
+ * profile: its kernel boundary scopes the member's broadcasts, including on host loss.
+ */
 export function sandboxMemberLaunch(
   executable: string,
   args: readonly string[],

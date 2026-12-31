@@ -252,6 +252,9 @@ function useGaugeTipPosition(
   return position;
 }
 
+// Escape on these surfaces stops a run. While the tooltip covers them it only closes the tooltip.
+const STOP_SURFACES = 'textarea, [role="log"]';
+
 function useGaugeTipDismissal(
   trigger: RefObject<HTMLButtonElement | null>,
   panel: RefObject<HTMLSpanElement | null>,
@@ -260,8 +263,12 @@ function useGaugeTipDismissal(
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
       if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
+      if (event.target === trigger.current) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else if (event.target instanceof Element && event.target.matches(STOP_SURFACES)) {
+        event.preventDefault();
+      }
       dismiss();
     };
     const onPointerDown = (event: globalThis.PointerEvent): void => {

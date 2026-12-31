@@ -156,7 +156,11 @@ it("pins every local static dependency of the shared evidence producers", () => 
     }
   }
 });
-it("invalidates evidence when a shared fixture input changes", () => {
+it.each([
+  "docs/design-system/evidence/1300/component-fixture-data.json",
+  "packages/keiko-contracts/src/bff-wire.ts",
+])("invalidates evidence when the capture input %s changes", (fixture) => {
+  expect(paths).toContain(fixture);
   const root = mkdtempSync(resolve(tmpdir(), "keiko-source-evidence-"));
   try {
     for (const path of paths) {
@@ -165,7 +169,6 @@ it("invalidates evidence when a shared fixture input changes", () => {
       writeFileSync(file, MANIFESTS[path] ?? path);
     }
     const before = designEvidenceSourceHashes(root);
-    const fixture = "docs/design-system/evidence/1300/component-fixture-data.json";
     writeFileSync(resolve(root, fixture), "changed owned fixture");
     const after = designEvidenceSourceHashes(root);
     expect(after.filter((row, index) => row.sha256 !== before[index].sha256)).toEqual([

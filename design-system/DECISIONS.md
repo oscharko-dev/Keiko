@@ -84,3 +84,21 @@ These are 2× lossless WebP captures from Chromium of the interactive study with
 | Saved memories and history                  | [Light list](examples/mem-view-light.webp)              | [Dark list](examples/mem-view-dark.webp)              |
 | Use and learning controls in both composers | [Light composers](examples/mem-conversation-light.webp) | [Dark composers](examples/mem-conversation-dark.webp) |
 | Narrow layout at 320 CSS pixels             | [Light mobile](examples/mem-mobile-light.webp)          | [Dark mobile](examples/mem-mobile-dark.webp)          |
+
+#### Sampled contrast
+
+All six captures above pass the [reference thresholds](accessibility.html#contrast) at the sampled
+positions. The check covered the saved list, expanded history, search field and both composers.
+It used solid pixels from the decoded WebPs, excluding antialiased edges. Compare the unrounded
+sRGB luminance ratios against 4.5:1 for regular text and 3:1 for controls and meaningful graphics.
+
+| Sample                                    | Light                           | Dark                            |
+| ----------------------------------------- | ------------------------------- | ------------------------------- |
+| Search placeholder against the input      | `#484f4b` on `#eaeeec` · 7.19:1 | `#a9abaa` on `#0b0d0c` · 8.44:1 |
+| Composer placeholder against the card     | `#484f4b` on `#ffffff` · 8.42:1 | `#a9abaa` on `#1d1f1d` · 7.18:1 |
+| Source and date inside the expanded entry | `#484f4b` on `#f0f3f1` · 7.53:1 | `#a9abaa` on `#242624` · 6.60:1 |
+| Checkbox outline against its fill         | `#767676` on `#ffffff` · 4.54:1 | `#858585` on `#3b3b3b` · 3.04:1 |
+| Learning status glyph against its panel   | `#247631` on `#f0f3f1` · 5.07:1 | `#71c178` on `#242624` · 6.97:1 |
+
+The dark checkbox has the smallest margin. Recheck its border and fill together after a theme
+or capture change. The learning state also appears in words beside the check mark.

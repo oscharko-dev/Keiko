@@ -142,6 +142,7 @@ import {
   connectedContextOmittedCounts,
   CONNECTED_CONTEXT_SCHEMA_VERSION,
   DEFAULT_EXPLORATION_BUDGET,
+  hasSemanticContext,
   isValidScopePath,
   type ConnectedContextPack,
   type ContextExcerpt,
@@ -1558,10 +1559,9 @@ export function evidenceProvenanceLine(
   provenance: EvidenceAtom["provenance"],
   redactor: Redactor,
 ): string {
-  const label =
-    provenance.kind === "semantic-search" || provenance.tool.startsWith("repo.semanticSearch:")
-      ? "Related semantic context (not verified as an exact literal match)"
-      : "Retrieval provenance";
+  const label = hasSemanticContext(provenance)
+    ? "Related semantic context (not verified as an exact literal match)"
+    : "Retrieval provenance";
   return `${label}: ${provenance.kind}; tool: ${redactedString(redactor, provenance.tool)}.`;
 }
 

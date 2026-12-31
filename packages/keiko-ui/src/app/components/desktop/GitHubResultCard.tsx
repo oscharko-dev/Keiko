@@ -25,7 +25,10 @@ import { formatGitHubResetTime } from "./widgets/panels/githubFailureMessage";
 import { CopyFrame } from "./copy/CopyButton";
 import styles from "./JiraChatTools.module.css";
 import githubStyles from "./GitHubResults.module.css";
-import { useOptionalChatSessionActions } from "./context/ChatSessionContext";
+import {
+  useOptionalChatSessionActions,
+  useOptionalChatSessionCatalog,
+} from "./context/ChatSessionContext";
 import { GitHubDiffDialog, type GitHubDiffSubject } from "./GitHubDiffDialog";
 
 const ITEM_COUNTS: readonly (readonly [string, WidgetMessageKey])[] = [
@@ -620,6 +623,21 @@ function trimmedNotice(view: GitHubResultView): WidgetMessageKey {
   return view.continuation === undefined ? "githubResults.morePagesAsk" : "githubResults.morePages";
 }
 
+// Without a button the follow-up line below the list already says how to get on.
+function TrimmedNotice({
+  view,
+  canContinue,
+}: {
+  readonly view: GitHubResultView;
+  readonly canContinue: boolean;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (!view.trimmed) return null;
+  const notice = trimmedNotice(view);
+  if (notice === "githubResults.morePages" && !canContinue) return null;
+  return <p>{t(notice)}</p>;
+}
+
 /** A trimmed empty page already carries its notice; only a complete one has no results. */
 function EmptyResult({ trimmed }: { readonly trimmed: boolean }): ReactNode {
   const t = useOptionalWidgetTranslate();
@@ -660,7 +678,13 @@ function RefusalHint({ view }: { readonly view: GitHubResultView }): ReactNode {
   return <p>{t(view.refusalHint)}</p>;
 }
 
-function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode {
+function ResultNotices({
+  view,
+  canContinue,
+}: {
+  readonly view: GitHubResultView;
+  readonly canContinue: boolean;
+}): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
     <>
@@ -690,7 +714,7 @@ function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode
           ))}
         </ul>
       )}
-      {view.trimmed ? <p>{t(trimmedNotice(view))}</p> : null}
+      <TrimmedNotice view={view} canContinue={canContinue} />
       {view.nativeRefused && view.reason !== "github-diff-unavailable" ? (
         <p>{t("githubResults.nativeRefused")}</p>
       ) : null}
@@ -813,6 +837,17 @@ function AddRepository({ target }: { readonly target: GitHubScopeAdd }): ReactNo
   );
 }
 
+function continuationText(
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+  { operation, parameters, reference }: GitHubReadContinuation,
+): string {
+  const prompt = t("githubResults.followUpPrompt", {
+    operation,
+    parameters: JSON.stringify(parameters),
+  });
+  return reference === undefined ? prompt : `${prompt} ${reference}`;
+}
+
 export function GitHubNextPage({
   continuation,
   maySend,
@@ -822,15 +857,13 @@ export function GitHubNextPage({
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const actions = useOptionalChatSessionActions();
+  const loading = useOptionalChatSessionCatalog()?.loading === true;
   const [state, setState] = useState<"available" | "pending" | "failed">("available");
-  const prompt = t("githubResults.followUpPrompt", {
-    operation: continuation.operation,
-    parameters: JSON.stringify(continuation.parameters),
-  });
-  const text =
-    continuation.reference === undefined ? prompt : `${prompt} ${continuation.reference}`;
+  if (!maySend || actions === null) return <p>{t("githubResults.morePagesAsk")}</p>;
+  const disabled = loading || state === "pending";
   const request = (): void => {
-    if (actions === null || state === "pending") return;
+    if (disabled) return;
+    const text = continuationText(t, continuation);
     setState("pending");
     void actions.sendMessage({ text, reportOutcome: true }).then(
       (result) => setState(result.status === "completed" ? "available" : "failed"),
@@ -843,20 +876,21 @@ export function GitHubNextPage({
       },
     );
   };
-  if (!maySend || actions === null) return <p>{text}</p>;
   return (
     <div className={styles.cmpActions}>
       <button
         type="button"
         className={`lk-btn lk-btn-ghost ${githubStyles.cmpResultContinuation}`}
         onClick={request}
-        aria-disabled={state === "pending"}
+        aria-disabled={disabled}
         aria-busy={state === "pending"}
       >
         {t("githubResults.showMore")}
       </button>
       {state === "failed" ? (
-        <p role="alert">{t("githubResults.followUpFailed", { text })}</p>
+        <p role="alert">
+          {t("githubResults.followUpFailed", { text: t("githubResults.showMore") })}
+        </p>
       ) : null}
     </div>
   );
@@ -889,13 +923,15 @@ export function GitHubResultCard({
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const headingId = useId();
+  const actions = useOptionalChatSessionActions();
+  const maySend = currentGitHubPodId !== undefined;
   return (
     <section className={styles.cmpCard} aria-labelledby={headingId}>
       <h4 id={headingId} className={githubStyles.cmpHeading}>
         {t(view.title)}
       </h4>
       {view.repository === undefined ? null : <p>{view.repository}</p>}
-      <ResultNotices view={view} />
+      <ResultNotices view={view} canContinue={maySend && actions !== null} />
       {view.audit === undefined ? null : <AuditSummary audit={view.audit} />}
       {view.notesPreview === true ? <p>{t("githubResults.releaseNotesPreview")}</p> : null}
       <WriteOrEmptyResult view={view} />
@@ -917,10 +953,7 @@ export function GitHubResultCard({
         <AddRepository target={view.scopeAdd} />
       ) : null}
       {view.continuation === undefined ? null : (
-        <GitHubNextPage
-          continuation={view.continuation}
-          maySend={currentGitHubPodId !== undefined}
-        />
+        <GitHubNextPage continuation={view.continuation} maySend={maySend} />
       )}
     </section>
   );

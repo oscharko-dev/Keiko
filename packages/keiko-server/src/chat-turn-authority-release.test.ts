@@ -168,12 +168,49 @@ describe("a settled Chat turn releases its authority (#4931)", () => {
     expect(releases()).toBe(1);
   });
 
-  it("forgets the oldest settled turn, not a new one, past the inactive bound", () => {
+  it("retires settled turns in registration order at the inactive bound", () => {
     const registry = new EditorAgentAuthorityRegistry();
-    for (let turn = 0; turn < EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS + 10; turn++) {
+    const first = chatTurnAuthority("chat-1", 0);
+    const second = chatTurnAuthority("chat-1", 1);
+    const sources = [
+      first,
+      {
+        ...first,
+        subject: {
+          kind: "configured-mcp",
+          actorDigest: first.subject.actorDigest,
+          chatId: first.subject.chatId,
+          configurationDigest: "d".repeat(64),
+        },
+        connectorScopes: ["mcp.tools"],
+      },
+    ];
+    expect(registry.registerChatSources(sources, CEILING, NOW).ok).toBe(true);
+    expect(registry.releaseChatAuthorities("chat-1")).toBe(2);
+    for (let turn = 1; turn < EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS - 1; turn++) {
       expect(registry.registerChat(chatTurnAuthority("chat-1", turn), CEILING, NOW).ok).toBe(true);
       expect(registry.releaseChatAuthorities("chat-1")).toBe(1);
     }
+    expect(registry.registerChatSources(sources, CEILING, NOW).ok).toBe(true);
+    expect(registry.releaseChatAuthorities("chat-1")).toBe(2);
+    const limit = EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS;
+    for (let turn = limit; turn < limit + 10; turn++) {
+      expect(registry.registerChat(chatTurnAuthority("chat-1", turn), CEILING, NOW).ok).toBe(true);
+      expect(registry.releaseChatAuthorities("chat-1")).toBe(1);
+    }
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const retired = { ok: false, reason: "revoked" };
+    expect(registry.registerChatSources(sources, CEILING, NOW)).toEqual(retired);
+    expect(registry.registerChat(first, CEILING, NOW)).toEqual(retired);
+    expect(registry.registerChat(second, CEILING, NOW, "retry-17")).toEqual(retired);
+    expect(sink.events.find((event) => event.correlationId === "retry-17")).toMatchObject({
+      op: "chat.tool-authority.operation",
+      extra: { phase: "register", outcome: "revoked" },
+    });
+    expect(registry.registerChat(chatTurnAuthority("chat-1", limit + 9), CEILING, NOW).ok).toBe(
+      true,
+    );
     // Over four thousand registrations, each walking the whole map: bounded by work, not by a race.
   }, 60_000);
 

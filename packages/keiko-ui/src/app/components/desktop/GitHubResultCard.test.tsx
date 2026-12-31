@@ -40,12 +40,16 @@ vi.mock("@/lib/github-pods-api", async (original) => ({
 }));
 vi.mock("./context/ChatSessionContext", async (original) => ({
   ...(await original<typeof import("./context/ChatSessionContext")>()),
+  useOptionalChatSessionCatalog: (): { readonly loading: boolean } => ({
+    loading: sessionLoading(),
+  }),
   useOptionalChatSessionActions: (): { readonly sendMessage: typeof sendMessage } => ({
     sendMessage,
   }),
 }));
 
 const sendMessage = vi.fn();
+const sessionLoading = vi.fn(() => false);
 
 const POD_ID = "ce709380-30d3-4f4a-9c44-507157a34269";
 const CURRENT_POD = {
@@ -966,6 +970,42 @@ it("shows provenance as a labelled disclosure on the staged review", async () =>
   expect(screen.queryByText(/Review provenance \|/u)).toBeNull();
 });
 
+it("blocks pagination and draft publication while the chat is loading", async () => {
+  sendMessage.mockClear();
+  sessionLoading.mockReturnValue(true);
+  try {
+    const page = renderTranscript(
+      readExchange({
+        operation: "github.pull-request-files",
+        repository: "synthetic/review",
+        nextPage: 2,
+      }),
+      POD_ID,
+    );
+    const more = screen.getByRole("button", { name: "Show more GitHub results" });
+    expect(more).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(more);
+    page.unmount();
+
+    renderTranscript(
+      readExchange({
+        operation: "github.stage-review",
+        outcome: "staged",
+        body: "Review draft.",
+        ...DRAFT_BINDING,
+      }),
+      POD_ID,
+    );
+    const approve = screen.getByRole("button", { name: "Approve the pull request" });
+    expect(approve).toBeDisabled();
+    await userEvent.click(approve);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    sessionLoading.mockReturnValue(false);
+  }
+});
+
 it.each([
   ["Comment only", "COMMENT"],
   ["Approve the pull request", "APPROVE"],
@@ -1638,6 +1678,7 @@ describe("GitHub tool receipts in Chat history", () => {
         nextPage: 2,
         truncated: true,
       }),
+      POD_ID,
     );
     const card = within(screen.getByRole("region", { name: "Changed files" }));
     expect(card.getByText("Only this page is shown. More results are available.")).toBeVisible();
@@ -2390,6 +2431,28 @@ describe("GitHub tool receipts in Chat history", () => {
       ),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
+  });
+
+  it("keeps the pagination request private when the Pod is missing or sending fails", async () => {
+    const exchange = readExchange({
+      operation: "github.pull-request-files",
+      repository: "synthetic/review",
+      truncated: true,
+      nextPage: 2,
+    });
+    const hint = OPTIONAL_WIDGET_EN_MESSAGES["githubResults.morePagesAsk"];
+    const withoutPod = renderTranscript(exchange);
+    expect(screen.getByText(hint)).toBeVisible();
+    // One notice: without a button the hint already says that only this page is shown.
+    expect(screen.getAllByText(/More results are available/u)).toHaveLength(1);
+    expect(screen.queryByText(/github\.pull-request-files|github-continue:/u)).toBeNull();
+    withoutPod.unmount();
+
+    sendMessage.mockResolvedValueOnce({ status: "failed" });
+    renderTranscript(exchange, POD_ID);
+    await userEvent.click(screen.getByRole("button", { name: "Show more GitHub results" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("The follow-up could not be sent");
+    expect(screen.queryByText(/github\.pull-request-files|github-continue:/u)).toBeNull();
   });
 
   it.each([

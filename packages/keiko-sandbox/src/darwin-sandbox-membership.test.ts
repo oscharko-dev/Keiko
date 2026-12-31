@@ -85,6 +85,38 @@ function alive(pid: number | undefined): boolean {
 }
 
 describe("the run's sandbox member (#3899 AC2, #3901 AC3)", () => {
+  it.skipIf(process.platform !== "darwin").each([
+    ["exit\n", "0", ""],
+    ["", "0", "9"],
+    ["check\n", "2", "0999"],
+    ["unknown\n", "0", "9"],
+    ["", "100", "9".repeat(50)],
+  ])("handles descriptor loss with input %j and %s surviving rounds", (input, rounds, signals) => {
+    const member = sandboxMemberLaunch("/runtime/bin/opencode", []).args[3];
+    if (member === undefined) throw new Error("Missing member script");
+    // Run only the protocol, replacing every kernel call before Perl sees the program.
+    const probes = String.raw`
+      sub probe {
+        return -1 if $_[0] == 336;
+        die "unexpected probe" unless $_[0] == 37 && $_[1] == -1 && $_[3] == 0;
+        print STDERR $_[2];
+        return 0 if $_[2] == 0 || $ARGV[0]-- > 0;
+        $! = 3;
+        return -1;
+      }
+    `;
+    const script = member.replaceAll("syscall(", "probe(");
+    expect(script).not.toContain("syscall");
+    const result = spawnSync("/usr/bin/perl", ["-e", probes + script, rounds], {
+      input,
+      env: {},
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe(signals);
+  });
+
   it("starts the service in place with the member beside it on descriptor 3", () => {
     const launch = sandboxMemberLaunch("/runtime/bin/opencode", ["serve", "--port", "0"]);
     expect(launch.executable).toBe(SANDBOX_MEMBER_SHELL);

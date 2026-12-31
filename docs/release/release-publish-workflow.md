@@ -735,6 +735,7 @@ runner image; `--prebuilt-native-dir` names a directory holding `keiko-secure-wo
 and `keiko-runtime-supervisor.exe` from the release archive. The builder checks each against the digest
 and size pinned in `npmLaneRuntimeApprovals.ts` before anything is staged and stops on any
 mismatch; OpenCode and ripgrep are staged from their own digest-verified archives on any host.
+Use the historical checkout for the 1.1.7 candidate.
 With Node.js 26.13.1 and npm 11.20.0, from a built checkout (`npm run build:packages`):
 
 ```sh
@@ -760,11 +761,14 @@ and the then-current server build. The pinned 1.1.7 tarball itself has not yet b
 npm on Windows, and the guest is ARM64 and ran the x64 build under
 emulation, so real x64 hardware is not covered.
 
-On a Windows host whose MSVC toolchain reproduces the pinned bytes, a later Windows package (shown
-here for an example 1.2.0) is built without `--prebuilt-native-dir`:
+For a later Windows package (here 1.2.0), prepare `C:\keiko-runtime-1.2.0\native` with
+`keiko-secure-workspace-read.exe` and `keiko-runtime-supervisor.exe` from the matching release archive
+and the patched `node.exe` from the approved Windows step Node.js artifact. Since 1.1.9 even a host
+with MSVC needs the prebuilt step runtime. The builder checks the size and digest of each file
+against `npmLaneRuntimeApprovals.ts` before staging. Run these commands in PowerShell.
 
-```sh
-node scripts/build-coding-runtime-npm-package.mjs windows-x64 1.2.0 C:\keiko-runtime-1.2.0\windows-x64
+```powershell
+node scripts/build-coding-runtime-npm-package.mjs windows-x64 1.2.0 C:\keiko-runtime-1.2.0\windows-x64 --prebuilt-native-dir C:\keiko-runtime-1.2.0\native
 node scripts/build-coding-runtime-npm-package.mjs --pack windows-x64 1.2.0 C:\keiko-runtime-1.2.0\windows-x64 C:\keiko-runtime-1.2.0\artifacts-windows
 node scripts/build-coding-runtime-npm-package.mjs --verify windows-x64 1.2.0 C:\keiko-runtime-1.2.0\windows-x64 C:\keiko-runtime-1.2.0\artifacts-windows
 ```
@@ -780,7 +784,8 @@ package's first publication went (recorded as the procedure for a future target)
 
 1. Build, `--pack` and `--verify` the `windows-x64` candidate at a runtime version whose transport
    prerelease does not exist yet (1.1.7 for OpenCode 2.2.5, see above), with the verified release
-   binaries described above or on a Windows host whose toolchain reproduces them.
+   binaries for that target. For Windows packages from 1.1.9 onward, supply the three verified files
+   with `--prebuilt-native-dir` as in the PowerShell example above.
 2. Add the `windows-x64` entry to `docs/release/coding-runtime-npm-packages.json` under that
    version through a reviewed change to `dev`. Then create the transport prerelease
    `coding-runtime-<version>` with the pre-flight of step 2 of "Publishing the npm coding-runtime

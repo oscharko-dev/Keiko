@@ -77,6 +77,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Before you update
 
+- The first upgrade from a Knowledge Pod store older than schema 36 builds a vector index. Large stores can take longer. The Activity Log records the elapsed time. [Upgrade and rollback](docs/troubleshooting/README.md#knowledge-pods-take-longer-to-open-after-an-update). #4885
 - Stop Keiko and copy your data folder before updating. The first start upgrades the database. Keiko 1.13.x cannot open it afterwards. To go back, restore your copy. #5012
 - After updating, start Keiko from the Start menu on Windows or the Applications folder on macOS. Delete older downloaded Keiko folders. Clicking an older download can still start that copy. Keep your data folder. #5031
 

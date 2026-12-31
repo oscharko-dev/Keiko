@@ -409,6 +409,12 @@ import type {
   MemoryReviewerId,
   MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
+import type { RecallScores } from "./memory-workflow-port.js";
+import { memoryCapturePolicyForDeps } from "./memory-capture-policy.js";
+import {
+  buildConversationRetrievalSignals,
+  semanticRetrievalGateForText,
+} from "./memory-retrieval-signals.js";
 import { createBffMemoryVault } from "./memory-handlers.js";
 import {
   memoryEffectivelyEnabled,
@@ -625,6 +631,7 @@ import {
 import {
   createCodingRuntimeProjectMemoryPort,
   type CodingRuntimeProjectMemoryPort,
+  type CodingRuntimeProjectMemoryRequest,
 } from "./coding-runtime/codingRuntimeProjectMemory.js";
 import {
   configuredCodingRuntimeRepositoryInstructionsEnabled,
@@ -5449,6 +5456,8 @@ interface UiHandlerDepsAssemblyArgs {
   readonly codingGitHubPods?: CodingGitHubPods | undefined;
   readonly codingKnowledgePods?: CodingKnowledgePods | undefined;
   readonly codingMemoryRecall?: CodingMemoryRecall | undefined;
+  /** Bound after the dependency graph is assembled, read only by a live recall. */
+  readonly recallDeps?: (() => UiHandlerDeps) | undefined;
   /** The model check a coding run's start awaits; bound once the deps graph that runs it exists. */
   readonly codingModelReadiness?: CodingModelReadinessBinding | undefined;
 }
@@ -5913,6 +5922,7 @@ function assembleUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): UiHandlerDeps {
     github: createGitHubRuntimeOwners(args),
     ...codingConnectors,
     codingModelReadiness,
+    recallDeps: (): UiHandlerDeps => deps,
   };
   const services = assembleUiHandlerRuntimeServices(runtimeArgs, dapRuntime);
   // #3399: one shared hook instance, so recordStatus/readStatus coordinate through the SAME
@@ -7144,6 +7154,37 @@ function buildUiCodingRuntimeControlPlane(
   });
 }
 
+async function codingRecallScores(
+  args: UiHandlerDepsAssemblyArgs,
+  memoryVault: MemoryVaultStore,
+  { taskIntent, scopes, signal }: CodingRuntimeProjectMemoryRequest,
+): Promise<RecallScores | undefined> {
+  const deps = args.recallDeps?.();
+  if (deps === undefined || !memoryEffectivelyEnabled(deps)) return undefined;
+  const gate = semanticRetrievalGateForText(deps, taskIntent, memoryCapturePolicyForDeps(deps));
+  if (!gate.allowed) return undefined;
+  const scores = await buildConversationRetrievalSignals(
+    deps,
+    memoryVault,
+    taskIntent,
+    scopes,
+    Date.now(),
+    gate,
+    signal,
+  );
+  if (
+    scores.semanticById === undefined ||
+    scores.semanticMinScore === undefined ||
+    scores.scoredVersions === undefined
+  )
+    return undefined;
+  return {
+    semanticById: scores.semanticById,
+    semanticMinScore: scores.semanticMinScore,
+    scoredVersions: scores.scoredVersions,
+  };
+}
+
 function createUiCodingRuntimeProjectMemory(
   args: UiHandlerDepsAssemblyArgs,
   memoryVault: MemoryVaultStore,
@@ -7153,6 +7194,7 @@ function createUiCodingRuntimeProjectMemory(
     evidenceStore: args.evidenceStore,
     redactString: args.redactString,
     wordBackground: () => args.bundle.uiStore.messageWordCounts(),
+    recallScores: (request) => codingRecallScores(args, memoryVault, request),
     reportWordBackgroundFailure: (error, runId) => {
       emitServerDiagnostic(
         args.options.diagnostics,

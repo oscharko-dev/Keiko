@@ -10,7 +10,7 @@ import {
 } from "./draft-boundaries.mjs";
 import { onChatTurnAnswer } from "./turn-answer.mjs";
 
-function observe(chat) {
+export function observeBoundaryRequests(chat) {
   const { page } = chat;
   const routes = new Map([
     [new URL("/api/desktop/chat/stream", page.url()).href, "stream"],
@@ -149,7 +149,7 @@ async function exerciseDraft(chat, row, requests) {
 
 async function exercise(session, row) {
   const chat = await openChat(session, row.encoding + " " + String(row.bytes));
-  const observation = observe(chat);
+  const observation = observeBoundaryRequests(chat);
   await withCaseCleanup(exerciseDraft(chat, row, observation.requests), async () => {
     observation.stop();
     await chat.page.close();

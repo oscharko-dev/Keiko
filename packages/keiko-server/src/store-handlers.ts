@@ -1210,18 +1210,21 @@ function historyCursor(ctx: RouteContext): number | undefined {
 // Chat History belongs to the person, not to the folder opened last: a chat of any other folder
 // would be out of reach. A managed worktree is no folder the person chose, so its chats stay out.
 function readWholeChatHistory(ctx: RouteContext, deps: UiHandlerDeps, limit: number): RouteResult {
-  const page = deps.store.listChatHistory(undefined, limit, historyCursor(ctx));
-  const folders = new Set(
-    userFacingProjects(deps.store.listProjects(), deps.managedTaskWorkspaceRoot).map(
-      (project) => project.path,
-    ),
+  const folders = userFacingProjects(deps.store.listProjects(), deps.managedTaskWorkspaceRoot).map(
+    (project) => project.path,
   );
-  const chats = page.chats.filter((chat) => folders.has(chat.projectPath));
+  const { withheldChatCount, ...page } = deps.store.listChatHistory(
+    undefined,
+    limit,
+    historyCursor(ctx),
+    folders,
+  );
+  const { chats } = page;
   logChatHistoryRead(
     {
       chatCount: chats.length,
       folderCount: new Set(chats.map((chat) => chat.projectPath)).size,
-      withheldChatCount: page.chats.length - chats.length,
+      withheldChatCount: withheldChatCount ?? 0,
       morePages: page.nextCursor !== undefined,
     },
     ctx.correlationId,

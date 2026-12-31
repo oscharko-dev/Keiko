@@ -844,6 +844,7 @@ export async function fetchGitStatus(
   const params = new URLSearchParams();
   params.set("root", root);
   if (options?.includeIgnored === true) params.set("includeIgnored", "true");
+  if (options?.hideKeikoFiles === true) params.set("hideKeikoFiles", "true");
   return fetchJson(
     `/api/git/status?${params.toString()}`,
     options?.signal === undefined ? undefined : { signal: options.signal },

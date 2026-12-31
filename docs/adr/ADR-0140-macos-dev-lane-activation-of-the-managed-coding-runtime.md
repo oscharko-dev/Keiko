@@ -198,6 +198,11 @@ instance, so no Endpoint Security monitor (ADR-0163 D4) is needed for this proof
 the run's own commands turns the run's next sweep into `membership-unavailable`, never into a false
 stop.
 
+The supervisor sends `exit` to retire the member after a managed sweep. When the control
+descriptor closes without that command, the member itself sends the same instance-scoped
+SIGKILL, retrying up to fifty times to catch concurrent forks. A broken response pipe leaves it
+able to observe EOF. After a host crash there is no process-table reader to certify cleanup.
+
 ### D4 — Honest, content-free unavailability reasons
 
 The readiness projection names the first failed activation prerequisite through a closed,

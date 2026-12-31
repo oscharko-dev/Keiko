@@ -134,9 +134,9 @@ export function draftDeliveryId(prefix: "delivery" | "recovery"): string {
   return mintProposalId(prefix);
 }
 
-export function assertDraftAuthority(context: DraftDeliveryRunContext): void {
+export function assertDraftAuthority(context: DraftDeliveryRunContext, cause?: unknown): void {
   if (!context.stillAuthorized() || context.signal?.aborted === true)
-    throw new DraftDeliveryFailure("authority-denied");
+    throw new DraftDeliveryFailure("authority-denied", undefined, { cause });
 }
 
 // Which of the four identity facts a refused delivery actually failed on. One `remote-drift` code

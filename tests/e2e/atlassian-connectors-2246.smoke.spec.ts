@@ -422,7 +422,7 @@ test.describe("Atlassian connectors cross-cutting @smoke", () => {
   test.describe("grounded ask", () => {
     test.use({ viewport: { width: 1280, height: 960 } });
 
-    test("grounded ask cites synced connector content", async ({ page }) => {
+    test("grounded ask cites synced connector content @smoke", async ({ page }) => {
       await askGrounded(page);
     });
 

@@ -1825,20 +1825,36 @@ function seedPreviouslyProcessedPod(
   ).toBeGreaterThan(0);
 }
 
+async function captureMigrationChoice(
+  page: Page,
+  dialog: Locator,
+  locale: "en" | "de",
+): Promise<void> {
+  const theme = await page.locator("html").getAttribute("data-theme");
+  if (theme !== "light" && theme !== "dark") throw new Error("Missing migration theme");
+  await captureDialog(dialog, `pod-migration-${theme}-${locale}`);
+}
+
 async function uiStartPodMigration(
   page: Page,
   capsule: KnowledgeCapsule,
   scenario: "change" | "repair",
+  locale: "en" | "de" = "en",
 ): Promise<void> {
-  const action =
-    scenario === "change" ? "Choose what happens to each pod" : "Process these pods again";
+  const choose = locale === "de" ? "Für jeden Pod entscheiden" : "Choose what happens to each pod";
+  const action = scenario === "change" ? choose : "Process these pods again";
   await page.getByRole("button", { name: action, exact: true }).click();
   const dialog = page.getByRole("dialog");
   if (scenario === "change") {
-    await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+    await dialog
+      .getByRole("button", { name: locale === "de" ? "Weiter" : "Continue", exact: true })
+      .click();
   }
-  const start = dialog.getByRole("button", { name: /^Start /u });
-  const choice = dialog.getByRole("group", { name: `${capsule.displayName} · 1 document` });
+  const start = dialog.getByRole("button", {
+    name: locale === "de" ? "Einlesen starten" : /^Start /u,
+  });
+  const unit = locale === "de" ? "Dokument" : "document";
+  const choice = dialog.getByRole("group", { name: `${capsule.displayName} · 1 ${unit}` });
   const reprocess = choice.getByRole("radio").and(choice.locator('input[value="reindex"]'));
   if (scenario === "change") {
     await expect(start).toBeDisabled();
@@ -1847,6 +1863,9 @@ async function uiStartPodMigration(
     await expect(reprocess).toBeChecked();
   }
   await expect(start).toBeEnabled();
+  if (scenario === "change") {
+    await captureMigrationChoice(page, dialog, locale);
+  }
   const admitted = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" && new URL(response.url()).pathname === MIGRATION_PATH,
@@ -1861,55 +1880,72 @@ async function uiStartPodMigration(
   });
 }
 
-test("processes a previously indexed document Pod again through the migration panel", async ({
-  page,
-  request,
-}) => {
-  test.setTimeout(60_000);
-  await ensureProject(request);
-  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-search-model-change-"));
-  const name = "Previously processed documents";
-  const id = await createCapsule(request, name);
-  const capsulePath = `/api/local-knowledge/capsules/${encodeURIComponent(id)}`;
-  try {
-    writeFileSync(
-      join(folder, "old-index.md"),
-      "A synthetic instruction with enough text to read.",
-    );
-    await connectFolder(request, id, folder);
-    await indexCapsule(request, id);
-    const saved = await apiJson<{ readonly capsule: KnowledgeCapsule }>(
-      request,
-      "get",
-      capsulePath,
-    );
-    seedPreviouslyProcessedPod(saved.capsule, "change");
-    await resetWorkspaceState(page);
-    await openLocalKnowledge(page);
-    await uiStartPodMigration(page, saved.capsule, "change");
-
-    await expect
-      .poll(async () => apiJson(request, "get", MIGRATION_PATH))
-      .toMatchObject({
-        active: { modelId: saved.capsule.embeddingModelIdentity.modelId },
-        needed: false,
-        running: false,
-      });
-    const indexed = await expectIndexed(request, id);
-    expect(indexed.health.documentCount).toBe(1);
-    await expect(
-      page
-        .getByRole("article", { name: `Knowledge Pod: ${name}` })
-        .getByRole("button", { name: `Use in chat: ${name}` }),
-    ).toBeVisible();
-  } finally {
+for (const [locale, theme] of [
+  ["en", "light"],
+  ["en", "dark"],
+  ["de", "light"],
+  ["de", "dark"],
+] as const) {
+  test(`processes a previously indexed document Pod again through the migration panel ${locale} ${theme} @pod-migration`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(60_000);
+    ensureDir(CORPUS_DATA_ROOT);
+    await ensureProject(request);
+    const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-search-model-change-"));
+    const name = `Previously processed documents ${locale} ${theme}`;
+    const id = await createCapsule(request, name);
+    const capsulePath = `/api/local-knowledge/capsules/${encodeURIComponent(id)}`;
     try {
-      await apiJson(request, "delete", capsulePath, {});
+      writeFileSync(
+        join(folder, "old-index.md"),
+        "A synthetic instruction with enough text to read.",
+      );
+      await connectFolder(request, id, folder);
+      await indexCapsule(request, id);
+      const saved = await apiJson<{ readonly capsule: KnowledgeCapsule }>(
+        request,
+        "get",
+        capsulePath,
+      );
+      seedPreviouslyProcessedPod(saved.capsule, "change");
+      await resetWorkspaceState(page);
+      await page.addInitScript(
+        (preferences) => {
+          localStorage.setItem("keiko.locale", preferences.locale);
+          localStorage.setItem("keiko.theme", preferences.theme);
+        },
+        { locale, theme },
+      );
+      await openLocalKnowledge(page);
+      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await uiStartPodMigration(page, saved.capsule, "change", locale);
+
+      await expect
+        .poll(async () => apiJson(request, "get", MIGRATION_PATH))
+        .toMatchObject({
+          active: { modelId: saved.capsule.embeddingModelIdentity.modelId },
+          needed: false,
+          running: false,
+        });
+      const indexed = await expectIndexed(request, id);
+      expect(indexed.health.documentCount).toBe(1);
+      await expect(
+        page.getByRole("article", { name: `Knowledge Pod: ${name}` }).getByRole("button", {
+          name: `${locale === "de" ? "Im Chat verwenden" : "Use in chat"}: ${name}`,
+        }),
+      ).toBeVisible();
     } finally {
-      rmSync(folder, { force: true, recursive: true });
+      try {
+        await apiJson(request, "delete", capsulePath, {});
+      } finally {
+        rmSync(folder, { force: true, recursive: true });
+      }
     }
-  }
-});
+  });
+}
 
 async function changePodNoticeLanguage(page: Page, to: "en" | "de"): Promise<void> {
   const german = to === "de";

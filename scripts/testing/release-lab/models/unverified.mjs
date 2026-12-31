@@ -854,8 +854,10 @@ async function watchSetupWarning(dialog, modelIds) {
 }
 
 // The first connection keeps its result on screen until the person continues.
-async function continueSetup(page) {
-  await setupDialog(page).getByRole("button", { name: "Continue", exact: true }).click();
+export async function continueSetup(page) {
+  // The dialog can disappear in the old document before the new catalogue is ready.
+  const next = setupDialog(page).getByRole("button", { name: "Continue", exact: true });
+  await Promise.all([page.waitForEvent("load"), next.click()]);
 }
 
 async function visibleSetupWarning(page, { warningKey }) {

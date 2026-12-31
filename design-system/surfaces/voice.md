@@ -8,6 +8,9 @@ The avatar, microphone, waveform and conversation controls lack an equivalent si
 - Playback and realtime dialogue
 - Avatar and aura
 
+While the interface hides MemoriaViva, the connected voice status omits the memory region,
+recalled count and earlier proposals even if a restored session supplies them.
+
 ## Attachments during spoken questions
 
 Keep the selected files visible and removable during dialogue. Scroll the file list within the

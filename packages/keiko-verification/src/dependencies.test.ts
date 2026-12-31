@@ -2893,6 +2893,20 @@ describe("planDependencyBootstrap — a configured registry (#4877)", () => {
     expect(plan(root)).toMatchObject({ kind: "refused", reason: "unapproved-source" });
   });
 
+  it("refuses a public HTTP tarball even with a configured gateway", () => {
+    const root = tempRoot();
+    const dependencies = { "left-pad": "1.3.0" };
+    writeManifest(root, { dependencies });
+    writeLockfile(root, {
+      "": { dependencies },
+      "node_modules/left-pad": {
+        ...registryEntry("left-pad"),
+        resolved: "http://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz",
+      },
+    });
+    expect(plan(root, NEXUS)).toMatchObject({ kind: "refused", reason: "unapproved-source" });
+  });
+
   it("still refuses a lockfile entry on any other host", () => {
     const root = tempRoot();
     writeManifest(root, { dependencies: { "left-pad": "1.3.0" } });

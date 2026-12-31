@@ -1261,10 +1261,19 @@
           compact hint above Recent.
         </p>
         <p class="lead">
+          Changes shows the project count on the tab. When the list hides Keiko files, place their
+          count and Show Keiko files above the list, even when the project count is zero. Show the
+          count as a lower bound if Git stopped early. Hide Keiko files restores the project view.
+          Stage all follows the displayed list. Keep staged files and conflicts visible in both
+          views.
+        </p>
+        <p class="lead">
           If Git takes too long to read status, branches, remotes, history, a diff or sync details,
           show a calm message and Retry beside the affected read. Any other failed read of them says
           that it failed and also offers Retry. Dismissing the initialization question leaves the
-          request running. A new question never shows an earlier failure.
+          request running. If the person reopens the question while the request is pending and it
+          fails, a quiet status says that initialization did not complete. A question opened after
+          settlement starts fresh.
         </p>
       </header>
 

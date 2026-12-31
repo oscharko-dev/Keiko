@@ -79,6 +79,15 @@ describe("reloading a tab that re-paired with a newer server build (#4103 F1)", 
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it("keeps the page quietly when navigation cancels the version read", async () => {
+    notePageServerVersion("1.5.7");
+    vi.spyOn(api, "fetchHealth").mockRejectedValue(new DOMException("Navigation", "AbortError"));
+    const reload = vi.fn();
+    await expect(reloadIfServerVersionChanged(reload)).resolves.toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+    expect(messages).toEqual([]);
+  });
+
   it("reports an unreadable version and keeps the page", async () => {
     notePageServerVersion("1.5.7");
     vi.spyOn(api, "fetchHealth").mockRejectedValue(new TypeError("Failed to fetch"));

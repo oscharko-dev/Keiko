@@ -739,10 +739,9 @@ function forkTask(
     const inheritedRun = inheritedRunId(input.runId);
     bindRun(db, store, task.id, inheritedRun, now);
     const fork = { source: input.sourceId, target: task.id, runId: inheritedRun };
-    const inherited = selection.inherited.flatMap((entry, index) =>
-      forkedChunks(store, fork.source, entry, index),
-    );
-    appendMessages(db, store, now, { id: fork.target, runId: fork.runId }, inherited);
+    for (const batch of forkMessageBatches(store, fork.source, selection.inherited)) {
+      appendMessages(db, store, now, { id: fork.target, runId: fork.runId }, batch);
+    }
     markTypedCopies(db, store, fork, selection.inherited);
     bindRun(db, store, task.id, input.runId, now);
     appendMessage(db, store, now, {
@@ -780,16 +779,38 @@ function markTypedCopies(
   });
 }
 
+// Keep at most 64 stored chunks per write, including when a single turn spans several batches.
+// The enclosing transaction keeps the source stable and rolls back every batch together.
+const FORK_BATCH_SIZE = 64;
+
+export function* forkMessageBatches(
+  store: Pick<UiStore, "findMessageById">,
+  source: string,
+  entries: readonly ForkMessage[],
+): Generator<readonly AppendedMessage[]> {
+  let batch: AppendedMessage[] = [];
+  for (const [index, entry] of entries.entries()) {
+    for (const chunk of forkedChunks(store, source, entry, index)) {
+      batch.push(chunk);
+      if (batch.length === FORK_BATCH_SIZE) {
+        yield batch;
+        batch = [];
+      }
+    }
+  }
+  if (batch.length > 0) yield batch;
+}
+
 /** The stored chunks of one inherited message, as the fork's own messages. */
-function forkedChunks(
-  store: UiStore,
+function* forkedChunks(
+  store: Pick<UiStore, "findMessageById">,
   source: string,
   entry: ForkMessage,
   index: number,
-): readonly AppendedMessage[] {
+): Generator<AppendedMessage> {
   const sourceId = `inherited-${String(index)}`;
   let offset = 0;
-  return [entry.id, ...entry.chunks].map((id) => {
+  for (const id of [entry.id, ...entry.chunks]) {
     const chunk = store.findMessageById(id);
     if (chunk?.chatId !== source) throw invalidRequest("Coding fork source changed.");
     const message = {
@@ -800,8 +821,8 @@ function forkedChunks(
       ...(entry.taskType === undefined ? {} : { taskType: entry.taskType }),
     };
     offset += chunk.content.length;
-    return message;
-  });
+    yield message;
+  }
 }
 
 function importTask(

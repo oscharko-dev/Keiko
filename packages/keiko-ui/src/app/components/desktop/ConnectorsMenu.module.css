@@ -45,7 +45,7 @@
   color: var(--fg);
   background: var(--surface-overlay);
   box-shadow: 0 8px 30px #0003;
-  font-size: 13px;
+  font-size: var(--text-body-sm);
   line-height: 1.4;
 }
 .cmpSection {
@@ -181,7 +181,7 @@
 .cmpEmpty {
   margin: 0;
   padding: 4px 8px 8px;
-  font-size: 12px;
+  font-size: var(--text-body-sm);
   color: var(--fg-muted);
 }
 .cmpModes {
@@ -224,8 +224,11 @@
   gap: 4px 8px;
   margin: 0;
   padding: 4px 8px 8px;
-  font-size: 12px;
+  font-size: var(--text-body-sm);
   color: var(--fg-muted);
+}
+.cmpStatus .cmpManage {
+  font-size: inherit;
 }
 /* Without text the live line takes no place in the section, but stays in the accessibility tree. */
 .cmpStatusIdle {
@@ -234,7 +237,7 @@
 .cmpError {
   margin: 0;
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: var(--text-body-sm);
   color: var(--feedback-danger);
 }
 @media (prefers-reduced-motion: reduce) {

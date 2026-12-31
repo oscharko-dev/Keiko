@@ -25,6 +25,16 @@ afterEach(() => {
 });
 
 describe("useBackendHealth", () => {
+  it("keeps polling without counting an aborted read as an outage", async () => {
+    fetch.mockRejectedValueOnce(new DOMException("Navigation", "AbortError"));
+    const view = renderHook(useBackendHealth);
+    await act(async () => await Promise.resolve());
+    expect(view.result.current.state).toBe("loading");
+    expect(reportClientDiagnostic).not.toHaveBeenCalled();
+    await act(async () => await vi.advanceTimersByTimeAsync(HEALTH_POLL_INTERVAL_MS));
+    expect(view.result.current).toEqual({ state: "loaded", health: ready });
+  });
+
   // #4103 F1: the page remembers the server version it loaded with, so a re-pair after an upgrade
   // can tell that this tab still runs the previous build.
   it("hands every loaded server version to the page's version memory", async () => {

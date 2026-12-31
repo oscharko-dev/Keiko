@@ -118,7 +118,8 @@ other starts are in flight, the set-aside quarter and one such share for each of
 available too. A start waits while that memory is missing or the host cannot observe it. macOS
 keeps little memory unused even when it is not short, so its own pressure level decides there: warn
 or critical holds a start, and at the normal level a start goes ahead whatever the amount while no
-other start is in flight. Without a readable level the amounts above decide alone.
+other start is in flight. Without a readable level the amounts above decide alone. The queue reports a system
+warning or critical reading as `os-memory-pressure` and a byte shortage as `memory-pressure`.
 
 No start waits without end for an amount. The person asked for the run and the operating system
 pages, so once a start has waited one minute and no other start is in flight, it goes ahead. Only

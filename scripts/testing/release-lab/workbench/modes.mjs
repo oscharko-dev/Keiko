@@ -164,7 +164,10 @@ const correctedNpmIntegrity =
 const observerIntervalMs = 1000;
 const turnDeadlineMs = 120000;
 const phaseDeadlineMs = 5 * 60 * 1000;
-const waitingForMemory = "Waiting for more free memory.";
+const waitingForMemory =
+  "Little memory is free. The run starts as soon as there is enough, after one minute at the latest. Closing other apps helps, or cancel.";
+const waitingForPressure =
+  "The operating system reports memory pressure. Keiko will keep checking. Closing other apps can help.";
 const runStartPath = "/api/coding-workbench/runtime/runs";
 const runStatusPath = "/api/coding-workbench/runtime/status";
 const memoryOp = "coding-runtime.host-memory-admission";
@@ -1179,9 +1182,12 @@ function assertMatchedRemoteTurn(remote) {
   );
 }
 
+function memoryWait(reason) {
+  return reason === "memory-pressure" || reason === "os-memory-pressure";
+}
+
 export function assertWorkbenchMemoryOutcome({ admitted, waitReason, terminal, rendered, remote }) {
-  if (!admitted && waitReason === "memory-pressure")
-    check(false, "workbench-memory-admission-still-queued");
+  if (!admitted && memoryWait(waitReason)) check(false, "workbench-memory-admission-still-queued");
   check(
     admitted && terminal === "succeeded" && rendered === true,
     "workbench-memory-turn-unproven",
@@ -1192,7 +1198,7 @@ export function assertWorkbenchMemoryOutcome({ admitted, waitReason, terminal, r
 function memoryQueueRecord(row) {
   return (
     row?.state === "queued" &&
-    row.reason === "memory-pressure" &&
+    memoryWait(row.reason) &&
     row.startingCount === 0 &&
     row.waitingCount === 1 &&
     completedLog(row)
@@ -1200,7 +1206,7 @@ function memoryQueueRecord(row) {
 }
 
 export function workbenchMemoryAdmissionQueued(history) {
-  return history.some(({ state, reason }) => state === "queued" && reason === "memory-pressure");
+  return history.some(({ state, reason }) => state === "queued" && memoryWait(reason));
 }
 
 export function admittedWithoutWorkbenchMemoryWait({ state, memoryQueued }) {
@@ -1215,8 +1221,16 @@ async function waitingAdmission(session, attempt, facts) {
     params: { admission: attempt.posted.requestId },
     timeout: 5000,
   });
-  if (!status.ok() || (await status.json()).startupMemoryWait !== "memory-pressure") return false;
-  return attempt.frame.getByText(waitingForMemory, { exact: true }).first().isVisible();
+  if (!status.ok()) return false;
+  const { startupMemoryWait } = await status.json();
+  if (!memoryWait(startupMemoryWait)) return false;
+  const message =
+    startupMemoryWait === "os-memory-pressure" ? waitingForPressure : waitingForMemory;
+  return attempt.frame
+    .getByTestId("coding-runtime-announcement")
+    .filter({ hasText: message })
+    .first()
+    .isVisible();
 }
 
 async function settleMemoryStartup(session, attempt, abort) {
@@ -1321,7 +1335,7 @@ async function proveQueuedMemoryStart(session, attempt, facts) {
   await mustReject("workbench-memory-admission-still-queued", () =>
     assertWorkbenchMemoryOutcome({
       admitted: false,
-      waitReason: "memory-pressure",
+      waitReason: facts.history.at(-1)?.reason,
       terminal: "pending",
       rendered: false,
       remote,

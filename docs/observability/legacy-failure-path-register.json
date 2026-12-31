@@ -1731,12 +1731,6 @@
     },
     {
       "path": "packages/keiko-sandbox/src/runtime.ts",
-      "owner": "cleanupFailure",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-sandbox/src/runtime.ts",
       "owner": "emitLinuxGatewayDiagnostic",
       "kind": "unregistered-catch",
       "count": 1

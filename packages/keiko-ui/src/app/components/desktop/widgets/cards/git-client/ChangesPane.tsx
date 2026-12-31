@@ -81,6 +81,7 @@ function splitPath(path: string): { readonly dir: string; readonly name: string 
 }
 
 interface ChangesPaneProps {
+  readonly onToggleKeikoFiles?: () => void;
   readonly tab: ChangesTab;
   readonly onTabChange: (tab: ChangesTab) => void;
   readonly status: GitRepositoryStatusResponse | null;
@@ -119,22 +120,12 @@ const TABS: readonly { readonly id: ChangesTab; readonly label: WidgetMessageKey
 ];
 
 export function ChangesPane({
+  onToggleKeikoFiles,
   tab,
   onTabChange,
   status,
   statusLoading,
-  statusFailure,
-  onRetryStatus,
-  initializeAction,
-  selectedChangePath,
-  onSelectChange,
-  onStageFile,
-  onUnstageFile,
-  onStageAll,
-  onUnstageAll,
   stagingBusy,
-  stagingOutcome,
-  stagingError,
   history,
   historyLoading,
   historyError,
@@ -145,6 +136,7 @@ export function ChangesPane({
   selectedCommitSha,
   onSelectCommit,
   commitComposer,
+  ...listProps
 }: ChangesPaneProps): ReactNode {
   const t = useTranslate();
   const tablistRef = useRef<HTMLDivElement | null>(null);
@@ -209,21 +201,16 @@ export function ChangesPane({
         // A window too low for both scrolls as a whole instead of hiding the files.
         className={`${styles.cmpColumn} ${styles.cmpChangesPanel}`}
       >
+        <KeikoFilesControl
+          status={status}
+          disabled={statusLoading || stagingBusy}
+          onToggle={onToggleKeikoFiles}
+        />
         <ChangesList
           status={status}
           statusLoading={statusLoading}
-          statusFailure={statusFailure}
-          onRetryStatus={onRetryStatus}
-          initializeAction={initializeAction}
-          selectedChangePath={selectedChangePath}
-          onSelectChange={onSelectChange}
-          onStageFile={onStageFile}
-          onUnstageFile={onUnstageFile}
-          onStageAll={onStageAll}
-          onUnstageAll={onUnstageAll}
           stagingBusy={stagingBusy}
-          stagingOutcome={stagingOutcome}
-          stagingError={stagingError}
+          {...listProps}
         />
         {commitComposer}
       </div>
@@ -247,6 +234,39 @@ export function ChangesPane({
           onSelect={onSelectCommit}
         />
       </div>
+    </div>
+  );
+}
+
+function KeikoFilesControl({
+  status,
+  disabled,
+  onToggle,
+}: {
+  readonly status: GitRepositoryStatusResponse | null;
+  readonly disabled: boolean;
+  readonly onToggle: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  if (!status?.available || !onToggle || status.hiddenKeikoCount === 0) return null;
+  // A refresh retains the old rows. Describe that answer until the new selection arrives.
+  const count = status.hiddenKeikoCount;
+  const hint =
+    status.totalChanges === undefined
+      ? "gitClientWindow.changes.keikoAtLeast"
+      : "gitClientWindow.changes.keikoHidden";
+  return (
+    <div className={styles.cmpSummary}>
+      <span className={styles.cmpStagedCount}>
+        {count === undefined ? t("gitClientWindow.changes.keikoShown") : t(hint, { count })}
+      </span>
+      <Button disabled={disabled} onClick={onToggle}>
+        {t(
+          count === undefined
+            ? "gitClientWindow.changes.hideKeiko"
+            : "gitClientWindow.changes.showKeiko",
+        )}
+      </Button>
     </div>
   );
 }
@@ -301,16 +321,8 @@ function ChangesList({
 
   const hasChanges = listsChanges(status);
   const hasConflicts = hasRepositoryConflicts(status);
-  const stagedCount = status.changes.filter((change) => change.staged && !change.conflicted).length;
   const stagingBlocked = stagingBusy || hasConflicts;
-  const bulkActionsBlocked = stagingBlocked || status.truncated;
-  const hasStaged = stagedCount > 0;
-  const hasUnstaged = status.unstagedCount > 0 || status.untrackedCount > 0;
-  const changeCount = status.changes.length;
-  const changeCountLabel = t(
-    changeCount === 1 ? "gitClientWindow.changes.countOne" : "gitClientWindow.changes.countMany",
-    { count: changeCount },
-  );
+  const changeCountLabel = changeCountText(status, t);
 
   return (
     // With changes the column is never lower than what stands above the list plus the list's own
@@ -325,25 +337,12 @@ function ChangesList({
       />
 
       {hasChanges ? (
-        <>
-          <div className={styles.cmpSummary}>
-            <span className={styles.cmpCount}>{changeCountLabel}</span>
-            {hasStaged ? (
-              <span className={styles.cmpStagedCount}>
-                {t("gitClientWindow.changes.stagedCount", { count: stagedCount })}
-              </span>
-            ) : null}
-            <span className={styles.cmpBulk}>
-              <Button disabled={bulkActionsBlocked || !hasUnstaged} onClick={onStageAll}>
-                <CheckIcon size={11} /> {t("gitClientWindow.ui.stageAll")}
-              </Button>
-              <Button disabled={bulkActionsBlocked || !hasStaged} onClick={onUnstageAll}>
-                <ResetIcon size={11} /> {t("gitClientWindow.ui.unstageAll")}
-              </Button>
-            </span>
-          </div>
-          <p className={styles.cmpHint}>{t("gitClientWindow.changes.stagingScopeHint")}</p>
-        </>
+        <ChangesSummary
+          status={status}
+          stagingBlocked={stagingBlocked}
+          onStageAll={onStageAll}
+          onUnstageAll={onUnstageAll}
+        />
       ) : null}
 
       {!hasConflicts && (stagingError !== null || stagingOutcome !== null) ? (
@@ -367,7 +366,13 @@ function ChangesList({
       >
         {!hasChanges ? (
           <div className="rv-empty">
-            <p className="rv-empty-p">{t("gitClientWindow.ui.noChanges")}</p>
+            <p className="rv-empty-p">
+              {t(
+                status.hiddenKeikoCount
+                  ? "gitClientWindow.changes.noVisible"
+                  : "gitClientWindow.ui.noChanges",
+              )}
+            </p>
           </div>
         ) : (
           <nav aria-label={t("gitClientWindow.ui.changedFiles")}>
@@ -377,7 +382,7 @@ function ChangesList({
                   key={change.path}
                   change={change}
                   selected={change.path === selectedChangePath}
-                  stagingBlocked={stagingBlocked}
+                  stagingBlocked={stagingBlocked || change.containsHiddenKeikoFiles === true}
                   onSelect={() => onSelectChange(change.path)}
                   onToggleStage={() =>
                     change.staged ? onUnstageFile(change) : onStageFile(change)
@@ -389,6 +394,62 @@ function ChangesList({
         )}
       </div>
     </div>
+  );
+}
+
+function changeCountText(
+  status: GitRepositoryStatusResponse,
+  t: ReturnType<typeof useTranslate>,
+): string {
+  const count = status.changes.length;
+  return t(count === 1 ? "gitClientWindow.changes.countOne" : "gitClientWindow.changes.countMany", {
+    count,
+  });
+}
+
+function ChangesSummary({
+  status,
+  stagingBlocked,
+  onStageAll,
+  onUnstageAll,
+}: {
+  readonly status: GitRepositoryStatusResponse;
+  readonly stagingBlocked: boolean;
+  readonly onStageAll: () => void;
+  readonly onUnstageAll: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  const stagedCount = status.changes.filter((change) => change.staged && !change.conflicted).length;
+  const recursive = status.changes.some((change) => change.containsHiddenKeikoFiles);
+  const bulkActionsBlocked = stagingBlocked || status.truncated;
+  const hasStaged = stagedCount > 0;
+  const hasUnstaged = status.unstagedCount > 0 || status.untrackedCount > 0;
+  return (
+    <>
+      <div className={styles.cmpSummary}>
+        <span className={styles.cmpCount}>{changeCountText(status, t)}</span>
+        {hasStaged ? (
+          <span className={styles.cmpStagedCount}>
+            {t("gitClientWindow.changes.stagedCount", { count: stagedCount })}
+          </span>
+        ) : null}
+        <span className={styles.cmpBulk}>
+          <Button disabled={bulkActionsBlocked || recursive || !hasUnstaged} onClick={onStageAll}>
+            <CheckIcon size={11} /> {t("gitClientWindow.ui.stageAll")}
+          </Button>
+          <Button disabled={bulkActionsBlocked || !hasStaged} onClick={onUnstageAll}>
+            <ResetIcon size={11} /> {t("gitClientWindow.ui.unstageAll")}
+          </Button>
+        </span>
+      </div>
+      <p className={styles.cmpHint}>
+        {t(
+          recursive
+            ? "gitClientWindow.changes.keikoDirectory"
+            : "gitClientWindow.changes.stagingScopeHint",
+        )}
+      </p>
+    </>
   );
 }
 

@@ -656,6 +656,53 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     expect(readdirSync(dir)).toEqual(["run-1.json"]);
   });
 
+  it.each(["owned", "replaced", "redirected"])(
+    "rechecks a staged generation after idle retries expire (%s)",
+    async (generation) => {
+      const dir = freshDir();
+      const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+      let busy = true;
+      let redirected = "";
+      vi.resetModules();
+      vi.doMock("node:fs", () => ({
+        ...fs,
+        default: fs,
+        lstatSync: (
+          path: string,
+          opts: Parameters<typeof fs.lstatSync>[1],
+        ): ReturnType<typeof fs.lstatSync> => fs.lstatSync(path === redirected ? dir : path, opts),
+        rmSync(path: Parameters<typeof rmSync>[0], options?: Parameters<typeof rmSync>[1]): void {
+          if (busy && String(path).endsWith(".pidtmp")) {
+            throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          }
+          fs.rmSync(path, options);
+        },
+      }));
+      const { createNodeEvidenceStore: open } = await import("./store.js");
+      const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        open(dir).update?.("run-1", () => "[1]");
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(vi.getTimerCount()).toBe(0);
+        const staged = join(dir, readdirSync(dir).find((name) => name.endsWith(".pidtmp")) ?? "");
+        expect(readFileSync(staged, "utf8")).toContain(String(process.pid));
+        if (generation === "replaced") writeFileSync(staged, "replacement");
+        if (generation === "redirected") redirected = fs.realpathSync(staged);
+        busy = false;
+        open(dir).update?.("run-2", () => "[2]");
+        expect(open(dir).get("run-1")).toBe("[1]");
+        expect(open(dir).get("run-2")).toBe("[2]");
+        if (generation === "replaced") expect(readFileSync(staged, "utf8")).toBe("replacement");
+        else expect(existsSync(staged)).toBe(generation === "redirected");
+        expect(warn).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+        warn.mockRestore();
+      }
+    },
+  );
+
   it.each(["new lock", "dead owner"])(
     "keeps the published lock after a staged cleanup fault (%s)",
     async (priorLock) => {

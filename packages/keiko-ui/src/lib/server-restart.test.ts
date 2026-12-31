@@ -60,6 +60,20 @@ describe("recognizing that Keiko was restarted (#4370)", () => {
     },
   );
 
+  it("keeps the previous instance when navigation cancels a health read", async () => {
+    health(FIRST);
+    await noteConnectedServerInstance();
+    const writer = vi.fn();
+    setClientDiagnosticWriter(writer);
+    vi.spyOn(api, "fetchHealth").mockRejectedValueOnce(
+      new DOMException("Navigation", "AbortError"),
+    );
+    await expect(sessionEndedByRestart()).resolves.toBe(false);
+    expect(writer).not.toHaveBeenCalled();
+    health(SECOND);
+    await expect(sessionEndedByRestart()).resolves.toBe(true);
+  });
+
   it("makes no claim when health cannot be read, and records a body-free diagnostic", async () => {
     health(FIRST);
     await noteConnectedServerInstance();

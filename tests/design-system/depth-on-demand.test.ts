@@ -67,7 +67,10 @@ function buildFaults(fold: Element, line: Element, body: Element, name: string):
   if (line.querySelector("p, button:not(.c-fold-toggle, .c-btn)")) {
     faults.push(`${name}: a foreign part on the line`);
   }
-  if (fold.hasAttribute("data-ask") && !body.querySelector(".c-btn")) {
+  if (
+    fold.hasAttribute("data-ask") &&
+    ![...body.querySelectorAll(".c-btn")].some((button) => button.closest(".c-fold") === fold)
+  ) {
     faults.push(`${name}: a question without a button`);
   }
   return faults;
@@ -240,6 +243,22 @@ describe("depth on demand", () => {
       fold({ body: '<p class="c-fold-say"></p><p class="c-fold-say"></p>' }),
     ],
     ["a question without a button", fold({ attrs: "data-ask", open: true })],
+    [
+      "a question without a button",
+      fold({
+        attrs: "data-ask",
+        open: true,
+        body: fold({ id: "c", body: '<button class="c-btn">Confirm</button>' }),
+      }),
+    ],
+    [
+      "a question without a button",
+      fold({
+        attrs: "data-ask",
+        open: true,
+        body: fold({ id: "c", line: '<button class="c-btn">Confirm</button>' }),
+      }),
+    ],
     ["a foreign part on the line", fold({ line: "<button>x</button>" })],
     [
       "original text or link beside",
@@ -289,6 +308,10 @@ describe("depth on demand", () => {
       Number(/padding: 0 (\d+)px/.exec(of(".c-btn--sm"))?.[1]);
     const sides = (body: string): string[] => body.match(/(margin|padding)[^;]*/g) ?? [];
     const text = /padding: \d+px (\d+px)/.exec(of(".c-fold-say"))?.[1] ?? "";
+    const quiet = rules.filter(
+      (rule) => rule.selector.includes(".c-btn--ghost") && rule.selector !== boxed,
+    );
+    expect(quiet.flatMap((rule) => sides(rule.body))).toEqual([]);
     expect(onRow.map((rule) => rule.selector)).toEqual([".c-fold-actions", boxed]);
     expect(sides(of(".c-fold-actions"))).toEqual([
       `padding: 4px ${text} 2px`,

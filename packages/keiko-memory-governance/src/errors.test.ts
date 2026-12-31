@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { RedactingError } from "@oscharko-dev/keiko-security/errors/base";
-import { GovernanceError, type GovernanceErrorCode } from "./errors.js";
+import { GovernanceError, type GovernanceErrorCode } from "./index.js";
 
 // A secret shape redact() scrubs (OpenAI-style key). Split so the literal is never contiguous in
 // source and long enough to satisfy the >= 16-char key pattern.
@@ -31,12 +31,16 @@ describe("GovernanceError", () => {
     expect(err.details).toBeUndefined();
   });
 
+  it("accepts the legacy threshold code through the public constructor", () => {
+    const error = new GovernanceError("invalid-threshold", "legacy");
+    expect(error.code).toBe("invalid-threshold");
+  });
+
   it("admits every documented error code at the type level", () => {
     const codes: readonly GovernanceErrorCode[] = [
       "envelope-validation-failed",
       "illegal-status-transition",
       "invalid-resolution",
-      "invalid-threshold",
       "invalid-validity-window",
       "idempotent-noop",
       "unsupported-selector",

@@ -1,3 +1,9 @@
+import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
+import { readPersistedActivityLog } from "../support/activity-log-proof.js";
+import { podFixture } from "../../packages/keiko-server/src/_requirementSupport.js";
+import { createKnowledgeDocumentsTool } from "../../packages/keiko-server/src/knowledgeDocumentsTool.js";
+import { createKnowledgeRetrievalTurn } from "../../packages/keiko-server/src/knowledge-retrieval-turn.js";
+import type { RequirementsToolContext } from "../../packages/keiko-server/src/requirementsTool.js";
 import { resetServerLogger } from "../support/activity-log-test-support.js";
 // Activity Log scenario matrix (#3532): the memory/knowledge surface (keiko-local-knowledge's
 // indexing orchestrator, embedding batcher and discovery layer, plus the keiko-server
@@ -346,6 +352,45 @@ describe("Activity Log scenario: memory-knowledge", () => {
     resetServerLogger();
     vi.unstubAllEnvs();
     rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  it("keeps a document retrieval on its support timeline without the query or passages", async () => {
+    const correlationId = "knowledge-retrieve-trace";
+    const query = "Orchid release";
+    const passage = "Orchid release follows the amber checklist.";
+    const pod = await podFixture([{ capsuleId: "cap-timeline", text: passage }]);
+    try {
+      const tool = createKnowledgeDocumentsTool<RequirementsToolContext>(pod.deps);
+      const result = await tool.execute(
+        { view: "retrieve", query },
+        {
+          chatId: pod.chatId,
+          userMessageId: "knowledge-question",
+          invocationId: "knowledge-search",
+          correlationId,
+          signal: new AbortController().signal,
+          beforeEffect: () => true,
+          meterModel: (model) => model,
+          knowledgeRetrievalTurn: createKnowledgeRetrievalTurn(),
+        },
+      );
+      expect(result.data.outcome).toBe("succeeded");
+      const text = readPersistedActivityLog(stateDir);
+      const analysis = analyzeLogText(text);
+      const trace = analysis.timelines.find((entry) => entry.correlationId === correlationId);
+      const line = trace?.lines.find((entry) => entry.op === "knowledge.documents.operation");
+      expect(result.data.newPassageCount).toBeGreaterThan(0);
+      expect(line?.extra).toMatchObject({
+        operation: "retrieve",
+        disposition: "served",
+        newPassageCount: result.data.newPassageCount,
+      });
+      expect(JSON.stringify(result.data.items)).toContain(passage);
+      expect(text).not.toContain(query);
+      expect(text).not.toContain("amber checklist");
+    } finally {
+      pod.cleanup();
+    }
   });
 
   it("cancels an in-flight embedding batch and reaches a complete crash trace", async () => {

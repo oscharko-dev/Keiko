@@ -654,6 +654,28 @@ describe("undo of the newest turn", () => {
       await run.turnImage;
     }
 
+    it("keeps both outside saves when a command turn restores one proven edit", async () => {
+      const made = begun({ "one.txt": "before\n", "two.txt": "before\n", "three.txt": "before\n" });
+      // Admitted first: the helper moves the turn's start to the save's own instant, which a file
+      // written in the same millisecond at setup would not predate.
+      const key = admit(made.run, "call_keiko", "two.txt");
+      savedOutsideDuringTurn(made, "one.txt");
+      writeFileSync(join(made.root, "two.txt"), "keiko's edit\n");
+      recordOpenCodeEditSettled(made.run, key, undefined);
+      await made.run.agentImages?.work;
+      savedOutsideDuringTurn(made, "three.txt");
+      await settle(made.run);
+      await expect(made.port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({
+        ok: true,
+        fileCount: 1,
+      });
+      expect(made.run.revert?.files).toEqual(["two.txt"]);
+      for (const name of ["one.txt", "three.txt"]) {
+        expect(readFileSync(join(made.root, name), "utf8")).toBe("saved in another editor\n");
+      }
+      expect(readFileSync(join(made.root, "two.txt"), "utf8")).toBe("before\n");
+    });
+
     it("keeps an outside save unless its file is explicitly selected", async () => {
       const made = begun({ "keiko.txt": "before\n", "mine.txt": "before\n" });
       await edit(made, "keiko.txt", "keiko's edit\n");

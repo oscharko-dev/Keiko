@@ -224,6 +224,7 @@ vi.mock("./cards/FilesWidget", () => ({
     ) : (
       <button
         type="button"
+        data-file={activeFilePath}
         data-directory={navigation.path}
         onClick={() => onRootChange(filesRootSelectionTarget.current)}
       >
@@ -633,9 +634,10 @@ describe("FilesWindowSessionHost managed task workspace access (F-08)", () => {
   });
 
   it("reports no replaced selection while there is nothing to compare it with", async () => {
-    const cfg = { resolvedRoot: "/repo", activeDirectoryPath: "docs" };
+    const cfg = { resolvedRoot: "/repo", activeDirectoryPath: "docs", activeFilePath: "docs/a.ts" };
     const rootless = render(filesHost(cfg, context()));
     await screen.findByRole("button", { name: "go up" });
+    expect(screen.getByRole("button", { name: "go up" })).toHaveAttribute("data-file", "docs/a.ts");
     rootless.unmount();
 
     manifestLoadingRef.current = true;

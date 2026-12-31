@@ -352,16 +352,21 @@ function DiffToolbar(props: DiffToolbarProps): ReactElement {
   );
 }
 
-interface DiffEditorViewProps {
+interface DiffEditorViewProps extends Pick<KeikoDiffEditorProps, "paneLabels"> {
   readonly file: PatchPreviewFile;
   readonly themeVariant: EditorThemeVariant;
   readonly onMount: DiffOnMount;
 }
 
-function DiffEditorView({ file, themeVariant, onMount }: DiffEditorViewProps): ReactElement {
+function DiffEditorView({
+  file,
+  themeVariant,
+  onMount,
+  paneLabels,
+}: DiffEditorViewProps): ReactElement {
   const options = useMemo(
-    () => buildDiffEditorOptions({ ariaLabel: `Diff: ${file.displayPath}` }),
-    [file.displayPath],
+    () => buildDiffEditorOptions({ ariaLabel: `Diff: ${file.displayPath}`, paneLabels }),
+    [file.displayPath, paneLabels],
   );
   return (
     <DiffEditor
@@ -385,7 +390,7 @@ function DiffEditorView({ file, themeVariant, onMount }: DiffEditorViewProps): R
   );
 }
 
-interface DiffPaneProps {
+interface DiffPaneProps extends Pick<KeikoDiffEditorProps, "paneLabels"> {
   readonly selected: PatchPreviewFile | null;
   readonly loadState: KeikoEditorLoadState;
   readonly themeVariant: EditorThemeVariant;
@@ -425,6 +430,7 @@ function DiffPane(props: DiffPaneProps): ReactElement {
   }
   return (
     <DiffEditorView
+      paneLabels={props.paneLabels}
       file={props.selected}
       themeVariant={props.themeVariant}
       onMount={props.onMount}
@@ -518,7 +524,7 @@ function useDiffController(
   return { onMount, goToPrev, goToNext };
 }
 
-interface DiffEditorColumnProps {
+interface DiffEditorColumnProps extends Pick<KeikoDiffEditorProps, "paneLabels"> {
   readonly selected: PatchPreviewFile | null;
   readonly loadState: KeikoEditorLoadState;
   readonly themeVariant: EditorThemeVariant;
@@ -543,6 +549,7 @@ function DiffEditorColumn(props: DiffEditorColumnProps): ReactElement {
       />
       <div style={{ position: "relative", flex: "1 1 auto", minHeight: 0 }}>
         <DiffPane
+          paneLabels={props.paneLabels}
           selected={props.selected}
           loadState={props.loadState}
           themeVariant={props.themeVariant}
@@ -593,6 +600,7 @@ export function KeikoDiffEditor(props: KeikoDiffEditorProps): ReactElement {
           onOpenFile={props.onOpenFile}
         />
         <DiffEditorColumn
+          paneLabels={props.paneLabels}
           selected={selected}
           loadState={loadState}
           themeVariant={variant}

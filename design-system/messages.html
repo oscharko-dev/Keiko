@@ -373,6 +373,42 @@
             car: green is go, amber asks for attention, red is a real stop.
           </p>
         </div>
+        <ul
+          id="level-strip"
+          aria-label="Message levels in greyscale"
+          style="display: flex; flex-wrap: wrap; gap: 12px 20px; padding: 0; filter: grayscale(1)"
+        >
+          <li class="sev-name">
+            <span class="sev-ic d" aria-hidden="true"
+              ><span class="ico" data-licon="error" data-size="20"></span
+            ></span>
+            Error
+          </li>
+          <li class="sev-name">
+            <span class="sev-ic w" aria-hidden="true"
+              ><span class="ico" data-licon="alert" data-size="20"></span
+            ></span>
+            Warning
+          </li>
+          <li class="sev-name">
+            <span class="sev-ic h" aria-hidden="true"
+              ><span class="ico" data-licon="model" data-size="20"></span
+            ></span>
+            Hint
+          </li>
+          <li class="sev-name">
+            <span class="sev-ic i" aria-hidden="true"
+              ><span class="ico" data-licon="info" data-size="20"></span
+            ></span>
+            Info
+          </li>
+          <li class="sev-name">
+            <span class="sev-ic o" aria-hidden="true"
+              ><span class="ico" data-licon="success" data-size="20"></span
+            ></span>
+            Success
+          </li>
+        </ul>
         <div class="card" style="padding: 8px 24px">
           <table class="sev-table">
             <thead>
@@ -790,6 +826,24 @@
                     <dd>HTTP 401</dd>
                   </dl>
                 </details>
+              </div>
+            </div>
+            <div id="narrow-hint" style="max-width: 300px">
+              <div class="c-msg c-msg--hint c-msg--compact">
+                <span class="c-msg-ico"
+                  ><span class="ico" data-licon="model" data-size="18"></span
+                ></span>
+                <div class="c-msg-bd">
+                  <div class="c-msg-tt" data-copy="hint.model.tt">Activate a model to chat</div>
+                  <div class="c-msg-tx" data-copy="hint.model.tx">
+                    No model is active yet. Choose one in Settings → Models, and Keiko is ready.
+                  </div>
+                  <div class="c-msg-act">
+                    <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.models">
+                      Open models
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
             <div class="c-msg c-msg--hint">
@@ -1898,6 +1952,13 @@
         <div class="card demo-card">
           <div class="stack14">
             <div class="demo-win">
+              <div class="c-banner c-banner--warn">
+                <span class="c-msg-ico"
+                  ><span class="ico" data-licon="alert" data-size="17"></span
+                ></span>
+                <span class="gw">Restart to finish the update. Save your changes first.</span>
+                <button class="c-btn c-btn--sm">Restart</button>
+              </div>
               <div class="c-banner c-banner--danger" role="alert">
                 <span class="c-msg-ico"
                   ><span class="ico" data-licon="error" data-size="17"></span
@@ -2005,6 +2066,13 @@
               >
               <button class="c-btn c-btn--sm c-btn--ghost">OK</button>
             </output>
+            <output class="c-toast c-toast--warn">
+              <span class="ic"><span class="ico" data-licon="alert" data-size="17"></span></span>
+              <span class="tx"
+                ><span class="tt">Connection briefly interrupted</span>
+                <span class="ts">Keiko reconnected and resumed the download.</span></span
+              >
+            </output>
             <output class="c-toast c-toast--info">
               <span class="ic"><span class="ico" data-licon="info" data-size="17"></span></span>
               <span class="tx"
@@ -2026,6 +2094,19 @@
             neutral and the glyph carries the level; only an error tints its chip. “Retry now” is a
             shortcut, not a task: Keiko retries by itself, so nothing is asked of the person.
           </p>
+          <figure style="max-width: 440px; margin: 20px 0 0">
+            <figcaption style="margin-bottom: 10px">
+              <strong>Avoid</strong> · A setup hint would disappear before the person could act. Use
+              the <a href="#narrow-hint">inline hint</a> beside the composer.
+            </figcaption>
+            <div class="c-toast c-toast--hint">
+              <span class="ic"><span class="ico" data-licon="model" data-size="17"></span></span>
+              <span class="tx"
+                ><span class="tt" data-copy="hint.model.tt">Activate a model to chat</span></span
+              >
+              <button class="c-btn c-btn--sm" disabled data-copy="act.models">Open models</button>
+            </div>
+          </figure>
         </div>
       </section>
 

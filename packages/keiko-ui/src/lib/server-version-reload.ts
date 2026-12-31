@@ -33,6 +33,7 @@ async function currentServerVersion(): Promise<string | undefined> {
   try {
     return knownVersion((await fetchHealth()).version);
   } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return undefined;
     reportClientDiagnostic("Server version could not be read after a re-pair.", {
       errorKind: bffRequestErrorKind(error),
       errorEvidence: clientErrorEvidence(error),

@@ -190,6 +190,8 @@ export interface MemoryRetrievalRequest {
   // gateway and the vault's stored vectors); the retrieval layer stays pure and IO-free. When
   // undefined or empty, the ranker falls back to byte-identical lexical behaviour.
   readonly semanticById?: ReadonlyMap<MemoryId, number>;
+  /** An asynchronous Coding score applies only to the same vault revision. */
+  readonly scoredVersions?: ReadonlyMap<MemoryId, number>;
   // Per-memory reinforcement strength (in [0,1]) derived from access frequency + recency-of-use,
   // keyed by memory id (#204 plasticity). Computed by the caller from the vault's access counters
   // via reinforcementStrength(); the retrieval layer stays pure and IO-free. When undefined, the
@@ -218,7 +220,7 @@ export interface MemoryRetrievalRequest {
   // exemption, because standing facts reach every answer through the standing profile instead.
   // Without it, the long-standing permissive floor applies (workflows, the memory context route).
   readonly strictRelevanceFloor?: boolean;
-  /** Coding recall also reads a decision's stored reason as words of the memory. */
+  /** Coding recall reads a decision's reason and requires scored records to clear the semantic floor. */
   readonly strictRelevanceProfile?: "coding" | undefined;
   /**
    * How often the person's own messages state the question's words (#4841). A word most of them
@@ -332,6 +334,12 @@ export interface MemoryBudget {
 }
 
 export interface MemoryRetrievalResult {
+  /** Body-free diagnostics measured before diversity and budget selection. */
+  readonly lexicalEvidence?: {
+    readonly poolSize: number;
+    readonly commonQueryWords: number;
+    readonly floorDrops: number;
+  };
   readonly contextBlock: MemoryContextBlock;
   readonly included: readonly IncludedMemory[];
   readonly omitted: readonly OmittedMemory[];
@@ -347,4 +355,4 @@ export interface MemoryRetrievalResult {
  * the function pure on its (ranked, memories, options) inputs is cleaner than threading
  * the request through a layer that does not read it.
  */
-export type AssembledContext = Omit<MemoryRetrievalResult, "request">;
+export type AssembledContext = Omit<MemoryRetrievalResult, "request" | "lexicalEvidence">;

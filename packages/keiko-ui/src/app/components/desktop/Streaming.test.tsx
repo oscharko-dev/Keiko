@@ -20,11 +20,13 @@ import { toUserErrorNotice } from "./format-error";
 import { ChatSessionProvider } from "./context/ChatSessionContext";
 import {
   canonicalTurnReferenceForClient,
+  clearCanonicalVoicePageOutboxForTests,
   EMPTY_MODEL_RESPONSE_USER_MESSAGE,
   useChatSession,
   type ChatSessionApi,
   type SendMessageOutcome,
 } from "./hooks/useChatSession";
+import { prepareCanonicalVoiceHasher } from "./hooks/canonical-voice-hasher";
 import { resetConversationMemorySettingsForTests } from "./hooks/memorySettings";
 import * as api from "@/lib/api";
 import { serverApiError } from "@/lib/api-shared-primitives";
@@ -867,6 +869,7 @@ async function bootHook(): Promise<ReturnType<typeof renderHook<ChatSessionApi, 
   await waitFor(() => {
     expect(view.result.current.loading).toBe(false);
     expect(view.result.current.activeChat).toBeDefined();
+    expect(view.result.current.markdownSkill?.view?.availability).toBe("none");
   });
   return view;
 }
@@ -879,6 +882,48 @@ describe("useChatSession sendStatus lifecycle (Issue #152)", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it.each(["typed", "voice"])("disables hidden memory on a %s ungrounded turn", async (surface) => {
+    const chat = makeChat({ groundingScopeIdentity: `gsi-v1:${"a".repeat(64)}` });
+    vi.mocked(api.fetchChats).mockResolvedValue({ chats: [chat] });
+    // A spoken turn stays queued until the server answers it, so the reply has to be an answer.
+    const answer = {
+      id: "assistant-1",
+      chatId: chat.id,
+      role: "assistant" as const,
+      content: "An answer.",
+      timestamp: 2,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    };
+    const send = vi.spyOn(api, "sendDesktopChat").mockResolvedValue({ chat, messages: [answer] });
+    const { result } = await bootHook();
+    act(() => result.current.setMemoryEnabled(true));
+    expect(result.current.memoryEnabled).toBe(true);
+    try {
+      await act(async () => {
+        if (surface === "typed") {
+          await result.current.sendMessage({ text: "A typed question." });
+          return;
+        }
+        await prepareCanonicalVoiceHasher();
+        await result.current.enqueueCanonicalVoiceTurn?.({
+          text: "A spoken question.",
+          clientTurnId: "hidden-memory-turn",
+          target: { chat, modelId: chat.selectedModel },
+        });
+      });
+      expect(send).toHaveBeenCalledOnce();
+      const request = send.mock.calls[0]?.[0];
+      expect(request).toMatchObject({ memory: { enabled: false } });
+      if (surface === "voice") expect(request?.memory?.surface).toBe("voice");
+    } finally {
+      clearCanonicalVoicePageOutboxForTests();
+    }
   });
 
   it("starts in idle and transitions to contacting then completed on a successful send", async () => {
@@ -1420,6 +1465,38 @@ describe("useChatSession bootstrap eligibility filter (Issue #144 AC #1/#2)", ()
     expect(view.result.current.models.every((m) => m.kind === "chat")).toBe(true);
   });
 
+  it("records no fallback for the first election without a chat", async () => {
+    const first = chatModelCapability("first-chat-model");
+    const second = chatModelCapability("next-chat-model");
+    vi.spyOn(api, "fetchModels")
+      .mockResolvedValueOnce({ models: [first] })
+      .mockResolvedValueOnce({ models: [second] });
+    vi.spyOn(api, "fetchProjects").mockResolvedValue({ projects: [] });
+    const outcomes: string[] = [];
+    setClientDiagnosticWriter((_message, meta) => {
+      const report = meta?.stageReport;
+      if (
+        report?.stage === "model selection availability" &&
+        report.phase === "settled" &&
+        report.modelCatalog !== undefined
+      ) {
+        outcomes.push(report.modelCatalog.outcome);
+      }
+    });
+    try {
+      const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+      await waitFor(() => expect(result.current.selectedModel).toBe(first.id));
+      expect(result.current.activeChat).toBeUndefined();
+      expect(outcomes).toEqual([]);
+
+      act(() => notifyGatewayConfigUpdated());
+      await waitFor(() => expect(result.current.selectedModel).toBe(second.id));
+      expect(outcomes).toEqual(["fallback"]);
+    } finally {
+      resetClientDiagnosticWriter();
+    }
+  });
+
   it("refreshes the shared conversation model state after capability reconciliation", async () => {
     const before = { ...chatModelCapability("example-chat-model"), streaming: false };
     const after = { ...before, streaming: true, supportsImageInput: true };
@@ -1562,6 +1639,7 @@ describe("useChatSession Layer 3 SSE streaming (Issue #152)", () => {
     await waitFor(() => {
       expect(view.result.current.loading).toBe(false);
       expect(view.result.current.activeChat).toBeDefined();
+      expect(view.result.current.markdownSkill?.view?.availability).toBe("none");
     });
     return view;
   }
@@ -1978,6 +2056,7 @@ describe("useChatSession Layer 3 SSE streaming (Issue #152)", () => {
     await waitFor(() => {
       expect(view.result.current.loading).toBe(false);
       expect(view.result.current.activeChat).toBeDefined();
+      expect(view.result.current.markdownSkill?.view?.availability).toBe("none");
     });
 
     act(() => view.result.current.setDraft("hello"));

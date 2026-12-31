@@ -1,3 +1,4 @@
+import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import * as diagnosticsLog from "../diagnostics-log.js";
 import * as unguardedRuntime from "./windowsUnguardedRuntime.js";
 import {
@@ -3261,8 +3262,8 @@ it.each(["failed", "denied"] as const)(
   async (state) => {
     const root = mkdtempSync(join(tmpdir(), "keiko-native-verdict-stopped-"));
     try {
-      const ops: string[] = [];
-      const f = retryActivityFixture(root, { write: (event) => void ops.push(event.op) });
+      const log = createBufferedServerLogSink();
+      const f = retryActivityFixture(root, log);
       f.activity.arm();
       const occurredAt = "2026-10-07T12:00:01.000Z";
       f.activity.ingest({ kind: "message", messageId: "msg_you", role: "user", occurredAt });
@@ -3273,7 +3274,8 @@ it.each(["failed", "denied"] as const)(
         role: "assistant",
         occurredAt,
       });
-      f.activity.settleTool({ actionId: "session:call_edit", state, occurredAt });
+      const presentation = { failureOrigin: "invalid-arguments" as const };
+      f.activity.settleTool({ actionId: "session:call_edit", state, occurredAt, presentation });
       f.projection.interrupt("run-1", "stop");
       f.activity.ingest({
         kind: "tool",
@@ -3288,7 +3290,14 @@ it.each(["failed", "denied"] as const)(
       const feed = f.projection.currentContent()?.feed;
       if (feed?.availability !== "available") throw new Error("Missing tool history");
       expect(feed.turns.flatMap((turn) => turn.tools).map((tool) => tool.state)).toEqual([state]);
-      expect(ops).not.toContain("coding-runtime.native-tool.denied");
+      expect(log.events.map(({ op }) => op)).not.toContain("coding-runtime.native-tool.denied");
+      const failures = log.events.filter(({ op }) => op === "coding-runtime.tool.failed");
+      expect(failures).toMatchObject([
+        {
+          correlationId: UNKNOWN_CORRELATION_ID,
+          extra: { failureOrigin: presentation.failureOrigin },
+        },
+      ]);
       await f.dispose();
     } finally {
       rmSync(root, { recursive: true, force: true });

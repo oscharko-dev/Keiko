@@ -399,7 +399,9 @@ const workflows = {
     "code-task-e2e": "N",
     "code-task-real-binary": "N",
   },
+  "gateway-negative-control": { "gateway-negative-control": "N" },
   "infra-failure-retry": { observe: "N", "portable-measurements": "N" },
+  "installed-gateway-cases": { "installed-gateway-cases": "N" },
   "macos-native-boundary": { "nightly-need": "N", "native-boundary": "M" },
   "main-promotion": { "only-dev-may-merge-to-main": "A" },
   "mutation-security": {

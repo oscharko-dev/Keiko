@@ -53,11 +53,11 @@ import {
   MAX_WINDOW_TURNS,
   windowTextChars,
   type LearnedItem,
-  type SalienceWindowAnswer,
 } from "@oscharko-dev/keiko-memory-capture";
 import {
   emptyLearningPassTally,
   logLearningPassSettled,
+  logLearningTurnAbandoned,
   logLearningPassStarted,
   type LearningPassTally,
   type MemoryLearningPassOutcome,
@@ -188,17 +188,16 @@ function readIdleMs(deps: UiHandlerDeps): number {
 
 type ChatPassOutcome = "done" | "operator-parked" | "cancelled" | "unavailable";
 
-// What waited when the pass read a Chat: its planned turns and how long the oldest had waited until
+// What waited when the pass read a Chat: all pending user turns and how long the oldest had waited until
 // then (#4844). A message time is written by the store but a client can set it, so the age is
 // clamped to a whole number of milliseconds the log can hold.
 function noteBacklog(
   tally: LearningPassTally,
-  turns: readonly LearningTurn[],
+  { turns, oldest }: ReturnType<ChatMemoryLearningStore["pendingBacklog"]>,
   nowMs: number = Date.now(),
 ): void {
-  tally.backlogTurnCount += turns.length;
-  const oldest = turns[0]?.user.position.timestamp;
-  if (oldest === undefined) return;
+  tally.backlogTurnCount += turns;
+  if (oldest === null) return;
   const age = Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.round(nowMs - oldest)));
   tally.oldestBacklogAgeMs = Math.max(tally.oldestBacklogAgeMs ?? 0, age);
 }
@@ -252,7 +251,7 @@ interface TurnScope {
 // each turn then learns from in Chat order. It lives for one Chat of one pass.
 interface OpenWindow {
   readonly turnIds: readonly string[];
-  readonly answer: SalienceWindowAnswer;
+  readonly answer: StoredWindowTurn["answer"];
   readonly learned: Map<number, LearnedItem>;
 }
 
@@ -270,6 +269,7 @@ function mayJoinWindow(
   return (
     turn.user.mark !== undefined &&
     turn.user.learningSuppressed !== true &&
+    deps.store.memoryLearning?.mayStillLearn(turn.user.id) === true &&
     mayLearnInWindow(deps, stored)
   );
 }
@@ -729,6 +729,7 @@ export class MemoryLearningRuntime {
       return "done";
     }
     const scope = { context: memoryContextOfChat(chat), signal, tally, passId };
+    noteBacklog(tally, store.pendingBacklog(chatId));
     const after = this.parkedErasurePages.get(chatId);
     return after === undefined
       ? this.learnPendingChat(store, chat, scope)
@@ -760,7 +761,6 @@ export class MemoryLearningRuntime {
     const rows = store.listPending(chat.id, PENDING_PAGE);
     const plan = planLearningTurns(this.finishedAnswersOnly(rows), rows.length === PENDING_PAGE);
     if (plan.leadingEnd !== undefined) store.advance(chat.id, plan.leadingEnd);
-    noteBacklog(scope.tally, plan.turns);
     const turns = plan.turns.slice(0, MAX_TURNS_PER_CHAT_PASS);
     const outcome = await this.learnTurns(store, chat, turns, scope);
     if (outcome === "operator-parked" && this.deps.memoryOperatorSwitch === "invalid") {
@@ -834,8 +834,10 @@ export class MemoryLearningRuntime {
     const [turn, ...rest] = turns;
     if (turn === undefined) return "done";
     if (scope.signal.aborted) return "cancelled";
+    if (this.deps.store.findChatById(chat.id) === undefined) return "done";
     const outcome = await this.learnTurn(turn, rest, chat.selectedModel, scope, windows);
     if (outcome !== "done") return outcome;
+    if (this.deps.store.findChatById(chat.id) === undefined) return "done";
     store.advance(chat.id, turn.end);
     return this.learnTurns(store, chat, rest, scope, windows);
   }
@@ -862,6 +864,7 @@ export class MemoryLearningRuntime {
       correlationId: turn.correlationId,
       parentCorrelationId: passId,
       sourcePosition: turn.user.position,
+      sourceAvailable: () => this.deps.store.memoryLearning?.mayStillLearn(turn.user.id) === true,
     };
   }
 
@@ -942,6 +945,9 @@ export class MemoryLearningRuntime {
       tally,
     );
     if (forget !== undefined) return forget;
+    // A buffered mark may have been suppressed by an off/on cycle. Erasures still run above.
+    if (!this.deps.store.memoryLearning?.mayStillLearn(turn.user.id))
+      return countMemoryOffTurn(tally);
     const switchedOff = memorySwitchOutcome(this.deps, turn, tally);
     if (switchedOff !== undefined) return switchedOff;
     const stored = {
@@ -949,17 +955,20 @@ export class MemoryLearningRuntime {
       erasedLater: erasedByLaterForget(this.deps, { context, position: turn.user.position }),
     };
     const window = await this.windowFor(turn, stored, following, scope, windows);
-    if (window === "failed") return this.settleFailedTurn(turn, tally);
+    if (window === "failed") return this.settleFailedTurn(turn, scope);
     if (typeof window === "string") return window;
+    if (!this.deps.store.memoryLearning.mayStillLearn(turn.user.id))
+      return countMemoryOffTurn(tally);
     const learning = await learnStoredTurn(this.deps, stored, signal, window);
-    return this.settleTurn(turn, learning, tally);
+    return this.settleTurn(turn, learning, scope);
   }
 
   private settleTurn(
     turn: LearningTurn,
     learning: StoredTurnLearning,
-    tally: LearningPassTally,
+    scope: TurnScope,
   ): ChatPassOutcome {
+    const { tally } = scope;
     switch (learning.outcome) {
       case "learned":
         tally.learnedTurnCount += 1;
@@ -974,12 +983,11 @@ export class MemoryLearningRuntime {
       case "unavailable":
         return "unavailable";
       case "failed":
-        return this.settleFailedTurn(turn, tally);
+        return this.settleFailedTurn(turn, scope);
     }
   }
 
-  // The turn reported its own failure where it failed; here it only counts toward giving up on it.
-  private settleFailedTurn(turn: LearningTurn, tally: LearningPassTally): ChatPassOutcome {
+  private settleFailedTurn(turn: LearningTurn, { tally, passId }: TurnScope): ChatPassOutcome {
     tally.failedTurnCount += 1;
     const attempts = (this.failedAttempts.get(turn.user.id) ?? 0) + 1;
     if (attempts < MAX_FAILED_ATTEMPTS) {
@@ -987,6 +995,7 @@ export class MemoryLearningRuntime {
       return "unavailable";
     }
     this.failedAttempts.delete(turn.user.id);
+    logLearningTurnAbandoned(turn.correlationId, passId, attempts);
     return "done";
   }
 }

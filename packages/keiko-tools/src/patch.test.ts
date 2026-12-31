@@ -945,6 +945,27 @@ describe("applyPatch — fail-closed", () => {
     },
   );
 
+  it("removes a nested directory tree when its creation aborts the caller signal", () => {
+    const controller = new AbortController();
+    const parent = join(root, "first", "second");
+    const patch = CREATE_DIFF.replaceAll("src/new.txt", "first/second/new.txt");
+    const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+    expect(() =>
+      applyPatch(info, patch, {
+        applyEnabled: true,
+        signal: controller.signal,
+        beforeEffect: () => {
+          if (existsSync(parent)) controller.abort();
+          return true;
+        },
+        onRollback,
+      }),
+    ).toThrow(CommandCancelledError);
+    expect(controller.signal.aborted).toBe(true);
+    expect(existsSync(join(root, "first"))).toBe(false);
+    expect(onRollback).toHaveBeenCalledOnce();
+  });
+
   it("keeps a newly made directory someone populated before cancellation", () => {
     const target = join(root, "src", "new.txt");
     const external = join(root, "src", "saved-by-person.txt");

@@ -35,6 +35,14 @@
   box-shadow: var(--popover-shadow);
 }
 
+/* Allow a full line of explanation in the pod chooser, including at a narrow window width. */
+.cmpActionsMenuList:has(.cmpActionsMenuItemRich) {
+  inline-size: min(24rem, calc(100vw - 2 * var(--space-5)));
+  min-inline-size: 0;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+
 .cmpActionsMenuList[data-side="start"] {
   right: auto;
   left: 0;

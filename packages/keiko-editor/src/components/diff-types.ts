@@ -25,6 +25,8 @@ export interface KeikoDiffEditorProps {
   readonly model: PatchPreviewModel;
   /** Whether the Monaco runtime is loading, ready, or failed (host-owned, render-only). */
   readonly loadState: KeikoEditorLoadState;
+  /** Localized names of the two read-only panes, supplied by the host. */
+  readonly paneLabels?: { readonly original: string; readonly modified: string } | undefined;
   /** Theme variant for the diff editor; matches the registered Keiko theme. */
   readonly themeVariant?: EditorThemeVariant | undefined;
   /** Which review actions the host currently permits; omitted ⇒ all disabled. */

@@ -5,7 +5,9 @@
 // language decides which words carry no topic.
 
 import {
+  memoryWordSegments,
   memoryWordsText,
+  wholeMemoryWords,
   personMemoryTags,
   sameMemoryWord,
   tokenizeMemoryText,
@@ -16,20 +18,20 @@ import type { MemoryWordBackground } from "./types.js";
 
 export const tokenize = tokenizeMemoryText;
 
-// A word names a topic when it has at least three characters and is not common in the memories it
-// is weighed against. No list of any language says which words carry no topic
-// (#4205 L5): the caller passes which words most memories share (`commonWords`), so a word written
-// in every fact ("ich", "the", "nutze") never makes an unrelated memory fit a question (#4228).
-const MIN_INFORMATIVE_CHARS = 3;
+// Two ideographs or Thai letters can form a complete topic. Keep the usual floor
+// for abbreviations and the common-word filter for every script.
+const SHORT_TOPIC = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]{2}$/u;
+
+function canNameTopic(word: string): boolean {
+  return word.length >= 3 || SHORT_TOPIC.test(word);
+}
 
 export type CommonWords = (word: string) => boolean;
 
 const NO_COMMON_WORDS: CommonWords = () => false;
 
 function informativeWords(text: string, commonWords: CommonWords): readonly string[] {
-  return tokenize(text).filter(
-    (word) => word.length >= MIN_INFORMATIVE_CHARS && !commonWords(word),
-  );
+  return tokenize(text).filter((word) => canNameTopic(word) && !commonWords(word));
 }
 
 /** Whether `text` holds a word that can name a topic among the memories weighed together. */
@@ -43,7 +45,7 @@ export function hasInformativeWord(
 /**
  * Jaccard similarity between the query's informative words and the record's (body + tags).
  * Returns 0 for empty/undefined queries; returns 1 when the two sets are equal. A word the memories
- * weighed together mostly state (`commonWords`) or a word below three characters names no topic, so
+ * weighed together mostly state (`commonWords`) or a word below its length floor names no topic, so
  * it neither raises nor dilutes the score (#4205 L5).
  */
 export function lexicalRelevance(
@@ -111,7 +113,7 @@ export function poolWordsOf(texts: readonly string[]): PoolWords {
   const documentFrequency = new Map<string, number>();
   for (const text of texts) {
     for (const word of tokenize(text)) {
-      if (word.length < MIN_INFORMATIVE_CHARS) continue;
+      if (!canNameTopic(word)) continue;
       documentFrequency.set(word, (documentFrequency.get(word) ?? 0) + 1);
     }
   }
@@ -149,7 +151,7 @@ export function backgroundWordsOf(
   }
   const common = new Set<string>();
   for (const [word, written] of writtenWordsOf(queryText ?? "")) {
-    if (word.length < MIN_INFORMATIVE_CHARS) continue;
+    if (!canNameTopic(word)) continue;
     const stating = Math.max(...[...written].map((form) => background.documentsStating(form)));
     if (stating >= COMMON_WORD_MIN_COUNT && stating * BACKGROUND_COMMON_SHARE > documentCount) {
       common.add(word);
@@ -173,11 +175,13 @@ function writtenWordsOf(text: string): ReadonlyMap<string, ReadonlySet<string>> 
   const words = new Map<string, Set<string>>();
   for (const piece of text.normalize("NFC").split(WRITTEN_WORD_SEPARATOR)) {
     if (piece === "") continue;
-    const form = piece.toLocaleLowerCase("und");
-    for (const word of tokenize(piece)) {
-      const forms = words.get(word) ?? new Set<string>();
-      forms.add(form);
-      words.set(word, forms);
+    for (const segment of [piece, ...memoryWordSegments(piece)]) {
+      const form = segment.toLocaleLowerCase("und");
+      for (const word of wholeMemoryWords(segment)) {
+        const forms = words.get(word) ?? new Set<string>();
+        forms.add(form);
+        words.set(word, forms);
+      }
     }
   }
   return words;

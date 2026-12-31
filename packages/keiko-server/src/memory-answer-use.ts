@@ -2,7 +2,8 @@
 // strengthens a memory: an answer repeating a false memory must not entrench it (#4212).
 
 import type { MemoryId, MemoryScope } from "@oscharko-dev/keiko-contracts";
-import { poolWordsInScopes, tokenize, type PoolWords } from "@oscharko-dev/keiko-memory-retrieval";
+import { wholeMemoryWords } from "@oscharko-dev/keiko-contracts/memory";
+import { poolWordsInScopes, type PoolWords } from "@oscharko-dev/keiko-memory-retrieval";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 
 import { vaultAsQueryPort } from "./memory-query-port.js";
@@ -23,7 +24,8 @@ function statedByNoOther(token: string, pool: PoolWords, inPool: boolean): boole
 }
 
 function distinctiveTokens(text: string, pool: PoolWords): readonly string[] {
-  return tokenize(text).filter(
+  // Retrieval may suggest a fact from a segment. Attribution can authorize a later Forget.
+  return [...new Set(wholeMemoryWords(text))].filter(
     (token) => token.length >= MIN_TOKEN_LENGTH && !pool.isCommon(token),
   );
 }

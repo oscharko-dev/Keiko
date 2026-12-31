@@ -31,6 +31,7 @@ import { npmTrustedCertificates, npmTrustEnvironment } from "./npmTrust.js";
 // npm opens at most `maxsockets` (15) connections per origin; the ceiling leaves room for that, for
 // each approved registry, and refuses a flood rather than queueing it.
 const MAX_PROXY_CONNECTIONS_PER_REGISTRY = 64;
+const MAX_REQUEST_HEADER_BYTES = 16_384;
 // An upstream that does not answer, or a tunnel that falls silent, is closed instead of held for
 // the rest of the install's wall time.
 const UPSTREAM_CONNECT_TIMEOUT_MS = 30_000;
@@ -357,7 +358,7 @@ function handlePlainRequest(
 ): void {
   const authenticated = proxyAuthorized(request, expected);
   const route = routes.find((candidate) => isApprovedPlainRead(request, candidate));
-  if (authenticated && route !== undefined) {
+  if (authenticated && route !== undefined && boundedPlainRead(request)) {
     state.allowed += 1;
     route.check();
     forwardPlainRead(state, request, response, route);
@@ -464,9 +465,9 @@ function serveTunnelledReads(
   client: Socket,
   head: Buffer,
 ): void {
-  const reads = createServer((request, response) => {
+  const reads = createServer({ maxHeaderSize: MAX_REQUEST_HEADER_BYTES }, (request, response) => {
     const path = request.url ?? "";
-    if (!PLAIN_READ_METHODS.has(request.method ?? "") || !path.startsWith("/")) {
+    if (!boundedPlainRead(request) || !path.startsWith("/")) {
       countRefusal(state, true);
       response.writeHead(403, { connection: "close" }).end();
       return;
@@ -477,6 +478,7 @@ function serveTunnelledReads(
     request.url = `${route.origin}${path}`;
     forwardPlainRead(state, request, response, route);
   });
+  reads.maxHeadersCount = MAX_HEADER_FIELDS;
   reads.on("clientError", (_error, socket) => {
     socket.destroy();
   });
@@ -507,9 +509,10 @@ export async function startRegistryEgressProxy(
   const credential = randomBytes(32).toString("hex");
   const basic = Buffer.from(`${PROXY_USER}:${credential}`).toString("base64");
   const expected = Buffer.from(`Basic ${basic}`, "utf8");
-  const server = createServer((request, response) => {
+  const server = createServer({ maxHeaderSize: MAX_REQUEST_HEADER_BYTES }, (request, response) => {
     handlePlainRequest(state, expected, routes, request, response);
   });
+  server.maxHeadersCount = MAX_HEADER_FIELDS;
   server.maxConnections = MAX_PROXY_CONNECTIONS_PER_REGISTRY * routes.length;
   server.on("clientError", (_error, socket) => {
     socket.destroy();
@@ -655,6 +658,10 @@ const PLAIN_READ_METHODS = new Set(["GET", "HEAD"]);
 const PLAIN_READ_DROPPED_HEADERS = new Set([
   "proxy-authorization",
   "proxy-connection",
+  "via",
+  "forwarded",
+  "proxy-authenticate",
+  "expect",
   "connection",
   "keep-alive",
   "te",
@@ -666,17 +673,50 @@ const PLAIN_READ_DROPPED_HEADERS = new Set([
 
 /** A read of the approved `http` registry's own origin, in absolute form, as npm sends it. */
 function isApprovedPlainRead(request: IncomingMessage, destination: Destination): boolean {
-  if (destination.secure || !PLAIN_READ_METHODS.has(request.method ?? "")) return false;
+  if (destination.secure) return false;
   const raw = request.url ?? "";
   if (!URL.canParse(raw)) return false;
   const target = new URL(raw);
   return target.origin === destination.origin && target.username === "" && target.password === "";
 }
 
+// Both absolute reads and reads inside CONNECT are bodyless. Count the target and every
+// raw header (including duplicates) before forwarding. Package downloads flow the other way.
+const MAX_PLAIN_READ_BYTES = 8192;
+// At the parser limit Node can omit later fields. Reject that boundary as incomplete.
+const MAX_HEADER_FIELDS = 1000;
+
+function boundedPlainRead(request: IncomingMessage): boolean {
+  const size = request.rawHeaders.reduce(
+    (bytes, field) => bytes + field.length + 2,
+    request.url?.length ?? 0,
+  );
+  return (
+    PLAIN_READ_METHODS.has(request.method ?? "") &&
+    request.rawHeaders.length < 2 * MAX_HEADER_FIELDS &&
+    size <= MAX_PLAIN_READ_BYTES &&
+    request.headers["transfer-encoding"] === undefined &&
+    (request.headers["content-length"] ?? "0") === "0"
+  );
+}
+
 function plainReadHeaders(request: IncomingMessage): OutgoingHttpHeaders {
   const headers: OutgoingHttpHeaders = {};
+  const nominated = new Set(
+    request.headers.connection
+      ?.toLowerCase()
+      .split(",")
+      .map((name) => name.trim()),
+  );
   for (const [name, value] of Object.entries(request.headers)) {
-    if (value !== undefined && !PLAIN_READ_DROPPED_HEADERS.has(name)) headers[name] = value;
+    if (
+      value !== undefined &&
+      !PLAIN_READ_DROPPED_HEADERS.has(name) &&
+      !name.startsWith("x-forwarded-") &&
+      !nominated.has(name)
+    ) {
+      headers[name] = value;
+    }
   }
   return headers;
 }

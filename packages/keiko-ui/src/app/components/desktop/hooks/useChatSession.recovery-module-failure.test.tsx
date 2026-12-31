@@ -15,12 +15,14 @@ import {
   cancelDesktopChatTurn,
   createDesktopChat,
   fetchChats,
+  fetchModels,
   fetchChatMessages,
   sendDesktopChatStream,
 } from "@/lib/api";
 import { resetBrowserStreamCapacityForTests } from "@/lib/browser-stream-capacity";
 import { stubFetchWithoutChatPage } from "@/test-utils/chat-page-fixture";
 import { createOriginLocksFixture } from "@/test-utils/origin-locks-fixture";
+import { requestGatewayModelCatalogRefresh } from "../widgets/shared/gatewaySetupBus";
 import { chatSkillBlocksSend } from "./useChatMarkdownSkill";
 import { ATTACHMENT_CLEANUP_DEFERRED_ERROR } from "@/lib/chat-session-error";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -144,6 +146,20 @@ afterEach(() => {
   vi.doUnmock("./chat-attachment-upload");
   vi.doUnmock("@/lib/chat-tool-consent");
   vi.doUnmock("@/lib/chat-buffered-model-status");
+});
+
+it("keeps the catalog error when New is pressed during a failed model read", async () => {
+  const { result } = await renderReadySession();
+  vi.mocked(fetchModels).mockRejectedValueOnce(new Error("Catalog unavailable"));
+  act(() => requestGatewayModelCatalogRefresh());
+  await waitFor(() => expect(result.current.modelCatalogStatus).toBe("failed"));
+  const error = result.current.error;
+  expect(error).toBeDefined();
+  await act(async () => {
+    await result.current.openNewChat();
+  });
+  expect(result.current.error).toEqual(error);
+  expect(createDesktopChat).not.toHaveBeenCalled();
 });
 
 it("returns a provably unsent draft to the composer when the recovery chunk cannot load", async () => {

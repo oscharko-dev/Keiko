@@ -598,7 +598,7 @@
     ],
     [
       "scripts/testing/release-lab/chat/grounded-evidence.mjs",
-      "706f51a3c518ced4a3eef6ba2e94987014e60b1ab1c87dc21d1c017c5c9771bf"
+      "ccdc8ead01f97f13a9d8e6cc179527e6097a4a78125a4ec6da666043a9246f9c"
     ],
     [
       "packages/keiko-server/src/chat-scope-update-log.ts",

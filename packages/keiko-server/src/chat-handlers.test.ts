@@ -59,7 +59,10 @@ import { createServerLogger, setServerLogger } from "./observability/index.js";
 import type { RouteContext } from "./routes.js";
 import { createRunRegistry } from "./runs.js";
 import { createInMemoryUiStore } from "./store/index.js";
-import { initializeGitChangeDescriptionFixture } from "./gitChangeChatTestSupport.js";
+import {
+  GIT_DESCRIPTION_FIXTURE_TIMEOUT_MS,
+  initializeGitChangeDescriptionFixture,
+} from "./gitChangeChatTestSupport.js";
 import { canonicalChatTurnGroundingScopeIdentity } from "./chat-turn-identity.js";
 import { modelIdEvidence } from "./observability/model-id-evidence.js";
 import {
@@ -1109,71 +1112,76 @@ describe("explicit session activity on regeneration", () => {
       await disposeGatewayBreakerFixture(fixture);
     }
   });
-  it("protects admitted Git-description work and releases before an uncooperative gateway completes", async () => {
-    const fixture = await createGatewayBreakerFixture();
-    const entered = deferredActivity();
-    const finish = deferredActivity();
-    let clock = 0;
-    const registry = createSessionRegistry({ now: () => clock });
-    const minted = registry.mint("description-test");
-    const channel = createCodingAppSessionChannel({ registry });
-    try {
-      const description = await initializeGitChangeDescriptionFixture(fixture.projectPath);
-      fixture.deps.store.updateChat(fixture.chatId, { gitChangeScopes: [description.scope] });
-      const generation = description.deps.prDescriptionGeneration;
-      if (generation === undefined) throw new TypeError("Expected description generation fixture");
-      const generationDeps: UiHandlerDeps = {
-        ...fixture.deps,
-        ...description.deps,
-        codingAppSessionChannel: channel,
-        codingRuntimeDeploymentCeiling: "autonomous-delivery",
-        mintDescriptionAuthority: vi.fn(),
-        gitChangeDescriptionAuthorityPort: {
-          current: (scope) => ({
-            scope,
-            effectiveMode: "governed-assist",
-            expiresAt: "2100-01-01T00:00:00.000Z",
-          }),
-        },
-        prDescriptionGeneration: {
-          ...generation,
-          gateway: {
-            ...generation.gateway,
-            chat: async (request) => {
-              entered.resolve();
-              await finish.promise;
-              return generation.gateway.chat(request);
+  it(
+    "protects admitted Git-description work and releases before an uncooperative gateway completes",
+    async () => {
+      const fixture = await createGatewayBreakerFixture();
+      const entered = deferredActivity();
+      const finish = deferredActivity();
+      let clock = 0;
+      const registry = createSessionRegistry({ now: () => clock });
+      const minted = registry.mint("description-test");
+      const channel = createCodingAppSessionChannel({ registry });
+      try {
+        const description = await initializeGitChangeDescriptionFixture(fixture.projectPath);
+        fixture.deps.store.updateChat(fixture.chatId, { gitChangeScopes: [description.scope] });
+        const generation = description.deps.prDescriptionGeneration;
+        if (generation === undefined)
+          throw new TypeError("Expected description generation fixture");
+        const generationDeps: UiHandlerDeps = {
+          ...fixture.deps,
+          ...description.deps,
+          codingAppSessionChannel: channel,
+          codingRuntimeDeploymentCeiling: "autonomous-delivery",
+          mintDescriptionAuthority: vi.fn(),
+          gitChangeDescriptionAuthorityPort: {
+            current: (scope) => ({
+              scope,
+              effectiveMode: "governed-assist",
+              expiresAt: "2100-01-01T00:00:00.000Z",
+            }),
+          },
+          prDescriptionGeneration: {
+            ...generation,
+            gateway: {
+              ...generation.gateway,
+              chat: async (request) => {
+                entered.resolve();
+                await finish.promise;
+                return generation.gateway.chat(request);
+              },
             },
           },
-        },
-      };
-      const request = requestContext(
-        {
-          chatId: fixture.chatId,
-          projectPath: fixture.projectPath,
-          modelId: "breaker-chat",
-          content: "Refine the description.",
-          memory: { enabled: false, budgetTokens: 0, mode: "supervised-coding", context: {} },
-        },
-        "description-session-test",
-      );
-      request.req.headers = { cookie: `${APP_SESSION_COOKIE_NAME}=${minted.cookieToken}` };
-      const outcome = handleSendDesktopChat(request, generationDeps);
-      await entered.promise;
-      clock = 31 * 60_000;
-      const authorityDuringWork = registry.inspect(minted.cookieToken);
-      request.req.emit("aborted");
-      expect(registry.inspectOperationCount(minted.cookieToken)).toBe(0);
-      finish.resolve();
-      expect((await outcome).status).toBe(499);
-      expect(authorityDuringWork).toBeDefined();
-      clock += 31 * 60_000;
-      expect(registry.inspect(minted.cookieToken)).toBeUndefined();
-    } finally {
-      finish.resolve();
-      await disposeGatewayBreakerFixture(fixture);
-    }
-  });
+        };
+        const request = requestContext(
+          {
+            chatId: fixture.chatId,
+            projectPath: fixture.projectPath,
+            modelId: "breaker-chat",
+            content: "Refine the description.",
+            memory: { enabled: false, budgetTokens: 0, mode: "supervised-coding", context: {} },
+          },
+          "description-session-test",
+        );
+        request.req.headers = { cookie: `${APP_SESSION_COOKIE_NAME}=${minted.cookieToken}` };
+        const outcome = handleSendDesktopChat(request, generationDeps);
+        await entered.promise;
+        clock = 31 * 60_000;
+        const authorityDuringWork = registry.inspect(minted.cookieToken);
+        request.req.emit("aborted");
+        expect(registry.inspectOperationCount(minted.cookieToken)).toBe(0);
+        finish.resolve();
+        expect((await outcome).status).toBe(499);
+        expect(authorityDuringWork).toBeDefined();
+        clock += 31 * 60_000;
+        expect(registry.inspect(minted.cookieToken)).toBeUndefined();
+      } finally {
+        finish.resolve();
+        await disposeGatewayBreakerFixture(fixture);
+      }
+    },
+    GIT_DESCRIPTION_FIXTURE_TIMEOUT_MS,
+  );
 });
 
 // Issue #3400 (epic #3384, contract correction 4) — a Chat turn on a git-change-connected chat
@@ -1229,128 +1237,137 @@ describe("git-change description-authority admission (#3400)", () => {
     }
   });
 
-  it("refuses a stale source identity before persisting a Git description turn", async () => {
-    const fixture = await createGatewayBreakerFixture();
-    const sink = createBufferedServerLogSink();
-    setServerLogger(createServerLogger({ sink, level: "info" }));
-    try {
-      const original = fixture.deps.store.findChatById(fixture.chatId);
-      if (original === undefined) throw new TypeError("Missing fixture chat");
-      const expectedGroundingScopeIdentity = canonicalChatTurnGroundingScopeIdentity(original);
-      const description = await initializeGitChangeDescriptionFixture(fixture.projectPath);
-      fixture.deps.store.updateChat(fixture.chatId, { gitChangeScopes: [description.scope] });
-      const result = await handleSendDesktopChat(
-        requestContext(
+  it(
+    "refuses a stale source identity before persisting a Git description turn",
+    async () => {
+      const fixture = await createGatewayBreakerFixture();
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      try {
+        const original = fixture.deps.store.findChatById(fixture.chatId);
+        if (original === undefined) throw new TypeError("Missing fixture chat");
+        const expectedGroundingScopeIdentity = canonicalChatTurnGroundingScopeIdentity(original);
+        const description = await initializeGitChangeDescriptionFixture(fixture.projectPath);
+        fixture.deps.store.updateChat(fixture.chatId, { gitChangeScopes: [description.scope] });
+        const result = await handleSendDesktopChat(
+          requestContext(
+            {
+              chatId: fixture.chatId,
+              projectPath: fixture.projectPath,
+              content: "refine description",
+              expectedGroundingScopeIdentity,
+              memory: { enabled: false, budgetTokens: 0, mode: "supervised-coding", context: {} },
+            },
+            "stale-git-description",
+          ),
           {
-            chatId: fixture.chatId,
-            projectPath: fixture.projectPath,
-            content: "refine description",
-            expectedGroundingScopeIdentity,
-            memory: { enabled: false, budgetTokens: 0, mode: "supervised-coding", context: {} },
+            ...fixture.deps,
+            ...description.deps,
+            codingRuntimeDeploymentCeiling: "autonomous-delivery",
+            mintDescriptionAuthority: vi.fn(),
+            gitChangeDescriptionAuthorityPort: {
+              current: (scope) => ({
+                scope,
+                effectiveMode: "supervised-coding",
+                expiresAt: "9999-12-31T23:59:59.999Z",
+              }),
+            },
           },
-          "stale-git-description",
-        ),
-        {
-          ...fixture.deps,
-          ...description.deps,
-          codingRuntimeDeploymentCeiling: "autonomous-delivery",
-          mintDescriptionAuthority: vi.fn(),
-          gitChangeDescriptionAuthorityPort: {
-            current: (scope) => ({
-              scope,
-              effectiveMode: "supervised-coding",
-              expiresAt: "9999-12-31T23:59:59.999Z",
-            }),
-          },
-        },
-      );
-      expect(result).toMatchObject({
-        status: 409,
-        body: { error: { code: "GROUNDING_SCOPE_CHANGED" } },
-      });
-      expect(fixture.deps.store.listMessages(fixture.chatId)).toEqual([]);
-      const rejection = sink.events.find((event) => event.op === "chat.send.rejected");
-      expect(rejection?.correlationId).toBe("stale-git-description");
-      expect(rejection?.extra?.reason).toBe("grounding-scope");
-    } finally {
-      resetServerLogger();
-      await disposeGatewayBreakerFixture(fixture);
-    }
-  });
+        );
+        expect(result).toMatchObject({
+          status: 409,
+          body: { error: { code: "GROUNDING_SCOPE_CHANGED" } },
+        });
+        expect(fixture.deps.store.listMessages(fixture.chatId)).toEqual([]);
+        const rejection = sink.events.find((event) => event.op === "chat.send.rejected");
+        expect(rejection?.correlationId).toBe("stale-git-description");
+        expect(rejection?.extra?.reason).toBe("grounding-scope");
+      } finally {
+        resetServerLogger();
+        await disposeGatewayBreakerFixture(fixture);
+      }
+    },
+    GIT_DESCRIPTION_FIXTURE_TIMEOUT_MS,
+  );
 
   // #4885: the description prompt gets the stored words, led by the cut note, and no tool data.
-  it("names a cut answer to the description model and sends it no tool data", async () => {
-    const fixture = await createGatewayBreakerFixture();
-    try {
-      const description = await initializeGitChangeDescriptionFixture(fixture.projectPath);
-      const generation = description.deps.prDescriptionGeneration;
-      if (generation === undefined) throw new TypeError("Expected description generation fixture");
-      const { store } = fixture.deps;
-      store.updateChat(fixture.chatId, { gitChangeScopes: [description.scope] });
-      const said = "The risk is";
-      const row = { chatId: fixture.chatId, runId: undefined, workflowId: undefined };
-      const rest = { workflowStatus: undefined, shortResult: undefined, taskType: undefined };
-      const user = store.createMessage({
-        ...row,
-        ...rest,
-        role: "user",
-        content: "What is the risk?",
-        timestamp: 1,
-      });
-      const call = { id: "call-1", name: "jira_read", arguments: { jql: "key = SECRET-1" } };
-      store.updateChatToolTranscript(user.id, { kind: "started", call }, "seed");
-      store.updateChatToolTranscript(
-        user.id,
-        {
-          kind: "answer-cut",
-          cut: { reason: "length", answer: chatTurnEndAnswerFingerprint(said) },
-        },
-        "seed",
-      );
-      store.createMessage({ ...row, ...rest, role: "assistant", content: said, timestamp: 2 });
-      const prompts: string[] = [];
-      const send = handleSendDesktopChat(
-        requestContext(
+  it(
+    "names a cut answer to the description model and sends it no tool data",
+    async () => {
+      const fixture = await createGatewayBreakerFixture();
+      try {
+        const description = await initializeGitChangeDescriptionFixture(fixture.projectPath);
+        const generation = description.deps.prDescriptionGeneration;
+        if (generation === undefined)
+          throw new TypeError("Expected description generation fixture");
+        const { store } = fixture.deps;
+        store.updateChat(fixture.chatId, { gitChangeScopes: [description.scope] });
+        const said = "The risk is";
+        const row = { chatId: fixture.chatId, runId: undefined, workflowId: undefined };
+        const rest = { workflowStatus: undefined, shortResult: undefined, taskType: undefined };
+        const user = store.createMessage({
+          ...row,
+          ...rest,
+          role: "user",
+          content: "What is the risk?",
+          timestamp: 1,
+        });
+        const call = { id: "call-1", name: "jira_read", arguments: { jql: "key = SECRET-1" } };
+        store.updateChatToolTranscript(user.id, { kind: "started", call }, "seed");
+        store.updateChatToolTranscript(
+          user.id,
           {
-            chatId: fixture.chatId,
-            projectPath: fixture.projectPath,
-            modelId: "breaker-chat",
-            content: "Refine the description.",
-            memory: { enabled: false, budgetTokens: 0, mode: "supervised-coding", context: {} },
+            kind: "answer-cut",
+            cut: { reason: "length", answer: chatTurnEndAnswerFingerprint(said) },
           },
-          "cut-git-description",
-        ),
-        {
-          ...fixture.deps,
-          ...description.deps,
-          codingRuntimeDeploymentCeiling: "autonomous-delivery",
-          mintDescriptionAuthority: vi.fn(),
-          gitChangeDescriptionAuthorityPort: {
-            current: (scope) => ({
-              scope,
-              effectiveMode: "governed-assist",
-              expiresAt: "2100-01-01T00:00:00.000Z",
-            }),
-          },
-          prDescriptionGeneration: {
-            ...generation,
-            gateway: {
-              ...generation.gateway,
-              chat: (request) => {
-                prompts.push(JSON.stringify(request.messages));
-                return generation.gateway.chat(request);
+          "seed",
+        );
+        store.createMessage({ ...row, ...rest, role: "assistant", content: said, timestamp: 2 });
+        const prompts: string[] = [];
+        const send = handleSendDesktopChat(
+          requestContext(
+            {
+              chatId: fixture.chatId,
+              projectPath: fixture.projectPath,
+              modelId: "breaker-chat",
+              content: "Refine the description.",
+              memory: { enabled: false, budgetTokens: 0, mode: "supervised-coding", context: {} },
+            },
+            "cut-git-description",
+          ),
+          {
+            ...fixture.deps,
+            ...description.deps,
+            codingRuntimeDeploymentCeiling: "autonomous-delivery",
+            mintDescriptionAuthority: vi.fn(),
+            gitChangeDescriptionAuthorityPort: {
+              current: (scope) => ({
+                scope,
+                effectiveMode: "governed-assist",
+                expiresAt: "2100-01-01T00:00:00.000Z",
+              }),
+            },
+            prDescriptionGeneration: {
+              ...generation,
+              gateway: {
+                ...generation.gateway,
+                chat: (request) => {
+                  prompts.push(JSON.stringify(request.messages));
+                  return generation.gateway.chat(request);
+                },
               },
             },
           },
-        },
-      );
-      await send;
-      expect(prompts.join("")).toContain("is not complete");
-      expect(prompts.join("")).not.toContain("SECRET-1");
-    } finally {
-      await disposeGatewayBreakerFixture(fixture);
-    }
-  });
+        );
+        await send;
+        expect(prompts.join("")).toContain("is not complete");
+        expect(prompts.join("")).not.toContain("SECRET-1");
+      } finally {
+        await disposeGatewayBreakerFixture(fixture);
+      }
+    },
+    GIT_DESCRIPTION_FIXTURE_TIMEOUT_MS,
+  );
 
   it("refuses plain regeneration on a Git-scoped chat before any model call", async () => {
     const fixture = await createGatewayBreakerFixture();
@@ -1511,81 +1528,87 @@ describe("git-change description-authority admission (#3400)", () => {
     }
   });
 
-  it("admits the turn once a live description authority record exists for the exact scope", async () => {
-    const fixture = await createGatewayBreakerFixture();
-    const sink = createBufferedServerLogSink();
-    setServerLogger(createServerLogger({ sink, level: "info" }));
-    try {
-      const description = await initializeGitChangeDescriptionFixture(fixture.projectPath);
-      fixture.deps.store.updateChat(fixture.chatId, { gitChangeScopes: [description.scope] });
-      const mintDescriptionAuthority =
-        vi.fn<NonNullable<UiHandlerDeps["mintDescriptionAuthority"]>>();
-      const admittingDeps = {
-        ...fixture.deps,
-        ...description.deps,
-        codingRuntimeDeploymentCeiling: "autonomous-delivery",
-        mintDescriptionAuthority,
-        gitChangeDescriptionAuthorityPort: {
-          current: (): { readonly effectiveMode: string } => ({ effectiveMode: "governed-assist" }),
-        },
-      } as unknown as UiHandlerDeps;
-      const fetchSpy = vi.fn(() =>
-        Promise.resolve(
-          new Response(JSON.stringify({ error: { message: "still no real provider" } }), {
-            status: 429,
-            headers: { "content-type": "application/json", "retry-after": "1" },
-          }),
-        ),
-      );
-      vi.stubGlobal("fetch", fetchSpy);
+  it(
+    "admits the turn once a live description authority record exists for the exact scope",
+    async () => {
+      const fixture = await createGatewayBreakerFixture();
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      try {
+        const description = await initializeGitChangeDescriptionFixture(fixture.projectPath);
+        fixture.deps.store.updateChat(fixture.chatId, { gitChangeScopes: [description.scope] });
+        const mintDescriptionAuthority =
+          vi.fn<NonNullable<UiHandlerDeps["mintDescriptionAuthority"]>>();
+        const admittingDeps = {
+          ...fixture.deps,
+          ...description.deps,
+          codingRuntimeDeploymentCeiling: "autonomous-delivery",
+          mintDescriptionAuthority,
+          gitChangeDescriptionAuthorityPort: {
+            current: (): { readonly effectiveMode: string } => ({
+              effectiveMode: "governed-assist",
+            }),
+          },
+        } as unknown as UiHandlerDeps;
+        const fetchSpy = vi.fn(() =>
+          Promise.resolve(
+            new Response(JSON.stringify({ error: { message: "still no real provider" } }), {
+              status: 429,
+              headers: { "content-type": "application/json", "retry-after": "1" },
+            }),
+          ),
+        );
+        vi.stubGlobal("fetch", fetchSpy);
 
-      const result = await handleSendDesktopChat(
-        requestContext(
-          {
-            chatId: fixture.chatId,
-            projectPath: fixture.projectPath,
-            modelId: "breaker-chat",
-            content: "refine the description",
-            memory: {
-              enabled: false,
-              budgetTokens: 0,
-              mode: "supervised-coding",
-              context: {},
+        const result = await handleSendDesktopChat(
+          requestContext(
+            {
+              chatId: fixture.chatId,
+              projectPath: fixture.projectPath,
+              modelId: "breaker-chat",
+              content: "refine the description",
+              memory: {
+                enabled: false,
+                budgetTokens: 0,
+                mode: "supervised-coding",
+                context: {},
+              },
             },
-          },
-          "corr-git-change-2",
-        ),
-        admittingDeps,
-      );
+            "corr-git-change-2",
+          ),
+          admittingDeps,
+        );
 
-      expect(result.status).toBe(200);
-      expect(JSON.stringify(result.body)).toContain("Update the exported value.");
-      expect(fetchSpy).not.toHaveBeenCalled();
-      const mintRequest = mintDescriptionAuthority.mock.calls.at(-1)?.[0];
-      expect(mintRequest).toMatchObject({
-        scope: { snapshotDigest: description.scope.snapshotDigest },
-        requestedMode: "supervised-coding",
-        correlationId: "corr-git-change-2",
-      });
-      expect(Date.parse(mintRequest?.nowIso ?? "")).not.toBeNaN();
-      expect(sink.events).toContainEqual(
-        expect.objectContaining({
-          category: "security",
-          op: "pr-description.chat.turn.admitted",
+        expect(result.status).toBe(200);
+        expect(JSON.stringify(result.body)).toContain("Update the exported value.");
+        expect(fetchSpy).not.toHaveBeenCalled();
+        const mintRequest = mintDescriptionAuthority.mock.calls.at(-1)?.[0];
+        expect(mintRequest).toMatchObject({
+          scope: { snapshotDigest: description.scope.snapshotDigest },
+          requestedMode: "supervised-coding",
           correlationId: "corr-git-change-2",
-          extra: {
-            relationshipId: "rel-description",
-            completeness: "complete",
-            loss: "none",
-          },
-        }),
-      );
-    } finally {
-      vi.unstubAllGlobals();
-      resetServerLogger();
-      await disposeGatewayBreakerFixture(fixture);
-    }
-  });
+        });
+        expect(Date.parse(mintRequest?.nowIso ?? "")).not.toBeNaN();
+        expect(sink.events).toContainEqual(
+          expect.objectContaining({
+            category: "security",
+            op: "pr-description.chat.turn.admitted",
+            correlationId: "corr-git-change-2",
+            extra: {
+              relationshipId: "rel-description",
+              completeness: "complete",
+              loss: "none",
+            },
+          }),
+        );
+      } finally {
+        vi.unstubAllGlobals();
+        resetServerLogger();
+        await disposeGatewayBreakerFixture(fixture);
+      }
+    },
+    GIT_DESCRIPTION_FIXTURE_TIMEOUT_MS,
+  );
 
   it("denies an unmodeled connected turn even when an older authority record remains", async () => {
     const fixture = await createGatewayBreakerFixture();

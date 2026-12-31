@@ -18,6 +18,7 @@ import {
   type JiraFieldMetadata,
   type JiraMutationAttempt,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import { REQUIREMENT_DOCUMENT_SCOPE_PATTERN } from "@oscharko-dev/keiko-contracts/runtime/qualityIntelligence/index";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { asArray, asRecord } from "./atlassian-sync-classify.js";
 import { JIRA_METADATA_MAX_UPDATES } from "./jira-field-metadata.js";
@@ -229,7 +230,15 @@ export function jiraTraceSource(description: unknown, labels: unknown): JiraTrac
   };
 }
 
-const DECLARED_REFERENCE = /^(?:([0-9a-f]{8,}):)?(.+?)(\/AC\d{1,3})?$/u;
+const DOCUMENT_SCOPE = new RegExp(REQUIREMENT_DOCUMENT_SCOPE_PATTERN, "u");
+const DECLARED_REFERENCE = /^(.+?)(\/AC\d{1,3})?$/u;
+
+export function jiraDocumentScope(id: string): string | undefined {
+  const separator = id.indexOf(":");
+  if (separator <= 0 || separator === id.length - 1) return undefined;
+  const prefix = id.slice(0, separator);
+  return DOCUMENT_SCOPE.test(prefix) ? prefix : undefined;
+}
 
 /**
  * What an item's own requirement ids say before the server resolved them against the inventory. An
@@ -240,7 +249,10 @@ export function declaredJiraTraceSource(requirementIds: readonly string[]): Jira
   const requirements: string[] = [];
   const criteria: string[] = [];
   for (const id of requirementIds) {
-    const [, document, requirement, criterion] = DECLARED_REFERENCE.exec(id.trim()) ?? [];
+    const written = id.trim();
+    const document = jiraDocumentScope(written);
+    const bare = document === undefined ? written : written.slice(document.length + 1);
+    const [, requirement, criterion] = DECLARED_REFERENCE.exec(bare) ?? [];
     if (requirement === undefined) continue;
     requirements.push(`${JIRA_REQUIREMENT_LABEL_PREFIX}${requirement}`);
     if (document !== undefined)
@@ -331,6 +343,29 @@ function compareLabels(left: JiraTraceSource, right: JiraTraceSource): ProvenCom
   return compared.has("overlapping") ? "overlapping" : "same";
 }
 
+// A generated id incorporates the document key. Moving the same text to a new pod
+// can change both identifiers, so disjoint ids alone cannot authorize a second create.
+const DERIVED_ID = /^DRV-[A-P]{8}$/u;
+
+function derivedDocuments(source: JiraTraceSource): ReadonlySet<string> | undefined {
+  if (source.references.size === 0) {
+    const derived = [...source.requirements].some(
+      (label) =>
+        label.startsWith(JIRA_REQUIREMENT_LABEL_PREFIX) &&
+        DERIVED_ID.test(label.slice(JIRA_REQUIREMENT_LABEL_PREFIX.length)),
+    );
+    return derived ? source.documents : undefined;
+  }
+  const scopes = new Set<string>();
+  for (const reference of source.references) {
+    const [scope, id] = reference.split(":");
+    if (!DERIVED_ID.test(id?.split("#")[0] ?? "")) continue;
+    if (scope === undefined || scope === "") return new Set();
+    scopes.add(`${JIRA_REQUIREMENT_DOCUMENT_LABEL_PREFIX}${scope}`);
+  }
+  return scopes.size === 0 ? undefined : scopes;
+}
+
 /**
  * Whether two items derive from the same requirements. The canonical references decide, so an alias
  * of one requirement is the same source and a new content revision stays the same source. Labels
@@ -340,7 +375,23 @@ export function compareJiraTraceSources(
   left: JiraTraceSource,
   right: JiraTraceSource,
 ): JiraTraceSourceComparison {
-  if (left.references.size > 0 && right.references.size > 0) return compareReferences(left, right);
+  const compared =
+    left.references.size > 0 && right.references.size > 0
+      ? compareReferences(left, right)
+      : compareAvailableLabels(left, right);
+  if (compared !== "different") return compared;
+  const before = derivedDocuments(left);
+  const after = derivedDocuments(right);
+  if (before === undefined || after === undefined) return compared;
+  return before.size === 1 && after.size === 1 && compareSets(before, after) === "same"
+    ? "different"
+    : "overlapping";
+}
+
+function compareAvailableLabels(
+  left: JiraTraceSource,
+  right: JiraTraceSource,
+): JiraTraceSourceComparison {
   if (left.requirements.size === 0 || right.requirements.size === 0) return "unknown";
   return compareLabels(left, right);
 }

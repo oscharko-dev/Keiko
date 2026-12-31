@@ -20,6 +20,7 @@ import {
 const NewChatIcon = Icons.newChat;
 const FilesIcon = Icons.files;
 const CodingWorkbenchIcon = Icons.codingWorkbench;
+const WaitingIcon = Icons.bell;
 const MoonIcon = Icons.moon;
 const SunIcon = Icons.sun;
 const SettingsIcon = Icons.settings;
@@ -240,10 +241,33 @@ function CappedLauncherButton({
   );
 }
 
+function WaitingWorkbenchButton({
+  onClick,
+}: {
+  readonly onClick: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  if (onClick === undefined) return null;
+  const label = t("rail.waitingWorkbench");
+  return (
+    <button
+      type="button"
+      className={`rail-btn ${styles.cmpWaiting}`}
+      aria-label={label}
+      data-tip={label}
+      data-side="left"
+      onClick={onClick}
+    >
+      <WaitingIcon size={18} />
+    </button>
+  );
+}
+
 interface RailLaunchersProps {
   readonly chatCount: RailOpenCount;
   readonly workbenchCount: RailOpenCount;
   readonly workbenchAttention?: string | undefined;
+  readonly onWaitingWorkbench?: (() => void) | undefined;
   readonly onNewChat: () => void;
   readonly onNewWorkbench: () => void;
   readonly onOpenFiles: () => void;
@@ -253,6 +277,7 @@ function RailLaunchers({
   chatCount,
   workbenchCount,
   workbenchAttention,
+  onWaitingWorkbench,
   onNewChat,
   onNewWorkbench,
   onOpenFiles,
@@ -278,6 +303,7 @@ function RailLaunchers({
         >
           <CodingWorkbenchIcon size={18} />
         </CappedLauncherButton>
+        <WaitingWorkbenchButton onClick={onWaitingWorkbench} />
       </div>
       <button
         type="button"

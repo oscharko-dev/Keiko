@@ -791,7 +791,12 @@ a refused checkout or Pod binding, unavailable transport, a retryable provider r
 truncation and invalid JSON. Each read carries its caller's correlation ID. Repository
 identities and returned source content stay out of the log.
 
-`git.status.bounded` records a git read the byte cap ended or that stopped early, with counts and a closed `surface` only: `shownRecordCount`, `partialRecordDropped` and `maxBytes`. The `history` surface (the Git window History tab) writes a line only when a page ends early, either because the cap cut its last record (dropped, never counted short) or because a record could not be read; the optional `unreadableRecordCount` then holds the records left unread, and the page is reported `truncated` so the UI continuation stays exact. A whole, readable page writes nothing.
+The Git window also records `git.status.bounded` when its Changes list hides Keiko files.
+`hiddenKeikoCount` counts excluded complete records before the row limit. `shownRecordCount`
+counts visible rows. A separate byte-cut event marks an incomplete source listing. Both carry
+the status request's correlation ID and omit file names.
+
+`git.status.bounded` records a git read the byte cap ended or that stopped early, with counts and a closed `surface` only: `shownRecordCount`, `partialRecordDropped` and `maxBytes`. The `history` surface (the Git window History tab) writes a line only when a page ends early, either because the cap cut its last record (dropped, never counted short) or because a record could not be read; the optional `unreadableRecordCount` then holds the records left unread, and the page is reported `truncated` so the UI continuation stays exact. A complete, readable history page writes nothing.
 
 `git.path.containment-unverified` is written when a Git read is refused with 400 because Keiko cannot find out where the asked path leads, so it cannot rule out that a link takes it outside the selected root. `reason` is `access-denied` or `unresolvable`. Windows, for one, refuses to follow a folder link that an ordinary account made during a remote session. A path that is only missing is no such case, and the line never carries the path.
 
@@ -1088,8 +1093,12 @@ loader before it replaces anything. Never the path, a digest of the content or t
 so a macOS or Linux launch records its health, browser handoff, failure and adoption lines like a
 Windows one.
 
+When a turn exhausts its learning retries, `memory.learn.turn.abandoned` records the attempt
+count under the turn correlation, with the final learning pass as its parent. Only the opening
+turn of a failed window advances. Later turns keep their own retry history.
+
 `memory.learn.pass.settled` also records the backlog of one learning pass: `backlogTurnCount`, the
-turns waiting in the Chats it read (at most one page each), and `oldestBacklogAgeMs`, how long the
+user turns after each visited Chat’s learned position, including erasure replays, and `oldestBacklogAgeMs`, how long the
 oldest of them had waited. See [learning passes](../memory/memoria-viva-learning-passes.md).
 
 `cli.doctor.inventory` records one `keiko doctor` run's install inventory (#3618) under its own
@@ -1501,7 +1510,8 @@ records the platform policies and qualification cases.
 
 `coding-runtime.host-memory-admission` records a native start's `queued`, `admitted`, or
 `cancelled` state with its run correlation and the current pending and starting counts. A queued
-record includes the reason `memory-pressure`, `in-flight-starts`, or `observation-unavailable`.
+record includes the reason `memory-pressure` for low available bytes, `os-memory-pressure` for an explicit
+system warning or critical reading, `in-flight-starts`, or `observation-unavailable`.
 On macOS a queued or admitted record also names the system's own memory `pressure` when the host
 asked for it: `normal`, `pressured`, `critical`, or `unknown` when the level could not be read. An admission at
 `normal` can lie below the byte budget (ADR-0187). An admitted record carries `waitedMs`, and
@@ -1881,7 +1891,11 @@ names or documents.
 `recall` with the `count` of memories it returned (never their ids or text) and `wordEvidence`
 (`read` when the person's message history was large enough for a shared word to count, `too-small`
 when it was not, `unavailable` when the counts could not be read, with a diagnostic under the same
-correlation id), and `unbind`. A refused recall carries no `wordEvidence`. A refused
+correlation id), and `unbind`. On-demand selection records `scoredCount` for candidates with a semantic score,
+`belowThresholdCount` for candidates
+rejected by the relevance floor, `budgetOmittedCount` for context budget omissions, and `selectedCount`
+before the delivery checks and response fitting. The returned `count` can therefore be smaller.
+A refused recall carries no `wordEvidence`. A refused
 recall names `disabled`, `unavailable` or `invalid-question`; `name-taken` means a configured server
 the run selected already holds `keiko-memory`, so recall stepped aside for that run and the person's
 server stayed. Knowledge and GitHub Pods refuse the start instead (`mcp-server-name-reserved`), before
@@ -3310,6 +3324,24 @@ accessory policy was refused, activation still requested) or `failed` (the AppKi
 returned or failed. `unknown` means no report (Windows). A complaint that the picker "selects nothing" is read from
 this line first (#4596).
 
+For slow opens (#5051), read the following optional integer durations on the same line. The clock
+starts when the open route begins. The helper returns its samples on pick or cancel. The log stores
+only differences in milliseconds. Neither the title nor a path, window handle or timestamp is evidence.
+
+- `dialogBeforeSpawnMs` covers the route through helper preparation, including any default location check.
+- `dialogHostMs` covers runner entry to the first helper mark (including the fixed module import on Windows).
+- Windows splits the next interval into `dialogConfigMs` (stdin and decoding), `dialogFormsMs`
+  (load Forms), `dialogCompileMs` (compile C#) and `dialogSetupMs` (owner and picker preparation).
+- `dialogShowCallMs` totals the time from route entry to the blocking native call on either platform.
+- Windows `dialogVisibleMs` totals the time from route entry to the first timer tick that sees a
+  visible enabled popup belonging to the owner. Subtract `dialogShowCallMs` for the wait inside the
+  modal call. The modal message loop can delay sampling. A missing field means no observation.
+  Check foreground placement separately. A window can be visible behind another window.
+
+The correlated HTTP duration includes time spent choosing and validating the selection. Compare the
+click-to-request interval separately when the reported delay exceeds the server samples. Missing
+or inconsistent clock samples leave durations absent.
+
 ## Pairing denials
 
 `coding-app-session.pairing.denied` summarizes the refused `POST /pair` requests of one minute, like
@@ -3560,3 +3592,23 @@ when the request is settled and the live run can collect it, and `delivered` whe
 observes a provider dispatch for the matching completed native tool result. The request id links these states to
 `ask-human.request` in the support timeline. The lines include the correlation id and carry no
 question, reference, answer, native history, or credential.
+
+### Knowledge store upgrade
+
+`knowledge.store.migrated` records the previous and committed schema versions, elapsed time in
+milliseconds and whether the upgrade included the v36 vector index. Its correlation identifies the
+upgrade. Fresh installs and subsequent opens at the current version have no upgrade to report.
+
+### Tool probe rejection
+
+`gateway.readiness.compatibility-retry.skipped` carries a closed provider code and parameter
+for readable shape rejections. An unknown value becomes `other`. An unreadable reply keeps its
+existing read diagnostic. The line contains no provider text or request body.
+
+### Strict memory retrieval
+
+`chat.context.selected` records the size of the eligible memory pool (`lexicalPoolCount`), distinct
+query words classified as common in that pool or message background (`commonQueryWordCount`),
+and candidates rejected by the strict relevance rule (`lexicalFloorDropCount`). This last count
+precedes budget selection and includes profile facts that the profile later supplies separately.
+`belowFloorMemoryCount` excludes those supplied facts. No query words or memory bodies enter the log.

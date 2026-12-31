@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { capExcerpt, type SearchOutcome } from "@oscharko-dev/keiko-local-knowledge";
 
+import { checkProperty } from "../../../tests/support/property-testing.js";
 import {
   searchUnavailable,
   snapshotReferences,
@@ -23,6 +24,23 @@ function document(text: string): { readonly source: string; readonly projected: 
 describe("validatedExcerpt", () => {
   const prefix = "Die Schadenmeldung wird telefonisch erfasst. ".repeat(30);
   const source = `${prefix}Zugang: ${REDACTED_VALUE} bitte nicht weitergeben.`;
+
+  it("withholds every partial credential at a generated excerpt boundary", async () => {
+    await checkProperty({
+      name: "validatedExcerpt credential boundary",
+      generate: (random) => ({
+        padding: random.integer(0, 512),
+        cut: random.integer(1, REDACTED_VALUE.length - 1),
+      }),
+      property: ({ padding, cut }) => {
+        const lead = `📄${"a".repeat(padding)}: `;
+        const text = `${lead}${REDACTED_VALUE}.`;
+        const excerpt = capExcerpt(text, lead.length + cut + 1);
+        expect(excerpt.text).toBe(`${lead}${REDACTED_VALUE.slice(0, cut)}…`);
+        expect(validatedExcerpt(excerpt, document(text), redact)).toBeUndefined();
+      },
+    });
+  });
 
   it("withholds an excerpt whose clip cuts a configured credential", () => {
     const cut = source.indexOf(REDACTED_VALUE) + 6;

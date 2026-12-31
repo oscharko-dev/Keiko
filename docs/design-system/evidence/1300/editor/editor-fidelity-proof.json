@@ -61,11 +61,15 @@
     },
     {
       "path": "docs/design-system/evidence/1300/source-inputs.json",
-      "sha256": "6ca6167b861744a2186454a16ee60289d76825bbe47139018460290607fd52fc"
+      "sha256": "e234702e6063fb208621c11f74f1583414335f006888f73cfbdcd1dd85920c98"
     },
     {
       "path": "package-lock.json",
-      "sha256": "0af1bed9397f6d6e3dea199682c3eed2838de0fcdc9860b7bb5eb419cd2cc488"
+      "sha256": "f5cc05eeacd356f06171709f08241640565cdc733d4b1b12d0cf55f92bcae8a5"
+    },
+    {
+      "path": "packages/keiko-contracts/src/bff-wire.ts",
+      "sha256": "0fd0a96e68ece2c6f0b68af925904a076cce7d3a05203e081e757c89d27f9922"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -144,8 +148,8 @@
     "keiko-editor-tokens.css": "f6003eb2fbbad9ac0f4e4cb6fff2476d63e7a1e33e48ec218e7bef8df2e3cffc"
   },
   "run": {
-    "generatedAt": "2026-12-30T02:55:18.596Z",
-    "repoHeadSha": "db50ef4c8ad58972555b4a115733aa64f0b564f2"
+    "generatedAt": "2026-12-30T20:59:39.012Z",
+    "repoHeadSha": "f8667860154d4cf179313d73375e24e3d62780ad"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "tokenFidelity": {
@@ -667,7 +671,7 @@
       "mode": "dark",
       "title": "Editor Theme · Keiko Design System",
       "theme": "dark",
-      "textLen": 8837
+      "textLen": 8994
     },
     {
       "file": "ref-editor-theme-light.png",
@@ -675,7 +679,7 @@
       "mode": "light",
       "title": "Editor Theme · Keiko Design System",
       "theme": "light",
-      "textLen": 8837
+      "textLen": 8994
     },
     {
       "file": "ref-editor-chrome-dark.png",
@@ -699,7 +703,7 @@
       "mode": "dark",
       "title": "Editor · Gutter · Keiko Design System",
       "theme": "dark",
-      "textLen": 6835
+      "textLen": 6952
     },
     {
       "file": "ref-editor-gutter-light.png",
@@ -707,7 +711,7 @@
       "mode": "light",
       "title": "Editor · Gutter · Keiko Design System",
       "theme": "light",
-      "textLen": 6835
+      "textLen": 6952
     },
     {
       "file": "ref-editor-navigation-dark.png",

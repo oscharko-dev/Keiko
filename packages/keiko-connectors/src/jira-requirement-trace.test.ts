@@ -142,6 +142,31 @@ describe("compareJiraTraceSources", () => {
     ...values,
   ];
 
+  it("requires review when reindexing changes both document and derived ids", () => {
+    const old = "DRV-ABCDEFGH";
+    const fresh = "DRV-IJKLMNOP";
+    const before = jiraTraceSource(footer(`Reference: a:${old}`), []);
+    const after = jiraTraceSource(footer(`Reference: b:${fresh}`), []);
+    expect(compareJiraTraceSources(before, after)).toBe("overlapping");
+    expect(compareJiraTraceSources(after, before)).toBe("overlapping");
+    const previous = jiraTraceSource(null, labels("keiko-doc-a", `keiko-req-${old}`));
+    const current = jiraTraceSource(null, labels("keiko-doc-b", `keiko-req-${fresh}`));
+    expect(compareJiraTraceSources(previous, current)).toBe("overlapping");
+    expect(compareJiraTraceSources(before, current)).toBe("overlapping");
+    const distinct = jiraTraceSource(footer(`Reference: a:${fresh}`), []);
+    expect(compareJiraTraceSources(before, distinct)).toBe("different");
+  });
+
+  it("checks derived ids against their own document in a multi-document draft", () => {
+    const old = "DRV-ABCDEFGH";
+    const fresh = "DRV-IJKLMNOP";
+    const before = jiraTraceSource(footer("Reference: a:R1", `Reference: b:${old}`), [
+      "keiko-req-R1",
+    ]);
+    const after = jiraTraceSource(footer("Reference: a:R2", `Reference: c:${fresh}`), []);
+    expect(compareJiraTraceSources(before, after)).toBe("overlapping");
+  });
+
   it.each([
     ["the same reference", footer("Reference: a:R1"), footer("Reference: a:R1"), "same"],
     ["other documents", footer("Reference: a:R1"), footer("Reference: b:R1"), "different"],
@@ -320,6 +345,14 @@ describe("the source an item names before it is resolved", () => {
     `${START}\nReference: 0123abcd:R/1\nAcceptance criterion: R/1/AC2\n${END}`,
     [],
   );
+
+  it.each([7, 8, 9, 15, 16, 24, 31, 32, 33, 40])("reads a %i-digit document prefix", (width) => {
+    const prefix = "a".repeat(width);
+    const source = declaredJiraTraceSource([`${prefix}:R1/AC2`]);
+    const scoped = [8, 16, 24, 32].includes(width);
+    expect([...source.documents]).toEqual(scoped ? [`keiko-doc-${prefix}`] : []);
+    expect([...source.requirements]).toEqual([scoped ? "keiko-req-R1" : `keiko-req-${prefix}:R1`]);
+  });
 
   it.each([
     [["R/1/AC2"], "same"],

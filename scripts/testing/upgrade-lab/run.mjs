@@ -184,9 +184,7 @@ function refuseDowngrade(sides, to) {
 }
 
 /** Fills `state` as it goes, so a failure still reports every start version that finished. */
-async function runAll(options, out, services, state, signal) {
-  // Reset first, so a failed install leaves no earlier run's sandbox logs behind.
-  const root = resetLabFolder(out, "sandboxes");
+async function runAll({ options, out, services, state, signal, root }) {
   const to = await prepareTarget(options.to, out, signal);
   state.to = to;
   const sides = [];
@@ -413,11 +411,12 @@ async function runLocked({ options, out, log, serviceStopMs, startedAt, realFold
   let failure;
   running.services = services;
   try {
+    const root = resetLabFolder(out, "sandboxes");
     services.proxy = await startDenyProxy();
     signal.throwIfAborted();
     services.mock = await startModelMock({ token: SEED.token, marker: SEED.attachmentMarker });
     signal.throwIfAborted();
-    await runAll(options, out, services, run, signal);
+    await runAll({ options, out, services, state: run, signal, root });
   } catch (error) {
     if (!signal.aborted) {
       failure = error;

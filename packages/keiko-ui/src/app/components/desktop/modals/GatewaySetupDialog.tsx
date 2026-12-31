@@ -38,6 +38,7 @@ import {
   OPTIONAL_WIDGET_EN_MESSAGES,
   type OptionalWidgetMessageKey,
 } from "@/lib/i18n-messages.optional.en";
+import { formatWaitDuration } from "@/lib/model-speed";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { ModelCapability, VoiceProviderLocality } from "@/lib/types";
 import { Icons } from "../Icons";
@@ -53,6 +54,7 @@ import {
   SearchModelChangeImpact,
   searchModelChangeAction,
 } from "../widgets/panels/SearchModelChangeImpact";
+import { useSecondClock } from "../widgets/coding-workbench/useSecondClock";
 import { useSettingsTranslate } from "../widgets/panels/settings-i18n";
 import { DynamicChunkLoadFailure } from "../DynamicChunkLoadFailure";
 import type { GatewayConfigUploadFields } from "./gatewayConfigParsing";
@@ -2758,6 +2760,21 @@ function FigmaSection({
   );
 }
 
+function GatewayWaitTime(): ReactNode {
+  const t = useGatewaySetupTranslate();
+  const now = useSecondClock(true);
+  const [startedAt] = useState(now);
+  const elapsed = now - startedAt;
+  if (elapsed < 10_000) return null;
+  // Keep the live status stable for screen readers while the visible clock ticks.
+  return (
+    <span aria-hidden="true">
+      {" "}
+      {t("modelWait.elapsed", { elapsed: formatWaitDuration(elapsed) })}
+    </span>
+  );
+}
+
 interface GatewaySetupStatusProps {
   readonly children?: ReactNode;
   readonly error: string | undefined;
@@ -2791,6 +2808,7 @@ function GatewaySetupStatus({
       {busy ? (
         <output className="gw-pending" style={NATIVE_BLOCK_STYLE}>
           {t("gatewaySetup.ui.testing")}
+          <GatewayWaitTime />
         </output>
       ) : null}
     </>

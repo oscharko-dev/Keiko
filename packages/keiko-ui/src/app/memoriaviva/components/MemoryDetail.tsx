@@ -15,7 +15,6 @@ import {
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FocusEvent, ReactNode } from "react";
-import Link from "next/link";
 import type { MemoryWindowRecord as MemoryRecord } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 import { fetchMemory, type MemoryDetailResponse } from "@/lib/memory-api";
@@ -63,9 +62,7 @@ function LearnedSection({
 // RecordHeader
 // ---------------------------------------------------------------------------
 
-// The back control renders as either a <button> (when the caller supplies `onBack`) or a
-// <Link> (the default `/memoriaviva` anchor) — its ref target spans both element types.
-type BackControlElement = HTMLAnchorElement | HTMLButtonElement | null;
+type BackControlElement = HTMLButtonElement | null;
 
 function BackToMemoriaControl({
   onBack,
@@ -78,28 +75,16 @@ function BackToMemoriaControl({
   readonly children?: ReactNode;
   readonly t: I18nTranslate;
 }): ReactNode {
-  const label = children ?? t("memoria.backToMemoria");
-  if (onBack !== undefined) {
-    return (
-      <button
-        ref={controlRef}
-        type="button"
-        className="mc-back-link lk-btn lk-btn-ghost"
-        onClick={onBack}
-      >
-        {label}
-      </button>
-    );
-  }
+  if (onBack === undefined) return null;
   return (
-    <Link
+    <button
       ref={controlRef}
-      href="/memoriaviva"
+      type="button"
       className="mc-back-link lk-btn lk-btn-ghost"
-      aria-label={t("memoria.backToMemoria")}
+      onClick={onBack}
     >
-      {label}
-    </Link>
+      {children ?? t("memoria.backToMemoria")}
+    </button>
   );
 }
 

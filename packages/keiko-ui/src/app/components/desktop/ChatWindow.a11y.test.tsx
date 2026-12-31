@@ -16,6 +16,7 @@ import { ChatWindow, clearKnowledgeCatalogCacheForTests } from "./ChatWindow";
 import { ChatSessionProvider } from "./context/ChatSessionContext";
 import type { ChatSessionApi } from "./hooks/useChatSession";
 import type { Chat, ChatMessage, ProjectWithAvailability } from "@/lib/types";
+import * as memoryApi from "@/lib/memory-api";
 import { fetchFilesSearch, updateChat } from "@/lib/api";
 import { fetchCapsules, fetchCapsuleSets } from "@/lib/local-knowledge-api";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
@@ -184,6 +185,29 @@ beforeEach(() => {
 });
 
 describe("ChatWindow a11y", () => {
+  it("keeps memory out of the composer in the hidden release even for an enabled chat", async () => {
+    const read = vi.spyOn(memoryApi, "fetchMemoryEnablement").mockResolvedValue({
+      operator: "on",
+      person: true,
+      effective: true,
+      decidedBy: "none",
+    });
+    try {
+      const { container } = renderWindow(
+        makeSession({ activeChat: makeChat(), memoryEnabled: true }),
+      );
+      expect(await screen.findByRole("textbox")).toBeInTheDocument();
+      expect(container.querySelector(".chat-scope-header")).toBeInTheDocument();
+      expect(
+        screen.queryAllByRole("button", { name: /MemoriaViva|memories included/i }),
+      ).toHaveLength(0);
+      expect(screen.queryByLabelText("Memory context budget")).toBeNull();
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it("jest-axe: idle empty conversation has no violations", async () => {
     const { container } = renderWindow(makeSession({ activeChat: makeChat(), draft: "" }));
     const results = await axe(container);

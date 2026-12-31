@@ -150,11 +150,19 @@ function windowsShaped(path: string): boolean {
 function layoutNamesPayload(path: string): boolean {
   if (!isAbsolute(path) && !windowsShaped(path)) return false;
   const fold = windowsShaped(path) || process.platform === "win32";
+  return namesInstallationPayload(
+    path.split(/[\\/]+/u).filter((part) => part !== ""),
+    fold,
+  );
+}
+
+// Git supplies slash-separated segments. A literal backslash in a POSIX name stays in its segment.
+export function namesInstallationPayload(
+  parts: readonly string[],
+  fold = process.platform === "win32",
+): boolean {
   const spell = (name: string): string => (fold ? name.toLowerCase() : name);
-  const segments = path
-    .split(/[\\/]+/u)
-    .filter((segment) => segment !== "")
-    .map(spell);
+  const segments = fold ? parts.map(spell) : parts;
   const entries = new Set(PAYLOAD_ENTRIES.map(spell));
   const npmPackage = ["node_modules", "@oscharko-dev", "keiko"];
   const payload = ["system", "Keiko"].map(spell);

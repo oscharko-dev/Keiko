@@ -86,7 +86,19 @@ describe("PodRunCard (knowledge-pods.html#mock-long)", () => {
     expect(screen.getByTestId("pod-run-document")).toHaveTextContent("Read text320 pages");
   });
 
-  it("shows only the time and the short note while no large document runs", () => {
+  it("keeps the document position visible without a large-file checkpoint", () => {
+    const view = render(<PodRunCard detail={detail([])} now={NOW} />);
+    expect(screen.getByText("Document 3 of 5")).toBeInTheDocument();
+    expect(screen.getByTestId("pod-run-time")).toHaveTextContent("Running for 18 min");
+    view.rerender(<PodRunCard detail={detail([], { total: 1, processed: 0 })} now={NOW} />);
+    expect(screen.getByText("Document 1 of 1")).toBeInTheDocument();
+    view.rerender(<PodRunCard detail={detail([], { total: 1, processed: 1 })} now={NOW} />);
+    expect(screen.queryByText("Document 1 of 1")).not.toBeInTheDocument();
+    view.rerender(<PodRunCard detail={null} now={NOW} />);
+    expect(screen.queryByText(/Document .* of/u)).not.toBeInTheDocument();
+  });
+
+  it("shows the time and the short note while no large document runs", () => {
     render(<PodRunCard detail={detail([])} now={NOW} />);
     expect(screen.queryByTestId("pod-run-document")).not.toBeInTheDocument();
     expect(screen.getByTestId("pod-run-time")).toHaveTextContent("Running for 18 min");

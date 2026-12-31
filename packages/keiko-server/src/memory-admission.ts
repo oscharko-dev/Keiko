@@ -5,6 +5,7 @@
 // still hold as the version it was rendered from, and does each earlier value the entry showed still
 // read as that superseded record? Only rendered records are read, one each.
 
+import { isCorrectedMemoryValue } from "@oscharko-dev/keiko-contracts/memory";
 import type { MemoryId, MemoryRecord, MemoryScope } from "@oscharko-dev/keiko-contracts/memory";
 import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
@@ -81,7 +82,11 @@ export function earlierValueHolds(
   value: MemoryRenderedVersion["earlier"][number],
 ): boolean {
   const record = vault.getMemory(value.memoryId, scopes);
-  return record?.status === "superseded" && memorySourceSha256(record) === value.bodySha256;
+  return (
+    record?.status === "superseded" &&
+    !isCorrectedMemoryValue(record) &&
+    memorySourceSha256(record) === value.bodySha256
+  );
 }
 
 /** What retrieval rendered of one entry: the record's version and its rendered earlier values. */

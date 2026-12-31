@@ -88,6 +88,7 @@ describe("Windows native quality launcher", () => {
 
   function mockAdmittedToolchain() {
     const env = {
+      RUNNER_TEMP: String.raw`C:\Runner\Temp`,
       PATH: String.raw`C:\Pinned\bin`,
       INCLUDE: String.raw`C:\Pinned\include`,
       LIB: String.raw`C:\Pinned\lib`,
@@ -137,6 +138,45 @@ describe("Windows native quality launcher", () => {
     );
   });
 
+  it.each([undefined, "", "  "])(
+    "owns a fresh local helper directory without runner temp (%s)",
+    (temp) => {
+      const { env } = mockAdmittedToolchain();
+      env.RUNNER_TEMP = temp;
+      let local;
+      vi.mocked(spawnSync).mockImplementation((_command, _args, options) => {
+        local = options.env.RUNNER_TEMP;
+        expect(dirname(local)).toBe(tmpdir());
+        expect(existsSync(local)).toBe(true);
+        return { status: 7 };
+      });
+      expect(runWindowsNativeQuality()).toBe(7);
+      expect(existsSync(local)).toBe(false);
+      expect(env.RUNNER_TEMP).toBe(temp);
+    },
+  );
+
+  it("cleans up its local directory if starting PowerShell throws", () => {
+    const { env } = mockAdmittedToolchain();
+    delete env.RUNNER_TEMP;
+    let local;
+    vi.mocked(spawnSync).mockImplementation((_command, _args, options) => {
+      local = options.env.RUNNER_TEMP;
+      expect(existsSync(local)).toBe(true);
+      throw new Error("launch failed");
+    });
+    expect(() => runWindowsNativeQuality()).toThrow("launch failed");
+    expect(existsSync(local)).toBe(false);
+  });
+
+  it("rejects a missing runner directory on Actions", () => {
+    const { env } = mockAdmittedToolchain();
+    env.GITHUB_ACTIONS = "true";
+    delete env.RUNNER_TEMP;
+    expect(() => runWindowsNativeQuality()).toThrow(/RUNNER_TEMP/u);
+    expect(spawnSync).not.toHaveBeenCalled();
+  });
+
   it("fails closed when no approved compiler can be admitted", () => {
     vi.mocked(resolveWindowsRuntimeMsvcEnv).mockImplementation(() => {
       throw new Error("approved compiler unavailable");
@@ -161,6 +201,15 @@ describe("Windows native quality launcher", () => {
       "Windows native quality analysis did not complete",
     );
   });
+});
+
+it("checks local SMB privileges before starting the compiler and never requests elevation", () => {
+  const script = readFileSync(GATE_ENTRY, "utf8");
+  expect(script).toContain("WindowsBuiltInRole]::Administrator");
+  expect(script).toContain("New-SmbShare");
+  expect(script).toContain("if (-not $principal.IsInRole");
+  expect(script.indexOf("IsInRole")).toBeLessThan(script.indexOf("& node"));
+  expect(script).not.toMatch(/Start-Process|RunAs/iu);
 });
 
 it("runs native and shared Windows locality authorities against a mapped SMB root", () => {

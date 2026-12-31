@@ -732,6 +732,33 @@ async function lowerRankYieldedFirst(
   return !shouldGiveUpSlot(snapshot, name, lease.options);
 }
 
+function poolHasDirectWaiter(
+  snapshot: LockManagerSnapshot,
+  options: PersistentCapacityOptions,
+): boolean {
+  if (options.slots !== undefined) return false;
+  const directOnly = persistentStreamSlotName(PERSISTENT_STREAM_SLOTS);
+  return snapshot.pending?.some((request) => request.name === directOnly) ?? false;
+}
+
+// A direct waiter can queue on several pool slots, including the direct-only
+// slot. When a throttled tab runs staggered checks together, let one pool holder
+// recheck demand and yield. Ordinary single-slot pool turns remain independent.
+async function yieldPoolSlot(
+  locks: LockManager,
+  name: string,
+  lease: PersistentLease,
+  asked: boolean,
+): Promise<void> {
+  await locks.request("keiko:persistent-stream:pool-yield", { ifAvailable: true }, async (turn) => {
+    if (turn === null || lease.ended) return;
+    const current = await locks.query();
+    if (!lease.ended && shouldGiveUpSlot(current, name, lease.options, asked)) {
+      releaseLease(lease, "expired");
+    }
+  });
+}
+
 async function checkLeaseWaiters(
   locks: LockManager,
   name: string,
@@ -740,16 +767,16 @@ async function checkLeaseWaiters(
 ): Promise<void> {
   if (!waiterCheckDue(lease)) return;
   try {
-    // Direct streams, and every holder a new waiter asks, are checked at staggered moments: one
-    // waiter pending on every slot would otherwise make every holder yield in the same tick, though
-    // one slot serves it.
     if (asked || lease.options.slots !== undefined) await staggerLeaseCheck(name, lease);
     if (lease.ended) return;
     const snapshot = await locks.query();
+    if (poolHasDirectWaiter(snapshot, lease.options) && poolShouldYield(snapshot, name, asked)) {
+      await yieldPoolSlot(locks, name, lease, asked);
+    } else if (shouldGiveUpSlot(snapshot, name, lease.options, asked)) {
+      if (await lowerRankYieldedFirst(locks, name, lease)) return;
+      releaseLease(lease, "expired");
+    }
     lease.waiterQueryFailed = false;
-    if (!shouldGiveUpSlot(snapshot, name, lease.options, asked)) return;
-    if (await lowerRankYieldedFirst(locks, name, lease)) return;
-    releaseLease(lease, "expired");
   } catch {
     reportWaiterQueryFailureOnce(lease);
   }

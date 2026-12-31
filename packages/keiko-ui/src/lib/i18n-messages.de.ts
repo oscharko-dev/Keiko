@@ -44,6 +44,8 @@ export const DE_MESSAGES = {
     "Der Abbruch konnte nicht bestätigt werden. Versuche erneut, die Antwort zu stoppen.",
   "chat.pendingObservation.unknown":
     "Der Status dieser Prüfung ist unbekannt. Lade die Seite neu, um ihn erneut zu prüfen.",
+  "editor.diff.original": "Originalfassung",
+  "editor.diff.modified": "Geänderte Fassung",
   "editor.taskWorkspaceAccess.checking": "Verbindung zum Aufgabenarbeitsbereich wird hergestellt…",
   "editor.taskWorkspaceAccess.checkingDescription":
     "Keiko prüft, ob dieser Browser auf den lokalen Arbeitsbereich zugreifen kann.",
@@ -86,6 +88,7 @@ export const DE_MESSAGES = {
   "rail.quality": "Quality Intelligence",
   "rail.promptEnhancer": "Prompt Enhancer",
   "rail.coding": "Coding Workbench",
+  "rail.waitingWorkbench": "Zur ausstehenden Workbench-Entscheidung",
   "rail.localKnowledge": "Knowledge Pods",
   "rail.localKnowledge.processing": "{label}, wird eingelesen",
   "rail.editor": "Editor",

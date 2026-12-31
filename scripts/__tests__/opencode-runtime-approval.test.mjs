@@ -1374,6 +1374,12 @@ describe("Windows candidate journey failure evidence", () => {
     ["nothing is missing", "journey-failed", [STARTED, ENDED], true],
     ["the worker was stopped at its deadline", "worker-deadline", [STARTED, ENDED], false],
     ["the worker failed on its own", "worker-failed", [STARTED, ENDED], false],
+    [
+      "the runtime did not finish shutting down",
+      "journey-failed",
+      [STARTED, { ...ENDED, runtimeShutdown: "faulted" }],
+      false,
+    ],
     ["the cleanup faulted", "journey-failed", [STARTED, { ...ENDED, cleanup: "faulted" }], false],
     ["the shutdown only started", "journey-failed", [STARTED], false],
     ["the shutdown has no start", "journey-failed", [ENDED, ENDED], false],

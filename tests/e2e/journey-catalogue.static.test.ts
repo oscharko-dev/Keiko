@@ -72,6 +72,32 @@ describe("journey catalogue (#4857)", () => {
       expect(Number.isInteger(issue) && issue > 0).toBe(true);
   });
 
+  it("requires a Tier 1 title for every additional non-gap journey", () => {
+    const missing = catalogue.journeys
+      .filter((journey) => journey.status !== "gap")
+      .filter((journey) => !journey.cases.some(({ title }) => title.includes("@smoke")))
+      .map((journey) => journey.id);
+    // Keep this inventory in step with the dedicated environments in docs/qa/release-lab.md.
+    expect(missing).toEqual(["J17", "J19", "J24", "J31", "J39"]);
+  });
+
+  it("binds first setup, activation, recovery and resend to an installed smoke case", () => {
+    const file = "model-lifetime-4905.spec.ts";
+    const source = readFileSync(join(E2E_ROOT, file), "utf8");
+    const title = testTitles(file).find((candidate) => candidate.includes("@smoke"));
+    expect(title).toBeDefined();
+    for (const id of ["J02", "J03", "J04", "J06"]) {
+      expect(catalogue.journeys.find((journey) => journey.id === id)?.cases).toContainEqual({
+        spec: file,
+        title,
+      });
+    }
+    expect(source).toContain("artifact?.bin");
+    expect(source).toContain("artifact?.installDir");
+    expect(source).not.toContain("|| artifactUnderTest() !== undefined");
+    expect(source).toContain('getByRole("alert")');
+  });
+
   it("binds the installed verification proof to a host without containers", () => {
     const journey = catalogue.journeys.find(({ id }) => id === "J39");
     expect(journey?.cases).toEqual([

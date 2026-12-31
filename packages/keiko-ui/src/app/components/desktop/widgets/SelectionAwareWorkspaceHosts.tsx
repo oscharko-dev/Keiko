@@ -2105,8 +2105,7 @@ function editorSessionBaseProps(
 // The server may answer with another spelling of the same folder (/var is /private/var on macOS), so
 // the window also stores the root it asked for: the selection belongs to that request, whatever its
 // canonical spelling. Windows saved without it fall back to comparing the spellings.
-function ownsFilesSelection(cfg: Record<string, unknown>, root: string | undefined): boolean {
-  if (root === undefined) return false;
+function ownsFilesSelection(cfg: Record<string, unknown>, root: string): boolean {
   const resolvedRoot = str(cfg, "resolvedRoot");
   const configuredRoot = str(cfg, "root");
   if ((resolvedRoot ?? configuredRoot) === root || str(cfg, "selectionRoot") === root) return true;
@@ -2172,14 +2171,11 @@ function useFilesSelection(
   readonly initialDirectoryPath?: string | undefined;
 } {
   const resolvedRoot = str(cfg, "resolvedRoot");
-  const replaced = !ownsFilesSelection(cfg, root);
+  const replaced = root !== undefined && !ownsFilesSelection(cfg, root);
   const activeFilePath = str(cfg, "activeFilePath");
   const initialDirectoryPath = str(cfg, "activeDirectoryPath");
-  // Without a root there is nothing the selection could have been replaced by.
   const discarded =
-    root !== undefined &&
-    replaced &&
-    (activeFilePath !== undefined || initialDirectoryPath !== undefined);
+    replaced && (activeFilePath !== undefined || initialDirectoryPath !== undefined);
   useReplacedSelectionReport(root, discarded, accessible, workspace);
   return replaced ? {} : { resolvedRoot, activeFilePath, initialDirectoryPath };
 }

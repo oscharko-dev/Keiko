@@ -77,6 +77,8 @@ interface Offset {
 interface Verification {
   readonly page: number;
   readonly anchors: readonly string[];
+  /** Continue a run of tied timestamps across the per-call read budget. */
+  readonly overlapSince?: number | "unknown";
 }
 
 /** The cursor names the main list position. The server also remembers an interrupted pass. */
@@ -360,10 +362,64 @@ function runsOnRecent(page: ListPage, base: Base): boolean {
 }
 
 /**
- * Resume a long closing check. New activity sorts ahead of an unchanged row, so once
- * we reach a row from the checked prefix we can pick up where we left off. Retain one
- * marker per page for at most a call's worth of pages, never the source rows.
+ * A saved row proves that newer updates sorted ahead of it. Other updates in its
+ * second can still follow it, even on another page. Check through that second
+ * before skipping the rest of the verified prefix. Keep only a bounded set of
+ * page markers and the time boundary if the tie itself spans several calls.
  */
+function overlapStart(list: ListPage, anchors: readonly string[]): Verification["overlapSince"] {
+  for (const row of list.rows) {
+    const pull = listedPull(row);
+    if (pull !== undefined && anchors.includes(canonicalise(pull)))
+      return pull.updatedAt ?? "unknown";
+  }
+  return undefined;
+}
+
+function keepAnchor(
+  anchors: readonly string[],
+  page: number,
+  last?: GitHubListedPull,
+): readonly string[] {
+  return last !== undefined && page <= GITHUB_AUDIT_WINDOW_READS_PER_CALL
+    ? [...anchors, canonicalise(last)]
+    : anchors;
+}
+
+function pastOverlap(last: GitHubListedPull | undefined, since: number | "unknown"): boolean {
+  return since !== "unknown" && last?.updatedAt !== undefined && last.updatedAt < since;
+}
+
+function nextVerification(
+  list: ListPage,
+  current: Verification,
+  resume?: Verification,
+): Verification {
+  const { page, anchors } = current;
+  const last = listedPull(list.rows.at(-1) ?? {});
+  const kept = keepAnchor(anchors, page, last);
+  const following = { page: page + 1, anchors: kept };
+  // Past the verified prefix the tie's boundary travels on, so a later call can tell it continues.
+  if (resume === undefined)
+    return current.overlapSince === undefined
+      ? following
+      : { ...following, overlapSince: current.overlapSince };
+  const since = current.overlapSince ?? overlapStart(list, resume.anchors);
+  if (since === undefined) return following;
+
+  // If the tie itself spans a full read budget, reserve half of the next call
+  // for a fresh front check and half for progress. A paginated list provides no
+  // snapshot guarantee for changes behind pages already checked during that pass.
+  const continuing =
+    resume.overlapSince === since && page >= GITHUB_AUDIT_WINDOW_READS_PER_CALL / 2;
+  if (!pastOverlap(last, since) && !continuing) return { ...following, overlapSince: since };
+  return {
+    page: Math.max(page + 1, resume.page),
+    anchors: [...kept, ...resume.anchors.slice(page)],
+    overlapSince: since,
+  };
+}
+
 async function settle(
   walk: Walk,
   base: Base,
@@ -371,25 +427,15 @@ async function settle(
   resume?: Verification,
   verification?: Verification,
 ): Promise<WindowChunk | Refused> {
-  const { page, anchors } = verification ?? { page: 1, anchors: [] };
+  const current = verification ?? { page: 1, anchors: [] };
   if (overBudget(walk, base.reads))
-    return stopped(walk, { ...at, pass: { kind: "verify", page, anchors } });
-  const list = await base.reads.listPage(page);
+    return stopped(walk, { ...at, pass: { kind: "verify", ...current } });
+  const list = await base.reads.listPage(current.page);
   if ("refused" in list) return list;
   if (movedToFront(list, walk, base)) return front(walk, base, at, "closing");
   if (!runsOnRecent(list, base)) return stopped(walk, undefined);
-  const rows = list.rows.map((row) => canonicalise(listedPull(row)));
-  const last = rows.at(-1);
-  const kept =
-    last !== undefined && page <= GITHUB_AUDIT_WINDOW_READS_PER_CALL ? [...anchors, last] : anchors;
-  if (resume !== undefined && rows.some((row) => resume.anchors.includes(row))) {
-    const next = Math.max(page + 1, resume.page);
-    return settle(walk, base, at, undefined, {
-      page: next,
-      anchors: [...kept, ...resume.anchors.slice(page)],
-    });
-  }
-  return settle(walk, base, at, resume, { page: page + 1, anchors: kept });
+  const next = nextVerification(list, current, resume);
+  return settle(walk, base, at, next.page < (resume?.page ?? 0) ? resume : undefined, next);
 }
 
 /** The window itself from a position; once read out, the front is read again before it is done. */

@@ -23,6 +23,10 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-schema";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
 import { KnowledgeStoreError } from "./errors.js";
 import type { KnowledgeLogEvent, KnowledgeLogSink } from "./knowledge-log.js";
 import {
@@ -804,6 +808,38 @@ describe("openKnowledgeStore — activity log", () => {
     expect(quarantine?.extra).toMatchObject({ reopenState: "reopened" });
     expect(typeof quarantine?.extra?.failureKind).toBe("string");
     expect(quarantine?.errorKind).toBe("read-failed");
+  });
+
+  it("times the first upgrade through the vector index and stays quiet on reopen", () => {
+    const dbPath = join(tmp, "private-store.db");
+    const seed = new DatabaseSync(dbPath);
+    try {
+      for (const migration of KNOWLEDGE_CAPSULE_MIGRATIONS) {
+        if (migration.version >= 36) break;
+        for (const sql of migration.up) seed.exec(sql);
+      }
+      seed.exec("PRAGMA user_version = 35");
+    } finally {
+      seed.close();
+    }
+    const { sink, events } = recordingSink();
+    openKnowledgeStore({ dbPath, logSink: sink }).close();
+    openKnowledgeStore({ dbPath, logSink: sink }).close();
+    const lines = events.filter((event) => event.op === "knowledge.store.migrated");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.durationMs).toBeGreaterThanOrEqual(0);
+    expect(lines[0]?.correlationId).toBeTruthy();
+    expect(JSON.stringify(lines)).not.toContain("private-store");
+    expect(
+      expectActivityLogProof(
+        "knowledge.store.migrated.upgrade",
+        formatActivityLogProofLine(lines[0] ?? {}),
+      ),
+    ).toMatchObject({
+      fromVersion: 35,
+      toVersion: LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION,
+      vectorIndexBuilt: true,
+    });
   });
 
   it("writes nothing when the store opens cleanly", () => {

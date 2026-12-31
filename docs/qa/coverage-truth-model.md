@@ -67,6 +67,36 @@ the same way.
 evaluates anything. No other job measures coverage — the `ui` job used to run the keiko-ui suite a
 second time and judge its own discarded copy; ADR-0158 D4 removed it.
 
+### Measuring product hits from script tests
+
+For a paired check, keep the same checkout, Node, V8 provider and product source
+include list for both runs. Select the corresponding workspace tests in one run and
+the importing script tests in the other. Write their JSON reports to separate scratch
+directories. Use Istanbul's coverage map merge on the two `coverage-final.json` files.
+Compare covered counts per file and metric against the package-only map, checking
+that the source locations and denominators agree. A line reached by both runs counts
+once. Keep probe reports outside the directories used by the gates.
+
+A local Node 26.13.1 and Vitest 4.1.12 sample measured the five workspace tests for
+`macos-url-opener`, `windows-url-opener`, `local-knowledge-file-selection`,
+`npmLaneRuntimeApprovals` and `ripgrepRuntime`. The script sample used
+`loopback-opener-parity.property`, both platform `*-stdin-opener` tests,
+`check-file-type-icons`, `check-publish-manifests`, `customer-shape-ripgrep` and
+`stage-portable-ripgrep`.
+
+| Product file                   | Package lines | Script lines | Union lines | Additional covered functions |
+| ------------------------------ | ------------- | ------------ | ----------- | ---------------------------- |
+| macos-url-opener               | 7/7           | 6/7          | 7/7         | 0                            |
+| windows-url-opener             | 7/7           | 7/7          | 7/7         | 0                            |
+| local-knowledge-file-selection | 16/16         | 16/16        | 16/16       | 0                            |
+| npmLaneRuntimeApprovals        | 12/12         | 12/12        | 12/12       | 0                            |
+| ripgrepRuntime                 | 91/93         | 67/93        | 92/93       | 1                            |
+
+For `ripgrepRuntime.ts`, the union also raises statements from 101/105 to 102/105
+and keeps branches at 116/121. The sample demonstrates an incremental hit on a
+product file outside the script report's include list. A repository-wide estimate
+requires the same comparison across the full inventories.
+
 ## No vitest configuration judges
 
 No `coverage.thresholds` block exists in any vitest configuration, and

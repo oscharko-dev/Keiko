@@ -37,7 +37,12 @@ export function withoutTrailingNonLetters(word: string): string {
 export function sameFactWord(a: string, b: string): boolean {
   if (sameMemoryWord(a, b)) return true;
   if (HAS_DIGIT_RE.test(a) || HAS_DIGIT_RE.test(b)) return false;
-  return sharedPrefixLength(a, b) >= Math.max(MIN_SHARED_STEM, Math.max(a.length, b.length) - 2);
+  const stem = sharedPrefixLength(a, b);
+  return (
+    stem >= MIN_SHARED_STEM &&
+    /^(?:e|en|t|st)$/u.test(a.slice(stem)) &&
+    /^(?:e|en|t|st)$/u.test(b.slice(stem))
+  );
 }
 
 function sharedPrefixLength(a: string, b: string): number {

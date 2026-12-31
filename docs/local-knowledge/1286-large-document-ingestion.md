@@ -61,6 +61,13 @@ dimension instead of collapsing them into the single parser `maxBytes` constant:
 | Large-file preflight threshold                                   | `largeFileThresholdBytes`        | 64 MiB     |
 | Page window size                                                 | `extractionWindowPages`          | 16         |
 
+The bounded indexer charges `maxEmbeddingBatchCount` in planned batches. Within each window it
+counts only passages that need a vector, divides that count by the configured batch size and rounds
+up. A window that reuses all its vectors costs zero. The gateway may send fewer requests after
+deduplicating identical inputs or more requests after splitting a batch at a character or token
+limit. A retry spends the separate `embedRetry.maxRetries` allowance. For example, with a batch size of four, three
+missing passages consume one planned batch even when the gateway splits them across two calls.
+
 `maxWallClockMs` bounds one unit of work: a whole standard-path document, or one page window of
 a progressive document. A large document that keeps finishing windows runs as long as it needs;
 only a window that makes no progress within the bound stops with partial coverage. A fixed bound

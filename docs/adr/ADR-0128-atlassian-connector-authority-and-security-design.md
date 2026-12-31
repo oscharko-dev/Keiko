@@ -1826,6 +1826,17 @@ marked identity, a confirmed difference in description or resolved parent, or a 
 label verified against a different stored link scope identifies other work. For a
 linked request, a version marker verified against the complete unlinked approval
 can establish a distinct original scope even when Jira omits the live link field.
+When two old approvals share a summary and a single historical label, the operator
+can reconcile them in Jira. Check both issue keys against the approved work, the issue
+history, parent and links. Ask the Jira administrator to restore read access to the
+description and labels for the connected account. If an accidental edit removed the
+description, the issue owner can restore the reviewed original from Jira history,
+including the source footer. Keep the historical labels intact. Retry the original
+approval after verifying that exactly one issue matches each item. Keiko reads both
+issues again and returns the existing keys without a create or update. If the history
+cannot establish the original scope or two issues still match, leave the draft paused
+for the project owner. Never copy a marker between issues or guess a blank description.
+
 An explicit null description is blank. Missing evidence cannot establish a difference. Reuse requires
 one issue key and numeric ID across the results. Reusing any match requires the same summary, description and resolved
 parent. Reconciliation applies the writer's trace replacement to the submitted description

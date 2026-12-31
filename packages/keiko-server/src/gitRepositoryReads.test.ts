@@ -180,6 +180,51 @@ describe("GET /api/git/summary", () => {
     expect((result.body as { lastSync?: unknown }).lastSync).toBeDefined();
   });
 
+  function ambiguousTracking(
+    answer: ReturnType<typeof ok>,
+    ref = "team/fork/topic",
+  ): ReturnType<typeof handleGitSummary> {
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok(porcelain(["# branch.head main", `# branch.upstream ${ref}`])))
+      .mockResolvedValueOnce(
+        ok("team\thttps://a.invalid (fetch)\nteam/fork\thttps://b.invalid (fetch)\n"),
+      )
+      .mockResolvedValueOnce(ok(""))
+      .mockResolvedValueOnce(answer);
+    return handleGitSummary(
+      ctx(`/api/git/summary?root=${encodeURIComponent(root)}`),
+      deps(runner, (value) => value),
+    );
+  }
+
+  it("uses the configured remote with a custom fetch refspec", async () => {
+    const ref = "mirror/topic";
+    const answer = [ref, "team/fork", "refs/heads/topic"].join("\0");
+    const result = await ambiguousTracking(ok(`${answer}\n`), ref);
+    expect(result.body).toMatchObject({ upstream: { ref, remote: "team/fork", branch: "topic" } });
+  });
+
+  it.each([
+    ["team/fork", "topic"],
+    ["team", "fork/topic"],
+  ])("reads the configured alias %s for the same tracking name", async (alias, branch) => {
+    const ref = "team/fork/topic";
+    const answer = [ref, alias, `refs/heads/${branch}`].join("\0");
+    const result = await ambiguousTracking(ok(`${answer}\n`));
+    expect(result.body).toMatchObject({ upstream: { ref, remote: alias, branch } });
+  });
+
+  it.each([
+    "team/other\0team\0refs/heads/other\n",
+    "team/fork/topic\0team/fork\0refs/tags/topic\n",
+    "team/fork/topic\0missing\0refs/heads/topic\n",
+  ])("withholds the sync target for inconsistent upstream data %#", async (output) => {
+    const result = await ambiguousTracking(ok(output));
+    expect(result.body).toMatchObject({ available: false });
+  });
+
   it("answers unavailable, not an empty remote list, when the remote read was cut (#4795)", async () => {
     const runner = vi
       .fn<GitProcessRunner>()

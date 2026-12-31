@@ -155,7 +155,11 @@ function memoryUserId(value: string): MemoryUserId {
   return u as MemoryUserId;
 }
 
-function insertAccepted(vault: MemoryVaultStore, body: string): MemoryRecord {
+function insertAccepted(
+  vault: MemoryVaultStore,
+  body: string,
+  evidenceSpan?: string,
+): MemoryRecord {
   const now = Date.now();
   const record: MemoryRecord = {
     id: memoryId(`mem-${Math.random().toString(36).slice(2, 10)}`),
@@ -165,6 +169,7 @@ function insertAccepted(vault: MemoryVaultStore, body: string): MemoryRecord {
     body,
     provenance: {
       sourceKind: "explicit-user-instruction",
+      ...(evidenceSpan === undefined ? {} : { evidenceSpan }),
       capturedAt: now,
       confidence: 0.9,
       sensitivity: "public",
@@ -1503,6 +1508,43 @@ describe("memory embedding egress", () => {
     const request = okAdapter(8);
     expect(await embedMemoryText(depsAt(IN_TENANT, request), EMAIL_BODY)).not.toBeNull();
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([embedAndStoreMemory, refreshMemoryEmbeddingAfterBodyEdit])(
+    "screens the complete statement and evidence on %s",
+    async (store) => {
+      const request = okAdapter(8);
+      const deps = depsAt("https://gateway.example.test/v1", request);
+      const vault = makeVault();
+      const quote = "I use numbered lists.";
+      const clean = insertAccepted(vault, "Prefers lists", quote);
+      await store(deps, vault, clean.id, clean.body);
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({ input: `${clean.body}\n${quote}` }),
+      );
+      const withheld = insertAccepted(vault, "Uses email", EMAIL_BODY);
+      await store(deps, vault, withheld.id, withheld.body);
+      expect(request).toHaveBeenCalledOnce();
+      expect(vault.getEmbedding(withheld.id)).toBeUndefined();
+    },
+  );
+
+  it("embeds the statement with the evidence in the novelty gate", async () => {
+    const request = okAdapter(8);
+    const vault = makeVault();
+    const fact = makeRecord("Prefers tables");
+    const record = {
+      ...fact,
+      provenance: { ...fact.provenance, evidenceSpan: "Show my results as tables." },
+    };
+    await insertSalienceMemoryWithNoveltyGate(
+      makeDeps({ embeddingRequest: request }),
+      vault,
+      record,
+    );
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ input: "Prefers tables\nShow my results as tables." }),
+    );
   });
 
   it("sends an ordinary document to an external provider", async () => {

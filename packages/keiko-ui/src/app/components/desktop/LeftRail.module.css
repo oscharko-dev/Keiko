@@ -76,6 +76,10 @@
   pointer-events: none;
 }
 
+.cmpWaiting.cmpWaiting {
+  color: var(--feedback-warning);
+}
+
 .cmpDescription {
   position: absolute;
   width: 1px;

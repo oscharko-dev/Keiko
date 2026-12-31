@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -173,7 +174,7 @@ function newKey(name) {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "mac-proof-"));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "mac-proof-")));
   work = join(root, "work");
   const origin = join(root, "origin.git");
   execFileSync("git", ["init", "-q", "--bare", origin]);

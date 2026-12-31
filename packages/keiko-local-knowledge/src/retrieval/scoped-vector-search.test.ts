@@ -50,6 +50,8 @@ import { QWEN3_QUERY_INSTRUCTION_TASK } from "./embedding-query-shaping.js";
 import {
   searchVectorsForScope,
   deterministicVector,
+  questionAdapter,
+  seedPod,
   scriptedAdapter,
   seedCapsuleWithVectors,
   type ParsedUnitWithoutDocId,
@@ -2603,6 +2605,136 @@ describe("searchVectorsForScope — citation fields", () => {
     expect(outcome.diagnostics.strategy).toBe("broad");
     expect(outcome.diagnostics.lexicalPartialCoverageCount).toBeGreaterThan(0);
     expect(outcome.references[0]?.citation.documentId).toBe("doc-semantic-target");
+  });
+
+  function loggedSearchStore(): { store: KnowledgeStore; proof: () => Record<string, unknown> } {
+    const events: KnowledgeLogEvent[] = [];
+    const store = openKnowledgeStore({
+      dbPath: ":memory:",
+      logSink: {
+        write: (event): void => {
+          events.push(event);
+        },
+      },
+    });
+    const proof = (): Record<string, unknown> => {
+      const line = events.find((event) => event.op === "search.knowledge-pod.ranked");
+      if (line === undefined) throw new Error("expected a ranked search");
+      return expectActivityLogProof(
+        "search.knowledge-pod.ranked.line",
+        formatActivityLogProofLine(line),
+      );
+    };
+    return { store, proof };
+  }
+
+  it.each([true, false])(
+    "protects the second leg's identifier only while rare (rare=%s)",
+    async (rare) => {
+      const { store, proof } = loggedSearchStore();
+      try {
+        await seedPod(store, "pod-ranked", [
+          { id: "doc-dense", text: "harbour", similarity: 0.99 },
+          { id: "doc-a", text: "rollout plan", similarity: 0.9 },
+          { id: "doc-b", text: "rollout plan ZX-9", similarity: 0.8 },
+          { id: "doc-c", text: "harbour archive", similarity: 0.85 },
+          { id: "doc-d", text: "plan of", similarity: 0.1 },
+          ...Array.from({ length: 3 }, (_, index) => ({
+            id: `background-${String(index)}`,
+            text: `${rare ? "unrelated" : "ZX-9"} background ${String(index)}`,
+            similarity: 0.01,
+          })),
+        ]);
+        // Both rollout passages match the first query. Only the rewrite adds the identifier
+        // to the fourth dense hit. The three background copies put it just over the rarity limit.
+        const result = await searchVectorsForScope(
+          store,
+          questionAdapter("up"),
+          { capsuleIds: ["pod-ranked" as KnowledgeCapsuleId] },
+          "rollout plan",
+          {
+            topK: 5,
+            strategy: "broad",
+            queryTransformer: { rewrite: () => Promise.resolve(["rollout plan ZX-9"]) },
+          },
+        );
+        expect(result.diagnostics.queryVariantCount).toBe(2);
+        expect(proof()).toMatchObject({
+          exactTermPassageCount: rare ? 1 : 4,
+          denseLeaderLiftWithheldCount: rare ? 1 : 0,
+        });
+        const ids = result.references.map((ref) => String(ref.citation.documentId));
+        // Dense rank one would pass the shared rollout document on its way to position two.
+        expect(ids.slice(0, 3)).toEqual(
+          rare ? ["doc-a", "doc-b", "doc-dense"] : ["doc-a", "doc-dense", "doc-b"],
+        );
+      } finally {
+        store.close();
+      }
+    },
+  );
+
+  async function seedWeightScope(store: KnowledgeStore): Promise<{
+    capsuleIds: KnowledgeCapsuleId[];
+    sourceFilter: KnowledgeSourceId[];
+    chunkFilter: string[];
+  }> {
+    const orchard = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-west",
+      sourceId: "src-fruit",
+      documentId: "doc-fruit",
+      text: "orchard harvest",
+    });
+    const lamp = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-east",
+      sourceId: "src-light",
+      documentId: "doc-light",
+      text: "lantern light",
+    });
+    for (let i = 0; i < 7; i += 1) {
+      await seedCapsuleWithVectors(store, {
+        capsuleId: "cap-east",
+        sourceId: "src-spare",
+        documentId: "doc-spare-" + String(i),
+        text: "lantern spare " + String(i),
+        skipCapsule: true,
+        skipSource: i > 0,
+        unitId: "unit-spare-" + String(i),
+        contentHash: String(i).repeat(64),
+      });
+    }
+    return {
+      capsuleIds: [orchard.capsuleId, lamp.capsuleId],
+      sourceFilter: [orchard.sourceId, lamp.sourceId],
+      chunkFilter: [...orchard.chunkIds, ...lamp.chunkIds].map(String),
+    };
+  }
+
+  it.each([
+    ["unfiltered", 1],
+    ["source", 2],
+    ["chunk", 2],
+  ] as const)("pools question term weights over two pods (%s)", async (filter, raised) => {
+    const { store, proof } = loggedSearchStore();
+    try {
+      const { capsuleIds, sourceFilter, chunkFilter } = await seedWeightScope(store);
+      await searchVectorsForScope(
+        store,
+        scriptedAdapter(),
+        { capsuleIds, ...(filter === "source" ? { sourceFilter } : {}) },
+        "orchard lantern",
+        { topK: 5, ...(filter === "chunk" ? { chunkFilter } : {}) },
+      );
+      // Each pod holds just one query word. Only orchard is rare across the whole set.
+      // Either restriction removes seven lanterns and gives both words equal weight.
+      expect(proof()).toMatchObject({
+        admittedPodCount: 2,
+        weighedPassageCount: filter === "unfiltered" ? 9 : 2,
+        weightRaisedPassageCount: raised,
+      });
+    } finally {
+      store.close();
+    }
   });
 
   // #4797 measurement: an exact identifier inside a whole question must keep its passage near the

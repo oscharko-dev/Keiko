@@ -93,6 +93,22 @@ describe("KeikoDiffEditor — file list and selection", () => {
     });
   });
 
+  it("reapplies the host's localized pane names with the selected path", async () => {
+    render(
+      <KeikoDiffEditor
+        {...baseDiffProps()}
+        paneLabels={{ original: "Originalfassung", modified: "Geänderte Fassung" }}
+      />,
+    );
+    await flushMount();
+    expect(captured.diff?.originalOptions).toHaveBeenCalledWith({
+      ariaLabel: "Originalfassung — Diff: keiko://doc/new.ts",
+    });
+    expect(captured.diff?.modifiedOptions).toHaveBeenCalledWith({
+      ariaLabel: "Geänderte Fassung — Diff: keiko://doc/new.ts",
+    });
+  });
+
   it("lists one entry per changed file with its status label", () => {
     render(<KeikoDiffEditor {...baseDiffProps()} />);
     const list = screen.getByTestId("keiko-diff-file-list");

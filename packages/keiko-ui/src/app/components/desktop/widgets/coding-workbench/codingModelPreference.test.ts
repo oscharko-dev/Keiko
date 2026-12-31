@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { CODING_WORKBENCH_RUNTIME_MODEL_ID_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { ApiError, serverApiError } from "@/lib/api-shared-primitives";
 import { fetchCodingModelChoice, saveCodingModelChoice } from "@/lib/api";
 import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 import {
@@ -180,6 +181,55 @@ describe("coding model preference (#4849: kept by the server)", () => {
     expect(savedCodingModel()).toBe("gpt-5.4");
     expect(server.writes).toEqual([]);
     expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBeNull();
+  });
+
+  it("stops migrating a browser choice the server no longer recognizes", async () => {
+    const model = "old-model";
+    window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, model);
+    vi.mocked(saveCodingModelChoice).mockRejectedValueOnce(
+      Object.assign(new ApiError("NOT_FOUND", "Das Modell ist nicht konfiguriert.", 404), {
+        serverMessage: "The model is not configured.",
+      }),
+    );
+
+    await loadSavedCodingModel();
+    expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBeNull();
+    expect(savedCodingModel()).toBeNull();
+    expect(reportClientDiagnostic).toHaveBeenCalledWith(
+      "[keiko] coding workbench model preference migrate failed",
+      expect.objectContaining({ kind: "other", errorKind: "unavailable" }),
+    );
+    expect(JSON.stringify(reportClientDiagnostic.mock.calls)).not.toContain(model);
+
+    resetSavedCodingModelForTests();
+    await loadSavedCodingModel();
+    expect(server.writes).toEqual([]);
+    expect(savedCodingModel()).toBeNull();
+  });
+
+  it("preserves a newer browser choice when migration of the old one is refused", async () => {
+    window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "old-model");
+    vi.mocked(saveCodingModelChoice).mockImplementationOnce(async () => {
+      window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "new-model");
+      throw new ApiError("NOT_FOUND", "The model is not configured.", 404);
+    });
+    await loadSavedCodingModel();
+    expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBe("new-model");
+    expect(savedCodingModel()).toBeNull();
+    await loadSavedCodingModel();
+    expect(server.writes).toEqual(["new-model"]);
+  });
+
+  it.each([
+    new ApiError("INTERNAL", "HTTP 404", 404),
+    serverApiError("NOT_FOUND", "The requested resource was not found.", 404),
+    serverApiError("NOT_FOUND", "The model is not configured.", 503),
+  ])("keeps the browser choice after an inconclusive rejection %s", async (error) => {
+    window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "old-model");
+    vi.mocked(saveCodingModelChoice).mockRejectedValueOnce(error);
+    await loadSavedCodingModel();
+    expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBe("old-model");
+    expect(savedCodingModel()).toBe("old-model");
   });
 
   it("keeps the browser copy as the choice when the server cannot take it yet, and hands it over later", async () => {

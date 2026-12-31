@@ -398,6 +398,33 @@ async function readyReview(
 }
 
 describe("private Chat handoff through Workbench layout reload", () => {
+  it("keeps a regenerated answer free of the first response's notices on reload", async () => {
+    const text = "Later regenerated answer";
+    custody.readSource.mockResolvedValue({
+      messages: [historicalAssistant("Original private Chat reply")],
+      handoffTurn: {
+        claimNotice: "no-jira-create",
+        turnEnd: {
+          reason: "deadline",
+          answer: chatTurnEndAnswerFingerprint(text),
+          completed: [],
+          unconfirmed: [],
+          unsettled: [],
+          notDone: [],
+          moreCount: 0,
+          readCount: 0,
+          refusedCount: 0,
+        },
+      },
+    });
+    const source = { ...HANDOFF_SOURCE, version: 2, turnUserMessageId: "user-1" };
+    const cfg = { taskSeedReference: JSON.stringify(source), taskSeedId: source.id };
+    const view = renderHook(() =>
+      useWindowTaskSeed(cfg, { windowId: "w-1", updateCfg: () => undefined }),
+    );
+    await waitFor(() => expect(view.result.current.seed?.text).toBe(text));
+  });
+
   // #4885: a restored handoff says that the answer was cut, for a regenerated version as well.
   it("restores the note of an answer the model cut at its length limit", async () => {
     const text = "Later regenerated answer";

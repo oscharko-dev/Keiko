@@ -1,7 +1,8 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, win32 } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
+import type { DependencyRegistryResolution } from "@oscharko-dev/keiko-verification";
 import {
   registryAuthorization,
   registryEgress,
@@ -28,6 +29,12 @@ const LOCATION = {
   execPath: "/opt/node/bin/node",
   read: reader({}),
 } as const;
+
+it("returns the verifier's registry decision contract", () => {
+  expectTypeOf(verifierDependencyRegistry).returns.toEqualTypeOf<
+    DependencyRegistryResolution | undefined
+  >();
+});
 
 describe("updateEgress (#4877)", () => {
   it("pins a proxied host to its vetted address unless the administrator acknowledged the proxy", () => {

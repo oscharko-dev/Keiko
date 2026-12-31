@@ -1829,6 +1829,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.recovery-required": "Interrupted",
   "codingWorkbench.runStatus.memoryWait.memory-pressure":
     "Little memory is free. The run starts as soon as there is enough, after one minute at the latest. Closing other apps helps, or cancel.",
+  "codingWorkbench.runStatus.memoryWait.os-memory-pressure":
+    "The operating system reports memory pressure. Keiko will keep checking. Closing other apps can help.",
   "codingWorkbench.runStatus.memoryWait.in-flight-starts":
     "Waiting for other runs to finish starting.",
   "codingWorkbench.runStatus.memoryWait.observation-unavailable":

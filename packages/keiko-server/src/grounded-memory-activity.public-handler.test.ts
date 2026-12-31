@@ -257,6 +257,9 @@ function expectMemoryCounts(event: Record<string, unknown>, answer: GroundedAnsw
     retrievedMemoryCount: context.memories.length,
     profileEntryCount: context.profile?.entries.length ?? 0,
     belowFloorMemoryCount: context.belowFloorCount ?? 0,
+    lexicalPoolCount: context.lexicalEvidence?.poolSize,
+    commonQueryWordCount: context.lexicalEvidence?.commonQueryWords,
+    lexicalFloorDropCount: context.lexicalEvidence?.floorDrops,
   });
 }
 

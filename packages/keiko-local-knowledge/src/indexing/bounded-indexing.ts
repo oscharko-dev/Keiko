@@ -305,8 +305,9 @@ export interface BoundedEmbedDeps extends Pick<EmbedBatchOptions, "logSink" | "l
   readonly storedVector?: StoredVectorReader;
   /** A coarse check used only when no further embedding request is allowed. */
   readonly hasStoredVector?: (chunkId: ChunkId) => boolean;
-  // Called after each successfully embedded batch with the new embedded-chunk cursor and id, so the
-  // caller can advance the durable checkpoint between model calls.
+  // Report progress once per window with persisted or reused vectors. A partial failure can
+  // leave a gap before lastChunkId. Resume selects missing vectors from the start of the
+  // document, so neither the count nor this id is a safe lower bound for the next run.
   readonly onBatch?: (cursor: number, lastChunkId: ChunkId) => void;
 }
 
@@ -344,9 +345,8 @@ function nextBatch(
   return rows as unknown as readonly ChunkOffsetRow[];
 }
 
-// One window fills every in-flight request once the gateway has answered (#4780); before that it
-// is a single request, so a dead gateway is asked once. The window never holds more requests than
-// the resource policy still allows, and memory stays bounded by it.
+// Start with one planned batch, then fill up to the configured concurrency (#4780).
+// The remaining batch allowance limits the number of passages loaded into this window.
 function windowLimit(deps: BoundedEmbedDeps, loop: EmbedLoopState): number {
   const slots = loop.answered ? deps.concurrency : 1;
   const allowed =
@@ -508,7 +508,8 @@ async function embedPreparedBatch(
 ): Promise<boolean> {
   const { reused, missing } = splitOffStoredVectors(batch, deps.storedVector);
   acc.reusedVectorCount += insertRawRows(db, "vectors", reused);
-  // The policy bounds requests, and only the missing passages need one.
+  // Charge planned batches per window before transport packing. Reused vectors are free.
+  // Deduplication can reduce dispatches, while payload splits and retries can add them.
   if (missing.length > 0 && batchPolicyExceeded(deps, loop.batchCount)) {
     appendBatchPolicyError(acc);
     return false;

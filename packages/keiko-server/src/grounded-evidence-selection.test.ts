@@ -490,6 +490,26 @@ describe("selectGroundedCandidateFiles", () => {
 });
 
 describe("selectGroundedEvidenceAtoms", () => {
+  it("leads a score tie with the named frame but keeps stronger hits ahead", () => {
+    const path = "src/handler.ts";
+    const header = atom(path, 0.8, 1, 15);
+    const stronger = atom(path, 0.9, 20);
+    const frame: EvidenceAtom = {
+      ...atom(path, 0.8, 73),
+      provenance: { ...header.provenance, kind: "file-listing", tool: "repo.selectedFile" },
+    };
+    for (const atoms of [
+      [header, frame, stronger],
+      [stronger, frame, header],
+    ]) {
+      expect(selectGroundedEvidenceAtoms(atoms, new Set([path]), "scope")).toEqual([
+        stronger,
+        frame,
+        header,
+      ]);
+    }
+  });
+
   it("orders equal scores the same in every chat over the same files", () => {
     const orders = Array.from({ length: 6 }, (_, chat) => {
       const scopeId = `cs-${String(chat)}`;
@@ -653,6 +673,22 @@ describe("selectGroundedEvidenceAtoms", () => {
 
     expect(selected).toHaveLength(1);
     expect(selected[0]?.provenance.tool).toBe("discovered-symbol-definition");
+  });
+
+  it("retains the semantic warning when an identical range has a stronger literal hit", () => {
+    const literal = atom("src/a.ts", 1, 23);
+    const related: EvidenceAtom = {
+      ...atom("src/a.ts", 0.5, 23, 23, "related"),
+      provenance: { ...literal.provenance, kind: "semantic-search", tool: "repo.semanticSearch" },
+    };
+    const selected = selectGroundedEvidenceAtoms(
+      [related, literal],
+      new Set(["src/a.ts"]),
+      "scope",
+    );
+    expect(selected).toEqual([
+      { ...literal, provenance: { ...literal.provenance, includesSemanticContext: true } },
+    ]);
   });
 
   it("preserves the exact line range returned by semantic retrieval", () => {

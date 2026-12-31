@@ -101,6 +101,12 @@ mode uses the modern Explorer Common Item Dialog (`IFileOpenDialog`,
 `FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR`) with all COM marshalling in an
 embedded C# helper compiled via `Add-Type`, so PowerShell only hosts stdin/stdout.
 
+For #5051 the helpers sample startup before the blocking native call. Windows also samples
+the visibility of the enabled popup of the existing owner during the modal loop. The server
+accepts fixed-length integer samples, discards inconsistent clock readings and projects only
+elapsed milliseconds on the correlated selection event (including cancellation). See the
+[operation notes](../observability/operation-notes.md#native-file-dialog) for the phase boundaries.
+
 Both scripts are deterministic TypeScript constants (`scripts.ts`) — nothing extra to package,
 nothing that can drift from review. The shared runner enforces `shell:false`, `windowsHide`, a
 10-minute interaction timeout with SIGTERM→SIGKILL escalation, stdout/stderr byte caps, and a

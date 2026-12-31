@@ -16,6 +16,7 @@
 import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import { useVoiceTranslate as useTranslate, type I18nTranslate } from "./voice-i18n";
 import { Icons } from "./Icons";
+import { isMemoryInterfaceOffered } from "./windows/interfaceOffer";
 import type {
   RealtimeVoiceController,
   RealtimeVoiceErrorReason,
@@ -168,6 +169,7 @@ function VoiceMemoryActivity({
   readonly memoryActions?: readonly ConversationMemoryActionWire[] | undefined;
 }): ReactNode {
   const t = useTranslate();
+  if (!isMemoryInterfaceOffered()) return null;
   const hasMemoryContext = memoryContextText !== undefined && memoryContextText.trim().length > 0;
   const label = memoryActivityLabel(memoryContextCount, hasMemoryContext, t);
   const candidates = candidateActions(memoryActions);

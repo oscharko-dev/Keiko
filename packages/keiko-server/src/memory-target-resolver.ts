@@ -72,29 +72,25 @@ function tokensMatch(targetTokens: readonly string[], bodyTokens: readonly strin
   if (targetTokens.length === 0) {
     return false;
   }
-  return targetTokens.every((target) =>
-    bodyTokens.some(
-      (body) => body === target || body.startsWith(target) || target.startsWith(body),
-    ),
-  );
+  return targetTokens.every((target) => bodyTokens.some((body) => sameFactWord(target, body)));
 }
 
 // A target names a fact by its statement or, for a learned fact, by the person's words it rests on
 // (#4205 build step 1).
 function matchesTarget(target: string, record: MemoryRecord): boolean {
   const tags = personMemoryTags(record.tags).join(" ");
-  const evidence = record.provenance.evidenceSpan?.trim() ?? "";
-  const texts = evidence.length === 0 ? [record.body] : [record.body, evidence];
-  return texts.some((text) => matchesText(target, `${text} ${tags}`));
+  return matchesText(target, `${record.body} ${tags}`);
+}
+
+function matchesEvidence(target: string, record: MemoryRecord): boolean {
+  const evidence = record.provenance.evidenceSpan;
+  return evidence !== undefined && matchesText(target, evidence);
 }
 
 function matchesText(target: string, haystack: string): boolean {
   const normalizedTarget = normalizePhrase(target);
   const normalizedHaystack = normalizePhrase(haystack);
-  if (
-    normalizedTarget.length > 0 &&
-    (normalizedHaystack.includes(normalizedTarget) || normalizedTarget.includes(normalizedHaystack))
-  ) {
+  if (normalizedTarget.length > 0 && normalizedTarget === normalizedHaystack) {
     return true;
   }
   return tokensMatch(tokenize(target), tokenize(haystack));
@@ -108,12 +104,12 @@ export function resolveMemoryTargetRecords(
   target: string,
   scope: Parameters<CaptureMemoryResolver>[1],
 ): readonly MemoryRecord[] {
-  return vault
-    .listMemoriesByScope(scope, {
-      status: TARGETABLE_STATUSES,
-      includeExpired: true,
-    })
-    .filter((record) => matchesTarget(target, record));
+  const records = vault.listMemoriesByScope(scope, {
+    status: TARGETABLE_STATUSES,
+    includeExpired: true,
+  });
+  const direct = records.filter((record) => matchesTarget(target, record));
+  return direct.length > 0 ? direct : records.filter((record) => matchesEvidence(target, record));
 }
 
 export function createMemoryTargetResolver(vault: MemoryVaultStore): CaptureMemoryResolver {
@@ -175,11 +171,15 @@ function leftByLastTurn(
 
 /** Whether a named Forget target names this record: every target word is a word of the fact. */
 export function forgetTargetNamesRecord(target: string, record: MemoryRecord): boolean {
-  return namesRecord(target, record);
+  return namesRecord(target, record) || namesText(target, memoryWordsText(record));
 }
 
 function namesRecord(target: string, record: MemoryRecord): boolean {
-  const body = tokenize(`${memoryWordsText(record)} ${personMemoryTags(record.tags).join(" ")}`);
+  return namesText(target, `${record.body} ${personMemoryTags(record.tags).join(" ")}`);
+}
+
+function namesText(target: string, text: string): boolean {
+  const body = tokenize(text);
   const words = tokenize(target);
   return (
     words.length > 0 &&
@@ -262,6 +262,12 @@ function collapseLineages(
   return matches.filter((record) => !replacedByNewerMatch(record));
 }
 
+function namedRecords(records: readonly MemoryRecord[], target: string): readonly MemoryRecord[] {
+  const direct = records.filter((record) => namesRecord(target, record));
+  if (direct.length > 0) return direct;
+  return records.filter((record) => forgetTargetNamesRecord(target, record));
+}
+
 // Searches every scope of the conversation, because the learner chose the scope and the person
 // does not name it. Authorization stays with the one forget implementation that acts on the result.
 export function createMemoryForgetResolver(
@@ -272,7 +278,7 @@ export function createMemoryForgetResolver(
     const records = recordsInScopes(vault, context.scopes);
     const matches = isMemoryForgetReference(target)
       ? referredRecords(vault, records, context)
-      : records.filter((record) => namesRecord(target, record));
+      : namedRecords(records, target);
     return collapseLineages(vault, matches).map((record) => record.id);
   };
 }

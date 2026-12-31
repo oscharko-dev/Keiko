@@ -2591,6 +2591,27 @@ async function consumeCapsuleIndexingEvents(
   return terminal;
 }
 
+// Scope the wait to this Pod's indexing requests. Answering and capability checks share the
+// provider but cannot make the row say that indexing is waiting for it.
+function indexingAdapter(
+  capsuleId: KnowledgeCapsuleId,
+  adapter: OpenAIEmbeddingAdapter,
+): OpenAIEmbeddingAdapter {
+  const { requestBatch } = adapter;
+  const track = <T>(send: () => Promise<T>): Promise<T> =>
+    localKnowledgeIndexingRegistry.duringEmbedding(capsuleId, send);
+  return {
+    ...adapter,
+    request: (request) => track(() => adapter.request(request)),
+    ...(requestBatch === undefined
+      ? {}
+      : {
+          requestBatch: (request: OpenAIEmbeddingBatchRequest) =>
+            track(() => requestBatch(request)),
+        }),
+  };
+}
+
 async function runCapsuleIndexingJob(
   deps: UiHandlerDeps,
   store: ReturnType<typeof openKnowledgeStore>,
@@ -2599,7 +2620,10 @@ async function runCapsuleIndexingJob(
 ): Promise<IndexingTerminal | undefined> {
   const provider = options.provider;
   canonicalizeCapsuleSourceRoots(store, capsule, undefined);
-  const adapter = localKnowledgeEmbeddingAdapterForProvider(deps, provider);
+  const adapter = indexingAdapter(
+    capsule.id,
+    localKnowledgeEmbeddingAdapterForProvider(deps, provider),
+  );
   const embeddingPreflightCacheScope = embeddingPreflightCacheScopeForProvider(deps, provider);
   const sourceSelection = resolveIndexingSourceSelection(store, capsule, options);
   if (!sourceSelection.shouldRun) {

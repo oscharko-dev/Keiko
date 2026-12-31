@@ -19,7 +19,7 @@ function asset(name: string, id: number): GitHubAsset {
   };
 }
 
-const LEGACY_ARCHIVES = [
+const CURRENT_ARCHIVES = [
   "keiko-windows-x64.zip",
   "keiko-macos-arm64.zip",
   "keiko-macos-x64.zip",
@@ -192,18 +192,18 @@ describe("portable fetch retry policy", () => {
 });
 
 describe("portable release archive-set compatibility", () => {
-  it("accepts historic three-target releases and the current four-target release", () => {
-    const legacy = LEGACY_ARCHIVES.map(asset);
-    const current = [asset("keiko-linux-x64.zip", 4), ...legacy];
+  it("accepts current three-target releases and historical four-target releases", () => {
+    const current = CURRENT_ARCHIVES.map(asset);
+    const legacy = [asset("keiko-linux-x64.zip", 4), ...current];
 
     expect(firstClassArchiveSetComplete(legacy)).toBe(true);
     expect(firstClassArchiveSetComplete(current)).toBe(true);
   });
 
   it("rejects partial, duplicated, and unknown portable archive sets", () => {
-    const partial = LEGACY_ARCHIVES.slice(1).map(asset);
-    const duplicated = [...LEGACY_ARCHIVES, LEGACY_ARCHIVES[0]].map(asset);
-    const unknown = [...LEGACY_ARCHIVES, "keiko-freebsd-x64.zip"].map(asset);
+    const partial = CURRENT_ARCHIVES.slice(1).map(asset);
+    const duplicated = [...CURRENT_ARCHIVES, CURRENT_ARCHIVES[0]].map(asset);
+    const unknown = [...CURRENT_ARCHIVES, "keiko-freebsd-x64.zip"].map(asset);
 
     expect(firstClassArchiveSetComplete([])).toBe(false);
     expect(firstClassArchiveSetComplete(partial)).toBe(false);

@@ -12,13 +12,14 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
+import { detectWorkspaceAt, type WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { scriptTableDigest } from "./detect.js";
 import { runVerification } from "./orchestrator.js";
 import { DEFAULT_VERIFICATION_LIMITS, type VerificationPlan } from "./types.js";
@@ -97,6 +98,26 @@ darwin("a bound script step through the production macOS sandbox", () => {
     ).toBe(true);
     const lines = readFileSync(join(workspace.root, "out.txt"), "utf8").trim().split("\n");
     expect(lines).toEqual(["pre", "test", workspace.root, workspace.root]);
+  });
+
+  it("runs a linked checkout's local launcher from a versioned package store", async () => {
+    const scripts = { test: 'linked-tool "$npm_lifecycle_event" && pwd >> out.txt' };
+    const ws = fixture(scripts);
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), "keiko-bound-links-")));
+    roots.push(parent);
+    const alias = join(parent, "linked checkout");
+    symlinkSync(ws.root, alias);
+    const store = join(alias, "node_modules", ".pnpm", "demo@1.0.0", "node_modules", "demo");
+    mkdirSync(store, { recursive: true });
+    writeFileSync(join(store, "cli"), '#!/bin/sh\necho "$1" > out.txt\n', { mode: 0o755 });
+    symlinkSync(
+      "../.pnpm/demo@1.0.0/node_modules/demo/cli",
+      join(alias, "node_modules/.bin/linked-tool"),
+    );
+    const workspace = detectWorkspaceAt(alias);
+    const report = await runTest(workspace, scripts);
+    expect(report.results[0]?.status).toBe("passed");
+    expect(readFileSync(join(ws.root, "out.txt"), "utf8")).toBe(`test\n${ws.root}\n`);
   });
 
   it("reports the exit code of a failing script and runs nothing after it", async () => {

@@ -841,6 +841,12 @@ function launch(
   };
 }
 
+function fixtureFetch(launched: Launched): typeof globalThis.fetch {
+  return routeReportingFetch(launched.child, {
+    secrets: openCodeFixtureSecrets(launched.password, GATEWAY_CAPABILITY, FACADE_CAPABILITY),
+  });
+}
+
 async function childEndpoint(
   child: ChildProcessByStdio<null, Readable, Readable>,
 ): Promise<string> {
@@ -938,9 +944,7 @@ async function withRun(
     mcp,
   );
   try {
-    const request = routeReportingFetch(launched.child, {
-      secrets: openCodeFixtureSecrets(launched.password, GATEWAY_CAPABILITY, FACADE_CAPABILITY),
-    });
+    const request = fixtureFetch(launched);
     const endpoint = await childEndpoint(launched.child);
     const client = createOpenCodeV2HttpClient({
       endpoint,
@@ -7165,8 +7169,13 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
       { ...PRODUCTION_LAUNCH, mode: "autonomous-delivery" },
     );
     try {
+      const request = fixtureFetch(launched);
       const endpoint = await childEndpoint(launched.child);
-      const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
+      const client = createOpenCodeV2HttpClient({
+        endpoint,
+        password: launched.password,
+        fetch: request,
+      });
       await assertRealBinaryOpenCodeIdentity(client);
       expect(
         (await client.sessions()).some((session) => session.id === successor.turn.sessionId),
@@ -8047,8 +8056,13 @@ async function withLabRun(
     modelAlias,
   );
   try {
+    const request = fixtureFetch(launched);
     const endpoint = await childEndpoint(launched.child);
-    const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
+    const client = createOpenCodeV2HttpClient({
+      endpoint,
+      password: launched.password,
+      fetch: request,
+    });
     await assertRealBinaryOpenCodeIdentity(client);
     await body(Object.assign(run, { gateway, client }), links);
   } finally {

@@ -6,12 +6,14 @@
 // language. Prompts, error messages and SQL are not matcher data and are not read.
 //
 // The probe words are the guard's own instrument, not a rule of the product: a file whose matchers
-// name two or more of them reads a language. Linear in the source size; no backtracking pattern.
+// name two or more of them reads a language. The TypeScript parser separates literals from comments.
 // Its limit: a list of content words only ("memory", "user") holds no probe word and is left to
 // review, since syntax cannot tell it from a closed vocabulary such as ["new", "same", "update"].
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
+import ts from "typescript";
+import { compareStrings } from "./compare-strings.mjs";
 
 // Very common function words of German, English, French, Spanish and Italian.
 const PROBE_WORDS = new Set(
@@ -49,85 +51,108 @@ export const WORD_RULE_ALLOWLIST = new Map([
   ],
 ]);
 
-const REGEX_LITERAL_RE = /(?<![\w)\]"'`])\/((?:[^/\\\n]|\\.)+)\/[dgimsuyv]*/gu;
-const ARRAY_START_RE = /[=(,:]\s*\[/gu;
-const MAX_ARRAY_CHARS = 20_000;
-const QUOTED_RE = /"([^"\\\n]*)"|String\.raw`([^`]*)`/gu;
-const SPLIT_TEMPLATE_RE = /`([^`$]*)`\s*(?:\.trim\(\)\s*)?\.split\(/gu;
-const SPLIT_STRING_RE = /"([^"\\\n]*)"\s*\.split\(/gu;
-// Words, or a pattern of words: letters with regular-expression syntax, never a kebab-case or
-// numbered identifier of a closed vocabulary.
 const WORDS_ONLY_RE = /^[\p{L}' ()?:[\]{}|\\s+*.^$]+$/u;
 const NON_LETTERS_RE = /[^\p{L}]+/u;
-const LINE_COMMENT_RE = /^[ \t]*\/\/[^\n]*$/gmu;
-const BLOCK_COMMENT_RE = /\/\*[\s\S]*?\*\//gu;
 
-// The text of each array literal, found by depth with strings and templates skipped, so a pattern
-// holding a character class ("e[nmrs]") stays inside its array.
-function arrayBodies(code) {
-  const bodies = [];
-  for (const start of code.matchAll(ARRAY_START_RE)) {
-    const open = start.index + start[0].length - 1;
-    const end = closingBracket(code, open);
-    if (end !== -1) bodies.push(code.slice(open + 1, end));
+function concatParts(node) {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+  if (node.expression.name.text === "concat")
+    return [node.expression.expression, ...node.arguments];
+}
+
+function literalText(node) {
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node))
+    return literalText(node.expression);
+  if (
+    ts.isTaggedTemplateExpression(node) &&
+    ts.isNoSubstitutionTemplateLiteral(node.template) &&
+    node.tag.getText() === "String.raw"
+  ) {
+    return node.template.rawText;
   }
-  return bodies;
+  return joinedText(node);
 }
 
-const QUOTES = new Set(['"', "'", "`"]);
-const BRACKET_DEPTH = new Map([
-  ["[", 1],
-  ["]", -1],
-]);
-
-// The scan state after one character: the open quote ("" outside a string) and whether the next
-// character is escaped.
-function scanStep(state, character) {
-  if (state.escaped) return { quote: state.quote, escaped: false };
-  if (state.quote === "") return { quote: QUOTES.has(character) ? character : "", escaped: false };
-  if (character === "\\") return { quote: state.quote, escaped: true };
-  return { quote: character === state.quote ? "" : state.quote, escaped: false };
+function joinedText(node) {
+  const parts =
+    ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken
+      ? [node.left, node.right]
+      : concatParts(node);
+  const items = parts?.map(literalText);
+  if (items?.every((item) => item !== undefined)) return items.join("");
+  return undefined;
 }
 
-function closingBracket(code, open) {
-  let depth = 0;
-  let state = { quote: "", escaped: false };
-  const limit = Math.min(code.length, open + MAX_ARRAY_CHARS);
-  for (let index = open; index < limit; index += 1) {
-    const character = code[index];
-    const inCode = state.quote === "";
-    state = scanStep(state, character);
-    if (!inCode || state.quote !== "") continue;
-    depth += BRACKET_DEPTH.get(character) ?? 0;
-    if (character === "]" && depth === 0) return index;
+function listItems(node) {
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node))
+    return listItems(node.expression);
+  if (ts.isArrayLiteralExpression(node)) return node.elements;
+  const parts = concatParts(node);
+  if (!parts || literalText(parts[0]) !== undefined) return [];
+  return parts.flatMap((part) => {
+    const nested = listItems(part);
+    return nested.length ? nested : [part];
+  });
+}
+
+function mapKeys(node, entries) {
+  if (!ts.isNewExpression(node) || node.expression.getText() !== "Map") return [];
+  const keys = [];
+  for (const pair of node.arguments?.flatMap(listItems) ?? []) {
+    entries.add(ts.skipOuterExpressions(pair));
+    const key = listItems(pair)[0];
+    const word = key && literalText(key);
+    if (word && WORDS_ONLY_RE.test(word)) keys.push(word);
   }
-  return -1;
+  return keys;
 }
 
-function matcherData(source) {
-  const code = source.replace(BLOCK_COMMENT_RE, "").replace(LINE_COMMENT_RE, "");
+function splitText(node) {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+  if (node.expression.name.text !== "split") return;
+  const input = node.expression.expression;
+  if (
+    ts.isCallExpression(input) &&
+    ts.isPropertyAccessExpression(input.expression) &&
+    input.expression.name.text === "trim"
+  )
+    return literalText(input.expression.expression);
+  return literalText(input);
+}
+
+function matcherData(source, file) {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const pieces = [];
-  for (const match of code.matchAll(REGEX_LITERAL_RE)) pieces.push(match[1]);
-  for (const body of arrayBodies(code)) {
-    const items = [...body.matchAll(QUOTED_RE)].map((item) => item[1] ?? item[2] ?? "");
+  // A map entry pairs a key with arbitrary data. Its value may be display text.
+  const entries = new WeakSet();
+  function visit(node) {
+    if (ts.isRegularExpressionLiteral(node))
+      pieces.push(node.text.slice(1, node.text.lastIndexOf("/")));
+    const split = splitText(node);
+    if (split !== undefined) pieces.push(split);
+    const items = (entries.has(node) ? [] : listItems(node))
+      .map(literalText)
+      .filter((item) => item !== undefined);
     if (items.length >= 2 && items.every((item) => WORDS_ONLY_RE.test(item))) {
       pieces.push(items.join(" "));
     }
+    pieces.push(...mapKeys(node, entries));
+    ts.forEachChild(node, visit);
   }
-  for (const match of code.matchAll(SPLIT_TEMPLATE_RE)) pieces.push(match[1]);
-  for (const match of code.matchAll(SPLIT_STRING_RE)) pieces.push(match[1]);
+  visit(tree);
   return pieces;
 }
 
 /** The probe words a source's matcher data names, sorted. */
-export function wordsReadBy(source) {
+export function wordsReadBy(source, file = "guard.ts") {
   const found = new Set();
-  for (const piece of matcherData(source)) {
+  for (const piece of matcherData(source, file)) {
     for (const word of piece.toLowerCase().split(NON_LETTERS_RE)) {
       if (PROBE_WORDS.has(word)) found.add(word);
     }
   }
-  return [...found].sort((a, b) => a.localeCompare(b));
+  return [...found].sort(compareStrings);
 }
 
 export function readsLanguage(source) {
@@ -137,11 +162,14 @@ export function readsLanguage(source) {
 function sourceFiles(directory, accept) {
   return readdirSync(directory, { recursive: true })
     .map(String)
-    .filter((name) => name.endsWith(".ts") && !name.includes(".test.") && accept(name))
+    .filter(
+      (name) =>
+        /\.tsx?$/u.test(name) && !name.includes(".test.") && accept(name.replaceAll("\\", "/")),
+    )
     .map((name) => join(directory, name));
 }
 
-/** Every MemoriaViva source file: the memory packages, the server's memory modules, the contracts. */
+/** Memory packages and their server, contract, CLI, security and UI surfaces. */
 export function memoriaVivaSourceFiles(repoRoot) {
   const packages = join(repoRoot, "packages");
   const files = [];
@@ -151,19 +179,22 @@ export function memoriaVivaSourceFiles(repoRoot) {
     }
   }
   files.push(
+    join(packages, "keiko-cli", "src", "memory.ts"),
+    ...sourceFiles(
+      join(packages, "keiko-ui", "src"),
+      (name) => name.startsWith("app/memoriaviva/") || /(?:^|\/)(?:use)?memory[^/]*$/iu.test(name),
+    ),
     join(packages, "keiko-security", "src", "rule-override-request.ts"),
     ...sourceFiles(join(packages, "keiko-server", "src"), (name) => /^memory-[^/]*$/u.test(name)),
     ...sourceFiles(join(packages, "keiko-contracts", "src"), (name) => /^memory[^/]*$/u.test(name)),
   );
-  return files
-    .map((file) => relative(repoRoot, file).replaceAll("\\", "/"))
-    .sort((a, b) => a.localeCompare(b));
+  return files.map((file) => relative(repoRoot, file).replaceAll("\\", "/")).sort(compareStrings);
 }
 
 /** The files outside the allowlist whose matchers read a language, each with the words found. */
 export function wordRuleFindings(repoRoot) {
   return memoriaVivaSourceFiles(repoRoot)
     .filter((file) => !WORD_RULE_ALLOWLIST.has(file))
-    .map((file) => ({ file, words: wordsReadBy(readFileSync(join(repoRoot, file), "utf8")) }))
+    .map((file) => ({ file, words: wordsReadBy(readFileSync(join(repoRoot, file), "utf8"), file) }))
     .filter((finding) => finding.words.length >= MIN_PROBE_WORDS);
 }

@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { artifactUnderTest } from "./support/artifact-under-test.js";
+import { artifactUnderTest, assertArtifactShell } from "./support/artifact-under-test.js";
 import { E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
 import { HERMETIC_OUTBOUND_ENV } from "./support/dev-server-env.js";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "./support/file-history-2531.js";
@@ -45,9 +45,10 @@ async function start(
   args: readonly string[],
   env: Record<string, string>,
   readyUrl: string,
+  cwd = ROOT,
 ): Promise<ChildProcess> {
   const child = spawn(process.execPath, args, {
-    cwd: ROOT,
+    cwd,
     env: { ...process.env, ...HERMETIC_OUTBOUND_ENV, ...env },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -98,9 +99,9 @@ test("connect, activate, stop and send again, and stay active after a restart @s
   page,
   browserName,
 }) => {
-  // What is proven here is the server's memory, so one engine is enough; the release lab drives an
-  // installed artifact through its own restart cases.
-  test.skip(browserName !== "chromium" || artifactUnderTest() !== undefined);
+  // The restart belongs to this test's private instance, including in the installed lab.
+  test.skip(browserName !== "chromium");
+  const artifact = artifactUnderTest();
   const state = realpathSync(mkdtempSync(join(tmpdir(), "keiko-e2e-lifetime-")));
   const project = join(state, "project");
   mkdirSync(project);
@@ -108,7 +109,7 @@ test("connect, activate, stop and send again, and stay active after a restart @s
   const port = await freePort();
   const origin = `http://127.0.0.1:${String(port)}`;
   const keikoArgs = [
-    "tests/e2e/support/keiko-from-packages.mjs",
+    artifact?.bin ?? "tests/e2e/support/keiko-from-packages.mjs",
     "ui",
     "--port",
     String(port),
@@ -125,6 +126,16 @@ test("connect, activate, stop and send again, and stay active after a restart @s
     KEIKO_UI_DATA_DIR: join(state, "keiko"),
     KEIKO_MEMORY_DIR: join(state, "keiko", "memory"),
   };
+  const startInstance = async (): Promise<ChildProcess> => {
+    const child = await start(keikoArgs, keikoEnv, origin, artifact?.installDir);
+    try {
+      await assertArtifactShell(page.request, origin);
+      return child;
+    } catch (error) {
+      await stop(child);
+      throw error;
+    }
+  };
   let model: ChildProcess | undefined;
   let keiko: ChildProcess | undefined;
   try {
@@ -133,12 +144,17 @@ test("connect, activate, stop and send again, and stay active after a restart @s
       { KEIKO_E2E_MODEL_PORT: String(modelPort) },
       `http://127.0.0.1:${String(modelPort)}/healthz`,
     );
-    keiko = await start(keikoArgs, keikoEnv, origin);
+    keiko = await startInstance();
 
     // First start: the setup dialog is there; its result stays until Continue, which reloads.
     await pair(page, origin);
     await page.goto(origin);
     const dialog = page.getByRole("dialog");
+    await expect(dialog).toHaveAccessibleName("Connect Keiko to your internal LLMs");
+    await expect(dialog).toHaveAccessibleDescription(/gateway URL and API token/u);
+    // The empty announcers are always there; an alert that says something is the fault.
+    await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
+    await expect(page.locator(".gw-error:visible")).toHaveCount(0);
     await dialog.getByLabel(/base url/i).fill(`http://127.0.0.1:${String(modelPort)}/v1`);
     await dialog.getByLabel(/api token/i).fill("e2e-token");
     await dialog.getByLabel(/deployment names/i).fill(E2E_CHAT_MODEL_ID);
@@ -222,7 +238,7 @@ test("connect, activate, stop and send again, and stay active after a restart @s
 
     // Restart: same state, no new setup and no new activation.
     await stop(keiko);
-    keiko = await start(keikoArgs, keikoEnv, origin);
+    keiko = await startInstance();
     await pair(page, origin);
     await page.goto(origin);
     await message.fill("And after the restart?");

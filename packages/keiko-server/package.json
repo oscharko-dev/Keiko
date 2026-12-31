@@ -85,7 +85,7 @@
     "@sigstore/verify": "^4.1.4",
     "smol-toml": "^1.9.1",
     "typescript": "~6.0.3",
-    "ws": "^8.21.0",
+    "ws": "^8.23.4",
     "yauzl": "^3.4.0"
   },
   "private": true

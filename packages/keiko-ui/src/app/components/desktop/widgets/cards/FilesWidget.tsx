@@ -68,7 +68,7 @@ import { correlationIdOf } from "@/lib/client-error-summary";
 import { isFailedGitRead, isGitReadTimeout } from "@/lib/http";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportFilesScopeDecision } from "@/lib/client-diagnostics";
-import { useFilesNavigation } from "./useFilesNavigation";
+import { restoredDirectory, useFilesNavigation } from "./useFilesNavigation";
 import {
   GIT_REPOSITORY_STATE_INVALIDATED_EVENT,
   gitRepositoryStateInvalidationRoots,
@@ -1043,6 +1043,29 @@ function diffLineRecords(diff: string): readonly { readonly key: string; readonl
   });
 }
 
+interface SavedFilesSelection {
+  readonly root: string;
+  readonly directory: string | null;
+  readonly file: string | null;
+}
+
+// A fallback project is chosen asynchronously. Keep the saved paths private until its first
+// tree response confirms the same canonical folder, even when the requested path is an alias.
+function savedFallbackSelection(
+  configuredRoot: string | null,
+  resolvedRoot: string | undefined,
+  file: string | undefined,
+  directory: string | undefined,
+): SavedFilesSelection | null {
+  if (configuredRoot !== null || !resolvedRoot || (file === undefined && directory === undefined))
+    return null;
+  return {
+    root: resolvedRoot,
+    directory: restoredDirectory(resolvedRoot, directory),
+    file: file ?? null,
+  };
+}
+
 function configuredFilesRoot(root: string | undefined): string | null {
   const trimmed = root?.trim();
   return trimmed !== undefined && trimmed.length > 0 ? trimmed : null;
@@ -1172,6 +1195,9 @@ export function FilesWidget({
   const t = useTranslate();
   const tGit = useFilesWidgetTranslate();
   const configuredRoot = configuredFilesRoot(root);
+  const startingSelection = useRef(
+    savedFallbackSelection(configuredRoot, hostResolvedRoot, activeFilePath, initialDirectoryPath),
+  );
   const [fallbackRoot, setFallbackRoot] = useState<string | null>(null);
   const apiRoot = fallbackString(configuredRoot, fallbackRoot);
   const apiRootRef = useRef(apiRoot);
@@ -1405,6 +1431,21 @@ export function FilesWidget({
     refusedForSessionRef.current.clear();
   }, [closeGitDiff]);
 
+  const publishRootSelection = useCallback(
+    (resolved: string, selected: string | null, directory: string | null): void => {
+      const saved = startingSelection.current;
+      if (saved?.root === resolved && saved.directory !== directory) {
+        visitDirectory(saved.directory);
+        return;
+      }
+      startingSelection.current = null;
+      const selection = saved?.root === resolved ? saved.file : selected;
+      selectedPathRef.current = selection;
+      activeFileChangeRef.current?.(selection, resolved, directory);
+    },
+    [visitDirectory],
+  );
+
   const observeRoot = useCallback(
     (requestRoot: string, resolved: string, correlationId: string): boolean => {
       const observed = observedRootRef.current;
@@ -1424,14 +1465,10 @@ export function FilesWidget({
       }
       observedRootRef.current = { requested: requestRoot, resolved };
       setResolvedRootValue(resolved);
-      activeFileChangeRef.current?.(
-        selected,
-        resolved,
-        changedRoot ? null : currentDirectoryRef.current,
-      );
+      publishRootSelection(resolved, selected, changedRoot ? null : currentDirectoryRef.current);
       return changedRoot;
     },
-    [resetVisibleFiles, visitDirectory],
+    [publishRootSelection, resetVisibleFiles, visitDirectory],
   );
 
   const observeDirectoryRoot = useCallback(
@@ -1568,6 +1605,14 @@ export function FilesWidget({
     };
   }, [loadDirectory]);
 
+  const resetSelection = useCallback((): void => {
+    selectedPathRef.current = null;
+    if (configuredRoot !== null) startingSelection.current = null;
+    if (startingSelection.current === null) {
+      activeFileChangeRef.current?.(null, null, currentDirectoryRef.current);
+    }
+  }, [configuredRoot]);
+
   useEffect(() => {
     const observed = observedRootRef.current;
     if (observed?.requested === apiRoot) return;
@@ -1588,10 +1633,10 @@ export function FilesWidget({
     observedRootRef.current = null;
     setDirectoryRoot(apiRoot);
     resetVisibleFiles();
-    activeFileChangeRef.current?.(null, null, currentDirectoryRef.current);
+    resetSelection();
     setResolvedRootValue(null);
     void loadDirectory("");
-  }, [apiRoot, hostResolvedRoot, loadDirectory, resetVisibleFiles]);
+  }, [apiRoot, hostResolvedRoot, loadDirectory, resetSelection, resetVisibleFiles]);
 
   useEffect(() => {
     if (gitStatusTargetRoot === null) {
@@ -1706,7 +1751,12 @@ export function FilesWidget({
     if (directoryRoot !== apiRoot || previousDirectoryRef.current === currentDirectoryPath) return;
     previousDirectoryRef.current = currentDirectoryPath;
     setSelectedPath(null);
-    activeFileChangeRef.current?.(null, effectiveRoot, currentDirectoryPath);
+    const saved = startingSelection.current;
+    const restore = saved?.root === resolvedRoot && saved?.directory === currentDirectoryPath;
+    startingSelection.current = null;
+    // Keep the highlight on a later refresh without opening a preview.
+    selectedPathRef.current = restore ? saved.file : null;
+    activeFileChangeRef.current?.(selectedPathRef.current, effectiveRoot, currentDirectoryPath);
     const path = currentDirectoryPath ?? "";
     void loadDirectory(path);
   }, [
@@ -1789,6 +1839,19 @@ export function FilesWidget({
     setOpError(null);
   }, []);
 
+  // A restored highlight has no open preview. A late mutation may only retarget the file
+  // still highlighted in the same folder and repository.
+  const retargetSelection = useCallback(
+    (path: string, replacement: string | null): void => {
+      if (observedRootRef.current?.resolved !== mutationRoot || selectedPathRef.current !== path)
+        return;
+      selectedPathRef.current = replacement;
+      setSelectedPath((preview) => (preview === path ? replacement : preview));
+      activeFileChangeRef.current?.(replacement, mutationRoot, currentDirectoryRef.current);
+    },
+    [mutationRoot],
+  );
+
   const commitPendingEntry = useCallback(async (): Promise<void> => {
     if (pendingEntry === null || mutationRoot.length === 0 || opBusy) return;
     const name = entryDraft.trim();
@@ -1813,7 +1876,7 @@ export function FilesWidget({
       });
       setPendingEntry(null);
       setEntryDraft("");
-      if (selectedPath === pending.path) setSelectedPath(result.path);
+      retargetSelection(pending.path, result.path);
       await loadDirectory(parent ?? "");
       invalidateGitStatus();
       onFilesMutatedRef.current?.({ op: "rename", mutation: result });
@@ -1861,7 +1924,7 @@ export function FilesWidget({
     onOpenFile,
     opBusy,
     pendingEntry,
-    selectedPath,
+    retargetSelection,
     t,
   ]);
 
@@ -1880,7 +1943,7 @@ export function FilesWidget({
         }
         const result = await deleteFilesEntry({ root: mutationRoot, path: entry.path });
         setConfirmDelete(null);
-        if (selectedPath === entry.path) setSelectedPath(null);
+        retargetSelection(entry.path, null);
         await loadDirectory(entryParent(entry.path) ?? "");
         invalidateGitStatus();
         onFilesMutatedRef.current?.({ op: "delete", mutation: result });
@@ -1890,7 +1953,15 @@ export function FilesWidget({
         setOpBusy(false);
       }
     },
-    [invalidateGitStatus, loadDirectory, mayMutateEntry, mutationRoot, opBusy, selectedPath, t],
+    [
+      invalidateGitStatus,
+      loadDirectory,
+      mayMutateEntry,
+      mutationRoot,
+      opBusy,
+      retargetSelection,
+      t,
+    ],
   );
 
   const duplicateEntry = useCallback(
@@ -1935,6 +2006,7 @@ export function FilesWidget({
         // A move is a rename, so it orphans an unsaved buffer exactly the same way: ask first.
         if (!(await mayMutateEntry(sourcePath))) return;
         const result = await renameFilesEntry({ root: mutationRoot, path: sourcePath, newPath });
+        retargetSelection(sourcePath, result.path);
         await loadDirectory(directoryPath(entryParent(sourcePath)));
         await loadDirectory(directoryPath(targetDir));
         invalidateGitStatus();
@@ -1945,7 +2017,15 @@ export function FilesWidget({
         setOpBusy(false);
       }
     },
-    [invalidateGitStatus, loadDirectory, mayMutateEntry, mutationRoot, opBusy, t],
+    [
+      invalidateGitStatus,
+      loadDirectory,
+      mayMutateEntry,
+      mutationRoot,
+      opBusy,
+      retargetSelection,
+      t,
+    ],
   );
 
   const openContextMenu = useCallback(
@@ -2198,7 +2278,9 @@ export function FilesWidget({
   const gitSummary = gitStatusSummary(gitStatusState, t, tGit);
   const gitDeliveryRoot = deliveryRoot(gitStatusState);
   const canOpenGitDelivery = deliveryAvailable(onOpenGitDelivery, gitStatusState, gitDeliveryRoot);
-  const activeTreePath = visibleFilePath(selectedPath, activeFilePath);
+  const ownedFile =
+    configuredRoot === null && hostResolvedRoot !== resolvedRoot ? null : activeFilePath;
+  const activeTreePath = visibleFilePath(selectedPath, ownedFile);
 
   // GEN-PERF-WIDGET-004 — a path->row-index lookup per loaded directory, memoized on
   // [directories], so renderLimitForDirectory does O(1) Map lookups instead of up to two

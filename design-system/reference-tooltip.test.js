@@ -30,6 +30,29 @@ chromiumTest("icon help is drawn by Keiko for pointer and keyboard", async (t) =
   assert.ok(await control.evaluate((node) => node.matches(":focus")));
 });
 
+// FU-1230-01.5: a tip on a plain span, such as a shortened heading, was reachable by pointer only.
+chromiumTest("every tip can be reached with the keyboard", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  for (const name of ["coding-workbench-frame.html", "messages.html", "run-viewer.html"]) {
+    await page.goto(new globalThis.URL(name, import.meta.url).href);
+    const unreachable = await page.evaluate(() => {
+      const focusable = "a[href], button, input, select, textarea, summary, [tabindex]";
+      return [...document.querySelectorAll("[data-reference-tip]")]
+        .filter((node) => !node.closest(`${focusable}, [aria-hidden="true"]`))
+        .filter((node) => !node.querySelector(focusable))
+        .map((node) => `${node.tagName} ${node.className}`);
+    });
+    assert.deepEqual(unreachable, [], name);
+  }
+  await page.goto(new globalThis.URL("coding-workbench-frame.html", import.meta.url).href);
+  const heading = page.locator(".wf-head .ttl").first();
+  await page.keyboard.press("Tab");
+  await heading.focus();
+  assert.match(await page.getByRole("tooltip").innerText(), /fix\/duration-format/u);
+});
+
 chromiumTest("the short connection status and Retry share the full translated alert", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());

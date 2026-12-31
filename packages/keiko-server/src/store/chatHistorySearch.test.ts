@@ -280,8 +280,20 @@ it("counts a word that is not one run of letters and digits as unseen, never as 
   const { store, chatId } = fixture();
   store.createMessage(message(chatId, "user", "needle OR haystack", 1));
   const counts = store.messageWordCounts();
-  for (const word of ["needle OR haystack", 'needle" OR "x', "need*", "", "a_b"]) {
+  for (const word of ["needle OR haystack", 'needle" OR "x', "need*", "col:x", "", "a_b"]) {
+    expect(counts.documentsStating(word)).toBe(0);
+  }
+  for (const word of ["NEAR", "AND"]) {
     expect(counts.documentsStating(word)).toBe(0);
   }
   expect(counts.documentsStating("needle")).toBe(1);
+});
+
+it("counts literal search operators as words when the person typed them", () => {
+  const { store, chatId } = fixture();
+  store.createMessage(message(chatId, "user", "NEAR AND", 1));
+  const counts = store.messageWordCounts();
+  for (const word of ["NEAR", "AND"]) {
+    expect(counts.documentsStating(word)).toBe(1);
+  }
 });

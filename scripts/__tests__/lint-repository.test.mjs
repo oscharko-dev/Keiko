@@ -30,6 +30,7 @@ import {
   peakBudgetFailures,
   peakSummary,
   runPartitions,
+  touchedPartitions,
   workspacePackages,
 } from "../lint-repository.mjs";
 import { installPeakReporter } from "../lib/peak-rss-reporter.mjs";
@@ -543,5 +544,39 @@ describe("installPeakReporter", () => {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+});
+
+// The quick check before a push lints only what a change grows, and asks for room to spare.
+describe("parts a change grows", () => {
+  const partitions = lintPartitions(["keiko-server", "keiko-tools"], [], ["tests/e2e/servers"]);
+  const touched = (files) => touchedPartitions(partitions, files).map(({ label }) => label);
+
+  it("takes the part that owns each file, and always the root, which sees every type", () => {
+    expect(touched(["packages/keiko-tools/src/a.ts"])).toEqual([
+      "packages/keiko-tools",
+      "repository root",
+    ]);
+    expect(touched(["packages/keiko-server/src/coding-runtime/a.ts"])).toEqual([
+      "packages/keiko-server/src/coding-runtime",
+      "repository root",
+    ]);
+    expect(touched(["packages/keiko-server/src/a.ts", "tests/e2e/servers/b.mjs"])).toEqual([
+      "packages/keiko-server (remainder)",
+      "tests/e2e/servers",
+      "repository root",
+    ]);
+  });
+
+  it("takes nothing for a change without code", () => {
+    expect(touched(["docs/a.md", "package.json"])).toEqual([]);
+  });
+
+  it("names a part that leaves less room than asked for", () => {
+    const peaks = [{ label: "repository root", peakBytes: 11.6 * GIB }];
+    expect(peakBudgetFailures(peaks, PEAK_RSS_BUDGET_BYTES, 95)).toStrictEqual([
+      "repository root: peaked at 11.6 GiB, above 95 % of the 12.0 GiB budget",
+    ]);
+    expect(peakBudgetFailures(peaks)).toStrictEqual([]);
   });
 });

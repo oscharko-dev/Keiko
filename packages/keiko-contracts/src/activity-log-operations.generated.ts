@@ -3111,6 +3111,21 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      lexicalFloorDropCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      commonQueryWordCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      lexicalPoolCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       semanticFloor: {
         type: "number",
         dataClass: "count",
@@ -4375,6 +4390,21 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       belowFloorMemoryCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      lexicalFloorDropCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      commonQueryWordCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      lexicalPoolCount: {
         type: "integer",
         dataClass: "count",
         required: false,
@@ -14565,7 +14595,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["memory-pressure", "in-flight-starts", "observation-unavailable"],
+        values: [
+          "memory-pressure",
+          "os-memory-pressure",
+          "in-flight-starts",
+          "observation-unavailable",
+        ],
       },
       pressure: {
         type: "string",
@@ -15697,6 +15732,26 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         values: ["disabled", "unavailable", "invalid-question", "name-taken"],
       },
       count: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      scoredCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      selectedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      belowThresholdCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      budgetOmittedCount: {
         type: "integer",
         dataClass: "count",
         required: false,
@@ -31888,7 +31943,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["max_tokens", "max_completion_tokens"],
+        values: ["max_tokens", "max_completion_tokens", "omitted"],
       },
       reason: {
         type: "string",
@@ -31900,6 +31955,34 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: true,
+      },
+      providerCode: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "unsupported_parameter",
+          "unsupported_value",
+          "invalid_request_error",
+          "invalid_value",
+          "model_not_found",
+          "context_length_exceeded",
+          "content_filter",
+          "other",
+        ],
+      },
+      rejectedParameter: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "tools",
+          "tool_choice",
+          "messages",
+          "reasoning_effort",
+          "parallel_tool_calls",
+          "other",
+        ],
       },
       frames: {
         type: "string-array",
@@ -39559,6 +39642,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: true,
+      },
+      hiddenKeikoCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
       unreadableRecordCount: {
         type: "integer",
@@ -51003,6 +51091,47 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "knowledge.store.migrated",
+    category: "diagnostic",
+    owner: "keiko-local-knowledge",
+    emitter: "store.runMigrations",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      fromVersion: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      toVersion: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      vectorIndexBuilt: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["knowledge-store-migration"],
+    proofIds: ["knowledge.store.migrated.upgrade"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "knowledge.store.quarantined",
     category: "diagnostic",
     owner: "keiko-local-knowledge",
@@ -52547,7 +52676,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["updated", "not-found", "conflict"],
+        values: ["updated", "not-found", "conflict", "refused"],
       },
     },
     causal: "correlation",
@@ -53204,6 +53333,37 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "memory.learn.turn.abandoned",
+    category: "memory",
+    owner: "keiko-server",
+    emitter: "memory-learning-log.logLearningTurnAbandoned",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      attemptCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "parent-correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["memory-learning-pass"],
+    proofIds: ["memory.learn.turn.abandoned.line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "memory.maintenance.candidates.selected",
     category: "memory",
     owner: "keiko-server",
@@ -53477,6 +53637,46 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "completeness-state",
         required: true,
         values: ["complete", "partial"],
+      },
+      dialogBeforeSpawnMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogHostMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogConfigMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogFormsMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogCompileMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogSetupMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogShowCallMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      dialogVisibleMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
       },
       rejectedSelectionCount: {
         type: "integer",

@@ -458,6 +458,19 @@ function UnprotectedAnswer({
   );
 }
 
+// A restored Windows run can predate standalone execution. Keep its guard facts in the
+// run details, but wait for current readiness before announcing how new commands run.
+function protectionNotice(
+  state: CodingWorkbenchRuntimeState,
+  protection: RunProtection | undefined,
+): RunProtection | undefined {
+  if (protection !== "windows" && protection !== "windows-unanswered") return protection;
+  if (activeRunState(state.run.value?.state)) return protection;
+  const runtime = state.runtime.value;
+  if (runtime === null) return undefined;
+  return runtime.windowsNativeCommands === true ? "windows-chosen" : protection;
+}
+
 // The notice and the details that keep its words after it is closed. Where the information panel
 // holds the details, the focus goes to the status line of the run the notice was about.
 function ProtectionAndReadiness({
@@ -476,9 +489,10 @@ function ProtectionAndReadiness({
   readonly children: ReactNode;
 }): ReactNode {
   const details = useRef<HTMLElement>(null);
-  const nativeWindows = protection === "windows-chosen";
+  const message = protectionNotice(state, protection);
+  const nativeWindows = message === "windows-chosen";
   const fallback = useProtectionNotice(
-    protection === undefined || nativeWindows ? undefined : state.run.value?.runId,
+    message === undefined || nativeWindows ? undefined : state.run.value?.runId,
   );
   const installation = useWindowsCommandsNotice(nativeWindows);
   const notice = nativeWindows ? installation : fallback;
@@ -486,9 +500,9 @@ function ProtectionAndReadiness({
   return (
     <>
       <UnprotectedAnswer question={question} run={state.run.value} statusRef={statusRef} />
-      {protection !== undefined && notice.open && question === undefined ? (
+      {message !== undefined && notice.open && question === undefined ? (
         <CodingWorkbenchProtectionNotice
-          protection={protection}
+          protection={message}
           focusAfter={showReadiness ? details : statusRef}
           onClose={notice.close}
         />

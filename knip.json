@@ -1,12 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignoreDependencies": [
-    "axe-core",
-    "@oscharko-dev/keiko-memory-consolidation",
-    "@oscharko-dev/keiko-sandbox",
-    "fallow",
-    "ws"
-  ],
+  "ignoreDependencies": ["axe-core", "@oscharko-dev/keiko-memory-consolidation", "fallow", "ws"],
   "ignoreBinaries": ["pwsh", "ldd", "sqlite3", "attrib", "icacls", "sandbox-exec"],
   "workspaces": {
     ".": {

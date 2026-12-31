@@ -130,6 +130,11 @@ div:has(> .cmpComposerInputStack) {
   overflow-wrap: anywhere;
 }
 
+.cmpComposerNotice[data-tone="warning"],
+.cmpComposerNotice[data-tone="error"] {
+  font-size: var(--text-body-sm);
+}
+
 .cmpComposerNotice > svg {
   flex: none;
   color: var(--feedback-info);

@@ -136,7 +136,7 @@ function collectPageErrors(page: Page): () => void {
 }
 
 test.describe("Atlassian connectors @smoke", () => {
-  test("setup → verify → scope → sync → status → approval", async ({ page }) => {
+  test("setup → verify → scope → sync → status → approval @smoke", async ({ page }) => {
     const assertNoPageErrors = collectPageErrors(page);
     await installStubs(page);
     await page.goto("/atlassian-connectors");

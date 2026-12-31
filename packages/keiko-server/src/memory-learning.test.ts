@@ -8,7 +8,11 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import {
+  createMemoryVault,
+  MemoryStorageError,
+  type MemoryVaultStore,
+} from "@oscharko-dev/keiko-memory-vault";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { CodingWorkbenchMode, NormalizedResponse } from "@oscharko-dev/keiko-contracts";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
@@ -884,6 +888,8 @@ describe("memory learning passes", () => {
 
   it("continues a full erasure page without holding a sibling Chat or advancing ordinary learning", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
     const learner = fakeLearner();
     const deps = makeDeps({ modelPortFactory: () => learner.port });
     const first = makeChat(deps);
@@ -912,6 +918,8 @@ describe("memory learning passes", () => {
     await vi.advanceTimersByTimeAsync(15_000);
     expect(bodies(deps, first)).toEqual(["I use Vim."]);
     await vi.advanceTimersByTimeAsync(1_000);
+    const replay = sink.events.filter((event) => event.op === "memory.learn.pass.settled").at(-1);
+    expect(replay?.extra).toMatchObject({ backlogTurnCount: 22 });
     expect(bodies(deps, first)).toEqual([]);
     expect(store.readPosition(first.chatId)).toEqual(firstPosition);
     expect(store.readPosition(second.chatId)).toEqual(secondPosition);
@@ -1232,6 +1240,119 @@ describe("memory learning passes", () => {
     expect(learned(deps, chat)).toHaveLength(9);
   });
 
+  it.each(["deleted", "disabled", "re-enabled"] as const)(
+    "rechecks the source between turns of one answer when %s",
+    async (change) => {
+      const learner = promptLearner();
+      const deps = makeDeps({ modelPortFactory: () => learner.port });
+      const chat = makeChat(deps);
+      writeTurn(deps, chat, "I use Vim.");
+      writeTurn(deps, chat, "I live in Berlin.");
+      const store = deps.store.memoryLearning;
+      if (store === undefined) throw new Error("learning store missing");
+      const advance = store.advance.bind(store);
+      vi.spyOn(store, "advance").mockImplementationOnce((id, position) => {
+        advance(id, position);
+        if (change === "deleted") deps.store.deleteChat(id);
+        else {
+          deps.store.writeMemoryPersonSetting(false);
+          if (change === "re-enabled") deps.store.writeMemoryPersonSetting(true);
+        }
+      });
+      await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+      expect(windowTurns(learner.prompts[0] ?? "")).toHaveLength(2);
+      expect(bodies(deps, chat)).toEqual(["I use Vim."]);
+      if (change === "deleted") expect(store.readPosition(chat.chatId)).toBeUndefined();
+      else expect(store.listChatsWithPending(1)).toEqual([]);
+    },
+  );
+
+  it("discards the open answer when its Chat disappears during the learner call", async () => {
+    const learner = promptLearner((prompt) => {
+      deps.store.deleteChat(chat.chatId);
+      return salienceAnswer(prompt);
+    });
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I use Vim.");
+    writeTurn(deps, chat, "I live in Berlin.");
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(learner.prompts).toHaveLength(1);
+    expect(bodies(deps, chat)).toEqual([]);
+    expect(deps.store.memoryLearning?.readPosition(chat.chatId)).toBeUndefined();
+  });
+
+  it("settles an independent window fact after a confirmation disappears", async () => {
+    const deps = makeDeps();
+    const chat = makeChat(deps);
+    const runtime = memoryLearningRuntime(deps);
+    writeTurn(deps, chat, "I use Vim.");
+    await runtime.runPass("inactivity", undefined);
+    const vault = vaultOf(deps);
+    const confirm = vi.spyOn(vault, "recordLearnedConfirmation").mockImplementationOnce(() => {
+      throw new MemoryStorageError("not-found", "target disappeared");
+    });
+    writeTurn(deps, chat, "I use Vim. I live in Berlin.");
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(bodies(deps, chat)).toEqual(["I live in Berlin.", "I use Vim."]);
+  });
+
+  it("preserves a fact edited while the window answer was in flight", async () => {
+    const deps = makeDeps();
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    const [original] = learned(deps, chat);
+    if (original === undefined) throw new Error("expected the original fact");
+    const edit = "I write Atlas in Kotlin.";
+    const learner = promptLearner((prompt): string => {
+      vaultOf(deps).updateMemory(original.id, { body: edit }, original.updatedAt + 1);
+      return salienceAnswer(prompt);
+    });
+    const changed = { ...deps, modelPortFactory: (): typeof learner.port => learner.port };
+    writeTurn(changed, chat, "I write Atlas in Swift.");
+    writeTurn(changed, chat, "I live in Berlin.");
+    await memoryLearningRuntime(changed).runPass("inactivity", undefined);
+    expect(learner.prompts[0]).toContain(original.body);
+    expect(vaultOf(deps).getMemory(original.id)).toMatchObject({ status: "accepted", body: edit });
+    expect(bodies(deps, chat)).toContain("I live in Berlin.");
+  });
+
+  it("follows the same numbered fact through consecutive updates in one window", async () => {
+    const learner = promptLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    const runtime = memoryLearningRuntime(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    await runtime.runPass("inactivity", undefined);
+    writeTurn(deps, chat, "I write Atlas in Swift.");
+    writeTurn(deps, chat, "I write Atlas in Kotlin.");
+    await runtime.runPass("inactivity", undefined);
+    expect(learner.prompts).toHaveLength(2);
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Kotlin."]);
+    expect(learned(deps, chat, ["superseded"])).toHaveLength(2);
+  });
+
+  it("uses the committed revision for a new fact referenced by an earlier item", async () => {
+    const deps = makeDeps();
+    const chat = makeChat(deps);
+    const store = deps.store.memoryLearning;
+    if (store === undefined) throw new Error("learning store missing");
+    const advance = store.advance.bind(store);
+    const edit = "I write Atlas in Kotlin.";
+    vi.spyOn(store, "advance").mockImplementationOnce((id, position) => {
+      advance(id, position);
+      const [fact] = learned(deps, chat);
+      if (fact === undefined) throw new Error("expected first fact");
+      vaultOf(deps).updateMemory(fact.id, { body: edit }, fact.updatedAt + 1);
+    });
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    writeTurn(deps, chat, "I write Atlas in Swift.");
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(bodies(deps, chat)).toContain(edit);
+  });
+
   it("never sends a memory-off turn or one the secret floor keeps back in a window", async () => {
     const learner = promptLearner();
     const deps = makeDeps({ modelPortFactory: () => learner.port });
@@ -1257,10 +1378,12 @@ describe("memory learning passes", () => {
   });
 
   it("keeps a window's turns pending when the answer holds no item list, then lets go", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
     const learner = promptLearner(() => "I could not read that.");
     const deps = makeDeps({ modelPortFactory: () => learner.port });
     const chat = makeChat(deps);
-    writeTurn(deps, chat, "I write Atlas in Rust.");
+    const first = writeTurn(deps, chat, "I write Atlas in Rust.");
     writeTurn(deps, chat, "I use Vim.");
     const runtime = memoryLearningRuntime(deps);
     await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("unavailable");
@@ -1276,6 +1399,17 @@ describe("memory learning passes", () => {
       "I use Vim.",
     ]);
     expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([chat.chatId]);
+    const dropped = sink.events.filter((event) => event.op === "memory.learn.turn.abandoned");
+    expect(dropped).toHaveLength(1);
+    const line = dropped[0];
+    if (line === undefined) throw new Error("expected an exhausted turn");
+    const passes = sink.events.filter((event) => event.op === "memory.learn.pass.started");
+    expect(line.correlationId).toBe(first.assistantId);
+    expect(line.parentCorrelationId).toBe(passes.at(-1)?.correlationId);
+    expect(JSON.stringify(line)).not.toContain("Atlas");
+    expect(
+      expectActivityLogProof("memory.learn.turn.abandoned.line", formatActivityLogProofLine(line)),
+    ).toMatchObject({ attemptCount: 3 });
   });
 
   it("keeps a window's turns pending when no item of the answer names one of its turns", async () => {
@@ -1321,6 +1455,19 @@ describe("memory learning passes", () => {
     expect(bodies(deps, chat)).toEqual(["I use Vim.", "I write Atlas in Rust."]);
     expect(learner.prompts.map((prompt) => windowTurns(prompt).length)).toEqual([2, 1, 1]);
     expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+  });
+
+  it("counts turns beyond the pending page before advancing the cursor", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const deps = makeDeps({ modelPortFactory: () => fakeLearner().port });
+    const chat = makeChat(deps);
+    for (let i = 0; i < 35; i += 1) writeTurn(deps, chat, `I use tool ${String(i)}.`);
+    const runtime = memoryLearningRuntime(deps);
+    await runtime.runPass("inactivity", undefined);
+    await runtime.runPass("inactivity", undefined);
+    const passes = sink.events.filter((event) => event.op === "memory.learn.pass.settled");
+    expect(passes.map((event) => event.extra?.backlogTurnCount)).toEqual([35, 19]);
   });
 
   it("records the backlog a pass found: every waiting turn and the oldest one's age", async () => {

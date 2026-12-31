@@ -62,6 +62,7 @@ const GIT_STATUS_BOUNDED_OPERATION = defineActivityLogOperation({
     shownRecordCount: { type: "integer", dataClass: "count", required: true },
     partialRecordDropped: { type: "boolean", dataClass: "closed-enum", required: true },
     maxBytes: { type: "integer", dataClass: "count", required: true },
+    hiddenKeikoCount: { type: "integer", dataClass: "count", required: false },
     // History only: records left unread from the first unreadable one on (never a record body).
     unreadableRecordCount: { type: "integer", dataClass: "count", required: false },
   },
@@ -159,6 +160,30 @@ export function settleCapCutStatus(
     ),
   );
   return read.result;
+}
+
+/** A filtered Git window read, even when the process returned the complete listing. */
+export function logHiddenKeikoFiles(
+  log: BoundedStatusLog,
+  status: { readonly hiddenKeikoCount?: number | undefined; readonly changes: readonly unknown[] },
+  maxBytes: number,
+): void {
+  const hiddenKeikoCount = status.hiddenKeikoCount;
+  if (!hiddenKeikoCount) return;
+  const shownRecordCount = status.changes.length;
+  log.sink.write(
+    activityLogEvent(
+      GIT_STATUS_BOUNDED_OPERATION,
+      { correlationId: correlationIdOrUnknown(log.correlationId) },
+      {
+        surface: "status",
+        shownRecordCount,
+        hiddenKeikoCount,
+        partialRecordDropped: false,
+        maxBytes,
+      },
+    ),
+  );
 }
 
 export interface BoundedHistoryRead {

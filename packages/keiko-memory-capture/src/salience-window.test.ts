@@ -202,7 +202,12 @@ describe("salienceTurnAnswer and learnFromSalienceTurnAnswer", () => {
     expect(bodies(second.outcomes)).toEqual(["Uses Vim"]);
     expect([...first.learned.keys()]).toEqual([1]);
     expect([...second.learned.keys()]).toEqual([3]);
-    expect(first.learned.get(1)).toEqual({ kind: "stored", body: "Lives in Berlin" });
+    const candidate = first.outcomes[0];
+    if (candidate?.kind !== "candidate") throw new Error("expected a stored candidate");
+    expect(first.learned.get(1)).toEqual({
+      kind: "stored",
+      memoryId: candidate.proposal.proposalId,
+    });
   });
 
   it("relates an item to the fact an earlier turn's item became", () => {

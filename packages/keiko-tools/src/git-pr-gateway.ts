@@ -270,8 +270,12 @@ function assertOwnerAndRepo(value: string): void {
   }
 }
 
+export function isPrNumber(value: string): boolean {
+  return PR_NUMBER_RE.test(value);
+}
+
 function assertPrNumber(value: string): void {
-  if (!PR_NUMBER_RE.test(value)) {
+  if (!isPrNumber(value)) {
     throw new GitPullRequestInputError("prExternalId must be a positive PR number");
   }
 }

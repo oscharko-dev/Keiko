@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import {
   CONNECTED_CONTEXT_SCHEMA_VERSION,
+  hasSemanticContext,
   MAX_OMITTED_CONTEXT_ENTRIES,
   connectedContextOmittedCounts,
   validateOmittedContextEntries,
@@ -332,9 +333,18 @@ function compactIdentifiedContextWindows(
       Number(left.lineRange === undefined) - Number(right.lineRange === undefined) ||
       right.score - left.score,
   );
+  const semanticWindows = new Set<ExcerptWindow>();
+  for (const atom of rankedAtoms) {
+    if (!hasSemanticContext(atom.provenance)) continue;
+    for (const window of contextWindowsForAtom(windows, atom)) semanticWindows.add(window);
+  }
   for (const atom of rankedAtoms) {
     for (const window of contextWindowsForAtom(windows, atom)) {
-      appendCompactContextWindow(state, atom, window, maxBytes, scopeId);
+      const owner =
+        semanticWindows.has(window) && !hasSemanticContext(atom.provenance)
+          ? { ...atom, provenance: { ...atom.provenance, includesSemanticContext: true as const } }
+          : atom;
+      appendCompactContextWindow(state, owner, window, maxBytes, scopeId);
     }
   }
   return {

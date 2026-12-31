@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { activityLogEventRegistration } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { TransportError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import { createDefaultChatCapability } from "./capabilities.js";
 import { Gateway } from "./gateway.js";
 import { OpenAiAdapter } from "./openai-adapter.js";
 import type { ModelGatewayLogEvent, ModelGatewayLogSink } from "./observability.js";
@@ -96,7 +97,12 @@ const REQUEST = {
 };
 
 function gatewayWith(adapter: ProviderAdapter, log: Recorder): Gateway {
-  const gateway = new Gateway(config([provider()]), { adapter, clock: stubClock(), log: log.sink });
+  const capability = createDefaultChatCapability(REQUEST.modelId);
+  const configured: GatewayConfig = {
+    ...config([provider()]),
+    capabilities: [{ ...capability, reasoningEfforts: ["medium", "high"] }],
+  };
+  const gateway = new Gateway(configured, { adapter, clock: stubClock(), log: log.sink });
   // Construction itself now writes one `gateway.config.resolved` line (its own dedicated describe
   // block below asserts that line directly, on an ungated `new Gateway(...)`). Every other test in
   // this file wires a recorder through this helper to observe what a CALL does, so the
@@ -258,6 +264,40 @@ describe("Gateway.chat — activity log", () => {
   // completion nor a failure, so without a line written BEFORE the adapter is invoked the gateway
   // is silent for exactly the window an operator is trying to diagnose. `timeoutMs`/`maxRetries`
   // ride along because together they bound how long that silence can legitimately last.
+  it.each([undefined, ["low"], ["high"]] as const)(
+    "admits explicit effort against the routed capability %j on both paths",
+    async (reasoningEfforts) => {
+      const log = recorder();
+      const received: unknown[] = [];
+      const adapter: ProviderAdapter = {
+        call(request) {
+          received.push(request.reasoningEffort);
+          return Promise.resolve(okResponse(request.modelId));
+        },
+        callStream: async function* (request): AsyncGenerator<GatewayStreamChunk> {
+          received.push(request.reasoningEffort);
+          yield { type: "done", response: await Promise.resolve(okResponse(request.modelId)) };
+        },
+      };
+      const capability = createDefaultChatCapability(REQUEST.modelId);
+      const gateway = new Gateway(
+        {
+          ...config([provider()]),
+          capabilities: [{ ...capability, streaming: true, reasoningEfforts }],
+        },
+        { adapter, clock: stubClock(), log: log.sink },
+      );
+      const request = { ...REQUEST, reasoningEffort: "high" } as const;
+      await gateway.chat(request);
+      await drainStream(gateway.chatStream(request));
+      const expected = reasoningEfforts?.[0] === "high" ? "high" : undefined;
+      expect(received).toEqual([expected, expected]);
+      for (const op of ["gateway.chat.started", "gateway.stream.started"]) {
+        expect(eventFor(log.events, op).extra?.reasoningEffort).toBe(expected);
+      }
+    },
+  );
+
   it("writes an attempt line before invoking the adapter, with the deadline it runs under", async () => {
     const log = recorder();
     let opsAtCall: readonly string[] = ["<adapter never invoked>"];

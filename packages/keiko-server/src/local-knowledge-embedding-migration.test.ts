@@ -26,6 +26,7 @@ import {
   holdPodForIndexing,
   listEmbeddingMigrationPods,
   openKnowledgeStore,
+  readActiveCentralEmbedding,
   readEmbeddingMigrationTarget,
   resolveKnowledgeStorePath,
   startEmbeddingMigration,
@@ -576,6 +577,16 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(podModel(tmp, otherId)).toBe(OLD_MODEL);
   });
 
+  it("reports the configured model without adopting it on an empty store", async () => {
+    const tmp = tempWorkspace();
+    expect(inStore(tmp, readActiveCentralEmbedding)).toBeUndefined();
+    for (const model of [OLD_MODEL, NEW_MODEL]) {
+      const result = await handleGetEmbeddingMigration(ctx("GET"), depsFor(tmp, model));
+      expect(statusOf(result)).toMatchObject({ active: { modelId: model }, needed: false });
+      expect(inStore(tmp, readActiveCentralEmbedding)).toBeUndefined();
+    }
+  });
+
   it("keeps the old model active after a configuration change until the person decides", async () => {
     const tmp = tempWorkspace();
     const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
@@ -1096,6 +1107,14 @@ describe("central embedding-model migration routes (#4821)", () => {
       changed,
     );
     expect(stale.status).toBe(409);
+    for (const correlation of ["corr-poll-first", "corr-poll-second"]) {
+      const status = statusOf(
+        await handleGetEmbeddingMigration(ctx("GET", {}, correlation), changed),
+      );
+      expect(status.running).toBe(false);
+      expect(status.pods[0]?.state).toBe("pending");
+    }
+    expect(sink.events.some((event) => event.op === "embedding-migration.pod-settled")).toBe(false);
     const pending = inStore(tmp, (store) => listEmbeddingMigrationPods(store));
     expect(pending[0]?.state).toBe("pending");
     recoverEmbeddingMigrationAtStartup(changed, "corr-boot");

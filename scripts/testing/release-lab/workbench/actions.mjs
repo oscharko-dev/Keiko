@@ -3342,6 +3342,12 @@ async function awaitWorkbenchRefusal(frame, turn) {
   );
   const hint = frame.getByTestId("coding-workbench-setup-hint");
   await expect(hint.getByText("Activate a model to get started", { exact: true })).toBeVisible();
+  const announcement = frame.page().getByTestId("app-announcer-polite");
+  await expect(announcement).toHaveAttribute("role", "status");
+  await expect(announcement).toHaveAttribute("aria-live", "polite");
+  const [title, body] = await hint.getByRole("paragraph").allTextContents();
+  check(title && body, "workbench-refusal-hint-incomplete");
+  await expect(announcement).toContainText(`${title}. ${body}`);
   await expect(frame.getByRole("button", { name: "Start coding run", exact: true })).toBeDisabled();
 }
 

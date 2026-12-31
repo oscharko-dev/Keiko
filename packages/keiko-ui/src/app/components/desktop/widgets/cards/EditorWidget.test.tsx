@@ -1137,7 +1137,9 @@ describe("EditorWidget — edit and save", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Save" }));
 
     const warning = await screen.findByTestId("editor-local-history-protection");
-    expect(warning).toHaveTextContent("Saved. File history unavailable.");
+    await waitFor(() => {
+      expect(warning).toHaveTextContent("Saved. File history unavailable.");
+    });
     expect(within(warning).getByTestId("load-report-correlation")).toHaveTextContent(
       "local-history-correlation-2811",
     );
@@ -1184,8 +1186,12 @@ describe("EditorWidget — edit and save", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Save" }));
 
     const warning = await screen.findByTestId("editor-local-history-protection");
-    expect(warning).toHaveTextContent("filesystem with stable file identity");
-    expect(warning).toHaveTextContent("filesystem-identity-correlation");
+    await waitFor(() => {
+      expect(warning).toHaveTextContent("filesystem with stable file identity");
+    });
+    await waitFor(() => {
+      expect(warning).toHaveTextContent("filesystem-identity-correlation");
+    });
   });
 
   it("explains when a save is suppressed because the content looks like a secret (#2898)", async () => {
@@ -1207,11 +1213,17 @@ describe("EditorWidget — edit and save", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Save" }));
 
     const warning = await screen.findByTestId("editor-local-history-protection");
-    expect(warning).toHaveTextContent(
-      "This save was not checkpointed: the content looks like it contains a secret.",
-    );
-    expect(warning).toHaveTextContent("Local History recovery is unavailable for this save.");
-    expect(warning).toHaveTextContent("secret-suppressed-correlation");
+    await waitFor(() => {
+      expect(warning).toHaveTextContent(
+        "This save was not checkpointed: the content looks like it contains a secret.",
+      );
+    });
+    await waitFor(() => {
+      expect(warning).toHaveTextContent("Local History recovery is unavailable for this save.");
+    });
+    await waitFor(() => {
+      expect(warning).toHaveTextContent("secret-suppressed-correlation");
+    });
     expect(within(warning).queryByTestId("load-report-correlation")).toBeNull();
     expect(surface.props?.saveStatus).toBe("saved");
     expect(surface.props?.fileModel.dirty).toBe(false);
@@ -1235,7 +1247,9 @@ describe("EditorWidget — edit and save", () => {
     });
 
     const banner = await screen.findByTestId("editor-external-change-banner");
-    expect(banner).toHaveTextContent("The file changed on disk: src/app.ts.");
+    await waitFor(() => {
+      expect(banner).toHaveTextContent("The file changed on disk: src/app.ts.");
+    });
     expect(surface.props?.buffer.content.text).toBe("const value = 1;\n");
 
     vi.mocked(fetchFilesContent).mockResolvedValueOnce(
@@ -1413,9 +1427,11 @@ describe("EditorWidget — edit and save", () => {
     });
 
     const banner = await screen.findByTestId("editor-external-change-banner");
-    expect(banner).toHaveTextContent(
-      "The file changed on disk while you have unsaved edits: src/app.ts.",
-    );
+    await waitFor(() => {
+      expect(banner).toHaveTextContent(
+        "The file changed on disk while you have unsaved edits: src/app.ts.",
+      );
+    });
     vi.mocked(fetchFilesContent).mockResolvedValueOnce(
       fileResponse({ modifiedAt: 5, content: "const value = 5;\n" }),
     );
@@ -1638,9 +1654,11 @@ describe("EditorWidget — edit and save", () => {
       });
     });
 
-    expect(await screen.findByTestId("editor-external-change-banner")).toHaveTextContent(
-      "The file changed on disk: src/app.ts.",
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-external-change-banner")).toHaveTextContent(
+        "The file changed on disk: src/app.ts.",
+      );
+    });
   });
 
   it.each([
@@ -1682,7 +1700,9 @@ describe("EditorWidget — edit and save", () => {
         });
       });
       const banner = await screen.findByTestId("editor-external-change-banner");
-      expect(banner).toHaveTextContent("The file changed on disk: src/app.ts.");
+      await waitFor(() => {
+        expect(banner).toHaveTextContent("The file changed on disk: src/app.ts.");
+      });
 
       await act(async () => {
         workspaceWatchEventSources(FakeSource.instances)[0]?.emit("editor-watch:changed", {
@@ -2148,6 +2168,47 @@ describe("EditorWidget — concurrent save safety", () => {
     await act(async () => {
       resolveSave(fileResponse({ content: "v2\n", modifiedAt: 2 }));
     });
+  });
+
+  it("persists every character in a 20 ms typing burst spanning a save acknowledgement", async () => {
+    await renderLoaded();
+    const first = deferred<FilesContentResponse>();
+    const nextVersion = { sizeBytes: 1, modifiedAt: 2, contentHash: "b".repeat(64) };
+    const save = vi.mocked(saveFilesContent).mockReturnValueOnce(first.promise);
+    const word = "abcdefghijklmnopqrstuvwxyz";
+    const typePrefix = (length: number): void => {
+      surface.props?.onContentChange({ text: word.slice(0, length), sizeBytes: length }, "human");
+    };
+    act(() => typePrefix(1));
+    await userEvent.click(await screen.findByRole("button", { name: "Save" }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      for (let length = 2; length <= word.length; length += 1) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(20);
+          typePrefix(length);
+          if (length === 8)
+            first.resolve(
+              fileResponse({
+                content: "a",
+                modifiedAt: 2,
+                session: { schemaVersion: "1", version: nextVersion },
+              }),
+            );
+        });
+        expect(surface.props?.buffer.content.text).toBe(word.slice(0, length));
+        expect(surface.props?.fileModel.dirty).toBe(true);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    save.mockResolvedValueOnce(fileResponse({ content: word, modifiedAt: 3 }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save" }));
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ content: word, baseVersion: nextVersion }),
+    );
+    await waitFor(() => expect(surface.props?.fileModel.dirty).toBe(false));
+    expect(surface.props?.buffer.content.text).toBe(word);
   });
 
   it("keeps mid-flight edits and stays dirty instead of clobbering them on save success", async () => {
@@ -3199,9 +3260,15 @@ describe("EditorWidget language intelligence (Issue #1201 / #2104)", () => {
       });
 
       const notice = await screen.findByTestId("editor-rename-incomplete");
-      expect(notice).toHaveTextContent("1 of 400 file(s)");
-      expect(notice).toHaveTextContent("1 of 1200 reference(s)");
-      expect(notice).toHaveTextContent("2 file(s) could not be read");
+      await waitFor(() => {
+        expect(notice).toHaveTextContent("1 of 400 file(s)");
+      });
+      await waitFor(() => {
+        expect(notice).toHaveTextContent("1 of 1200 reference(s)");
+      });
+      await waitFor(() => {
+        expect(notice).toHaveTextContent("2 file(s) could not be read");
+      });
       expect(diffSurface.props?.actions?.canApply).toBe(false);
       expect(diffSurface.props?.actions?.canReject).toBe(true);
 
