@@ -721,7 +721,7 @@ describe("CodingWorkbenchRevertBar where the system has no Undo", () => {
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent("You can’t undo these changes");
     expect(notice).toHaveTextContent(
-      "The Windows path is too long for Keiko to save the previous file versions.",
+      "The path of Keiko’s data folder is too long to save the previous file versions.",
     );
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();

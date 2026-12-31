@@ -1140,7 +1140,7 @@ describe("runUninstallCli — Windows Undo scope", () => {
       expect(existsSync(state)).toBe(false);
       const folder = undoMaintenance.WINDOWS_UNDO_FOLDER;
       expect(io.out()).toContain(`Workbench Undo data in ${folder} that could not be removed`);
-      expect(io.out()).toContain(`in ${folder} of your own data folder (KEIKO_UI_DATA_DIR)`);
+      expect(io.out()).toContain(`in ${folder} for the data folder you set with KEIKO_UI_DATA_DIR`);
     } finally {
       sweep.mockRestore();
       own.mockRestore();
@@ -1157,9 +1157,9 @@ describe("runUninstallCli — Windows Undo scope", () => {
       await runUninstallCli(["--launchers", "--dry-run"], makeIo().io, {}, deps);
       expect(sweep).not.toHaveBeenCalled();
       await runUninstallCli(["--state", "--dry-run"], makeIo().io, {}, deps);
-      expect(sweep).toHaveBeenCalledWith(state, true);
+      expect(sweep.mock.lastCall?.slice(0, 2)).toEqual([state, true]);
       await runUninstallCli(["--state"], makeIo().io, {}, deps);
-      expect(sweep).toHaveBeenLastCalledWith(state, false);
+      expect(sweep.mock.lastCall?.slice(0, 2)).toEqual([state, false]);
     } finally {
       sweep.mockRestore();
     }

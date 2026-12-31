@@ -1210,6 +1210,8 @@ interface ResolvedRepairDeps {
   readonly homedir: () => string;
   readonly isProcessAlive: (pid: number) => boolean;
   readonly securityLogSinkFactory?: CliSecurityLogSinkFactory | undefined;
+  /** One id for every line this command writes. */
+  readonly correlationId: string;
 }
 
 function resolveDeps(deps: RepairCliDeps): ResolvedRepairDeps {
@@ -1219,6 +1221,7 @@ function resolveDeps(deps: RepairCliDeps): ResolvedRepairDeps {
     homedir: deps.homedir ?? defaultHomedir,
     isProcessAlive: deps.isProcessAlive ?? defaultIsProcessAlive,
     securityLogSinkFactory: deps.securityLogSinkFactory,
+    correlationId: randomUUID(),
   };
 }
 
@@ -1252,7 +1255,7 @@ function checkStateDir(
   resolved: ResolvedRepairDeps,
 ): readonly CheckResult[] {
   writeInstallLayoutOverrideEvidenceWithFactory(resolved.securityLogSinkFactory, stateDir, env);
-  const correlationId = randomUUID();
+  const { correlationId } = resolved;
   const securityLogSink = createCliSecurityLogSink(
     stateDir,
     resolved.securityLogSinkFactory,
@@ -1335,17 +1338,18 @@ function credentialResults(
 async function checkOfflineUndo(
   stateDir: string,
   parsed: RepairOptions,
+  correlationId: string,
 ): Promise<readonly CheckResult[]> {
   if (inspectStateRoot(stateDir).status !== "directory") return [];
   if (readUiLifecycleTracking(join(stateDir, "ui.pid")).kind !== "absent") return [];
-  const found = await maintainWindowsUndo(stateDir, parsed.dryRun);
+  const found = await maintainWindowsUndo(stateDir, parsed.dryRun, correlationId);
   if (found === "none") return [];
   const label = "Workbench Undo";
   if (found === "left")
     return [
       action(
         label,
-        `old run data stays in ${WINDOWS_UNDO_FOLDER}; close programs that use it and run \`keiko repair\` again`,
+        `old run data stays in ${WINDOWS_UNDO_FOLDER}; run \`keiko repair\` again, and leave the folder in place, because other Keiko installations keep data there too`,
       ),
     ];
   return [
@@ -1382,7 +1386,7 @@ export async function runRepairCli(
     const stateDir = resolveStateDir(resolved.cwd, env, parsed.stateDirArg);
     const operation = async (): Promise<readonly CheckResult[]> => [
       ...collectRepairResults(args, io, env, parsed, resolved, vault),
-      ...(await checkOfflineUndo(stateDir, parsed)),
+      ...(await checkOfflineUndo(stateDir, parsed, resolved.correlationId)),
     ];
     const guarded = parsed.dryRun
       ? { kind: "complete" as const, value: await operation() }

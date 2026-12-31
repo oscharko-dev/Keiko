@@ -3525,7 +3525,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   take turns. A folder that cannot be proven never stops a run: it then starts in its ordinary
   place. Each folder is made and taken away under `<installation>.new` and carries its final name
   only while it is whole, so the next launch or cleanup finishes what an interruption left. A name
-  that belongs to anyone else is passed over untouched. The run prepares, launches and disposes in
+  that belongs to anyone else is passed over untouched. A folder under one of its names that names no owner may hold its runs,
+  so cleanup leaves it, keeps the marker and says that data stays. The run prepares, launches and disposes in
   the chosen root. Startup sweeps the original bases and this installation with the same
   retention predicate. Offline repair and state uninstall verify the same binding under the
   lifecycle guard, with no search across the account; both go on when data stays and name its

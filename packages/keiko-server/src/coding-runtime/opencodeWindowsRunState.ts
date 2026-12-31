@@ -4,13 +4,16 @@ import {
   mkdirSync,
   readdirSync,
   realpathSync,
-  renameSync,
   rmdirSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import {
+  atomicPublishTreeSwap,
+  WINDOWS_ATOMIC_RENAME_RETRY_CODES,
+} from "@oscharko-dev/keiko-security/fs-atomic-rename";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -19,7 +22,7 @@ import { raceAbort } from "../abort-race.js";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerDiagnosticSink } from "../diagnostics-log.js";
 import { WINDOWS_UNDO_DIRECTORY } from "../keiko-data-folders.js";
-import { processServerLogSink } from "../process-log-sink.js";
+import { processServerLogSink, processServerLogSinkFor } from "../process-log-sink.js";
 import { openCodeDataDirectory, openCodeUndoRecordFits } from "./opencodeLaunchProfile.js";
 import {
   openCodeRunRoot,
@@ -86,7 +89,7 @@ function recordBase(
   );
 }
 
-type Refusal = "ambiguous-marker" | "leftover-files" | "names-taken" | "not-a-folder";
+type Refusal = "ambiguous-marker" | "in-use" | "leftover-files" | "names-taken" | "not-a-folder";
 
 /** Why the private folder is not used; anything else is an access check that did not hold. */
 class RunStateBaseRefusal extends Error {
@@ -170,20 +173,30 @@ function ownerName({ key }: Installation): string {
   return `.owner-${key}`;
 }
 
-/** Whether the folder names this installation as its only owner. Names alone; nothing is trusted. */
-function claims(place: Place, base: string): boolean {
+/** The one owner a folder names, if it names exactly one. Names alone; nothing is trusted. */
+function ownerOf(base: string): string | undefined {
   const stat = lstatSync(base, { throwIfNoEntry: false });
-  if (stat?.isDirectory() !== true) return false;
+  if (stat?.isDirectory() !== true) return undefined;
   const owners = readdirSync(base).filter((entry) => entry.startsWith(".owner-"));
   const [owner] = owners;
-  if (owners.length !== 1 || owner !== ownerName(place) || !OWNER.test(owner)) return false;
-  return isMark(join(base, owner));
+  if (owner === undefined || owners.length !== 1 || !OWNER.test(owner)) return undefined;
+  return isMark(join(base, owner)) ? owner : undefined;
+}
+
+/**
+ * Whether a folder under one of this installation's names may hold its runs: it names nobody else.
+ * Without its owner file it is never opened again, but it must not be forgotten either.
+ */
+function unexplained(place: Place, base: string): boolean {
+  if (!exists(base)) return false;
+  const owner = ownerOf(base);
+  return owner === undefined || owner === ownerName(place);
 }
 
 /** This installation's folder, proven private. A folder of anyone else is passed over, untouched. */
 async function ownedBase(place: Place): Promise<string | undefined> {
   if (!directory(place.parent)) return undefined;
-  const base = place.bases.find((path) => claims(place, path));
+  const base = place.bases.find((path) => ownerOf(path) === ownerName(place));
   if (base === undefined) return undefined;
   await place.custody.inspect(place.parent, base);
   return base;
@@ -215,10 +228,9 @@ function vacant(base: string): boolean {
 
 async function allocateBase(place: Place): Promise<string> {
   const { parent, custody, bases } = place;
-  if (!directory(parent)) {
-    mkdirSync(parent, { mode: 0o700 });
-    await custody.protect(parent);
-  }
+  if (!directory(parent)) mkdirSync(parent, { mode: 0o700 });
+  // An empty one may come from a start that stopped before it was made private.
+  if (readdirSync(parent).length === 0) await custody.protect(parent);
   await custody.inspect(parent);
   const base = bases.find(vacant) ?? refused("names-taken");
   clearStaged(place, base);
@@ -227,8 +239,21 @@ async function allocateBase(place: Place): Promise<string> {
   await custody.protect(staged);
   await custody.inspect(parent, staged);
   writeFileSync(join(staged, ownerName(place)), "", { flag: "wx", mode: 0o600 });
-  renameSync(staged, base);
+  moveFolder(staged, base);
   return base;
+}
+
+// A virus scanner or the search indexer may hold a folder that was just written, for moments.
+function moveFolder(from: string, to: string): void {
+  try {
+    atomicPublishTreeSwap(from, to, {
+      securityLogSink: processServerLogSinkFor(UNKNOWN_CORRELATION_ID),
+    });
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (WINDOWS_ATOMIC_RENAME_RETRY_CODES.some((busy) => busy === code)) refused("in-use");
+    throw error;
+  }
 }
 
 // The checks run beside the server's other work, so a launch and the sweep take turns.
@@ -278,8 +303,9 @@ export async function windowsRunStateBase(
   ports: WindowsRunStatePorts,
 ): Promise<string> {
   const run = openCodeRunRoot(local, runId, true);
-  if (openCodeUndoRecordFits(openCodeDataDirectory(run, "standalone")) || exists(run)) return local;
+  if (openCodeUndoRecordFits(openCodeDataDirectory(run, "standalone"))) return local;
   try {
+    if (exists(run)) return local;
     return await inTurn(ports.signal, () => chooseBase(local, runId, ports));
   } catch (error) {
     // A start the person stopped is no failure; its own outcome records it.
@@ -339,7 +365,7 @@ async function sweepPlace(
     if (readdirSync(base).length !== 1) refused("leftover-files");
     if ((await ownedBase(place)) !== base) refused("not-a-folder");
     clearStaged(place, base);
-    renameSync(base, stagedName(base));
+    moveFolder(base, stagedName(base));
   }
   await forgetPlace(place);
   recordBase(ports, undefined, "removed");
@@ -350,6 +376,8 @@ async function forgetPlace(place: Place): Promise<void> {
     await place.custody.inspect(place.parent);
     for (const base of place.bases) clearStaged(place, base);
   }
+  // Without the marker no later cleanup finds what is left.
+  if (place.bases.some((base) => unexplained(place, base))) refused("leftover-files");
   unlinkSync(place.marker);
 }
 

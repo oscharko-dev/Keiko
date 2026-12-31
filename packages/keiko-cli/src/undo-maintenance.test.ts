@@ -9,7 +9,7 @@ import { maintainWindowsUndo, windowsUndoOfOwnFolder } from "./undo-maintenance.
 
 vi.mock("./lazy-modules.js", () => ({ loadServer: vi.fn() }));
 
-const clean = vi.fn<(ui: string, dryRun: boolean) => Promise<boolean>>();
+const clean = vi.fn<(ui: string, dryRun: boolean, correlationId?: string) => Promise<boolean>>();
 let root: string;
 let ui: string;
 
@@ -49,8 +49,8 @@ describe("offline Undo maintenance", () => {
   ] as const)("answers a finished cleanup (%s) with %s", async (found, answer) => {
     mkdirSync(join(ui, "oc"), { mode: 0o700 });
     clean.mockResolvedValue(found);
-    expect(await maintainWindowsUndo(root, true)).toBe(answer);
-    expect(clean).toHaveBeenCalledExactlyOnceWith(ui, true);
+    expect(await maintainWindowsUndo(root, true, "command-1")).toBe(answer);
+    expect(clean).toHaveBeenCalledExactlyOnceWith(ui, true, "command-1");
   });
 
   it("answers a refused cleanup without stopping the command", async () => {
@@ -84,11 +84,11 @@ describe("Undo data of a data folder the person chose", () => {
   it("only looks, and removes nothing", async () => {
     const own = join(root, "own");
     clean.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-    expect(await windowsUndoOfOwnFolder(root, own)).toBe(true);
+    expect(await windowsUndoOfOwnFolder(root, own, "command-1")).toBe(true);
     expect(await windowsUndoOfOwnFolder(root, own)).toBe(false);
     expect(clean.mock.calls).toEqual([
-      [own, true],
-      [own, true],
+      [own, true, "command-1"],
+      [own, true, undefined],
     ]);
   });
 });

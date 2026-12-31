@@ -13,6 +13,7 @@ export type WindowsUndoMaintenance = "none" | "cleaned" | "left";
 export async function maintainWindowsUndo(
   stateDir: string,
   dryRun: boolean,
+  correlationId?: string,
 ): Promise<WindowsUndoMaintenance> {
   if (process.platform !== "win32") return "none";
   const ui = defaultUiDataDir(stateDir);
@@ -22,25 +23,31 @@ export async function maintainWindowsUndo(
   const root = inspectStateRoot(local);
   if (root.status === "absent") return "none";
   if (root.status !== "directory") return "left";
-  return cleaned(ui, dryRun);
+  return cleaned(ui, dryRun, correlationId);
 }
 
 /**
- * Whether the person's own data folder (`KEIKO_UI_DATA_DIR`) has such runs. That folder is theirs and
- * no uninstall touches it; its next start removes what no run needs.
+ * Whether the person's own data folder (`KEIKO_UI_DATA_DIR`) has such runs. That folder is theirs, so
+ * no uninstall touches it or its runs; the command only says that they are there.
  */
 export async function windowsUndoOfOwnFolder(
   stateDir: string,
   own: string | undefined,
+  correlationId?: string,
 ): Promise<boolean> {
   if (process.platform !== "win32" || own === undefined || !isAbsolute(own)) return false;
   if (relative(defaultUiDataDir(stateDir), own) === "") return false;
-  return (await cleaned(own, true)) !== "none";
+  return (await cleaned(own, true, correlationId)) !== "none";
 }
 
-async function cleaned(ui: string, dryRun: boolean): Promise<WindowsUndoMaintenance> {
+async function cleaned(
+  ui: string,
+  dryRun: boolean,
+  correlationId: string | undefined,
+): Promise<WindowsUndoMaintenance> {
   try {
-    return (await (await loadServer()).cleanOfflineWindowsUndo(ui, dryRun)) ? "cleaned" : "none";
+    const { cleanOfflineWindowsUndo } = await loadServer();
+    return (await cleanOfflineWindowsUndo(ui, dryRun, correlationId)) ? "cleaned" : "none";
   } catch {
     // The server recorded the refusal with its reason; the command says what stayed and where.
     return "left";

@@ -18,6 +18,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import { plantDirectoryRedirect } from "../../../../tests/support/symlink-fixture.js";
+import { atomicPublishTreeSwap } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import {
   buildOpenCodeLaunchProfile,
@@ -35,6 +36,11 @@ import {
 } from "./opencodeWindowsRunState.js";
 import { prepareWindowsRunStateCustody } from "./windowsHelperCopyCustody.js";
 
+vi.mock("@oscharko-dev/keiko-security/fs-atomic-rename", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@oscharko-dev/keiko-security/fs-atomic-rename")>();
+  return { ...actual, atomicPublishTreeSwap: vi.fn(actual.atomicPublishTreeSwap) };
+});
 vi.mock("./windowsHelperCopyCustody.js", () => ({ prepareWindowsRunStateCustody: vi.fn() }));
 
 const runId = "run-340282366920938463463374607431768211455";
@@ -94,6 +100,14 @@ function refusedFor(): readonly unknown[] {
 
 function launchRefusal(reason: string): string {
   return `stage=launch:reason=run-state-base-${reason}`;
+}
+
+async function cleaned(): Promise<boolean | "refused"> {
+  try {
+    return await cleanOfflineWindowsUndo(dirname(old), false);
+  } catch {
+    return "refused";
+  }
 }
 
 function koc(): string {
@@ -301,9 +315,54 @@ it.each<[string, (base: string) => void, readonly string[]]>([
   const second = await choose();
   expect(second).not.toBe(base);
   expect(dirname(second)).toBe(koc());
-  await sweep();
+  expect(await cleaned()).toBe("refused");
   expect(existsSync(second)).toBe(false);
   expect(readdirSync(base)).toEqual(left);
+  // The marker stays, so every later cleanup still says that something is left.
+  expect(await cleaned()).toBe("refused");
+  expect(refusedFor()).toEqual([]);
+});
+
+it("does not report run data as removed whose ownership file is gone", async () => {
+  const base = await choose();
+  mkdirSync(openCodeRunRoot(base, "run-2", true));
+  rmSync(join(base, ownershipFile(base)));
+  expect(await cleaned()).toBe("refused");
+  expect(existsSync(openCodeRunRoot(base, "run-2", true))).toBe(true);
+  expect(await cleaned()).toBe("refused");
+  expect(outcomes()).toEqual(["allocated"]);
+});
+
+it("makes the shared folder private again when the first start stopped before that", async () => {
+  protect.mockRejectedValueOnce(new Error("busy"));
+  expect(await choose()).toBe(old);
+  expect(readdirSync(koc())).toEqual([]);
+  protect.mockClear();
+  const base = await choose();
+  expect(protect.mock.calls).toEqual([[koc()], [`${base}.new`]]);
+});
+
+it("does not make a shared folder private again that holds an installation", async () => {
+  await choose();
+  protect.mockClear();
+  const other = join(root, "another".repeat(18), "oc");
+  mkdirSync(other, { recursive: true });
+  const base = await choose(other);
+  expect(protect.mock.calls).toEqual([[`${base}.new`]]);
+});
+
+it("says that the folder is in use when Windows keeps refusing its final name", async () => {
+  vi.mocked(atomicPublishTreeSwap).mockImplementationOnce(() => {
+    throw Object.assign(new Error("PRIVATE_LOCATION"), { code: "EBUSY" });
+  });
+  expect(await choose()).toBe(old);
+  expect(refusedFor()).toEqual([launchRefusal("in-use")]);
+  vi.mocked(atomicPublishTreeSwap).mockImplementationOnce(() => {
+    throw Object.assign(new Error("PRIVATE_LOCATION"), { code: "EIO" });
+  });
+  expect(await choose()).toBe(old);
+  expect(refusedFor().at(-1)).toBe(launchRefusal("access-unproven"));
+  expect(dirname(await choose())).toBe(koc());
 });
 
 it("makes the folder again when its empty name was left behind", async () => {

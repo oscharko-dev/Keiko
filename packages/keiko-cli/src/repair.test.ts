@@ -399,14 +399,14 @@ describe("runRepairCli — offline Windows Undo", () => {
       const deps = healthyDeps(root);
       const preview = makeIo();
       await runRepairCli(["--dry-run"], preview.io, {}, deps);
-      expect(sweep).toHaveBeenCalledWith(state, true);
+      expect(sweep).toHaveBeenCalledWith(state, true, expect.any(String));
       expect(preview.out()).toContain("Workbench Undo");
       sweep.mockClear();
       writeFileSync(join(state, "ui.pid"), "4242\n");
       await runRepairCli([], makeIo().io, {}, { ...deps, isProcessAlive: () => true });
       expect(sweep).not.toHaveBeenCalled();
       await runRepairCli([], makeIo().io, {}, deps);
-      expect(sweep).toHaveBeenLastCalledWith(state, false);
+      expect(sweep).toHaveBeenLastCalledWith(state, false, expect.any(String));
       sweep.mockResolvedValue("left");
       const left = makeIo();
       await runRepairCli([], left.io, {}, deps);

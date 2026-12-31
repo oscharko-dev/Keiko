@@ -758,6 +758,7 @@ type PreparedUninstallActivity =
       readonly kind: "ready";
       readonly sink: SecurityLogSink | undefined;
       readonly activityStateDir: string;
+      readonly correlationId: string | undefined;
       readonly targetSha256: string;
       readonly packageTargetSha256: string;
     }
@@ -1054,6 +1055,7 @@ function openUninstallActivity(
   emitUninstallStarted(sink, opts, context);
   return {
     kind: "ready",
+    correlationId: context.correlationId,
     sink,
     activityStateDir: context.activityStateDir,
     targetSha256: context.targetSha256,
@@ -1324,10 +1326,12 @@ function printKeptSummary(
     );
   }
   if (state.undo === "left")
-    kept.push(`Workbench Undo data in ${WINDOWS_UNDO_FOLDER} that could not be removed`);
+    kept.push(
+      `Workbench Undo data in ${WINDOWS_UNDO_FOLDER} that could not be removed (other Keiko installations keep data there too)`,
+    );
   if (state.ownFolder)
     kept.push(
-      `Workbench Undo data in ${WINDOWS_UNDO_FOLDER} of your own data folder (KEIKO_UI_DATA_DIR)`,
+      `Workbench Undo data in ${WINDOWS_UNDO_FOLDER} for the data folder you set with KEIKO_UI_DATA_DIR`,
     );
   if (activity.sink !== undefined) {
     kept.push(`the activity log of this command in ${activity.activityStateDir}`);
@@ -1351,16 +1355,18 @@ async function removeUndoStep(
   stateDir: string,
   io: CliIo,
   env: EnvSource,
+  correlationId: string | undefined,
 ): Promise<UndoStepOutcome> {
   if (!opts.scopes.state) return { undo: "none", ownFolder: false };
-  const undo = await maintainWindowsUndo(stateDir, opts.dryRun);
+  const undo = await maintainWindowsUndo(stateDir, opts.dryRun, correlationId);
   if (undo === "cleaned")
     io.out(
       opts.dryRun
         ? "Would remove private Windows Undo data.\n"
         : "Removed private Windows Undo data.\n",
     );
-  return { undo, ownFolder: await windowsUndoOfOwnFolder(stateDir, env.KEIKO_UI_DATA_DIR) };
+  const own = env.KEIKO_UI_DATA_DIR;
+  return { undo, ownFolder: await windowsUndoOfOwnFolder(stateDir, own, correlationId) };
 }
 
 async function executeUninstall(
@@ -1389,7 +1395,7 @@ async function executeUninstall(
     emitUninstallFailure(activity, "UninstallStateInUseError", "server-stop-refused");
     return 1;
   }
-  const undo = await removeUndoStep(opts, stateDir, io, env);
+  const undo = await removeUndoStep(opts, stateDir, io, env, activity.correlationId);
   const gatewayServiceRetention = opts.scopes.state
     ? reportWindowsGatewayServiceRetention({ platform: deps.platform, env, io })
     : undefined;

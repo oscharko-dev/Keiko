@@ -103,7 +103,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: After a restart, a commit waits until verification processes from before are confirmed to have stopped, and says so. #3012
 - Coding Workbench: The notice about commands on Windows appears only once when runs are restored. #5058
 - Coding Workbench: On Windows, you can now undo a task’s last changes also when Keiko’s data folder has a long path. #3897
-- Coding Workbench: When Keiko has no record of a task’s last changes, it now says so at once instead of showing nothing, and names the cure when a folder path is too long. #3897
+- Coding Workbench: When a task has finished and Keiko could not record the files it edited, a notice says why you cannot undo these changes, for example because the path of the data folder is too long. #3897
 - Coding Workbench: A refusal by the runtime is shown once the model has been checked. #4852
 - Coding Workbench: Pressing a button that checks again, such as Retry status check, keeps the keyboard focus in that window, and returns it to the button when the check fails again. #5058
 - Coding Workbench: When you send an answer with a question left open, that question gets a marked edge and the keyboard focus, and screen readers name it as open. #5058
