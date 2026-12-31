@@ -76,6 +76,8 @@
   "chat.turn.carried": "bff",
   "chat.turn.image.read": "bff",
   "chat.turn.page-refused": "bff",
+  "chat.turn.settlement-recovered": "bff",
+  "chat.turn.settlement-refused": "bff",
   "chat.turn.started": "bff",
   "cli.audit.completed": "runtime-packages",
   "cli.audit.failed": "runtime-packages",

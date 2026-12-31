@@ -177,6 +177,7 @@ import {
 } from "./github-issue-reader-authorization.js";
 import { deriveRepositoryId } from "../task-workspace/naming.js";
 import { invalidRequest, projectInMultiRootWorkspace, UiStoreError } from "./errors.js";
+import { createChatTurnSettlements } from "./chatTurnSettlement.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { logTaskWorkspaceRootIdentityReleased } from "../deps-activity.js";
 
@@ -864,7 +865,7 @@ function failChatTurnRecord(
   chatId: string,
   clientTurnId: string,
   terminalState: "failed" | "cancelled",
-): string {
+): void {
   validateClientTurnId(clientTurnId);
   const storedTurnId = storedClientTurnId(chatId, clientTurnId);
   withImmediateTransaction(db, () => {
@@ -883,7 +884,6 @@ function failChatTurnRecord(
     ).run(chatId, chatId, storedTurnId);
     restoreDisplacedChatDraft(db, chatId);
   });
-  return storedTurnId;
 }
 
 function interruptionOwnsUser(
@@ -1022,6 +1022,7 @@ function messageBatchWriter(
 // eslint-disable-next-line max-lines-per-function
 function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore {
   const stagedTurnAssistants: StagedTurnAssistants = new Map();
+  const settlements = createChatTurnSettlements(db);
   const store: UiStore = {
     ...(ASK_HUMAN_PRODUCT_ENABLED ? { askHuman: createUiAskHumanStore(db) } : {}),
     patchCleanup: createPatchCleanupStore(db),
@@ -1097,14 +1098,22 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     ): Chat => sqlMutateGitChangeScopes(db, id, mutate, options.now()),
     deleteChat: (id: string): void => {
       sqlDeleteChat(db, id);
+      settlements.forgetChat(id);
     },
-    listMessages: (chatId: string, limit?: number): readonly ChatMessage[] =>
-      limit === undefined ? sqlListMessages(db, chatId) : sqlListMessagesLimited(db, chatId, limit),
+    listMessages: (chatId: string, limit?: number): readonly ChatMessage[] => {
+      settlements.recover(chatId);
+      return limit === undefined
+        ? sqlListMessages(db, chatId)
+        : sqlListMessagesLimited(db, chatId, limit);
+    },
     listMessagePage: (
       chatId: string,
       limit: number,
       beforeId?: string,
-    ): ChatMessagePage | undefined => sqlListMessagePage(db, chatId, limit, beforeId),
+    ): ChatMessagePage | undefined => {
+      settlements.recover(chatId);
+      return sqlListMessagePage(db, chatId, limit, beforeId);
+    },
     listCutQuestions: (chatId: string, beforeId: string): readonly CutQuestion[] =>
       sqlListCutQuestions(db, chatId, beforeId),
     listMessagesPrefix: (chatId: string, limit: number): readonly ChatMessage[] =>
@@ -1158,20 +1167,36 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       chatId: string,
       clientTurnId: string,
       userContent: string,
-    ): ChatTurnInspection => inspectChatTurnRecord(db, chatId, clientTurnId, userContent),
+    ): ChatTurnInspection => {
+      settlements.recoverTurn(chatId, storedClientTurnId(chatId, clientTurnId));
+      return inspectChatTurnRecord(db, chatId, clientTurnId, userContent);
+    },
     admitChatTurn: (
       clientTurnId: string,
       userMessage: NewChatMessage,
       admissionOptions?: Parameters<UiStore["admitChatTurn"]>[2],
-    ): ChatTurnAdmission =>
-      admitChatTurnRecord(db, options, clientTurnId, userMessage, admissionOptions),
+    ): ChatTurnAdmission => {
+      const storedTurnId = storedClientTurnId(userMessage.chatId, clientTurnId);
+      settlements.recoverTurn(userMessage.chatId, storedTurnId);
+      const admission = admitChatTurnRecord(
+        db,
+        options,
+        clientTurnId,
+        userMessage,
+        admissionOptions,
+      );
+      if (admission.kind === "admitted") {
+        settlements.began(storedTurnId, admissionOptions?.correlationId);
+      }
+      return admission;
+    },
     completeChatTurn: (
       chatId: string,
       clientTurnId: string,
       userContent: string,
       assistantMessageId: string,
-    ): ChatTurnCompletion =>
-      completeChatTurnRecord(
+    ): ChatTurnCompletion => {
+      const completion = completeChatTurnRecord(
         db,
         options,
         stagedTurnAssistants,
@@ -1179,12 +1204,27 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
         clientTurnId,
         userContent,
         assistantMessageId,
-      ),
-    retainInterruptedChatAnswer: (answer): ChatMessage | undefined =>
-      retainInterruptedChatAnswerRecord(db, options, stagedTurnAssistants, answer),
+      );
+      if (completion.kind === "completed") {
+        settlements.completed(storedClientTurnId(chatId, clientTurnId));
+      }
+      return completion;
+    },
+    retainInterruptedChatAnswer: (answer): ChatMessage | undefined => {
+      const { chatId, clientTurnId, state } = answer;
+      const write = (): ChatMessage | undefined =>
+        retainInterruptedChatAnswerRecord(db, options, stagedTurnAssistants, answer);
+      // Only a turn with an id is stored as running, so only that one can stay open.
+      if (clientTurnId === undefined) return write();
+      const storedTurnId = storedClientTurnId(chatId, clientTurnId);
+      return settlements.settle({ chatId, storedTurnId, state, keepsAnswer: true }, write);
+    },
     failChatTurn: (chatId: string, clientTurnId: string, terminalState = "failed"): void => {
-      const storedTurnId = failChatTurnRecord(db, chatId, clientTurnId, terminalState);
-      dropStagedChatTurn(stagedTurnAssistants, storedTurnId);
+      const storedTurnId = storedClientTurnId(chatId, clientTurnId);
+      settlements.settle({ chatId, storedTurnId, state: terminalState, keepsAnswer: false }, () => {
+        failChatTurnRecord(db, chatId, clientTurnId, terminalState);
+        dropStagedChatTurn(stagedTurnAssistants, storedTurnId);
+      });
     },
     recordTurnImages: (
       messageId: string,

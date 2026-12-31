@@ -2145,6 +2145,15 @@ answer. The count covers only redacted token frames accepted by the response. A 
 stream without published text has no retention line. A storage failure uses the existing
 Chat stream diagnostic path. Neither path records the answer text.
 
+When storage also refuses to record that a turn ended, as a full disk does, the ending is kept in
+memory and repeated before the next read or send in that Chat, so the question does not stay running
+until the next start. `chat.turn.settlement-recovered` records the repeat that went through, under
+the correlation of the request that asked the question: the terminal `state`, `refusalCount` (every
+refused attempt, the first one included) and `answerKept`, whether the ending also stored the text
+the person had already seen. `chat.turn.settlement-refused` records the refusals themselves with the
+error class and Keiko's stack frames: the first one, and then one line each time their number has
+doubled, so that a disk that stays full does not write a line per read.
+
 ## Verification dependency bootstrap
 
 The `editor.verification.dependencies` line carries a closed `lockfile-mismatch` refusal

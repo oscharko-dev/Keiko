@@ -358,6 +358,8 @@ export interface UiStore {
     options?: {
       readonly identityContent: string;
       readonly draftSubmission?: ChatDraftSubmission | undefined;
+      /** The request the turn belongs to; a settlement recovered later is logged under it. */
+      readonly correlationId?: string | undefined;
     },
   ) => ChatTurnAdmission;
   readonly completeChatTurn: (

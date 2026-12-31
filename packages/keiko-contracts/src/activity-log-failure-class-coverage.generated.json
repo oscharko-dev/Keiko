@@ -6746,7 +6746,7 @@
       "failureClass": "chat-turn",
       "requirementContract": "chat-turn",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["start", "state"],
+      "lifecycleTransitions": ["failure", "start", "state"],
       "lifecycleOperations": {
         "start": ["chat.turn.started"],
         "state": [
@@ -6755,10 +6755,11 @@
           "chat.messages.projected",
           "chat.response.message",
           "chat.stream.answer-retained",
-          "chat.turn.image.read"
+          "chat.turn.image.read",
+          "chat.turn.settlement-recovered"
         ],
         "end": [],
-        "failure": [],
+        "failure": ["chat.turn.settlement-refused"],
         "loss": []
       },
       "causalEdges": [
@@ -6787,6 +6788,14 @@
           "mode": "correlation"
         },
         {
+          "op": "chat.turn.settlement-recovered",
+          "mode": "correlation"
+        },
+        {
+          "op": "chat.turn.settlement-refused",
+          "mode": "correlation"
+        },
+        {
           "op": "chat.turn.started",
           "mode": "correlation"
         }
@@ -6799,6 +6808,7 @@
         "chat.response.message",
         "chat.stream.answer-retained",
         "chat.turn.image.read",
+        "chat.turn.settlement-recovered",
         "chat.turn.started"
       ],
       "replayReferences": [],
@@ -7263,6 +7273,103 @@
             "causeChain": false
           },
           "proofIds": ["chat.turn.image.read.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "chat.turn.settlement-recovered",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "answerKept",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "refusalCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["chat.turn.settlement-recovered.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "chat.turn.settlement-refused",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "answerKept",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "failureKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "safe-platform-class",
+              "required": false
+            },
+            {
+              "name": "refusalCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "error-kind",
+            "loss-state",
+            "safe-platform-class"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["chat.turn.settlement-refused.line"],
           "replayReferences": [],
           "missingObligations": []
         },
