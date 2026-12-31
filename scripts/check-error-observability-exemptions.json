@@ -887,6 +887,6 @@
   {
     "path": "packages/keiko-cli/src/undo-maintenance.ts",
     "owner": "cleaned",
-    "reason": "The server records the refusal with its reason under the command's correlation id; the command tells the person that data stays and where."
+    "reason": "The server records its refusal with the reason under the command's correlation id. When the server package itself cannot be loaded, nothing was touched and no log port exists yet. In both cases the command tells the person that data stays and where."
   }
 ]

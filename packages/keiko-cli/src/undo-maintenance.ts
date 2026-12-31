@@ -53,7 +53,8 @@ async function cleaned(
     const { cleanOfflineWindowsUndo } = await loadServer();
     return (await cleanOfflineWindowsUndo(ui, dryRun, correlationId)) ? "cleaned" : "none";
   } catch {
-    // The server recorded the refusal with its reason; the command says what stayed and where.
+    // The server recorded its refusal with the reason. If the server itself cannot be loaded, nothing
+    // was touched and nothing is recorded; in both cases the command says what stays and where.
     return "left";
   }
 }
