@@ -446,11 +446,11 @@ function PodSaveProblem({
     problem === "request"
       ? t("githubPods.saveFailed")
       : githubFailureMessage(settings, problem, locale);
+  const kind = problem === "request" ? problem : problem.reason;
+  const again = newConnection && !ASKS_SOMETHING_ELSE.has(kind);
   return (
     <ConnectorMessage tone="danger">
-      {newConnection && !ASKS_SOMETHING_ELSE.has(problem === "request" ? problem : problem.reason)
-        ? `${reason} ${t("githubPods.tokenAgain")}`
-        : reason}
+      {again ? `${reason} ${t("githubPods.tokenAgain")}` : reason}
     </ConnectorMessage>
   );
 }

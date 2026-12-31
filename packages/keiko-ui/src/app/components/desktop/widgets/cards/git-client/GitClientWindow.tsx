@@ -1093,6 +1093,14 @@ const UNFILTERED_STATUS_READ: GitReadSpec<GitRepositoryStatusResponse> = {
   fetch: (client, path, options) => client.getStatus(path, { ...options, hideKeikoFiles: false }),
 };
 
+// Only where neither read names a remote: a single one is enough to leave the way open.
+function hasNoRemote(
+  summary: GitRepositorySummary | null | undefined,
+  remotes: readonly unknown[],
+): boolean {
+  return summary?.available === true && summary.remotes.length === 0 && remotes.length === 0;
+}
+
 // Adding a remote changes no `git status`, so nothing else re-reads it: while none is known, the
 // return to the window does, and so does the timed check (FU-1220-11.14).
 function useRemoteRecheck(): {
@@ -3228,11 +3236,7 @@ export function GitClientWindow({
     },
     [commitPreviewRevision, hasActiveConflicts, runCommitPreview],
   );
-  // Only where neither read names a remote: a single one is enough to leave the way open.
-  const remoteMissing =
-    activeSummary?.available === true &&
-    activeSummary.remotes.length === 0 &&
-    activeRemotes.length === 0;
+  const remoteMissing = hasNoRemote(activeSummary, activeRemotes);
   useLayoutEffect((): void => {
     remoteMissingRef.current = remoteMissing;
   }, [remoteMissing, remoteMissingRef]);
