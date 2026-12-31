@@ -319,6 +319,8 @@ describe("portable updater startup recovery composition", () => {
     const stateDir = tmp("keiko-update-recovery-composition-");
     mkdirSync(join(stateDir, "updates"), { recursive: true });
     writeFileSync(join(stateDir, "updates", "runtime-state.json"), raw, "utf8");
+    // The trace of an unfinished update: without one a damaged record counts as missing.
+    writeFileSync(join(stateDir, "updates", "update-session.lock"), "", "utf8");
 
     const deps = buildUiHandlerDeps({
       configPath: undefined,
