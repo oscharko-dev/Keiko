@@ -43,6 +43,8 @@ const PORTABLE_LAUNCH_FAILED_OPERATION = defineActivityLogOperation({
         "data-folder-in-use",
         "data-from-newer-version",
         "update-record-damaged",
+        "disk-full",
+        "data-folder-not-writable",
         "identity-mismatch",
         "stop-failed",
         "browser-handoff",
@@ -93,10 +95,16 @@ const CONFLICT_REASONS: ReadonlySet<LaunchFailureReason> = new Set([
   "data-from-newer-version",
 ]);
 
+const DENIED_REASONS: ReadonlySet<LaunchFailureReason> = new Set([
+  "state-dir",
+  "state-dir-in-start-folder",
+  "data-folder-not-writable",
+]);
+
 function errorKindFor(reason: LaunchFailureReason): ActivityLogErrorKind {
   if (reason === "health-timeout") return "timeout";
   if (CONFLICT_REASONS.has(reason)) return "conflict";
-  if (reason === "state-dir" || reason === "state-dir-in-start-folder") return "permission-denied";
+  if (DENIED_REASONS.has(reason)) return "permission-denied";
   return "unavailable";
 }
 

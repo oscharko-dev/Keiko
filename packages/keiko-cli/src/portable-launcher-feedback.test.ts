@@ -209,6 +209,8 @@ describe("the Windows launcher's failure box", () => {
       "data-folder-in-use",
       "data-from-newer-version",
       "update-record-damaged",
+      "disk-full",
+      "data-folder-not-writable",
       "installed-launcher-unavailable",
     ]);
     for (const token of tokens) {

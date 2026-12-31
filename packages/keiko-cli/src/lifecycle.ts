@@ -110,6 +110,7 @@ import {
   writeExclusivePidFile,
   writeBrowserOpenRequest,
   type PidRecord,
+  defaultUiDataDir,
 } from "./state-paths.js";
 import {
   defaultReadProcessCommandLine,
@@ -136,6 +137,11 @@ import {
   type UiStartupProgressFailureRecorder,
   type UiStartupSign,
 } from "./ui-startup-progress.js";
+import {
+  blockedStartFolder,
+  blockedStartFolderSentence,
+  type BlockedStartFolder,
+} from "./start-folder-check.js";
 import { uiStartRefusalSentence, type UiStartRefusal } from "./ui-start-refusal.js";
 
 type LifecycleCommand = "start" | "stop" | "status" | "restart";
@@ -267,6 +273,9 @@ interface RawLifecycleOptions {
 }
 
 export interface LifecycleCliDeps {
+  /** Tries whether the folders of a failed start take a write; a test names the answer. */
+  readonly blockedStartFolder?:
+    ((folders: readonly string[]) => BlockedStartFolder | undefined) | undefined;
   /** The running Node.js version; injected only by tests. */
   readonly nodeVersion?: string | undefined;
   readonly nativeUiRuntime?: NativeUiRuntime | undefined;
@@ -696,6 +705,10 @@ function trackedUiRecord(
   const tracking = lifecycleTracking(path);
   if (tracking.kind === "process") return tracking.record;
   if (tracking.kind === "absent") return undefined;
+  if (tracking.kind === "empty") {
+    rmSync(path, { force: true });
+    return undefined;
+  }
   if (tracking.kind === "starting" && nativeUiAttemptSettled(options.stateDir, tracking.launchId)) {
     removePendingUiLaunch(path, tracking.launchId);
     emitNativeUiOwnership(sink, "cleanup", "acknowledged");
@@ -2582,6 +2595,8 @@ const LAUNCHED_NOTHING: ReadonlySet<LaunchFailureReason> = new Set([
   "state-dir-in-start-folder",
   "stop-failed",
   "lifecycle-busy",
+  "disk-full",
+  "data-folder-not-writable",
 ]);
 
 export async function runLifecycleCli(
@@ -2714,6 +2729,7 @@ async function runLifecycle(
     securityLogSink: reservationLogSink,
     shortcutUiDataDir: shortcutStartUiDataDir,
   });
+  explainBlockedStart(command, result, options, io, env, deps);
   return finishedOrSwitched(result, {
     args: deps.shortcutArgs ?? args,
     env: childEnv(env),
@@ -2722,6 +2738,25 @@ async function runLifecycle(
     err: io.err,
     spawnFn: deps.spawnFn,
   });
+}
+
+// The last word of a failed start: a full or locked folder explains whichever step stopped it.
+function explainBlockedStart(
+  command: LifecycleCommand,
+  result: LifecycleResult,
+  options: LifecycleOptions,
+  io: CliIo,
+  env: EnvSource,
+  deps: Pick<LifecycleCliDeps, "recordFailure" | "blockedStartFolder">,
+): void {
+  if ((command !== "start" && command !== "restart") || result !== 1) return;
+  const named = env.KEIKO_UI_DATA_DIR;
+  const dataDir = named === undefined || named === "" ? defaultUiDataDir(options.stateDir) : named;
+  const check = deps.blockedStartFolder ?? blockedStartFolder;
+  const reason = check([options.stateDir, dataDir]);
+  if (reason === undefined) return;
+  io.err(`keiko ${command}: ${blockedStartFolderSentence(reason)}\n`);
+  deps.recordFailure?.(reason);
 }
 
 function lifecycleHandlers(

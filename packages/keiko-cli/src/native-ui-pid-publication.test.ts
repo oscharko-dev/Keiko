@@ -110,6 +110,16 @@ describe("atomic native PID publication", () => {
     },
   );
 
+  it("leaves no cut-off record when a direct start runs out of disk while writing it", () => {
+    const path = fixture();
+    fault.legacyBytes = 9;
+    fault.mode = "short";
+    expect(() => {
+      writeExclusivePidFile(path, pid, launchId, true);
+    }).toThrow("Fixture I/O failure");
+    expect(readUiLifecycleTracking(path)).toEqual({ kind: "absent" });
+  });
+
   it("publishes a complete native record over its exact reserved attempt", () => {
     const path = fixture();
     writePendingUiLaunch(path, launchId);

@@ -24,6 +24,8 @@ export const LAUNCH_FAILURE_REASONS = [
   "data-folder-in-use",
   "data-from-newer-version",
   "update-record-damaged",
+  "disk-full",
+  "data-folder-not-writable",
   "identity-mismatch",
   "stop-failed",
   "browser-handoff",

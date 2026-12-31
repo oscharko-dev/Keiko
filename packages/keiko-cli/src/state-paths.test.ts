@@ -35,6 +35,7 @@ import {
   stateDirInsideStartFolder,
   resolveContainedStateDir,
   scanRuntimeState,
+  readUiLifecycleTracking,
   writeExclusivePidFile,
   writeOpenPrograms,
   writeShutdownRequest,
@@ -339,6 +340,14 @@ describe("ui.shutdown request", () => {
     const path = join(makeRoot(), "ui.pid");
     writeExclusivePidFile(path, 17);
     expect(readPidFile(path)).toBe(17);
+  });
+
+  it("an empty pid file names no process, so nothing is tracked and nothing is in the way", () => {
+    const path = join(makeRoot(), "ui.pid");
+    writeFileSync(path, "", "utf8");
+    expect(readUiLifecycleTracking(path)).toEqual({ kind: "empty" });
+    expect(readPidFile(path)).toBeUndefined();
+    expect(classifyPid(path, () => true)).toEqual({ state: "absent", pid: undefined });
   });
 
   it("removePidFileIfMatches unlinks only the pid this stop owns", () => {

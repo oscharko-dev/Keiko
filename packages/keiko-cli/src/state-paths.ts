@@ -458,8 +458,9 @@ export interface PidRecord {
   readonly nativeAppRuntime?: true;
 }
 
+/** `empty`: a write that ran out of disk or power before it named a process. It tracks nothing. */
 export type UiLifecycleTracking =
-  | { readonly kind: "absent" | "unknown" }
+  | { readonly kind: "absent" | "empty" | "unknown" }
   | { readonly kind: "starting"; readonly launchId: string }
   | { readonly kind: "process"; readonly record: PidRecord };
 
@@ -542,6 +543,17 @@ function syncPidDirectory(path: string): void {
   }
 }
 
+/** Every byte or an error: a full disk may take only the first part of a write. */
+function writeWhole(fd: number, contents: string): void {
+  const bytes = Buffer.from(contents);
+  let offset = 0;
+  while (offset < bytes.length) {
+    const count = writeSync(fd, bytes, offset, bytes.length - offset);
+    if (count <= 0) throw new Error("Incomplete UI process record");
+    offset += count;
+  }
+}
+
 function writeCompletePidRecord(path: string, contents: string): void {
   const fd = openPidFileNoFollow(
     path,
@@ -549,13 +561,7 @@ function writeCompletePidRecord(path: string, contents: string): void {
   );
   try {
     assertRegularSingleLinkFile(fd, path);
-    const bytes = Buffer.from(contents);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const count = writeSync(fd, bytes, offset, bytes.length - offset);
-      if (count <= 0) throw new Error("Incomplete UI process record");
-      offset += count;
-    }
+    writeWhole(fd, contents);
     if (process.platform !== "win32" && (fstatSync(fd).mode & 0o777) !== 0o600)
       throw new Error("Native UI process record is not private");
     fsyncSync(fd);
@@ -584,10 +590,14 @@ function writeExclusiveStateFile(path: string, contents: string): void {
   const fd = createExclusivePidFileSlot(path);
   try {
     assertRegularSingleLinkFile(fd, path);
-    writeSync(fd, contents, null, "utf8");
-  } finally {
+    writeWhole(fd, contents);
+  } catch (error) {
+    // A cut-off record names nobody, and a later command could not tell what it stood for.
     closeSync(fd);
+    rmSync(path, { force: true });
+    throw error;
   }
+  closeSync(fd);
 }
 
 function encodePidFile(pid: number, launchId: string | undefined): string {
@@ -885,7 +895,7 @@ function readLifecycleStateText(
     assertRegularSingleLinkFile(fd, path);
     const buffer = Buffer.alloc(MAX_PID_FILE_BYTES);
     const bytesRead = readSync(fd, buffer, 0, buffer.length, 0);
-    if (bytesRead === 0 || bytesRead === MAX_PID_FILE_BYTES) return undefined;
+    if (bytesRead === MAX_PID_FILE_BYTES) return undefined;
     const text = buffer.subarray(0, bytesRead).toString("utf8");
     return lifecycleTextReadable(fd, text, ownerOnly, legacyPublic) ? text : undefined;
   } finally {
@@ -922,6 +932,7 @@ export function readUiLifecycleTracking(path: string): UiLifecycleTracking {
     throw error;
   }
   if (text === undefined) return { kind: "unknown" };
+  if (text === "") return { kind: "empty" };
   if (text.startsWith(NATIVE_UI_START_PREFIX)) {
     const launchId = text.slice(NATIVE_UI_START_PREFIX.length, -1);
     return text.endsWith("\n") && isKeikoUiLaunchId(launchId)
@@ -969,6 +980,7 @@ export function classifyPid(
   isAlive: (pid: number) => boolean,
 ): PidClassification {
   const tracking = readUiLifecycleTracking(pidFilePath);
+  if (tracking.kind === "empty") return { state: "absent", pid: undefined };
   if (tracking.kind !== "process")
     return {
       state: tracking.kind,

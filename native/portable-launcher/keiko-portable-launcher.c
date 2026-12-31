@@ -436,6 +436,20 @@ typedef struct {
   L"Deine Daten wurden zuletzt mit einer neueren Keiko-Version ge\x00f6" L"ffnet, und diese \x00e4" L"ltere Version kann sie nicht lesen.\r\n\r\n" \
   L"Installiere wieder die neuere Version, um weiterzuarbeiten. Es wurde nichts ge\x00e4" L"ndert."
 
+#define KEIKO_FAILURE_DISK_FULL_EN \
+  L"The disk with your Keiko data is full, so Keiko can't start. Your chats and settings were not changed.\r\n\r\n" \
+  L"Free some space and start Keiko again."
+#define KEIKO_FAILURE_DISK_FULL_DE \
+  L"Der Datentr\x00e4" L"ger mit deinen Keiko-Daten ist voll, deshalb kann Keiko nicht starten. Deine Chats und Einstellungen wurden nicht ge\x00e4" L"ndert.\r\n\r\n" \
+  L"Gib Speicherplatz frei und starte Keiko neu."
+
+#define KEIKO_FAILURE_NOT_WRITABLE_EN \
+  L"Keiko is not allowed to write to its data folder, so it can't start. Your chats and settings were not changed.\r\n\r\n" \
+  L"Allow your account to write to that folder and start Keiko again."
+#define KEIKO_FAILURE_NOT_WRITABLE_DE \
+  L"Keiko darf nicht in seinen Datenordner schreiben und kann deshalb nicht starten. Deine Chats und Einstellungen wurden nicht ge\x00e4" L"ndert.\r\n\r\n" \
+  L"Erlaube deinem Konto das Schreiben in diesen Ordner und starte Keiko neu."
+
 #define KEIKO_FAILURE_UPDATE_RECORD_EN \
   L"An update was not finished, and its record can't be read. Your chats and settings were not changed.\r\n\r\n" \
   L"Install the current Keiko version again. If that does not help, contact support."
@@ -451,6 +465,8 @@ static const keiko_failure_text KEIKO_FAILURE_TEXTS[] = {
   {"data-folder-in-use", KEIKO_FAILURE_DATA_IN_USE_EN, KEIKO_FAILURE_DATA_IN_USE_DE},
   {"data-from-newer-version", KEIKO_FAILURE_DATA_NEWER_EN, KEIKO_FAILURE_DATA_NEWER_DE},
   {"update-record-damaged", KEIKO_FAILURE_UPDATE_RECORD_EN, KEIKO_FAILURE_UPDATE_RECORD_DE},
+  {"disk-full", KEIKO_FAILURE_DISK_FULL_EN, KEIKO_FAILURE_DISK_FULL_DE},
+  {"data-folder-not-writable", KEIKO_FAILURE_NOT_WRITABLE_EN, KEIKO_FAILURE_NOT_WRITABLE_DE},
   {"installed-launcher-unavailable", KEIKO_FAILURE_INSTALLED_LAUNCHER_EN, KEIKO_FAILURE_INSTALLED_LAUNCHER_DE},
 };
 
