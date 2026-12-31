@@ -18,9 +18,7 @@ import { replaceEditorBuffer } from "./support/editor-chord.js";
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 
 interface AgentSession {
-  readonly sessionId?: unknown;
   readonly workspaceRoot?: unknown;
-  readonly activeFile?: unknown;
 }
 
 interface CodingContextWireResponse {
@@ -107,18 +105,25 @@ async function placeCursorAtLine(page: Page, workspace: Locator, line: number): 
   await expect(workspace.locator('[data-field="cursor"]')).toContainText(`Ln ${String(line)}`);
 }
 
-async function currentSessionId(
+async function liveAgentSessions(
   request: APIRequestContext,
   fixture: GitEditorWorkspace,
-): Promise<string | null> {
+): Promise<readonly AgentSession[]> {
   const response = await request.get("/api/editor/agent/sessions");
-  if (!response.ok()) return null;
-  const body = (await response.json()) as { readonly sessions?: readonly AgentSession[] };
-  const session = body.sessions?.find(
-    (candidate) =>
-      candidate.workspaceRoot === fixture.root && candidate.activeFile === fixture.conflictPath,
-  );
-  return typeof session?.sessionId === "string" ? session.sessionId : null;
+  expect(response.ok(), await response.text()).toBe(true);
+  const body = (await response.json()) as { readonly sessions: readonly AgentSession[] };
+  return body.sessions.filter((session) => session.workspaceRoot === fixture.root);
+}
+
+/** The kind of every snapshot the page posts, so an agent registration cannot pass unseen. */
+function collectSnapshotKinds(page: Page): string[] {
+  const kinds: string[] = [];
+  page.on("request", (sent) => {
+    if (new URL(sent.url()).pathname !== "/api/editor/agent/snapshot") return;
+    if (sent.method() !== "POST") return;
+    kinds.push((sent.postDataJSON() as { readonly kind?: string }).kind ?? "read");
+  });
+  return kinds;
 }
 
 // Start with the project's Files tree. The preview creates the editor with its real
@@ -323,23 +328,26 @@ test("Files reflects conflict, folder, ignored, and post-save status", async ({ 
   expect(errors).toEqual([]);
 });
 
-test("docked editor session assembles conflict-aware git context through the real BFF", async ({
+// ADR-0061: the docked editor is for people. It keeps the content-free safety state of an unsaved
+// buffer, and that state never makes it discoverable as an agent session.
+test("docked editor registers no agent session and lends its context no editor state", async ({
   page,
   request,
 }) => {
   const fixture = createGitEditorWorkspace();
   const errors = collectPageErrors(page);
-  await openFixtureEditor(page, fixture, fixture.conflictPath);
-  await expect.poll(async () => currentSessionId(request, fixture)).not.toBeNull();
-  const sessionId = await currentSessionId(request, fixture);
-  if (sessionId === null) throw new Error("The docked editor session did not register.");
+  const snapshotKinds = collectSnapshotKinds(page);
+  const workspace = await openFixtureEditor(page, fixture, fixture.conflictPath);
+  const pane = workspace.locator(EDITOR_SELECTORS.pane).first();
+  await replaceEditorBuffer(page, pane, "export const unsaved = 2235;\n", fixture.root);
+  await expect.poll(() => snapshotKinds).toContain("buffer-snapshot");
+  expect(await liveAgentSessions(request, fixture)).toEqual([]);
 
   const response = await request.post("/api/editor/context", {
     headers: MUTATION_HEADERS,
     data: {
       schemaVersion: "1",
       purpose: "diagnostic",
-      editorSessionId: sessionId,
       root: fixture.root,
       documentPath: fixture.conflictPath,
       queryText: "Explain the current merge conflict",
@@ -348,14 +356,15 @@ test("docked editor session assembles conflict-aware git context through the rea
   });
   expect(response.status(), await response.text()).toBe(200);
   const body = (await response.json()) as CodingContextWireResponse;
-  const gitEntries =
-    body.pack?.entries?.filter((entry) => entry.sourceKind === "git-context") ?? [];
-  expect(gitEntries.some((entry) => entry.id === "git-context-summary")).toBe(true);
-  expect(body.pack?.omissions).not.toContainEqual({
-    sourceKind: "git-context",
-    reason: "unavailable",
-  });
+  // Editor state and Git context need an agent session, so the editor's own request carries the
+  // focused file alone. The Git context assembly is pinned in codingContextProviders.test.ts.
+  const sourceKinds = body.pack?.entries?.map((entry) => entry.sourceKind) ?? [];
+  expect(sourceKinds).toContain("files-focus");
+  expect(sourceKinds).not.toContain("editor-state");
+  expect(sourceKinds).not.toContain("git-context");
   expect(JSON.stringify(body)).not.toContain(fixture.root);
   expect(JSON.stringify(body)).not.toContain("<<<<<<<");
+  expect(await liveAgentSessions(request, fixture)).toEqual([]);
+  expect(snapshotKinds.filter((kind) => !kind.startsWith("buffer-"))).toEqual([]);
   expect(errors).toEqual([]);
 });
