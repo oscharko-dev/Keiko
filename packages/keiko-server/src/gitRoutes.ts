@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, type BigIntStats } from "node:fs";
+import { constants, existsSync, realpathSync, type BigIntStats } from "node:fs";
 import {
   chmod,
   lstat,
@@ -13,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type {
   GitChangedFile,
   GitOperationInProgress,
@@ -771,6 +771,15 @@ function hiddenWriterRecord(record: string): boolean {
   );
 }
 
+// The reviewed root is a real path, while a data folder may be configured through a link (macOS
+// temporary and home folders). Git can report a folder's rows before this process sees it, so a
+// missing folder is resolved through its nearest existing ancestor.
+function linkFreeFolder(folder: string): string {
+  if (existsSync(folder)) return realpathSync.native(folder);
+  const parent = dirname(folder);
+  return parent === folder ? folder : join(linkFreeFolder(parent), basename(folder));
+}
+
 // Only descendants of the running server's data folders and installation payloads
 // qualify. A project may itself be a managed checkout *inside* a data folder.
 export function keikoFileFilter(
@@ -779,7 +788,7 @@ export function keikoFileFilter(
 ): (path: string) => boolean {
   const spell = (value: string): string =>
     process.platform === "win32" ? value.toLowerCase() : value;
-  const prefixes = folders
+  const prefixes = [...folders, ...folders.map(linkFreeFolder)]
     .filter((folder) => containsPath(root, folder))
     .map((folder) => relative(root, folder).split(sep).join("/"))
     .filter((name) => name !== "")

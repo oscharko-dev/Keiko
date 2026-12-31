@@ -592,6 +592,21 @@ describe("GET /api/git/status", () => {
     expect(owns("system/Keiko/logs/notes.txt")).toBe(false);
   });
 
+  // macOS temporary and home folders can be spelled through a link, while the root under review
+  // is the real path: the data folder must be recognised under either spelling.
+  it("knows a data folder that is configured through a link to the checkout (#5050)", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "keiko-git-alias-"));
+    try {
+      const alias = join(outside, "checkout");
+      await symlink(root, alias, "junction");
+      const owns = keikoFileFilter(await realpath(root), [join(alias, ".keiko")]);
+      expect(owns(".keiko/logs/x")).toBe(true);
+      expect(owns("src/app.ts")).toBe(false);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
   it("keeps an all-hidden tree dirty and a byte-cut listing incomplete (#5050)", () => {
     const raw = "## main\0?? .keiko/logs/server.log\0";
     const owns = keikoFileFilter(root, [join(root, ".keiko")]);

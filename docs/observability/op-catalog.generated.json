@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "56d180458c7c3ec5b7930ef897cdf1606871c8172c81005b29e88b019ed98426",
+    "catalogDigest": "355c31b3edd0f0a84d24256f26ac0d335170a98909cb4c27bf0f680538e627e5",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -39806,8 +39806,8 @@
         "failureClasses": ["git-path-containment-unverified"],
         "proofIds": ["git.path.containment-unverified.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitRoutes.ts:1192",
-        "emitterSites": ["packages/keiko-server/src/gitRoutes.ts:1224"]
+        "registrationSite": "packages/keiko-server/src/gitRoutes.ts:1201",
+        "emitterSites": ["packages/keiko-server/src/gitRoutes.ts:1233"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -157317,14 +157317,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRoutes.ts:1788",
+      "site": "packages/keiko-server/src/gitRoutes.ts:1797",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRoutes.ts:2114",
+      "site": "packages/keiko-server/src/gitRoutes.ts:2123",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161483,7 +161483,7 @@
     {
       "op": "git.path.containment-unverified",
       "category": "security",
-      "site": "packages/keiko-server/src/gitRoutes.ts:1195",
+      "site": "packages/keiko-server/src/gitRoutes.ts:1204",
       "package": "keiko-server"
     },
     {

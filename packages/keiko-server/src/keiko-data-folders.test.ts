@@ -279,8 +279,8 @@ describe("the folder of the UI database (#4887)", () => {
   });
 
   it("is not named when it is a folder around the home folder", () => {
-    const around = join(sep, "home");
-    expect(uiDatabaseFolder(join(around, "keiko-ui.db"), join(around, "a"))).toBeUndefined();
+    const { root, project } = layout();
+    expect(uiDatabaseFolder(join(root, "keiko-ui.db"), project)).toBeUndefined();
   });
 
   it("is not named when it is the home folder under another, linked name", () => {
