@@ -1488,7 +1488,7 @@ read ends the attachment with its existing cancellation evidence, including
 `coding-context.linked-issue-skipped` for the affected reference.
 
 An interrupted run never refuses a start by a person. Its queued messages, its open approvals and
-its last action are not sent again. A scheduled continuation of that task waits with `run-active`
+its last action are not sent again. A scheduled continuation of that task waits with `new-message`
 until the person's next message has started a run, so nothing goes on by itself. `coding-runtime.history` with
 `noteClosed` and the `runId` records that a person closed the note of that run.
 
@@ -1605,7 +1605,7 @@ due and is tried again. Neither is `unprotected-choice-required` without a run i
 wait with `unprotected-choice` until the person allows runs without the sandbox, and look again
 after an hour. With a run id it counts as a missed start.
 The wake line records `started`, `waiting` (closed `wait`:
-`run-active`, `workspace-inactive`, `retrying`, `unprotected-choice`; never for the task whose own
+`run-active`, `workspace-inactive`, `retrying`, `unprotected-choice`, `new-message`; never for the task whose own
 wake run holds the slot, since that run fires its due schedules), `refused`, `fired`, `missed`,
 `auto-paused`, `removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake
 run's id and mode, counts and the due lag; the control line records a human's pause, resume, delete
@@ -1618,7 +1618,8 @@ counts as a missed `start-failed` instead; either way the run's retention record
 the task's run held its session and the rows came from that run's database, `retained` otherwise.
 Controls for retained schedules remain available while all open Workbenches are admitting or running
 other tasks. A due schedule waits with `run-active` when execution capacity is unavailable or its
-own task is held by admission, an unresolved retention, or a recovery that requires acknowledgement.
+own task is held by admission or an unresolved retention, and with `new-message` while a recovery of
+its last run requires acknowledgement.
 The lease line records Keiko's hold on the runtime's scheduler, its release in the wake run and the
 re-hold once the schedule fired. When a wake stops before handoff or a zero-row write confirms Keiko
 still holds the lease, the retention line records `skipped` with `wake-blocked` and keeps the
