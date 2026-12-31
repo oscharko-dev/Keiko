@@ -219,8 +219,10 @@ function CodingWorkbenchReview({
 }
 
 interface WorkbenchReviewLayerProps {
-  /** What the review shows; marked lines belong to it and wait until they are handed over. */
+  /** The reviewed task; marked lines belong to it and wait until they are handed over. */
   readonly scope: string;
+  /** The run whose changes are on screen; comments from an earlier one say so. */
+  readonly runId?: string | undefined;
   readonly open: boolean;
   readonly pairing: CodingWorkbenchPairingState;
   readonly changes: UseCodingWorkbenchChangesResult;
@@ -230,12 +232,9 @@ interface WorkbenchReviewLayerProps {
   readonly handoff: ReturnType<typeof useWorkbenchReviewHandoff>;
 }
 
-export function WorkbenchReviewLayer(props: WorkbenchReviewLayerProps): ReactNode {
-  return <ScopedReviewLayer key={props.scope} {...props} />;
-}
-
-function ScopedReviewLayer({
+export function WorkbenchReviewLayer({
   scope,
+  runId,
   open,
   pairing,
   changes,
@@ -244,7 +243,7 @@ function ScopedReviewLayer({
   addLineReference,
   handoff,
 }: WorkbenchReviewLayerProps): ReactNode {
-  const references = useReviewReferences(scope);
+  const references = useReviewReferences(scope, runId);
   // The composer that takes the lines is the one there once the review has closed.
   const deliver = useRef<() => void>(() => undefined);
   useLayoutEffect(() => {
@@ -257,6 +256,7 @@ function ScopedReviewLayer({
   return (
     <WorkbenchReviewHandoff.Provider value={handoff}>
       <CodingWorkbenchReview
+        key={scope}
         references={references}
         changes={changes}
         pairing={pairing}

@@ -15268,6 +15268,45 @@ describe("the result card of the window", () => {
     );
   });
 
+  // A scheduled continuation or a short follow-up starts the next run while the person still writes.
+  it("keeps the review's comments when the same task starts its next run", async () => {
+    const api = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({
+        schemaVersion: "1",
+        root: "/worktrees/task-1",
+        state: "available",
+        available: true,
+        path: "src/parser.ts",
+        scope: "all",
+        diff: "--- a/src/parser.ts\n+++ b/src/parser.ts\n@@ -1 +1 @@\n-old\n+new\n",
+        truncated: false,
+        maxBytes: 131_072,
+      }),
+    );
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    const view = show();
+    fireEvent.click(await within(card()).findByRole("button", { name: /parser\.ts/u }));
+    const [line] = await screen.findAllByRole("button", { name: /^Comment on line 1 of/u });
+    if (line === undefined) throw new Error("expected a line to comment on");
+    fireEvent.click(line);
+    fireEvent.change(screen.getByRole("textbox", { name: /^Comment on/u }), {
+      target: { value: "This loses the last row." },
+    });
+
+    view.rerender(settled("running", { runId: "run-8", revision: 5 }));
+
+    expect(screen.getByRole("textbox", { name: /^Comment on/u })).toHaveValue(
+      "This loses the last row.",
+    );
+    // The new run may have moved the line: the comment says so until the person confirms it.
+    const outdated = /^A new run has started since you commented/u;
+    expect(screen.getByText(outdated)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+    expect(screen.queryByText(outdated)).toBeNull();
+    expect(screen.getByRole("button", { name: "Add to draft (1)" })).toBeEnabled();
+    api.mockRestore();
+  });
+
   it("drafts the commit into the message field, and says while text of the person is in it", async () => {
     const user = userEvent.setup();
     show();

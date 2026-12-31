@@ -880,6 +880,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Das Ablehnen der Frage wurde nicht angenommen ({code}). Die Frage ist weiterhin offen — versuche es erneut.",
   "codingWorkbench.questions.retry": "Erneut prüfen",
   "codingWorkbench.questions.requestTitle": "Die Laufzeit benötigt deine Eingabe",
+  "codingWorkbench.changes.notesBeforeRun":
+    "Seit deinem Kommentar hat ein neuer Lauf begonnen. Prüfe, ob sich die kommentierten Zeilen geändert haben.",
+  "codingWorkbench.changes.closeUnsent":
+    "Diese Workbench schließen und deine noch nicht gesendeten Kommentare zu den Änderungen verwerfen?",
+  "codingWorkbench.questions.closeUnsentAll":
+    "Diese Workbench schließen und deine noch nicht gesendeten Antworten und Kommentare verwerfen?",
   "codingWorkbench.questions.closeUnsent":
     "Diese Workbench schließen und deine noch nicht gesendeten Antworten verwerfen?",
   "codingWorkbench.questions.required": "Beantworte jede Frage vor dem Senden.",

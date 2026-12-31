@@ -1,6 +1,13 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { seededDraft } from "../../hooks/chat-draft-state";
@@ -9,18 +16,17 @@ import { Button } from "../shared/Button";
 import { InlineMessage } from "../shared/InlineMessage";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { AddLineReference } from "./codingWorkbenchLineComment";
+import { useWorkbenchReviewNotes } from "./CodingWorkbenchSlotScope";
+import {
+  createReviewNotes,
+  hasWords,
+  predatesRun,
+  NO_MARKED_LINES,
+  type MarkedLines,
+  type ReviewLine,
+} from "./codingWorkbenchReviewNotes";
 import styles from "./CodingWorkbenchWindow.module.css";
 import notes from "./CodingWorkbenchReviewComments.module.css";
-
-interface ReviewLine {
-  readonly reference: string;
-  readonly comment: string;
-}
-
-interface MarkedLines {
-  readonly items: readonly ReviewLine[];
-  readonly edit?: { readonly reference: string; readonly previous: string | undefined };
-}
 
 export interface ReviewReferences extends MarkedLines {
   readonly collect: AddLineReference;
@@ -28,15 +34,19 @@ export interface ReviewReferences extends MarkedLines {
   readonly finish: (action: "save" | "cancel" | "remove") => void;
   readonly region: React.RefObject<HTMLElement | null>;
   readonly clear: () => void;
+  /** A later run may have changed the commented lines. */
+  readonly outdated: boolean;
   readonly text: string;
 }
 
-const EMPTY: MarkedLines = { items: [] };
-
-function startComment(items: readonly ReviewLine[], reference: string): MarkedLines {
+function startComment(
+  items: readonly ReviewLine[],
+  reference: string,
+  runId: string | undefined,
+): MarkedLines {
   const present = items.find((item) => item.reference === reference);
   return {
-    items: present === undefined ? [...items, { reference, comment: "" }] : items,
+    items: present === undefined ? [...items, { reference, comment: "", runId }] : items,
     edit: { reference, previous: present?.comment },
   };
 }
@@ -47,35 +57,44 @@ function withComment(state: MarkedLines, comment: string): readonly ReviewLine[]
   );
 }
 
-function finishEdit(state: MarkedLines, action: "save" | "cancel" | "remove"): MarkedLines {
-  if (action === "save") return { items: state.items };
+function finishEdit(
+  state: MarkedLines,
+  action: "save" | "cancel" | "remove",
+  runId: string | undefined,
+): MarkedLines {
+  if (action === "save")
+    return {
+      items: state.items.map((line) =>
+        line.reference === state.edit?.reference ? { ...line, runId } : line,
+      ),
+    };
   if (action === "cancel" && state.edit?.previous !== undefined)
     return { items: withComment(state, state.edit.previous) };
   return { items: state.items.filter((line) => line.reference !== state.edit?.reference) };
 }
 
 // The existing review basket owns the words as well as their line numbers. Escape hides the
-// viewer. Neither a close nor a file jump may discard a note or queue a send.
-export function useReviewReferences(scope: string): ReviewReferences {
-  const [marked, setMarked] = useState({ scope, value: EMPTY });
-  const current = marked.scope === scope ? marked.value : EMPTY;
+// viewer. Neither a close, a file jump nor the next run may discard a note or queue a send.
+export function useReviewReferences(scope: string, runId?: string): ReviewReferences {
+  // A review outside a Workbench window keeps its comments for itself.
+  const [own] = useState(createReviewNotes);
+  const kept = useWorkbenchReviewNotes() ?? own;
+  const read = (): MarkedLines => kept.read(scope);
+  const current = useSyncExternalStore(kept.subscribe, read, read);
   const region = useRef<HTMLElement>(null);
   const trigger = useRef<Element | null>(null);
-  const store = (value: MarkedLines): void => setMarked({ scope, value });
+  const store = (value: MarkedLines): void => kept.write(scope, value);
   return {
     ...current,
     region,
     collect: (reference): void => {
       trigger.current = document.activeElement;
-      setMarked((prior) => {
-        const value = prior.scope === scope ? prior.value : EMPTY;
-        if (value.edit?.reference === reference) return prior;
-        return { scope, value: startComment(value.items, reference) };
-      });
+      const value = read();
+      if (value.edit?.reference !== reference) store(startComment(value.items, reference, runId));
     },
     update: (comment) => store({ ...current, items: withComment(current, comment) }),
     finish: (action): void => {
-      store(finishEdit(current, action));
+      store(finishEdit(current, action, runId));
       if (
         trigger.current instanceof HTMLElement &&
         trigger.current.isConnected &&
@@ -87,8 +106,9 @@ export function useReviewReferences(scope: string): ReviewReferences {
     },
     clear: (): void => {
       region.current?.focus();
-      store(EMPTY);
+      store(NO_MARKED_LINES);
     },
+    outdated: predatesRun(current, runId),
     text: current.items
       .map(({ reference, comment }) =>
         comment.trim() === "" ? reference : `${reference} ${comment}`,
@@ -205,6 +225,22 @@ function useAddReviewLines(
 }
 
 const AlertIcon = Icons.alert;
+const InfoIcon = Icons.info;
+
+function NotesBeforeRun(): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <div className={notes.cmpHelp}>
+      <InlineMessage
+        compact
+        announce
+        tone="info"
+        icon={<InfoIcon />}
+        title={t("codingWorkbench.changes.notesBeforeRun")}
+      />
+    </div>
+  );
+}
 
 function NotesTooLong(): ReactNode {
   const t = useCodingWorkbenchTranslate();
@@ -232,9 +268,7 @@ export function ReviewDraftActions({
   const [pending, setPending] = useState<MarkedLines["items"]>();
   const confirm = pending === references.items;
   const line = references.items.find((one) => one.reference === references.edit?.reference);
-  const hasNotes =
-    Boolean(references.edit?.previous?.trim()) ||
-    references.items.some((one) => one.comment.trim() !== "");
+  const hasNotes = hasWords(references);
   const { tooLong, submit } = useAddReviewLines(references.text, addReferences);
   const clear = useRef<HTMLButtonElement>(null);
   const returnToClear = useRef(false);
@@ -248,6 +282,7 @@ export function ReviewDraftActions({
     <div className={`${styles.cmpReviewFooter} ${notes.cmpControls}`}>
       {line === undefined ? null : <ReviewComment line={line} references={references} />}
       {hasNotes || line === undefined ? <ReviewLines references={references} /> : null}
+      {references.outdated ? <NotesBeforeRun /> : null}
       {tooLong ? <NotesTooLong /> : null}
       <Button
         ref={clear}

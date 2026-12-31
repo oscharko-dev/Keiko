@@ -18,7 +18,10 @@ The transcript study leaves frame, long-session navigation, disclosures, interru
 - Thinking, agent and tool rows
 - Progress, retry and trust
 - Review. Selecting a changed line opens a comment field beside the diff. Keiko keeps the words
-  with that line in the open task's review. Add to draft inserts all the marked lines and comments
+  with that line in the open task's review: closing the review, the task's next run, a preview or
+  another task does not cost them. After a new run, a calm note asks the person to check whether
+  the commented lines have changed; Add comment confirms a line. Closing the Workbench with
+  comments that were not added asks first, and browser navigation uses the draft warning. Add to draft inserts all the marked lines and comments
   once. Cancel restores the previous comment or removes a new selection. Remove this line
   drops just that selection. If the combined draft is too long, the reviewer can shorten the
   comments or select fewer lines. The person checks the composer and chooses Send there.

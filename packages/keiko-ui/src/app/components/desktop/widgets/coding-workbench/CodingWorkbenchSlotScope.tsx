@@ -23,6 +23,8 @@ import { ActiveWorkspaceProvider } from "../../context/ActiveWorkspaceContext";
 import { useBeforeDraftUnload } from "../../hooks/useChatDraft";
 import { useActiveWorkspaceState } from "../../hooks/useActiveWorkspaceState";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
+import { createReviewNotes, type ReviewNotes } from "./codingWorkbenchReviewNotes";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 /** The server's answer for a slot it has not opened, e.g. after the configured limit was lowered. */
@@ -76,6 +78,7 @@ function SlotUnavailable({ slot }: { readonly slot: number }): ReactNode {
 type FocusAnswer = () => void;
 interface AnswerScope {
   readonly edits: Set<FocusAnswer>;
+  readonly notes: ReviewNotes;
   readonly windowId: string | undefined;
 }
 const PendingAnswers = createContext<AnswerScope | null>(null);
@@ -113,37 +116,56 @@ interface AnswerClose {
   readonly ready: () => boolean;
 }
 
+/** The window's review comments; undefined outside a Workbench window. */
+export function useWorkbenchReviewNotes(): ReviewNotes | undefined {
+  return useContext(PendingAnswers)?.notes;
+}
+
 export function useWorkbenchWindowId(): string | undefined {
   return useContext(PendingAnswers)?.windowId;
 }
 
+function unsentQuestion(answers: boolean, notes: boolean): CodingWorkbenchMessageKey {
+  if (!notes) return "codingWorkbench.questions.closeUnsent";
+  return answers
+    ? "codingWorkbench.questions.closeUnsentAll"
+    : "codingWorkbench.changes.closeUnsent";
+}
+
 export function useAnswerClose(): AnswerClose {
-  const { edits, windowId } = useContext(PendingAnswers) ?? {};
+  const { edits, notes, windowId } = useContext(PendingAnswers) ?? {};
   const t = useCodingWorkbenchTranslate();
   return useMemo(() => {
     let accepted = new Set<FocusAnswer>();
+    let acceptedNotes: object | undefined;
     return {
       windowId,
       approve: (): boolean => {
         accepted = new Set();
-        if (edits === undefined || edits.size === 0) return true;
-        if (!window.confirm(t("codingWorkbench.questions.closeUnsent"))) {
-          edits.values().next().value?.();
+        acceptedNotes = undefined;
+        const answers = new Set(edits);
+        const unsentNotes = notes?.unsent();
+        if (answers.size === 0 && unsentNotes === undefined) return true;
+        if (!window.confirm(t(unsentQuestion(answers.size > 0, unsentNotes !== undefined)))) {
+          answers.values().next().value?.();
           return false;
         }
-        accepted = new Set(edits);
+        accepted = answers;
+        acceptedNotes = unsentNotes;
         return true;
       },
       ready: (): boolean =>
-        edits === undefined || Array.from(edits).every((edit) => accepted.has(edit)),
+        Array.from(edits ?? []).every((edit) => accepted.has(edit)) &&
+        notes?.unsent() === acceptedNotes,
     };
-  }, [edits, t, windowId]);
+  }, [edits, notes, t, windowId]);
 }
 
 export function CodingWorkbenchSlotScope({ slot, children, windowId }: SlotScopeProps): ReactNode {
   const [edits] = useState(() => new Set<FocusAnswer>());
-  const scope = useMemo(() => ({ edits, windowId }), [edits, windowId]);
-  const pending = useCallback(() => edits.size > 0, [edits]);
+  const [notes] = useState(createReviewNotes);
+  const scope = useMemo(() => ({ edits, notes, windowId }), [edits, notes, windowId]);
+  const pending = useCallback(() => edits.size > 0 || notes.unsent() !== undefined, [edits, notes]);
   useBeforeDraftUnload(pending);
   return (
     <PendingAnswers.Provider value={scope}>

@@ -23,6 +23,9 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: when a turn ends early after a Git or GitHub change whose outcome is unknown, the answer now lists it as sent but not confirmed and asks you to check before retrying, instead of counting it as failed (#4994).
 - Chat: When an answer is cut off at the model’s length limit after Keiko only looked things up, you now keep the text written so far, marked as unfinished, instead of a list of steps. #4994
 - Chat: When a turn ends early after Keiko committed, pushed or changed something on GitHub, the list of what was done now names it instead of counting it as a read. #4994
+### Fixed
+
+- Coding Workbench: Comments you write on changed lines stay when the task starts its next run or when you look at another task. Keiko asks before you close the Workbench or leave the page with comments that are not in your draft yet. #5012
 
 ## 1.15.0
 

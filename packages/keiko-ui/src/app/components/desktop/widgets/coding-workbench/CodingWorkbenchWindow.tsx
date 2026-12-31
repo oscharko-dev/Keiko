@@ -85,6 +85,7 @@ import {
   useWorkbenchReviewHandoff,
   type AcceptLineReference,
 } from "./codingWorkbenchReviewHandoff";
+import { reviewTask } from "./codingWorkbenchReviewNotes";
 import type { ActionsMenuCount } from "../shared/ActionsMenu";
 import { WorkbenchHeadNoticePlace, WorkbenchHeadNotices } from "./codingWorkbenchHeadNotices";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
@@ -4730,7 +4731,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const freshSessionNotice = useRef<HTMLParagraphElement>(null);
   const runId = state.run.value?.runId;
   const shownTaskId = history.detail?.task.id;
-  const reviewScope = JSON.stringify([runId, shownTaskId, repositoryRoot, selectedBranch]);
+  const reviewScope = reviewTask(state.run.value, shownTaskId, repositoryRoot);
   const reviewHandoff = useWorkbenchReviewHandoff(
     reviewScope,
     props.reviewOpen,
@@ -5051,6 +5052,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
         {stop.confirmation}
         <WorkbenchReviewLayer
           scope={reviewScope}
+          runId={runId}
           open={props.reviewOpen}
           pairing={state.pairing}
           changes={journeyChanges}

@@ -829,6 +829,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Rejecting the question was not accepted ({code}). The question is still open — try again.",
   "codingWorkbench.questions.retry": "Check again",
   "codingWorkbench.questions.requestTitle": "Runtime needs your input",
+  "codingWorkbench.changes.notesBeforeRun":
+    "A new run has started since you commented. Check whether the commented lines have changed.",
+  "codingWorkbench.changes.closeUnsent":
+    "Close this Workbench and discard your unsent review comments?",
+  "codingWorkbench.questions.closeUnsentAll":
+    "Close this Workbench and discard your unsent answers and review comments?",
   "codingWorkbench.questions.closeUnsent": "Close this Workbench and discard your unsent answers?",
   "codingWorkbench.questions.required": "Answer every question before sending.",
   "codingWorkbench.questions.answer": "Send answer",
