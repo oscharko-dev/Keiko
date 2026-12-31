@@ -60,7 +60,7 @@ const COUNTER_WIDTH = 16;
 const HORIZON_WIDTH = 7;
 const RECORD_BYTES = 32 + 1 + COUNTER_WIDTH + 1 + HORIZON_WIDTH + 2;
 const RECORD_PATTERN = new RegExp(
-  `^([0-9a-f]{32}) (\\d{16}) (\\d{7})([su${UI_START_REFUSAL_MARKS}])\\n$`,
+  String.raw`^([0-9a-f]{32}) (\d{16}) (\d{7})([su${UI_START_REFUSAL_MARKS}])\n$`,
   "u",
 );
 

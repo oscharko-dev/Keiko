@@ -5,6 +5,8 @@ const DAMAGED_DATA_STORES = ["chats", "knowledge", "memory"] as const;
 
 export type DamagedDataStore = (typeof DAMAGED_DATA_STORES)[number];
 
+const KNOWN_STORES: ReadonlySet<unknown> = new Set(DAMAGED_DATA_STORES);
+
 /** A database Keiko could not read, put aside and replaced with an empty one. */
 export interface DamagedDataFile {
   readonly store: DamagedDataStore;
@@ -18,9 +20,7 @@ function isDamagedDataFile(value: unknown): value is DamagedDataFile {
   if (typeof value !== "object" || value === null) return false;
   if (!("store" in value) || !("at" in value) || !("path" in value)) return false;
   return (
-    DAMAGED_DATA_STORES.some((store) => store === value.store) &&
-    typeof value.at === "string" &&
-    typeof value.path === "string"
+    KNOWN_STORES.has(value.store) && typeof value.at === "string" && typeof value.path === "string"
   );
 }
 

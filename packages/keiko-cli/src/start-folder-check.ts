@@ -30,9 +30,14 @@ export const START_PROBE_BYTES = 64 * 1_024;
 const DENIED: ReadonlySet<unknown> = new Set(["EACCES", "EPERM", "EROFS"]);
 
 type WriteProbe = (path: string, bytes: Buffer) => void;
+type RemoveProbe = (path: string) => void;
 
 function writeProbe(path: string, bytes: Buffer): void {
   writeFileSync(path, bytes, { flag: "wx", mode: 0o600 });
+}
+
+function removeProbe(path: string): void {
+  rmSync(path, { force: true });
 }
 
 function existingFolder(folder: string): string {
@@ -47,21 +52,25 @@ function reasonOf(error: unknown): BlockedStartFolder | undefined {
     : undefined;
 }
 
-function refusedWrite(path: string, write: WriteProbe): BlockedStartFolder | undefined {
+function refusedWrite(
+  path: string,
+  write: WriteProbe,
+  remove: RemoveProbe,
+): BlockedStartFolder | undefined {
   try {
     write(path, Buffer.alloc(START_PROBE_BYTES));
     return undefined;
   } catch (error) {
     return reasonOf(error);
   } finally {
-    removeRest(path);
+    removeRest(path, remove);
   }
 }
 
 /** Only the write is the question: a folder that refuses this, or a scanner that holds it, says nothing. */
-function removeRest(path: string): boolean {
+function removeRest(path: string, remove: RemoveProbe): boolean {
   try {
-    rmSync(path, { force: true });
+    remove(path);
     return true;
   } catch {
     return false;
@@ -75,10 +84,11 @@ function removeRest(path: string): boolean {
 export function blockedStartFolder(
   folders: readonly string[],
   write: WriteProbe = writeProbe,
+  remove: RemoveProbe = removeProbe,
 ): BlockedStartFolder | undefined {
   for (const folder of new Set(folders.map(existingFolder))) {
     const path = join(folder, `.keiko-probe-${randomUUID().slice(0, 8)}`);
-    const reason = refusedWrite(path, write);
+    const reason = refusedWrite(path, write, remove);
     if (reason !== undefined) return reason;
   }
   return undefined;

@@ -237,7 +237,7 @@
   {
     "path": "packages/keiko-cli/src/start-folder-check.ts",
     "owner": "refusedWrite",
-    "reason": "The write is a question to the operating system and its refusal is the answer: a closed reason that the failed start tells the person and records on the registered portable.launch.failed line. The error names a folder of the person, so it is not passed on."
+    "reason": "The write is a question to the operating system and its refusal is the answer: a closed reason that the failed start tells the person; a start through the app also records it on the registered portable.launch.failed line. The error names a folder of the person, so it is not passed on."
   },
   {
     "path": "packages/keiko-cli/src/start-folder-check.ts",

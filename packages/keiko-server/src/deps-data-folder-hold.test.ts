@@ -112,7 +112,9 @@ it("is refused while another process has the data, and free again once that proc
   const hold = holdDataFolder(databasePath, undefined, 0);
   hold.release();
   hold.release();
-  holdDataFolder(databasePath, undefined, 0).release();
+  expect(() => {
+    holdDataFolder(databasePath, undefined, 0).release();
+  }).not.toThrow();
 });
 
 it("waits for a Keiko that is just closing", async () => {
@@ -133,6 +135,8 @@ it("waits for a Keiko that is just closing", async () => {
   const ended = once(closing, "exit");
   await once(closing.stdout, "data");
   closing.stdin.write("close");
-  holdDataFolder(databasePath, undefined, 30_000).release();
+  const hold = holdDataFolder(databasePath, undefined, 30_000);
+  expect(() => holdDataFolder(databasePath, undefined, 0)).toThrow();
+  hold.release();
   await ended;
 });

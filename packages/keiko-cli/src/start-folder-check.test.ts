@@ -66,8 +66,8 @@ describe("the folders a failed start is checked for", () => {
 
   it("takes a write that worked for an answer, whatever becomes of the cleanup", () => {
     expect(
-      blockedStartFolder([root], (path) => {
-        mkdirSync(path);
+      blockedStartFolder([root], undefined, () => {
+        failing("EPERM")();
       }),
     ).toBeUndefined();
   });
