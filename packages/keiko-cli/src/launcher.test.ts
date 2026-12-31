@@ -591,6 +591,19 @@ describe("runLauncherCli remove", () => {
     expect(c.out()).toContain("missing");
     expect(loadState(h.stateDir).entries).toEqual([]);
   });
+  it.each(["--dry-run", "--explain"])(
+    "keeps the record of a missing path under %s and says so",
+    async (flag) => {
+      const h = makeHarness();
+      await runLauncherCli(["install"], makeIo().io, {}, h.deps);
+      rmSync(h.targetPath);
+      const c = makeIo();
+      expect(await runLauncherCli(["remove", flag], c.io, {}, h.deps)).toBe(0);
+      expect(c.out()).toContain("state would be cleared");
+      expect(c.out()).not.toContain("state cleared");
+      expect(loadState(h.stateDir).entries).toHaveLength(1);
+    },
+  );
 });
 
 // Helper for the parse-time-containment regression tests (F1/F2): plants a state file
