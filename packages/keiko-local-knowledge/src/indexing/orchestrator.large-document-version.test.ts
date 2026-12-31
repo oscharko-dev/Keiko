@@ -487,13 +487,17 @@ describe("a large document of a pod that moves onto another search model", () =>
     );
   }
 
-  it("finds every passage again after a dropped index is rebuilt", async () => {
+  const bothWays = [true, false] as const;
+
+  it.each(bothWays)("finds every passage again on another model (reembedOnly %s)", async (only) => {
     await run(large("A"));
     const before = await found(DEFAULT_EMBEDDING.modelId);
     expect(before).toHaveLength(PAGES.totalPages);
 
     loseStoredText();
-    const { events } = await move(large("A"));
+    const { events } = await move(large("A"), {
+      replacementIdentity: { identity: NEXT, modelEpoch: 0, reembedOnly: only },
+    });
 
     expect(events.at(-1)?.kind).toBe("job-completed");
     expect(log.find((event) => event.op === "indexing.pod.model-replaced")?.extra).toMatchObject({
@@ -505,14 +509,16 @@ describe("a large document of a pod that moves onto another search model", () =>
     expect(status()).toBe("extracted");
   });
 
-  it.each([1, 3, 5])(
-    "reads a partly indexed document from its first page again (%i passages embedded)",
-    async (answered) => {
+  it.each(bothWays.flatMap((only) => [1, 3, 5].map((answered) => [answered, only] as const)))(
+    "completes a partly indexed document on another model (%i embedded, reembedOnly %s)",
+    async (answered, only) => {
       await run(large("A"), { embeddingAdapter: failingAdapter(answered) });
       expect(version().vectors).not.toHaveLength(PAGES.totalPages);
 
       loseStoredText();
-      const { events } = await move(large("A"));
+      const { events } = await move(large("A"), {
+        replacementIdentity: { identity: NEXT, modelEpoch: 0, reembedOnly: only },
+      });
 
       expect(events.at(-1)?.kind).toBe("job-completed");
       expect(log.find((event) => event.op === "indexing.pod.model-replaced")?.extra).toMatchObject({
