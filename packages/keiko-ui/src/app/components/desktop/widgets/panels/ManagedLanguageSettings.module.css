@@ -159,52 +159,6 @@
   font-size: var(--text-caption);
 }
 
-.button {
-  min-height: 32px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 7px;
-  background: var(--surface-overlay);
-  color: var(--text-primary);
-  padding: 5px 9px;
-  font: inherit;
-  font-size: var(--text-caption);
-  cursor: pointer;
-}
-
-.button:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-
-.button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.button:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.primary {
-  border-color: var(--accent);
-}
-
-.danger {
-  border-color: var(--danger);
-}
-
-.alert {
-  border: 1px solid var(--danger);
-  border-radius: 8px;
-  color: var(--text-primary);
-  padding: 9px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 11px;
-}
-
 .dialogBackdrop {
   position: absolute;
   inset: 0;

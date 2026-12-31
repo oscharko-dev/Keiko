@@ -243,8 +243,8 @@ async function configureRollbackAndRestart(
   await expect(python.getByText(/Restart impact:.*settings/u)).toBeVisible();
   await mutateSettings(request, root, "python", "rollback");
   const rolledBack = await openLanguages(page);
-  await expect(providerCard(rolledBack, "Python").getByLabel("Type-checking mode")).toHaveValue(
-    "standard",
+  await expect(providerCard(rolledBack, "Python").getByLabel("Type-checking mode")).toHaveText(
+    "Standard",
   );
   return restartThroughSettings(page, request, rolledBack, root, "Python");
 }

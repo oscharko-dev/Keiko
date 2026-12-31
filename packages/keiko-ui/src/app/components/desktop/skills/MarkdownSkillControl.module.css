@@ -502,6 +502,11 @@
   background: currentColor;
   vertical-align: middle;
 }
+@media (forced-colors: active) {
+  .cmpDirty::before {
+    background: CanvasText;
+  }
+}
 .cmpTemplateLine {
   padding: 8px 12px;
   border: 1px solid var(--border-subtle);

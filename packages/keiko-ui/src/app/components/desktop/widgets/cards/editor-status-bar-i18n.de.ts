@@ -1,11 +1,6 @@
-/**
- * The German words of the editor's status bar. The editor package decides which phrase a state shows
- * and owns the English ones; this table is complete by type, so a new phrase cannot stay English.
- */
-import { EDITOR_STATUS_TEXT, type EditorStatusText } from "@oscharko-dev/keiko-editor";
-import type { Locale } from "@/lib/i18n";
+import type { EditorStatusText } from "@oscharko-dev/keiko-editor";
 
-const DE_STATUS_TEXT = {
+export const DE_STATUS_TEXT = {
   bar: "Editor-Status",
   "language.aria": "Sprache: {language}",
   readonly: "Schreibgeschützt",
@@ -62,12 +57,3 @@ const DE_STATUS_TEXT = {
   "save.saved": "Gespeichert",
   "save.saved.aria": "Alle Änderungen gespeichert",
 } satisfies EditorStatusText;
-
-const STATUS_TEXT: Readonly<Record<Locale, EditorStatusText>> = {
-  en: EDITOR_STATUS_TEXT,
-  de: DE_STATUS_TEXT,
-};
-
-export function editorStatusText(locale: Locale): EditorStatusText {
-  return STATUS_TEXT[locale];
-}

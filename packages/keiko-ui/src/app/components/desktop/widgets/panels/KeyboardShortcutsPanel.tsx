@@ -15,6 +15,7 @@ import type {
   EditorM7ReasonCode,
   EditorM7SettingValue,
 } from "@oscharko-dev/keiko-contracts";
+import { EDITOR_M7_COMMAND_REGISTRY } from "@oscharko-dev/keiko-contracts/runtime/editor-m7";
 import {
   bindingFromKeyboardEvent,
   detectKeyboardShortcutPlatform,
@@ -446,14 +447,9 @@ function ShortcutDiagnostics({
           <StatusLabel tone="warn">{shortcutRefusalLabel(refusalReason, t)}</StatusLabel>
         </output>
       )}
-      {entry.conflictCommandIds.length === 0 ? (
-        <div className={styles.badges}>
-          <span className={styles.badge}>{entry.command.dispatchOwner}</span>
-          <span className={styles.badge}>{entry.command.contexts.join(", ")}</span>
-        </div>
-      ) : (
+      {entry.conflictCommandIds.length === 0 ? null : (
         <StatusLabel as="output" tone="warn">
-          {t("settings.keyboard.conflict", { commands: entry.conflictCommandIds.join(", ") })}
+          {t("settings.keyboard.conflict", { commands: conflictNames(entry, t) })}
         </StatusLabel>
       )}
     </>
@@ -522,6 +518,13 @@ function filteredShortcutRows(
     }`.toLowerCase();
     return normalized.length === 0 || haystack.includes(normalized);
   });
+}
+
+/** The commands that already use the shortcut, by the names the list shows. */
+function conflictNames(entry: EffectiveKeyboardShortcut, t: I18nTranslate): string {
+  return EDITOR_M7_COMMAND_REGISTRY.filter(({ id }) => entry.conflictCommandIds.includes(id))
+    .map((command) => commandLabel(command, t))
+    .join(", ");
 }
 
 function commandLabel(command: EditorM7CommandDefinition, t: I18nTranslate): string {

@@ -573,7 +573,7 @@ export const EN_MESSAGES = {
   "attachment.notice.noTextLayer":
     '"{name}" holds no readable text (a scan or a picture, for example) — your message will be sent without it. Attach the picture as an image to a model that takes images.',
   "attachment.notice.protectedDocument":
-    '"{name}" is password-protected — your message will be sent without it. Remove the protection and attach it again.',
+    '"{name}" is protected (password or certificate) or stored in an old Office format — your message will be sent without it. Remove the protection or save it in a current format, and attach it again.',
   "attachment.notice.oversizedDocument":
     '"{name}" is too large when unpacked — your message will be sent without it. Split the document into smaller files and attach those.',
   "attachment.notice.imageUndeliverable":

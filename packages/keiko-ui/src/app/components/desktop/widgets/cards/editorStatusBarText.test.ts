@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deriveEditorStatusBar, EDITOR_STATUS_TEXT } from "@oscharko-dev/keiko-editor";
-import { editorStatusText } from "./editor-status-bar-i18n";
+import { editorStatusText } from "./editorStatusBarText";
 
 const placeholders = (text: string): readonly string[] => (text.match(/\{\w+\}/gu) ?? []).sort();
 

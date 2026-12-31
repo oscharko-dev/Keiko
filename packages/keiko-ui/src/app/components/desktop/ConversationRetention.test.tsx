@@ -195,7 +195,8 @@ describe("conversation retention and audit-leak regression (#154)", () => {
     renderWindow(session);
 
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("Keiko braucht mehr Kontext");
+    expect(alert).toHaveTextContent("Keiko needs more context to search the connected sources.");
+    expect(alert).not.toHaveTextContent("braucht");
     expect(alert).toHaveTextContent(
       "Name a specific file, an identifier, an error message, or an exact phrase.",
     );

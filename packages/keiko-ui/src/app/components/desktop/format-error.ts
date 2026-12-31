@@ -8,6 +8,7 @@
 // identify the failure (same pattern as local-knowledge/format-error and
 // memoriaviva/components/format-error).
 
+import { readStoredLocale } from "@/lib/i18n";
 import type { ChatPathErrorCode } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { replaceIssuerTokens } from "@oscharko-dev/keiko-contracts/runtime/issuer-token-shapes";
 import { ApiError } from "@/lib/api";
@@ -418,6 +419,16 @@ function groupKeysForCode(
   return entry !== undefined && "group" in entry ? groupKeyOf(entry.group, part) : undefined;
 }
 
+// Signals of the session whose sentence is already in the person's language; they only need a title.
+const SESSION_TITLE_KEYS: Readonly<Record<string, ErrorTextKey>> = {
+  MODEL_NOT_READY: "chat.error.modelNotReady.title",
+  MODEL_CHECK_COOLDOWN: "chat.error.modelHeld.title",
+  MODEL_CHECKING: "chat.error.modelChecking.title",
+  DRAFT_ATTACHMENTS_UNSAVED: "chat.error.attachmentsUnsaved.title",
+  ATTACHMENT_CLEANUP_DEFERRED: "chat.error.attachmentCleanup.title",
+  SKILL_SELECTION_UNAVAILABLE: "chat.error.skillSelection.title",
+};
+
 /** The level of a notice (design-system/messages.html#mapping). */
 export type NoticeLevel = "hint" | "info" | "warn" | "danger";
 
@@ -429,9 +440,15 @@ const CODE_LEVELS: Readonly<Record<string, NoticeLevel>> = {
   CANCELLED: "info",
   GATEWAY_CANCELLED: "info",
   CHAT_TURN_IN_PROGRESS: "info",
+  // Goes on by itself: a check that runs, a copy that expires.
+  MODEL_CHECKING: "info",
+  ATTACHMENT_CLEANUP_DEFERRED: "info",
   // Waits on the person: another model, a check, a shorter or a clearer question.
   MODEL_SELECTION_HELD: "warn",
   MODEL_SELECTION_REMOVED: "warn",
+  MODEL_NOT_READY: "warn",
+  MODEL_CHECK_COOLDOWN: "warn",
+  DRAFT_ATTACHMENTS_UNSAVED: "warn",
   CONVERSATION_MODEL_NOT_READY: "warn",
   GATEWAY_CONTEXT_OVERFLOW: "warn",
   CLARIFICATION_NEEDED: "warn",
@@ -447,6 +464,11 @@ const SETUP_CODES: ReadonlySet<string> = new Set([
   "NO_MODEL",
   "MODEL_SELECTION_HELD",
   "MODEL_SELECTION_REMOVED",
+  "MODEL_NOT_READY",
+  "MODEL_CHECK_COOLDOWN",
+  "MODEL_CHECKING",
+  "DRAFT_ATTACHMENTS_UNSAVED",
+  "ATTACHMENT_CLEANUP_DEFERRED",
 ]);
 
 export function isSetupNotice(notice: UserErrorNotice): boolean {
@@ -471,13 +493,26 @@ function gatewayErrorText(
   return messageKey === undefined ? undefined : errorTextForSelectedLocale(messageKey);
 }
 
+// The server words a clarification in German. Another language gets the same statement from here.
+const CLARIFICATION_REASONS: readonly (readonly [RegExp, ErrorTextKey])[] = [
+  [/enthält nichts Durchsuchbares/u, "chat.error.clarification.empty"],
+  [/konnte nicht durchsucht werden/u, "chat.error.clarification.unsearchable"],
+  [/braucht mehr Kontext/u, "chat.error.clarification.message"],
+];
+
+function clarificationText(message: string, code: string | undefined): string | undefined {
+  if (!isClarificationNeeded(code) || readStoredLocale() === "de") return undefined;
+  const reason = CLARIFICATION_REASONS.find(([pattern]) => pattern.test(message));
+  return reason === undefined ? undefined : errorTextForSelectedLocale(reason[1]);
+}
+
 function friendlyMessageForCode(
   message: string,
   code: string | undefined,
   fallback: string,
 ): string {
-  const gateway = gatewayErrorText(code, "message");
-  if (gateway !== undefined) return gateway;
+  const own = gatewayErrorText(code, "message") ?? clarificationText(message, code);
+  if (own !== undefined) return own;
   return message.length > 0 ? message : fallback;
 }
 
@@ -490,6 +525,8 @@ function titleForError(message: string, code: string | undefined): string {
   }
   const gateway = gatewayErrorText(code, "title");
   if (gateway !== undefined) return gateway;
+  const session = code === undefined ? undefined : SESSION_TITLE_KEYS[code];
+  if (session !== undefined) return errorTextForSelectedLocale(session);
   return errorTextForSelectedLocale(
     code === undefined ? "chat.error.title.unknown" : "chat.error.title.request",
   );
@@ -550,7 +587,10 @@ export function toUserErrorNotice(error: unknown, fallback: string): UserErrorNo
   const formatted = parseFormattedMessage(withoutSupportId.message);
   return {
     title: titleForError(formatted.message, formatted.code),
-    message: gatewayErrorText(formatted.code, "message") ?? formatted.message,
+    message:
+      gatewayErrorText(formatted.code, "message") ??
+      clarificationText(formatted.message, formatted.code) ??
+      formatted.message,
     code: formatted.code,
     remediation: remediationForError(formatted.message, formatted.code),
     correlationId: withoutSupportId.correlationId,

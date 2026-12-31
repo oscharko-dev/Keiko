@@ -2524,7 +2524,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.folder.refusal.notText": "This file is not text, so Keiko cannot read it.",
   "chat.folder.refusal.noTextLayer":
     "This document holds only images or scanned pages, no readable text.",
-  "chat.folder.refusal.encrypted": "This document is protected with a password.",
+  "chat.folder.refusal.encrypted":
+    "This document is protected (password or certificate) or stored in an old Office format.",
   "chat.folder.refusal.damaged": "This document is broken and cannot be opened.",
   "chat.folder.refusal.tooLarge": "This document is too large to read.",
   "chat.folder.refusal.unreadable": "The file could not be read just now.",
@@ -2915,7 +2916,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.loadFailed": "GitHub Pods could not be loaded.",
   "githubPods.retry": "Retry",
   "githubPods.save": "Save GitHub Pod",
-  "githubPods.saveFailed": "The GitHub Pod could not be saved. Reopen it and try again.",
+  "githubPods.saveFailed":
+    "Keiko got no answer, so the GitHub Pod may or may not be saved. Reopen it to see what is saved, and try again if needed.",
   "githubPods.drag": "Drag GitHub Pod {name}",
   "githubPods.workspaceHint":
     "Drag this GitHub Pod onto the workspace, or add it with this button. Connect its port to a Chat.",
@@ -3926,6 +3928,33 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "editor.notice.moreDocuments": "{count} more open documents",
   "editor.notice.compareExternal": "Compare external changes for {file}",
   "editor.notice.compareRecovered": "Compare recovered changes for {file}",
+  "editor.external.thisFile": "this file",
+  "editor.external.changed": "The file changed on disk: {file}.",
+  "editor.external.changedUnsaved":
+    "The file changed on disk while you have unsaved edits: {file}.",
+  "editor.external.deleted": "The file was deleted on disk: {file}.",
+  "editor.external.moved": "The file may have moved on disk: {file}.",
+  "editor.external.movedFrom": "The file may have moved on disk from {file}.",
+  "editor.external.behind":
+    "Keiko may have missed changes to files on disk. Refresh to see the current state.",
+  "editor.external.degraded":
+    "Keiko can currently not watch the files on disk reliably. Refresh to see the current state.",
+  "editor.rename.prompt": "Rename symbol",
+  "editor.rename.notLoaded": "{file} is part of the rename but not open in the editor.",
+  "editor.rename.unsaved": "{file} is part of the rename and has unsaved changes.",
+  "editor.rename.changed": "{file} changed after the rename was prepared.",
+  "editor.replace.changed":
+    "The open editor buffer no longer matches the reviewed replacement preview.",
+  "editor.replace.readOnly": "The open editor buffer is read-only for large-file protection.",
+  "editor.replace.failed":
+    "The reviewed replacement preview could not be applied to the open buffer.",
+  "editor.formatOnSave.capped":
+    "Format-on-save stopped because the formatter hit a result limit and returned only part of the reformat. Nothing was written. Turn format-on-save off to save this file unformatted.",
+  "editor.formatOnSave.changed":
+    "Format-on-save stopped because the file changed while formatting.",
+  "editor.formatOnSave.timeout":
+    "Format-on-save timed out. Save again after formatting is available.",
+  "editor.formatOnSave.failed": "Format-on-save failed: {reason}",
   "editor.outline.title": "Outline",
   "editor.outline.workspaceLabel": "Workspace outline",
   "editor.outline.hide": "Hide outline panel",

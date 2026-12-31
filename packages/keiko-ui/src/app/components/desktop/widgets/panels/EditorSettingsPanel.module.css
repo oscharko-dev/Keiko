@@ -86,8 +86,7 @@
   font-size: var(--text-caption);
 }
 
-.input,
-.select {
+.input {
   min-height: 32px;
   border: 1px solid var(--border-default);
   border-radius: 7px;
@@ -98,8 +97,6 @@
 }
 
 .input:focus-visible,
-.select:focus-visible,
-.button:focus-visible,
 .checkbox:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -118,25 +115,7 @@
   accent-color: var(--accent);
 }
 
-.button {
-  min-height: 32px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 7px;
-  background: var(--surface-overlay);
-  color: var(--text-primary);
-  padding: 5px 9px;
-  font: inherit;
-  font-size: var(--text-caption);
-  cursor: pointer;
-}
-
-.button:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-
-.button:disabled,
-.input:disabled,
-.select:disabled {
+.input:disabled {
   cursor: not-allowed;
   opacity: 0.58;
 }

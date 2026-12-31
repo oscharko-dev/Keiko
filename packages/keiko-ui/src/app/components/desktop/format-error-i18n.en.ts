@@ -6,6 +6,13 @@ export const ERROR_TEXT_EN_MESSAGES = {
   "chat.error.title.tooBroad": "Narrow the connected-source question",
   "chat.error.title.tooBroad.remediation":
     "Ask about a specific file, folder, symbol, identifier, or exact phrase. For broad questions over large project folders, narrow the Files scope first.",
+  "chat.error.modelChecking.title": "The model is still being checked",
+  "chat.error.attachmentsUnsaved.title": "Your attachments are not saved yet",
+  "chat.error.attachmentCleanup.title": "The image copy is removed later",
+  "chat.error.skillSelection.title": "The skill selection could not be updated",
+  "chat.error.clarification.message": "Keiko needs more context to search the connected sources.",
+  "chat.error.clarification.empty": "The connected source contains nothing that can be searched.",
+  "chat.error.clarification.unsearchable": "The connected source could not be searched.",
   "chat.error.clarification.title": "Keiko needs more context",
   "chat.error.clarification.remediation":
     "Name a specific file, an identifier, an error message, or an exact phrase.",

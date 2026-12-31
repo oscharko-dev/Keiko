@@ -191,7 +191,7 @@ describe("EditorProfilePortability", () => {
 
     fireEvent.change(screen.getByLabelText("Import profile file"), { target: { files: [file] } });
     expect(await screen.findByText("New profile: Focus (Imported)")).toBeInTheDocument();
-    expect(screen.getByText("VALUE_OUT_OF_BOUNDS")).toBeInTheDocument();
+    expect(screen.getByText("The value is outside the allowed range.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Apply import" })).toBeEnabled();
     fireEvent.click(screen.getByRole("checkbox", { name: "Switch after import" }));
     fireEvent.click(screen.getByRole("button", { name: "Apply import" }));

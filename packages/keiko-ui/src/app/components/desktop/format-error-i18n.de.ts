@@ -8,6 +8,14 @@ export const ERROR_TEXT_DE_MESSAGES: Readonly<Record<OwnErrorTextKey, string>> =
   "chat.error.title.tooBroad": "Frage zur verbundenen Quelle eingrenzen",
   "chat.error.title.tooBroad.remediation":
     "Frage nach einer bestimmten Datei, einem Ordner, Symbol, Bezeichner oder genauen Wortlaut. Bei weiten Fragen über große Projektordner zuerst den Bereich unter Dateien eingrenzen.",
+  "chat.error.modelChecking.title": "Das Modell wird noch geprüft",
+  "chat.error.attachmentsUnsaved.title": "Deine Anhänge sind noch nicht gespeichert",
+  "chat.error.attachmentCleanup.title": "Die Bildkopie wird später entfernt",
+  "chat.error.skillSelection.title": "Die Skill-Auswahl konnte nicht aktualisiert werden",
+  "chat.error.clarification.message":
+    "Keiko braucht mehr Kontext, um die verbundenen Quellen gezielt zu durchsuchen.",
+  "chat.error.clarification.empty": "Die verbundene Quelle enthält nichts Durchsuchbares.",
+  "chat.error.clarification.unsearchable": "Die verbundene Quelle konnte nicht durchsucht werden.",
   "chat.error.clarification.title": "Keiko braucht mehr Kontext",
   "chat.error.clarification.remediation":
     "Nenne eine konkrete Datei, einen Bezeichner, eine Fehlermeldung oder einen genauen Wortlaut.",

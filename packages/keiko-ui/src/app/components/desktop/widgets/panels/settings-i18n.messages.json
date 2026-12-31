@@ -419,6 +419,22 @@
     "en": "Rejected",
     "de": "Abgelehnt"
   },
+  "settings.profiles.rejected.secret": {
+    "en": "It looks like a password, key or token.",
+    "de": "Der Wert sieht wie ein Passwort, Schlüssel oder Token aus."
+  },
+  "settings.profiles.rejected.path": {
+    "en": "It names a folder that only exists on another computer.",
+    "de": "Der Wert nennt einen Ordner, den es nur auf einem anderen Computer gibt."
+  },
+  "settings.profiles.rejected.bounds": {
+    "en": "The value is outside the allowed range.",
+    "de": "Der Wert liegt außerhalb des erlaubten Bereichs."
+  },
+  "settings.profiles.rejected.other": {
+    "en": "Keiko cannot use this setting here.",
+    "de": "Keiko kann diese Einstellung hier nicht verwenden."
+  },
   "settings.profiles.applyImport": {
     "en": "Apply import",
     "de": "Import anwenden"

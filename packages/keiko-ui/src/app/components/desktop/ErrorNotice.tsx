@@ -38,6 +38,8 @@ const MODEL_SETTINGS_ACTIONS: Readonly<
   NO_MODEL: "chat.error.openModels",
   MODEL_SELECTION_HELD: "chat.error.openModels",
   MODEL_SELECTION_REMOVED: "chat.error.openModels",
+  MODEL_NOT_READY: "chat.error.openModels",
+  MODEL_CHECK_COOLDOWN: "chat.error.openModels",
 };
 
 interface ErrorNoticeProps {

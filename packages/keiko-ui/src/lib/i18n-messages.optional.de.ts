@@ -2675,7 +2675,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.folder.refusal.notText": "Diese Datei ist kein Text. Keiko kann sie nicht lesen.",
   "chat.folder.refusal.noTextLayer":
     "Dieses Dokument enthält nur Bilder oder gescannte Seiten, keinen lesbaren Text.",
-  "chat.folder.refusal.encrypted": "Dieses Dokument ist mit einem Passwort geschützt.",
+  "chat.folder.refusal.encrypted":
+    "Dieses Dokument ist geschützt (Passwort oder Zertifikat) oder in einem alten Office-Format gespeichert.",
   "chat.folder.refusal.damaged": "Dieses Dokument ist beschädigt und lässt sich nicht öffnen.",
   "chat.folder.refusal.tooLarge": "Dieses Dokument ist zu groß zum Lesen.",
   "chat.folder.refusal.unreadable": "Die Datei konnte gerade nicht gelesen werden.",
@@ -3087,7 +3088,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.retry": "Erneut versuchen",
   "githubPods.save": "GitHub-Pod speichern",
   "githubPods.saveFailed":
-    "Der GitHub-Pod konnte nicht gespeichert werden. Öffne ihn erneut und versuche es noch einmal.",
+    "Keiko hat keine Antwort bekommen. Ob der GitHub-Pod gespeichert ist, steht nicht fest. Öffne ihn erneut, sieh nach und versuche es bei Bedarf noch einmal.",
   "githubPods.drag": "GitHub-Pod {name} ziehen",
   "githubPods.workspaceHint":
     "Ziehe diesen GitHub-Pod auf die Arbeitsfläche oder füge ihn mit dieser Schaltfläche hinzu. Verbinde seinen Anschluss mit einem Chat.",
@@ -4142,6 +4143,34 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.notice.moreDocuments": "{count} weitere geöffnete Dokumente",
   "editor.notice.compareExternal": "Externe Änderungen vergleichen: {file}",
   "editor.notice.compareRecovered": "Wiederhergestellte Änderungen vergleichen: {file}",
+  "editor.external.thisFile": "diese Datei",
+  "editor.external.changed": "Die Datei wurde auf dem Datenträger geändert: {file}.",
+  "editor.external.changedUnsaved":
+    "Die Datei wurde auf dem Datenträger geändert, während du ungespeicherte Änderungen hast: {file}.",
+  "editor.external.deleted": "Die Datei wurde auf dem Datenträger gelöscht: {file}.",
+  "editor.external.moved": "Die Datei wurde vielleicht verschoben: {file}.",
+  "editor.external.movedFrom":
+    "Die Datei wurde vielleicht verschoben. Vorher lag sie hier: {file}.",
+  "editor.external.behind":
+    "Keiko hat vielleicht Änderungen an Dateien verpasst. Aktualisiere, um den aktuellen Stand zu sehen.",
+  "editor.external.degraded":
+    "Keiko kann die Dateien gerade nicht zuverlässig überwachen. Aktualisiere, um den aktuellen Stand zu sehen.",
+  "editor.rename.prompt": "Symbol umbenennen",
+  "editor.rename.notLoaded": "{file} gehört zur Umbenennung, ist aber nicht im Editor geöffnet.",
+  "editor.rename.unsaved": "{file} gehört zur Umbenennung und hat ungespeicherte Änderungen.",
+  "editor.rename.changed": "{file} wurde geändert, nachdem die Umbenennung vorbereitet war.",
+  "editor.replace.changed":
+    "Die geöffnete Datei stimmt nicht mehr mit der geprüften Vorschau überein.",
+  "editor.replace.readOnly": "Die geöffnete Datei ist schreibgeschützt, weil sie sehr groß ist.",
+  "editor.replace.failed":
+    "Die geprüfte Vorschau ließ sich nicht auf die geöffnete Datei anwenden.",
+  "editor.formatOnSave.capped":
+    "Das Formatieren beim Speichern hat angehalten, weil nur ein Teil der Datei formatiert zurückkam. Es wurde nichts geschrieben. Schalte es aus, um die Datei unformatiert zu speichern.",
+  "editor.formatOnSave.changed":
+    "Das Formatieren beim Speichern hat angehalten, weil sich die Datei dabei geändert hat.",
+  "editor.formatOnSave.timeout":
+    "Das Formatieren beim Speichern hat zu lange gedauert. Speichere noch einmal, sobald das Formatieren verfügbar ist.",
+  "editor.formatOnSave.failed": "Formatieren beim Speichern fehlgeschlagen: {reason}",
   "editor.outline.title": "Gliederung",
   "editor.outline.workspaceLabel": "Arbeitsbereichsgliederung",
   "editor.outline.hide": "Gliederungsbereich ausblenden",

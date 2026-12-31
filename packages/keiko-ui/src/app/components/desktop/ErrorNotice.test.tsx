@@ -3,7 +3,18 @@
 // pattern already proven at VoiceDictation.tsx and WorkspaceTrustSurfaces.tsx.
 
 import {
+  loadOptionalWidgetMessages,
+  presentChatSessionError,
+  translateOptionalWidget,
+} from "@/lib/optional-widget-i18n";
+import {
+  ATTACHMENT_CLEANUP_DEFERRED_ERROR,
+  DRAFT_ATTACHMENTS_UNSAVED_ERROR,
+  MODEL_CHECK_COOLDOWN_ERROR,
+  MODEL_CHECKING_ERROR,
+  MODEL_NOT_READY_ERROR,
   MODEL_SELECTION_HELD_ERROR,
+  SKILL_SELECTION_UNAVAILABLE_ERROR,
   MODEL_SELECTION_REMOVED_ERROR,
   NO_CONVERSATION_MODEL_ERROR,
 } from "@/lib/chat-session-error";
@@ -26,7 +37,6 @@ import {
   loadLocaleMessages,
   resetLoadedMessageCatalogs,
 } from "@/lib/i18n";
-import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import styles from "./ErrorNotice.module.css";
 import { canonicalSupportReportFixture } from "@/test-utils/support-report-fixture";
 import * as reportApi from "@/lib/support-report-api";
@@ -636,6 +646,37 @@ it.each([
     <ErrorNoticeFromError error={new ApiError(code, "Request failed", 0)} fallback="Failed." />,
   );
   expect(container.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe(tone);
+});
+
+// The session's own signals carry their code through the translated sentence.
+describe("a signal of the chat session", () => {
+  it.each([
+    [MODEL_NOT_READY_ERROR, "warn", "Modellprüfung erforderlich", true],
+    [MODEL_CHECK_COOLDOWN_ERROR, "warn", "Wähle ein anderes Modell", true],
+    [MODEL_CHECKING_ERROR, "info", "Das Modell wird noch geprüft", false],
+    [DRAFT_ATTACHMENTS_UNSAVED_ERROR, "warn", "Deine Anhänge sind noch nicht gespeichert", false],
+    [ATTACHMENT_CLEANUP_DEFERRED_ERROR, "info", "Die Bildkopie wird später entfernt", false],
+    [SKILL_SELECTION_UNAVAILABLE_ERROR, "danger", "Die Skill-Auswahl konnte nicht", false],
+  ])("shows %s at its level with a title of its own", async (signal, tone, title, settings) => {
+    await Promise.all([loadLocaleMessages("de"), loadOptionalWidgetMessages("de")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const error = presentChatSessionError(signal, (key, values) =>
+      translateOptionalWidget("de", key, values),
+    );
+    const { container } = render(
+      <I18nProvider>
+        <ErrorNoticeFromError error={error} fallback="x" />
+      </I18nProvider>,
+    );
+    const card = container.querySelector("[data-tone]");
+    expect(card).toHaveAttribute("data-tone", tone);
+    expect(card).toHaveTextContent(title);
+    expect(card).not.toHaveTextContent("schiefgegangen");
+    expect(screen.queryAllByRole("button", { name: "Modelleinstellungen öffnen" })).toHaveLength(
+      settings ? 1 : 0,
+    );
+    if (tone !== "danger") expect(card).not.toHaveTextContent(signal);
+  });
 });
 
 // design-system/messages.html names a red "Something went wrong" for a missing model as the example

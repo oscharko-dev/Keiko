@@ -3204,7 +3204,7 @@ describe("EditorWidget language intelligence (Issue #1201 / #2104)", () => {
       act(() => {
         diffSurface.props?.onApply?.();
       });
-      await screen.findByText(/changed since the rename was computed/u);
+      await screen.findByText(/changed after the rename was prepared/u);
       expect(surface.props?.buffer.content.text).toBe("const value = 1;\n");
     } finally {
       window.prompt = originalPrompt;

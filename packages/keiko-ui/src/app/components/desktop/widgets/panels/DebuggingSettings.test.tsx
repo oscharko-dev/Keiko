@@ -60,6 +60,21 @@ describe("DebuggingSettings", () => {
     debuggingView.current = view();
   });
 
+  // messages.html: a newer state from elsewhere waits on a look, only a refused change has failed.
+  it.each([
+    [
+      "conflict",
+      "warn",
+      "The debugging preference changed elsewhere. The current state is shown again.",
+    ],
+    ["mutation", "danger", "The debugging preference was not changed"],
+  ] as const)("shows a %s at its level with its own sentence", (issue, tone, text) => {
+    debuggingView.current = view({ issue });
+    const { container } = renderPanel();
+    expect(container.querySelector("[data-tone]")).toHaveAttribute("data-tone", tone);
+    expect(container.querySelector("[data-tone]")).toHaveTextContent(text);
+  });
+
   it.each([
     [
       "disabled",

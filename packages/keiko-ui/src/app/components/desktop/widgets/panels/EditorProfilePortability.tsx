@@ -16,7 +16,12 @@ import {
   previewEditorProfileImport,
 } from "../../../../../lib/api";
 import type { EditorSettingsView } from "../cards/useEditorSettings";
-import { useSettingsTranslate as useTranslate, type I18nTranslate } from "./settings-i18n";
+import { importedSettingLabel, valueLabel } from "./editorSettingLabels";
+import {
+  useSettingsTranslate as useTranslate,
+  type I18nTranslate,
+  type SettingsMessageKey,
+} from "./settings-i18n";
 
 import { Button } from "../shared/Button";
 import { SettingsIssue } from "./SettingsIssue";
@@ -296,6 +301,26 @@ function ImportPreview({
   );
 }
 
+const REJECTION_KEYS: Readonly<Record<string, SettingsMessageKey>> = {
+  SECRET_LIKE: "settings.profiles.rejected.secret",
+  NON_PORTABLE_PATH: "settings.profiles.rejected.path",
+  VALUE_OUT_OF_BOUNDS: "settings.profiles.rejected.bounds",
+};
+
+function rejectionText(row: WorkspaceProfileImportPreviewRow, t: I18nTranslate): string {
+  return t(REJECTION_KEYS[row.reasonCode ?? ""] ?? "settings.profiles.rejected.other");
+}
+
+function importedValue(row: WorkspaceProfileImportPreviewRow, t: I18nTranslate): string {
+  const { settingId, value } = row;
+  if (typeof value === "boolean") {
+    return t(value ? "settings.editor.valueOn" : "settings.editor.valueOff");
+  }
+  if (typeof value === "string") return valueLabel(settingId, value, t);
+  if (Array.isArray(value)) return value.map(String).join(", ");
+  return typeof value === "number" ? String(value) : JSON.stringify(value ?? null);
+}
+
 function PreviewRow({
   row,
   t,
@@ -303,14 +328,11 @@ function PreviewRow({
   readonly row: WorkspaceProfileImportPreviewRow;
   readonly t: I18nTranslate;
 }): ReactNode {
-  const detail = row.disposition === "rejected" ? row.reasonCode : JSON.stringify(row.value);
   return (
     <tr>
-      <th scope="row">{row.settingId}</th>
+      <th scope="row">{importedSettingLabel(row.settingId, t)}</th>
       <td>{t(`settings.profiles.disposition.${row.disposition}`)}</td>
-      <td>
-        <code>{detail}</code>
-      </td>
+      <td>{row.disposition === "rejected" ? rejectionText(row, t) : importedValue(row, t)}</td>
     </tr>
   );
 }

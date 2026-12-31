@@ -160,7 +160,7 @@ function corruptExport(exported: Record<string, unknown>): Record<string, unknow
 async function expectRejectedPreview(window: Locator): Promise<void> {
   await expect(window.getByText("New profile: Focus")).toBeVisible();
   await expect(
-    window.getByRole("row", { name: /fontSize Rejected VALUE_OUT_OF_BOUNDS/u }),
+    window.getByRole("row", { name: /Font size Rejected The value is outside the allowed range/u }),
   ).toBeVisible();
   await expect(
     window.getByRole("row", { name: /unknownSetting Rejected UNKNOWN_SETTING/u }),

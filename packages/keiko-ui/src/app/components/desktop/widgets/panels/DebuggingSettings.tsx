@@ -60,7 +60,8 @@ function guidance(summary: DebugActivationSummary | undefined, t: DebuggingTrans
 }
 
 function issueLabel(issue: "load" | "mutation" | "conflict", t: DebuggingTranslate): string {
-  return issue === "load" ? t("loadFailed") : t("mutationFailed");
+  if (issue === "load") return t("loadFailed");
+  return issue === "conflict" ? t("changedElsewhere") : t("mutationFailed");
 }
 
 export function DebuggingSettings({ root }: { readonly root?: string | undefined }): ReactNode {
@@ -130,6 +131,7 @@ export function DebuggingSettings({ root }: { readonly root?: string | undefined
       ) : null}
       {view.issue === undefined ? null : (
         <SettingsIssue
+          waitsOnPerson={view.issue === "conflict"}
           title={issueLabel(view.issue, t)}
           retryLabel={t("retry")}
           onRetry={() => void view.refresh()}

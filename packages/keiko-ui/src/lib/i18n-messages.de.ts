@@ -588,7 +588,7 @@ export const DE_MESSAGES = {
   "attachment.notice.noTextLayer":
     "„{name}“ enthält keinen lesbaren Text (etwa ein Scan oder ein Bild) — deine Nachricht wird ohne die Datei gesendet. Hänge das Bild als Bild an ein Modell an, das Bilder annimmt.",
   "attachment.notice.protectedDocument":
-    "„{name}“ ist passwortgeschützt — deine Nachricht wird ohne die Datei gesendet. Entferne den Schutz und hänge sie erneut an.",
+    "„{name}“ ist geschützt (Passwort oder Zertifikat) oder in einem alten Office-Format gespeichert — deine Nachricht wird ohne die Datei gesendet. Entferne den Schutz oder speichere sie in einem aktuellen Format und hänge sie erneut an.",
   "attachment.notice.oversizedDocument":
     "„{name}“ ist entpackt zu groß — deine Nachricht wird ohne die Datei gesendet. Teile das Dokument in kleinere Dateien auf und hänge diese an.",
   "attachment.notice.imageUndeliverable":
