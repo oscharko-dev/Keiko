@@ -21,7 +21,6 @@ import {
   updateCapsuleDetails,
   type KnowledgeStore,
 } from "@oscharko-dev/keiko-local-knowledge";
-import * as knowledge from "@oscharko-dev/keiko-local-knowledge";
 import { scriptedAdapter } from "@oscharko-dev/keiko-local-knowledge/testing";
 import type { NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
@@ -365,7 +364,7 @@ async function callView(
 
 describe.each(VIEWS)("view %s while a Pod is processed", (view) => {
   it.each([false, true])(
-    "withholds stale text under the same file hash (other listing changed: %s)",
+    "refuses text that changed under the same file hash (other listing changed: %s)",
     async (otherChanged) => {
       const f = await twoPods();
       const settled = await callView(f, view);
@@ -382,13 +381,6 @@ describe.each(VIEWS)("view %s while a Pod is processed", (view) => {
       });
       const page = await callView(f, view, changeAtCheck(LAST_CHECK[view], change));
       expect(change).toHaveBeenCalledOnce();
-      if (view === "retrieve") {
-        expect(page).toMatchObject({ outcome: "succeeded" });
-        expect(items(page)[0]?.text).toBe("The needle can now be found in the");
-        expect(JSON.stringify(page)).not.toContain("The needle is kept in the archive.");
-        expect(lastActivity()).toMatchObject({ disposition: "served", newPassageCount: 1 });
-        return;
-      }
       expect(page).toMatchObject({ outcome: "failed", reason: "source-changed" });
       expect(page).not.toHaveProperty("items");
       expect(lastActivity()).toMatchObject({
@@ -724,7 +716,7 @@ describe("follow-up search of a document over the whole-read bound", () => {
     expect(lastActivity()).not.toHaveProperty("boundedPassageCount");
   });
 
-  it("reranks when that same bounded text changes during final admission", async () => {
+  it("refuses publication when that same bounded text changes during final admission", async () => {
     const f = await longDocument();
     const update = vi.fn(() => {
       f.withStore(({ _internal: { contentCipher, db } }) => {
@@ -745,143 +737,8 @@ describe("follow-up search of a document over the whole-read bound", () => {
     );
 
     expect(update).toHaveBeenCalledOnce();
-    expect(result).toMatchObject({ outcome: "succeeded" });
-    expect(items(result)[0]?.text).toContain("BLUEBELL");
-    expect(items(result)[0]?.text).not.toContain("MARIGOLD");
-  });
-});
-
-describe("a passage replaced between ranking and projection", () => {
-  it.each(["another Pod", "another file of the same Pod"])(
-    "keeps the first ranking during indexing in %s",
-    async (location) => {
-      const f = await twoPods();
-      const rank = afterRanking(() => {
-        if (location === "another Pod") {
-          sql(f, "UPDATE capsules SET lifecycle_state = 'indexing' WHERE id = 'cap-other'");
-          sql(
-            f,
-            "UPDATE document_texts SET normalized_text = ? WHERE document_id = 'doc-cap-other'",
-            "Updated garden notes.",
-          );
-        } else {
-          sql(f, "UPDATE capsules SET lifecycle_state = 'indexing' WHERE id = 'cap-wanted'");
-          sql(f, COPY_WANTED, "added", "added.md", "added.md");
-        }
-      });
-      try {
-        const result = await call(f, "knowledge.documents", { view: "retrieve", query: "needle" });
-        expect(result).toMatchObject({ outcome: "succeeded", newPassageCount: 1 });
-        expect(items(result)[0]?.text).toBe("The needle is kept in the archive.");
-        expect(rank).toHaveBeenCalledOnce();
-      } finally {
-        rank.mockRestore();
-      }
-    },
-  );
-
-  function afterRanking(change: () => void): { mockRestore(): void } {
-    const search = knowledge.searchVectorsForScope;
-    return vi.spyOn(knowledge, "searchVectorsForScope").mockImplementation(async (...args) => {
-      const result = await search(...args);
-      change();
-      return result;
-    });
-  }
-
-  it("retries before reserving markers when the source changes while projecting the passage", async () => {
-    const f = await twoPods();
-    const turn = createKnowledgeRetrievalTurn();
-    turn.citationBase = 0;
-    const change = vi.fn(() => {
-      sql(
-        f,
-        "UPDATE document_texts SET normalized_text = ? WHERE document_id = ?",
-        "The ticket is kept in the archive.",
-        WANTED,
-      );
-    });
-    const redactor = (value: unknown): unknown => {
-      if (value === "The needle is kept in the archive." && change.mock.calls.length === 0)
-        change();
-      return value;
-    };
-    const result = await call(
-      { ...f, deps: { ...f.deps, redactor } },
-      "knowledge.documents",
-      { view: "retrieve", query: "needle" },
-      { knowledgeRetrievalTurn: turn },
-    );
-    expect(change).toHaveBeenCalledOnce();
-    expect(result).toMatchObject({ outcome: "succeeded" });
-    expect(items(result)[0]?.text).toBe("The ticket is kept in the archive.");
-    expect(turn.citable).toHaveLength(1);
-    expect(turn.searches).toBe(1);
-  });
-
-  it("searches the admitted replacement when the file hash advances during ranking", async () => {
-    const f = await twoPods();
-    let attempts = 0;
-    const rank = afterRanking(() => {
-      attempts += 1;
-      if (attempts !== 1) return;
-      sql(f, "UPDATE documents SET content_hash = ? WHERE id = ?", "7".repeat(64), WANTED);
-      sql(
-        f,
-        "UPDATE document_texts SET normalized_text = ? WHERE document_id = ?",
-        "The needle is kept in the kitchen.",
-        WANTED,
-      );
-    });
-    try {
-      const result = await call(f, "knowledge.documents", { view: "retrieve", query: "needle" });
-      expect(attempts).toBe(2);
-      expect(items(result)[0]?.text).toBe("The needle is kept in the kitchen.");
-    } finally {
-      rank.mockRestore();
-    }
-  });
-
-  it.each([1, 2])("retries once after a same-hash replacement (%i commits)", async (changes) => {
-    const f = await twoPods();
-    const turn = createKnowledgeRetrievalTurn();
-    let attempts = 0;
-    const rank = afterRanking(() => {
-      attempts += 1;
-      if (attempts <= changes)
-        sql(
-          f,
-          "UPDATE document_texts SET normalized_text = ? WHERE document_id = ?",
-          attempts === 1
-            ? "The ticket is kept in the archive."
-            : "The letter is kept in the archive.",
-          WANTED,
-        );
-    });
-    try {
-      const result = await call(
-        f,
-        "knowledge.documents",
-        { view: "retrieve", query: "needle" },
-        { knowledgeRetrievalTurn: turn },
-      );
-      expect(attempts).toBe(2);
-      if (changes === 1) {
-        expect(items(result)[0]?.text).toBe("The ticket is kept in the archive.");
-        expect(turn.searches).toBe(1);
-      } else {
-        expect(result).toMatchObject({ outcome: "failed", reason: "source-changed" });
-        expect(result).not.toHaveProperty("items");
-        expect(lastActivity()).toMatchObject({
-          disposition: "refused",
-          sourceRefusal: "source-changed",
-        });
-        expect(turn.searches).toBe(0);
-        expect(turn.seen.size).toBe(0);
-      }
-    } finally {
-      rank.mockRestore();
-    }
+    expect(result).toMatchObject({ outcome: "failed", reason: "source-changed" });
+    expect(result).not.toHaveProperty("items");
   });
 });
 

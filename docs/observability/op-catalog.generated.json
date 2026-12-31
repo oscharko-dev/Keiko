@@ -157625,14 +157625,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/knowledge-tool-execution.ts:350",
+      "site": "packages/keiko-server/src/knowledge-tool-execution.ts:278",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/knowledge-tool-execution.ts:359",
+      "site": "packages/keiko-server/src/knowledge-tool-execution.ts:287",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -162275,7 +162275,7 @@
     {
       "op": "knowledge.documents",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/knowledge-tool-execution.ts:300",
+      "site": "packages/keiko-server/src/knowledge-tool-execution.ts:228",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
