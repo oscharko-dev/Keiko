@@ -28,6 +28,7 @@ import {
   memoryViewPreload,
   parseWorkbenchMacFreePages,
   parseWorkbenchMacMemory,
+  pressureWorkerControl,
   rejectWidening,
   workbenchMemoryAdmissionQueued,
   type WorkbenchHostWindow,
@@ -500,7 +501,10 @@ it("LAB-0412 refuses edited files under the corrected release's package-lock lab
 
 // A stand-in for the allocation worker process. `verdict` names the exit code it dies with on a
 // request, or right after its first reply.
-function fakeWorker(verdict?: { code: number; on: "request" | "idle" }): object {
+function fakeWorker(verdict?: { code: number; on: "request" | "idle" }): EventEmitter & {
+  disconnect: () => void;
+  send: (request: { id: number }) => void;
+} {
   const child = Object.assign(new EventEmitter(), {
     pid: 4242,
     connected: true,
@@ -524,6 +528,31 @@ function fakeWorker(verdict?: { code: number; on: "request" | "idle" }): object 
   };
   return child;
 }
+
+it("LAB-0412 sends the pressure worker one request at a time", async () => {
+  const child = fakeWorker();
+  const send = vi.spyOn(child, "send");
+  const control = pressureWorkerControl(child, 8);
+  const first = control.change("grow");
+  await expect(control.change("grow")).rejects.toThrow("workbench-memory-workload-offline");
+  await expect(first).resolves.toMatchObject({ accepted: true, count: 1 });
+  expect(send).toHaveBeenCalledTimes(1);
+  await expect(control.change("grow")).resolves.toMatchObject({ accepted: true, count: 2 });
+});
+
+it("LAB-0412 sends nothing to a pressure worker that has ended", async () => {
+  const child = fakeWorker();
+  const send = vi.spyOn(child, "send");
+  const control = pressureWorkerControl(child, 8);
+  child.disconnect();
+  await expect(control.change("grow")).rejects.toThrow("workbench-memory-workload-offline");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("LAB-0412 does not count an answer whose pressure worker has ended since", async () => {
+  const control = pressureWorkerControl(fakeWorker({ code: 0, on: "idle" }), 8);
+  await expect(control.change("grow")).rejects.toThrow("workbench-memory-workload-offline");
+});
 
 // Runs the production entry point up to the point where it needs live host readings.
 async function simulatedMemoryCase(
