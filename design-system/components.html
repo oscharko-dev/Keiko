@@ -776,22 +776,29 @@
         </fieldset>
         <div class="card demo-card" lang="en" id="composer-draft-demo">
           <div style="max-width: 620px">
-            <div class="c-field" data-de="Behebe den fehlschlagenden Login-Test">
-              Fix the failing login test
+            <div class="c-composer-excerpt">
+              <div
+                style="padding: 3px var(--space-2)"
+                data-de="Behebe den fehlschlagenden Login-Test"
+              >
+                Fix the failing login test
+              </div>
+              <p class="c-composer-draft">
+                <span data-de="Entwurf">Draft</span>
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Leeren">
+                  Clear
+                </button>
+              </p>
             </div>
-            <p class="c-composer-draft">
-              <span data-de="Entwurf">Draft</span>
-              <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Leeren">
-                Clear
-              </button>
-            </p>
-            <div class="c-field">…</div>
-            <p class="c-composer-draft">
-              <span data-de="Entwurf geleert">Draft cleared</span>
-              <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Rückgängig">
-                Undo
-              </button>
-            </p>
+            <div class="c-composer-excerpt" style="margin-top: var(--space-4)">
+              <div style="padding: 3px var(--space-2)">…</div>
+              <p class="c-composer-draft">
+                <span data-de="Entwurf geleert">Draft cleared</span>
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Rückgängig">
+                  Undo
+                </button>
+              </p>
+            </div>
           </div>
           <p class="muted-cap">With a draft, and after Clear.</p>
         </div>
@@ -864,7 +871,8 @@
               <td>Draft</td>
               <td>
                 The Coding Workbench keeps an unsent task text as a draft of its window, and says
-                so: one caption line under the input, without a glyph, with the word
+                so: one caption line inside the composer card, under the input and above the bar,
+                without a glyph, with the word
                 <b>Draft</b> and the ghost button <b>Clear</b> (<span class="cls"
                   >ComposerDraftNote</span
                 >). After <b>Clear</b> the line reads <b>Draft cleared</b> and offers <b>Undo</b>,

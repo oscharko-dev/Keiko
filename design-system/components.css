@@ -629,7 +629,8 @@
 }
 
 /* ── composer ────────────────────────────────────────────── */
-.c-composer {
+.c-composer,
+.c-composer-excerpt {
   font: var(--text-body-lg) / var(--leading-normal) var(--font-ui);
   color: var(--text-primary);
   min-inline-size: 0;
