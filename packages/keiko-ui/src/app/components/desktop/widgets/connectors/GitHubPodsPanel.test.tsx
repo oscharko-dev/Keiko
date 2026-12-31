@@ -1458,6 +1458,26 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     },
   );
 
+  it("leaves a failed Pod read for Retry when focus returns as the alert appears", async () => {
+    vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [] });
+    vi.mocked(listGitHubPods).mockRejectedValue(new Error("Synthetic listing failure"));
+    // The observer runs right after the commit that shows the alert, before passive effects do.
+    const focusOnAlert = new MutationObserver(() => {
+      if (screen.queryByRole("alert") === null) return;
+      focusOnAlert.disconnect();
+      window.dispatchEvent(new Event("focus"));
+    });
+    focusOnAlert.observe(document.body, { childList: true, subtree: true });
+    render(
+      <I18nProvider>
+        <GitHubPodsPanel />
+      </I18nProvider>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(listGitHubPods).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert")).toBe(alert);
+  });
+
   it("reports a refused connection list before the pending Pod read settles", async () => {
     await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
     localStorage.setItem(I18N_STORAGE_KEY, locale);
