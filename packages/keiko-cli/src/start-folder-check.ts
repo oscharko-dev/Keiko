@@ -50,15 +50,15 @@ function reasonOf(error: unknown): BlockedStartFolder | undefined {
 function refusedWrite(path: string, write: WriteProbe): BlockedStartFolder | undefined {
   try {
     write(path, Buffer.alloc(START_PROBE_BYTES));
-    rmSync(path, { force: true });
     return undefined;
   } catch (error) {
-    removeRest(path);
     return reasonOf(error);
+  } finally {
+    removeRest(path);
   }
 }
 
-/** A folder without search permission refuses this as well; the refused write already says why. */
+/** Only the write is the question: a folder that refuses this, or a scanner that holds it, says nothing. */
 function removeRest(path: string): boolean {
   try {
     rmSync(path, { force: true });

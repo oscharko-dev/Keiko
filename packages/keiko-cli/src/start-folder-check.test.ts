@@ -64,6 +64,14 @@ describe("the folders a failed start is checked for", () => {
     expect(reason).toBe("data-folder-not-writable");
   });
 
+  it("takes a write that worked for an answer, whatever becomes of the cleanup", () => {
+    expect(
+      blockedStartFolder([root], (path) => {
+        mkdirSync(path);
+      }),
+    ).toBeUndefined();
+  });
+
   it("removes what a write that ran out of room left behind", () => {
     const reason = blockedStartFolder([root], (path) => {
       mkdirSync(join(root, "seen"));

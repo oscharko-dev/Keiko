@@ -3740,7 +3740,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "damagedData.title.knowledge": "Deine Knowledge Pods waren nicht lesbar",
   "damagedData.title.memory": "Deine Erinnerungen waren nicht lesbar",
   "damagedData.happened":
-    "Keiko hat die Datei am {date} beschädigt vorgefunden, beiseitegelegt und arbeitet mit einer neuen, leeren weiter.",
+    "Keiko hat die Datei am {date} beschädigt vorgefunden und beiseitegelegt.",
   "damagedData.original": "Gelöscht wurde nichts, das Original liegt hier:",
   "damagedData.originals": "Gelöscht wurde nichts, die Originale liegen hier:",
   "damagedData.next":
