@@ -41,8 +41,8 @@ import type {
   GitVerifiedCommitPrecondition,
 } from "./git-mutation-adapter.js";
 import {
-  readGitBlobTextsWithin,
-  readGitBlobTextWithin,
+  readGitBlobBytesWithin,
+  scrubGitBlobText,
   readGitIndexTreeDigest,
 } from "./git-worktree-snapshot-node.js";
 import type { GitWorktreeSnapshot } from "./git-mutation-preflight.js";
@@ -2034,7 +2034,7 @@ describe("node git mutation adapter — one promisor verdict per operation", () 
   });
 });
 
-describe("many blob texts in a few processes", () => {
+describe("many blobs in a few processes", () => {
   function blob(bytes: Uint8Array): string {
     return execFileSync("git", ["hash-object", "-w", "--stdin"], {
       cwd: root,
@@ -2043,18 +2043,20 @@ describe("many blob texts in a few processes", () => {
     }).trim();
   }
 
-  it("reads exactly what one blob read answers, whatever the bytes are", async () => {
-    const ids = [
-      blob(new TextEncoder().encode("plain\nlines\n")),
-      blob(new TextEncoder().encode("ünïcödé ✓ 😀\n")),
-      blob(Uint8Array.from([0x61, 0xff, 0xfe, 0x62, 0x0a])),
-      blob(Uint8Array.from([0x61, 0x00, 0x62])),
-      blob(new Uint8Array(0)),
-      blob(new TextEncoder().encode("x".repeat(5000))),
+  it("reads the exact bytes of every blob, whatever they are", async () => {
+    const contents = [
+      new TextEncoder().encode("plain\nlines\n"),
+      new TextEncoder().encode("ünïcödé ✓ 😀\n"),
+      Uint8Array.from([0x61, 0xff, 0xfe, 0x62, 0x0a]),
+      Uint8Array.from([0x61, 0x00, 0x62]),
+      new Uint8Array(0),
+      new TextEncoder().encode(`const password = "hunter2hunter2";\n`),
+      new TextEncoder().encode("x".repeat(5000)),
     ];
-    let processes = 0;
+    const ids = contents.map(blob);
+    let batches = 0;
     const spawn: SpawnFn = (command, args, options) => {
-      processes += 1;
+      if (args.includes("--batch")) batches += 1;
       return nodeSpawnFn(command, args, options);
     };
     const deps = {
@@ -2063,14 +2065,16 @@ describe("many blob texts in a few processes", () => {
       spawn,
       readSession: createGitReadSession(),
     };
-    const many = await readGitBlobTextsWithin(deps, ids, 4096);
-    const batched = processes;
-    for (const id of ids)
-      expect(many.get(id), id).toEqual(await readGitBlobTextWithin(deps, id, 4096));
-    expect(many.get(ids[5] ?? "")).toBeUndefined();
-    // The promisor probe, the sizes, the batches halved around the one byte sequence a UTF-8
-    // decoder cannot carry through, and that blob by itself.
-    expect(batched).toBeLessThanOrEqual(10);
+    const many = await readGitBlobBytesWithin(deps, ids, 4096);
+    for (const [at, id] of ids.entries()) {
+      const bytes = contents[at] ?? new Uint8Array(0);
+      const read = many.get(id);
+      expect(read === undefined ? undefined : [...read], id).toEqual(
+        bytes.length > 4096 ? undefined : [...bytes],
+      );
+    }
+    // One batch, however many blobs are not UTF-8.
+    expect(batches).toBe(1);
   });
 
   it("starts the same number of processes for three blobs as for three hundred", async () => {
@@ -2086,16 +2090,16 @@ describe("many blob texts in a few processes", () => {
       return nodeSpawnFn(command, args, options);
     };
     const deps = { workspace: info, processEnv: { PATH: process.env.PATH ?? "" }, spawn };
-    await readGitBlobTextsWithin(deps, few, 4096);
+    await readGitBlobBytesWithin(deps, few, 4096);
     const forFew = processes;
     processes = 0;
-    await readGitBlobTextsWithin(deps, many, 4096);
+    await readGitBlobBytesWithin(deps, many, 4096);
     expect(processes).toBe(forFew);
   });
 
   it("refuses a blob that does not exist as an unreadable read", async () => {
     await expect(
-      readGitBlobTextsWithin(
+      readGitBlobBytesWithin(
         { workspace: info, processEnv: { PATH: process.env.PATH ?? "" } },
         ["a".repeat(40)],
         4096,
@@ -2679,73 +2683,35 @@ describe("node git mutation adapter — signing scopes and branch protection", (
   });
 });
 
-// A blob a UTF-8 decoder cannot carry through (a binary file) cannot be told from its batch answer,
-// so the batch is halved around it. That isolation is paid from a budget: a selection of nothing but
-// binaries must cost no more than the one-by-one read always did.
-describe("blob texts of binary selections", () => {
-  function counting(): {
-    readonly deps: Parameters<typeof readGitBlobTextsWithin>[0];
-    readonly argvs: string[][];
-  } {
+describe("the batches of a large blob selection", () => {
+  it("asks for the sizes of many blobs in runs the stdin bound carries", async () => {
+    const ids = Array.from({ length: 450 }, (_, at) =>
+      execFileSync("git", ["hash-object", "-w", "--stdin"], {
+        cwd: root,
+        input: `text ${String(at)}\n`,
+        encoding: "utf8",
+      }).trim(),
+    );
     const argvs: string[][] = [];
     const spawn: SpawnFn = (command, args, options) => {
       argvs.push([...args]);
       return nodeSpawnFn(command, args, options);
     };
-    return {
-      deps: {
-        workspace: info,
-        processEnv: { PATH: process.env.PATH ?? "" },
-        spawn,
-        readSession: createGitReadSession(),
-      },
-      argvs,
-    };
-  }
-
-  function binary(seed: number): string {
-    return execFileSync("git", ["hash-object", "-w", "--stdin"], {
-      cwd: root,
-      input: Uint8Array.from([0x89, 0x50, 0xff, 0xfe, seed % 256, Math.floor(seed / 256)]),
-      encoding: "utf8",
-    }).trim();
-  }
-
-  function text(seed: number): string {
-    return execFileSync("git", ["hash-object", "-w", "--stdin"], {
-      cwd: root,
-      input: `text ${String(seed)}\n`,
-      encoding: "utf8",
-    }).trim();
-  }
-
-  it.each([1, 2, 3, 20])(
-    "never costs more for %i binary blobs than reading them one by one",
-    async (count) => {
-      const ids = Array.from({ length: count }, (_, at) => binary(at));
-      const old = counting();
-      for (const id of ids) await readGitBlobTextWithin(old.deps, id, 4096);
-      const oldProcesses = old.argvs.length;
-      const batched = counting();
-      const texts = await readGitBlobTextsWithin(batched.deps, ids, 4096);
-      expect(batched.argvs.length).toBeLessThanOrEqual(oldProcesses);
-      for (const id of ids)
-        expect(texts.get(id), id).toBe(await readGitBlobTextWithin(old.deps, id, 4096));
-    },
-  );
-
-  it("isolates a few binary blobs among many texts without a process per blob", async () => {
-    const ids = Array.from({ length: 60 }, (_, at) => (at % 20 === 7 ? binary(at) : text(at)));
-    const { deps, argvs } = counting();
-    const texts = await readGitBlobTextsWithin(deps, ids, 4096);
-    expect(texts.size).toBe(60);
-    expect(argvs.length).toBeLessThan(60);
-  });
-
-  it("asks for the sizes of many blobs in runs the stdin bound carries", async () => {
-    const ids = Array.from({ length: 450 }, (_, at) => text(at));
-    const { deps, argvs } = counting();
-    await readGitBlobTextsWithin(deps, ids, 4096);
+    const deps = { workspace: info, processEnv: { PATH: process.env.PATH ?? "" }, spawn };
+    const blobs = await readGitBlobBytesWithin(deps, ids, 4096);
+    expect(blobs.size).toBe(450);
     expect(argvs.filter((argv) => argv.includes("--batch-check"))).toHaveLength(2);
+  });
+});
+
+describe("the text of a blob that is shown", () => {
+  it("masks credentials and environment values and keeps every line in place", () => {
+    const text =
+      'class A {\n  String password = """\n  x\n  """;\n  int a;\n}\nordinary-host-value\n' +
+      "-----BEGIN PRIVATE KEY-----\nkey-line-one\nkey-line-two\r\nkey-line-three\n";
+    const shown = scrubGitBlobText(text, { HOST_CONTEXT: "ordinary-host-value" });
+    expect(shown).not.toContain("ordinary-host-value");
+    expect(shown).not.toContain("key-line");
+    expect(shown.split("\n")).toHaveLength(text.split("\n").length);
   });
 });

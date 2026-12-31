@@ -281,6 +281,11 @@ export interface RunCommandInput {
   // which holds the same swallow-and-continue contract killGroup already holds for a misbehaving
   // killWindowsTree.
   readonly onTerminated?: ((evidence: CommandTerminationEvidence) => void) | undefined;
+  // The complete stdout of a settled run before the scrub, for a typed reader that must compare
+  // content byte for byte (Git blobs against the index or the working tree): a scrubbed copy is
+  // different content. Never called for a truncated or window-retained run. The receiver may only
+  // compare or scrub the bytes; the CommandResult stays redacted (ADR-0006 D5).
+  readonly onStdoutBytes?: ((bytes: Uint8Array) => void) | undefined;
 }
 
 const POSIX = process.platform !== "win32";
@@ -2104,6 +2109,12 @@ function outputScrubSecrets(deps: RunCommandDeps): readonly string[] {
     : defaultOutputScrubSecrets(deps.processEnv, deps.policy);
 }
 
+// Only a complete stdout can be compared: a retained window has already dropped its middle.
+function handExactStdout(input: RunCommandInput, buffers: Buffers): void {
+  if (input.onStdoutBytes === undefined || buffers.window !== undefined) return;
+  input.onStdoutBytes(Buffer.concat(buffers.out));
+}
+
 function buildResult(options: BuildResultOptions): CommandResult {
   const { input, buffers, state, exitCode, termSignal, deps, startedAt, finishedAt, attestation } =
     options;
@@ -2134,6 +2145,7 @@ function buildResult(options: BuildResultOptions): CommandResult {
       ...attest,
     };
   }
+  handExactStdout(input, buffers);
   const originalOut = (
     buffers.window ? windowText(buffers.window.out, secrets) : Buffer.concat(buffers.out)
   ).toString("utf8");

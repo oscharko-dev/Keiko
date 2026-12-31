@@ -1708,7 +1708,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.changes.scope": "Scope: {scope}",
   "codingWorkbench.approval.changes.scopeWorkspace": "Scope: entire workspace (.)",
   "codingWorkbench.approval.changes.countsUnavailable":
-    "Line counts are unavailable because a file is too large to count.",
+    "Keiko could not count the changed lines exactly, so no line counts are shown.",
   "codingWorkbench.approval.changes.loading": "Loading the changed files…",
   "codingWorkbench.approval.changes.unavailable":
     "Changed files unavailable. If this browser is not connected, choose Connect browser to see them before deciding.",

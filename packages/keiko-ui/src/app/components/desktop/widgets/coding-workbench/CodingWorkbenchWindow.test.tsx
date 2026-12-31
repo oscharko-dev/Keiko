@@ -7152,7 +7152,9 @@ describe("CodingWorkbenchWindow", () => {
     renderWorkbench(editApprovalState());
 
     const changes = screen.getByRole("group", { name: "Files this change would write" });
-    expect(changes).toHaveTextContent("Line counts are unavailable because a file is too large");
+    expect(changes).toHaveTextContent("Keiko could not count the changed lines exactly");
+    // No number at all: "+0 -0" beside that sentence would still read as a count.
+    expect(within(changes).queryByText("Lines")).not.toBeInTheDocument();
   });
 
   it("#2802: marks a truncated file list instead of understating the blast radius", () => {

@@ -25,6 +25,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Fixed
 
+- Coding Workbench: The approval for staging shows the line counts Git records, also for files with masked values or other encodings, and shows no numbers when it cannot count exactly. #3012
 - Chat and Coding Workbench: Deleting a chat with many short messages, or removing its repository, is faster when a long task imported into another repository is stored. #3012
 - Git: Unstaging a renamed file now takes the whole rename back in one step, also when you ask for it in Chat. #3012
 - Git: You can now unstage a file before the first commit of a new repository. #3012

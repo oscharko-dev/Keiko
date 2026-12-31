@@ -549,6 +549,12 @@ Tool `output` strings are redacted at two points:
    names of the worktree snapshot (shown in the action sheet) are shown, and keep the credential
    floor that content a person reads and the model receives keeps. Nothing on this lane is
    evidence or Activity Log content. Content-bearing reads keep the full redactor.
+   Comparing content is not showing it (FU-1231-01.4, 2026-12-31): a redacted committed blob differs
+   from the working file on every masked line, so the staging approval showed +468/-468 for a change
+   Git records as 1/1. `readGitBlobBytesWithin` therefore receives the exact stdout bytes of its
+   `cat-file --batch` run through `onStdoutBytes`, verifies each blob against its object id, and its
+   caller compares and counts them in memory. The `CommandResult` of that run stays scrubbed, and blob
+   text that is shown passes the default all-environment-value scrub first (`scrubGitBlobText`).
    The verification runtime-target probe (`resolveVerificationRuntimeTarget`) uses the `credentials-only` scrub for
    one reason: it runs only a fixed, repository-independent Node metadata script whose output is
    bounded to 1 KiB and parsed against a closed key set, and a host that exports `NODE_VERSION` (the

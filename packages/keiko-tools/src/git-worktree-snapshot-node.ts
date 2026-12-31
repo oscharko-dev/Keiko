@@ -22,6 +22,7 @@ import {
   type WorkspaceFs,
   type WorkspaceInfo,
 } from "@oscharko-dev/keiko-workspace";
+import { redact } from "@oscharko-dev/keiko-security/redaction";
 import type { CommandRule, CommandResult, SandboxPolicy } from "./types.js";
 import {
   DEFAULT_SANDBOX_POLICY,
@@ -29,6 +30,7 @@ import {
   GOVERNED_GIT_REMOTE_SANDBOX_POLICY,
 } from "./types.js";
 import {
+  defaultOutputScrubSecrets,
   nodeSpawnFn,
   runCommand,
   type ExecutableResolver,
@@ -44,7 +46,12 @@ import { isSafeGitRefName } from "./git-worktree-adapter.js";
 import type { GitStageFile } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import type { GitHeadState } from "./git-head-state.js";
 import type { GitStagedConversionStats, GitStagedUndecidableReason } from "./git-stage-node.js";
-import { gitIndexTreeDigest, parseGitIndexEntries, type IndexEntry } from "./git-index-identity.js";
+import {
+  gitBlobObjectId,
+  gitIndexTreeDigest,
+  parseGitIndexEntries,
+  type IndexEntry,
+} from "./git-index-identity.js";
 import { parseGitStagedRows, type GitStagedRows } from "./git-staged-rows.js";
 
 // The dedicated READ-ONLY allowlist. Mirrors the mutation rules' defence-in-depth flag denials but
@@ -615,6 +622,7 @@ async function runReadResult(
   argv: readonly string[],
   acceptedExitCodes: readonly number[] = [0],
   stdin?: Uint8Array,
+  onStdoutBytes?: (bytes: Uint8Array) => void,
 ): Promise<CommandResult> {
   if (!ctx.signal.aborted) {
     const guard = await detectGitLazyFetchGuardSupport(ctx);
@@ -641,6 +649,7 @@ async function runReadResult(
         timeoutMs: ctx.timeoutMs,
         signal: ctx.signal,
         stdin,
+        onStdoutBytes,
       },
       runDeps,
     );
@@ -963,71 +972,63 @@ function readBlobOfKnownSize(
 // The most blob bytes one `cat-file --batch` run carries; more travel in further runs.
 const BLOB_BATCH_MAX_BYTES = 16 * 1024 * 1024;
 const BLOB_BATCH_MAX_OBJECTS = 400;
-const BLOB_BATCH_HEADER = /^([a-f0-9]{40}|[a-f0-9]{64}) blob (\d+)$/u;
+const utf8Bytes = new TextEncoder();
 
 interface BlobSize {
   readonly sha: string;
   readonly size: number;
 }
 
-function utf8BytesOfCodePoint(codePoint: number): number {
-  if (codePoint < 0x80) return 1;
-  if (codePoint < 0x800) return 2;
-  return codePoint < 0x10000 ? 3 : 4;
-}
-
-// The text that starts at `from` and is exactly `size` UTF-8 bytes long, and where it ends; `undefined`
-// when the decoded answer does not add up to the announced size.
-function blobTextAt(
-  stdout: string,
-  from: number,
-  size: number,
-): { readonly text: string; readonly end: number } | undefined {
-  let end = from;
-  let bytes = 0;
-  while (bytes < size && end < stdout.length) {
-    const codePoint = stdout.codePointAt(end) ?? 0;
-    bytes += utf8BytesOfCodePoint(codePoint);
-    end += codePoint > 0xffff ? 2 : 1;
-  }
-  return bytes === size && stdout[end] === "\n"
-    ? { text: stdout.slice(from, end), end }
-    : undefined;
-}
-
-// The blob texts of one `cat-file --batch` answer, or `undefined` when the answer does not read back
-// exactly as the sizes announced (a byte sequence that is not UTF-8, or a scrubbed secret, changes the
-// decoded length): the caller then reads the blobs one by one.
+// The blobs of one `cat-file --batch` answer, cut at the announced sizes. Every blob must hash to the
+// id it was asked under, so a cut-short, reordered or altered answer is a failed read and can never be
+// compared as if it were the content.
 function parseBlobBatch(
-  stdout: string,
+  stdout: Uint8Array,
   batch: readonly BlobSize[],
-): ReadonlyMap<string, string> | undefined {
-  const texts = new Map<string, string>();
+): ReadonlyMap<string, Uint8Array> {
+  const bodies = new Map<string, Uint8Array>();
   let at = 0;
   for (const { sha, size } of batch) {
-    const lineEnd = stdout.indexOf("\n", at);
-    const header = lineEnd < 0 ? null : BLOB_BATCH_HEADER.exec(stdout.slice(at, lineEnd));
-    if (header?.[1] !== sha || Number(header[2]) !== size) return undefined;
-    const body = blobTextAt(stdout, lineEnd + 1, size);
-    if (body === undefined) return undefined;
-    texts.set(sha, body.text);
-    at = body.end + 1;
+    const header = utf8Bytes.encode(`${sha} blob ${String(size)}\n`);
+    const start = at + header.length;
+    const bytes = stdout.subarray(start, start + size);
+    if (
+      Buffer.compare(stdout.subarray(at, start), header) !== 0 ||
+      stdout[start + size] !== 0x0a ||
+      gitBlobObjectId(bytes, sha.length) !== sha
+    )
+      throw new GitWorktreeReadError("git blob content does not match its object id");
+    bodies.set(sha, bytes);
+    at = start + size + 1;
   }
-  return at === stdout.length ? texts : undefined;
+  if (at !== stdout.length) throw new GitWorktreeReadError("git blob answer is malformed");
+  return bodies;
 }
 
 async function readBlobBatch(
   deps: NodeGitWorktreeReaderDeps,
   batch: readonly BlobSize[],
-): Promise<ReadonlyMap<string, string> | undefined> {
+): Promise<ReadonlyMap<string, Uint8Array>> {
   const total = batch.reduce((sum, blob) => sum + blob.size + 160, 1024);
-  const result = await runReadResult(
-    buildReadContext({ ...deps, policy: { ...DEFAULT_SANDBOX_POLICY, maxOutputBytes: total } }),
+  let stdout = new Uint8Array(0);
+  await runReadResult(
+    // The scrubbed text of this run is not used, so the source projection need not be computed.
+    buildReadContext({
+      ...deps,
+      policy: {
+        ...DEFAULT_SANDBOX_POLICY,
+        maxOutputBytes: total,
+        outputScrub: "machine-metadata",
+      },
+    }),
     ["cat-file", "--batch"],
     [0],
-    new TextEncoder().encode(`${batch.map((blob) => blob.sha).join("\n")}\n`),
+    utf8Bytes.encode(`${batch.map((blob) => blob.sha).join("\n")}\n`),
+    (bytes) => {
+      stdout = Uint8Array.from(bytes);
+    },
   );
-  return parseBlobBatch(result.stdout, batch);
+  return parseBlobBatch(stdout, batch);
 }
 
 // The most object ids one `cat-file --batch-check` carries on stdin: 400 ids of at most 64 hex digits
@@ -1089,61 +1090,37 @@ function blobRuns(blobs: readonly BlobSize[]): readonly (readonly BlobSize[])[] 
   return runs;
 }
 
-// How many failed batch runs one call may spend isolating the blobs a decoder cannot carry through.
-interface BatchFailureBudget {
-  remaining: number;
-}
-
-// One run's texts. A run whose answer does not read back is halved until the blob that cannot be
-// carried through the decoder (a binary file) stands alone, so a few binary files among hundreds cost
-// a few more processes and not one per blob. The halving is paid from a budget of half the call's
-// blobs: when binary files are the rule, not the exception, the rest is read blob by blob at ONE
-// process each (the sizes are known), so a selection of nothing but binaries never costs more than
-// the two processes per blob the one-by-one read always took.
-async function readRunTexts(
-  deps: NodeGitWorktreeReaderDeps,
-  run: readonly BlobSize[],
-  budget: BatchFailureBudget,
-): Promise<ReadonlyMap<string, string | undefined>> {
-  if (run.length === 1 || budget.remaining <= 0) {
-    const texts = new Map<string, string | undefined>();
-    for (const blob of run)
-      texts.set(blob.sha, await readBlobOfKnownSize(deps, blob.sha, blob.size)); // NOSONAR typescript:S9382 -- one blob at a time
-    return texts;
-  }
-  const answered = await readBlobBatch(deps, run);
-  if (answered !== undefined) return answered;
-  budget.remaining -= 1;
-  const middle = Math.ceil(run.length / 2);
-  return new Map([
-    ...(await readRunTexts(deps, run.slice(0, middle), budget)),
-    ...(await readRunTexts(deps, run.slice(middle), budget)), // NOSONAR typescript:S9382 -- the halves are read one after the other
-  ]);
-}
-
 /**
- * The texts of many blobs for the price of a few processes: one `cat-file --batch-check` for every
- * size, then `cat-file --batch` runs bounded in bytes and objects, where `readGitBlobTextWithin` costs
- * two processes per blob. A blob above `maxBytes` answers `undefined`, as there; an answer that does
- * not read back exactly as announced is read blob by blob instead, so the texts are never guessed.
+ * The exact bytes of many blobs for the price of a few processes: one `cat-file --batch-check` for
+ * every size, then `cat-file --batch` runs bounded in bytes and objects. A blob above `maxBytes`
+ * answers `undefined`. The bytes are for comparing content (a redacted copy differs from the working
+ * file on every masked line, FU-1231-01.4); text that is shown goes through `scrubGitBlobText`.
  */
-export async function readGitBlobTextsWithin(
+export async function readGitBlobBytesWithin(
   deps: NodeGitWorktreeReaderDeps,
   shas: readonly string[],
   maxBytes: number,
-): Promise<ReadonlyMap<string, string | undefined>> {
+): Promise<ReadonlyMap<string, Uint8Array | undefined>> {
   const unique = [...new Set(shas)];
   for (const sha of unique)
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(sha)) throw new TypeError("git-blob-sha-invalid");
-  const texts = new Map<string, string | undefined>();
-  if (unique.length === 0) return texts;
+  const bodies = new Map<string, Uint8Array | undefined>();
+  if (unique.length === 0) return bodies;
   const sizes = await readBlobSizes(deps, unique);
-  for (const blob of sizes) if (blob.size > maxBytes) texts.set(blob.sha, undefined);
+  for (const blob of sizes) if (blob.size > maxBytes) bodies.set(blob.sha, undefined);
   const readable = sizes.filter((blob) => blob.size <= maxBytes);
-  const budget = { remaining: Math.ceil(readable.length / 2) };
   for (const run of blobRuns(readable))
-    for (const [sha, text] of await readRunTexts(deps, run, budget)) texts.set(sha, text); // NOSONAR typescript:S9382 -- runs are bounded, one after the other
-  return texts;
+    for (const [sha, bytes] of await readBlobBatch(deps, run)) bodies.set(sha, bytes); // NOSONAR typescript:S9382 -- runs are bounded, one after the other
+  return bodies;
+}
+
+/**
+ * A blob's text as it may be shown: the scrub every governed read applies to its output, with each
+ * masked span keeping its line breaks so that line numbers stay those of the content.
+ */
+export function scrubGitBlobText(text: string, processEnv = process.env): string {
+  const secrets = defaultOutputScrubSecrets(processEnv, DEFAULT_SANDBOX_POLICY);
+  return redact(text, secrets, { preserveSourceLineBreaks: true });
 }
 
 export async function readGitRemoteAliases(

@@ -4693,9 +4693,9 @@ describe("productive runtime status/diff/stage lane", () => {
     expect(diff.files).toEqual([expect.objectContaining({ path: "huge.txt", truncated: true })]);
   });
   // A diff search that stops at a bound shows its region as one replaced block: correct, not minimal.
-  // The log names the bound and the sides' sizes, so a whole-file hunk or count is reconstructable
-  // from the log alone (AGENTS.md §8).
-  it("logs a diff search that stopped at its bound, for the editor diff and the stage review", async () => {
+  // The log names the bound and the sides' sizes, so a whole-file hunk is reconstructable from the log
+  // alone (AGENTS.md §8). The stage review counts the same rewrite exactly, without reaching a bound.
+  it("logs a diff search that stopped at its bound, and still counts the rewrite exactly", async () => {
     const count = LINE_DIFF_MAX_EDIT_DISTANCE + 100;
     const lines = Array.from(
       { length: count },
@@ -4732,7 +4732,7 @@ describe("productive runtime status/diff/stage lane", () => {
       },
     };
     const boundedEvents = events.filter((event) => event.op === line.op);
-    expect(boundedEvents).toEqual([expect.objectContaining(line), expect.objectContaining(line)]);
+    expect(boundedEvents).toEqual([expect.objectContaining(line)]);
     const persisted = expectActivityLogProof(
       "git.runtime-diff.search-bounded.emitted-line",
       formatActivityLogProofLine(boundedEvents[0] ?? {}),

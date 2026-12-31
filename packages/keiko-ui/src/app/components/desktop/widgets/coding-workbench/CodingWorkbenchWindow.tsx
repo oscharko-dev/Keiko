@@ -6517,13 +6517,15 @@ function ApprovalReviewBody({
           label={t("codingWorkbench.approval.changes.files")}
           value={String(review.fileCount)}
         />
-        <ApprovalFact
-          label={t("codingWorkbench.approval.changes.lines")}
-          value={t("codingWorkbench.approval.changes.lineCounts", {
-            added: review.addedLines,
-            deleted: review.deletedLines,
-          })}
-        />
+        {review.countsUnavailable === true ? null : (
+          <ApprovalFact
+            label={t("codingWorkbench.approval.changes.lines")}
+            value={t("codingWorkbench.approval.changes.lineCounts", {
+              added: review.addedLines,
+              deleted: review.deletedLines,
+            })}
+          />
+        )}
       </dl>
       <ApprovalRequestedScope review={review} t={t} />
       <ApprovalChangedPaths review={review} t={t} />
