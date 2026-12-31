@@ -852,6 +852,7 @@
   "sqlite.state-path.refused": "runtime-packages",
   "sse.run-events.resume": "bff",
   "sse.stream.closed": "bff",
+  "store.chat-text.scrubbed": "bff",
   "store.damaged-notice-closed": "bff",
   "store.encryption-checkpoint-degraded": "memory-knowledge",
   "store.encryption-migrated": "memory-knowledge",

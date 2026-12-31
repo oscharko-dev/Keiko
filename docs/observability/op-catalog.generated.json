@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ce7de5bd2d606176458a36a475fb6f0d5e12b9172edee467cd6ce974ed57a7c5",
+    "catalogDigest": "1ac70a5ba547018c273c7a656dc2d7567ca03930ab5b48230cb20155b9f06761",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -65595,6 +65595,66 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "store.chat-text.scrubbed",
+        "category": "setup",
+        "owner": "keiko-server",
+        "emitter": "store.chatErasure.emitScrubLine",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "erasureCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "messageCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "mergeSteps": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "attempt": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["complete", "busy", "failed"]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "diagnosticWhen": [
+          {
+            "field": "outcome",
+            "values": ["busy", "failed"]
+          }
+        ],
+        "analyzerProjection": "timeline",
+        "failureClasses": ["chat-deletion"],
+        "proofIds": ["store.chat-text.scrubbed.outcome"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/store/chatErasure.ts:73",
+        "emitterSites": ["packages/keiko-server/src/store/chatErasure.ts:439"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "store.damaged-notice-closed",
         "category": "diagnostic",
         "owner": "keiko-server",
@@ -65873,8 +65933,8 @@
         "failureClasses": ["ui-store-open"],
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/db.ts:184",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1429"]
+        "registrationSite": "packages/keiko-server/src/store/db.ts:185",
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1440"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -65917,8 +65977,8 @@
         "failureClasses": ["ui-store-corruption"],
         "proofIds": ["store.quarantined.recovery"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/db.ts:218",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1543"]
+        "registrationSite": "packages/keiko-server/src/store/db.ts:219",
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1556"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -84753,16 +84813,16 @@
         "requiredLifecycleOperations": {
           "start": [],
           "state": [],
-          "end": ["chat.deletion"],
+          "end": ["chat.deletion", "store.chat-text.scrubbed"],
           "failure": [],
           "loss": []
         },
-        "requiredCausalOperations": ["chat.deletion"],
+        "requiredCausalOperations": ["chat.deletion", "store.chat-text.scrubbed"],
         "requiredLossOperations": [],
-        "requiredProofOperations": ["chat.deletion"],
+        "requiredProofOperations": ["chat.deletion", "store.chat-text.scrubbed"],
         "requiredReplayProofIds": [],
-        "requiredResourceOperations": ["chat.deletion"],
-        "requiredEvidenceClasses": ["completeness-state", "count", "loss-state"],
+        "requiredResourceOperations": ["chat.deletion", "store.chat-text.scrubbed"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
       },
@@ -90690,7 +90750,7 @@
           "lifecycleOperations": {
             "start": [],
             "state": [],
-            "end": ["chat.deletion"],
+            "end": ["chat.deletion", "store.chat-text.scrubbed"],
             "failure": [],
             "loss": []
           },
@@ -90698,10 +90758,14 @@
             {
               "op": "chat.deletion",
               "mode": "correlation"
+            },
+            {
+              "op": "store.chat-text.scrubbed",
+              "mode": "correlation"
             }
           ],
           "lossSignals": [],
-          "resourceSignals": ["chat.deletion"],
+          "resourceSignals": ["chat.deletion", "store.chat-text.scrubbed"],
           "replayReferences": [],
           "operations": [
             {
@@ -90725,6 +90789,54 @@
                 "causeChain": false
               },
               "proofIds": ["chat.deletion.outcome"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "store.chat-text.scrubbed",
+              "owner": "keiko-server",
+              "category": "setup",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "attempt",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "erasureCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "mergeSteps",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "messageCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["store.chat-text.scrubbed.outcome"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -158690,7 +158802,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:1976",
+      "site": "packages/keiko-server/src/store-handlers.ts:1979",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -164220,6 +164332,19 @@
       "package": "keiko-server"
     },
     {
+      "op": "store.chat-text.scrubbed",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/store/chatErasure.ts:353",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "store.chat-text.scrubbed",
+      "category": "setup",
+      "site": "packages/keiko-server/src/store/chatErasure.ts:76",
+      "package": "keiko-server"
+    },
+    {
       "op": "store.damaged-data.read",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/damaged-data.ts:135",
@@ -164254,14 +164379,14 @@
     {
       "op": "store.messages.grounded-preview-citations.read",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store/messages.ts:157",
+      "site": "packages/keiko-server/src/store/messages.ts:158",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "store.messages.turn-images.read",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store/messages.ts:193",
+      "site": "packages/keiko-server/src/store/messages.ts:194",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -164275,13 +164400,13 @@
     {
       "op": "store.opened",
       "category": "setup",
-      "site": "packages/keiko-server/src/store/db.ts:187",
+      "site": "packages/keiko-server/src/store/db.ts:188",
       "package": "keiko-server"
     },
     {
       "op": "store.quarantined",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store/db.ts:221",
+      "site": "packages/keiko-server/src/store/db.ts:222",
       "package": "keiko-server"
     },
     {
@@ -165992,6 +166117,7 @@
     "sse.stream.closed",
     "sse.stream.stalled-reader",
     "store-rejected",
+    "store.chat-text.scrubbed",
     "store.damaged-data.read",
     "store.damaged-notice-closed",
     "store.encryption-checkpoint-degraded",

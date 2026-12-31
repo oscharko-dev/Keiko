@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ce7de5bd2d606176458a36a475fb6f0d5e12b9172edee467cd6ce974ed57a7c5"
+    "catalogDigest": "1ac70a5ba547018c273c7a656dc2d7567ca03930ab5b48230cb20155b9f06761"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 929,
-    "proofCount": 963,
-    "resolvedProofCount": 963,
+    "operationCount": 930,
+    "proofCount": 964,
+    "resolvedProofCount": 964,
     "failureClassCount": 471,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -259,6 +259,7 @@
         "skills.workflow.attached",
         "sse.run-events.resume",
         "sse.stream.closed",
+        "store.chat-text.scrubbed",
         "store.damaged-notice-closed",
         "store.grounded-memory.purged",
         "store.journey-outcomes.migration",
@@ -4181,6 +4182,7 @@
     ],
     "sse.run-events.resume.line": ["packages/keiko-server/src/run-handlers-sse-resume.test.ts"],
     "sse.stream.closed.line": ["packages/keiko-server/src/sse-write.test.ts"],
+    "store.chat-text.scrubbed.outcome": ["packages/keiko-server/src/store/chatErasure.test.ts"],
     "store.damaged-notice-closed.line": ["packages/keiko-server/src/damaged-data.test.ts"],
     "store.encryption-checkpoint-degraded.state": [
       "packages/keiko-local-knowledge/src/store-content-encryption.test.ts"

@@ -63219,6 +63219,64 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "store.chat-text.scrubbed",
+    category: "setup",
+    owner: "keiko-server",
+    emitter: "store.chatErasure.emitScrubLine",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      erasureCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      messageCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      mergeSteps: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      attempt: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      outcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["complete", "busy", "failed"],
+      },
+    },
+    causal: "correlation",
+    lifecycle: "end",
+    analyzerProjection: "timeline",
+    failureClasses: ["chat-deletion"],
+    proofIds: ["store.chat-text.scrubbed.outcome"],
+    releaseImpact: "patch",
+    diagnosticWhen: [
+      {
+        field: "outcome",
+        values: ["busy", "failed"],
+      },
+    ],
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "store.damaged-notice-closed",
     category: "diagnostic",
     owner: "keiko-server",
