@@ -1,6 +1,6 @@
 "use client";
 
-import type { MouseEventHandler, ReactNode } from "react";
+import { useCallback, type MouseEventHandler, type ReactNode, type RefCallback } from "react";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
@@ -19,6 +19,50 @@ export function useReadinessFocus(): MouseEventHandler<HTMLButtonElement> {
     const owner = currentTarget.ownerDocument;
     if (owner.activeElement === currentTarget) owner.getElementById(id)?.focus();
   };
+}
+
+// The recovery whose button is away while it runs, by the draft that holds the focus for it.
+const awaitedRetries = new WeakMap<HTMLElement, string>();
+
+/** Remembers the retry until the person does anything else in this page. */
+function awaitRetry(draft: HTMLElement, action: string): void {
+  const owner = draft.ownerDocument;
+  const events = ["keydown", "pointerdown", "focusin"] as const;
+  const forget = (): void => {
+    awaitedRetries.delete(draft);
+    for (const event of events) owner.removeEventListener(event, forget, true);
+  };
+  awaitedRetries.set(draft, action);
+  for (const event of events) owner.addEventListener(event, forget, true);
+}
+
+/**
+ * A retry that takes its own button away and fails again brings a new button back. The focus waits
+ * in the draft meanwhile and returns to that button, unless the person has moved on.
+ */
+export function useReturningRetryFocus(action: string): {
+  readonly ref: RefCallback<HTMLButtonElement>;
+  readonly onClickCapture: MouseEventHandler<HTMLButtonElement>;
+} {
+  const id = useWorkbenchDomId()("coding-workbench-task-intent");
+  const handToDraft = useReadinessFocus();
+  const ref = useCallback(
+    (button: HTMLButtonElement | null): void => {
+      const draft = button?.ownerDocument.getElementById(id);
+      if (!draft || awaitedRetries.get(draft) !== action) return;
+      if (button?.ownerDocument.activeElement === draft) button.focus();
+    },
+    [action, id],
+  );
+  const onClickCapture: MouseEventHandler<HTMLButtonElement> = (event) => {
+    const button = event.currentTarget;
+    const owner = button.ownerDocument;
+    if (owner.activeElement !== button) return;
+    handToDraft(event);
+    const draft = owner.getElementById(id);
+    if (draft !== null && owner.activeElement === draft) awaitRetry(draft, action);
+  };
+  return { ref, onClickCapture };
 }
 
 // The one explicit action that checks an activated model's tool calling (ADR-0171 D2, amended

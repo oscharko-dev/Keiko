@@ -96,7 +96,7 @@ import { reviewTask } from "./codingWorkbenchReviewNotes";
 import type { ActionsMenuCount } from "../shared/ActionsMenu";
 import { WorkbenchHeadNoticePlace, WorkbenchHeadNotices } from "./codingWorkbenchHeadNotices";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
-import { CodingWorkbenchToolCheck, useReadinessFocus } from "./CodingWorkbenchToolCheck";
+import { CodingWorkbenchToolCheck, useReturningRetryFocus } from "./CodingWorkbenchToolCheck";
 import { CodingTaskForkNotice, completedTaskTitle } from "./CodingTaskForkNotice";
 import {
   FreshSessionJump,
@@ -2898,14 +2898,14 @@ interface WorkbenchContentProps {
 
 function PairingRecovery(): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const returnFocus = useReadinessFocus();
+  const retryFocus = useReturningRetryFocus("pairing");
   return (
     <WorkbenchNotice tone="warning">
       {t("codingWorkbench.composer.blocked.pairingFailed")}
       <button
         className={styles.button}
         type="button"
-        onClickCapture={returnFocus}
+        {...retryFocus}
         onClick={requestCodingAppSessionReinspection}
       >
         {t("codingWorkbench.pairing.recheck")}
@@ -2920,17 +2920,17 @@ function AlertRetry({
   readonly columns: Pick<WorkbenchContentProps, "state" | "actions" | "retryHandoffRunStatus">;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const returnFocus = useReadinessFocus();
   const { state, actions, retryHandoffRunStatus } = columns;
   const target = alertRefreshTarget(state);
+  const retryFocus = useReturningRetryFocus(target ?? "");
   const retryRun = target === "run" && retryHandoffRunStatus === undefined;
   if (!retryRun && target !== "source") return null;
   return (
     <button
       className={styles.button}
       type="button"
-      // The read clears its alert, and this button with it: the focus moves to the task first.
-      onClickCapture={returnFocus}
+      // The read clears its alert, and this button with it.
+      {...retryFocus}
       onClick={(): void => {
         if (retryRun) void actions.refreshRun();
         else void actions.refreshSource();

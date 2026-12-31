@@ -818,6 +818,42 @@ describe("CodingWorkbenchWindow start failure surfacing (F-09a)", (): void => {
     expect(runtimePosts()).toEqual([]);
   });
 
+  function holdNextStatusRead(): () => void {
+    let release: () => void = vi.fn();
+    vi.mocked(fetch).mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = (): void =>
+            resolve(jsonResponse(500, { error: { code: "INTERNAL", message: "Unavailable" } }));
+        }),
+    );
+    return () => release();
+  }
+
+  // The read takes the Retry away; when it fails again the person gets the new one back, unless
+  // they have gone on to do something else.
+  it.each([
+    ["has done nothing since", false],
+    ["has typed since", true],
+  ])("handles a Retry that fails again when the person %s", async (_case, typed) => {
+    otherWindowRun.active = true;
+    otherWindowRun.statusFails = true;
+    const user = userEvent.setup();
+    render(<CodingWorkbenchWindow />);
+    const first = await screen.findByRole("button", { name: "Retry status check" });
+    const fail = holdNextStatusRead();
+    first.focus();
+    await user.keyboard("{Enter}");
+    const task = screen.getByLabelText("Task instructions");
+    // While the read runs the person keeps a place: the task field of this Workbench.
+    expect(task).toHaveFocus();
+    if (typed) await user.keyboard("More");
+    await act(async () => fail());
+    const again = await screen.findByRole("button", { name: "Retry status check" });
+    expect(again).not.toBe(first);
+    expect(typed ? task : again).toHaveFocus();
+  });
+
   it("recovers a failed status read in place without resubmitting the draft", async () => {
     otherWindowRun.active = true;
     otherWindowRun.statusFails = true;
