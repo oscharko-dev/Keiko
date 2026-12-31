@@ -28,6 +28,7 @@ import {
   NPM_WORKSPACE_SELECTION_ERROR_CODES,
   qualifiedNpmArtifactSet,
   stagedNpmRootArtifact,
+  closedNpmStartFailure,
   withNpmRuntimeFailureEvidence,
 } from "../lib/customer-shape-evidence.mjs";
 import { CODING_RUNTIME_RELEASES_FILE, reviewedRelease } from "../lib/coding-runtime-releases.mjs";
@@ -245,6 +246,43 @@ describe("customer-shaped live model activation", () => {
     await expect(assertCustomerShapeModelActivation(200, modelId, () => report)).rejects.toThrow(
       /^the synthetic model did not activate$/u,
     );
+  });
+
+  it("says why the installed server did not start, without paths or credentials", async () => {
+    const f = failureOutputFixture();
+    const secret = "a1".repeat(32);
+    writeFileSync(f.log, `${JSON.stringify({ op: "synthetic.unregistered", note: secret })}\n`);
+    const spawnFailure = Object.assign(new Error("spawnSync node ETIMEDOUT"), {
+      code: "ETIMEDOUT",
+      signal: "SIGTERM",
+      status: null,
+      stdout: `Keiko is still starting.\nstate /Users/runner/work/state ${secret}\n`,
+      stderr: "see http://127.0.0.1:1983/?pairing=x\n",
+    });
+    try {
+      await expect(
+        withNpmRuntimeFailureEvidence(f, async (progress) => {
+          progress.startFailure = closedNpmStartFailure(spawnFailure, 120_004.4, [secret]);
+          throw spawnFailure;
+        }),
+      ).rejects.toThrow(/^the installed npm runtime did not qualify$/u);
+      const evidence = readFileSync(f.diagnosticPath, "utf8");
+      expect(JSON.parse(evidence)).toMatchObject({
+        stage: "server-start",
+        start: {
+          timedOut: true,
+          signal: "SIGTERM",
+          durationMs: 120_004,
+          stdoutTail: ["Keiko is still starting.", "state <path> <secret>"],
+          stderrTail: ["see <url>"],
+        },
+        logTail: [{ op: "[redacted]" }],
+      });
+      expect(evidence).not.toContain(secret);
+      expect(evidence).not.toContain("runner");
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
   });
 
   it("keeps a failed fresh npm activation in its original phase and withholds report content", async () => {

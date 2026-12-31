@@ -934,6 +934,61 @@ function npmRunStartEvidence(progress) {
   return { failure, requestId };
 }
 
+const START_OUTPUT_LINES = 12;
+const START_OUTPUT_LINE_CHARS = 200;
+const START_LOG_LINES = 20;
+
+function redactStartOutputLine(line, secrets) {
+  return secrets
+    .reduce((text, secret) => text.replaceAll(secret, "<secret>"), line)
+    .replace(/[\p{Cc}]/gu, " ")
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/giu, "<url>")
+    .replace(/\S+@\S+/gu, "<address>")
+    .replace(/(?:[A-Za-z]:\\|\\\\|~?\/)[^\s"'`]*/gu, "<path>")
+    .replace(/[A-Za-z0-9+_=-]{24,}/gu, "<token>")
+    .slice(0, START_OUTPUT_LINE_CHARS);
+}
+
+function startOutputTail(output, secrets) {
+  if (typeof output !== "string") return [];
+  return output
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .slice(-START_OUTPUT_LINES)
+    .map((line) => redactStartOutputLine(line, secrets));
+}
+
+/** Why the installed `keiko start` ended, without paths, addresses or credentials. */
+export function closedNpmStartFailure(error, durationMs, secrets) {
+  return {
+    timedOut: error?.code === "ETIMEDOUT",
+    ...(Number.isSafeInteger(error?.status) ? { exitCode: error.status } : {}),
+    ...(typeof error?.signal === "string" && /^SIG[A-Z0-9]+$/u.test(error.signal)
+      ? { signal: error.signal }
+      : {}),
+    durationMs: Math.max(0, Math.round(durationMs)),
+    stdoutTail: startOutputTail(error?.stdout, secrets),
+    stderrTail: startOutputTail(error?.stderr, secrets),
+  };
+}
+
+function npmStartEvidence({ stage, startFailure }, stateDir) {
+  if (stage !== "server-start") return {};
+  let lines = [];
+  try {
+    lines = activityLogLines(stateDir);
+  } catch {
+    // `activityLog` already says that the log could not be read.
+  }
+  return {
+    ...(startFailure === undefined ? {} : { start: startFailure }),
+    logTail: lines.slice(-START_LOG_LINES).map((line) => ({
+      op: REGISTERED_OPERATIONS.has(line?.op) ? line.op : "[redacted]",
+      ...closedField(line ?? {}, "errorKind", ERROR_KINDS),
+    })),
+  };
+}
+
 function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, progress) {
   const { stage, runId, snapshot } = progress;
   const request = npmFailedRequest(progress);
@@ -948,6 +1003,7 @@ function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, prog
       ? { failedAtLine: progress.failedAtLine }
       : {}),
     ...request?.fields,
+    ...npmStartEvidence(progress, stateDir),
     runState: NPM_FAILURE_RUN_STATES.has(snapshot?.state) ? snapshot.state : "unobserved",
     ...closedField(snapshot ?? {}, "failureCode", NPM_FAILURE_CODES),
     ...readNpmRuntimeFailureActivity(stateDir, runId, request),
