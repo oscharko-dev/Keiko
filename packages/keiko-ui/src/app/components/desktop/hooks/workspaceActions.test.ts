@@ -2438,6 +2438,7 @@ describe("makeMutations.openEditorFile", () => {
     expect(result).toEqual({
       ok: false,
       message: "This repository reference is not a valid file path.",
+      reason: "invalid-path",
     });
     expect(h.wins().filter((w) => w.type === "editor")).toHaveLength(0);
   });
@@ -2450,6 +2451,7 @@ describe("makeMutations.openEditorFile", () => {
     expect(result).toEqual({
       ok: false,
       message: "Unable to open editor because the workspace viewport is not ready.",
+      reason: "not-ready",
     });
     expect(h.wins()).toEqual([]);
   });
