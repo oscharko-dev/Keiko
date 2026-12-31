@@ -2319,7 +2319,7 @@ describe("CodingWorkbenchWindow", () => {
 
     expect(liveActions.setRequestedMode).toHaveBeenCalledWith("autonomous-delivery");
     expect(liveActions.start).not.toHaveBeenCalled();
-    expect(screen.getByText(/a choice for this run changed/u)).toBeVisible();
+    expect(screen.getByText(/the mode or another choice for this run changed/u)).toBeVisible();
   });
 
   it("cancels a deferred Start when its already bound worktree changes", async () => {
@@ -11066,7 +11066,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     await user.click(screen.getByRole("option", { name: "model-b" }));
 
     expect(liveActions.start).not.toHaveBeenCalled();
-    expect(screen.getByText(/a choice for this run changed/u)).toBeVisible();
+    expect(screen.getByText(/the mode or another choice for this run changed/u)).toBeVisible();
   });
   // A choice the Workbench holds pending: its forced tool-call proof lapsed and the server renews it
   // (#3905). An unknown chat answer no longer holds a choice; its start checks it (customer 1.3.4).

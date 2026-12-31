@@ -654,7 +654,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.task.startCancelled.draft-changed":
     "Start cancelled: the task text changed. Press Start again.",
   "codingWorkbench.task.startCancelled.selection-changed":
-    "Start cancelled: a choice for this run changed. Press Start again.",
+    "Start cancelled: the mode or another choice for this run changed. Check it, then press Start again.",
   "codingWorkbench.task.startCancelled.workspace-changed":
     "Start cancelled: the folder, branch, model or effort changed. Press Start again.",
   "codingWorkbench.task.startCancelled.blocked": "Start cancelled: it cannot start yet.",

@@ -706,7 +706,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.task.startCancelled.draft-changed":
     "Start abgebrochen: Der Aufgabentext hat sich geändert. Starte noch einmal.",
   "codingWorkbench.task.startCancelled.selection-changed":
-    "Start abgebrochen: Eine Auswahl für diesen Lauf hat sich geändert. Starte noch einmal.",
+    "Start abgebrochen: Der Modus oder eine andere Auswahl für diesen Lauf hat sich geändert. Prüfe das und starte noch einmal.",
   "codingWorkbench.task.startCancelled.workspace-changed":
     "Start abgebrochen: Ordner, Zweig, Modell oder Denkstufe haben sich geändert. Starte noch einmal.",
   "codingWorkbench.task.startCancelled.blocked":

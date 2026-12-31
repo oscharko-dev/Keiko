@@ -3969,9 +3969,9 @@ function startHasKnownHold(props: WorkbenchColumnsProps): boolean {
 
 function startSelectionIsReading(props: WorkbenchColumnsProps): boolean {
   const { locationState, taskBranchMove, state } = props;
-  if (startHasKnownHold(props)) return false;
   // The mode on screen is not the stored one yet; a Start now would run with the wrong one.
   if (props.authority.settling) return true;
+  if (startHasKnownHold(props)) return false;
   if (canStartAtLocation(state, locationState, taskBranchMove)) return false;
   if (!locationState.ready) return locationState.pending;
   return props.awaitingSavedModel || workbenchStartBlockerCode(props).endsWith("-checking");
