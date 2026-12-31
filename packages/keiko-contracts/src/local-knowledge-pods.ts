@@ -790,6 +790,18 @@ function isSafePodText(value: unknown, allowEmpty: boolean): value is string {
  */
 export const DERIVED_SOURCE_DISPLAY_NAME_FALLBACK = "Knowledge Source";
 
+const DERIVED_SOURCE_DISPLAY_NAME_MAX_CHARS = 100;
+
+/**
+ * The shape the server stores a source name derived from a path in: NFKC, dots as spaces, single
+ * spaces, at most 100 code points. A reader compares two names on this shape to tell a derived name
+ * from one the person typed.
+ */
+export function derivedSourceNameShape(value: string): string {
+  const spaced = value.normalize("NFKC").replaceAll(".", " ").replace(/\s+/gu, " ").trim();
+  return Array.from(spaced).slice(0, DERIVED_SOURCE_DISPLAY_NAME_MAX_CHARS).join("").trim();
+}
+
 export function isKnowledgePodEvidenceSafeText(value: unknown): value is string {
   return isSafePodText(value, false);
 }

@@ -118,6 +118,7 @@ import {
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import {
   DERIVED_SOURCE_DISPLAY_NAME_FALLBACK,
+  derivedSourceNameShape,
   isKnowledgePodEvidenceSafeText,
   validateKnowledgePodSummary,
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-pods";
@@ -3900,12 +3901,7 @@ function connectScopeRootPath(scope: KnowledgeSourceScope): string {
   return scope.kind === "folder" || scope.kind === "files" ? scope.rootPath : scope.repositoryRoot;
 }
 
-const DERIVED_SOURCE_DISPLAY_NAME_MAX_CHARS = 100;
 const DOTTED_FOLDER_DISPLAY_LABEL_RE = /^\p{Lu}\p{Ll}{2,}\.\p{Lu}\p{Ll}{2,}$/u;
-
-function boundDerivedSourceDisplayName(value: string): string {
-  return Array.from(value).slice(0, DERIVED_SOURCE_DISPLAY_NAME_MAX_CHARS).join("").trim();
-}
 
 function derivedSourceDisplayName(scope: KnowledgeSourceScope): string {
   const raw = basename(connectScopeRootPath(scope)).normalize("NFKC");
@@ -3916,11 +3912,11 @@ function derivedSourceDisplayName(scope: KnowledgeSourceScope): string {
   if (!isKnowledgePodEvidenceSafeText(raw) && !DOTTED_FOLDER_DISPLAY_LABEL_RE.test(raw)) {
     return DERIVED_SOURCE_DISPLAY_NAME_FALLBACK;
   }
-  const normalized = raw.replaceAll(".", " ").replace(/\s+/gu, " ").trim();
-  if (!isKnowledgePodEvidenceSafeText(normalized)) {
+  // The unbounded text is classified first: a cut must never make an unsafe name look safe.
+  if (!isKnowledgePodEvidenceSafeText(raw.replaceAll(".", " ").replace(/\s+/gu, " ").trim())) {
     return DERIVED_SOURCE_DISPLAY_NAME_FALLBACK;
   }
-  const bounded = boundDerivedSourceDisplayName(normalized);
+  const bounded = derivedSourceNameShape(raw);
   return isKnowledgePodEvidenceSafeText(bounded) ? bounded : DERIVED_SOURCE_DISPLAY_NAME_FALLBACK;
 }
 

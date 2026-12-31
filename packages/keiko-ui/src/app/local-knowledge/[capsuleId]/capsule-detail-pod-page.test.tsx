@@ -694,6 +694,23 @@ describe("sourceTitle — a single added file goes by its own name", () => {
     expect(sourceTitle(singleFile("Rahmenvertrag v2 pdf"))).toBe("Rahmenvertrag.v2.pdf");
   });
 
+  // The server derives the stored name from the NFKC-normalised, length-bounded folder name; a
+  // macOS folder name arrives decomposed (NFD), so the raw names differ from the stored one.
+  it("recognises the derived name of a folder whose name the server normalised or bounded", () => {
+    for (const folder of ["Vertra\u0308ge", "\uFF26ixtures", `${"a".repeat(120)}`]) {
+      const stored = folder.normalize("NFKC").slice(0, 100);
+      const source = {
+        ...singleFile(stored),
+        scope: {
+          kind: "files" as const,
+          rootPath: `/Users/anna/${folder}`,
+          files: ["Rahmenvertrag.v2.pdf"],
+        },
+      };
+      expect(sourceTitle(source)).toBe("Rahmenvertrag.v2.pdf");
+    }
+  });
+
   it("keeps a name the person typed for the file", () => {
     expect(sourceTitle(singleFile("Vertrag 2026"))).toBe("Vertrag 2026");
   });

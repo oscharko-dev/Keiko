@@ -39,7 +39,10 @@ import type {
 import { INDEXING_EMBEDDING_STOPPED_ERROR_CODES } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-records";
 import { isTerminalExtractionPhase } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import { parseHtmlManualSourceTagMetadata } from "@oscharko-dev/keiko-contracts/runtime/html-manual-source";
-import { DERIVED_SOURCE_DISPLAY_NAME_FALLBACK } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-pods";
+import {
+  DERIVED_SOURCE_DISPLAY_NAME_FALLBACK,
+  derivedSourceNameShape,
+} from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-pods";
 import type {
   CapsuleDetail as CapsuleDetailData,
   CapsuleActionResponse,
@@ -1238,12 +1241,6 @@ function lastPathSegment(path: string): string {
   return segments.at(-1) ?? path;
 }
 
-// The server derives a source's name from its folder, turning dots into spaces; compared on that
-// shape, a stored name that matches neither the folder nor the file is one the person typed.
-function nameShape(value: string): string {
-  return value.replaceAll(".", " ").replace(/\s+/gu, " ").trim();
-}
-
 function singleFileOf(src: SourceIndexStats): string | undefined {
   if (src.scope.kind !== "files" || src.scope.files.length !== 1) return undefined;
   const [file] = src.scope.files;
@@ -1257,11 +1254,13 @@ function singleFileOf(src: SourceIndexStats): string | undefined {
 export function sourceTitle(src: SourceIndexStats): string {
   const file = singleFileOf(src);
   if (file === undefined || src.scope.kind !== "files") return src.displayName;
-  const stored = nameShape(src.displayName);
+  // The server derives a source's name from its folder; compared on that shape, a stored name that
+  // matches neither the folder nor the file is one the person typed.
+  const stored = derivedSourceNameShape(src.displayName);
   const derived =
     src.displayName === DERIVED_SOURCE_DISPLAY_NAME_FALLBACK ||
-    stored === nameShape(lastPathSegment(src.scope.rootPath)) ||
-    stored === nameShape(file);
+    stored === derivedSourceNameShape(lastPathSegment(src.scope.rootPath)) ||
+    stored === derivedSourceNameShape(file);
   return derived ? file : src.displayName;
 }
 
