@@ -355,6 +355,7 @@ export type {
   ProjectsResponse,
   ProjectResponse,
   ChatsResponse,
+  ChatHistoryPage,
   ChatResponse,
   PurgeChatRequest,
   MessagesResponse,

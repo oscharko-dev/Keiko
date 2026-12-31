@@ -1113,6 +1113,11 @@ export interface ChatsResponse {
   readonly chats: readonly Chat[];
 }
 
+/** One page of chat history; `nextCursor` is present while older conversations follow. */
+export interface ChatHistoryPage extends ChatsResponse {
+  readonly nextCursor?: string;
+}
+
 /** Body-free projection of the selected model's usable conversation window. */
 /**
  * One share of the model's context window, in stacking order. The set is closed per contract
