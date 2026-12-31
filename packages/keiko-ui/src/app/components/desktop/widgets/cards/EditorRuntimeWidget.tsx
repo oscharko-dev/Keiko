@@ -1229,7 +1229,7 @@ function movedOrDegradedMessage(
   return t(state.status === "degraded" ? "editor.external.degraded" : "editor.external.behind");
 }
 
-function externalChangeMessage(
+export function externalChangeMessage(
   state: EditorExternalChangeState,
   file: string | undefined,
   t: OptionalWidgetTranslate,
