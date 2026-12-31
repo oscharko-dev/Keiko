@@ -26,6 +26,10 @@ described in the [release policy](docs/release/release-policy.md).
 ### Fixed
 
 - Chat and Coding Workbench: Deleting a chat with many short messages, or removing its repository, is faster when a long task imported into another repository is stored. #3012
+- Git: Unstaging a renamed file now takes the whole rename back in one step, also when you ask for it in Chat. #3012
+- Git: You can now unstage a file before the first commit of a new repository. #3012
+- Chat: When unstaging a file would also take back staged changes you did not name, Keiko changes nothing and says why. #3012
+- Knowledge Pods: Counts now read “1 page”, “1 passage”, “1 Pod” and “1 more job” when there is only one. #5012
 - GitHub Pods: A screen reader names the Pod when it announces that a connection check succeeded. #5036
 - Coding Workbench: An answer you are typing to a question stays protected while you look at another task, and closing the window or reloading asks first. #3012
 - Coding Workbench: A commit or pull request request that you are editing stays in the input when a saved draft loads late. #3012
