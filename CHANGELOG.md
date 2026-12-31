@@ -61,6 +61,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Editor: The entries of the “More file actions” menu have the size and spacing of every other menu again. #4867
 - Desktop: The command palette opens in the middle of the window instead of at its left edge. #4867
 - Desktop: Many symbols that were typed characters are now icons and look the same on every computer. #4867
+- Desktop: The Inspector window shows its content at every width instead of asking you to enlarge it. #5058
 - Editor: Messages about a file that changed on disk, a rename or a replace now appear in German when you use Keiko in German. #4867
 - Files and Editor: Buttons such as Cancel and the one that closes a comparison are no longer cut off when Keiko asks about deleting, closing, reloading or restoring a file. #4867
 - Chat: The question for more context now appears in English when you use Keiko in English. #4867
@@ -90,9 +91,12 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: A long wait for the model provider is no longer reported as a full context window. #4994
 - Chat: When several file passages rank equally, Keiko prefers the one in the files you selected. #4994
 - Chat: Older chats are no longer missing from a page of the chat history because chats from hidden folders took their place. #5058
+- Chat: Retrying a PDF preview now works after the viewer failed to load. #5058
 - Coding Workbench: After a restart, a commit waits until verification processes from before are confirmed to have stopped, and says so. #3012
 - Coding Workbench: The notice about commands on Windows appears only once when runs are restored. #5058
 - Coding Workbench: A refusal by the runtime is shown once the model has been checked. #4852
+- Coding Workbench: Pressing a button that checks again, such as Retry status check, keeps the keyboard focus in that window, and returns it to the button when the check fails again. #5058
+- Coding Workbench: When you send an answer with a question left open, that question is marked, also for screen readers, and takes the keyboard focus. #5058
 - Editor: You can still cancel a verification while the trust warning is open. #5058
 - Editor: A Retry in the margin of the editor stays available when a refresh fails. #4947
 - Files: Your saved selection in the file tree comes back after the start folder has been found. #4947
