@@ -3587,6 +3587,25 @@ interface WorkbenchFrameBodyProps {
   readonly onReviewChanges: () => void;
 }
 
+// Ends the focus wait of a Retry once the thing it retried has answered.
+function useAnsweredRetries(state: WorkbenchColumnsInput["state"]): void {
+  useAnsweredRetry("pairing", state.pairing === "paired");
+  useAnsweredRetry("run", state.run.status === "ready");
+  useAnsweredRetry("source", state.source.status === "ready");
+}
+
+// An error stays pinned above the transcript, a failed action sits by its control, the rest scrolls.
+function alertPlaces(alert: WorkbenchFrameBodyProps["alert"]): {
+  readonly pinnedAlert: boolean;
+  readonly actionNotice: WorkbenchFrameBodyProps["alert"];
+  readonly transcriptNotice: WorkbenchFrameBodyProps["alert"];
+} {
+  const pinnedAlert = alert?.tone === "error";
+  const actionNotice = !pinnedAlert && alert?.failure ? alert : null;
+  const transcriptNotice = pinnedAlert || actionNotice !== null ? null : alert;
+  return { pinnedAlert, actionNotice, transcriptNotice };
+}
+
 function WorkbenchFrameBody({
   frame,
   columns,
@@ -3595,12 +3614,8 @@ function WorkbenchFrameBody({
   earlierDraftRecovery,
   onReviewChanges,
 }: WorkbenchFrameBodyProps): ReactNode {
-  useAnsweredRetry("pairing", columns.state.pairing === "paired");
-  useAnsweredRetry("run", columns.state.run.status === "ready");
-  useAnsweredRetry("source", columns.state.source.status === "ready");
-  const pinnedAlert = alert?.tone === "error";
-  const actionNotice = !pinnedAlert && alert?.failure ? alert : null;
-  const transcriptNotice = pinnedAlert || actionNotice !== null ? null : alert;
+  useAnsweredRetries(columns.state);
+  const { pinnedAlert, actionNotice, transcriptNotice } = alertPlaces(alert);
   return (
     <div className={styles.body}>
       <TranscriptSearch search={frame.search}>

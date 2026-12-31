@@ -219,29 +219,36 @@ function identityOf(raw: Raw | undefined, fields: Raw | undefined): Identity | u
     ? undefined
     : { ref, summary, projectId, issueTypeId };
 }
+function textListsOf(
+  raw: ReturnType<typeof record>,
+): Pick<FlatItem, "requirementIds" | "distinctFrom"> | undefined {
+  const requirementIds = textsOf(raw?.requirementIds);
+  const distinctFrom = textsOf(raw?.distinctFrom);
+  return requirementIds === undefined || distinctFrom === undefined
+    ? undefined
+    : { requirementIds, distinctFrom };
+}
+
 function itemOf(value: unknown): FlatItem | undefined {
   const raw = record(value);
   const fields = record(raw?.fields);
   const identity = identityOf(raw, fields);
   const links = linksOf(raw?.links);
   const parent = parentOf(raw?.parent);
-  const requirementIds = textsOf(raw?.requirementIds);
-  const distinctFrom = textsOf(raw?.distinctFrom);
+  const lists = textListsOf(raw);
   if (
     identity === undefined ||
     fields === undefined ||
     links === undefined ||
     parent === undefined ||
-    requirementIds === undefined ||
-    distinctFrom === undefined
+    lists === undefined
   )
     return undefined;
   return {
     ...identity,
     fields: fieldsOf(fields),
     links,
-    requirementIds,
-    distinctFrom,
+    ...lists,
     linkRefs: links.filter((link) => !link.existing).map((link) => link.target),
     ...parent,
   };
