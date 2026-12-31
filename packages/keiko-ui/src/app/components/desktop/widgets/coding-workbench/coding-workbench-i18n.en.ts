@@ -28,7 +28,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.attach.rejected.no-text":
     "This file holds no readable text (a scan or a picture, for example). Attach the picture as an image to a model that takes images.",
   "codingWorkbench.attach.rejected.protected":
-    "This file is protected (password or certificate) or stored in an old Office format. Save it without protection and attach it again.",
+    "This file is protected (password or certificate) or stored in an old Office format. Save it without protection or in a current format and attach it again.",
   "codingWorkbench.attach.rejected.run-budget":
     "These files add up to more than 1 MiB for this task. Remove a file or attach a smaller one.",
   "codingWorkbench.attach.rejected.too-many":
@@ -77,10 +77,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.taskMenu": "Task actions",
   "codingWorkbench.attention": "A Workbench needs your attention",
   "codingWorkbench.find.label": "Find in transcript",
-  "codingWorkbench.menuReason.schedules": "Open or start a task first.",
+  "codingWorkbench.menuReason.schedules": "Available once a task and its history are loaded.",
   "codingWorkbench.menuReason.inbox": "Only while a task is running and can take new messages.",
   "codingWorkbench.menuReason.technical": "No technical events to show yet.",
   "codingWorkbench.menuReason.find": "Choose a repository first.",
+  "codingWorkbench.menuReason.busy": "Available once the current run or action has finished.",
+  "codingWorkbench.menuReason.forkOpen": "A fork is already being prepared.",
   "codingWorkbench.find.close": "Close transcript search",
   "codingWorkbench.find.scope":
     "Search loaded messages. Load earlier messages to search farther back.",

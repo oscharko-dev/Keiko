@@ -796,7 +796,7 @@ describe.each(["en", "de"] as const)("stored Coding Jira results in %s", (locale
 
 // S03 (#3904): forking is the person's own request, from a settled task or from one of its user
 // messages. Nothing offers it while a run is active, and it never changes the task it forks.
-function taskAction(name: string): HTMLElement {
+function taskAction(name: string | RegExp): HTMLElement {
   const button = screen.getByRole("button", { name: "Task actions" });
   if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
   return screen.getByRole("menuitem", { name });
@@ -814,17 +814,24 @@ describe("forking from the task chrome", () => {
   });
 
   it.each([
-    ["a run is active", sessionWith([]), true],
-    ["the task is still loading", { ...sessionWith([]), pending: true }, false],
+    ["a run is active", sessionWith([]), true, "run or action has finished"],
+    [
+      "the task is still loading",
+      { ...sessionWith([]), pending: true },
+      false,
+      "run or action has finished",
+    ],
     [
       "a fork is already pending",
       { ...sessionWith([]), fork: { taskId: "task-7", title: "t" } },
       false,
+      "fork is already being prepared",
     ],
-  ])("cannot fork while %s", (_name, current, active) => {
+  ])("cannot fork while %s, and says why", (_name, current, active, why) => {
     render(<CodingTaskSessionBar session={current} active={active} onHistory={vi.fn()} />);
 
-    expect(taskAction("Fork task")).toHaveAttribute("aria-disabled", "true");
+    expect(taskAction(/^Fork task/u)).toHaveAttribute("aria-disabled", "true");
+    expect(taskAction(/^Fork task/u)).toHaveTextContent(why);
   });
 
   // #3903 AC4: a workspace provisioned from the task's own is offered for the task to continue in.
@@ -839,7 +846,7 @@ describe("forking from the task chrome", () => {
 
     expect(offered.continueIn).toHaveBeenCalledWith(target);
     rerender(<CodingTaskSessionBar session={offered} active onHistory={vi.fn()} />);
-    expect(taskAction("Continue in “feature-x”")).toHaveAttribute("aria-disabled", "true");
+    expect(taskAction(/^Continue in “feature-x”/u)).toHaveAttribute("aria-disabled", "true");
   });
 
   // #3904 AC4: an imported task's implicit fork does not hold continuing it in another workspace.
@@ -854,11 +861,11 @@ describe("forking from the task chrome", () => {
       <CodingTaskSessionBar session={imported} active={false} onHistory={vi.fn()} />,
     );
 
-    expect(taskAction("Fork task")).toHaveAttribute("aria-disabled", "true");
+    expect(taskAction(/^Fork task/u)).toHaveAttribute("aria-disabled", "true");
     expect(taskAction("Continue in “feature-x”")).not.toHaveAttribute("aria-disabled");
     const requested = { ...imported, fork: { taskId: "task-7", title: "t" } };
     rerender(<CodingTaskSessionBar session={requested} active={false} onHistory={vi.fn()} />);
-    expect(taskAction("Continue in “feature-x”")).toHaveAttribute("aria-disabled", "true");
+    expect(taskAction(/^Continue in “feature-x”/u)).toHaveAttribute("aria-disabled", "true");
   });
 
   // A completed task opened from Coding History is complete already; New task still leaves it.

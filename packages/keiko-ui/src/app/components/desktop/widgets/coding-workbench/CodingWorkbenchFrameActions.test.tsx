@@ -215,7 +215,7 @@ describe("the task menu", () => {
 
   it("says why an entry cannot be chosen yet", () => {
     expect(menu(false).map(({ key, description }) => [key, description])).toEqual([
-      ["schedules", "Open or start a task first."],
+      ["schedules", "Available once a task and its history are loaded."],
       ["inbox", "Only while a task is running and can take new messages."],
       ["technical", "No technical events to show yet."],
       ["find", "Choose a repository first."],

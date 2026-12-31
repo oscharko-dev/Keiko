@@ -29,7 +29,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.attach.rejected.no-text":
     "Diese Datei enthält keinen lesbaren Text (etwa ein Scan oder ein Bild). Hänge das Bild als Bild an ein Modell an, das Bilder annimmt.",
   "codingWorkbench.attach.rejected.protected":
-    "Diese Datei ist geschützt (Passwort oder Zertifikat) oder in einem alten Office-Format gespeichert. Speichere sie ohne Schutz und hänge sie erneut an.",
+    "Diese Datei ist geschützt (Passwort oder Zertifikat) oder in einem alten Office-Format gespeichert. Speichere sie ohne Schutz oder in einem aktuellen Format und hänge sie erneut an.",
   "codingWorkbench.attach.rejected.run-budget":
     "Die Dateien ergeben zusammen mehr als 1 MiB für diese Aufgabe. Entferne eine Datei oder hänge eine kleinere an.",
   "codingWorkbench.attach.rejected.too-many":
@@ -81,11 +81,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.taskMenu": "Aufgabenaktionen",
   "codingWorkbench.attention": "Eine Workbench braucht deine Aufmerksamkeit",
   "codingWorkbench.find.label": "Im Gespräch suchen",
-  "codingWorkbench.menuReason.schedules": "Öffne oder starte zuerst eine Aufgabe.",
+  "codingWorkbench.menuReason.schedules":
+    "Verfügbar, sobald eine Aufgabe mit ihrem Verlauf geladen ist.",
   "codingWorkbench.menuReason.inbox":
     "Nur während eine Aufgabe läuft und neue Nachrichten annimmt.",
   "codingWorkbench.menuReason.technical": "Noch keine technischen Ereignisse.",
   "codingWorkbench.menuReason.find": "Wähle zuerst ein Repository.",
+  "codingWorkbench.menuReason.busy":
+    "Verfügbar, sobald der laufende Lauf oder die Aktion beendet ist.",
+  "codingWorkbench.menuReason.forkOpen": "Eine Abzweigung wird bereits vorbereitet.",
   "codingWorkbench.find.close": "Gesprächssuche schließen",
   "codingWorkbench.find.scope":
     "Durchsucht geladene Nachrichten. Lade frühere Nachrichten, um weiter zurück zu suchen.",
