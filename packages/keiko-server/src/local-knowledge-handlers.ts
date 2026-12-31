@@ -4231,8 +4231,9 @@ function canonicalHomeDir(): string {
   return existsSync(home) ? realpathSync(home) : home;
 }
 
-// The one gate every folder passes on its way into a pod (connect and rebind): a broad folder is
-// added only once the person saw how many files it holds. Returns the answer to send instead of
+// The one gate every new folder passes on its way into a pod (connect and rebind): a broad folder is
+// added only once the person saw how many files it holds. A request that stores nothing, the
+// identical folder again or a duplicate, is answered without it. Returns the answer to send instead of
 // adding, or undefined when the folder may be added now.
 function requireSourceConfirmation(
   attempt: SourceConnectAttempt<"connect" | "rebind">,
@@ -4603,8 +4604,6 @@ export async function handleRebindLocalKnowledgeCapsuleSource(
         return refuseSourceConnect(attempt, "source-not-found", response);
       }
       const guarded = guardedRebindScope(source.scope, rootPath, attempt);
-      const confirmation = requireSourceConfirmation(attempt, guarded, confirmBroadFolder);
-      if (confirmation !== undefined) return confirmation;
       const targetIdentity = scopeIdentity(guarded);
       const duplicate = sources.some(
         (entry) => entry.id !== sourceId && scopeIdentity(entry.scope) === targetIdentity,
@@ -4616,7 +4615,11 @@ export async function handleRebindLocalKnowledgeCapsuleSource(
         return refuseSourceConnect(attempt, "duplicate-source", response);
       }
       const moved = scopeIdentity(source.scope) !== targetIdentity;
-      if (moved) persistSourceRootRebind(env.store, capsule, source, guarded);
+      if (moved) {
+        const confirmation = requireSourceConfirmation(attempt, guarded, confirmBroadFolder);
+        if (confirmation !== undefined) return confirmation;
+        persistSourceRootRebind(env.store, capsule, source, guarded);
+      }
       settleSourceConnect(attempt, { outcome: moved ? "connected" : "already-connected" });
       return await refreshedCapsuleResponse(deps, env, capsule, 200, ctx.correlationId);
     });

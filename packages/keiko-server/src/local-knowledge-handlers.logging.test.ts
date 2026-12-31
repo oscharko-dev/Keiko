@@ -1288,7 +1288,30 @@ describe("a broad folder is added only after the person confirmed its file count
 
     expect(result.status, JSON.stringify(result.body)).toBe(200);
     expect(result.body).toMatchObject({ sources: [{ scope: { kind: "folder" } }] });
+    expect(result.body).toHaveProperty("sources.length", 1);
     expect(sink.events.some((event) => event.op === SOURCE_CONFIRMATION)).toBe(false);
+    expect(lineFor(sink, SOURCE_CONNECT)).toMatchObject({
+      extra: { outcome: "already-connected" },
+    });
+  });
+
+  // The already-connected answer rests on the whole scope: anything wider still asks.
+  it("asks again when the same folder comes with another scope", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const root = broadFolder(tmp);
+    await connect(deps, capsuleId, root, true);
+
+    const result = await handleConnectLocalKnowledgeCapsule(
+      {
+        ...ctx("POST", { scope: { kind: "folder", rootPath: root, recursive: false } }),
+        params: { capsuleId },
+      },
+      deps,
+    );
+
+    expect(result.body).toHaveProperty("confirmationRequired");
   });
 
   it("adds an ordinary folder without asking", async () => {
@@ -1329,6 +1352,44 @@ describe("a broad folder is added only after the person confirmed its file count
     const moved = await rebind(true);
     expect(moved.status, JSON.stringify(moved.body)).toBe(200);
     expect(JSON.stringify(moved.body)).toContain("everything");
+  });
+
+  it("saves a source with its current broad folder without asking again", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const rootPath = broadFolder(tmp);
+    await connect(deps, capsuleId, rootPath, true);
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const [source] = listCapsuleSources(store, capsuleId);
+    store.close();
+    const sink = capture();
+
+    const result = await handleRebindLocalKnowledgeCapsuleSource(
+      { ...ctx("POST", { rootPath }), params: { capsuleId, sourceId: String(source?.id) } },
+      deps,
+    );
+
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(result.body).toHaveProperty("sources.length", 1);
+    expect(sink.events.some((event) => event.op === SOURCE_CONFIRMATION)).toBe(false);
+  });
+
+  it("refuses a duplicate broad folder without first asking for it", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createIndexableCapsule(deps, tmp);
+    const rootPath = broadFolder(tmp);
+    await connect(deps, capsuleId, rootPath, true);
+
+    const result = await handleRebindLocalKnowledgeCapsuleSource(
+      { ...ctx("POST", { rootPath }), params: { capsuleId, sourceId: "src-logged" } },
+      deps,
+    );
+
+    expect(result.status, JSON.stringify(result.body)).toBe(409);
   });
 });
 
