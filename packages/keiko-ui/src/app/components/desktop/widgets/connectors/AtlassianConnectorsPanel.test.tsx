@@ -122,6 +122,22 @@ describe("AtlassianConnectorsPanel", () => {
     expect(group).toHaveFocus();
     expect(group).toHaveTextContent("No Jira Pods yet.");
   });
+  it("leaves a failed read for Retry when focus returns as the alert appears", async () => {
+    const client = makeClient({
+      listConnectors: vi.fn().mockRejectedValue(new Error("Synthetic listing failure")),
+    });
+    // The observer runs right after the commit that shows the alert, before passive effects do.
+    const focusOnAlert = new MutationObserver(() => {
+      if (screen.queryByRole("alert") === null) return;
+      focusOnAlert.disconnect();
+      window.dispatchEvent(new Event("focus"));
+    });
+    focusOnAlert.observe(document.body, { childList: true, subtree: true });
+    render(<AtlassianConnectorsPanel client={client} />);
+    const alert = await screen.findByRole("alert");
+    expect(client.listConnectors).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert")).toBe(alert);
+  });
   it.each([
     [true, "Jira Pods could not be loaded."],
     [false, "Connectors could not be loaded."],

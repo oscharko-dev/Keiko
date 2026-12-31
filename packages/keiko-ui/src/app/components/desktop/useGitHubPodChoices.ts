@@ -37,9 +37,14 @@ function useRefreshOnChange(
   reload: (reason?: "changed") => void,
   awaitingRetry: boolean,
 ): void {
+  // Read when the focus arrives: a listener replaced by an effect would still read the state from
+  // before the alert for a moment after the alert is on screen.
+  const refreshOnFocus = useEffectEvent((): void => {
+    if (active.current && !awaitingRetry) reload();
+  });
   useEffect(() => {
     const refresh = (): void => {
-      if (active.current && !awaitingRetry) reload();
+      refreshOnFocus();
     };
     const changed = (): void => {
       if (active.current) reload("changed");
@@ -50,7 +55,7 @@ function useRefreshOnChange(
       window.removeEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, changed);
       window.removeEventListener("focus", refresh);
     };
-  }, [active, reload, awaitingRetry]);
+  }, [active, reload]);
 }
 
 interface SharedCatalogRead {

@@ -11,7 +11,7 @@ import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widge
 // client is injectable (`client` prop) so tests substitute a mock; production binds the real
 // same-origin BFF client.
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 
 import {
   ATLASSIAN_CONNECTORS_CHANGED_EVENT,
@@ -67,14 +67,21 @@ type Connectors = readonly AtlassianConnectorMetadata[];
 const UNREAD: ConnectorListState = { connectors: [], loading: true, failed: false };
 
 function useCredentialChanges(reload: () => void, failed: boolean): void {
+  // Read when the focus arrives, so it already sees a failure whose alert is on screen.
+  const reloadUnlessFailed = useEffectEvent((): void => {
+    if (!failed) reload();
+  });
   useEffect(() => {
+    const refresh = (): void => {
+      reloadUnlessFailed();
+    };
     window.addEventListener(ATLASSIAN_CONNECTORS_CHANGED_EVENT, reload);
-    if (!failed) window.addEventListener("focus", reload);
+    window.addEventListener("focus", refresh);
     return (): void => {
       window.removeEventListener(ATLASSIAN_CONNECTORS_CHANGED_EVENT, reload);
-      window.removeEventListener("focus", reload);
+      window.removeEventListener("focus", refresh);
     };
-  }, [reload, failed]);
+  }, [reload]);
 }
 function useConnectors(client: AtlassianConnectorsClient, jiraLive: boolean): ConnectorsController {
   const requestRevision = useRef(0);
