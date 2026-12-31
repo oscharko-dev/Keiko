@@ -31,6 +31,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Files: Keiko now shows the icon of a file’s type in more places, for example in the sources of an answer, Git diffs, Knowledge Pods and Workbench steps. #5012
 ### Fixed
 
+- Knowledge Pods: When a GitHub Pod card announces a problem, screen readers now hear the name of the Pod with it. #5012
 - Command line: A dry run of removing shortcuts no longer says it cleared the record of a shortcut that is already gone; it says the record would be cleared. #5012
 - Coding Workbench: The German texts now say “anhalten” everywhere for stopping a run, as its button does. #5012
 - Knowledge Pods: The names a screen reader or voice control uses for “Process now” and the rebuild and repair buttons now contain the words on the button. #5012

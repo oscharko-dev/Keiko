@@ -36,6 +36,7 @@ export function ConnectorMessage({
       title={children}
       icon={<Mark />}
       announce={hiddenFromReader ? false : spoken}
+      spokenSubject={subject}
       aria-hidden={hiddenFromReader}
       aria-label={subject === undefined ? undefined : `${subject}: ${children}`}
       data-testid={testId}
