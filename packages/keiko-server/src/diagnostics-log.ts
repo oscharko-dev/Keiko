@@ -676,6 +676,8 @@ const DIAGNOSTIC_CLASS_KIND_RULES: readonly Readonly<{
   { pattern: /rate.?limit/iu, result: "rate-limited" },
   { pattern: /permission|forbidden|authority/iu, result: "permission-denied" },
   { pattern: /unavailable|connection|transport/iu, result: "unavailable" },
+  // A model answer Keiko could not read: told apart from a provider failure in support analysis.
+  { pattern: /^Unreadable[A-Za-z]*AnswerError$/u, result: "validation-failed" },
 ];
 
 // Node reports a lost connection as `TypeError: fetch failed` whose CAUSE carries the system code,
