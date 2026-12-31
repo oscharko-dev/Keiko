@@ -29981,7 +29981,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["restored", "discarded", "saved", "kept"],
+        values: ["restored", "discarded", "saved", "kept", "set-aside"],
       },
       reason: {
         type: "string",
@@ -31275,6 +31275,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "unread",
           "failed",
         ],
+      },
+      previousFile: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["set-aside"],
       },
       ownerCheck: {
         type: "string",

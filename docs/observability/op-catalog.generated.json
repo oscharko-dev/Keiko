@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "d05c4dba57e8d0a9ee30bad768749bcdfbd39656b7c1a3a5cd0d67d2b27620ec",
+    "catalogDigest": "9ef35b2260bb82be291237608f915e3fd471e76be1dac1c0cf0909b7d428984a",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -31240,7 +31240,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["restored", "discarded", "saved", "kept"]
+            "values": ["restored", "discarded", "saved", "kept", "set-aside"]
           },
           "reason": {
             "type": "string",
@@ -31276,8 +31276,8 @@
         "failureClasses": ["gateway-readiness"],
         "proofIds": ["gateway.activation.persistence.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/model-activation-memory.ts:109",
-        "emitterSites": ["packages/keiko-server/src/model-activation-memory.ts:851"]
+        "registrationSite": "packages/keiko-server/src/model-activation-memory.ts:111",
+        "emitterSites": ["packages/keiko-server/src/model-activation-memory.ts:863"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -32590,6 +32590,12 @@
               "failed"
             ]
           },
+          "previousFile": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["set-aside"]
+          },
           "ownerCheck": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -32603,8 +32609,8 @@
         "failureClasses": ["gateway-readiness"],
         "proofIds": ["gateway.model-choice.persistence.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/model-choice.ts:62",
-        "emitterSites": ["packages/keiko-server/src/model-choice.ts:186"]
+        "registrationSite": "packages/keiko-server/src/model-choice.ts:63",
+        "emitterSites": ["packages/keiko-server/src/model-choice.ts:195"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -121386,6 +121392,12 @@
                   "required": false
                 },
                 {
+                  "name": "previousFile",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "surface",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -157779,14 +157791,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/model-activation-memory.ts:387",
+      "site": "packages/keiko-server/src/model-activation-memory.ts:389",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/model-choice.ts:209",
+      "site": "packages/keiko-server/src/model-choice.ts:219",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161026,7 +161038,7 @@
     {
       "op": "gateway.activation.persistence",
       "category": "gateway",
-      "site": "packages/keiko-server/src/model-activation-memory.ts:112",
+      "site": "packages/keiko-server/src/model-activation-memory.ts:114",
       "package": "keiko-server"
     },
     {
@@ -161146,7 +161158,7 @@
     {
       "op": "gateway.model-choice.persistence",
       "category": "gateway",
-      "site": "packages/keiko-server/src/model-choice.ts:65",
+      "site": "packages/keiko-server/src/model-choice.ts:66",
       "package": "keiko-server"
     },
     {

@@ -9768,6 +9768,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "set",
   "set-active-pane",
   "set-app-monitoring",
+  "set-aside",
   "set-filter-columns",
   "set-filter-share-scope",
   "set-ipd-monitoring",
