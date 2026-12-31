@@ -221,7 +221,7 @@ function CodingWorkbenchReview({
 interface WorkbenchReviewLayerProps {
   /** The reviewed task; marked lines belong to it and wait until they are handed over. */
   readonly scope: string;
-  /** The run whose changes are on screen; comments from an earlier one say so. */
+  /** The task's latest run, also once another task's run took its place; earlier marks say so. */
   readonly runId?: string | undefined;
   readonly open: boolean;
   readonly pairing: CodingWorkbenchPairingState;

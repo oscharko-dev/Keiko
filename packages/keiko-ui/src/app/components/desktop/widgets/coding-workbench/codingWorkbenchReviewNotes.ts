@@ -32,8 +32,8 @@ export function hasWords({ items, edit }: MarkedLines): boolean {
 }
 
 /**
- * Whether a marked line may have changed since the person looked at it: another run is on screen, or
- * the run they read is no longer known, as after another task ran in this Workbench.
+ * Whether a marked line may have changed since the person looked at it: the task has run again
+ * since, or its latest run is not known.
  */
 export function mayHaveChanged({ items }: MarkedLines, runId: string | undefined): boolean {
   return items.some((line) => line.runId !== runId);

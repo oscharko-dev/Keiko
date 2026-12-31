@@ -5052,7 +5052,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
         {stop.confirmation}
         <WorkbenchReviewLayer
           scope={reviewScope}
-          runId={runId}
+          runId={runId ?? history.detail?.task.latestRunId}
           open={props.reviewOpen}
           pairing={state.pairing}
           changes={journeyChanges}

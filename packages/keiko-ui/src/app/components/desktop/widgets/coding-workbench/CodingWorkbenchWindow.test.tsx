@@ -15304,13 +15304,25 @@ describe("the result card of the window", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
     expect(screen.queryByText(outdated)).toBeNull();
     expect(screen.getByRole("button", { name: "Add to draft (1)" })).toBeEnabled();
-    // Once another task ran here, this task's run is no longer known: the doubt comes back.
-    view.rerender(
-      liveState({ canStart: true, run: { status: "empty", error: null, value: null } }),
-    );
+    // Another task ran here, so the slot holds no run of this one: its own record names the latest.
+    const back = (latestRunId: string): void => {
+      const session = boundSession();
+      if (session.detail === null) throw new Error("expected a task");
+      const task = { ...session.detail.task, latestRunId };
+      taskSessionHookMock.mockReturnValue({ ...session, detail: { ...session.detail, task } });
+      view.rerender(
+        liveState({ canStart: true, run: { status: "empty", error: null, value: null } }),
+      );
+    };
+    back("run-8");
+    expect(screen.queryByText(outdated)).toBeNull();
+    back("run-9");
     expect(screen.getByText(outdated)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Lines checked" }));
     expect(screen.queryByText(outdated)).toBeNull();
+    // The confirmation covers the run it was given for, not the next one.
+    back("run-10");
+    expect(screen.getByText(outdated)).toBeVisible();
     api.mockRestore();
   });
 
