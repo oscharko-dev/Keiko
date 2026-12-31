@@ -624,14 +624,8 @@ async function applyCompletedOutcome(
   }
   // A pod left on an older search model is moved by the sync, as a folder pod is by processing it
   // (#4885): indexing on with its own model would leave it at "needs processing".
-  const model = await resolveProcessingModel(
-    context.deps,
-    store,
-    capsule,
-    "refreshing",
-    context.job.jobId,
-  );
   const { job } = context;
+  const model = await resolveProcessingModel(context.deps, store, capsule, "refreshing", job.jobId);
   const signal = job.controller.signal;
   if (signal.aborted)
     return recordUnappliedRun(context, store, { outcome: "cancelled", reason: undefined });

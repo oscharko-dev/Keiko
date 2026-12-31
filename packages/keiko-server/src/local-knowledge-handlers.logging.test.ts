@@ -764,7 +764,7 @@ describe("every refusal of a start names which refusal it was", () => {
     const store = openKnowledgeStore({
       dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
     });
-    addSourceToCapsule(store, capsuleId as KnowledgeCapsuleId, {
+    addSourceToCapsule(store, capsuleId, {
       id: "src-denied" as KnowledgeSourceId,
       displayName: "denied",
       tags: [],
