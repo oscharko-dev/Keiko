@@ -184,6 +184,15 @@ describe("Coding Workbench translations", () => {
     );
   });
 
+  // Notarization exists only on macOS; the same label also names a verified Windows runtime.
+  it.each(["en", "de"] as const)(
+    "names no platform's own step for a verified runtime (%s)",
+    (locale) => {
+      const label = translateCodingWorkbench(locale, "codingWorkbench.readiness.runtime.verified");
+      expect(label).not.toMatch(/notari|Apple|macOS|Windows|Authenticode/iu);
+    },
+  );
+
   // ADR-0163 D9: every new key resolves non-empty in BOTH catalogs and the two strings differ, so
   // a German entry copied from the English one cannot pass as a translation. The wording must never
   // present the evaluation runtime with an unqualified "ready", "verified" or "confirmed".

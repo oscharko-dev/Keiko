@@ -484,7 +484,7 @@ function serversUnavailable(
  * runtime must not flash "verified" for the duration of that read.
  *
  * Before anything has resolved the posture is "pending", never "verified": seeding the last-resolved
- * reference with "verified" made the chip render "Platform-verified — signed and notarized runtime"
+ * reference with "verified" made the chip render "Platform-verified — signed runtime"
  * on first open and on every remount, and stand there indefinitely on a slow or hanging readiness
  * read — the strongest trust claim in the window, shown for the wrong reason, on an evaluation
  * install included (#3381 review).

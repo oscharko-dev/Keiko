@@ -131,7 +131,7 @@ export interface CodingWorkbenchSetupProps {
 
 // "pending" is a real state, not a stand-in for "verified": before the first readiness read
 // resolves, nothing has been verified, and a placeholder of "verified" made the header chip claim
-// "Platform-verified — signed and notarized runtime" on every open and every remount, indefinitely
+// "Platform-verified — signed runtime" on every open and every remount, indefinitely
 // on a hanging read (#3381 review).
 export type CodingWorkbenchSetupRuntimePosture =
   "pending" | "unavailable" | "evaluation" | "verified";

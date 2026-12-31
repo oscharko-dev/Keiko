@@ -5145,9 +5145,7 @@ describe("CodingWorkbenchWindow", () => {
       expect(workbenchReadiness()).toHaveTextContent("Runtime ready");
       expect(document.querySelector('[data-assurance="evaluation"]')).toBeNull();
       openWorkbenchInformation();
-      expect(
-        screen.getByText("Platform-verified — signed and notarized runtime"),
-      ).toBeInTheDocument();
+      expect(screen.getByText("Platform-verified — signed runtime")).toBeInTheDocument();
     });
 
     // Workbench audit, 2026-09-03: before this fix, a completely unavailable runtime (no evaluation
@@ -5179,9 +5177,7 @@ describe("CodingWorkbenchWindow", () => {
       expect(
         screen.queryByText("Unverified evaluation runtime — platform signature unconfirmed"),
       ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText("Platform-verified — signed and notarized runtime"),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Platform-verified — signed runtime")).not.toBeInTheDocument();
     });
 
     // Finding 3: while readiness has not yet resolved, the chip must not flash the "evaluation"
@@ -5223,9 +5219,7 @@ describe("CodingWorkbenchWindow", () => {
       view.rerender(<CodingWorkbenchWindow selectedRoot={undefined} />);
 
       expect(screen.getByText("Coding runtime unavailable")).toBeInTheDocument();
-      expect(
-        screen.queryByText("Platform-verified — signed and notarized runtime"),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Platform-verified — signed runtime")).not.toBeInTheDocument();
     });
 
     it("names the runtime unavailable when the readiness read failed", (): void => {
@@ -5255,9 +5249,7 @@ describe("CodingWorkbenchWindow", () => {
       expect(
         screen.queryByText("Unverified evaluation runtime — platform signature unconfirmed"),
       ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText("Platform-verified — signed and notarized runtime"),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Platform-verified — signed runtime")).not.toBeInTheDocument();
       expect(screen.getByText("Checking coding runtime…")).toBeInTheDocument();
     });
 
@@ -5277,9 +5269,7 @@ describe("CodingWorkbenchWindow", () => {
       runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
       const view = render(<CodingWorkbenchWindow selectedRoot={undefined} />);
       openWorkbenchInformation();
-      expect(
-        screen.getByText("Platform-verified — signed and notarized runtime"),
-      ).toBeInTheDocument();
+      expect(screen.getByText("Platform-verified — signed runtime")).toBeInTheDocument();
 
       runtimeHookMock.mockReturnValue({
         state: liveState({ runtime: { status: "loading", value: null, error: null } }),
@@ -5287,9 +5277,7 @@ describe("CodingWorkbenchWindow", () => {
       });
       view.rerender(<CodingWorkbenchWindow selectedRoot={undefined} />);
 
-      expect(
-        screen.getByText("Platform-verified — signed and notarized runtime"),
-      ).toBeInTheDocument();
+      expect(screen.getByText("Platform-verified — signed runtime")).toBeInTheDocument();
       expect(screen.queryByText("Checking coding runtime…")).not.toBeInTheDocument();
     });
   });

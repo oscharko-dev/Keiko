@@ -1078,7 +1078,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.readiness.eventStream.label": "Event stream",
   "codingWorkbench.readiness.runtime.label": "Coding runtime",
   "codingWorkbench.readiness.runtime.pending": "Checking coding runtime…",
-  "codingWorkbench.readiness.runtime.verified": "Platform-verified — signed and notarized runtime",
+  "codingWorkbench.readiness.runtime.verified": "Platform-verified — signed runtime",
   "codingWorkbench.readiness.runtime.evaluation":
     "Unverified evaluation runtime — platform signature unconfirmed",
   "codingWorkbench.readiness.runtime.unavailable": "Coding runtime unavailable",
