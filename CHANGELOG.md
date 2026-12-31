@@ -15,6 +15,10 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Coding Workbench: The commit result names the checks that passed on what was committed, with their package folders. #4931
 
+### Fixed
+
+- Coding Workbench: A scheduled continuation that is due while the task cannot start yet says that it waits. #5012
+
 ## 1.15.0
 
 ### Before you update
