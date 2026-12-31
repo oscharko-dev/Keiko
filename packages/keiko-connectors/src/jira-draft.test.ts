@@ -1810,16 +1810,11 @@ describe("a draft item's identity binds its relation scope", () => {
       "never creates a second issue when a re-added Pod renames a generated requirement id (labels: %s)",
       async (labels) => {
         const jira = syntheticJira({ labels, description: true });
-        const run = (id: string, document: string): ReturnType<typeof runItem> =>
-          runItem(
-            jira,
-            draft([story("a", id)]),
-            0,
-            new Map(),
-            tracedTo(id, "0f0f0f0f0f0f", document),
-          );
-        await run("DRV-ABCDEFGH", "0123abcd");
-        expect(await run("DRV-IJKLMNOP", "feedbeef")).toMatchObject({
+        // The content digest covers the id, so the revision changes with it.
+        const run = (id: string, document: string, revision: string): ReturnType<typeof runItem> =>
+          runItem(jira, draft([story("a", id)]), 0, new Map(), tracedTo(id, revision, document));
+        await run("DRV-ABCDEFGH", "0123abcd", "0f0f0f0f0f0f");
+        expect(await run("DRV-IJKLMNOP", "feedbeef", "111111111111")).toMatchObject({
           ok: false,
           reason: "conflict",
         });
