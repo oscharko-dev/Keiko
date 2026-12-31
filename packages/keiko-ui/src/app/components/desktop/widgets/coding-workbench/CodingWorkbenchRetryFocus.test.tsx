@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
-import { useReturningRetryFocus } from "./CodingWorkbenchToolCheck";
+import { useAnsweredRetry, useReturningRetryFocus } from "./CodingWorkbenchToolCheck";
 
 function Retry({ action }: { readonly action: string }): ReactNode {
   return (
@@ -14,7 +14,14 @@ function Retry({ action }: { readonly action: string }): ReactNode {
   );
 }
 
-function Frame({ offered }: { readonly offered: string | null }): ReactNode {
+function Frame({
+  offered,
+  answered = false,
+}: {
+  readonly offered: string | null;
+  readonly answered?: boolean;
+}): ReactNode {
+  useAnsweredRetry("pairing", answered);
   const id = useWorkbenchDomId()("coding-workbench-task-intent");
   return (
     <>
@@ -30,7 +37,7 @@ function Frame({ offered }: { readonly offered: string | null }): ReactNode {
 describe("useReturningRetryFocus", () => {
   async function pressAndRemove(): Promise<{
     readonly user: ReturnType<typeof userEvent.setup>;
-    readonly show: (offered: string | null) => void;
+    readonly show: (offered: string | null, answered?: boolean) => void;
   }> {
     const user = userEvent.setup();
     const view = render(<Frame offered="pairing" />);
@@ -38,7 +45,11 @@ describe("useReturningRetryFocus", () => {
     await user.keyboard("{Enter}");
     view.rerender(<Frame offered={null} />);
     expect(screen.getByLabelText("Task")).toHaveFocus();
-    return { user, show: (offered) => view.rerender(<Frame offered={offered} />) };
+    return {
+      user,
+      show: (offered, answered) =>
+        view.rerender(<Frame offered={offered} answered={answered ?? false} />),
+    };
   }
 
   it("gives the focus back to the same recovery when it returns", async () => {
@@ -53,6 +64,34 @@ describe("useReturningRetryFocus", () => {
     await user.click(screen.getByLabelText("Task"));
     show("pairing");
     expect(screen.getByLabelText("Task")).toHaveFocus();
+  });
+
+  it("leaves the focus in the task when a later read fails after an answer", async () => {
+    const { show } = await pressAndRemove();
+    show(null, true);
+    show("pairing");
+    expect(screen.getByLabelText("Task")).toHaveFocus();
+  });
+
+  it("gives the focus back to a button that stayed, once it can be pressed again", async () => {
+    const user = userEvent.setup();
+    function Staying({ busy }: { readonly busy: boolean }): ReactNode {
+      return (
+        <>
+          <textarea id={useWorkbenchDomId()("coding-workbench-task-intent")} aria-label="Task" />
+          <button type="button" disabled={busy} {...useReturningRetryFocus("tool-check", busy)}>
+            Check
+          </button>
+        </>
+      );
+    }
+    const view = render(<Staying busy={false} />);
+    screen.getByRole("button", { name: "Check" }).focus();
+    await user.keyboard("{Enter}");
+    view.rerender(<Staying busy />);
+    expect(screen.getByLabelText("Task")).toHaveFocus();
+    view.rerender(<Staying busy={false} />);
+    expect(screen.getByRole("button", { name: "Check" })).toHaveFocus();
   });
 
   it("does not hand the focus to another recovery", async () => {

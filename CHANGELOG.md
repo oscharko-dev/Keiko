@@ -100,7 +100,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: The notice about commands on Windows appears only once when runs are restored. #5058
 - Coding Workbench: A refusal by the runtime is shown once the model has been checked. #4852
 - Coding Workbench: Pressing a button that checks again, such as Retry status check, keeps the keyboard focus in that window, and returns it to the button when the check fails again. #5058
-- Coding Workbench: When you send an answer with a question left open, that question is marked, also for screen readers, and takes the keyboard focus. #5058
+- Coding Workbench: When you send an answer with a question left open, that question gets a marked edge, screen readers name it as open, and takes the keyboard focus. #5058
 - Editor: You can still cancel a verification while the trust warning is open. #5058
 - Editor: A Retry in the margin of the editor stays available when a refresh fails. #4947
 - Files: Your saved selection in the file tree comes back after the start folder has been found. #4947

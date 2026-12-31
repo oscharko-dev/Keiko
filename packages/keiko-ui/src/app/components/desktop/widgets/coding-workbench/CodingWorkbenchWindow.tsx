@@ -96,7 +96,11 @@ import { reviewTask } from "./codingWorkbenchReviewNotes";
 import type { ActionsMenuCount } from "../shared/ActionsMenu";
 import { WorkbenchHeadNoticePlace, WorkbenchHeadNotices } from "./codingWorkbenchHeadNotices";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
-import { CodingWorkbenchToolCheck, useReturningRetryFocus } from "./CodingWorkbenchToolCheck";
+import {
+  CodingWorkbenchToolCheck,
+  useAnsweredRetry,
+  useReturningRetryFocus,
+} from "./CodingWorkbenchToolCheck";
 import { CodingTaskForkNotice, completedTaskTitle } from "./CodingTaskForkNotice";
 import {
   FreshSessionJump,
@@ -3591,6 +3595,9 @@ function WorkbenchFrameBody({
   earlierDraftRecovery,
   onReviewChanges,
 }: WorkbenchFrameBodyProps): ReactNode {
+  useAnsweredRetry("pairing", columns.state.pairing === "paired");
+  useAnsweredRetry("run", columns.state.run.status === "ready");
+  useAnsweredRetry("source", columns.state.source.status === "ready");
   const pinnedAlert = alert?.tone === "error";
   const actionNotice = !pinnedAlert && alert?.failure ? alert : null;
   const transcriptNotice = pinnedAlert || actionNotice !== null ? null : alert;
