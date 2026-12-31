@@ -319,6 +319,7 @@ interface TaskComposerController {
   readonly submitFeedbackId: string;
   readonly deferredStart: boolean;
   readonly cancelDeferredStart: () => void;
+  readonly composeOverDeferredStart: () => void;
   /** `mode` is set by Send now and Queue; a plain submit lets the run state decide. */
   readonly submit: (mode?: CodingWorkbenchPromptDelivery) => void;
   /** The `@` file picker; inert unless the runtime offers references and there is a root. */
@@ -510,6 +511,7 @@ interface ComposerSubmit {
   readonly submitFeedback: string | null;
   readonly deferredStart: boolean;
   readonly cancelDeferredStart: () => void;
+  readonly composeOverDeferredStart: () => void;
 }
 
 // The files go with the prompt they were sent with: the answer to that request decides, never the
@@ -633,7 +635,7 @@ function deferredStartKey(input: TaskStartSectionProps, files: WorkbenchAttachme
   const ids = [...files.attachments, ...files.reading]
     .map((item) => item.id)
     .sort((left, right) => left.localeCompare(right));
-  return JSON.stringify([input.startSelection, input.taskIntent, ids]);
+  return JSON.stringify([input.startSelection, ids]);
 }
 
 function acceptsStartIntent(input: TaskStartSectionProps): boolean {
@@ -668,10 +670,10 @@ function useStartSubmission(
 } {
   const { input, lists, setBlockedSubmitAttempted, textareaRef } = context;
   const admission = startAdmissionOf(input, blockedReason, preparing);
-  const selection = deferredStartKey(input, lists.attachments);
+  const choice = { selection: deferredStartKey(input, lists.attachments), text: input.taskIntent };
   const matchesDraft = (): boolean => textareaRef.current?.value === input.taskIntent;
   const start = useDeferredWorkbenchStart(
-    selection,
+    choice,
     input.startArrivals ?? [],
     admission,
     matchesDraft,
@@ -682,7 +684,7 @@ function useStartSubmission(
   const submit = (mode?: CodingWorkbenchPromptDelivery): void => {
     if (start.pending) return;
     if (mode === undefined && waiting && matchesDraft()) {
-      start.defer(selection, input.draftJoinHold);
+      start.defer(choice, input.draftJoinHold);
       return;
     }
     start.resetNotice();
@@ -730,6 +732,7 @@ function useComposerSubmit(
       deferredStartNotice(start, feedbackReason, t),
     deferredStart: start.pending,
     cancelDeferredStart: start.cancel,
+    composeOverDeferredStart: start.compose,
   };
 }
 
@@ -1005,8 +1008,8 @@ function useTaskComposerController(
   const menu = useComposerMenu(input, t, textareaRef);
   const { model, attachments } = useComposerAttachments(input);
   const lists: ComposerLists = { picker, menu, mentions, attachments };
-  const { submit, submitBlocked, submitFeedback, deferredStart, cancelDeferredStart } =
-    useComposerSubmit(input, t, textareaRef, lists);
+  const submission = useComposerSubmit(input, t, textareaRef, lists);
+  const { submit, submitFeedback } = submission;
   const deliveryEnabled = canDeliver(input);
   const [enterIgnored, setEnterIgnored] = useState(false);
   const onKeyDown = useComposerKeys(lists, deliveryEnabled, submit, setEnterIgnored);
@@ -1016,12 +1019,9 @@ function useTaskComposerController(
     micButtonRef,
     dictation,
     dictationVisible,
-    submitBlocked,
+    ...submission,
     submitFeedback: enterIgnored ? t("codingWorkbench.composer.enterIgnored") : submitFeedback,
     submitFeedbackId,
-    deferredStart,
-    cancelDeferredStart,
-    submit,
     picker,
     menu,
     skillMenu: mentions.skillMenu,
@@ -1074,7 +1074,7 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
   return (
     <div
       className={`cmp-box ${COMPOSER_BOX_CLASS}`}
-      onCompositionStart={controller.cancelDeferredStart}
+      onCompositionStart={controller.composeOverDeferredStart}
     >
       <ComposerShell
         id={wid("coding-workbench-task-intent")}

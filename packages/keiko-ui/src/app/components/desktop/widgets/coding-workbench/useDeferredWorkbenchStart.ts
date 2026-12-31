@@ -12,17 +12,27 @@ export type StartAdmission = "waiting" | "ready" | "blocked";
  */
 export type StartArrivals = readonly (string | undefined)[];
 
+/** What the person has in view: the picks for the run and the task text. */
+export interface StartChoice {
+  readonly selection: string;
+  readonly text: string;
+}
+
 interface DeferredStart {
   readonly pending: boolean;
   /** Why the waiting Start was given up; undefined while none was. */
   readonly cancelled: ClientCodingWorkbenchStartCancelReason | undefined;
-  readonly defer: (selection: string, draft: DraftJoinHold | undefined) => void;
+  readonly defer: (choice: StartChoice, draft: DraftJoinHold | undefined) => void;
   readonly cancel: () => void;
+  /** The person began to edit the task text. */
+  readonly compose: () => void;
   readonly resetNotice: () => void;
 }
 
 interface DeferredRequest {
   readonly selection: string;
+  /** The task text the person pressed Start on. */
+  readonly text: string;
   readonly arrivals: StartArrivals;
   readonly correlationId: string;
   readonly draft: DraftJoinHold | undefined;
@@ -40,13 +50,13 @@ function cancelRequest(
 }
 
 function holdRequest(
-  selection: string,
+  { selection, text }: StartChoice,
   arrivals: StartArrivals,
   draft: DraftJoinHold | undefined,
 ): DeferredRequest {
   const correlationId = newClientCorrelationId();
   draft?.hold(correlationId);
-  return { selection, arrivals, correlationId, draft };
+  return { selection, text, arrivals, correlationId, draft };
 }
 
 function dispatchRequest(held: DeferredRequest, dispatch: () => void): void {
@@ -110,20 +120,20 @@ function arrivedSoFar(held: StartArrivals, now: StartArrivals): StartArrivals {
 
 function givenUpBecause(
   held: DeferredRequest,
-  selection: string,
+  choice: StartChoice,
   arrivals: StartArrivals,
   admission: StartAdmission,
   draftMatches: boolean,
 ): ClientCodingWorkbenchStartCancelReason | undefined {
-  if (!draftMatches) return "draft-changed";
-  if (held.selection !== selection) return "selection-changed";
+  if (!draftMatches || held.text !== choice.text) return "draft-changed";
+  if (held.selection !== choice.selection) return "selection-changed";
   if (arrivalsChanged(held.arrivals, arrivals, admission === "waiting")) return "workspace-changed";
   return undefined;
 }
 
 /** One press waiting for reads in this composer. A change by the person gives it up. */
 export function useDeferredWorkbenchStart(
-  selection: string,
+  choice: StartChoice,
   arrivals: StartArrivals,
   admission: StartAdmission,
   matchesDraft: () => boolean,
@@ -136,7 +146,7 @@ export function useDeferredWorkbenchStart(
   const settle = useEffectEvent((): void => {
     const held = request.current;
     if (held === null) return;
-    const reason = givenUpBecause(held, selection, arrivals, admission, matchesDraft());
+    const reason = givenUpBecause(held, choice, arrivals, admission, matchesDraft());
     if (reason !== undefined) {
       giveUp(reason);
       return;
@@ -155,13 +165,14 @@ export function useDeferredWorkbenchStart(
     dispatchRequest(held, dispatch);
   });
   const arrivalKey = JSON.stringify(arrivals);
-  useEffect(() => settle(), [selection, arrivalKey, admission, notice]);
+  useEffect(() => settle(), [choice.selection, choice.text, arrivalKey, admission, notice]);
   useCancelRequestOnUnmount(request);
   return {
     pending: notice === "pending",
     cancelled: notice === "idle" || notice === "pending" ? undefined : notice,
     defer,
     cancel: (): void => giveUp("by-person"),
+    compose: (): void => giveUp("draft-changed"),
     resetNotice: (): void => setNotice("idle"),
   };
 }

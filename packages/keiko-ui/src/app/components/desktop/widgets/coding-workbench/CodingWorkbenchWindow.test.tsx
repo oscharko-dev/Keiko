@@ -2243,7 +2243,10 @@ describe("CodingWorkbenchWindow", () => {
           }
           expect(screen.getByText("Start cancelled")).toBeVisible();
         }
-        if (location === "edited") await user.type(taskInput, " tomorrow");
+        if (location === "edited") {
+          await user.type(taskInput, " tomorrow");
+          expect(screen.getByText(/the task text changed/u)).toBeVisible();
+        }
         await settleLocationRead(() => view.rerender(window()));
       }
       if (cancelled || location === "edited") {
@@ -2281,6 +2284,44 @@ describe("CodingWorkbenchWindow", () => {
     expect(liveActions.start).toHaveBeenCalledOnce();
   });
 
+  it("cancels a deferred Start when the stored mode arrives and differs from the shown one", async () => {
+    const user = userEvent.setup();
+    const liveActions = actions();
+    const policy = (requestedMode: string, pending: boolean): void => {
+      autonomyHookMock.mockReturnValue({
+        requestedMode,
+        effectiveMode: requestedMode,
+        deploymentCeiling: "autonomous-delivery",
+        pending,
+        error: null,
+        change: vi.fn(),
+      });
+    };
+    policy("supervised-coding", true);
+    // As the runtime does: the stored mode is on screen in the render after it was applied.
+    vi.mocked(liveActions.setRequestedMode).mockImplementation((requestedMode) => {
+      runtimeHookMock.mockReturnValue({
+        state: liveState({ requestedMode }),
+        actions: liveActions,
+      });
+    });
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+    const window = (): ReactElement => (
+      <CodingWorkbenchWindow selectedRoot="/repo" selectedLocation="local" />
+    );
+    const view = render(window());
+    await user.type(screen.getByRole("textbox", { name: "Task instructions" }), "Fix it");
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(screen.getByText(/Starting when the checks finish/u)).toBeVisible();
+
+    policy("autonomous-delivery", false);
+    view.rerender(window());
+
+    expect(liveActions.setRequestedMode).toHaveBeenCalledWith("autonomous-delivery");
+    expect(liveActions.start).not.toHaveBeenCalled();
+    expect(screen.getByText(/a choice for this run changed/u)).toBeVisible();
+  });
+
   it("cancels a deferred Start when its already bound worktree changes", async () => {
     const user = userEvent.setup();
     const liveActions = actions();
@@ -2307,7 +2348,7 @@ describe("CodingWorkbenchWindow", () => {
     view.rerender(window("worktree-b"));
 
     expect(liveActions.start).not.toHaveBeenCalled();
-    expect(screen.getByText(/the folder, branch, model or mode changed/u)).toBeVisible();
+    expect(screen.getByText(/the folder, branch, model or effort changed/u)).toBeVisible();
     expect(input).toHaveValue("Keep this task in its worktree");
   });
 
@@ -11007,6 +11048,26 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     id: "model-b",
     reasoningEfforts: ["medium", "high"],
   };
+
+  it("cancels a deferred Start when the person picks another model while it waits", async () => {
+    const user = userEvent.setup();
+    chatCatalogMock.models = [MODEL_A, MODEL_B];
+    const liveActions = actions();
+    runtimeHookMock.mockReturnValue({
+      state: liveState({ selectedModelId: "model-a" }),
+      actions: liveActions,
+    });
+    readingLocation.current = true;
+    render(<CodingWorkbenchWindow selectedRoot="/repo" selectedLocation="local" />);
+    await user.type(screen.getByRole("textbox", { name: "Task instructions" }), "Fix it");
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+
+    await user.click(screen.getByRole("combobox", { name: "Coding model: model-a" }));
+    await user.click(screen.getByRole("option", { name: "model-b" }));
+
+    expect(liveActions.start).not.toHaveBeenCalled();
+    expect(screen.getByText(/a choice for this run changed/u)).toBeVisible();
+  });
   // A choice the Workbench holds pending: its forced tool-call proof lapsed and the server renews it
   // (#3905). An unknown chat answer no longer holds a choice; its start checks it (customer 1.3.4).
   const HELD_B: ModelCapability = {

@@ -14,6 +14,7 @@ vi.mock("@/lib/coding-workbench-interaction", () => ({
 
 interface Props {
   readonly selection: string;
+  readonly text: string;
   readonly arrivals: StartArrivals;
   readonly admission: StartAdmission;
   readonly draftMatches: boolean;
@@ -21,6 +22,7 @@ interface Props {
 
 const PRESSED: Props = {
   selection: "pods:none",
+  text: "Fix it",
   arrivals: ["/repo", undefined, undefined],
   admission: "waiting",
   draftMatches: true,
@@ -30,13 +32,14 @@ function pressed(): {
   readonly dispatch: ReturnType<typeof vi.fn>;
   readonly result: () => ReturnType<typeof useDeferredWorkbenchStart>;
   readonly read: (next: Partial<Props>) => void;
+  readonly unmount: () => void;
 } {
   const dispatch = vi.fn();
   let props = PRESSED;
   const view = renderHook(
     (current: Props) =>
       useDeferredWorkbenchStart(
-        current.selection,
+        { selection: current.selection, text: current.text },
         current.arrivals,
         current.admission,
         () => current.draftMatches,
@@ -45,9 +48,10 @@ function pressed(): {
       ),
     { initialProps: props },
   );
-  act(() => view.result.current.defer(PRESSED.selection, undefined));
+  act(() => view.result.current.defer(PRESSED, undefined));
   return {
     dispatch,
+    unmount: (): void => view.unmount(),
     result: () => view.result.current,
     read: (next): void => {
       props = { ...props, ...next };
@@ -86,7 +90,8 @@ describe("a Start that waits for Keiko's reads", () => {
   });
 
   it.each<readonly [string, Partial<Props>]>([
-    ["draft-changed", { draftMatches: false, selection: "pods:none " }],
+    ["draft-changed", { draftMatches: false, admission: "ready" }],
+    ["draft-changed", { text: "Fix it now" }],
     ["selection-changed", { selection: "pods:jira" }],
     ["workspace-changed", { arrivals: ["/other", undefined, undefined] }],
     ["workspace-changed", { arrivals: [undefined, undefined, undefined], admission: "ready" }],
@@ -100,10 +105,17 @@ describe("a Start that waits for Keiko's reads", () => {
     expect(cancelReasons()).toEqual([reason]);
   });
 
-  it("records a press the person cancelled and one a closed window dropped", () => {
+  it("records a press the person cancelled or started to retype", () => {
     const start = pressed();
     act(() => start.result().cancel());
-    act(() => start.result().defer(PRESSED.selection, undefined));
-    expect(cancelReasons()).toEqual(["by-person"]);
+    act(() => start.result().defer(PRESSED, undefined));
+    act(() => start.result().compose());
+    expect(cancelReasons()).toEqual(["by-person", "draft-changed"]);
+  });
+
+  it("records a press a closed window dropped", () => {
+    const start = pressed();
+    start.unmount();
+    expect(cancelReasons()).toEqual(["window-closed"]);
   });
 });

@@ -197,6 +197,7 @@ import {
 } from "@/lib/useCodingWorkbenchRuntime";
 import { isCodingWorkbenchRunAdmission } from "@/lib/coding-workbench-runtime-hooks";
 import { useAutonomyModePolicy } from "../../hooks/useAutonomyModePolicy";
+import { usePersonPicks } from "./usePersonPicks";
 import {
   codingWorkbenchVisibleIdentity,
   offeredCodingWorkbenchAgents,
@@ -598,8 +599,8 @@ interface ResumeModeSelection {
 
 interface WorkbenchAuthoritySelection {
   readonly pending: boolean;
-  /** The mode the person has stored, once it is read. */
-  readonly chosenMode: CodingWorkbenchMode | undefined;
+  /** The stored mode is being read, or the shown one is only now taking it over. */
+  readonly settling: boolean;
   readonly errorMessage: string | null;
   readonly onChange: (mode: CodingWorkbenchMode) => void;
 }
@@ -611,6 +612,11 @@ function useWorkbenchAuthoritySelection(
 ): WorkbenchAuthoritySelection {
   const policy = useAutonomyModePolicy();
   const runState = state.run.value?.state;
+  // Still false in the commit that brings the stored mode, where the effect below applies it.
+  const [applied, setApplied] = useState(!policy.pending);
+  useEffect(() => {
+    if (!policy.pending) setApplied(true);
+  }, [policy.pending]);
   useEffect(() => {
     if (
       activeRunState(runState) ||
@@ -631,7 +637,7 @@ function useWorkbenchAuthoritySelection(
   ]);
   return {
     pending: policy.pending,
-    chosenMode: policy.pending ? undefined : policy.requestedMode,
+    settling: policy.pending || !applied,
     errorMessage:
       policy.error === null ? null : t(`codingWorkbench.composer.authority.error.${policy.error}`),
     onChange: (mode): void => {
@@ -2013,6 +2019,7 @@ export function CodingWorkbenchWindow({
   const approvalAction = useRef(false);
   const t = useCodingWorkbenchTranslate();
   const authority = useWorkbenchAuthoritySelection(state, actions, t);
+  const picks = usePersonPicks();
   const workbenchLabel = useTranslate()("rail.coding");
   const pendingPermission = runPendingPermission(state);
   const runIsActive = runIsActiveFrom(state);
@@ -2153,7 +2160,11 @@ export function CodingWorkbenchWindow({
             onOpenHistory={onOpenHistory}
             onOpenWorkbench={onOpenWorkbench}
             state={state}
-            actions={actions}
+            actions={{
+              ...actions,
+              setReasoningEffort: picks.counted(actions.setReasoningEffort),
+            }}
+            personPicks={picks.count}
             holdDraftWhile={holdDraftWhile}
             draftJoinHold={joinHold}
             draftController={draftController}
@@ -2183,15 +2194,15 @@ export function CodingWorkbenchWindow({
             skills={skills}
             codingModels={codingModels}
             heldModel={heldCodingModel(chatCatalog, codingModels, state.selectedModelId)}
-            onSelectedModelChange={modelSelection.onChange}
-            authority={authority}
+            onSelectedModelChange={picks.counted(modelSelection.onChange)}
+            authority={{ ...authority, onChange: picks.counted(authority.onChange) }}
             onOpenGit={onOpenGit}
-            onSelectRepository={onSelectRepository}
-            onSelectBranch={branchChoice.select}
+            onSelectRepository={picks.counted(onSelectRepository)}
+            onSelectBranch={picks.counted(branchChoice.select)}
             location={location}
             folderMode={folderMode}
             locationState={locationState}
-            onSelectLocation={onSelectLocation}
+            onSelectLocation={picks.counted(onSelectLocation)}
             runWorkspace={runWorkspace}
             repositoryRoot={repositoryRoot}
             runIsActive={runIsActive}
@@ -2815,6 +2826,7 @@ function NewWorkbenchButton({ onOpen }: { readonly onOpen: (() => void) | undefi
 }
 
 interface WorkbenchContentProps {
+  readonly personPicks: number;
   readonly askHuman: ComponentProps<typeof AskHumanWindow>;
   readonly shell: RefObject<HTMLElement | null>;
   readonly draftKey: string | undefined;
@@ -3958,6 +3970,8 @@ function startHasKnownHold(props: WorkbenchColumnsProps): boolean {
 function startSelectionIsReading(props: WorkbenchColumnsProps): boolean {
   const { locationState, taskBranchMove, state } = props;
   if (startHasKnownHold(props)) return false;
+  // The mode on screen is not the stored one yet; a Start now would run with the wrong one.
+  if (props.authority.settling) return true;
   if (canStartAtLocation(state, locationState, taskBranchMove)) return false;
   if (!locationState.ready) return locationState.pending;
   return props.awaitingSavedModel || workbenchStartBlockerCode(props).endsWith("-checking");
@@ -4908,6 +4922,8 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
         history.fork?.targetWorkspace?.workspaceId,
         state.runtimePreference,
         state.agent,
+        state.requestedMode,
+        props.personPicks,
         connectors.jiraPodId,
         connectors.githubPodId,
         connectors.knowledgeScopes,
@@ -4920,7 +4936,6 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
         startBinding,
         state.selectedModelId ?? undefined,
         state.reasoningEffort ?? undefined,
-        authority.chosenMode,
       ]}
       startSelectionPending={startSelectionIsReading(props)}
       draftJoinHold={summaryDraft.joinHold ?? props.draftJoinHold}
