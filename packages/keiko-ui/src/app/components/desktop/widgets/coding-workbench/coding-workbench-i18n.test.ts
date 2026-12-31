@@ -807,7 +807,7 @@ describe("Coding Workbench translations", () => {
     expect(en).toMatch(/nothing failed/iu);
     expect(en).not.toMatch(/internal error/iu);
     expect(en).not.toMatch(/\byou stopped\b|\bstopped by you\b|\boperator\b/iu);
-    expect(de).toMatch(/dieser Lauf wurde gestoppt/iu);
+    expect(de).toMatch(/dieser Lauf wurde angehalten/iu);
     expect(de).not.toMatch(/interne[nr]? Fehler/iu);
     expect(de).not.toMatch(/\bdu hast\b|\bvon dir\b|\bBetreiber\b/iu);
     expect(de).not.toMatch(/\b(?:Sie|Ihre?[mnrs]?)\b/u);
@@ -990,5 +990,13 @@ describe("Coding Workbench native profile copy", () => {
     const placeholders = (text: string): string[] =>
       [...text.matchAll(/\{(\w+)\}/gu)].map((m) => m[1] ?? "").sort();
     expect(placeholders(de)).toEqual(placeholders(en));
+  });
+
+  // FU-1222-04.23: the control says "anhalten", so every other German text does too.
+  it("names stopping with the verb of its control", () => {
+    const stoppen = Object.entries(DE_CODING_WORKBENCH_MESSAGES).filter(([, text]) =>
+      /stopp/iu.test(text),
+    );
+    expect(stoppen.map(([key]) => key)).toEqual([]);
   });
 });

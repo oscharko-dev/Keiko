@@ -32,6 +32,7 @@ described in the [release policy](docs/release/release-policy.md).
 ### Fixed
 
 - Command line: A dry run of removing shortcuts no longer says it cleared the record of a shortcut that is already gone; it says the record would be cleared. #5012
+- Coding Workbench: The German texts now say “anhalten” everywhere for stopping a run, as its button does. #5012
 
 ## 1.15.0
 

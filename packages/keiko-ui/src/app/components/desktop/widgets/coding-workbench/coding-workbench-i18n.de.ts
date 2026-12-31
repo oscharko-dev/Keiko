@@ -1497,7 +1497,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.policyReason.approval-proof-stale": "Freigabenachweis veraltet",
   "codingWorkbench.approval.policyReason.approval-proof-accepted": "Freigabenachweis akzeptiert",
   "codingWorkbench.approval.policyReason.operator-denied": "Vom Operator abgelehnt",
-  "codingWorkbench.approval.policyReason.operator-stopped": "Vom Operator gestoppt",
+  "codingWorkbench.approval.policyReason.operator-stopped": "Vom Operator angehalten",
   "codingWorkbench.approval.policyReason.redacted-failure": "Fehler (Details redigiert)",
   "codingWorkbench.approval.connectorScope.source-control.read": "Quellcodeverwaltung (lesen)",
   "codingWorkbench.approval.connectorScope.source-control.write": "Quellcodeverwaltung (schreiben)",
@@ -1956,7 +1956,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Deine Antwort kam nicht bei Keiko an. Bitte antworte noch einmal.",
   "codingWorkbench.unprotectedChoice.late.title": "Eine Projektprüfung war schon gestartet",
   "codingWorkbench.unprotectedChoice.late.body":
-    "Ein anderes Fenster hat sie vor deiner Antwort erlaubt, dein Nein hat sie nicht gestoppt. Sie startete mit den Datei- und Netzwerkrechten deines Kontos. Weitere Projektprüfungen dieses Laufs starten nicht ohne Windows-Sandbox.",
+    "Ein anderes Fenster hat sie vor deiner Antwort erlaubt, dein Nein hat sie nicht aufgehalten. Sie startete mit den Datei- und Netzwerkrechten deines Kontos. Weitere Projektprüfungen dieses Laufs starten nicht ohne Windows-Sandbox.",
   "codingWorkbench.unprotectedChoice.lostNo.title": "Dein Nein kam nicht bei Keiko an",
   "codingWorkbench.unprotectedChoice.lostNo.body":
     "Hat ein anderes Fenster es erlaubt, laufen Projektprüfungen dieses Laufs ohne Windows-Sandbox und mit den Datei- und Netzwerkrechten deines Kontos. Sende dein Nein noch einmal, damit keine weitere startet.",
@@ -2131,7 +2131,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.output-exhausted-repeated":
     "Der Lauf wurde beendet, weil das Modell sein gesamtes Ausgabebudget erneut verbraucht hat, ohne ein Werkzeug aufzurufen oder zu antworten – auch nach einem Reparaturversuch. Meist verbraucht das Modell dieses Budget mit Reasoning. Lass das Gateway ein größeres max_output_tokens für dieses Modell melden oder wähle ein Modell mit geringerem Reasoning-Anteil, und starte die Aufgabe dann erneut; deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich.",
   "codingWorkbench.event.stopped":
-    "Dieser Lauf wurde gestoppt. Nichts ist fehlgeschlagen, und deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich.",
+    "Dieser Lauf wurde angehalten. Nichts ist fehlgeschlagen, und deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich.",
   "codingWorkbench.event.failure.provider-unavailable":
     "Das Modell war nicht erreichbar, auch nach mehreren Versuchen. Prüfe, ob das Modell-Gateway läuft, und starte die Aufgabe dann erneut. Deine Änderungen bleiben erhalten. Deine Administration kann die Wartezeit mit der Gateway-Einstellung codingOutageWindowMs verlängern.",
   "codingWorkbench.event.failure.model-turn-failed":
@@ -2464,7 +2464,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.outcomeLabel.denied": "Abgelehnt",
   "codingWorkbench.outcomeLabel.unavailable": "Nicht verfügbar",
   "codingWorkbench.outcomeLabel.limit-reached": "Limit erreicht",
-  "codingWorkbench.outcomeLabel.stopped": "Gestoppt",
+  "codingWorkbench.outcomeLabel.stopped": "Angehalten",
   "codingWorkbench.research.chipLabel": "Internet · Nur Recherche",
   "codingWorkbench.research.facts": "Fakten zur Recherche-Berechtigung",
   "codingWorkbench.research.scope": "Geltungsbereich",
@@ -2589,7 +2589,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.hold.action-finishing":
     "Die vorige Aufgabe ist beendet, aber eine ihrer Aktionen läuft in diesem Ordner noch aus. Der Ordner wird von selbst frei. Versuche es gleich noch einmal oder wähle einen anderen Branch oder Worktree ({code}).",
   "codingWorkbench.hold.run-executing":
-    "Ein Coding-Lauf ist noch aktiv. Warte, bis er endet, oder stoppe ihn ({code}).",
+    "Ein Coding-Lauf ist noch aktiv. Warte, bis er endet, oder halte ihn an ({code}).",
   "codingWorkbench.hold.run-starting": "Ein Coding-Lauf startet. Warte auf seinen Status ({code}).",
   "codingWorkbench.hold.task-held-elsewhere":
     "Diese Aufgabe wird anderweitig verwendet. Versuche es später erneut ({code}).",
