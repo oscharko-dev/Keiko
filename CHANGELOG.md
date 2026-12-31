@@ -34,7 +34,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Updates and installation: When Keiko starts and has to update a long history, it now waits while that work goes on, and says so. Before, the start gave up and began again each time. #5048
 ### Fixed
 
-- Files: Wherever Keiko names a file, for example in the sources of an answer, Git diffs, Knowledge Pods and Workbench steps, it now shows the icon of that file’s type. #5012
+- Files: Keiko now shows the icon of a file’s type in more places, for example in the sources of an answer, Git diffs, Knowledge Pods and Workbench steps. #5012
 
 ## 1.15.0
 

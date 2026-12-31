@@ -728,6 +728,20 @@ describe("CapsuleDetail — a single added file", () => {
   });
 });
 
+describe("CapsuleDetail — source icons", () => {
+  it("draws no file type for a folder or a several-file source", async () => {
+    const several = {
+      ...singleFile("Zwei Verträge"),
+      scope: { kind: "files" as const, rootPath: "/Users/anna/x", files: ["a.pdf", "b.pdf"] },
+    };
+    const sources = [...CONNECTED_POD.sources, { ...several, sourceId: "src-several" }];
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve({ ...EMPTY_POD, sources })} />);
+    const folders = await screen.findByRole("list", { name: "Knowledge Pod sources" });
+    expect(within(folders).getByText("Zwei Verträge")).toBeInTheDocument();
+    expect(folders.querySelector("[data-file-type]")).toBeNull();
+  });
+});
+
 describe("CapsuleDetail — Technical details", () => {
   it("remembers the disclosure across visits and exposes both states", async () => {
     const user = userEvent.setup();

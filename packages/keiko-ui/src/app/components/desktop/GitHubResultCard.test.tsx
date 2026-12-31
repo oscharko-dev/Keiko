@@ -2025,6 +2025,8 @@ describe("GitHub tool receipts in Chat history", () => {
     const text = dialog.getByRole("region", { name: /notes\.txt/u });
     expect(code.querySelector(".hl-key")?.textContent).toBe("export");
     expect(text.querySelector("[class^='hl-']")).toBeNull();
+    // Two files: the window is headed by the diff sign, not by one file's type.
+    expect(window.querySelector("header [data-file-type]")).toBeNull();
     // Two files: a list to jump from.
     const files = within(dialog.getByRole("navigation", { name: "Files in this diff" }));
     expect(files.getByText("Files: 2")).toBeVisible();

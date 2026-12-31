@@ -328,6 +328,8 @@ describe("a file named on a surface carries its icon", () => {
   it.each([
     "<li><FileTypeIcon name={a.path} />{a.path}</li><li>{b.path}</li>",
     "<div><FileTypeIcon name={a.path} />{a.path}</div><div><b>{b.path}</b></div>",
+    "<li><FileOfFolder path={a.path} /></li><li>{b.path}</li>",
+    "<li><FileTypeIcon name={a.p} />{a.name}</li><li>{b.path}</li>",
   ])("does not lend one row's icon to the next: %s", (jsx) => {
     const text = `export const Rows = () => <ul>${jsx}</ul>;`;
     expect(unmarkedFindings(PANE, text)).toHaveLength(1);

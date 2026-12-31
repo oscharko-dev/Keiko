@@ -93,6 +93,16 @@ function contains(node, tags) {
   return tags.has(tagOf(node)) || ts.forEachChild(node, (child) => contains(child, tags)) === true;
 }
 
+// A list row or table row, and `FileOfFolder`, name their own file, from their children or from a
+// prop. Their icon is theirs.
+const OWN_ROWS = /^(?:li|tr|FileOfFolder)$/u;
+
+function lends(node, tags) {
+  const opening = ts.isJsxElement(node) ? node.openingElement : node;
+  if (OWN_ROWS.test(tagOf(opening) ?? "")) return false;
+  return tags.has(tagOf(node)) || ts.forEachChild(node, (child) => lends(child, tags)) === true;
+}
+
 // The shared icon, and a file's own small wrappers around it (`SourceIcon`, `ScopeFileIcon`).
 function iconTags(source) {
   const tags = new Set(["FileTypeIcon", "FileOfFolder"]);
@@ -116,9 +126,7 @@ const namesOne = (node) =>
 // A branch beside the name that names a file of its own keeps its icon to itself: the icon of one
 // row never excuses the next.
 function sharesIcon(element, own, tags) {
-  return element.children.some(
-    (child) => child !== own && !namesOne(child) && contains(child, tags),
-  );
+  return element.children.some((child) => child !== own && !namesOne(child) && lends(child, tags));
 }
 
 function isMarked(expression, tags) {

@@ -24,6 +24,7 @@ An item viewer exists. Setup, confirmation, nested choices and late content lack
 - [PictureViewer.tsx](../../packages/keiko-ui/src/app/components/desktop/files/PictureViewer.tsx)
 - [ViewerFileJump.tsx](../../packages/keiko-ui/src/app/components/desktop/modals/ViewerFileJump.tsx)
 - [modalShell.module.css](../../packages/keiko-ui/src/app/components/desktop/modals/modalShell.module.css)
+- [ViewerFileJump.module.css](../../packages/keiko-ui/src/app/components/desktop/modals/ViewerFileJump.module.css)
 - [viewerDialog.module.css](../../packages/keiko-ui/src/app/components/desktop/modals/viewerDialog.module.css)
 - [useContextDisclosure.ts](../../packages/keiko-ui/src/app/components/desktop/useContextDisclosure.ts)
 - [WindowBodyBoundary.tsx](../../packages/keiko-ui/src/app/components/desktop/windows/WindowBodyBoundary.tsx)
