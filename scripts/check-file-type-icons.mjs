@@ -97,7 +97,7 @@ const SOURCE_RULES = [
   },
   {
     rule: "generic-file-icon",
-    pattern: /\bIcons\.file\b|\bIcons\[\s*["']file["']\s*\]|\{[^}]*\bfile\b[^}]*\}\s*=\s*Icons\b/u,
+    pattern: /\bIcons\.file\b|\bIcons\[\s*["']file["']\s*\]|\bfile\b[^{}]*\}\s*=\s*Icons\b/u,
     applies: (path) => path.startsWith(UI) && !Object.hasOwn(GENERIC_FILE_ICON_USES, path),
     fix: "render <FileTypeIcon name={…} />",
   },
