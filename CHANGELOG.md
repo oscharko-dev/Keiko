@@ -55,6 +55,9 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: The question for more context now appears in English when you use Keiko in English. #4867
 - Chat: For a protected document Keiko now also names the other possible causes, a certificate or an old Office format. #4867
 - GitHub Pod: When the answer to saving is lost, Keiko says that the result is unknown instead of claiming that saving failed. #4867
+### Fixed
+
+- Editor: JSON and JSONC files are now shown with syntax colours. #5012
 
 ## 1.15.0
 

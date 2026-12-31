@@ -1,3 +1,4 @@
+import { EDITOR_LANGUAGE_MODE_MAP } from "@oscharko-dev/keiko-contracts/runtime/editor-language-mode-map";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Stub the heavy browser-only modules: Monaco's ESM entry imports browser/CSS modules, and the
@@ -14,6 +15,8 @@ interface CreatingEditor {
   getDomNode(): HTMLElement | null;
   getContainerDomNode(): HTMLElement;
 }
+const setTokensProvider = vi.fn<(languageId: string, provider: unknown) => void>();
+const jsonGrammar = vi.fn((supportComments: boolean) => ({ supportComments }));
 const onDidCreateEditor = vi.fn<(listener: (editor: CreatingEditor) => void) => void>();
 
 // Side-effect-only basic-languages contributions register the language id + Monarch grammar for
@@ -41,7 +44,11 @@ vi.mock("monaco-editor/editor/editor.api.js", () => ({
   languages: {
     getLanguages,
     register: registerLanguage,
+    setTokensProvider,
   },
+}));
+vi.mock("monaco-editor/languages/features/json/tokenization.js", () => ({
+  createTokenizationSupport: jsonGrammar,
 }));
 vi.mock("monaco-editor/features/codeAction/register.js", () =>
   trackEditorFeatureImport("codeAction"),
@@ -79,18 +86,30 @@ vi.mock("monaco-editor/languages/definitions/go/register.js", () =>
 vi.mock("monaco-editor/languages/definitions/java/register.js", () =>
   trackOptionalLanguageImport("java"),
 );
-vi.mock("monaco-editor/languages/definitions/javascript/register.js", () => ({}));
-vi.mock("monaco-editor/languages/definitions/markdown/register.js", () => ({}));
-vi.mock("monaco-editor/languages/definitions/python/register.js", () => ({}));
-vi.mock("monaco-editor/languages/definitions/rust/register.js", () => ({}));
+vi.mock("monaco-editor/languages/definitions/javascript/register.js", () =>
+  trackBasicLanguageImport("javascript"),
+);
+vi.mock("monaco-editor/languages/definitions/markdown/register.js", () =>
+  trackBasicLanguageImport("markdown"),
+);
+vi.mock("monaco-editor/languages/definitions/python/register.js", () =>
+  trackBasicLanguageImport("python"),
+);
+vi.mock("monaco-editor/languages/definitions/rust/register.js", () =>
+  trackBasicLanguageImport("rust"),
+);
 vi.mock("monaco-editor/languages/definitions/shell/register.js", () =>
   trackOptionalLanguageImport("shell"),
 );
 vi.mock("monaco-editor/languages/definitions/sql/register.js", () =>
   trackOptionalLanguageImport("sql"),
 );
-vi.mock("monaco-editor/languages/definitions/typescript/register.js", () => ({}));
-vi.mock("monaco-editor/languages/definitions/yaml/register.js", () => ({}));
+vi.mock("monaco-editor/languages/definitions/typescript/register.js", () =>
+  trackBasicLanguageImport("typescript"),
+);
+vi.mock("monaco-editor/languages/definitions/yaml/register.js", () =>
+  trackBasicLanguageImport("yaml"),
+);
 vi.mock("monaco-editor/languages/definitions/css/register.js", () =>
   trackBasicLanguageImport("css"),
 );
@@ -121,6 +140,7 @@ beforeEach(() => {
   getLanguages.mockReturnValue([]);
   registerLanguage.mockClear();
   onDidCreateEditor.mockClear();
+  setTokensProvider.mockClear();
   delete scope.Worker;
   delete scope.MonacoEnvironment;
 });
@@ -262,5 +282,35 @@ describe("ensureMonacoRuntime", () => {
 
     expect(ensureMonacoRuntime().supported).toBe(true);
     expect(registerLanguage).not.toHaveBeenCalled();
+  });
+});
+
+// Last: these load the lazy grammars, which the eager-chunk tests above count.
+describe("editor language grammars", () => {
+  // Monaco ships no `definitions/json`: a language that is offered but never gets a grammar renders
+  // as plain text, which went unnoticed for JSON.
+  it("gives every language offered with syntax highlighting a grammar", async () => {
+    const { ensureMonacoLanguages } = await import("./editorMonacoRuntime");
+    const offered = EDITOR_LANGUAGE_MODE_MAP.filter((mode) => mode.syntaxHighlighting).map(
+      (mode) => mode.languageId,
+    );
+
+    await ensureMonacoLanguages(offered);
+
+    const withGrammar = new Set([
+      ...basicLanguageImports,
+      ...optionalLanguageImports,
+      ...setTokensProvider.mock.calls.map(([languageId]) => languageId),
+    ]);
+    expect(offered.filter((languageId) => !withGrammar.has(languageId))).toEqual([]);
+  });
+
+  it("colours JSON with comments, so .jsonc is covered by the same grammar", async () => {
+    const { ensureMonacoLanguage } = await import("./editorMonacoRuntime");
+
+    await ensureMonacoLanguage("json");
+
+    expect(jsonGrammar).toHaveBeenLastCalledWith(true);
+    expect(setTokensProvider).toHaveBeenCalledWith("json", { supportComments: true });
   });
 });
