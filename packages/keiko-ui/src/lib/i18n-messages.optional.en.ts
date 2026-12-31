@@ -2920,7 +2920,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.connectionSaveFailed":
     "The connection could not be saved. Check the address and the token, and try again.",
   "githubPods.connectionSaveUnanswered":
-    "Keiko got no answer, so the connection may or may not be saved. Close this form, look at the list of connections, and try again if needed.",
+    "Keiko got no answer, so the connection may or may not be saved. If it is, you can choose it above under “GitHub connection”. Otherwise try again.",
   "githubPods.saveUnanswered":
     "Keiko got no answer, so the GitHub Pod may or may not be saved. Close this form and look at the list before you try again.",
   "githubPods.drag": "Drag GitHub Pod {name}",

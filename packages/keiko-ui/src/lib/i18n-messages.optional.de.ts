@@ -3092,7 +3092,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.connectionSaveFailed":
     "Die Verbindung konnte nicht gespeichert werden. Prüfe Adresse und Token und versuche es noch einmal.",
   "githubPods.connectionSaveUnanswered":
-    "Keiko hat keine Antwort bekommen. Ob die Verbindung gespeichert ist, steht nicht fest. Schließe das Formular, sieh in der Liste der Verbindungen nach und versuche es bei Bedarf noch einmal.",
+    "Keiko hat keine Antwort bekommen. Ob die Verbindung gespeichert ist, steht nicht fest. Wenn ja, kannst du sie oben unter „GitHub-Verbindung“ auswählen. Sonst versuche es noch einmal.",
   "githubPods.saveUnanswered":
     "Keiko hat keine Antwort bekommen. Ob der GitHub-Pod gespeichert ist, steht nicht fest. Schließe das Formular und sieh in der Liste nach, bevor du es noch einmal versuchst.",
   "githubPods.drag": "GitHub-Pod {name} ziehen",
