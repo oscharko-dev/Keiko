@@ -1016,6 +1016,34 @@ describe("local-knowledge handlers", () => {
       }
     });
 
+    // FU-1219-44.3: the link passed under its own name and was refused only while indexing.
+    it.skipIf(process.platform === "win32")(
+      "refuses a selected link by the file it leads to, not by its own name",
+      async () => {
+        const { tmp, docsRoot } = seeded();
+        mkdirSync(join(tmp, ".ssh"));
+        writeFileSync(join(tmp, ".ssh", "id_rsa"), "x\n", "utf8");
+        symlinkSync(join(tmp, ".ssh", "id_rsa"), join(docsRoot, "notes.md"));
+        symlinkSync(join(docsRoot, "alpha.md"), join(docsRoot, "beta.md"));
+        const connectPicked = (file: string): ReturnType<typeof connectTyped> =>
+          handleConnectLocalKnowledgeCapsule(
+            {
+              ...baseCtx(tmp, "POST", {
+                scope: { kind: "files", rootPath: docsRoot, files: [file] },
+                displayName: "Docs",
+              }),
+              params: { capsuleId: "cap-1" },
+            },
+            depsFor(tmp),
+          );
+
+        const refused = await connectPicked("notes.md");
+        expect(refused.status).toBe(400);
+        expect(JSON.stringify(refused.body)).toContain("At least one selected file is not allowed");
+        expect((await connectPicked("beta.md")).status).toBe(201);
+      },
+    );
+
     it("still names the location when the folder of a selected file is the denied part", async () => {
       const { tmp } = seeded();
       const deniedRoot = join(tmp, ".ssh");
