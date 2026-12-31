@@ -23,8 +23,17 @@ import { currentProcessId, isProcessId, processLiveness } from "./process-scope.
 
 // The journal is outside scratch AND workspace-selected state. Children can
 // write their HOME and cwd. A marker there would give them deletion authority.
-const receiptName =
-  /^(keiko-git-[a-zA-Z0-9_-]{22}|keiko-[a-z-]+(?:[0-9]+-)?[a-zA-Z0-9]{6})\.([0-9a-f]{64})\.([1-9]\d*(?:-[1-9]\d*)*)$/u;
+const scratchName = /^(?:keiko-git-[\w-]{22}|keiko-[a-z-]+(?:\d+-)?[a-zA-Z\d]{6})$/u;
+const proofName = /^[0-9a-f]{64}$/u;
+const ownerList = /^[1-9]\d*(?:-[1-9]\d*)*$/u;
+
+// A receipt is named `<scratch folder>.<proof>.<owner processes>`; none of the three holds a dot.
+function receiptParts(name: string): readonly [string, string, string] | undefined {
+  const [scratch, digest, owners, ...rest] = name.split(".");
+  if (scratch === undefined || digest === undefined || owners === undefined) return undefined;
+  const valid = scratchName.test(scratch) && proofName.test(digest) && ownerList.test(owners);
+  return valid && rest.length === 0 ? [scratch, digest, owners] : undefined;
+}
 interface Journal {
   readonly directory: string;
   readonly id: string;
@@ -115,13 +124,19 @@ function ownerGone(pid: number, index: number): boolean {
 
 function inspect(storage: Journal, name: string): string | undefined {
   checkJournal(storage);
-  const parts = receiptName.exec(name);
-  if (!parts?.[1] || !parts[3]) return undefined;
+  const parts = receiptParts(name);
+  if (parts === undefined) return undefined;
+  const [scratch, digest, owners] = parts;
   const receipt = join(storage.directory, name);
   privateEntry(receipt, false);
-  const owners = parts[3];
-  if (!owners.split("-").map(Number).every(ownerGone)) return undefined;
-  const source = join(storage.parent, parts[1]);
+  if (
+    !owners
+      .split("-")
+      .map((owner) => Number(owner))
+      .every(ownerGone)
+  )
+    return undefined;
+  const source = join(storage.parent, scratch);
   const held = join(storage.directory, name + ".held");
   const path = lstatSync(held, { throwIfNoEntry: false }) === undefined ? source : held;
   if (lstatSync(path, { throwIfNoEntry: false }) === undefined) {
@@ -129,7 +144,7 @@ function inspect(storage: Journal, name: string): string | undefined {
     return undefined;
   }
   const id = directoryId(path);
-  return proof(storage, parts[1], id, owners) === parts[2] ? path : undefined;
+  return proof(storage, scratch, id, owners) === digest ? path : undefined;
 }
 
 function openedDirectoryId(root: string): bigint {
@@ -167,7 +182,7 @@ function emptyDirectory(root: string, device: bigint): void {
 // Windows-locked removal is retried in place from the same receipt. A
 // cross-volume rename is refused, never approximated with a copy.
 function recover(storage: Journal, name: string, result: Recovery): void {
-  if (!receiptName.test(name)) return;
+  if (receiptParts(name) === undefined) return;
   const source = inspect(storage, name);
   if (!source) {
     result.retained++;

@@ -212,7 +212,8 @@ function useActionsMenuState(): {
   readonly onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
 } {
   const id = useId();
-  const [initialIndex, show] = useState<number | null>(null);
+  const [initialIndex, setInitialIndex] = useState<number | null>(null);
+  const show = setInitialIndex;
   const open = initialIndex !== null;
   const root = useRef<HTMLDivElement | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);

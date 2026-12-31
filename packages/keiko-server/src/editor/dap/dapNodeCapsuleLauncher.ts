@@ -399,7 +399,7 @@ async function awaitObservedLinuxDescendants(
   for (let attempt = 0; attempt < DESCENDANT_SETTLE_ATTEMPTS; attempt += 1) {
     const remaining = remainingObservedDescendants(tracker, readProcessTable(procRoot));
     if (remaining === 0) return;
-    await waitForDescendantSettleInterval();
+    await waitForDescendantSettleInterval(); // NOSONAR typescript:S9382 -- each poll waits for the one before
   }
 }
 

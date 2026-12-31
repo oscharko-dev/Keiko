@@ -633,7 +633,8 @@
                 const full = count === 5;
                 badge.hidden = count === 0;
                 badge.textContent = count ? String(count) : "";
-                button.dataset.launcher = full ? "full" : count ? "open" : "idle";
+                const busy = count ? "open" : "idle";
+                button.dataset.launcher = full ? "full" : busy;
                 button.setAttribute("aria-disabled", String(full));
                 button.setAttribute(
                   "aria-label",

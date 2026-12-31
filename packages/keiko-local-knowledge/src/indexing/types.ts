@@ -63,7 +63,8 @@ const INDEXING_ERROR_CODES = [
 export type IndexingErrorCode = (typeof INDEXING_ERROR_CODES)[number];
 
 export function isIndexingErrorCode(value: unknown): value is IndexingErrorCode {
-  return INDEXING_ERROR_CODES.some((code) => code === value);
+  const codes: readonly unknown[] = INDEXING_ERROR_CODES;
+  return codes.includes(value);
 }
 
 // Distinct from KnowledgeStoreError so a test asserting "indexing failed" cannot

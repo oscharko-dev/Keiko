@@ -3199,6 +3199,7 @@ function ModelAvailabilityFailure({
   readonly onOpenModelSettings: (() => void) | undefined;
 }): ReactNode {
   const t = useTranslate();
+  const ErrorIcon = Icons.error;
   return (
     <div className="cmp-no-model">
       <InlineMessage
@@ -3206,7 +3207,7 @@ function ModelAvailabilityFailure({
         role="alert"
         tone="danger"
         compact
-        icon={<Icons.error size={18} />}
+        icon={<ErrorIcon size={18} />}
         title={t("chat.noModelAlert")}
         actions={
           onOpenModelSettings === undefined ? undefined : (

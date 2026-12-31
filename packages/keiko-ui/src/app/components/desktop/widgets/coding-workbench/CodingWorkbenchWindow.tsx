@@ -4606,6 +4606,19 @@ function startBindingOf(
   return JSON.stringify([instance.workspaceId, expectedBranch, activeBinding?.activeRoot ?? null]);
 }
 
+// A delayed question can become visible without a new snapshot revision, so both are read again.
+function missedStepRefresh(
+  state: WorkbenchColumnsProps["state"],
+  questions: Pick<ReturnType<typeof useCodingWorkbenchQuestions>, "status" | "retry">,
+  actions: WorkbenchColumnsProps["actions"],
+): (() => Promise<void>) | undefined {
+  if (!runIsActiveFrom(state) || alertRefreshTarget(state) === "run") return undefined;
+  return (): Promise<void> => {
+    if (questions.status !== "submitting") questions.retry();
+    return actions.refreshRun();
+  };
+}
+
 function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const {
     history,
@@ -4989,15 +5002,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
           questions={questionCount}
           starting={pendingMutation === "start"}
           decisionKey={decisionKey}
-          refresh={
-            runIsActive && alertRefreshTarget(state) !== "run"
-              ? (): Promise<void> => {
-                  // A delayed question can become visible without a new snapshot revision.
-                  if (questions.status !== "submitting") questions.retry();
-                  return actions.refreshRun();
-                }
-              : undefined
-          }
+          refresh={missedStepRefresh(state, questions, actions)}
         />
       }
       answeredWithoutTools={answeredWithoutTools(state)}

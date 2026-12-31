@@ -1,4 +1,4 @@
-import { makeTempDirectory } from "@oscharko-dev/keiko-security";
+import { makeTempDirectory, CommandCancelledError } from "@oscharko-dev/keiko-security";
 // #4496 (ADR-0043 D21): the private execution root of a Windows verification run. An access entry
 // cannot keep a credential-named file away from a tree that may modify the workspace (#4493 finding
 // 5), so the steps run in a copy that leaves every credential-named entry and every link out. The
@@ -13,7 +13,6 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import { CommandCancelledError } from "@oscharko-dev/keiko-security";
 import { isCredentialNamedSegment, type WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
