@@ -112,3 +112,18 @@ div.cmpDocumentActionPanel {
   text-align: left;
   cursor: pointer;
 }
+
+/* The mark of a tab with changes that are not saved yet. */
+.cmpDirty {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-text);
+}
+@media (forced-colors: active) {
+  .cmpDirty {
+    background: CanvasText;
+  }
+}

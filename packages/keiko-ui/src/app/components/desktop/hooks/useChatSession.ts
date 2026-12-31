@@ -58,6 +58,9 @@ import {
   ATTACHMENT_CLEANUP_DEFERRED_ERROR,
   ChatStreamAdmissionCancelled,
   DRAFT_ATTACHMENTS_UNSAVED_ERROR,
+  MODEL_SELECTION_HELD_ERROR,
+  MODEL_SELECTION_REMOVED_ERROR,
+  NO_CONVERSATION_MODEL_ERROR,
   SKILL_SELECTION_UNAVAILABLE_ERROR,
 } from "@/lib/chat-session-error";
 import type { ConversationAttachmentDescriptorWire, MemoryId } from "@oscharko-dev/keiko-contracts";
@@ -354,8 +357,6 @@ async function deletePendingImage(attachment: PendingAttachment): Promise<void> 
 }
 
 const DEFAULT_CHAT_TITLE = "New chat";
-const NO_CONVERSATION_MODEL_MESSAGE =
-  "No conversation-eligible model is configured. Connect a gateway in Settings.";
 const DEFAULT_CONVERSATION_MEMORY_USER_ID = "local-operator";
 const CHAT_UPSERT_EVENT = "keiko:chat-upsert";
 const CHAT_DELETE_EVENT = "keiko:chat-delete";
@@ -3148,11 +3149,8 @@ function sessionSelectionUnavailable(state: SessionState): boolean {
   return heldSelectionReason(state) !== undefined;
 }
 
-function heldSelectionText(
-  reason: ReturnType<typeof heldSelectionReason>,
-  t: ReturnType<typeof useTranslate>,
-): string {
-  return t(reason === "removed" ? "chat.modelSelectionRemoved" : "chat.modelSelectionUnavailable");
+function heldSelectionError(reason: ReturnType<typeof heldSelectionReason>): string {
+  return reason === "removed" ? MODEL_SELECTION_REMOVED_ERROR : MODEL_SELECTION_HELD_ERROR;
 }
 
 // A removed model stays the open chat's choice, but a new chat cannot start with it: that chat
@@ -5203,9 +5201,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const selectionUnavailable = heldReason !== undefined;
   useSessionSelectionEvidence(state);
   const refuseHeldSelection = useCallback((): void => {
-    setReportedError(heldSelectionText(heldReason, t));
+    setReportedError(heldSelectionError(heldReason));
     reportSessionSelection(sessionStateRef.current, "refused");
-  }, [heldReason, t]);
+  }, [heldReason]);
 
   const { elected: rememberedModelElected } = rememberedSessionSelection(state);
   const creationModelId = newChatModelId(state);
@@ -5244,7 +5242,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     (originalModelChoice: ChatCreationModelChoice | undefined): boolean => {
       if (originalModelChoice === undefined && creationModelMissing) {
         if (heldReason === "unready") refuseHeldSelection();
-        else setReportedError(NO_CONVERSATION_MODEL_MESSAGE);
+        else setReportedError(NO_CONVERSATION_MODEL_ERROR);
         return false;
       }
       // A window can carry a choice from before the latest readiness check. Keep its explicit
@@ -5253,13 +5251,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         originalModelChoice?.kind === "explicit" &&
         state.unreadyConversationModelIds.includes(originalModelChoice.modelId)
       ) {
-        setReportedError(heldSelectionText("unready", t));
+        setReportedError(heldSelectionError("unready"));
         reportSessionSelection(sessionStateRef.current, "refused");
         return false;
       }
       return true;
     },
-    [creationModelMissing, heldReason, refuseHeldSelection, state.unreadyConversationModelIds, t],
+    [creationModelMissing, heldReason, refuseHeldSelection, state.unreadyConversationModelIds],
   );
   const openNewChat = useCallback(
     async (
@@ -5440,7 +5438,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         setState((previous) => ({ ...previous, projects: Array.from(projectPayload.projects) }));
         await openProject(created.project);
         if (state.modelCatalogStatus === "ready" && pickChatModelId(state.models) === undefined)
-          setReportedError(NO_CONVERSATION_MODEL_MESSAGE);
+          setReportedError(NO_CONVERSATION_MODEL_ERROR);
         setSessionNotice(projectResponseWarningMessage(created));
         return created.project;
       } catch (error_) {

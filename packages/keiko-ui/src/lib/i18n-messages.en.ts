@@ -155,6 +155,7 @@ export const EN_MESSAGES = {
   "common.tryAgain": "Try again",
   "common.dismiss": "Dismiss",
   "common.close": "Close",
+  "common.opensInNewTab": "(opens in new tab)",
   "gatewaySetup.loading.title": "Preparing model gateway setup",
   "gatewaySetup.loading.description":
     "Loading the local setup controls. No provider request has been started.",
@@ -351,10 +352,7 @@ export const EN_MESSAGES = {
   "command.toggleTheme": "Toggle light / dark theme",
   "command.undoLabelled": "Undo: {label}",
 
-  "chat.modelSelectionRemoved":
-    "The model chosen for this chat is no longer available. Choose another model to continue.",
-  "chat.modelSelectionUnavailable":
-    "The selected model is temporarily unavailable. Choose another available model or wait for it to recover.",
+  "chat.error.openModels": "Open model settings",
   "chat.error.modelNotReady.action": "Open model verification",
   "chat.error.group.retry.message": "That did not go through just now. This is usually temporary.",
   // Editor-agent surface messages live in the lazy `editor-agent-i18n.ts` namespace so opening the
@@ -575,7 +573,7 @@ export const EN_MESSAGES = {
   "attachment.notice.noTextLayer":
     '"{name}" holds no readable text (a scan or a picture, for example) — your message will be sent without it. Attach the picture as an image to a model that takes images.',
   "attachment.notice.protectedDocument":
-    '"{name}" is password-protected — your message will be sent without it. Remove the protection and attach it again.',
+    '"{name}" is protected (password or certificate) or stored in an old Office format — your message will be sent without it. Remove the protection or save it in a current format, and attach it again.',
   "attachment.notice.oversizedDocument":
     '"{name}" is too large when unpacked — your message will be sent without it. Split the document into smaller files and attach those.',
   "attachment.notice.imageUndeliverable":

@@ -21,12 +21,19 @@ import { TextField } from "./TextField";
 
 const GITHUB_COM = "https://github.com";
 
+/** What GitHub or Keiko answered, a refusal, or no answer: only then is the outcome unknown. */
+export type GitHubSaveFailure = GitHubConnectionFailure | "refused" | "unanswered";
+
+export function githubSaveFailure(error: unknown): GitHubSaveFailure {
+  return error instanceof ApiError ? "refused" : "unanswered";
+}
+
 export interface NewGitHubConnection {
   readonly baseUrl: string;
   readonly token: string;
   readonly busy: boolean;
   readonly ready: boolean;
-  readonly problem: GitHubConnectionFailure | "request" | undefined;
+  readonly problem: GitHubSaveFailure | undefined;
   readonly setBaseUrl: (value: string) => void;
   readonly setToken: (value: string) => void;
   readonly connect: () => void;
@@ -107,7 +114,7 @@ export function useNewGitHubConnection(
       })
       .catch((error: unknown) => {
         recordFailure(error);
-        setProblem("request");
+        setProblem(githubSaveFailure(error));
       })
       .finally(() => {
         locked.current = false;

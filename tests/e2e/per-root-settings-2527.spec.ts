@@ -5,6 +5,7 @@ import { validateWorkspaceManifest } from "@oscharko-dev/keiko-contracts/runtime
 
 import { cleanupEditorWorkspaces, createEditorWorkspace } from "./support/editorWorkspace.js";
 import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
+import { chooseKeikoOption } from "./support/keiko-select.js";
 
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 const SETTINGS_WINDOW = '.window[data-window-id="issue-2527-settings"]';
@@ -186,8 +187,8 @@ async function verifyActiveRootSettingsPanel(page: Page): Promise<void> {
   await window.getByRole("button", { name: "Editor" }).click();
   await expect(window.getByRole("spinbutton", { name: "Font size" })).toHaveValue("18");
   await expect(window.getByText("Source: root").first()).toBeVisible();
-  await window.getByRole("combobox", { name: "Scope" }).selectOption("root");
-  await expect(window.getByRole("combobox", { name: "Scope" })).toHaveValue("root");
+  await chooseKeikoOption(window.getByRole("combobox", { name: "Scope" }), "Root");
+  await expect(window.getByRole("combobox", { name: "Scope" })).toHaveText("Root");
 }
 
 test.afterEach(() => {

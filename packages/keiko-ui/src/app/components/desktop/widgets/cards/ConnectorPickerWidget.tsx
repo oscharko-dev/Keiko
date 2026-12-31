@@ -18,6 +18,7 @@ import {
   listAtlassianConnectors,
   type AtlassianConnectorMetadata,
 } from "@/lib/atlassian-connectors-api";
+import { Icons } from "../../Icons";
 import { useGitHubPodsCatalog } from "../../useGitHubPodChoices";
 import { useConnectorRefresh } from "../../useConnectorRefresh";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
@@ -47,6 +48,8 @@ import KeikoSelect from "../../KeikoSelect";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import { isReadyCapsule, isReadyCapsuleSet, useKnowledgeCatalog } from "../../knowledge-catalog";
 import { codedMessage } from "@/lib/browser-session-wait";
+
+const CheckIcon = Icons.check;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -237,7 +240,7 @@ function SelectedBadge({
   return (
     <>
       <div className="connector-picker-selected" role="status" aria-live="polite">
-        <span aria-hidden="true">●</span>
+        <CheckIcon size={14} />
         <span>{label}</span>
         {guidance !== undefined && guidanceText !== undefined ? (
           <span className="connector-picker-guidance" data-tone={guidance.tone}>

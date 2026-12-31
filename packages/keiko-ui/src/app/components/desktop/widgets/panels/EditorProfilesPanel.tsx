@@ -17,6 +17,10 @@ import type { EditorSettingsView } from "../cards/useEditorSettings";
 import { useSettingsTranslate as useTranslate, type I18nTranslate } from "./settings-i18n";
 import { EditorProfilePortability } from "./EditorProfilePortability";
 
+import { Button } from "../shared/Button";
+import { SelectField } from "../shared/SelectField";
+import { StatusLabel } from "../shared/StatusLabel";
+import { SettingsIssue } from "./SettingsIssue";
 import styles from "./EditorSettingsPanel.module.css";
 
 export function EditorProfilesPanel({
@@ -67,40 +71,19 @@ export function EditorProfilesPanel({
         })}
       </output>
       {snapshot?.storeState === "unavailable" ? (
-        <div className={styles.alert} role="alert">
-          {t("settings.profiles.unavailable")}
-        </div>
+        <SettingsIssue title={t("settings.profiles.unavailable")} />
       ) : null}
       <div className={styles.toolbar}>
-        <label className={styles.field}>
-          {t("settings.profiles.profile")}
-          <select
-            className={styles.select}
-            value={selectedRef}
-            disabled={view.mutating || snapshot === undefined}
-            onChange={(event) => {
-              const next = snapshot?.profiles.find(
-                (profile) => profile.profileRef === event.target.value,
-              );
-              if (next === undefined) return;
-              setChosenRef(next.profileRef);
-            }}
-          >
-            {profileOptions.length === 0 ? (
-              // No profile is loaded yet (snapshot === undefined, or an empty list): a
-              // populated `value={selectedRef}` with zero <option> elements is an invalid
-              // controlled-select state. This disabled placeholder keeps `value` matching a
-              // real option until the real list arrives.
-              <option value={selectedRef} disabled />
-            ) : (
-              profileOptions.map((profile) => (
-                <option key={profile.profileRef} value={profile.profileRef}>
-                  {profile.displayName}
-                </option>
-              ))
-            )}
-          </select>
-        </label>
+        <SelectField
+          label={t("settings.profiles.profile")}
+          value={selectedRef}
+          disabled={view.mutating || snapshot === undefined}
+          options={profileOptions.map((profile) => ({
+            value: profile.profileRef,
+            label: profile.displayName,
+          }))}
+          onChange={setChosenRef}
+        />
         <label className={styles.field}>
           {t("settings.profiles.name")}
           <input
@@ -116,8 +99,8 @@ export function EditorProfilesPanel({
           />
         </label>
         {showNameError && !nameValidity.ok ? (
-          <div className={styles.alert} role="alert" id={nameErrorId}>
-            {profileNameErrorMessage(nameValidity.reason, t)}
+          <div role="alert" id={nameErrorId}>
+            <StatusLabel tone="warn">{profileNameErrorMessage(nameValidity.reason, t)}</StatusLabel>
           </div>
         ) : null}
         <ProfileActions
@@ -217,64 +200,52 @@ function ProfileActions({
 }): ReactNode {
   return (
     <div className={styles.profileActions}>
-      <button
-        type="button"
-        className={styles.button}
+      <Button
         disabled={disabled || !validName}
         onClick={() => void view.createProfile(displayName)}
       >
         {t("settings.profiles.create")}
-      </button>
-      <button
-        type="button"
-        className={styles.button}
+      </Button>
+      <Button
         disabled={disabled || !validName || selected?.builtIn !== false}
         onClick={() => {
           if (selected !== undefined) void view.renameProfile(selected.profileRef, displayName);
         }}
       >
         {t("settings.profiles.rename")}
-      </button>
-      <button
-        type="button"
-        className={styles.button}
+      </Button>
+      <Button
         disabled={disabled || !validName || selected === undefined}
         onClick={() => {
           if (selected !== undefined) void view.duplicateProfile(selected.profileRef, displayName);
         }}
       >
         {t("settings.profiles.duplicate")}
-      </button>
-      <button
-        type="button"
-        className={styles.button}
+      </Button>
+      <Button
         disabled={disabled || selected === undefined || activeRef === selected.profileRef}
         onClick={() => {
           if (selected !== undefined) void view.switchProfile(selected.profileRef);
         }}
       >
         {t("settings.profiles.switch")}
-      </button>
-      <button
-        type="button"
-        className={styles.button}
+      </Button>
+      <Button
         disabled={disabled || selected?.builtIn !== false}
         onClick={() => {
           if (selected !== undefined) void view.resetProfile(selected.profileRef);
         }}
       >
         {t("settings.profiles.reset")}
-      </button>
-      <button
-        type="button"
-        className={styles.button}
+      </Button>
+      <Button
         disabled={disabled || selected?.builtIn !== false}
         onClick={() => {
           if (selected !== undefined) void view.deleteProfile(selected.profileRef);
         }}
       >
         {t("settings.profiles.delete")}
-      </button>
+      </Button>
     </div>
   );
 }

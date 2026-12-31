@@ -57,6 +57,7 @@ import { EDITOR_M7_SNIPPET_COLLECTION_VERSION } from "@oscharko-dev/keiko-contra
 import { EDITOR_HOT_EXIT_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/editor-hot-exit";
 import { resolveEditorM11Settings } from "@oscharko-dev/keiko-contracts/runtime/editor-m11-settings";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
+import { loadOptionalWidgetMessages, translateOptionalWidget } from "@/lib/optional-widget-i18n";
 import type { EditorSurfaceProps } from "./EditorSurface";
 import type { EditorDiffSurfaceProps } from "./EditorDiffSurface";
 import EditorRuntimeWidget from "./EditorRuntimeWidget";
@@ -3204,8 +3205,57 @@ describe("EditorWidget language intelligence (Issue #1201 / #2104)", () => {
       act(() => {
         diffSurface.props?.onApply?.();
       });
-      await screen.findByText(/changed since the rename was computed/u);
+      await screen.findByText(/changed after the rename was prepared/u);
       expect(surface.props?.buffer.content.text).toBe("const value = 1;\n");
+    } finally {
+      window.prompt = originalPrompt;
+    }
+  });
+
+  it("names a file of the rename that changed on disk in the language of the interface", async () => {
+    await Promise.all([loadLocaleMessages("de"), loadOptionalWidgetMessages("de")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const originalPrompt = window.prompt;
+    window.prompt = vi.fn(() => "renamed");
+    vi.mocked(fetchFilesContent).mockResolvedValue(fileResponse());
+    const range = { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } };
+    vi.mocked(requestEditorRenamePrepare).mockResolvedValueOnce({ range, placeholder: "value" });
+    vi.mocked(requestEditorRenameApply).mockResolvedValueOnce({
+      schemaVersion: "1",
+      files: [
+        {
+          path: "src/other.ts",
+          expectedContentHash: "b".repeat(64),
+          edits: [{ range, newText: "renamed" }],
+        },
+      ],
+      truncated: false,
+      filesTruncated: false,
+      returnedFileCount: 1,
+      totalFileCount: 1,
+      returnedEditCount: 1,
+      totalEditCount: 1,
+      unreadableFileCount: 0,
+    });
+    try {
+      render(
+        <I18nProvider>
+          <EditorRuntimeWidget root="/repo" file="src/app.ts" />
+        </I18nProvider>,
+      );
+      await screen.findByTestId("editor-surface");
+      act(() => {
+        surface.props?.onCursorChange?.({ line: 0, column: 6 });
+      });
+      await act(async () => {
+        surface.props?.onRenameSymbol?.();
+        await Promise.resolve();
+      });
+      const changed = translateOptionalWidget("de", "editor.rename.changed", {
+        file: "src/other.ts",
+      });
+      await screen.findByText(changed, { exact: false });
+      expect(window.prompt).toHaveBeenCalledWith("Symbol umbenennen", "value");
     } finally {
       window.prompt = originalPrompt;
     }

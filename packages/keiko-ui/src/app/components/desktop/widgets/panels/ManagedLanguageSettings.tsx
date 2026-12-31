@@ -13,6 +13,10 @@ import type {
 import type { ManagedLspConfigurationSummary, ManagedLspSettingsAction } from "@/lib/api";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 
+import { Button } from "../shared/Button";
+import { SelectField } from "../shared/SelectField";
+import { StatusLabel, type StatusTone } from "../shared/StatusLabel";
+import { SettingsIssue } from "./SettingsIssue";
 import styles from "./ManagedLanguageSettings.module.css";
 import { managedLanguageTranslate, type ManagedLanguageTranslate } from "./managed-language-i18n";
 import { useManagedLanguageSettings } from "./useManagedLanguageSettings";
@@ -21,6 +25,12 @@ import { useWorkspaceTrust } from "../../workspace-trust/useWorkspaceTrust";
 import { WorkspaceTrustBanner } from "../../workspace-trust/WorkspaceTrustSurfaces";
 
 const MAX_CAPABILITIES = 12;
+const TYPE_CHECKING_MODES = ["basic", "standard", "strict"] as const;
+const TYPE_CHECKING_LABELS = {
+  basic: "typeCheckingBasic",
+  standard: "typeCheckingStandard",
+  strict: "typeCheckingStrict",
+} as const;
 const JAVA_LANGUAGE_LEVELS = ["8", "11", "17", "21", "25"] as const;
 
 interface Confirmation {
@@ -139,18 +149,14 @@ export function ManagedLanguageSettings({
         <output className={styles.empty}>{t("loading")}</output>
       ) : null}
       {view.issue !== undefined ? (
-        <div className={styles.alert} role="alert">
-          <span>{view.issue === "conflict" ? t("conflict") : issueCopy(view.issue, t)}</span>
-          <button
-            type="button"
-            className={styles.button}
-            onClick={() => {
-              void (view.pendingIntent === undefined ? view.refresh() : view.retryIntent());
-            }}
-          >
-            {view.pendingIntent === undefined ? t("retry") : t("retryIntent")}
-          </button>
-        </div>
+        <SettingsIssue
+          waitsOnPerson={view.issue === "conflict"}
+          title={view.issue === "conflict" ? t("conflict") : issueCopy(view.issue, t)}
+          retryLabel={view.pendingIntent === undefined ? t("retry") : t("retryIntent")}
+          onRetry={() => {
+            void (view.pendingIntent === undefined ? view.refresh() : view.retryIntent());
+          }}
+        />
       ) : null}
       {view.data !== undefined ? (
         <div className={styles.list}>
@@ -228,21 +234,12 @@ export function ManagedLanguageSettings({
               {t("confirmBody", { action: actionLabel(confirmation.action, t) })}
             </p>
             <div className={styles.dialogActions}>
-              <button
-                ref={cancelRef}
-                type="button"
-                className={styles.button}
-                onClick={closeConfirmation}
-              >
+              <Button ref={cancelRef} onClick={closeConfirmation}>
                 {t("cancel")}
-              </button>
-              <button
-                type="button"
-                className={`${styles.button} ${styles.danger}`}
-                onClick={confirmAction}
-              >
+              </Button>
+              <Button variant="danger" onClick={confirmAction}>
                 {t("confirm", { action: actionLabel(confirmation.action, t) })}
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -297,10 +294,9 @@ function LanguageCard(props: LanguageCardProps): ReactNode {
           </div>
           <div className={styles.reason}>{reasonLabel(status.reasonCode, t)}</div>
         </div>
-        <output className={styles.state} data-state={status.state}>
-          <span aria-hidden="true">{stateIcon(status.state)}</span>
+        <StatusLabel as="output" state={status.state} tone={STATE_TONE[status.state]}>
           {stateLabel(status.state, t)}
-        </output>
+        </StatusLabel>
       </div>
       {guidance(status.state, status.reasonCode, t)}
       <div className={styles.details}>
@@ -327,16 +323,15 @@ function LanguageCard(props: LanguageCardProps): ReactNode {
       <div className={styles.actions}>
         {actionsFor(status.state, status.reasonCode, configuration?.workspaceActivation).map(
           (action) => (
-            <button
-              type="button"
+            <Button
               key={action}
-              className={`${styles.button} ${action === "activate" ? styles.primary : ""}`}
+              variant={action === "activate" ? "accent" : "default"}
               disabled={disabled}
               aria-label={actionAria(action, language, t)}
               onClick={(event) => onAction(status.language, action, event.currentTarget)}
             >
               {actionLabel(action, t)}
-            </button>
+            </Button>
           ),
         )}
       </div>
@@ -449,7 +444,7 @@ function runtimeSettingsSummary(
 ): string {
   if (configuration.language === "python") {
     return t("pythonSettings", {
-      mode: configuration.settings.typeCheckingMode,
+      mode: t(TYPE_CHECKING_LABELS[configuration.settings.typeCheckingMode]),
       count: configuration.settings.extraPaths.length,
       interpreter: configuration.settings.interpreter.runtimeId,
       venv: configuration.settings.venv?.runtimeId ?? t("valueDefault"),
@@ -553,13 +548,13 @@ function RuntimeSettingsEditor({
         </div>
       ) : null}
       <div className={styles.actions}>
-        <button
+        <Button
           type="submit"
-          className={`${styles.button} ${styles.primary}`}
+          variant="primary"
           disabled={disabled || !submittable || error.length > 0}
         >
           {t("saveSettings")}
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -572,23 +567,15 @@ function runtimeDraftControl(
 ): ReactNode {
   if (draft.language === "python") {
     return (
-      <label className={styles.field}>
-        {t("editTypeChecking")}
-        <select
-          className={styles.input}
-          value={draft.typeCheckingMode}
-          onChange={(event) =>
-            update({
-              language: "python",
-              typeCheckingMode: event.target.value as "basic" | "standard" | "strict",
-            })
-          }
-        >
-          <option value="basic">basic</option>
-          <option value="standard">standard</option>
-          <option value="strict">strict</option>
-        </select>
-      </label>
+      <SelectField
+        label={t("editTypeChecking")}
+        value={draft.typeCheckingMode}
+        options={TYPE_CHECKING_MODES.map((mode) => ({
+          value: mode,
+          label: t(TYPE_CHECKING_LABELS[mode]),
+        }))}
+        onChange={(typeCheckingMode) => update({ language: "python", typeCheckingMode })}
+      />
     );
   }
   if (draft.language === "go") {
@@ -607,9 +594,9 @@ function runtimeDraftControl(
     return selectDraft(
       "editDialect",
       draft.dialect,
-      ["posix", "bash"],
-      (value) => {
-        update({ language: "shell", dialect: value as "posix" | "bash" });
+      ["posix", "bash"] as const,
+      (dialect) => {
+        update({ language: "shell", dialect });
       },
       t,
     );
@@ -666,20 +653,12 @@ function selectDraft<T extends string>(
   t: ManagedLanguageTranslate,
 ): ReactNode {
   return (
-    <label className={styles.field}>
-      {t(label)}
-      <select
-        className={styles.input}
-        value={value}
-        onChange={(event) => onChange(event.target.value as T)}
-      >
-        {values.map((option) => (
-          <option value={option} key={option}>
-            {option}
-          </option>
-        ))}
-      </select>
-    </label>
+    <SelectField
+      label={t(label)}
+      value={value}
+      options={values.map((option) => ({ value: option, label: option }))}
+      onChange={onChange}
+    />
   );
 }
 
@@ -829,13 +808,18 @@ function actionLabel(action: ManagedLspSettingsAction, t: ManagedLanguageTransla
   return t("actionReset");
 }
 
-function stateIcon(state: ManagedLspEffectiveState): string {
-  if (state === "active" || state === "available") return "✓";
-  if (state === "starting") return "…";
-  if (state === "degraded" || state === "restartRequired") return "!";
-  if (state === "unhealthy" || state === "disabledByPolicy") return "×";
-  return "○";
-}
+/** design-system/messages.html#mapping: a policy is by design, never a failure. */
+const STATE_TONE: Readonly<Record<ManagedLspEffectiveState, StatusTone>> = {
+  active: "ok",
+  available: "ok",
+  starting: "busy",
+  degraded: "warn",
+  restartRequired: "warn",
+  unhealthy: "danger",
+  disabledByPolicy: "info",
+  disabled: "neutral",
+  notProvisioned: "neutral",
+};
 
 function stateLabel(state: ManagedLspEffectiveState, t: ManagedLanguageTranslate): string {
   const keys: Readonly<Record<ManagedLspEffectiveState, Parameters<typeof t>[0]>> = {

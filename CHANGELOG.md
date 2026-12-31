@@ -29,6 +29,15 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: Comments you write on changed lines are saved with the task. They are still there after a reload, a restart, the task's next run or a look at another task, and Keiko tells you when those lines may have changed. #5012
 - Updates and installation: When Keiko starts and has to update a long history, it now waits while that work goes on, and says so. Before, the start gave up and began again each time. #5048
 - Files: Keiko now shows the icon of a file’s type in more places, for example in the sources of an answer, Git diffs, Knowledge Pods and Workbench steps. #5012
+- Chat: When no model is set up or the chosen model can’t answer, Keiko shows a calm hint in your language with a button to the model settings, instead of a red error in English. #4867
+- Settings: Functions that a policy switches off no longer look like an error under Languages, Debugging and Editor. #4867
+- Editor: The entries of the “More file actions” menu have the size and spacing of every other menu again. #4867
+- Desktop: The command palette opens in the middle of the window instead of at its left edge. #4867
+- Desktop: Many symbols that were typed characters are now icons and look the same on every computer. #4867
+- Editor: Messages about a file that changed on disk, a rename or a replace now appear in German when you use Keiko in German. #4867
+- Chat: The question for more context now appears in English when you use Keiko in English. #4867
+- Chat: For a protected document Keiko now also names the other possible causes, a certificate or an old Office format. #4867
+- GitHub Pod: When the answer to saving is lost, Keiko says that the result is unknown instead of claiming that saving failed. #4867
 
 ## 1.15.0
 

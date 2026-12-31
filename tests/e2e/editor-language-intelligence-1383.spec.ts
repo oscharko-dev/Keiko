@@ -365,7 +365,7 @@ async function assertDiagnosticsAndHover(page: Page, workspace: Locator): Promis
       timeout: 60_000,
     })
     .toBeGreaterThan(0);
-  await expect(statusField(workspace, "problems")).toHaveText("1 ⚠ 511");
+  await expect(statusField(workspace, "problems")).toHaveText("1 error, 511 warnings");
   await expect(statusField(workspace, "problems")).toHaveAttribute(
     "aria-label",
     "Problems: 1 error, 511 warnings",

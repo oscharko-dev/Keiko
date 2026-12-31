@@ -18,7 +18,7 @@ export function statusRunAction(
 const CloseIcon = Icons.close;
 
 function focusBar(from: HTMLElement): void {
-  from.closest<HTMLElement>('[role="group"]')?.focus();
+  from.closest("fieldset")?.focus();
 }
 
 function Dismiss({ onDismiss }: { readonly onDismiss: () => void }): ReactNode {

@@ -30,6 +30,14 @@ const TONE_CLASS: Readonly<Record<EditorStatusTone, string>> = {
   error: "ed-sb-error",
 };
 
+// The browser frames and indents a fieldset; the bar draws its own line on top (`.ed-statusbar`).
+const PLAIN_FIELDSET = {
+  margin: 0,
+  minInlineSize: 0,
+  borderInline: 0,
+  borderBlockEnd: 0,
+} as const;
+
 // An outcome that stays leads the bar with its control; a narrow editor shortens its text only.
 function displayOrder(
   { fields }: EditorStatusBarViewModel,
@@ -41,10 +49,10 @@ function displayOrder(
 
 export function EditorStatusBar({ viewModel, runAction }: EditorStatusBarProps): ReactElement {
   return (
-    <div
+    <fieldset
       className="ed-statusbar"
-      role="group"
-      aria-label="Editor status"
+      style={PLAIN_FIELDSET}
+      aria-label={viewModel.name}
       data-testid="editor-status-bar"
       tabIndex={-1}
     >
@@ -82,6 +90,6 @@ export function EditorStatusBar({ viewModel, runAction }: EditorStatusBarProps):
       >
         {viewModel.alertSummary}
       </span>
-    </div>
+    </fieldset>
   );
 }

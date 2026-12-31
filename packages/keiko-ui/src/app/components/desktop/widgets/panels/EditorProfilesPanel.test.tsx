@@ -1,3 +1,4 @@
+import { chooseKeikoOption } from "@/test-utils/keiko-select";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
@@ -137,9 +138,9 @@ function rerenderPanel(result: ReturnType<typeof render>, currentView: EditorSet
 }
 
 function selectProfile(name: string): void {
-  fireEvent.change(screen.getByLabelText("Profile"), {
-    target: { value: name },
-  });
+  const profile = [DEFAULT_PROFILE, WORK, FOCUS].find((entry) => entry.profileRef === name);
+  if (profile === undefined) throw new Error(`Unknown profile ${name}.`);
+  chooseKeikoOption("Profile", profile.displayName);
 }
 
 // KEIKO-0727: the profiles sub-snapshot is genuinely optional on EditorM11SettingsSnapshot (not
@@ -190,7 +191,7 @@ describe("EditorProfilesPanel", () => {
 
     rerenderPanel(result, view(FOCUS.profileRef));
 
-    expect(screen.getByLabelText("Profile")).toHaveValue(WORK.profileRef);
+    expect(screen.getByLabelText("Profile")).toHaveTextContent(WORK.displayName);
     fireEvent.click(screen.getByRole("button", { name: "Export selected profile" }));
     await waitFor(() => expect(api.export).toHaveBeenCalledWith(WORK.profileRef));
     vi.unstubAllGlobals();
@@ -221,7 +222,7 @@ describe("EditorProfilesPanel", () => {
 
     rerenderPanel(result, view(FOCUS.profileRef, [DEFAULT_PROFILE, FOCUS]));
 
-    expect(screen.getByLabelText("Profile")).toHaveValue(FOCUS.profileRef);
+    expect(screen.getByLabelText("Profile")).toHaveTextContent(FOCUS.displayName);
   });
 
   it.each([" Focus", "Focus ", "Default", "default", "DEFAULT"])(
@@ -273,7 +274,7 @@ describe("EditorProfilesPanel", () => {
 
     rerenderPanel(result, view(FOCUS.profileRef, [DEFAULT_PROFILE, FOCUS]));
 
-    expect(screen.getByLabelText("Profile")).toHaveValue(FOCUS.profileRef);
+    expect(screen.getByLabelText("Profile")).toHaveTextContent(FOCUS.displayName);
     expect(screen.getByLabelText("Profile name")).toHaveValue("Focus");
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     expect(currentView.renameProfile).not.toHaveBeenCalledWith(FOCUS.profileRef, "Deep Work");
@@ -347,21 +348,9 @@ describe("EditorProfilesPanel", () => {
     expect(await screen.findByText("Aktuelles Profil: Standard")).toBeInTheDocument();
   });
 
-  // KEIKO-0727: value={selectedRef} against zero <option> elements (no profiles snapshot loaded
-  // yet) is an invalid controlled-<select> state that both misrenders and logs a React warning.
-  it("does not render an invalid controlled <select> value while the profiles snapshot has not loaded", () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  it("offers no profile to pick while the profiles snapshot has not loaded", () => {
     renderPanel(viewWithoutProfilesSnapshot());
 
-    const select = screen.getByLabelText("Profile");
-    const options = select.querySelectorAll("option");
-    expect(options).toHaveLength(1);
-    expect(options[0]).toBeDisabled();
-    expect(select).toHaveValue(EDITOR_M11_DEFAULT_PROFILE_REF);
-    expect(
-      consoleError.mock.calls.some((call) => String(call[0]).includes("does not match any option")),
-    ).toBe(false);
-
-    consoleError.mockRestore();
+    expect(screen.getByLabelText("Profile")).toBeDisabled();
   });
 });

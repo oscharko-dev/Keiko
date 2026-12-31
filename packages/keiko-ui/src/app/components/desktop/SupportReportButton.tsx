@@ -38,7 +38,10 @@ import {
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { bffRequestErrorKind, isBrowserSessionRequired } from "@/lib/http";
+import { Icons } from "./Icons";
 import styles from "./SupportReportButton.module.css";
+
+const CloseIcon = Icons.close;
 
 const MAX_FULFILLED_REPORTS = 128;
 interface ReadyReport {
@@ -802,7 +805,7 @@ function GlobalReportControls({
         aria-label={t("common.close")}
         onClick={dismiss}
       >
-        ×
+        <CloseIcon size={14} />
       </button>
     </fieldset>
   );
