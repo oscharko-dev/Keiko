@@ -5609,6 +5609,19 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     await findResultText("git-send-notice", "The server refused this push");
   });
 
+  it("does not call a push refused whose answer never arrived", async () => {
+    const client = pushClient({
+      pushPropose: vi.fn<GitClientSeam["pushPropose"]>(async () => ({
+        schemaVersion: "1",
+        status: "failed",
+        actionKind: "push",
+        publishRejectionReason: "no-answer",
+      })),
+    });
+    await confirmPush(await pressPush(client));
+    await findResultText("git-send-notice", "Your commits may already be there.");
+  });
+
   it("gives the focus back after a push that takes longer than the dialog waits", async () => {
     let settle: () => void = () => undefined;
     const answered = new Promise<void>((resolve) => (settle = resolve));

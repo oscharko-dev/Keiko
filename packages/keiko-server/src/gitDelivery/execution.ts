@@ -298,6 +298,7 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
         "certificate-not-trusted",
         "repository-not-found",
         "remote-unavailable",
+        "no-answer",
         "not-mergeable",
         "checks-failing",
         "approvals-missing",

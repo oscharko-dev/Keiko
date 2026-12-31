@@ -1123,6 +1123,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.certificate":
     "This computer does not trust the remote server's certificate. If the company inspects network traffic, this computer must trust its certificate (the system's certificate store or Git's own settings).",
   "chat.git.reason.remoteUnreachable": "The remote could not be reached.",
+  "chat.git.reason.noAnswer":
+    "The server's answer didn't arrive. The commits may already be there. Fetch before you push again.",
   "chat.git.reason.timedOut": "Git took too long, so Keiko stopped.",
   "chat.git.reason.checkoutTimedOut":
     "The checkout took too long, so Keiko stopped it. Some files of the pull request may already be written. Check the Git status before you try again.",
@@ -7329,6 +7331,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.rejection.protectedRef": "the target branch is protected",
   "gitClientWindow.sync.rejection.certificateNotTrusted": "the server's certificate is not trusted",
   "gitClientWindow.sync.rejection.remoteUnavailable": "the remote could not be reached",
+  "gitClientWindow.sync.rejection.noAnswer":
+    "the server's answer didn't arrive. Fetch before you push again",
   "gitClientWindow.sync.rejection.unknown": "the remote rejected the push",
   "gitClientWindow.sync.hint.retry": "Try again.",
   "gitClientWindow.sync.hint.stageChanges": "Stage the changes first.",

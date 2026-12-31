@@ -1181,6 +1181,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.reason.certificate":
     "Dieser Computer vertraut dem Zertifikat des Remote-Servers nicht. Prüft die Firma den Netzwerkverkehr, muss dieser Computer ihrem Zertifikat vertrauen (im Zertifikatsspeicher des Systems oder in den Einstellungen von Git).",
   "chat.git.reason.remoteUnreachable": "Das Remote war nicht erreichbar.",
+  "chat.git.reason.noAnswer":
+    "Die Antwort des Servers fehlt. Die Commits sind vielleicht schon dort. Rufe den Stand ab, bevor du erneut pushst.",
   "chat.git.reason.timedOut": "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
   "chat.git.reason.checkoutTimedOut":
     "Der Checkout hat zu lange gebraucht, deshalb hat Keiko ihn abgebrochen. Einige Dateien des Pull Requests können schon geschrieben sein. Prüfe den Git-Status, bevor du es erneut versuchst.",
@@ -7678,6 +7680,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.rejection.certificateNotTrusted":
     "dem Zertifikat des Servers wird nicht vertraut",
   "gitClientWindow.sync.rejection.remoteUnavailable": "das Remote war nicht erreichbar",
+  "gitClientWindow.sync.rejection.noAnswer":
+    "die Antwort des Servers fehlt. Rufe den Stand ab, bevor du erneut pushst",
   "gitClientWindow.sync.rejection.unknown": "das Remote hat den Push abgelehnt",
   "gitClientWindow.sync.hint.retry": "Versuche es erneut.",
   "gitClientWindow.sync.hint.stageChanges": "Merke die Änderungen zuerst vor.",
