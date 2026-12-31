@@ -1594,6 +1594,8 @@ describe("SettingsPanel tabs (uiux-fix C070/C147)", () => {
     render(<SettingsPanel />);
     const modelsTab = screen.getByRole("button", { name: "Models" });
     expect(modelsTab).toHaveAttribute("aria-pressed", "true");
+    // The module class carries the single active marker (SettingsTabs.module.css).
+    expect(modelsTab.className).toContain("cmpSettingsTab");
     const generalTab = screen.getByRole("button", { name: "General" });
     expect(generalTab).toHaveAttribute("aria-pressed", "false");
     // The redundant onPointerDown was removed; onClick drives the

@@ -13,6 +13,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Improved
 
+- Settings: The open tab is marked once, by its underline, without a second filled background. #5012
 - Chat and Coding Workbench: The hint for setting up a model is shorter and no longer repeats what its button does. #5012
 - Coding Workbench: The commit result names the checks that passed on what was committed, with their package folders. #4931
 - Coding Workbench: A line under the input says that your unsent task text is kept as a draft, and lets you clear it and undo that. #5012

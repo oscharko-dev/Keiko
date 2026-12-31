@@ -77,6 +77,7 @@ import {
 } from "../../workspace-appearance";
 import { ModelsTabContent } from "./ModelSettingsView";
 import { readinessErrorMessage, readinessResult, type ReadinessRunState } from "./modelReadiness";
+import tabStyles from "./SettingsTabs.module.css";
 
 // The gateway setup dialog is reached only by an explicit gesture (`setupOpen`), exactly like the
 // shell's own gesture-only modals (ADR-0042 D3.6) — a static import here pulled the whole dialog
@@ -939,7 +940,7 @@ export function SettingsPanel({
           <button
             type="button"
             key={id}
-            className="set-tab"
+            className={`set-tab ${tabStyles.cmpSettingsTab ?? ""}`}
             data-on={tab === id}
             // uiux-fix C070: expose the active tab to assistive technology —
             // toggle-button pattern, same as the density buttons in
