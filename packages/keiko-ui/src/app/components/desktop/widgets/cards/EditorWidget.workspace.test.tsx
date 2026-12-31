@@ -1240,7 +1240,7 @@ describe("EditorWidget workspace session", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Fail save src/a.ts" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Save failed. The close action was not applied.",
+      "The file could not be saved, so it stays open.",
     );
     expect(screen.getByRole("dialog", { name: "Unsaved editor changes" })).toBeInTheDocument();
     expect(screen.getByTestId("runtime-file")).toHaveTextContent("src/a.ts");

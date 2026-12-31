@@ -2870,7 +2870,9 @@ function EditorRuntimeWidget({
         return failFormatOnSave(
           error instanceof DOMException && error.name === "AbortError"
             ? optionalT("editor.formatOnSave.timeout")
-            : optionalT("editor.formatOnSave.failed", { reason: errorMessage(error) }),
+            : optionalT("editor.formatOnSave.failed", {
+                reason: errorMessage(error, optionalT("editor.notice.noAnswer")),
+              }),
         );
       } finally {
         window.clearTimeout(timeout);
@@ -2968,7 +2970,9 @@ function EditorRuntimeWidget({
           maxBytes: cached?.maxBytes ?? maxBytes,
           loadState: cached?.loadState ?? { status: "ready" },
           saveStatus: conflict ? "conflict" : "error",
-          saveError: conflict ? undefined : errorMessage(error),
+          saveError: conflict
+            ? undefined
+            : errorMessage(error, optionalT("editor.notice.noAnswer")),
           cursor: cached?.cursor ?? null,
           currentSelection: cached?.currentSelection ?? null,
           diagnosticsSummary: cached?.diagnosticsSummary ?? null,
@@ -2981,12 +2985,12 @@ function EditorRuntimeWidget({
       if (error instanceof ApiError && error.status === 409) {
         setSaveStatus((status) => saveStatusReducer(status, { type: "conflicted" }));
       } else {
-        setSaveError(errorMessage(error));
+        setSaveError(errorMessage(error, optionalT("editor.notice.noAnswer")));
         setSaveStatus((status) => saveStatusReducer(status, { type: "failed" }));
       }
       return false;
     },
-    [fileModel, maxBytes, modifiedAt],
+    [fileModel, maxBytes, modifiedAt, optionalT],
   );
 
   const persist = useCallback(
@@ -4110,9 +4114,9 @@ function EditorRuntimeWidget({
         dispatchExternalChange({ type: "compareOpened" });
       })
       .catch((error: unknown) => {
-        announceToolbarNotice(errorMessage(error));
+        announceToolbarNotice(errorMessage(error, optionalT("editor.notice.noAnswer")));
       });
-  }, [announceToolbarNotice, externalChange, file, root]);
+  }, [announceToolbarNotice, externalChange, file, optionalT, root]);
   const keepExternalLocal = useCallback((): void => {
     setExternalCompareBaseline(null);
     dispatchExternalChange({ type: "keepLocal" });
@@ -4302,9 +4306,7 @@ function EditorRuntimeWidget({
           truncation: renameChangesetTruncation(changeset),
         });
       } catch (error) {
-        announceToolbarNotice(
-          error instanceof Error ? error.message : optionalT("editor.notice.renameFailed"),
-        );
+        announceToolbarNotice(errorMessage(error, optionalT("editor.notice.renameFailed")));
       }
     })();
   }, [

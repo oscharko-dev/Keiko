@@ -6107,7 +6107,7 @@ describe("GitClientWindow — Changes/History tabs", () => {
     expect(getHistory).toHaveBeenNthCalledWith(1, { root: REPO_A.path, limit: 50, skip: 0 });
     expect(getHistory).toHaveBeenNthCalledWith(2, { root: REPO_A.path, limit: 50, skip: 50 });
     expect(screen.getByRole("status", { name: "History pagination status" })).toHaveTextContent(
-      "End of history. 51 commits loaded.",
+      "End of history. Commits loaded: 51.",
     );
     expect(screen.queryByRole("button", { name: "Load more commits" })).not.toBeInTheDocument();
   });
@@ -6227,7 +6227,7 @@ describe("GitClientWindow — Changes/History tabs", () => {
       { correlationId: expect.any(String) },
     );
     expect(screen.getByRole("status", { name: "History pagination status" })).toHaveTextContent(
-      "End of history. 51 commits loaded.",
+      "End of history. Commits loaded: 51.",
     );
   });
 

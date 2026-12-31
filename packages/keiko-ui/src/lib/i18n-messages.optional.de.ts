@@ -4145,6 +4145,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.outline.kind.typeParameter": "Typparameter",
   "editor.notice.renameUnavailable": "Umbenennen ist für diese Datei nicht verfügbar.",
   "editor.notice.renamePlaceCursor": "Setze die Einfügemarke auf ein Symbol, um es umzubenennen.",
+  "editor.notice.noAnswer": "Keiko hat nicht geantwortet. Versuche es noch einmal.",
   "editor.notice.renameFailed": "Umbenennen fehlgeschlagen.",
   "editor.notice.formatUnavailable": "Formatieren ist für diese Datei nicht verfügbar.",
   "editor.notice.saveNoFile": "Es ist keine Datei zum Speichern geöffnet.",
@@ -4678,7 +4679,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.history.loadMore": "Weitere Commits laden",
   "gitClientWindow.history.loadingMore": "Weitere Commits werden geladen…",
   "gitClientWindow.history.retryLoadMore": "Commits erneut laden",
-  "gitClientWindow.history.end": "Ende des Verlaufs. {count} Commits geladen.",
+  "gitClientWindow.history.end": "Ende des Verlaufs. Geladene Commits: {count}.",
   "gitClientWindow.history.limitReached":
     "Die Grenze des begrenzten Verlaufs wurde erreicht. Ältere Commits sind hier nicht verfügbar.",
   "gitClientWindow.history.paginationStatusAria": "Status der Verlaufsseiten",
@@ -7502,9 +7503,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "filesWidget.deleteDialog.titleFolder": "Ordner löschen?",
   "filesWidget.deleteDialog.titleFile": "Datei löschen?",
   "filesWidget.deleteDialog.bodyFolder":
-    '"{name}" wird endgültig gelöscht, einschließlich des gesamten Inhalts. Dies kann nicht rückgängig gemacht werden.',
+    "„{name}“ wird endgültig gelöscht, einschließlich des gesamten Inhalts. Dies kann nicht rückgängig gemacht werden.",
   "filesWidget.deleteDialog.bodyFile":
-    '"{name}" wird endgültig gelöscht. Dies kann nicht rückgängig gemacht werden.',
+    "„{name}“ wird endgültig gelöscht. Dies kann nicht rückgängig gemacht werden.",
   "filesWidget.deleteDialog.deleting": "Lösche…",
   "filesWidget.deleteDialog.delete": "Löschen",
   "filesWidget.deleteDialog.cancel": "Abbrechen",
@@ -8164,6 +8165,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Das Neuladen vom Datenträger ersetzt diesen Puffer durch die gespeicherte Datei und verwirft deine ungespeicherten Editor-Änderungen{location}.",
   "editor.ui.inFile": "in {file}",
   "editor.ui.unsavedTitle": "Ungespeicherte Editor-Änderungen",
+  "editor.ui.closeSaveFailed":
+    "Die Datei konnte nicht gespeichert werden und bleibt deshalb geöffnet.",
   "editor.ui.unsavedHint":
     "Wähle, wie mit diesen Dateien verfahren werden soll, bevor es weitergeht.",
   "editor.ui.saving": "Wird gespeichert...",
