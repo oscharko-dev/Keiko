@@ -1658,9 +1658,10 @@ function reserveMutation(
   command: GitMutationCommand,
   deps: GitDeliveryMutationDeps,
 ): GitDeliveryMutationDeps["reserveCodingCheckoutMutation"] {
-  return command.kind === "commit" || gitCommandMovesCheckoutHead(command)
-    ? deps.reserveCodingCheckoutMutation
-    : undefined;
+  const reserve = deps.reserveCodingCheckoutMutation;
+  if (gitCommandMovesCheckoutHead(command)) return reserve;
+  if (command.kind !== "commit" || reserve === undefined) return undefined;
+  return (root) => reserve(root, { leavesFiles: true });
 }
 
 type RedeemGitDeliveryApproval = () => GitDeliveryApprovalRequirement | undefined;

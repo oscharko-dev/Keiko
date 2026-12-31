@@ -319,6 +319,12 @@ export interface ProductionRuntimeRunRecord {
   held?: boolean;
   /** Whether the run's workspace binding still matches the current workspace (an undo admission). */
   readonly heldAdmission?: (() => boolean) | undefined;
+  /**
+   * Claims the checkout for one undo or restore of the held run, `undefined` while another Git step
+   * holds it: a person may commit while the Undo is offered, and neither may run into the other.
+   */
+  readonly claimHeldCheckout?:
+    ((correlationId: string | undefined) => (() => void) | undefined) | undefined;
   readonly waitForPendingMutations?:
     ((signal: AbortSignal) => Promise<CodingRuntimeMutationIdleOutcome>) | undefined;
   readonly dispose?: (() => void | Promise<void>) | undefined;
@@ -1643,6 +1649,21 @@ const REVERT_RESERVED_REFUSALS = {
   unsupported: "unsupported",
 } as const satisfies Record<ReservedRefusal, CodingRuntimeRevertRefusal>;
 
+async function withHeldCheckout(
+  record: ProductionRuntimeRunRecord,
+  correlationId: string | undefined,
+  revert: () => Promise<CodingRuntimeRevertResult>,
+): Promise<CodingRuntimeRevertResult> {
+  if (record.held !== true || record.claimHeldCheckout === undefined) return revert();
+  const release = record.claimHeldCheckout(correlationId);
+  if (release === undefined) return { ok: false, reason: "write-gate-busy" };
+  try {
+    return await revert();
+  } finally {
+    release();
+  }
+}
+
 function revertRuntimeTask(
   runs: ReadonlyMap<string, ProductionRuntimeRunRecord>,
   request: CodingRuntimeRevertRequest,
@@ -1655,8 +1676,10 @@ function revertRuntimeTask(
     (record): (() => Promise<CodingRuntimeRevertResult>) | undefined => {
       const revertTurn = record.turnPort.revertTurn;
       if (revertTurn === undefined) return undefined;
-      return (): Promise<CodingRuntimeRevertResult> =>
-        revertTurn(request.runId, request.action, request.correlationId, request.includePaths);
+      return () =>
+        withHeldCheckout(record, request.correlationId, () =>
+          revertTurn(request.runId, request.action, request.correlationId, request.includePaths),
+        );
     },
     (reason): CodingRuntimeRevertResult => ({
       ok: false,

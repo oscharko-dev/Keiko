@@ -22,6 +22,8 @@ import type {
   GitMutationLifecycleResult,
   GitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools";
+import type { GitMutationCommand } from "@oscharko-dev/keiko-tools";
+import type { ReserveCodingCheckout } from "../coding-runtime/codingRunAdmission.js";
 import type { NodeGitWorktreeReaderDeps } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { buildRedactor } from "../index.js";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
@@ -347,6 +349,33 @@ describe("executeGovernedMutation — real git through the default seams", () =>
       errorKind: "conflict",
       extra: { reason: "checkout-busy" },
     });
+  });
+
+  it("commits while a finished run only offers its Undo, but moves no files then", async () => {
+    git(["branch", "feature/peer"]);
+    writeFileSync(join(root, "a.txt"), "v2\n", "utf8");
+    git(["add", "a.txt"]);
+    const deps = {
+      env: {},
+      evidenceStore: captureStore().store,
+      redactor: buildRedactor({}),
+      reserveCodingCheckoutMutation: ((_root, use) =>
+        use?.leavesFiles === true ? (): void => undefined : undefined) as ReserveCodingCheckout,
+    };
+    const run = (command: GitMutationCommand): ReturnType<typeof executeGovernedMutation> =>
+      executeGovernedMutation(
+        command,
+        { required: false },
+        workspaceInfo(root),
+        deps,
+        REAL_SEAMS,
+        "c",
+      );
+    const switched = await run({ kind: "branch-switch", branchName: "feature/peer" });
+    expect(switched.outcome).toMatchObject({ status: "blocked", blockReason: "checkout-busy" });
+    const committed = await run({ kind: "commit", message: "feat: v2", allowEmpty: false });
+    expect(committed.outcome.status).toBe("succeeded");
+    expect(git(["log", "-1", "--format=%s"]).trim()).toBe("feat: v2");
   });
 
   it("creates a branch and records evidence", async () => {

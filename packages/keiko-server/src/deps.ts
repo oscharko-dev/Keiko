@@ -6111,9 +6111,12 @@ function codingRuntimeRunGuards(
     boundInstance,
     getInstance: deps.workspaceProvisioning?.getInstance,
   };
-  const matchesCheckout: WorkbenchCheckoutUse = (root, exceptRunId, branch) =>
-    matchingWorkspaceHold(input, { ...checkoutHoldTarget(root, branch, input), exceptRunId }) !==
-    undefined;
+  const matchesCheckout: WorkbenchCheckoutUse = (root, exceptRunId, branch, use) =>
+    matchingWorkspaceHold(input, {
+      ...checkoutHoldTarget(root, branch, input),
+      exceptRunId,
+      leavesFiles: use?.leavesFiles,
+    }) !== undefined;
   return {
     codingHistoryCompletionBlocked: (taskId): boolean => {
       if (services.admission.owner(taskId) !== undefined) return true;
@@ -6208,6 +6211,8 @@ interface WorkspaceHoldTarget {
   readonly liveWorkspaceId?: string | undefined;
   /** A settled run's Undo window holds no workspace against being opened or verified (#3904). */
   readonly ignoreUndoWindow?: boolean | undefined;
+  /** An Undo that is only offered holds nothing against an operation that writes no file. */
+  readonly leavesFiles?: boolean | undefined;
 }
 
 const WORKSPACE_HOLD_PRIORITY = {
@@ -6218,6 +6223,11 @@ const WORKSPACE_HOLD_PRIORITY = {
 
 function isUndoWindow(block: WorkspaceSelectionBlock): boolean {
   return block.undoWindowOpen === true || block.undoWindowClosing === true;
+}
+
+function offeredUndoAllows(target: WorkspaceHoldTarget, block: WorkspaceSelectionBlock): boolean {
+  if (target.ignoreUndoWindow === true) return isUndoWindow(block);
+  return target.leavesFiles === true && block.undoWindowOpen === true;
 }
 
 function exactWorkspaceBlock(
@@ -6253,7 +6263,7 @@ function matchingWorkspaceHold(
   let hold = admissionHold(input.admission, matchesInstance, exceptRunId);
   for (const { record, block } of input.checkoutHolds()) {
     if (record.runId === exceptRunId) continue;
-    if (target.ignoreUndoWindow === true && isUndoWindow(block)) continue;
+    if (offeredUndoAllows(target, block)) continue;
     const instance = input.boundInstance(record);
     const matches = instance === undefined ? matchesUnbound?.(record) : matchesInstance(instance);
     if (matches !== true) continue;
@@ -7580,8 +7590,8 @@ function reserveOutsideCodingRun(
   // An operation outside a run cannot adopt the new HEAD on its behalf, so every owner blocks it.
   return guard === undefined
     ? undefined
-    : (workspaceRoot): ReturnType<ReserveCodingCheckout> =>
-        checkoutReservation({ ...guard, runId: "", workspaceRoot }).reserve();
+    : (workspaceRoot, use): ReturnType<ReserveCodingCheckout> =>
+        checkoutReservation({ ...guard, runId: "", workspaceRoot }).reserve(use);
 }
 
 type BaseUiHandlerDeps = ReturnType<typeof gatewayConfigFields> &

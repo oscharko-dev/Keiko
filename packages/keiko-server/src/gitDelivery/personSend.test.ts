@@ -448,6 +448,15 @@ describe.each(["push", "pr"] as const)("a person's %s is refused", (route) => {
     });
   });
 
+  it("but not while a finished run in the same folder only offers its Undo", async () => {
+    ready(route);
+    fixture.undoOffered = true;
+    expect((await preview(route)).review.refusal).toBeUndefined();
+    expect((await fixture.call(route, "execute", await approved(route))).body).toMatchObject({
+      status: "succeeded",
+    });
+  });
+
   it("when the browser session is another or none", () =>
     expectRefusedAtSend(() => {
       fixture.cookie = "";

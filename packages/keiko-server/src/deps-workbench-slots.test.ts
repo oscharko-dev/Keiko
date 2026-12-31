@@ -714,6 +714,7 @@ interface RetainedRetryUndoState {
   readonly root: string;
   readonly restarted: UiHandlerDeps;
   readonly prior: CodingRunOperations;
+  readonly unrelated: string;
   readonly unrelatedRunId: string;
 }
 
@@ -750,7 +751,15 @@ async function prepareRetainedRetryUndoState(
     expect(control.scheduledWakeHost().blocked()).toBe("undo-window");
   });
   expect(stop).not.toHaveBeenCalled();
-  return { root, restarted, prior, unrelatedRunId: started.snapshot.runId };
+  return { root, restarted, prior, unrelated, unrelatedRunId: started.snapshot.runId };
+}
+
+function expectOnlyCommitsBesideUndo(state: RetainedRetryUndoState): void {
+  const reserve = state.restarted.reserveCodingCheckoutMutation;
+  expect(reserve?.(state.unrelated)).toBeUndefined();
+  const release = reserve?.(state.unrelated, { leavesFiles: true });
+  expect(release).toBeTypeOf("function");
+  release?.();
 }
 
 async function assertRetainedRetrySuccessor(
@@ -769,6 +778,8 @@ async function assertRetainedRetrySuccessor(
   expect(
     state.restarted.workbenchWorkspaceHold?.(heldWorkspace, undefined, { ignoreUndoWindow: true }),
   ).toBeUndefined();
+  // A person commits and pushes a finished run's work now; what changes files waits for the Undo.
+  expectOnlyCommitsBesideUndo(state);
   const result = await state.prior.retry(RETIRED_LOCAL_RUN, {
     requestId: "retry-retained-from-undo",
     taskIntent: "Continue interrupted task",
@@ -1250,6 +1261,7 @@ describe("parallel Coding Workbench slots", () => {
       expect(
         deps.workbenchWorkspaceHold?.(workspaceId, undefined, { ignoreUndoWindow: true }),
       ).toMatchObject({ cause: "run-executing" });
+      expect(deps.reserveCodingCheckoutMutation?.(heldRoot, { leavesFiles: true })).toBeUndefined();
     } finally {
       launch.resolve(undefined);
       await held;

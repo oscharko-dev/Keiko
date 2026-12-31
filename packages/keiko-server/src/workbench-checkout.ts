@@ -15,6 +15,7 @@ import { correlationIdOrUnknown } from "./correlation.js";
 import { getServerLogger } from "./observability/index.js";
 import type {
   CodingCheckoutRelease,
+  CodingCheckoutUse,
   CodingRunAdmission,
   CodingRunBranchCheckout,
 } from "./coding-runtime/codingRunAdmission.js";
@@ -151,6 +152,15 @@ export function claimWorkbenchCheckout(
   return release;
 }
 
+/** The same claim for the Undo of a settled run, which itself is what uses the checkout then. */
+export function claimCheckoutForUndo(
+  repositoryRoot: string,
+  correlationId: string | undefined,
+): (() => void) | undefined {
+  const claim = claimWorkbenchCheckout(repositoryRoot, () => false, correlationId);
+  return claim === "refused" ? undefined : claim;
+}
+
 export interface ProductionCheckoutMutationGuard {
   readonly admission: Pick<CodingRunAdmission, "startingWorkspaceOwner">;
   readonly hasBlockingRun: (workspaceDigest: string, exceptRunId: string) => boolean;
@@ -162,10 +172,10 @@ export interface ProductionTaskBranchCheckout
 /** Resolves the owned checkout and uses the same claim for branch, commit, pull and revert. */
 export function checkoutReservation(checkout: ProductionTaskBranchCheckout): {
   readonly blocked: () => boolean;
-  readonly reserve: () => CodingCheckoutRelease | undefined;
+  readonly reserve: (use?: CodingCheckoutUse) => CodingCheckoutRelease | undefined;
 } {
   const { admission, hasBlockingRun, runId, workspaceRoot } = checkout;
-  const runsThere = (root: string): boolean => {
+  const runsThere = (root: string, use?: CodingCheckoutUse): boolean => {
     const digest = createHash("sha256").update(root, "utf8").digest("hex");
     return (
       admission.startingWorkspaceOwner(
@@ -173,7 +183,7 @@ export function checkoutReservation(checkout: ProductionTaskBranchCheckout): {
         runId,
       ) !== undefined ||
       hasBlockingRun(digest, runId) ||
-      registeredRunsInCheckout(root, runId)
+      registeredRunsInCheckout(root, runId, use)
     );
   };
   return {
@@ -181,10 +191,14 @@ export function checkoutReservation(checkout: ProductionTaskBranchCheckout): {
       const root = canonicalWorkspaceDirectory(workspaceRoot);
       return root === undefined || workbenchCheckoutHeld(root) || runsThere(root);
     },
-    reserve: (): CodingCheckoutRelease | undefined => {
+    reserve: (use): CodingCheckoutRelease | undefined => {
       const root = canonicalWorkspaceDirectory(workspaceRoot);
       if (root === undefined) return undefined;
-      const release = claimWorkbenchCheckout(root, runsThere, runId || undefined);
+      const release = claimWorkbenchCheckout(
+        root,
+        (path) => runsThere(path, use),
+        runId || undefined,
+      );
       return release === "refused" ? undefined : Object.assign(release, { canonicalRoot: root });
     },
   };
@@ -195,6 +209,7 @@ export type WorkbenchCheckoutUse = (
   repositoryRoot: string,
   exceptRunId?: string,
   targetBranch?: string,
+  use?: CodingCheckoutUse,
 ) => boolean;
 
 let registeredCheckoutUse: WorkbenchCheckoutUse | undefined;
@@ -206,8 +221,12 @@ export function registerWorkbenchRunCheckouts(use: WorkbenchCheckoutUse): () => 
   };
 }
 
-export function registeredRunsInCheckout(repositoryRoot: string, ownRunId?: string): boolean {
-  return registeredCheckoutUse?.(repositoryRoot, ownRunId) === true;
+export function registeredRunsInCheckout(
+  repositoryRoot: string,
+  ownRunId?: string,
+  use?: CodingCheckoutUse,
+): boolean {
+  return registeredCheckoutUse?.(repositoryRoot, ownRunId, undefined, use) === true;
 }
 
 /**
@@ -220,7 +239,11 @@ export async function withWorkbenchCheckoutClaim<Result>(
   correlationId: string | undefined,
   change: () => Promise<Result>,
 ): Promise<Result | "refused"> {
-  const claim = claimWorkbenchCheckout(repositoryRoot, registeredRunsInCheckout, correlationId);
+  const claim = claimWorkbenchCheckout(
+    repositoryRoot,
+    (root) => registeredRunsInCheckout(root),
+    correlationId,
+  );
   if (claim === "refused") return "refused";
   try {
     return await change();

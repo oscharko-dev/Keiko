@@ -3609,6 +3609,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   same bounded window without gaining productive authority or becoming successful. Cancelled runs,
   unhealthy runtimes and turns without a usable snapshot still stop as before. This does not add
   durable failed-run retention or interrupted-run restoration (the separate AC1 obligation). While the window is open
+  a person can commit, push and open a pull request in that checkout, in the Git window and in Chat:
+  these write no file of it. Whatever changes its files (a branch switch, a pull) waits for the
+  window to end, and an undo or restore claims the checkout, so it never overlaps such a Git step
+  (`CodingCheckoutUse`). An undo after a commit takes the files back, not the commit. While the
+  window is open
   the coordinator admits undo and restore of the held run, and the counts behind them, under the
   settled snapshot's revision and a one-use request id; the revision advances, the settlement time
   does not. The dispatcher admits them under the current workspace binding
