@@ -129,13 +129,8 @@ function inspect(storage: Journal, name: string): string | undefined {
   const [scratch, digest, owners] = parts;
   const receipt = join(storage.directory, name);
   privateEntry(receipt, false);
-  if (
-    !owners
-      .split("-")
-      .map((owner) => Number(owner))
-      .every(ownerGone)
-  )
-    return undefined;
+  // The first owner is the group leader, so `ownerGone` reads the position as well.
+  if (!owners.split("-").every((owner, index) => ownerGone(Number(owner), index))) return undefined;
   const source = join(storage.parent, scratch);
   const held = join(storage.directory, name + ".held");
   const path = lstatSync(held, { throwIfNoEntry: false }) === undefined ? source : held;
