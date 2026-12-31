@@ -11,7 +11,7 @@ import composerParts from "../../composer/composerParts.module.css";
 import { Button } from "../shared/Button";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 
-/** The line under the input that says the text is a draft, and takes it out or brings it back. */
+/** The line by the input that says the text is a draft, and takes it out or brings it back. */
 export interface ComposerDraftLine {
   /** What "Clear" took out, while "Undo" can still bring it back. */
   readonly cleared: string | undefined;
