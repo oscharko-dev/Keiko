@@ -41,7 +41,11 @@ export function matchEscapes(failed, records) {
     const missed = paths.filter((path) => failed.has(path));
     for (const path of missed) {
       const key = `${pr}:${head}:${path}`;
-      if (!matches.has(key)) matches.set(key, { pr, run, kind, path });
+      // Artifact order is arbitrary, so the stronger attribution wins whatever arrives first.
+      const known = matches.get(key);
+      if (known === undefined || (known.kind !== "confirmed" && kind === "confirmed")) {
+        matches.set(key, { pr, run, kind, path });
+      }
     }
   }
   return [...matches.values()];

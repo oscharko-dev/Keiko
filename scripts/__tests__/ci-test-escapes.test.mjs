@@ -45,6 +45,15 @@ describe("full-run escape attribution", () => {
     expect(matchEscapes(new Set(), [found])).toEqual([]);
   });
 
+  it("labels a head as confirmed whatever order its retained records arrive in", () => {
+    const failed = new Set([skipped]);
+    const candidate = { ...record, kind: "candidate", run: 113 };
+    const confirmed = { ...record, kind: "confirmed" };
+    const expected = [{ pr: 12, path: skipped, run: 114, kind: "confirmed" }];
+    expect(matchEscapes(failed, [candidate, confirmed])).toEqual(expected);
+    expect(matchEscapes(failed, [confirmed, candidate])).toEqual(expected);
+  });
+
   it("confirms a full repeat with the same pull request candidate, base and head", () => {
     const pull = { head: { sha: head }, merged: false };
     const control = { pr: 12, head, tree, base, commit };
