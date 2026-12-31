@@ -6,6 +6,9 @@ import { EvidenceWriteError } from "@oscharko-dev/keiko-evidence";
 import type { GatewayRequest, NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { writeToolCatalogQualificationObservation } from "../../../scripts/lib/tool-catalog-qualification-observation.mjs";
+// runAgentCli loads the server package on demand for the tasks that compact their context. Load it
+// with this file, so that one test's time limit does not also pay for that first load.
+import "@oscharko-dev/keiko-server";
 
 // Replace every filesystem write entry point with a throwing stub. With these mocked, any code path
 // that touched the disk would throw. The run command now writes evidence by DEFAULT, so the tests
