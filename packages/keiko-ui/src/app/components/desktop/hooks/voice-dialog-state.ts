@@ -1,4 +1,4 @@
-import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
+import { translateOptionalWidget, type OptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 // Issue #1559, Epic #1556 — pure, React-free derivation of the single label the dialog-mode UI shows.
 //
 // The chat already owns three orthogonal voice snapshots: the realtime connection phase
@@ -155,22 +155,18 @@ export function deriveVoiceAuraState(inputs: VoiceAuraStateInputs): VoiceAuraSta
   return { active: true, state: "ready", intensity: "low" };
 }
 
-type HeadlineKey = `voiceDialog.status.${VoiceAuraState | VoiceDialogState}`;
-
-function englishHeadline(key: HeadlineKey): string {
-  return OPTIONAL_WIDGET_EN_MESSAGES[key];
-}
+const englishHeadline: OptionalWidgetTranslate = (key) => translateOptionalWidget("en", key);
 
 export function voiceAuraStateHeadline(
   state: VoiceAuraState,
-  t: (key: HeadlineKey) => string = englishHeadline,
+  t: OptionalWidgetTranslate = englishHeadline,
 ): string {
   return t(`voiceDialog.status.${state}`);
 }
 
 export function voiceDialogStateHeadline(
   state: VoiceDialogState,
-  t: (key: HeadlineKey) => string = englishHeadline,
+  t: OptionalWidgetTranslate = englishHeadline,
 ): string {
   return t(`voiceDialog.status.${state}`);
 }

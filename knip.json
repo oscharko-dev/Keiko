@@ -13,6 +13,11 @@
         "scripts/testing/coding-workbench-lab/*.mjs",
         "scripts/testing/windows-run-choice/entry.mjs",
         "scripts/testing/windows-run-choice/matrix.mjs",
+        // Installed-build proof drivers, started by hand on the machine under test.
+        "scripts/testing/installed-stream-overlap{,-proof}.mjs",
+        "scripts/testing/installed-windows/commit-delivery.mjs",
+        "scripts/testing/release-lab/models/installed-readiness.mjs",
+        "scripts/testing/release-lab/verification/{installed,installed-egress,windows-copy}.mjs",
         "scripts/testing/chat-skills-lab/run.mjs",
         "scripts/testing/chat-skills-lab/serve.mjs",
         "scripts/testing/chat-skills-lab/verify-tests.mjs",

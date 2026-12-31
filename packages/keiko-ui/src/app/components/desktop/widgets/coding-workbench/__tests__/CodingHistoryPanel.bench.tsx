@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { bench, expect, vi } from "vitest";
 import type { CodingHistoryTask } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { CodingHistoryPanel } from "./CodingHistoryPanel";
+import { CodingHistoryPanel } from "../CodingHistoryPanel";
 import { fetchCodingHistory } from "@/lib/coding-history-api";
 
 vi.mock("@/lib/coding-history-api", () => ({
