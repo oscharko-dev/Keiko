@@ -33,7 +33,7 @@ export const ETA_MIN_OBSERVED_MS = 2 * 60_000;
 export const ETA_MIN_FRACTION = 0.05;
 export const ETA_MAX_RATE_DEVIATION = 1 / 3;
 /** The recent rate is read over the last minute of readings. */
-export const ETA_RECENT_WINDOW_MS = 60_000;
+const ETA_RECENT_WINDOW_MS = 60_000;
 /** Readings kept per step: ten minutes at one reading every two seconds. */
 const ETA_MAX_READINGS = 300;
 /** Numbers refresh at most every two seconds; closer readings add nothing. */
