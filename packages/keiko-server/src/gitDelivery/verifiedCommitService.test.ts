@@ -1788,6 +1788,23 @@ describe("verified Code-task commit service", () => {
       expect(refused).not.toHaveProperty("failedCheckPackages");
     });
 
+    // The ledger is bounded. Once a check of a kind is dropped, its folder is gone, so naming the
+    // folder of the check that stayed would read as if it were the only red one.
+    it("names no folder for a kind of which one red check was discarded", async () => {
+      service = createVerifiedCommitService({
+        ...options,
+        openFailures: new OpenFailedChecks(1),
+      });
+      for (const packageDir of ["packages/web", "packages/api"])
+        await verify(redReport({ kind: "test" }), { targetOf: () => packageDir, packageDir });
+      await verify(lint());
+
+      const refused = await service.propose("feat: x");
+
+      expect(refused).toMatchObject({ reason: "earlier-check-failed", failedChecks: ["test"] });
+      expect(refused).not.toHaveProperty("failedCheckPackages");
+    });
+
     // A folder name the receipt cannot carry must not cost the person the refusal itself.
     it.each([`packages/${"n".repeat(130)}`, "packages/a\tb"])(
       "refuses for the red check also when its folder cannot be named (%#)",
