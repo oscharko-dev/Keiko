@@ -884,6 +884,31 @@ describe("actionsForStoredTurn", () => {
     expect(seen[0]?.responseFormat?.type).toBe("json_schema");
   });
 
+  it("takes the reasoning effort from the learner model, not from the Chat model", async () => {
+    // FU-1218-14.5: a mixed setup must ask for what the model that answers can do.
+    const base = salienceConfig("salience-small", true);
+    const capability = base.capabilities?.[0];
+    if (capability === undefined) throw new Error("expected a capability");
+    const seen: GatewayRequest[] = [];
+    const deps = makeDeps({
+      memoryVault: makeVault(),
+      env: { KEIKO_MEMORY_SALIENCE_MODEL_ID: "salience-small" },
+      config: { ...base, capabilities: [{ ...capability, reasoningEfforts: ["low"] }] },
+      configPresent: true,
+      modelPortFactory: () => capturingModel(seen, () => ATLAS_FACTS),
+    });
+    await actionsForStoredTurn(
+      deps,
+      { content: USER_TEXT, memory: { enabled: true } },
+      context(),
+      "chat-heavy",
+      "ok",
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.modelId).toBe("salience-small");
+    expect(seen[0]?.reasoningEffort).toBe("low");
+  });
+
   it.each([
     ["json-schema", true],
     ["prompt", false],
