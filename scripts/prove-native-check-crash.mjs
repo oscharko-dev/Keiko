@@ -6,18 +6,26 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join, resolve, dirname } from "node:path";
 import assert from "node:assert/strict";
-// From the checkout root after a targeted server build. Only the server this fixture forks
+// From the checkout after a targeted server build. Only the server this fixture forks
 // receives SIGKILL. Its producer ends itself on a private file handshake or the fail-safe timer.
+// The parent starts the server inside its own temporary folder, and that folder is inherited, so
+// every child names these files itself and none takes a path from the command line.
 const self = fileURLToPath(import.meta.url);
-const base = resolve("packages/keiko-server/dist");
-const { createCodingRuntimeRunStore } = await import(
-  pathToFileURL(join(base, "coding-runtime/codingRuntimeSnapshotStore.js"))
-);
-const { runMigrations } = await import(pathToFileURL(join(base, "store/schema.js")));
-function open(file) {
-  const db = new DatabaseSync(file);
-  runMigrations(db);
-  return [db, createCodingRuntimeRunStore(db).nativeVerification];
+const base = resolve(dirname(self), "../packages/keiko-server/dist");
+const LEDGER = "ledger.sqlite";
+const END = "ledger.sqlite.end";
+const EXIT = "ledger.sqlite.end.exit";
+async function loadStore() {
+  const load = (module) => import(pathToFileURL(join(base, module)));
+  const { createCodingRuntimeRunStore } = await load(
+    "coding-runtime/codingRuntimeSnapshotStore.js",
+  );
+  const { runMigrations } = await load("store/schema.js");
+  return (file) => {
+    const db = new DatabaseSync(file);
+    runMigrations(db);
+    return [db, createCodingRuntimeRunStore(db).nativeVerification];
+  };
 }
 function waitForMarker(file) {
   return new Promise((resolve, reject) => {
@@ -36,30 +44,29 @@ function waitForMarker(file) {
 
 if (process.argv[2] === "producer") {
   process.stdout.write("ready");
-  await waitForMarker(process.argv[3] + ".end");
+  await waitForMarker(END);
   process.stdout.write("done");
 } else if (process.argv[2] === "supervisor") {
-  const child = spawn(process.execPath, [self, "producer", process.argv[3]], {
+  const child = spawn(process.execPath, [self, "producer"], {
     stdio: ["ignore", "inherit", "inherit"],
   });
   await once(child, "spawn");
   child.unref();
-  await waitForMarker(process.argv[3] + ".end.exit");
+  await waitForMarker(EXIT);
 } else if (process.argv[2] === "server") {
-  const [, ledger] = open(process.argv[3]);
+  const open = await loadStore();
+  const [, ledger] = open(LEDGER);
   const nested = process.env.PROOF_TREE === "1";
-  const runtime = spawn(
-    process.execPath,
-    [self, nested ? "supervisor" : "producer", process.argv[3]],
-    { stdio: ["ignore", "inherit", "inherit"] },
-  );
+  const runtime = spawn(process.execPath, [self, nested ? "supervisor" : "producer"], {
+    stdio: ["ignore", "inherit", "inherit"],
+  });
   await once(runtime, "spawn");
   ledger.track("fixture-run", runtime.pid);
   assert.equal(typeof ledger.acquire("folder", "fixture-run"), "function");
   const exited = once(runtime, "exit");
   process.send("committed");
   if (nested) {
-    writeFileSync(process.argv[3] + ".end.exit", "");
+    writeFileSync(EXIT, "");
     await exited;
     process.send("gone");
   }
@@ -69,14 +76,16 @@ if (process.argv[2] === "producer") {
   const dir = mkdtempSync(
     join(resolve(process.env.KEIKO_CRASH_PROOF_DIR ?? dirname(self)), "crash-"),
   );
-  const file = join(dir, "ledger.sqlite");
-  const server = fork(self, ["server", file], {
+  const file = join(dir, LEDGER);
+  const open = await loadStore();
+  const server = fork(self, ["server"], {
+    cwd: dir,
     stdio: ["pipe", "pipe", "inherit", "ipc"],
   });
   const serverExit = once(server, "exit");
   const deadline = setTimeout(() => {
     if (server.exitCode === null && server.signalCode === null) server.kill("SIGKILL");
-    writeFileSync(file + ".end", "");
+    writeFileSync(join(dir, END), "");
     throw new Error("producer or server failed to acknowledge");
   }, 60000);
   const rootGone = new Promise((resolve) =>
@@ -130,16 +139,17 @@ if (process.argv[2] === "producer") {
     }
     assert.equal(observed, "ready");
     probe(true);
-    writeFileSync(file + ".end", "", { flag: "wx" });
+    writeFileSync(join(dir, END), "", { flag: "wx" });
     await treeEnd;
     assert.equal(observed, "readydone");
     probe(false);
     console.log(process.platform, "hard crash, live producer, same-boot release passed");
   } finally {
     if (server.exitCode === null && server.signalCode === null) server.kill("SIGKILL");
-    writeFileSync(file + ".end", "");
+    writeFileSync(join(dir, END), "");
     await treeEnd;
     clearTimeout(deadline);
-    rmSync(dir, { recursive: true, force: true });
+    // Windows keeps a folder while a process that ran in it is still ending.
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
