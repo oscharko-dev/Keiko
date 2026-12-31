@@ -49,6 +49,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Desktop: The command palette opens in the middle of the window instead of at its left edge. #4867
 - Desktop: Many symbols that were typed characters are now icons and look the same on every computer. #4867
 - Editor: Messages about a file that changed on disk, a rename or a replace now appear in German when you use Keiko in German. #4867
+- Files and Editor: Buttons such as Cancel and the one that closes a comparison are no longer cut off when Keiko asks about deleting, closing, reloading or restoring a file. #4867
 - Chat: The question for more context now appears in English when you use Keiko in English. #4867
 - Chat: For a protected document Keiko now also names the other possible causes, a certificate or an old Office format. #4867
 - GitHub Pod: When the answer to saving is lost, Keiko says that the result is unknown instead of claiming that saving failed. #4867

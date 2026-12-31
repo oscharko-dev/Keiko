@@ -62,6 +62,37 @@ function countStandIns(source: string): number {
   return count;
 }
 
+/** Opening tags of icon-sized editor buttons that carry no name, so what they show is words. */
+function countWordsInIconButtons(source: string): number {
+  const file = ts.createSourceFile("surface.tsx", source, ts.ScriptTarget.Latest, true);
+  let count = 0;
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxOpeningElement(node) && node.tagName.getText() === "button") {
+      const attributes = node.attributes.getText();
+      if (/\bed-icon-action\b/u.test(attributes) && !attributes.includes("aria-label")) count += 1;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return count;
+}
+
+describe("icon-sized buttons", () => {
+  // `.ed-icon-action` is a fixed 26px square: a word in it runs out of the button and is cut off.
+  it("hold an icon with a name, never a word", () => {
+    expect(countWordsInIconButtons('<button className="ed-icon-action">Cancel</button>')).toBe(1);
+    expect(
+      countWordsInIconButtons(
+        '<button className="ed-icon-action" aria-label="Close"><X /></button>',
+      ),
+    ).toBe(0);
+    const found = filesEndingIn(".tsx").filter(
+      (name) => countWordsInIconButtons(readFileSync(join(APP, name), "utf8")) > 0,
+    );
+    expect(found).toEqual([]);
+  });
+});
+
 describe("characters that stand in for an icon", () => {
   it("sees text, a literal and both branches of a choice, and leaves words and diff signs alone", () => {
     expect(countStandIns("const a = <i>●</i>;")).toBe(1);

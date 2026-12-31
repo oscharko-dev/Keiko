@@ -3193,7 +3193,7 @@ export function FilesWidget({
             </button>
             <button
               type="button"
-              className="ed-icon-action"
+              className="ed-reload"
               onClick={() => {
                 setConfirmDelete(null);
                 setOpError(null);

@@ -3780,7 +3780,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Dieser Browser ist für die aktuelle Sitzung verbunden. Das Speichern für spätere Verbindungen konnte nicht bestätigt werden.",
   "browserApproval.manage": "Browser-Freigaben",
   "browserApproval.manageDescription":
-    "Gib nur selbst gestartete Anfragen nach Vergleich beider Codes frei. Ein Widerruf beendet auch die zugehörigen aktiven Sitzungen.",
+    "Gib nur Anfragen frei, die du selbst gestartet hast, und vergleiche vorher beide Codes. Ein Widerruf beendet auch die zugehörigen aktiven Sitzungen.",
   "browserApproval.refresh": "Aktualisieren",
   "browserApproval.pendingRequests": "Offene Anfragen",
   "browserApproval.noRequests": "Keine offenen Anfragen.",
@@ -7525,17 +7525,17 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der PDF-Byte-Bereich konnte nicht geladen werden. Öffne das Zitat erneut, um eine neue Vorschau zu erstellen.",
   "pdfCitationPreviewWindow.failure.timedOut.title": "Zeitüberschreitung bei der Vorschau",
   "pdfCitationPreviewWindow.failure.timedOut.message":
-    "Die verifizierte PDF-Vorschau wurde nicht rechtzeitig geladen. Versuche es erneut, um das Dokument erneut anzufordern.",
+    "Die verifizierte PDF-Vorschau wurde nicht rechtzeitig geladen. Versuche es noch einmal, dann lädt Keiko das Dokument neu.",
   "pdfCitationPreviewWindow.failure.changed.title": "Vorschau geändert",
   "pdfCitationPreviewWindow.failure.changedStatus.message":
-    "Die verifizierte PDF-Quelle befindet sich nicht mehr im erwarteten Vorschauzustand. Öffne die Antwort erneut oder lies das Dokument neu ein, bevor du die Vorschau erneut anzeigst.",
+    "Die verifizierte PDF-Quelle befindet sich nicht mehr im erwarteten Vorschauzustand. Öffne die Antwort erneut oder lies das Dokument neu ein. Danach kannst du die Vorschau wieder öffnen.",
   "pdfCitationPreviewWindow.failure.tooLarge.title": "Vorschau zu groß",
   "pdfCitationPreviewWindow.failure.tooLarge.message":
     "Das verifizierte PDF überschreitet die Größenbegrenzung für die passive Vorschau dieses Betrachters.",
   "pdfCitationPreviewWindow.failure.temporarilyUnavailable.title":
     "Vorschau vorübergehend nicht verfügbar",
   "pdfCitationPreviewWindow.failure.temporarilyUnavailable.message":
-    "Keiko konnte das verifizierte PDF nicht sicher lesen. Versuche es erneut, um die Vorschau erneut anzufordern.",
+    "Keiko konnte das verifizierte PDF nicht sicher lesen. Versuche es noch einmal, dann lädt Keiko die Vorschau neu.",
   "pdfCitationPreviewWindow.failure.notReady.title": "Vorschau noch nicht bereit",
   "pdfCitationPreviewWindow.failure.notReady.message":
     "Keiko verifiziert die PDF-Quelle für die passive Vorschau noch. Versuche es in Kürze erneut.",
@@ -7549,7 +7549,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die verifizierte Quelle ist kein PDF mehr und kann im PDF-Betrachter nicht dargestellt werden.",
   "pdfCitationPreviewWindow.failure.generic.title": "Vorschau fehlgeschlagen",
   "pdfCitationPreviewWindow.failure.generic.message":
-    "Keiko konnte die verifizierte PDF-Vorschau nicht laden. Versuche es erneut, um das Dokument erneut anzufordern.",
+    "Keiko konnte die verifizierte PDF-Vorschau nicht laden. Versuche es noch einmal, dann lädt Keiko das Dokument neu.",
   "pdfCitationPreviewWindow.failure.reVerificationRequired.title":
     "Vorschau erfordert erneute Verifizierung",
   "pdfCitationPreviewWindow.failure.reVerificationRequired.message":

@@ -1121,7 +1121,7 @@
   },
   "settings.snippets.description": {
     "en": "Create text blocks for this workspace. The editor offers them while you type.",
-    "de": "Erstelle Textbausteine für diesen Arbeitsbereich. Der Editor schlägt sie beim Tippen vor."
+    "de": "Erstelle Snippets, also Textbausteine, für diesen Arbeitsbereich. Der Editor schlägt sie beim Tippen vor."
   },
   "settings.snippets.noWorkspace": {
     "en": "Open a workspace to manage workspace snippets.",

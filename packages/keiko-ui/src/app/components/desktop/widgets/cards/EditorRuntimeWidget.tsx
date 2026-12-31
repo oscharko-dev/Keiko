@@ -4645,7 +4645,7 @@ function EditorRuntimeWidget({
             >
               {optionalT("editor.ui.reload")}
             </button>
-            <button type="button" className="ed-icon-action" onClick={closeExternalCompare}>
+            <button type="button" className="ed-reload" onClick={closeExternalCompare}>
               {optionalT("editor.ui.closeCompare")}
             </button>
           </div>
@@ -4687,7 +4687,7 @@ function EditorRuntimeWidget({
             <button type="button" className="ed-reload" onClick={discardRecovery}>
               {optionalT("editor.ui.useDisk")}
             </button>
-            <button type="button" className="ed-icon-action" onClick={closeRecoveryCompare}>
+            <button type="button" className="ed-reload" onClick={closeRecoveryCompare}>
               {optionalT("editor.ui.closeCompare")}
             </button>
           </div>
@@ -5278,7 +5278,7 @@ function EditorRuntimeWidget({
           {recoveryDiskChanged ? (
             <button
               type="button"
-              className="ed-icon-action"
+              className="ed-reload"
               onClick={() => {
                 setRecoverySnapshot(null);
                 setRecoveryCompare(false);
@@ -5319,7 +5319,7 @@ function EditorRuntimeWidget({
             <button type="button" className="ed-reload" onClick={confirmReloadDiscard}>
               {optionalT("editor.ui.discardReload")}
             </button>
-            <button type="button" className="ed-icon-action" onClick={cancelReloadDiscard}>
+            <button type="button" className="ed-reload" onClick={cancelReloadDiscard}>
               {optionalT("editor.ui.cancel")}
             </button>
           </div>

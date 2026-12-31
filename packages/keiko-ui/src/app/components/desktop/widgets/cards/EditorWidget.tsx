@@ -394,7 +394,7 @@ function DirtyCloseDialog(props: {
           </button>
           <button
             type="button"
-            className="ed-icon-action"
+            className="ed-reload"
             onClick={props.onCancel}
             disabled={props.pending.saving}
           >
