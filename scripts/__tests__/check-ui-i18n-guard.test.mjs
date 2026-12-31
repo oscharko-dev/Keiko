@@ -287,6 +287,12 @@ test.each([
   '  return state.name ?? "Untitled";',
   '    ? "Speichern"',
   '    : "Verworfen";',
+  'const title = label ?? "Untitled";',
+  'const x = ok ? "Saved" : "No";',
+  '{busy ? "Saving" : "Save"}',
+  '<Button>{done ? t("a.done") : "Retry"}</Button>',
+  'const text = name || "Unknown";',
+  'const verb = remove ? "Delete" : "Keep";',
 ])("recognizes single-word and conditional copy: %s", (line) => {
   expect(hasUserFacingTextLine(line)).toBe(true);
 });
@@ -299,6 +305,15 @@ test.each([
   'return { kind: "Error" };',
   'return state === "Failed";',
   '  : "var(--opacity-disabled, 0.6)";',
+  'const key = isLast ? "Enter" : "Tab";',
+  'return "Escape";',
+  'const next = back ? "ArrowUp" : "ArrowDown";',
+  'headers.set(name ?? "Content-Type", value);',
+  'return "Authorization";',
+  'const font = family || "Inter, sans-serif";',
+  'const kind = { type: "Error" };',
+  'const script = \'const a = ok ? "Saved" : "No";\';',
+  'const x = y; // return ok ? "Saved"',
 ])("leaves a machine value alone: %s", (line) => {
   expect(hasUserFacingTextLine(line)).toBe(false);
 });
