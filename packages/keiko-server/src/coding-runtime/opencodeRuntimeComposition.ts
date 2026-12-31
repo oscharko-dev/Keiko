@@ -6476,6 +6476,22 @@ function carriedExternalApproval(
   return approval;
 }
 
+/** What the model is told when nobody would be asked about a create beside an equal title. */
+export const JIRA_CREATE_ANYWAY_REFUSAL =
+  "Nothing was created. Creating an issue beside an equally titled one needs the user's own approval, and this run writes without asking. Tell the user in plain language which issue Keiko found, with its key, and that they can have it created by switching to Ask for approval and asking again. Do not retry.";
+
+function jiraUnaskedCreateAnywayRefusal(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+): string | undefined {
+  const mutation = run.mcp?.actions.get(request.permission)?.mutation;
+  if (mutation?.serverName !== CODING_JIRA_SERVER_NAME || request.mcpInput === undefined)
+    return undefined;
+  return jsonArguments(request.mcpInput)?.distinctFrom === undefined
+    ? undefined
+    : JIRA_CREATE_ANYWAY_REFUSAL;
+}
+
 /**
  * A managed Jira write the human would be asked about is dry-run first (#4354 L4), so a write that
  * breaks the customer's issue templates ends as the model's refusal and no card is raised for it.
@@ -6669,7 +6685,9 @@ export async function humanDecidedOutcome(
   },
 ): Promise<NativePolicySettlement> {
   const templateRefusal =
-    decision.effect === "ask" ? await jiraTemplateRefusal(run, request, deps) : undefined;
+    decision.effect === "ask"
+      ? await jiraTemplateRefusal(run, request, deps)
+      : jiraUnaskedCreateAnywayRefusal(run, request);
   if (templateRefusal !== undefined)
     return { outcome: "template-refused", refusal: templateRefusal };
   const carried = carriedExternalApproval(run, request, decision);

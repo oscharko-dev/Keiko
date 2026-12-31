@@ -2932,6 +2932,30 @@ describe("normal Chat write approval and durable outcome", () => {
     expect(f.writes()).toBe(1);
   }, 60_000);
 
+  it.each(["approve", "reject"] as const)(
+    "asks before creating beside an equally titled issue even where the mode sends without asking (%s)",
+    async (decision) => {
+      const items = [
+        {
+          ref: "a",
+          projectId: "10000",
+          issueTypeId: "10001",
+          fields: { summary: "Export the report" },
+          distinctFrom: ["SYN-999"],
+        },
+      ];
+      const f = fixture(false, undefined, true, false, () => ({ items }), undefined, true);
+      const pending = send(f, `create-anyway-${decision}`);
+      void pending.catch(() => undefined);
+      const approval = await pendingWriteApproval(f);
+      expect(f.jira.issues).toHaveLength(0);
+      expect(await postWriteDecision(f, approval, decision)).toBe(200);
+      await pending;
+      expect(f.jira.issues).toHaveLength(decision === "approve" ? 1 : 0);
+    },
+    60_000,
+  );
+
   it("shows the exact comment target and text in Ask for approval before the first native write", async () => {
     const f = fixture(true);
     const pending = send(f, "claim-exact-preview");

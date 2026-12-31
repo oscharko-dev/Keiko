@@ -112,6 +112,7 @@ function currentWrite(
   const policy = jiraChatWriteDisposition(identity.operation, current.envelope, {
     reciprocalLink: options.reciprocalLink === true,
     sentBefore: sentBefore(options, context, identity, current.envelope.subject.podId),
+    createsAnyway: options.createsAnyway?.(action) === true,
   });
   const entry = registry.findChatWriteApproval(
     current.envelope.subject,
@@ -272,6 +273,7 @@ async function requestedApproval(
     {
       ...(await withApprovalNames(options, action, reviewed)),
       ...confirmationMarks(options, context, identity, current.envelope.subject.podId),
+      ...(options.createsAnyway?.(action) === true ? { createsAnyway: true as const } : {}),
     },
     new Date(options.now()).toISOString(),
     context.correlationId,

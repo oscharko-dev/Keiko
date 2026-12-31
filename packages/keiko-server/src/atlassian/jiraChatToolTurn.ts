@@ -172,6 +172,7 @@ export type JiraChatTurnReviewPorts = Required<
     | "transitionPreview"
     | "fieldNamesPreview"
     | "draftItemRefs"
+    | "createsAnyway"
     | "holdDraft"
   >
 > &
@@ -279,6 +280,22 @@ function heldOf(
     : { id: draft.id, digest: draft.digest, itemCount: draft.items.length };
 }
 
+/** A `jira.create` or draft item that names equally titled issues to be created beside. */
+function createsAnyway(
+  options: JiraChatTurnOptions,
+  access: JiraChatTurnReviewAccess,
+  action: ReviewAction,
+): boolean {
+  const args = proposedWriteArguments(access, action);
+  if (args === undefined) return false;
+  const draft = chatDraftArguments(options.deps.connectorDraftStore, options.message.chatId, args);
+  if (!draft.ok) return false;
+  if (draft.arguments.distinctFrom !== undefined) return true;
+  return (
+    parseJiraDraft(draft.arguments)?.items.some((item) => item.distinctFrom !== undefined) === true
+  );
+}
+
 /** The same Jira review owners serve a Jira-only turn and a turn with other connected sources. */
 export function createJiraChatTurnReviewPorts(
   options: JiraChatTurnOptions,
@@ -297,6 +314,7 @@ export function createJiraChatTurnReviewPorts(
     transitionPreview: (action) => reviewedTransitionOf(options, access, action),
     fieldNamesPreview: (action) => reviewedFieldNamesOf(options, access, action),
     holdDraft: (action, context) => holdOpenDraft(options, access, action, context),
+    createsAnyway: (action) => createsAnyway(options, access, action),
     draftItemRefs: (action): readonly string[] | undefined => {
       const args = proposedWriteArguments(access, action);
       if (args === undefined || !access.reviewableWrite(action)) return undefined;
@@ -531,7 +549,11 @@ export function jiraSourcePreparationForTurn(
 type JiraTurnBind = ChatToolTurnOptions<JiraChatCatalogContext>["bind"];
 type JiraConsentPorts = Pick<
   JiraChatAdmissionOptions,
-  "requestReadConsent" | "requestWriteConsent" | "reviewableWrite" | "draftItemRefs"
+  | "requestReadConsent"
+  | "requestWriteConsent"
+  | "reviewableWrite"
+  | "draftItemRefs"
+  | "createsAnyway"
 >;
 
 function jiraCatalogBinder(

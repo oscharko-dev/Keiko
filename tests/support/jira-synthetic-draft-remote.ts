@@ -133,7 +133,14 @@ function draftQueryMatcher(jql: string): (issue: StoredIssue) => boolean {
     return (issue) =>
       Array.isArray(issue.fields.labels) && issue.fields.labels.some((label) => labels.has(label));
   const phrase = /summary ~ "\\"(.*)\\""/u.exec(jql)?.[1]?.replace(/\\(["\\])/gu, "$1");
-  if (phrase !== undefined) return (issue) => String(issue.fields.summary).includes(phrase);
+  if (phrase !== undefined) {
+    // Jira matches a phrase on whole words: "Item 1" is not found inside "Item 12".
+    const whole = new RegExp(
+      `(?<![\\p{L}\\p{N}])${phrase.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\p{L}\\p{N}])`,
+      "u",
+    );
+    return (issue) => whole.test(String(issue.fields.summary));
+  }
   // Without quotes Jira's text match finds every word, wherever it stands.
   const words = /summary ~ "([^\\"]+)"$/u.exec(jql)?.[1]?.split(" ") ?? [];
   return (issue) => {

@@ -1745,8 +1745,10 @@ async function sameTitledIssue(
   labelled: boolean,
 ): Promise<JiraDraftReconciliation | undefined> {
   const words = summaryWords(item.fields);
-  const query = searchWords(item.fields);
   const renamed = idsMayBeRenamed(item);
+  // A renamed id stands somewhere in the title, so only its other words can be asked for. Any other
+  // title is asked for as written, which stays narrow however common its words are.
+  const query = renamed ? searchWords(item.fields) : `"${normalizedSummary(item.fields)}"`;
   // Without labels and with stable ids there is nothing a title would add to the identity search.
   if (words === "" || (!renamed && !labelled)) return undefined;
   // A renamed id's title with nothing Jira can be asked for proves no absence: the person settles it.

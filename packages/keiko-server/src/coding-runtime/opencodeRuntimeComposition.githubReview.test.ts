@@ -1,10 +1,15 @@
+import { CODING_JIRA_SERVER_NAME } from "./codingJiraPodBinding.js";
 // #4659: the Coding runtime hands the approval card what GitHub told it about a review thread and
 // hands the person the head-moved counts of a refused review, instead of opaque ids and a bare reason.
 import { gitHubReviewRefusalMessage } from "@oscharko-dev/keiko-connectors/github-provider";
 import { describe, expect, it, vi } from "vitest";
 
 import { CODING_GITHUB_SERVER_NAME } from "./codingGitHubNativeCall.js";
-import { githubWriteAsk, humanDecidedOutcome } from "./opencodeRuntimeComposition.js";
+import {
+  githubWriteAsk,
+  humanDecidedOutcome,
+  JIRA_CREATE_ANYWAY_REFUSAL,
+} from "./opencodeRuntimeComposition.js";
 
 type Ask = Parameters<typeof githubWriteAsk>[0];
 type Run = Parameters<typeof githubWriteAsk>[1];
@@ -147,5 +152,40 @@ describe("a GitHub review write asked of the person", () => {
     expect(gitHubReviewRefusalMessage("pull-request-changed", headDelta)).not.toBe(
       gitHubReviewRefusalMessage("pull-request-changed"),
     );
+  });
+});
+
+describe("a Jira create beside an equally titled issue", () => {
+  const run = {
+    mcp: {
+      actions: new Map([
+        [
+          "jira_create",
+          {
+            risk: "write",
+            remote: true,
+            mutation: { serverName: CODING_JIRA_SERVER_NAME, toolName: "jira.create" },
+          },
+        ],
+      ]),
+    },
+  } as unknown as Run;
+  const unasked = { effect: "allow" } as unknown as Parameters<typeof humanDecidedOutcome>[1];
+  const settle = (mcpInput: Record<string, unknown>): ReturnType<typeof humanDecidedOutcome> =>
+    humanDecidedOutcome(
+      run,
+      unasked,
+      { permission: "jira_create", mcpInput } as unknown as Request,
+      undefined,
+      {} as unknown as Deps,
+      { recheck: () => unasked } as unknown as Parameters<typeof humanDecidedOutcome>[5],
+    );
+
+  it("is refused where the run writes without asking, and only then", async () => {
+    await expect(settle({ distinctFrom: ["SYN-4"] })).resolves.toEqual({
+      outcome: "template-refused",
+      refusal: JIRA_CREATE_ANYWAY_REFUSAL,
+    });
+    await expect(settle({})).resolves.toEqual({ outcome: "allowed" });
   });
 });

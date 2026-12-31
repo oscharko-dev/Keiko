@@ -328,6 +328,8 @@ export interface JiraChatAdmissionOptions {
     signal: AbortSignal,
   ) => Promise<void>;
   readonly reviewableWrite?: (action: JiraChatCatalogAction) => boolean;
+  /** Whether the proposed write creates an issue beside an equally titled one (`distinctFrom`). */
+  readonly createsAnyway?: (action: JiraChatCatalogAction) => boolean;
   /** Item refs of the persisted backlog draft preview; the registry validates a deselection. */
   readonly draftItemRefs?: (action: JiraChatCatalogAction) => readonly string[] | undefined;
   /**
