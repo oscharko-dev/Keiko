@@ -6,6 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SecurityLogEvent } from "@oscharko-dev/keiko-security";
 import { runLifecycleCli } from "./lifecycle.js";
 import type { LaunchFailureReason } from "./launch-failure-note.js";
+import { KEIKO_UI_LAUNCH_ID_ENV } from "./state-paths.js";
+import { uiStartRefusalSentence } from "./ui-start-refusal.js";
+import { beginUiStartupProgress } from "./ui-startup-progress.js";
 
 // #4358: every way `keiko start` can end non-zero records one closed reason for the caller (the
 // portable launch turns it into the launcher's failure note and one activity-log line). Each row of
@@ -309,6 +312,33 @@ describe("every non-zero exit of a start records its closed reason", () => {
     expect(result.err).toContain("Wait a moment and open Keiko again");
     expect(result.err).toContain("UI did not become healthy (process-exited)");
   });
+
+  it.each(["data-folder-in-use", "data-from-newer-version", "update-record-damaged"] as const)(
+    "%s: the UI process refused to start and left its reason",
+    async (reason) => {
+      const root = makeRoot();
+      const child = { pid: 24680, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;
+
+      const result = await start(root, ["--start-timeout", "1"], {
+        spawnFn: (_command, _args, options) => {
+          beginUiStartupProgress(
+            join(root, ".keiko"),
+            options.env?.[KEIKO_UI_LAUNCH_ID_ENV] ?? "",
+          ).refuse(reason);
+          return child;
+        },
+        fetchImpl: () => Promise.reject(new Error("connection refused")),
+        isProcessAlive: () => false,
+        killProcess: vi.fn(),
+      });
+
+      expect(result.code).toBe(1);
+      expect(result.reasons).toEqual([reason]);
+      expect(result.err).toBe(`keiko start: ${uiStartRefusalSentence(reason)}\n`);
+      expect(readdirSync(join(root, ".keiko"))).not.toContain("ui.starting");
+      expect(readdirSync(join(root, ".keiko"))).not.toContain("ui.pid");
+    },
+  );
 
   it("health-timeout: the UI process never answered in time", async () => {
     const child = { pid: 24680, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;

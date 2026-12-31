@@ -422,11 +422,35 @@ typedef struct {
   L"Der installierte Keiko-Starter ist nicht verf\x00fc" L"gbar oder die Installation ist besch\x00e4" L"digt.\r\n\r\n" \
   L"Installiere Keiko mit dem aktuellen Paket neu."
 
+#define KEIKO_FAILURE_DATA_IN_USE_EN \
+  L"Keiko is already running with the same data.\r\n\r\n" \
+  L"Use the Keiko window that is open, or end that Keiko and start again. Nothing was changed."
+#define KEIKO_FAILURE_DATA_IN_USE_DE \
+  L"Keiko l\x00e4" L"uft bereits mit denselben Daten.\r\n\r\n" \
+  L"Benutze das offene Keiko-Fenster oder beende dieses Keiko und starte neu. Es wurde nichts ge\x00e4" L"ndert."
+
+#define KEIKO_FAILURE_DATA_NEWER_EN \
+  L"Your data was last opened with a newer Keiko version, and this older version can't read it.\r\n\r\n" \
+  L"Install the newer version again to continue. Nothing was changed."
+#define KEIKO_FAILURE_DATA_NEWER_DE \
+  L"Deine Daten wurden zuletzt mit einer neueren Keiko-Version ge\x00f6" L"ffnet, und diese \x00e4" L"ltere Version kann sie nicht lesen.\r\n\r\n" \
+  L"Installiere wieder die neuere Version, um weiterzuarbeiten. Es wurde nichts ge\x00e4" L"ndert."
+
+#define KEIKO_FAILURE_UPDATE_RECORD_EN \
+  L"An update was not finished, and its record can't be read. Your chats and settings were not changed.\r\n\r\n" \
+  L"Install the current Keiko version again. If that does not help, contact support."
+#define KEIKO_FAILURE_UPDATE_RECORD_DE \
+  L"Eine Aktualisierung wurde nicht beendet, und ihr Protokoll ist nicht lesbar. Deine Chats und Einstellungen wurden nicht ge\x00e4" L"ndert.\r\n\r\n" \
+  L"Installiere die aktuelle Keiko-Version neu. Hilft das nicht, wende dich an den Support."
+
 static const keiko_failure_text KEIKO_FAILURE_TEXTS[] = {
   {"health-timeout", KEIKO_FAILURE_HEALTH_TIMEOUT_EN, KEIKO_FAILURE_HEALTH_TIMEOUT_DE},
   {"port-in-use", KEIKO_FAILURE_PORT_IN_USE_EN, KEIKO_FAILURE_PORT_IN_USE_DE},
   {"setup-busy", KEIKO_FAILURE_SETUP_BUSY_EN, KEIKO_FAILURE_SETUP_BUSY_DE},
   {"lifecycle-busy", KEIKO_FAILURE_LIFECYCLE_BUSY_EN, KEIKO_FAILURE_LIFECYCLE_BUSY_DE},
+  {"data-folder-in-use", KEIKO_FAILURE_DATA_IN_USE_EN, KEIKO_FAILURE_DATA_IN_USE_DE},
+  {"data-from-newer-version", KEIKO_FAILURE_DATA_NEWER_EN, KEIKO_FAILURE_DATA_NEWER_DE},
+  {"update-record-damaged", KEIKO_FAILURE_UPDATE_RECORD_EN, KEIKO_FAILURE_UPDATE_RECORD_DE},
   {"installed-launcher-unavailable", KEIKO_FAILURE_INSTALLED_LAUNCHER_EN, KEIKO_FAILURE_INSTALLED_LAUNCHER_DE},
 };
 

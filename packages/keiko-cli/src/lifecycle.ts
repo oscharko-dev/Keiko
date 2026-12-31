@@ -130,11 +130,13 @@ import { visibleWindowsHelperSpawnOptions } from "./windows-helper-start.js";
 import { LAUNCH_FAILURE_NOTE_ENV, type LaunchFailureReason } from "./launch-failure-note.js";
 import {
   readUiStartupSign,
+  uiStartupProgressPath,
   UI_STARTUP_PROGRESS_INTERVAL_MS,
   UI_STARTUP_MAX_HORIZON_MS,
   type UiStartupProgressFailureRecorder,
   type UiStartupSign,
 } from "./ui-startup-progress.js";
+import { uiStartRefusalSentence, type UiStartRefusal } from "./ui-start-refusal.js";
 
 type LifecycleCommand = "start" | "stop" | "status" | "restart";
 type SpawnFn = (command: string, args: readonly string[], opts: SpawnOptions) => ChildProcess;
@@ -1656,6 +1658,17 @@ function reportStillStarting(
   return startFailed(deps, "health-timeout");
 }
 
+// A UI process that refused its start has ended, and its last record names the reason.
+function startRefusal(
+  options: LifecycleOptions,
+  deps: Pick<LifecycleRuntimeDeps, "readStartupSign">,
+  launchId: string,
+  startOutcome: EndedStartOutcome,
+): UiStartRefusal | undefined {
+  if (startOutcome !== "process-exited") return undefined;
+  return (deps.readStartupSign ?? readUiStartupSign)(options.stateDir, launchId)?.refused;
+}
+
 async function reportUnhealthyStart(
   options: LifecycleOptions,
   io: CliIo,
@@ -1668,6 +1681,13 @@ async function reportUnhealthyStart(
   // process is confirmed gone. If it survives forced termination, KEEP the pid file so `keiko
   // stop` can still find and finish the orphan (never orphan the port silently).
   const outcome = await terminateAndConfirm(pid, options, deps, undefined, launchId);
+  const refusal = startRefusal(options, deps, launchId, startOutcome);
+  if (refusal !== undefined && outcome.confirmed) {
+    removePidFileIfMatches(pidFile(options), pid, launchId);
+    rmSync(uiStartupProgressPath(options.stateDir), { force: true });
+    io.err(`keiko start: ${uiStartRefusalSentence(refusal)}\n`);
+    return startFailed(deps, refusal);
+  }
   const plain = unhealthyStartSentence(startOutcome);
   if (outcome.confirmed) {
     removePidFileIfMatches(pidFile(options), pid, launchId);

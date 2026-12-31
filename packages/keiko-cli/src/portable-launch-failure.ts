@@ -40,6 +40,9 @@ const PORTABLE_LAUNCH_FAILED_OPERATION = defineActivityLogOperation({
         "spawn-refused",
         "health-timeout",
         "process-exited",
+        "data-folder-in-use",
+        "data-from-newer-version",
+        "update-record-damaged",
         "identity-mismatch",
         "stop-failed",
         "browser-handoff",
@@ -82,11 +85,17 @@ const PORTABLE_LAUNCH_FAILED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const CONFLICT_REASONS: ReadonlySet<LaunchFailureReason> = new Set([
+  "port-in-use",
+  "setup-busy",
+  "identity-mismatch",
+  "data-folder-in-use",
+  "data-from-newer-version",
+]);
+
 function errorKindFor(reason: LaunchFailureReason): ActivityLogErrorKind {
   if (reason === "health-timeout") return "timeout";
-  if (reason === "port-in-use" || reason === "setup-busy" || reason === "identity-mismatch") {
-    return "conflict";
-  }
+  if (CONFLICT_REASONS.has(reason)) return "conflict";
   if (reason === "state-dir" || reason === "state-dir-in-start-folder") return "permission-denied";
   return "unavailable";
 }

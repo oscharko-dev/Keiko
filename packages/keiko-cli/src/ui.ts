@@ -68,6 +68,11 @@ import { currentNodeSupport } from "./node-support.js";
 import { holdLaunchWitness, launchWitnessAddress } from "./ui-launch-witness.js";
 import { beginUiStartupProgress, type UiStartupProgress } from "./ui-startup-progress.js";
 import {
+  uiStartRefusalOf,
+  uiStartRefusalSentence,
+  type UiStartRefusal,
+} from "./ui-start-refusal.js";
+import {
   processExitingActivityLogEvent,
   processFatalActivityLogEvent,
   type ProcessExitReason,
@@ -1192,7 +1197,7 @@ async function buildHandlerDepsOrReport(
       }),
     });
   } catch (error) {
-    if (error instanceof UiStoreError) {
+    if (error instanceof UiStoreError && uiStartRefusalOf(error) === undefined) {
       io.err(uiStoreRefusal(error));
       return 2;
     }
@@ -2187,6 +2192,12 @@ export async function runUiCli(
       io,
       deps,
     );
+  } catch (error) {
+    const refusal = uiStartRefusalOf(error);
+    if (refusal === undefined) throw error;
+    endStartupProgress(refusal);
+    io.err(`keiko ui: ${uiStartRefusalSentence(refusal)}\n`);
+    return 2;
   } finally {
     cspRuntime.dispose();
     endStartupProgress();
@@ -2232,11 +2243,12 @@ function advanceStartupProgress(): void {
   startupProgress?.advance();
 }
 
-function endStartupProgress(): void {
+function endStartupProgress(refusal?: UiStartRefusal): void {
   const progress = startupProgress;
   if (progress === undefined) return;
   startupProgress = undefined;
-  progress.stop();
+  if (refusal === undefined) progress.stop();
+  else progress.refuse(refusal);
   void loadSecurity().then(({ setStoredDataObserver, setWindowsProgramObserver }) => {
     setStoredDataObserver(undefined);
     setWindowsProgramObserver(undefined);

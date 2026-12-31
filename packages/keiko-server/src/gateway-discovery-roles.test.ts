@@ -2061,7 +2061,7 @@ describe("a reranker's credential provenance comes from its durable key", () => 
         reranker: { modelId: "house-reranker", baseUrl: GATEWAY, apiKey: "own-rerank-token" },
       }),
     );
-    depsFor(uiDir, evidenceDir, VAULT_ENV).store.close();
+    await depsFor(uiDir, evidenceDir, VAULT_ENV).dispose?.();
     expect(readFileSync(storagePath, "utf8")).not.toContain("own-rerank-token");
 
     const overridden = depsFor(uiDir, evidenceDir, {
@@ -2074,7 +2074,7 @@ describe("a reranker's credential provenance comes from its durable key", () => 
       overridden,
     );
     expect(result.status).toBe(200);
-    overridden.store.close();
+    await overridden.dispose?.();
 
     const persisted = JSON.parse(readFileSync(storagePath, "utf8")) as {
       reranker?: Record<string, unknown>;
@@ -2085,7 +2085,7 @@ describe("a reranker's credential provenance comes from its durable key", () => 
     const plain = depsFor(uiDir, evidenceDir, VAULT_ENV);
     expect(currentGatewayConfig(plain)?.reranker?.apiKey).toBe("own-rerank-token");
     expect(currentGatewayConfig(plain)?.providers[0]?.apiKey).toBe("gateway-token");
-    plain.store.close();
+    await plain.dispose?.();
   });
 
   it("never marks a reranker that only the running configuration names", async () => {

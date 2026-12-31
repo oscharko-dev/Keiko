@@ -322,6 +322,8 @@ import {
   validateProjectPath,
   type UiStore,
   type WorkspaceManifestRecordRow,
+  holdDataFolder,
+  type DataFolderHold,
 } from "./store/index.js";
 import { createTerminalExecutionManager, type TerminalExecutionManager } from "./terminal.js";
 import { createCommandRunnerManager, type CommandRunnerManager } from "./command-runner.js";
@@ -9351,7 +9353,55 @@ function runStartupSteps(...args: Parameters<typeof restoreRememberedActivations
 
 export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerDeps {
   const bootstrapCorrelationId = newCorrelationId();
-  const { resolvedUiDbPath, runtimeConfigPath } = runtimePathFields(options);
+  const paths = runtimePathFields(options);
+  const hold = holdComposedDataFolder(options, paths.resolvedUiDbPath, bootstrapCorrelationId);
+  if (hold === undefined) return composeUiHandlerDeps(options, paths, bootstrapCorrelationId);
+  try {
+    return releasedAfterDispose(composeUiHandlerDeps(options, paths, bootstrapCorrelationId), hold);
+  } catch (error) {
+    hold.release();
+    throw error;
+  }
+}
+
+// Before anything reads or settles the stored data. An injected store has no data folder of its own.
+function holdComposedDataFolder(
+  options: BuildHandlerDepsOptions,
+  resolvedUiDbPath: string,
+  bootstrapCorrelationId: string,
+): DataFolderHold | undefined {
+  if (options.store !== undefined) return undefined;
+  try {
+    return holdDataFolder(resolvedUiDbPath, processServerLogSinkFor(bootstrapCorrelationId));
+  } catch (error) {
+    emitCompositionDiagnostic(
+      options.diagnostics,
+      "deps.holdDataFolder",
+      DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      error,
+    );
+    throw error;
+  }
+}
+
+function releasedAfterDispose(deps: UiHandlerDeps, hold: DataFolderHold): UiHandlerDeps {
+  const disposeServices = deps.dispose;
+  return Object.assign(deps, {
+    dispose: async (): Promise<UiTeardownReport | undefined> => {
+      try {
+        return (await disposeServices?.()) ?? undefined;
+      } finally {
+        hold.release();
+      }
+    },
+  });
+}
+
+function composeUiHandlerDeps(
+  options: BuildHandlerDepsOptions,
+  { resolvedUiDbPath, runtimeConfigPath }: ReturnType<typeof runtimePathFields>,
+  bootstrapCorrelationId: string,
+): UiHandlerDeps {
   const resolvedEvidenceDir = resolveEvidenceDirAndEnforceRetention(options);
   const gateway = buildInitialGatewayState(
     options,

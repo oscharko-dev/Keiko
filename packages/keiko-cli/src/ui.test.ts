@@ -26,6 +26,7 @@ import {
   type UiCliArgs,
   type UiCliDeps,
 } from "./ui.js";
+import { uiStartRefusalSentence } from "./ui-start-refusal.js";
 import { DEFAULT_UI_PORT, UI_HOST } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import { buildUiHandlerDeps, extractInlineScriptHashes } from "@oscharko-dev/keiko-server";
 import type {
@@ -650,7 +651,7 @@ describe("runUiCli", () => {
   });
 
   it("refuses to listen when pre-listen recovery resolves as recovery-required", async () => {
-    const { io } = captureIo();
+    const { io, err } = captureIo();
     const createServer = vi.fn(() => fakeServer({}));
     const sink = createRecordingSink();
 
@@ -679,7 +680,8 @@ describe("runUiCli", () => {
           createServer,
         },
       ),
-    ).rejects.toThrow("Portable update startup recovery is required before listening.");
+    ).resolves.toBe(2);
+    expect(err).toEqual([`keiko ui: ${uiStartRefusalSentence("update-record-damaged")}\n`]);
     expect(createServer).not.toHaveBeenCalled();
     expect(sink.events.map(({ op }) => op)).toEqual([
       "cli.install-layout.normalized",
