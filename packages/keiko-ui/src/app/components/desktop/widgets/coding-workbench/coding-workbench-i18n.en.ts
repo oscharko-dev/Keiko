@@ -69,7 +69,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.waitsFor.run": "Waits until the current run finishes.",
   "codingWorkbench.schedules.waitsFor.undo":
     "The change was held back while the last request could still be undone. Try again once Undo is no longer offered, for example when the next run starts.",
-  "codingWorkbench.schedules.error": "The schedules could not be read or changed. Try again.",
+  "codingWorkbench.schedules.error":
+    "The scheduled continuations could not be read or changed. Try again.",
   "codingWorkbench.history.scheduled": "Scheduled continuation",
   "codingWorkbench.history.runNote": "Note about a run",
   "codingWorkbench.history.title": "Coding History",
