@@ -183,6 +183,21 @@ for (const state of [null, "running", "paused"] as const) {
   });
 }
 
+test("a long draft of a new task keeps project, location and branch in view @smoke", async ({
+  page,
+}) => {
+  const frame = await openWorkbench(page, null);
+  const draft = frame.getByRole("textbox", { name: "Task instructions" });
+  await draft.fill(Array.from({ length: 30 }, (_, line) => `Line ${String(line)}`).join("\n"));
+  await expect
+    .poll(() => draft.evaluate((node) => node.scrollHeight > node.clientHeight))
+    .toBe(true);
+  for (const chip of await frame.locator("[data-place-open]").getByRole("combobox").all()) {
+    await expect(chip).toBeInViewport({ ratio: 1 });
+  }
+  await expect(draft).toBeInViewport({ ratio: 1 });
+});
+
 test("what leaves the Workbench row stands behind the plus and works there @smoke", async ({
   page,
 }) => {

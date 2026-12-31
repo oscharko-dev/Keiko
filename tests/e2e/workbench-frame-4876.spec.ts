@@ -48,6 +48,15 @@ function waitForLocalBinding(page: Page): ReturnType<Page["waitForResponse"]> {
   );
 }
 
+/** The draft lives on the server and outlives a test, so each test starts from an empty one. */
+function waitForSavedDraft(page: Page): ReturnType<Page["waitForResponse"]> {
+  return page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/"),
+  );
+}
+
 function composerSpacing(input: Locator): Promise<{
   readonly cardPadding: string;
   readonly inputToFooterGap: string;
@@ -93,6 +102,7 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await page.goto("/");
 
   const binding = waitForLocalBinding(page);
+  const savedDraft = waitForSavedDraft(page);
   await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
   expect((await binding).ok()).toBe(true);
 
@@ -106,6 +116,8 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await expect(repo).toContainText(checkout);
   await expect(form.getByRole("combobox", { name: "Choose coding branch" })).toContainText("main");
   await expect(form.getByRole("combobox", { name: "Work in" })).toContainText("Local");
+  await (await savedDraft).finished();
+  await taskInstructions.fill("");
   await expect(repo).toBeInViewport({ ratio: 1 });
   await expect(window.getByText(/The selected checkout could not be opened/u)).toHaveCount(0);
   await repo.click();
@@ -166,6 +178,7 @@ test("keeps the empty Workbench input to one visible line on a narrow window @sm
 
   const launcher = page.getByRole("button", { name: /^(Coding Workbench|Coding-Workbench)$/u });
   const binding = waitForLocalBinding(page);
+  const savedDraft = waitForSavedDraft(page);
   await launcher.press("Enter");
   expect((await binding).ok()).toBe(true);
   // The keyboard launcher brings its new Workbench to the front even if another slot was restored.
@@ -183,6 +196,8 @@ test("keeps the empty Workbench input to one visible line on a narrow window @sm
   await expect(repository).toBeFocused();
 
   const input = window.getByRole("textbox", { name: "Aufgabenanweisungen" });
+  await (await savedDraft).finished();
+  await input.fill("");
   await expect(input).toHaveValue("");
   await input.focus();
   const singleLineHeight = await input.evaluate((node) => {
