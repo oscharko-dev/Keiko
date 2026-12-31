@@ -1048,26 +1048,55 @@ function diffLineRecords(diff: string): readonly { readonly key: string; readonl
 }
 
 interface SavedFilesSelection {
-  readonly root: string;
+  /** The configured folder the selection was saved for; null for a fallback project. */
+  readonly requested: string | null;
+  /** The canonical folder it was saved under; null when the window never stored one. */
+  readonly root: string | null;
   readonly directory: string | null;
   readonly file: string | null;
 }
 
-// A fallback project is chosen asynchronously. Keep the saved paths private until its first
-// tree response confirms the same canonical folder, even when the requested path is an alias.
-function savedFallbackSelection(
+// The saved paths stay private until the first tree response confirms the same canonical folder,
+// even when the requested path is an alias. A fallback project is chosen asynchronously, so it
+// restores only under a stored canonical folder.
+function savedFilesSelection(
   configuredRoot: string | null,
   resolvedRoot: string | undefined,
   file: string | undefined,
   directory: string | undefined,
 ): SavedFilesSelection | null {
-  if (configuredRoot !== null || !resolvedRoot || (file === undefined && directory === undefined))
-    return null;
+  // A stored root spelled like the configured one says nothing about the canonical folder.
+  const root = resolvedRoot && resolvedRoot !== configuredRoot ? resolvedRoot : null;
+  if (file === undefined && directory === undefined) return null;
+  if (configuredRoot === null && !resolvedRoot) return null;
   return {
-    root: resolvedRoot,
-    directory: restoredDirectory(resolvedRoot, directory),
+    requested: configuredRoot,
+    root,
+    directory: restoredDirectory(root ?? configuredRoot ?? "", directory),
     file: file ?? null,
   };
+}
+
+// The folder behind the same path was replaced: the saved paths belong to the earlier one.
+function savedForAnotherFolder(saved: SavedFilesSelection | null, resolved: string): boolean {
+  return saved !== null && saved.root !== null && saved.root !== resolved;
+}
+
+function awaitsSavedFolder(
+  saved: SavedFilesSelection | null,
+  resolvedRoot: string | null,
+  directory: string | null,
+): boolean {
+  return saved !== null && resolvedRoot === null && saved.directory === directory;
+}
+
+function restoredFile(
+  saved: SavedFilesSelection | null,
+  resolvedRoot: string | null,
+  directory: string | null,
+): string | null {
+  if (saved === null || saved.root !== resolvedRoot || saved.directory !== directory) return null;
+  return saved.file;
 }
 
 function configuredFilesRoot(root: string | undefined): string | null {
@@ -1201,7 +1230,7 @@ export function FilesWidget({
   const tGit = useFilesWidgetTranslate();
   const configuredRoot = configuredFilesRoot(root);
   const startingSelection = useRef(
-    savedFallbackSelection(configuredRoot, hostResolvedRoot, activeFilePath, initialDirectoryPath),
+    savedFilesSelection(configuredRoot, hostResolvedRoot, activeFilePath, initialDirectoryPath),
   );
   const [fallbackRoot, setFallbackRoot] = useState<string | null>(null);
   const apiRoot = fallbackString(configuredRoot, fallbackRoot);
@@ -1439,14 +1468,18 @@ export function FilesWidget({
   const publishRootSelection = useCallback(
     (resolved: string, selected: string | null, directory: string | null): void => {
       const saved = startingSelection.current;
-      if (saved?.root === resolved && saved.directory !== directory) {
-        visitDirectory(saved.directory);
+      const replaced = savedForAnotherFolder(saved, resolved);
+      const kept = replaced ? null : saved;
+      if (kept !== null && kept.directory !== directory) {
+        visitDirectory(kept.directory);
         return;
       }
       startingSelection.current = null;
-      const selection = saved?.root === resolved ? saved.file : selected;
+      const selection = kept === null ? selected : kept.file;
+      const shownDirectory = replaced ? null : directory;
+      if (replaced) visitDirectory(null);
       selectedPathRef.current = selection;
-      activeFileChangeRef.current?.(selection, resolved, directory);
+      activeFileChangeRef.current?.(selection, resolved, shownDirectory);
     },
     [visitDirectory],
   );
@@ -1458,8 +1491,9 @@ export function FilesWidget({
       const sameRoot = previousRoot === resolved;
       const changedRoot = observed !== null && !sameRoot;
       const selected = sameRoot ? selectedPathRef.current : null;
-      if (!sameRoot) {
-        reportRootResolution(correlationId, changedRoot);
+      const replacedSaved = savedForAnotherFolder(startingSelection.current, resolved);
+      if (!sameRoot || replacedSaved) {
+        reportRootResolution(correlationId, changedRoot || replacedSaved);
         setSelectedPath(null);
       }
       if (changedRoot) {
@@ -1612,7 +1646,11 @@ export function FilesWidget({
 
   const resetSelection = useCallback((): void => {
     selectedPathRef.current = null;
-    if (configuredRoot !== null) startingSelection.current = null;
+    const saved = startingSelection.current;
+    // The saved selection waits for the first answer about its own folder; another folder drops it.
+    if (configuredRoot !== null && saved?.requested !== configuredRoot) {
+      startingSelection.current = null;
+    }
     if (startingSelection.current === null) {
       activeFileChangeRef.current?.(null, null, currentDirectoryRef.current);
     }
@@ -1756,12 +1794,15 @@ export function FilesWidget({
     if (directoryRoot !== apiRoot || previousDirectoryRef.current === currentDirectoryPath) return;
     previousDirectoryRef.current = currentDirectoryPath;
     setSelectedPath(null);
+    // Until the first answer names the folder, the saved selection of this sub-folder stays.
     const saved = startingSelection.current;
-    const restore = saved?.root === resolvedRoot && saved?.directory === currentDirectoryPath;
-    startingSelection.current = null;
-    // Keep the highlight on a later refresh without opening a preview.
-    selectedPathRef.current = restore ? saved.file : null;
-    activeFileChangeRef.current?.(selectedPathRef.current, effectiveRoot, currentDirectoryPath);
+    if (!awaitsSavedFolder(saved, resolvedRoot, currentDirectoryPath)) {
+      const restored = restoredFile(saved, resolvedRoot, currentDirectoryPath);
+      startingSelection.current = null;
+      // Keep the highlight on a later refresh without opening a preview.
+      selectedPathRef.current = restored;
+      activeFileChangeRef.current?.(restored, effectiveRoot, currentDirectoryPath);
+    }
     const path = currentDirectoryPath ?? "";
     void loadDirectory(path);
   }, [

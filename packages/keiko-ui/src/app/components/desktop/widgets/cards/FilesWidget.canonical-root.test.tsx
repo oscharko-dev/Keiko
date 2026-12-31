@@ -168,6 +168,52 @@ it.each([true, false])(
   },
 );
 
+// A window with a stored folder cleared its saved open file at every mount, and kept the saved
+// sub-folder even when the folder it names had been replaced behind the same path.
+it.each([true, false])(
+  "restores a configured folder's saved selection only for its owner (match: %s)",
+  async (matches) => {
+    const native = await nativeFilesChatFixture(true);
+    try {
+      vi.mocked(fetchFilesTree).mockClear().mockImplementation(native.tree);
+      vi.mocked(reportFilesScopeDecision).mockClear();
+      const active = vi.fn();
+      render(
+        <FilesWidget
+          root={native.alias}
+          resolvedRoot={matches ? native.root : `${native.root}/Beta`}
+          initialDirectoryPath="Alpha"
+          activeFilePath="Alpha/one.ts"
+          onActiveFileChange={active}
+          watchActive={false}
+        />,
+      );
+      if (matches) {
+        expect(await screen.findByRole("treeitem", { name: /one\.ts/u })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+        await waitFor(() =>
+          expect(active).toHaveBeenLastCalledWith("Alpha/one.ts", native.root, "Alpha"),
+        );
+        expect(active.mock.calls.every(([path]) => path === "Alpha/one.ts")).toBe(true);
+        expect(reportFilesScopeDecision).not.toHaveBeenCalledWith(expect.any(String), {
+          decision: "root-replaced",
+        });
+      } else {
+        await screen.findByRole("treeitem", { name: /^Alpha$/u });
+        await waitFor(() => expect(active).toHaveBeenLastCalledWith(null, native.root, null));
+        expect(reportFilesScopeDecision).toHaveBeenCalledWith(expect.any(String), {
+          decision: "root-replaced",
+        });
+      }
+    } finally {
+      cleanup();
+      await native.close();
+    }
+  },
+);
+
 describe("Files canonical root while a child is loading", () => {
   it("keeps the first canonical child observation when the initial root arrives late", async () => {
     const native = await nativeFilesChatFixture(true);

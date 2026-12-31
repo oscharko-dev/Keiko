@@ -651,6 +651,15 @@ describe("FilesWindowSessionHost managed task workspace access (F-08)", () => {
     expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
   });
 
+  it("reports no replaced selection for a window that stored no folder at all", async () => {
+    render(filesHost({ activeDirectoryPath: "docs" }, context(), "/repo"));
+    expect(await screen.findByTestId("files-without-root-bar")).toHaveAttribute(
+      "data-directory",
+      "docs",
+    );
+    expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["one root", 1],
     ["several roots", 0],
