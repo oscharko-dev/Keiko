@@ -825,7 +825,7 @@ describe("forking from the task chrome", () => {
       "a fork is already pending",
       { ...sessionWith([]), fork: { taskId: "task-7", title: "t" } },
       false,
-      "fork is already being prepared",
+      "next message already starts a fork",
     ],
   ])("cannot fork while %s, and says why", (_name, current, active, why) => {
     render(<CodingTaskSessionBar session={current} active={active} onHistory={vi.fn()} />);

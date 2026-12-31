@@ -88,8 +88,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.menuReason.technical": "Noch keine technischen Ereignisse.",
   "codingWorkbench.menuReason.find": "Wähle zuerst ein Repository.",
   "codingWorkbench.menuReason.busy":
-    "Verfügbar, sobald der laufende Lauf oder die Aktion beendet ist.",
-  "codingWorkbench.menuReason.forkOpen": "Eine Abzweigung wird bereits vorbereitet.",
+    "Verfügbar, sobald der aktuelle Lauf oder die Aktion beendet ist.",
+  "codingWorkbench.menuReason.forkOpen": "Deine nächste Nachricht startet bereits eine Abzweigung.",
   "codingWorkbench.find.close": "Gesprächssuche schließen",
   "codingWorkbench.find.scope":
     "Durchsucht geladene Nachrichten. Lade frühere Nachrichten, um weiter zurück zu suchen.",

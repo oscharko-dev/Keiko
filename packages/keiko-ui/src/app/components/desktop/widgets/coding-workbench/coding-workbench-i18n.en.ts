@@ -82,7 +82,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.menuReason.technical": "No technical events to show yet.",
   "codingWorkbench.menuReason.find": "Choose a repository first.",
   "codingWorkbench.menuReason.busy": "Available once the current run or action has finished.",
-  "codingWorkbench.menuReason.forkOpen": "A fork is already being prepared.",
+  "codingWorkbench.menuReason.forkOpen": "Your next message already starts a fork.",
   "codingWorkbench.find.close": "Close transcript search",
   "codingWorkbench.find.scope":
     "Search loaded messages. Load earlier messages to search farther back.",
