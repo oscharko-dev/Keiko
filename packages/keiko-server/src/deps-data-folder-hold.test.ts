@@ -50,6 +50,11 @@ it("keeps the running Keiko's open answer when a second Keiko starts on the same
       role: "user",
       content: "A long journey",
       timestamp: 1,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
     });
     const diagnostics: ServerDiagnosticRecord[] = [];
     expect(() => buildUiHandlerDeps(optionsFor(root, diagnostics))).toThrow(

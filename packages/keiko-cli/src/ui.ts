@@ -2154,10 +2154,14 @@ async function reExecutedForSqlite(
   return reExec;
 }
 
+function cspHashesFile(deps: UiCliDeps, staticRoot: string): string {
+  return deps.hashesFile ?? join(staticRoot, "..", "csp-hashes.json");
+}
+
 /** Ends a start the person can do something about; any other error goes on. */
-function refusedStart(error: unknown, io: CliIo): number {
+function refusedStart(error: unknown, io: CliIo): number | undefined {
   const refusal = uiStartRefusalOf(error);
-  if (refusal === undefined) throw error;
+  if (refusal === undefined) return undefined;
   endStartupProgress(refusal);
   io.err(`keiko ui: ${uiStartRefusalSentence(refusal)}\n`);
   return 2;
@@ -2191,11 +2195,7 @@ export async function runUiCli(
     endStartupProgress();
     return 1;
   }
-  const cspRuntime = await createLiveCspSource(
-    staticRoot,
-    deps.hashesFile ?? join(staticRoot, "..", "csp-hashes.json"),
-    io,
-  );
+  const cspRuntime = await createLiveCspSource(staticRoot, cspHashesFile(deps, staticRoot), io);
   // The finally now covers the deps-build error paths too: previously an early
   // return there leaked the csp-hashes file watcher for the process lifetime.
   try {
@@ -2212,7 +2212,9 @@ export async function runUiCli(
       deps,
     );
   } catch (error) {
-    return refusedStart(error, io);
+    const refused = refusedStart(error, io);
+    if (refused === undefined) throw error;
+    return refused;
   } finally {
     cspRuntime.dispose();
     endStartupProgress();

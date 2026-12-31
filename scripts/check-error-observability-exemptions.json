@@ -235,6 +235,16 @@
     "reason": "An absent, unreadable or invalid own manifest declares no Node.js range; the verdict becomes the closed unknown value that process.started records as nodeSupport. Start is never refused on it."
   },
   {
+    "path": "packages/keiko-cli/src/start-folder-check.ts",
+    "owner": "refusedWrite",
+    "reason": "The write is a question to the operating system and its refusal is the answer: a closed reason that the failed start tells the person and records on the registered portable.launch.failed line. The error names a folder of the person, so it is not passed on."
+  },
+  {
+    "path": "packages/keiko-cli/src/start-folder-check.ts",
+    "owner": "removeRest",
+    "reason": "Best-effort removal of the small probe file after the write already gave its answer. The start has failed and is reported either way."
+  },
+  {
     "path": "packages/keiko-cli/src/state-paths.ts",
     "owner": "readOpenPrograms",
     "reason": "#4966: the note exists only after a stop that left a program open. An absent or unreadable note is the closed undefined, and keiko stop then leaves out one sentence of advice; the runtime recorded the unproven end of the run on its coding-runtime.reap.stage line before the server wrote the note."
@@ -598,6 +608,11 @@
     "path": "packages/keiko-server/src/store/patchCleanup.ts",
     "owner": "windowsJournal",
     "reason": "The publication error leaves the transaction as a value, so that the cleanup receipt commits, and is thrown unchanged right after it. Nothing is discarded (#4931)."
+  },
+  {
+    "path": "packages/keiko-server/src/update-local-state.ts",
+    "owner": "handoffFinished",
+    "reason": "A journal that cannot be read or validated proves no finished update, so the update counts as unfinished: the fail-safe answer. The caller then reports the damaged update record, which refuses the start with its own recorded reason."
   },
   {
     "path": "packages/keiko-server/src/update-package-activator.ts",

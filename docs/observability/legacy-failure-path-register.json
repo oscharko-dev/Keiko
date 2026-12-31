@@ -5193,7 +5193,7 @@
     },
     {
       "path": "packages/keiko-server/src/store/db.ts",
-      "owner": "emitUiStoreOpenedEvent",
+      "owner": "emitUiStoreEvent",
       "kind": "unregistered-catch",
       "count": 2
     },
@@ -5469,7 +5469,7 @@
     },
     {
       "path": "packages/keiko-server/src/update-local-state.ts",
-      "owner": "inspectRuntimeState",
+      "owner": "inspectStoredRuntimeState",
       "kind": "unregistered-catch",
       "count": 1
     },

@@ -83,7 +83,7 @@ describe("the message about data Keiko could not read", () => {
     openKnowledgeStore({ dbPath: knowledge }).close();
     mkdirSync(memoryDir);
     writeFileSync(join(memoryDir, "keiko-memory.db"), DAMAGE);
-    createMemoryVault({ memoryDir, contentProtection: "plaintext" }).close();
+    createMemoryVault({ memoryDir }).close();
 
     const files = unreadDamagedData(deps());
     expect(files.map(({ store }) => store).sort()).toEqual(["chats", "knowledge", "memory"]);
