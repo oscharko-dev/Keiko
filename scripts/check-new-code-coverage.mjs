@@ -109,7 +109,7 @@ export function evaluate({ argv = [], env = {}, run, exists, read, paths = LCOV_
   const resolved = resolveMergeBase(resolveBaseRef(argv, env), run);
   if (resolved.error !== undefined) return { failures: [resolved.error], ok: false };
   const result = newCodeCoverage({
-    addedLinesByFile: parseDiffAddedLines(run(["diff", "-U0", `${resolved.base}..HEAD`, "--"])),
+    addedLinesByFile: parseDiffAddedLines(run(["diff", "-U0", "--no-renames", `${resolved.base}..HEAD`, "--"])),
     inScope: (path) => isCoverableProductSource(path),
     lcov: reports.lcov,
   });
