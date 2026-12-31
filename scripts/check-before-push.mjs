@@ -46,6 +46,7 @@ import {
 } from "./lib/push-gates.mjs";
 import { secretScan } from "./lib/secret-scan.mjs";
 import { codeqlChecks, workflowChecks } from "./lib/push-analysis.mjs";
+import { sonarCloudOnlyGate } from "./check-sonarcloud-only-rules.mjs";
 import {
   COVERAGE_GATE,
   coverageGate,
@@ -589,6 +590,7 @@ export function extraAnalysis(cwd, base, git, group = "analysis") {
   const actionlint = workflowChecks(cwd, changed, run);
   console.log(`actionlint ${actionlint} and githubactions:S7631 passed`);
   if (group === "workflows") return { actionlint };
+  sonarCloudOnlyGate(base, run);
   return { actionlint, queries: codeqlChecks(cwd, changed, run) };
 }
 
