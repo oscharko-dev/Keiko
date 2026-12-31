@@ -18,6 +18,12 @@ export function browserSessionWaitText(): string {
   return translate(readStoredLocale(), "browserApproval.windowWaiting");
 }
 
+/**
+ * Stands in a chat for an answer that ended with the browser's session. No person sees it: the
+ * notice words it (BrowserSessionWait.tsx).
+ */
+export const ANSWER_ENDED_WITH_SESSION = "ANSWER_ENDED_WITH_SESSION";
+
 export class ApiError extends Error {
   // RB-6 (GEN-OBS-CORRELATION-103/601): the server-issued request correlation id for this failure,
   // when the response carried one (X-Keiko-Correlation-Id header or `error.correlationId`). Optional

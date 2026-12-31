@@ -5898,14 +5898,22 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
-  it("does not retain emitted text when the browser session is revoked between deltas", async () => {
+  it.each([
+    { ended: "revoked", ranOut: false },
+    { ended: "past its time", ranOut: true },
+  ])("keeps emitted text only of a session that ran out ($ended)", async ({ ranOut }) => {
     const chatId = seedChat();
-    const clientTurnId = "revoked-between-deltas";
+    const clientTurnId = "ended-between-deltas";
     const req = makeReq({ chatId, projectPath: projectDir, content: "Question", clientTurnId });
     const captured = captureResWithEvents();
     let live = true;
     Object.assign(captured.res, { req });
-    bindRequestStreamAuthority(req, () => live);
+    bindRequestStreamAuthority(
+      req,
+      () => live,
+      "session",
+      () => ranOut,
+    );
     const sink = createBufferedServerLogSink();
     const model: ModelPort = {
       call: () => Promise.resolve(normalizedResponse("Buffered answer")),
@@ -5926,8 +5934,13 @@ describe("desktop chat SSE streaming handler", () => {
     expect(captured.destroyed).toBe(true);
     expect(captured.writes.join("")).toContain("Visible text.");
     expect(captured.writes.join("")).not.toContain("More text");
-    expect(store.listMessages(chatId)).toMatchObject([{ role: "user", turnState: "cancelled" }]);
-    expect(sink.events.some((event) => event.op === "chat.stream.answer-retained")).toBe(false);
+    expect(store.listMessages(chatId)).toMatchObject([
+      { role: "user", turnState: "cancelled" },
+      ...(ranOut
+        ? [{ role: "assistant", turnState: "cancelled", content: "Visible text.\n\n" }]
+        : []),
+    ]);
+    expect(sink.events.some((event) => event.op === "chat.stream.answer-retained")).toBe(ranOut);
   });
 
   it("keeps the original partial answer on a matching retry of the interrupted turn", async () => {

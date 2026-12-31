@@ -312,6 +312,36 @@ describe("createSessionRegistry", () => {
     expect(registry.verify(mint.cookieToken)).toBeUndefined();
   });
 
+  it("tells a session whose time ran out from one that a decision ended", () => {
+    const clock = fixedClock(1_000);
+    const registry = createSessionRegistry({
+      now: clock.now,
+      idleTtlMs: 1_000_000,
+      absoluteTtlMs: 500,
+    });
+    const expiring = registry.mint("p").session.sessionId;
+    const rotated = registry.mint("p").session.sessionId;
+    const revoked = registry.mint("p").session.sessionId;
+    const approved = registry.mintForApproval("p", {
+      approvalId: `bra_${"a".repeat(32)}`,
+      expiresAtMs: 1_100,
+    }).session.sessionId;
+    registry.revoke(revoked);
+    registry.rotate(rotated);
+    expect(registry.ranOut(expiring, 0)).toBe(false);
+    clock.advance(100);
+    expect(registry.inspectSession(approved)).toBeUndefined();
+    expect(registry.ranOut(approved, 0)).toBe(true);
+    clock.advance(400);
+    for (const id of [expiring, rotated, revoked])
+      expect(registry.inspectSession(id)).toBeUndefined();
+    expect(registry.ranOut(expiring, 0)).toBe(true);
+    // The proof that was rotated away ended by the rotation, its successor by its time.
+    expect([0, 1].map((count) => registry.ranOut(rotated, count))).toEqual([false, true]);
+    expect(registry.ranOut(revoked, 0)).toBe(false);
+    expect(registry.ranOut("sess_unknown", 0)).toBe(false);
+  });
+
   it("rotation invalidates the prior cookie and issues a fresh one", () => {
     const registry = createSessionRegistry();
     const mint = registry.mint("p");

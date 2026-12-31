@@ -3882,6 +3882,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "browserApproval.connectToSend": "Browser verbinden, um zu senden",
   "browserApproval.connectToContinue": "Browser verbinden, um fortzufahren",
   "browserApproval.notConnected": "Dieser Browser ist nicht verbunden.",
+  "chat.answerEnded.connect":
+    "Die Verbindung dieses Browsers ist abgelaufen oder wurde beendet. Verbinde ihn neu und stell deine Frage noch einmal.",
+  "chat.answerEnded.connected":
+    "Die Verbindung dieses Browsers ist abgelaufen oder wurde beendet. Er ist jetzt wieder verbunden. Stell deine Frage noch einmal.",
   "chat.draft.title.notSaved": "Entwurf nicht gespeichert",
   "chat.draft.title.notLoaded": "Gespeicherter Entwurf nicht geladen",
   "chat.draft.title.conflict": "Wähle, welchen Entwurf du behältst",

@@ -92,7 +92,12 @@ import {
   sendDesktopChatStream,
   updateChat,
 } from "@/lib/api";
-import { browserSessionWaitText, serverApiError } from "@/lib/api-shared-primitives";
+import {
+  ANSWER_ENDED_WITH_SESSION,
+  browserSessionWaitText,
+  serverApiError,
+} from "@/lib/api-shared-primitives";
+import { appSessionAnnouncedAt } from "@/lib/app-session-state";
 import type { SseDonePayload, SseErrorPayload } from "@/lib/api";
 
 import { forgetMemory, loadMemoryAutonomyMode } from "@/lib/memory-session-api";
@@ -524,6 +529,13 @@ const EXPECTED_CHAT_REFUSALS = new Set([
 interface StreamFailureContext {
   kind: "other" | "sse-error";
   correlationId: string;
+  readonly openedAt: number;
+}
+
+function isLostConnection(error: unknown): boolean {
+  // `fetch` and its body reader reject a dropped connection with a TypeError.
+  if (error instanceof TypeError) return true;
+  return error instanceof ApiError && error.code === "GATEWAY_TRANSPORT";
 }
 
 function retainStreamFailure(error: unknown, context: StreamFailureContext): void {
@@ -1442,6 +1454,8 @@ interface FailedSendOutcome {
   readonly scopeChangeStatus?: number;
   readonly correlationId?: string | undefined;
   readonly chatClosed?: true;
+  /** The connection that carried the answer dropped; when (`performance.now()`) it was opened. */
+  readonly connectionLostSince?: number;
 }
 
 type SendAttemptOutcome =
@@ -3424,6 +3438,7 @@ function handleStreamUngroundedTransportFailure(
   if (failure.canonicalTurnInProgress !== true) setReportedError(errorMessage(caught));
   resolve({
     ...failure,
+    ...(isLostConnection(caught) ? { connectionLostSince: context.openedAt } : {}),
     correlationId: failure.correlationId ?? correlationIdOf(caught) ?? context.correlationId,
   });
 }
@@ -3717,6 +3732,22 @@ interface CanonicalTurnReconciliation {
   readonly completedAssistantMessageId?: string;
   readonly pending?: boolean | undefined;
   readonly failedCanonicalTurn?: boolean | undefined;
+  /** The saved turn could not be read because this browser has no session. */
+  readonly sessionLost?: boolean;
+}
+
+/**
+ * Whether an answer broke off with the browser's session. The dropped connection names no reason.
+ * The session does: it is missing now, or this window received a new one after the answer began.
+ */
+function endedWithSession(
+  settled: SendAttemptOutcome,
+  reconciliation: CanonicalTurnReconciliation,
+): boolean {
+  if (settled.status !== "failed" || settled.connectionLostSince === undefined) return false;
+  return (
+    reconciliation.sessionLost === true || appSessionAnnouncedAt() > settled.connectionLostSince
+  );
 }
 
 function committedAssistantId(result: CanonicalTurnReconciliation): string | undefined {
@@ -4837,6 +4868,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [updateSendStatus],
   );
 
+  const ownsAttempt = useCallback(
+    (chatId: string, signal: AbortSignal): boolean =>
+      mountedRef.current &&
+      activeChatIdRef.current === chatId &&
+      latestSendSignalRef.current === signal,
+    [],
+  );
   const reconcileCanonicalUserPersistence = useCallback(
     async (
       chatId: string,
@@ -4861,10 +4899,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           signal: controller.signal,
           waitForTerminal: signal.aborted,
           onHeld,
-          current: () =>
-            mountedRef.current &&
-            activeChatIdRef.current === chatId &&
-            latestSendSignalRef.current === signal,
+          current: () => ownsAttempt(chatId, signal),
         });
         const persistence = hasExactCanonicalUserMessage(payload.messages, canonicalTurnRef)
           ? "persisted"
@@ -4876,11 +4911,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         const failedCanonicalTurn =
           assistant === undefined &&
           (exactUser?.turnState === "failed" || exactUser?.turnState === "cancelled");
-        if (
-          mountedRef.current &&
-          activeChatIdRef.current === chatId &&
-          latestSendSignalRef.current === signal
-        ) {
+        if (ownsAttempt(chatId, signal)) {
           setState((previous) => ({
             ...previous,
             ...refreshedTranscript(previous, payload, chatId, (messages) => [
@@ -4900,28 +4931,24 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           pending: exactUser?.turnState === "pending",
           ...(assistant === undefined ? {} : { completedAssistantMessageId: assistant.id }),
         };
-      } catch {
+      } catch (error) {
         // A failed reconciliation cannot prove that the request was rejected. Keep the reviewed user
         // text visible and report an uncertain outcome; silently removing it would lose a final voice
         // transcript that the server may already have persisted.
-        if (
-          mountedRef.current &&
-          activeChatIdRef.current === chatId &&
-          latestSendSignalRef.current === signal
-        ) {
+        if (ownsAttempt(chatId, signal)) {
           setState((previous) =>
             previous.messages.some((message) => message.id === optimistic.id)
               ? previous
               : { ...previous, messages: [...previous.messages, optimistic] },
           );
         }
-        return { persistence: "unknown" };
+        return { persistence: "unknown", sessionLost: isBrowserSessionRequired(error) };
       } finally {
         clearTimeout(timer);
         reconciliationControllersRef.current.delete(controller);
       }
     },
-    [],
+    [ownsAttempt],
   );
 
   const syncRunSummaryMessage = useCallback(
@@ -5710,6 +5737,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         const context: StreamFailureContext = {
           kind: "other",
           correlationId: request.correlationId,
+          openedAt: performance.now(),
         };
         Promise.all([
           prepareStream(signal, context.correlationId),
@@ -6214,6 +6242,17 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     };
   }, [refreshTranscript]);
 
+  const reportSessionEnd = useCallback(
+    (
+      { chat, signal }: SendAttemptSettlementRequest,
+      settled: SendAttemptOutcome,
+      reconciliation: CanonicalTurnReconciliation,
+    ): void => {
+      if (endedWithSession(settled, reconciliation) && ownsAttempt(chat.id, signal))
+        setReportedError(ANSWER_ENDED_WITH_SESSION);
+    },
+    [ownsAttempt],
+  );
   const settleSendAttempt = useCallback(
     async (request: SendAttemptSettlementRequest): Promise<SettledSendAttempt> => {
       if (stoppedUnsentTurn(request)) {
@@ -6248,6 +6287,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             request.onStoppedTurnHeld(messages);
         },
       );
+      reportSessionEnd(request, settled, reconciliation);
       const persistence = exactTurnInProgress ? "persisted" : reconciliation.persistence;
       const assistantMessageId = committedAssistantId(reconciliation);
       if (assistantMessageId === undefined) {
@@ -6268,7 +6308,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       return { settled, persistence };
     },
-    [reconcileCanonicalUserPersistence, removeTempMessage],
+    [reconcileCanonicalUserPersistence, removeTempMessage, reportSessionEnd],
   );
 
   // Issue #152 — unified cancel that aborts any in-flight send (grounded OR

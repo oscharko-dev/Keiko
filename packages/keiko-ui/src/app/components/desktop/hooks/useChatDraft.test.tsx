@@ -793,6 +793,34 @@ describe("private chat drafts", () => {
     expect(draft.hasUnsaved()).toBe(false);
   });
 
+  it("asks for no choice when a send took its question out of the draft and failed", async () => {
+    // The turn was admitted, so the server emptied the draft. A browser that is connected again
+    // reads it before the failed turn has given the question back to the composer.
+    vi.mocked(readChatDraft)
+      .mockResolvedValueOnce({ text: "", revision: 0 })
+      .mockResolvedValue({ text: "", revision: 1 });
+    vi.mocked(writeChatDraft).mockResolvedValueOnce({
+      text: "",
+      revision: 1,
+      submissionSettled: true,
+    });
+    const draft = controller();
+    await draft.refresh("a");
+    draft.setText("a", "question");
+    draft.holdJoin("a", 1);
+    await draft.save("a");
+    draft.setText("a", "question", true);
+    await draft.refresh("a");
+    expect(draft.entry("a")).toMatchObject({ text: "question", conflict: false });
+    draft.releaseJoin("a", 1);
+    await draft.save("a");
+    expect(draft.entry("a")).toMatchObject({ text: "question", phase: "saved" });
+    expect(vi.mocked(writeChatDraft)).toHaveBeenLastCalledWith(
+      "a",
+      expect.objectContaining({ text: "question", expectedRevision: 1 }),
+    );
+  });
+
   it("keeps what was typed while the same saved text was being read", async () => {
     const saved = deferred<ChatDraft>();
     vi.mocked(readChatDraft)

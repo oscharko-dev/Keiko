@@ -291,6 +291,9 @@ const streamAuthorities = new WeakMap<IncomingMessage, () => boolean>();
 // The admitted browser session's id, for a long-lived resource that may outlive one socket (a
 // resumable voice negotiation) and must only ever be picked up again by that same session.
 const streamOwners = new WeakMap<IncomingMessage, string>();
+// Whether that session ended because its time ran out. It authorizes nothing: it only decides what
+// becomes of an answer the person was already reading.
+const streamAuthorityRunOuts = new WeakMap<IncomingMessage, () => boolean>();
 
 /** The interval at which an open stream re-checks its admitted browser session. */
 export const SSE_AUTHORITY_WATCH_INTERVAL_MS = 1_000;
@@ -300,14 +303,28 @@ export function bindRequestStreamAuthority(
   req: IncomingMessage,
   live: () => boolean,
   owner?: string,
+  ranOut?: () => boolean,
 ): void {
   streamAuthorities.set(req, live);
+  if (ranOut !== undefined) streamAuthorityRunOuts.set(req, ranOut);
   if (owner !== undefined) streamOwners.set(req, owner);
 }
 
 /** The browser session ingress admitted `req` on, or `undefined` for a request it did not bind. */
 export function requestStreamOwner(req: IncomingMessage): string | undefined {
   return streamOwners.get(req);
+}
+
+/** Whether the browser session bound to `req` ended because its time ran out, not by a decision. */
+export function requestAuthorityRanOut(req: IncomingMessage): boolean {
+  return streamAuthorityRunOuts.get(req)?.() === true;
+}
+
+/** Binds `double` to the browser session that `req` was admitted on. */
+export function shareRequestStreamAuthority(req: IncomingMessage, double: IncomingMessage): void {
+  const live = streamAuthorities.get(req);
+  if (live === undefined) return;
+  bindRequestStreamAuthority(double, live, streamOwners.get(req), streamAuthorityRunOuts.get(req));
 }
 
 /** The liveness check ingress bound to `req`, or `undefined` for a request it did not bind. */

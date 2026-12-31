@@ -252,6 +252,8 @@ export interface CodingAppSessionChannel {
    * generation, whether that proof was not rotated since; never refreshes it.
    */
   readonly isSessionLive?: (sessionId: string, rotationCount?: number) => boolean;
+  /** Whether this exact proof ended because its time ran out, never by a sign-out or withdrawal. */
+  readonly sessionRanOut?: (sessionId: string, rotationCount: number) => boolean;
   readonly subscribe: (
     cookieToken: string | undefined,
     listener: (snapshot: CodingAppSessionChannelSnapshot) => boolean,
@@ -863,6 +865,7 @@ export function createCodingAppSessionChannel(
         (rotationCount === undefined || session.rotationCount === rotationCount)
       );
     },
+    sessionRanOut: registry.ranOut,
     beginOperation: (cookieToken, observation): (() => void) | undefined =>
       beginOperation(registry, deps.browserApproval, cookieToken, observation),
     observeAdmissionAuthority: registry.observeAdmissionAuthority,

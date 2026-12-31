@@ -3677,6 +3677,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "browserApproval.connectToSend": "Connect the browser to send",
   "browserApproval.connectToContinue": "Connect the browser to continue",
   "browserApproval.notConnected": "This browser is not connected.",
+  "chat.answerEnded.connect":
+    "The connection of this browser ran out or was ended. Connect it again, then ask your question once more.",
+  "chat.answerEnded.connected":
+    "The connection of this browser ran out or was ended. It is connected again. Ask your question once more.",
   "chat.draft.title.notSaved": "Draft not saved",
   "chat.draft.title.notLoaded": "Saved draft not loaded",
   "chat.draft.title.conflict": "Choose which draft to keep",

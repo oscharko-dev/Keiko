@@ -87,6 +87,14 @@ function readChangesDraftOwner(
   return entry.holds.size > 0 && remote.revision > 0 && previousText === remote.text;
 }
 
+/**
+ * An unchanged revision is this window's own last save. While a send holds the text, the base keeps
+ * the sent words although the server has already taken them out of the draft.
+ */
+function changedElsewhere({ base }: DraftEntry, remote: ChatDraft): boolean {
+  return remote.revision !== base?.revision && remote.text !== base?.text;
+}
+
 /** A saved draft that is not shown yet keeps the entry open until it has joined the text. */
 function settledPhase(entry: DraftEntry): DraftPhase {
   return dirty(entry) || entry.behind !== undefined ? "unsaved" : "saved";
@@ -188,7 +196,7 @@ export class ChatDraftActions {
     const unseen =
       !entry.conflict && (entry.base === undefined || entry.behind === entry.base.text);
     if (!unseen) {
-      if (remote.text !== entry.base?.text) entry.conflict = true;
+      entry.conflict ||= changedElsewhere(entry, remote);
       return;
     }
     // Two commit messages each have their own subject. Joining them would silently turn one

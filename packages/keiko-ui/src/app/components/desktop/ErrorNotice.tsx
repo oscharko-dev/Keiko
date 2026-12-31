@@ -14,8 +14,9 @@ import { SupportReportButton } from "./SupportReportButton";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { bffCodeErrorKind, bffRequestErrorKind } from "@/lib/http";
+import { ANSWER_ENDED_WITH_SESSION } from "@/lib/api-shared-primitives";
 import { isBrowserSessionWait } from "@/lib/browser-session-wait";
-import { BrowserSessionWait } from "./BrowserSessionWait";
+import { AnswerEndedWithSession, BrowserSessionWait } from "./BrowserSessionWait";
 import { isJiraPodWait, JiraPodWait } from "./JiraPodWait";
 import type { ClientOnlySupportReportInput } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import styles from "./ErrorNotice.module.css";
@@ -220,6 +221,13 @@ export function ErrorNoticeFromError({
 }: ErrorNoticeProps): ReactNode {
   const occurrence = useNoticeOccurrence(error);
   const notice = toUserErrorNotice(error, fallback);
+  if (error === ANSWER_ENDED_WITH_SESSION) {
+    return (
+      <div className={styles.cmpSessionWait}>
+        <AnswerEndedWithSession id={id} onDismiss={onDismiss} />
+      </div>
+    );
+  }
   if (isBrowserSessionWait(error)) {
     return (
       <div className={styles.cmpSessionWait}>

@@ -13,6 +13,7 @@ import { chat, message, model, project } from "@/test-utils/chat-session-fixture
 import { waitForReadySession } from "@/test-utils/wait-for-ready-session";
 import { createOriginLocksFixture } from "@/test-utils/origin-locks-fixture";
 import { MemoryDetail } from "@/app/memoriaviva/components/MemoryDetail";
+import { ANSWER_ENDED_WITH_SESSION, browserSessionWaitText } from "@/lib/api-shared-primitives";
 import { forgetMemory } from "@/lib/memory-session-api";
 import { EN_MESSAGES } from "@/lib/i18n-messages.en";
 import { replaceGroundingScopeList } from "@/lib/chat-grounding-mutation";
@@ -52,7 +53,10 @@ import {
   updateChat,
   uploadConversationAttachment,
 } from "@/lib/api";
-import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
+import {
+  notifyCodingAppSessionActive,
+  notifyCodingAppSessionEstablished,
+} from "@/lib/coding-app-session-client";
 import { useBrowserReconnect } from "./useBrowserReconnect";
 import {
   CONTEXT_OVERSIZED_USER_MESSAGE,
@@ -12545,6 +12549,49 @@ describe("ungrounded streaming refusal recovery", () => {
       }
     },
   );
+
+  // The dropped connection of a session whose time ran out names no reason. The session does: the
+  // read that follows is refused, or this window was connected again in the meantime.
+  describe("an answer that breaks off with the browser's session", () => {
+    const sessionRequired = (): ApiError =>
+      new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401);
+
+    async function breakOff(failure: Error, renewed: boolean): Promise<string | undefined> {
+      const { result } = await streamingSession();
+      vi.mocked(sendDesktopChatStream).mockImplementation(async (_input, _signal, handlers) => {
+        if (failure instanceof TypeError) handlers.onToken("The part already read.");
+        throw failure;
+      });
+      vi.mocked(fetchChatMessages).mockImplementation(async () => {
+        if (!renewed) throw sessionRequired();
+        act(() => notifyCodingAppSessionEstablished());
+        return { messages: [] };
+      });
+      await act(async () => {
+        await result.current.sendMessage({ text: "A long question" });
+      });
+      return result.current.error;
+    }
+
+    it.each([false, true])("says so (connected again: %s)", async (renewed) => {
+      expect(await breakOff(new TypeError("network error"), renewed)).toBe(
+        ANSWER_ENDED_WITH_SESSION,
+      );
+    });
+
+    it("keeps the wait for a question that was refused before any answer", async () => {
+      expect(await breakOff(sessionRequired(), false)).toBe(browserSessionWaitText());
+    });
+
+    it("keeps an ordinary failure when the browser stayed connected", async () => {
+      const { result } = await streamingSession();
+      vi.mocked(sendDesktopChatStream).mockRejectedValue(new TypeError("network error"));
+      await act(async () => {
+        await result.current.sendMessage({ text: "A long question" });
+      });
+      expect(result.current.error).toContain("network error");
+    });
+  });
 
   it.each([false, true])(
     "retains a native transport failure once (SSE started: %s)",
