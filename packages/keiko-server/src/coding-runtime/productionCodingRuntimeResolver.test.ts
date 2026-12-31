@@ -1,4 +1,5 @@
 import type { ProductionManagedWorktreeToolInput } from "./productionManagedWorktreeTools.js";
+import { holdWorkbenchCheckout, workbenchCheckoutHeld } from "../workbench-checkout.js";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
   jiraPrivateSessionReference,
@@ -691,6 +692,67 @@ describe("production coding runtime resolver", () => {
   // facade, so eleven NO_ACTIVE_SESSION refusals reached nothing that could stop the run. The
   // facade the resolver composes per run reports each outcome, with the run's own id, through the
   // slot the control plane fills with the orchestrator's refusal bound.
+  it("claims the checkout for a settled run's undo, so no commit of the person overlaps it", async () => {
+    const fixture = workspaceFixture();
+    const confirmations = confirmationFixture();
+    const applied = { ok: true, fileCount: 1, additions: 1, deletions: 0 } as const;
+    const held: boolean[] = [];
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) => {
+      const run = backendRun(input.request.runId);
+      return {
+        ...run,
+        manager: {
+          ...run.manager,
+          hold: () => Promise.resolve({ ok: true as const, status: "held" as const }),
+        },
+        turnPort: {
+          ...run.turnPort,
+          revertState: () => Promise.resolve({ staged: false }),
+          revertTurn: () => {
+            held.push(workbenchCheckoutHeld(fixture.workspace));
+            return Promise.resolve(applied);
+          },
+        },
+      };
+    });
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(fixture, createRun as never, confirmations.consumer),
+    );
+    if (host === undefined) throw new Error("expected qualified host");
+    const request = launchRequest(fixture.workspace);
+    confirmations.issue(resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request));
+    const launch = host.launchResolver.resolve(request);
+    const manager = host.createManager(() => undefined);
+    await manager.start({
+      ...launch,
+      runId: request.runId,
+      workspaceRoot: fixture.workspace,
+      requestedMode: request.requestedMode,
+    });
+    await expect(manager.hold?.(request.runId, "succeeded")).resolves.toMatchObject({
+      status: "held",
+    });
+    const undo = (requestId: string): ReturnType<NonNullable<typeof host.taskDispatcher.revert>> =>
+      host.taskDispatcher.revert?.({
+        runId: request.runId,
+        requestId,
+        expectedRevision: 7,
+        action: "undo",
+      }) ?? Promise.reject(new Error("expected an undo port"));
+
+    const commit = holdWorkbenchCheckout(fixture.workspace);
+    await expect(undo("undo-1")).resolves.toEqual({ ok: false, reason: "checkout-busy" });
+    commit?.();
+    // Keiko recorded the person's commit for the workspace; a head it does not know stays refused.
+    fixture.setHead("2".repeat(40));
+    await expect(undo("undo-2")).resolves.toEqual({ ok: false, reason: "not-admitted" });
+    fixture.recordHead("2".repeat(40));
+    await expect(undo("undo-3")).resolves.toEqual(applied);
+
+    expect(held).toEqual([true]);
+    expect(workbenchCheckoutHeld(fixture.workspace)).toBe(false);
+  });
+
   it("routes a run's edit outcomes through the latest attached observer with the run's id", () => {
     const fixture = workspaceFixture();
     const confirmations = confirmationFixture();
@@ -3040,6 +3102,9 @@ function workspaceFixture(maxDurationMinutes?: number) {
     },
     setHead: (value: string): void => {
       head = value;
+    },
+    recordHead: (value: string): void => {
+      instance.lastVerifiedHead = value;
     },
     workspaceAccessAvailable: (): boolean => workspaceAccessAvailable,
     revokeWorkspaceAccess: (): void => {

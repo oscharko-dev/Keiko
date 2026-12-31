@@ -1272,7 +1272,7 @@ export interface CodingWorkbenchRuntimeRevertState {
  * What an undo did to the paths the undone turn staged through Keiko's governed staging (U-34b).
  * `restored`: they are unstaged again, back to their state when the turn began. `partial`: some
  * could not be put back. `changed-after-turn`: the index changed after the turn, so it was left as
- * it is. `head-moved`: the turn committed, so the index was left as it is. `unavailable`: the index
+ * it is. `head-moved`: a commit was made since the turn began, so the index was left as it is. `unavailable`: the index
  * could not be read or written. `index-flags-changed`: a person or a sparse checkout set a flag (such
  * as skip-worktree) on an entry after the turn, so that entry was not touched. Everything but `restored` means staged changes may remain.
  */
@@ -2336,9 +2336,11 @@ export type CodingWorkbenchRetryWidenedField =
  * `revertRefusalReason`, so the Workbench can say it instead of the sentence of a refused start:
  * a file cannot be confirmed unchanged (changed since, written by a command, or in use by
  * another run), the Git index changed, nothing is left to
- * undo or restore, or this run's changes cannot be taken back.
+ * undo or restore, this run's changes cannot be taken back, or another Git step, such as the
+ * person's own commit or push, uses the checkout right now.
  */
 export const CODING_WORKBENCH_REVERT_REFUSAL_REASONS = [
+  "checkout-busy",
   "files-changed",
   "index-changed",
   "nothing-left",

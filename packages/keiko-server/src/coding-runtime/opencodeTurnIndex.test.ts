@@ -317,6 +317,20 @@ describe("turn index restore", () => {
     expect(staged(root)).toEqual(["b.txt"]);
   });
 
+  it("reports a person's commit after the turn only when the turn staged something", async () => {
+    const root = repository();
+    const quiet = await turn(root, () => writeFileSync(join(root, "a.txt"), "a changed\n"), []);
+    const staging = await turn(root, () => git(root, "add", "a.txt"), ["a.txt"]);
+    git(root, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "person's commit");
+
+    await expect(restoreTurnIndex(root, quiet, governedOf(quiet))).resolves.toMatchObject({
+      outcome: undefined,
+    });
+    await expect(restoreTurnIndex(root, staging, governedOf(staging))).resolves.toMatchObject({
+      outcome: "head-moved",
+    });
+  });
+
   it("restores from the live index when the turn was undone before it settled", async () => {
     const root = repository();
     const record = beginTurnIndex(root);

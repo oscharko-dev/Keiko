@@ -2691,6 +2691,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The files get back the content Keiko wrote. If you edited one of them since the undo, nothing is overwritten and everything stays as it is.",
   "codingWorkbench.revert.restore.confirmAction": "Restore now",
   "codingWorkbench.revert.cancel": "Cancel",
+  "codingWorkbench.revert.refused.checkout-busy":
+    "Another Git step is running in this folder right now, for example your commit or push. Nothing was changed. Try again in a moment.",
   "codingWorkbench.revert.refused.files-changed":
     "Keiko changed no file, because it can't be sure that none of them has changed since, for example by you, a command or another run. Review the changes and adjust by hand what you need.",
   "codingWorkbench.revert.refused.index-changed":
@@ -2711,7 +2713,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.index.changed-after-turn":
     "The staged changes were left as they are because the staging changed after the request. Check the Git window before you commit: files may still be staged.",
   "codingWorkbench.revert.index.head-moved":
-    "The staged changes were left as they are because the request made a commit. Check the Git window before you push.",
+    "The staged changes were left as they are because a commit was made since. Check the Git window before you push.",
   "codingWorkbench.revert.index.index-flags-changed":
     "Git settings of a file (for example skip-worktree) changed after the request, so Keiko left its staging as it is. Check the Git window before you commit.",
   "codingWorkbench.revert.index.unavailable":

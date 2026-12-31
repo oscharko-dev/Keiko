@@ -169,7 +169,7 @@ import type { OpenCodeOptionalToolName } from "./opencodeLaunchProfile.js";
 import { workspaceReadForRun } from "./secureWorkspaceTextRead.js";
 import {
   productionRuntimeAuthorityFacts,
-  productionWorkspaceMatches,
+  heldWorkspaceMatches,
   resolveProductionRuntimeContext,
   trustedManagedWorkspaceRoot,
   type ProductionWorkspaceAuthorityInput,
@@ -1664,7 +1664,7 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
     ),
     // #3904 AC3: an undo of a settled, held run is admitted while the workspace is still the one the
     // run was bound to; its own authority ended with the run.
-    heldAdmission: () => productionWorkspaceMatches(input.workspaceAuthority, context),
+    heldAdmission: () => heldWorkspaceMatches(input.workspaceAuthority, context),
     claimHeldCheckout: (correlationId) =>
       claimCheckoutForUndo(context.workspaceRoot, correlationId),
     waitForPendingMutations: (signal) => surface.leases.waitForIdle(signal),

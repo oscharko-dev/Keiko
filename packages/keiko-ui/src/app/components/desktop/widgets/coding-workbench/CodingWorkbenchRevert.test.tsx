@@ -172,7 +172,7 @@ describe("CodingWorkbenchRevertBar", () => {
 
   it.each([
     ["changed-after-turn", "because the staging changed after the request"],
-    ["head-moved", "because the request made a commit"],
+    ["head-moved", "because a commit was made since"],
   ] as const)(
     "says an index-only undo took nothing back when the outcome is %s",
     (index, reason) => {

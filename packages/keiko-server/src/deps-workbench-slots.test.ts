@@ -780,6 +780,14 @@ async function assertRetainedRetrySuccessor(
   ).toBeUndefined();
   // A person commits and pushes a finished run's work now; what changes files waits for the Undo.
   expectOnlyCommitsBesideUndo(state);
+  // While the window closes, its last write may still come: a commit waits as well.
+  const closing = vi.fn();
+  stop.mockImplementationOnce(() => {
+    closing(
+      state.restarted.reserveCodingCheckoutMutation?.(state.unrelated, { leavesFiles: true }),
+    );
+    return Promise.resolve({ ok: true, status: "stopped" });
+  });
   const result = await state.prior.retry(RETIRED_LOCAL_RUN, {
     requestId: "retry-retained-from-undo",
     taskIntent: "Continue interrupted task",
@@ -792,6 +800,7 @@ async function assertRetainedRetrySuccessor(
   );
   expect(result.snapshot.startSelection).toEqual(retainedRetryAdmission(state.root).startSelection);
   expect(stop).toHaveBeenCalledWith(state.unrelatedRunId, "succeeded");
+  expect(closing).toHaveBeenCalledExactlyOnceWith(undefined);
 }
 
 async function verifyClosedActivitySlotKeepsRunOwnership(uiDbPath: string): Promise<void> {

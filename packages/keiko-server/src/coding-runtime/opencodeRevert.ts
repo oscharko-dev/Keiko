@@ -988,6 +988,9 @@ async function restoreUndo(
   const moved = await reapplyIndexMoves(run, staged, correlationId);
   if (moved === "changed") return { ok: false, reason: "index-changed" };
   if (moved === "failed") return { ok: false, reason: "revert-failed" };
+  // A commit made since, for example of the person's own work, has the index as it is now: it stays,
+  // and the turn's files come back without it.
+  if (moved === "head-moved") staged.indexMoves = undefined;
   const cleared = await clearOrRollBack(ports, run, staged, moved, correlationId);
   if (!cleared.ok) return cleared;
   run.revert = undefined;
@@ -1006,11 +1009,12 @@ async function restoreUndo(
  * result never reads as a complete restore of an index that may mix the turn's and the person's.
  */
 function restoredIndex(
-  moved: "restored" | "none",
+  moved: "restored" | "none" | "head-moved",
   staged: OpenCodeStagedRevert,
 ): Pick<AppliedRevert, "index" | "indexPathCount"> {
   if (moved === "restored" && staged.indexMoves !== undefined)
     return { index: "restored", indexPathCount: staged.indexMoves.entries.length };
+  if (moved === "head-moved") return { index: moved };
   const kept = staged.index;
   return kept === "changed-after-turn" || kept === "unavailable" || kept === "index-flags-changed"
     ? { index: kept }
@@ -1055,7 +1059,7 @@ async function clearOrRollBack(
   ports: OpenCodeRevertPorts,
   run: OpenCodeRevertRun,
   staged: OpenCodeStagedRevert,
-  moved: "restored" | "none",
+  moved: "restored" | "none" | "head-moved",
   correlationId: string,
 ): Promise<{ readonly ok: true; readonly settlement: RevertSettlement } | RefusedRevert> {
   const guarded = await guardedNativeWrite({
@@ -1249,11 +1253,11 @@ async function reapplyIndexMoves(
   run: OpenCodeRevertRun,
   staged: OpenCodeStagedRevert,
   correlationId: string,
-): Promise<"restored" | "none" | "changed" | "failed"> {
+): Promise<"restored" | "none" | "head-moved" | "changed" | "failed"> {
   const moves = staged.indexMoves;
   if (moves === undefined || moves.entries.length === 0) return "none";
   const result = await reapplyTurnIndexMoves(run.workspaceRoot, moves, correlationId);
-  if (result === "restored") return "restored";
+  if (result === "restored" || result === "head-moved") return result;
   return result === "changed-after-turn" || result === "index-flags-changed" ? "changed" : "failed";
 }
 
@@ -1276,7 +1280,7 @@ async function rollBackIndex(
   try {
     const result = await reapplyInverse(run.workspaceRoot, moves, correlationId);
     if (result === "restored") return;
-    staged.index = result === "unavailable" ? "unavailable" : result;
+    staged.index = result === "head-moved" ? "changed-after-turn" : result;
     staged.indexMoves = undefined;
     recordRevertRefused(ports.activityLog, {
       runId: run.runId,
@@ -1305,7 +1309,7 @@ async function reapplyInverse(
   root: string,
   moves: TurnIndexMoves,
   correlationId: string,
-): Promise<"restored" | "changed-after-turn" | "index-flags-changed" | "unavailable"> {
+): Promise<Awaited<ReturnType<typeof reapplyTurnIndexMoves>>> {
   const inverse = {
     headSha: moves.headSha,
     entries: moves.entries.map(({ path, from, to }) => ({ path, from: to, to: from })),

@@ -3612,7 +3612,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   a person can commit, push and open a pull request in that checkout, in the Git window and in Chat:
   these write no file of it. Whatever changes its files (a branch switch, a pull) waits for the
   window to end, and an undo or restore claims the checkout, so it never overlaps such a Git step
-  (`CodingCheckoutUse`). An undo after a commit takes the files back, not the commit. While the
+  (`CodingCheckoutUse`). An undo or restore after a commit moves the files, never the commit, and leaves
+  the index as it is. While the
   window is open
   the coordinator admits undo and restore of the held run, and the counts behind them, under the
   settled snapshot's revision and a one-use request id; the revision advances, the settlement time

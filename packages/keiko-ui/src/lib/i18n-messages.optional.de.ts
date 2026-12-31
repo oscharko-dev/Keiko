@@ -4569,7 +4569,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Verbinde den Server in den Knowledge Pods und nimm das Repository in einen Pod auf.",
   "gitClientWindow.send.checkout-busy.title": "Dieser Ordner wird gerade benutzt",
   "gitClientWindow.send.checkout-busy.body":
-    "Es wurde nichts gesendet. Eine Workbench-Aufgabe oder ein anderer Git-Schritt benutzt ihn, oder eine beendete Aufgabe wird gerade rückgängig gemacht. Versuche es erneut, wenn das erledigt ist.",
+    "Es wurde nichts gesendet. Eine Workbench-Aufgabe oder ein anderer Git-Schritt benutzt ihn, oder Änderungen einer beendeten Aufgabe werden gerade zurückgenommen oder wiederhergestellt. Versuche es erneut, wenn das erledigt ist.",
   "gitClientWindow.send.switched-off.title": "Pushen aus Keiko ist hier abgeschaltet",
   "gitClientWindow.send.switched-off.body":
     "Deine Administration kann das ändern. Deine Commits bleiben auf diesem Computer.",

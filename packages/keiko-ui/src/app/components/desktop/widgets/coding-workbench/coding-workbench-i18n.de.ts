@@ -2794,6 +2794,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Dateien erhalten wieder den Inhalt, den Keiko geschrieben hat. Hast du eine von ihnen seit dem Rückgängigmachen bearbeitet, wird nichts überschrieben und alles bleibt, wie es ist.",
   "codingWorkbench.revert.restore.confirmAction": "Jetzt wiederherstellen",
   "codingWorkbench.revert.cancel": "Abbrechen",
+  "codingWorkbench.revert.refused.checkout-busy":
+    "Ein anderer Git-Schritt läuft gerade in diesem Ordner, zum Beispiel dein Commit oder Push. Es wurde nichts geändert. Versuche es gleich noch einmal.",
   "codingWorkbench.revert.refused.files-changed":
     "Keiko hat keine Datei geändert, weil es nicht sicher weiß, ob seitdem eine davon geändert wurde, zum Beispiel durch dich, einen Befehl oder einen anderen Lauf. Sieh dir die Änderungen an und passe von Hand an, was du brauchst.",
   "codingWorkbench.revert.refused.index-changed":
@@ -2815,7 +2817,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.index.changed-after-turn":
     "Die vorgemerkten Änderungen blieben, wie sie sind, weil sich die Vormerkung nach der Anfrage geändert hat. Prüfe das Git-Fenster, bevor du committest: Dateien können noch vorgemerkt sein.",
   "codingWorkbench.revert.index.head-moved":
-    "Die vorgemerkten Änderungen blieben, wie sie sind, weil bei der Anfrage ein Commit entstanden ist. Prüfe das Git-Fenster, bevor du pushst.",
+    "Die vorgemerkten Änderungen blieben, wie sie sind, weil seitdem ein Commit entstanden ist. Prüfe das Git-Fenster, bevor du pushst.",
   "codingWorkbench.revert.index.index-flags-changed":
     "Git-Einstellungen einer Datei (zum Beispiel skip-worktree) haben sich nach der Anfrage geändert, deshalb hat Keiko ihre Vormerkung nicht angefasst. Prüfe das Git-Fenster, bevor du committest.",
   "codingWorkbench.revert.index.unavailable":

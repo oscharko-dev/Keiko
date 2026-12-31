@@ -407,6 +407,30 @@ export function productionWorkspaceMatches(
   input: ProductionWorkspaceAuthorityInput,
   context: CodingRuntimeTrustedContext,
 ): boolean {
+  return boundWorkspaceMatches(input, context, trustedHeadMatches);
+}
+
+/**
+ * The check an undo of a settled, held run is admitted under. The person may have committed since:
+ * the head then is no longer the run's, but still the one Keiko recorded for the workspace. What an
+ * undo may write is proven per file, never by the head.
+ */
+export function heldWorkspaceMatches(
+  input: ProductionWorkspaceAuthorityInput,
+  context: CodingRuntimeTrustedContext,
+): boolean {
+  return boundWorkspaceMatches(
+    input,
+    context,
+    (_input, instance, _context, head) => head !== undefined && instance.lastVerifiedHead === head,
+  );
+}
+
+function boundWorkspaceMatches(
+  input: ProductionWorkspaceAuthorityInput,
+  context: CodingRuntimeTrustedContext,
+  headMatches: typeof trustedHeadMatches,
+): boolean {
   try {
     const active = input.workspaceLifecycle.getBoundWorkspace?.(context.workspaceId, context.runId);
     if (active === undefined) return false;
@@ -420,7 +444,7 @@ export function productionWorkspaceMatches(
     return (
       trustedIdentityMatches(active.instance, context) &&
       trustedBranchMatches(input, active.instance, context) &&
-      trustedHeadMatches(input, active.instance, context, head)
+      headMatches(input, active.instance, context, head)
     );
   } catch {
     return false;

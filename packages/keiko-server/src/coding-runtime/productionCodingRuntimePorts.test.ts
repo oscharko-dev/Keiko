@@ -3315,7 +3315,7 @@ describe("held run admission (#3904 AC3)", () => {
     claim.mockReturnValue(undefined);
     await expect(dispatcher.revert?.(request("req-2", 8))).resolves.toEqual({
       ok: false,
-      reason: "write-gate-busy",
+      reason: "checkout-busy",
     });
     expect(revertTurn).toHaveBeenCalledOnce();
   });

@@ -4341,7 +4341,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Connect the server in Knowledge Pods and add this repository to a pod.",
   "gitClientWindow.send.checkout-busy.title": "This folder is in use right now",
   "gitClientWindow.send.checkout-busy.body":
-    "Nothing was sent. A Workbench task or another Git step is using it, or a finished task is being undone. Try again when that is done.",
+    "Nothing was sent. A Workbench task or another Git step is using it, or a finished task's changes are being undone or restored. Try again when that is done.",
   "gitClientWindow.send.switched-off.title": "Pushing from Keiko is switched off here",
   "gitClientWindow.send.switched-off.body":
     "Your administrator can change this. Your commits stay on this computer.",

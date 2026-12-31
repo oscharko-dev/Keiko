@@ -103,7 +103,7 @@ function checkoutSwitchInFlight(correlationId: string | undefined): TaskWorkspac
   logWorkbenchCheckoutRefused("git-mutation-in-flight", correlationId);
   return new TaskWorkspaceError(
     "LOCK_CONTENTION",
-    "The Git Client is switching this checkout's branch. Try again once it has finished.",
+    "Another Git step is using this checkout right now. Try again once it has finished.",
   );
 }
 

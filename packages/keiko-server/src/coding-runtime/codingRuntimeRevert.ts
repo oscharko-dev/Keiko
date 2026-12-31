@@ -28,6 +28,7 @@ import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
  */
 export const CODING_RUNTIME_REVERT_REFUSALS = [
   "already-staged",
+  "checkout-busy",
   "index-changed",
   "interrupt-failed",
   "not-admitted",
@@ -152,6 +153,7 @@ type RevertFailureCode = Extract<
  */
 const REVERT_REFUSAL_FAILURE_CODES = {
   "already-staged": "invalid-intent",
+  "checkout-busy": "invalid-intent",
   "interrupt-failed": "runtime-failed",
   "not-admitted": "authority-resolution-failed",
   "nothing-staged": "invalid-intent",
@@ -176,6 +178,7 @@ export function revertRefusalFailureCode(reason: CodingRuntimeRevertRefusal): Re
 /** What the person is told for each refusal answered with `invalid-intent`; `null` for the rest. */
 const REVERT_REFUSAL_REASONS = {
   "already-staged": "nothing-left",
+  "checkout-busy": "checkout-busy",
   "interrupt-failed": null,
   "not-admitted": null,
   "nothing-staged": "nothing-left",

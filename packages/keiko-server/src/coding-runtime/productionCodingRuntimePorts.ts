@@ -1656,7 +1656,7 @@ async function withHeldCheckout(
 ): Promise<CodingRuntimeRevertResult> {
   if (record.held !== true || record.claimHeldCheckout === undefined) return revert();
   const release = record.claimHeldCheckout(correlationId);
-  if (release === undefined) return { ok: false, reason: "write-gate-busy" };
+  if (release === undefined) return { ok: false, reason: "checkout-busy" };
   try {
     return await revert();
   } finally {

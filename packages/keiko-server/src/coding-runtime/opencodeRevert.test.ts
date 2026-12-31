@@ -2397,7 +2397,7 @@ describe("undo and the Git index (U-34b)", () => {
     await expect(port.revertState(RUN_ID)).resolves.toMatchObject({ staged: true });
   });
 
-  it("refuses Restore changes with its own reason, and leaves the index alone, when HEAD moved since the Undo", async () => {
+  it("brings the turn's files back and leaves the index alone when the person committed after the Undo", async () => {
     const { port, root, log } = await undoneIndexOnlyTurn();
     gitIn(
       root,
@@ -2414,16 +2414,16 @@ describe("undo and the Git index (U-34b)", () => {
       "moved",
     );
 
-    await expect(port.revertTurn(RUN_ID, "restore", CORRELATION_ID)).resolves.toEqual({
-      ok: false,
-      reason: "index-changed",
+    await expect(port.revertTurn(RUN_ID, "restore", CORRELATION_ID)).resolves.toMatchObject({
+      ok: true,
     });
 
     expect(gitIn(root, "diff", "--cached", "--name-only")).toBe("");
     expect(log.events.at(-1)).toMatchObject({
-      op: "coding-runtime.revert.refused",
-      extra: { operation: "restore", reason: "index-changed" },
+      op: "coding-runtime.revert.applied",
+      extra: { action: "restore", indexOutcome: "head-moved" },
     });
+    await expect(port.revertState(RUN_ID)).resolves.toMatchObject({ staged: false });
   });
 
   it("classifies an index that cannot be changed as unavailable, not as a conflict", async () => {
