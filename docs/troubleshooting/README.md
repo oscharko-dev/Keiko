@@ -222,8 +222,16 @@ to the silence allowance, up to two extra minutes. A blocking step can
 also announce a bound of up to two minutes. Before the first record the
 launcher allows five minutes. A shorter explicit window below 20 seconds
 also shortens this initial wait. The overall ceiling is fifteen minutes
-or an explicitly longer window. An installed native supervisor retains
-its own admission deadline.
+or an explicitly longer window. An installed native supervisor admits
+the process within the start window and then holds it for the same
+ceiling; at the ceiling it ends a start that was never confirmed.
+
+An upgrade of stored data, or the check of a store above 64 MiB, blocks
+the main thread. A second thread then records a step each second in which
+the process used the processor or the disk, and each record allows two
+minutes of silence. The launcher says that Keiko brings the saved data up
+to date, and `cli.lifecycle.health` carries `dataUpgrade`. An upgrade
+that is ended is undone completely and begins again at the next start.
 
 A matching health reply confirms readiness. A process exit is reported
 immediately as `process-exited`. When progress stops and health stays

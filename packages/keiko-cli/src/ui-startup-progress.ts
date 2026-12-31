@@ -15,10 +15,10 @@
 //   - Before a step that legitimately blocks the whole process for a known bound (an inbox
 //     PowerShell program, bounded by keiko-security), the main thread ANNOUNCES that bound, so the
 //     launcher waits that long for the next record instead of one window. There is no heartbeat.
-//   - An UPGRADE of the person's stored data blocks the main thread for a time nobody knows in
-//     advance, and ending it early undoes it, so that the next start begins it again. While one
-//     runs, a second thread records a step only when the process did measurable work
-//     (data-upgrade-watch.ts); such a record says that it is an upgrade.
+//   - An UPGRADE of the person's stored data, and the check of a large store before it, block the
+//     main thread for a time nobody knows in advance, and an upgrade that is ended early is undone,
+//     so that the next start begins it again. While either runs, a second thread records a step only when the process did measurable work
+//     (data-upgrade-watch.ts); the record of an upgrade says that it is one.
 //
 // The record is one fixed-width line in `<stateDir>/ui.starting`, written through one descriptor
 // opened once without following a link. It carries the launch id, a counter and the announced
@@ -34,6 +34,7 @@ import {
 } from "node:fs";
 import * as nodeModule from "node:module";
 import { join } from "node:path";
+import type { StoredDataWork } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { isKeikoUiLaunchId } from "@oscharko-dev/keiko-contracts/runtime/ui-launch";
 import { watchDataUpgrade } from "./data-upgrade-watch.js";
 import {
@@ -65,8 +66,8 @@ export interface UiStartupProgress {
   readonly advance: () => void;
   /** Announces a step that blocks the whole process for at most `horizonMs`. */
   readonly announce: (horizonMs: number) => void;
-  /** An upgrade of stored data begins; the returned function ends its watch. */
-  readonly upgrading: () => () => void;
+  /** Long work on stored data begins; the returned function ends its watch. */
+  readonly watch: (work: StoredDataWork) => () => void;
   /** Ends the reporting and removes the record. Idempotent. */
   readonly stop: () => void;
 }
@@ -135,7 +136,7 @@ const nodeLoadHook: UiStartupLoadHook = (onLoad) => {
 const INERT: UiStartupProgress = {
   advance: (): void => undefined,
   announce: (): void => undefined,
-  upgrading: () => (): void => undefined,
+  watch: () => (): void => undefined,
   stop: (): void => undefined,
 };
 
@@ -162,10 +163,11 @@ interface Reporting {
   readonly registerLoadHook: UiStartupLoadHook;
 }
 
-// The upgrade itself must run whether or not somebody can watch it.
+// The work itself must run whether or not somebody can watch it.
 function watched(
   input: Reporting,
   counter: Int32Array<SharedArrayBuffer>,
+  work: StoredDataWork,
 ): (() => void) | undefined {
   const failed = (): void => {
     input.recordFailure("write-failed");
@@ -176,7 +178,7 @@ function watched(
         fd: input.fd,
         counter,
         before: `${input.launchId} `,
-        after: ` ${horizonField(UI_STARTUP_MAX_HORIZON_MS)}u\n`,
+        after: ` ${horizonField(UI_STARTUP_MAX_HORIZON_MS)}${work === "upgrade" ? "u" : "s"}\n`,
         counterWidth: COUNTER_WIDTH,
       },
       failed,
@@ -212,10 +214,10 @@ function reporting(input: Reporting): UiStartupProgress {
   return {
     advance,
     announce: write,
-    upgrading: (): (() => void) => {
+    watch: (work): (() => void) => {
       if (!open) return (): void => undefined;
       write(UI_STARTUP_MAX_HORIZON_MS);
-      return watched(input, counter) ?? ((): void => undefined);
+      return watched(input, counter, work) ?? ((): void => undefined);
     },
     stop: (): void => {
       open = false;
@@ -258,7 +260,7 @@ function once(progress: UiStartupProgress): UiStartupProgress {
     announce: (horizonMs): void => {
       if (!stopped) progress.announce(horizonMs);
     },
-    upgrading: () => (stopped ? (): void => undefined : progress.upgrading()),
+    watch: (work) => (stopped ? (): void => undefined : progress.watch(work)),
     stop: (): void => {
       if (stopped) return;
       stopped = true;

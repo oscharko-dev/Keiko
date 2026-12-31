@@ -65,6 +65,7 @@ import {
   emitLifecycleHealth,
   emitLifecycleStatus,
   type LifecycleHealthOutcome,
+  type StartSigns,
 } from "./lifecycle-health-activity.js";
 import { emitNativeUiOwnership } from "./lifecycle-native-activity.js";
 import { writeLauncherSecretFile, type LauncherSecretFile } from "./launcher-handoff-file.js";
@@ -1108,7 +1109,7 @@ interface StartWait {
    * How often the UI process's progress restarted the window, and how often
    * a record was there but could not be read as one (a link, not a regular file).
    */
-  readonly signs?: { readonly lifeSigns: number; readonly unreadableSigns: number };
+  readonly signs?: StartSigns;
 }
 
 // A detached launch remains bounded even if its progress record changes indefinitely.
@@ -1123,7 +1124,7 @@ const STILL_STARTING_NOTICE =
   "Keiko is still starting. Run `keiko status` with the same state folder to check readiness.\n";
 const DATA_UPGRADE_NOTICE =
   "Keiko is bringing your saved data up to date. With a long history this can take several minutes. " +
-  "Your data is safe, and Keiko opens when it is done.\n";
+  "Your data is safe, and Keiko is ready when it is done.\n";
 const DATA_UPGRADE_WAIT_NOTICE =
   "Keiko is bringing your saved data up to date. With a long history this can take several minutes. " +
   "Your command continues when it is done.\n";
@@ -1177,7 +1178,11 @@ class StartWindow {
     return {
       outcome,
       lastToken: this.lastToken,
-      signs: { lifeSigns: this.signs, unreadableSigns: this.unreadable },
+      signs: {
+        lifeSigns: this.signs,
+        unreadableSigns: this.unreadable,
+        dataUpgrade: this.upgradeAnnounced,
+      },
     };
   }
 

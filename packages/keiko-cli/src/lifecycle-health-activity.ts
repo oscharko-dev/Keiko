@@ -62,6 +62,8 @@ const LIFECYCLE_HEALTH_OPERATION = defineActivityLogOperation({
     lifeSigns: { type: "integer", dataClass: "count", required: false },
     // How often a sign-of-life record was present but unreadable (a link, not a regular file).
     unreadableSigns: { type: "integer", dataClass: "count", required: false },
+    // Whether the starting UI process upgraded stored data for long enough to say so.
+    dataUpgrade: { type: "boolean", dataClass: "closed-enum", required: false },
     launchBound: { type: "boolean", dataClass: "closed-enum", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
@@ -90,12 +92,18 @@ function healthErrorKind(outcome: LifecycleHealthOutcome): ActivityLogErrorKind 
   }
 }
 
+export interface StartSigns {
+  readonly lifeSigns: number;
+  readonly unreadableSigns: number;
+  readonly dataUpgrade: boolean;
+}
+
 export function emitLifecycleHealth(
   sink: SecurityLogSink | undefined,
   phase: "start" | "tracked",
   outcome: LifecycleHealthOutcome,
   launchBound: boolean,
-  signs?: { readonly lifeSigns: number; readonly unreadableSigns: number },
+  signs?: StartSigns,
   healthRetries?: number,
 ): void {
   emitSecurityLogEvent(
@@ -114,7 +122,11 @@ export function emitLifecycleHealth(
         loss: "none",
         ...(signs === undefined
           ? {}
-          : { lifeSigns: signs.lifeSigns, unreadableSigns: signs.unreadableSigns }),
+          : {
+              lifeSigns: signs.lifeSigns,
+              unreadableSigns: signs.unreadableSigns,
+              ...(signs.dataUpgrade ? { dataUpgrade: true } : {}),
+            }),
         ...(healthRetries === undefined ? {} : { healthRetries }),
       },
     ),

@@ -1,7 +1,7 @@
 // store.test.ts — integration coverage for openKnowledgeStore: schema apply, restart
 // safety, corrupted-DB quarantine, migration runner, durability pragmas.
 
-import { setDataUpgradeObserver } from "@oscharko-dev/keiko-security/data-upgrade-notice";
+import { setStoredDataObserver } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import {
   copyFileSync,
   existsSync,
@@ -447,13 +447,13 @@ describe("openKnowledgeStore — upgrade path from v1", () => {
 
     // Open through the store — it must NOT quarantine the file.
     const seen: string[] = [];
-    setDataUpgradeObserver(() => {
+    setStoredDataObserver(() => {
       seen.push("begins");
       return (): void => void seen.push("ended");
     });
     const store = openKnowledgeStore({ dbPath });
     openKnowledgeStore({ dbPath }).close();
-    setDataUpgradeObserver(undefined);
+    setStoredDataObserver(undefined);
     // A waiting launcher hears of the upgrade, and of nothing once the store is up to date.
     expect(seen).toEqual(["begins", "ended"]);
     try {

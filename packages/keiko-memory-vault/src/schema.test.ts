@@ -1,4 +1,4 @@
-import { setDataUpgradeObserver } from "@oscharko-dev/keiko-security/data-upgrade-notice";
+import { setStoredDataObserver } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -68,7 +68,7 @@ describe("runMigrations", () => {
 
   it("tells a waiting launcher only about the upgrade of an existing vault", () => {
     const seen: string[] = [];
-    setDataUpgradeObserver(() => {
+    setStoredDataObserver(() => {
       seen.push("begins");
       return (): void => void seen.push("ended");
     });
@@ -87,7 +87,7 @@ describe("runMigrations", () => {
       db.close();
       old.close();
     } finally {
-      setDataUpgradeObserver(undefined);
+      setStoredDataObserver(undefined);
     }
   });
 

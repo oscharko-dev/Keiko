@@ -2,6 +2,7 @@
 // proven ADR-0013 D3 pattern in keiko-server/store/db.ts so the two SQLite surfaces have the
 // same operational shape (audit, rotation, recovery).
 
+import { duringDataCheck } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { existsSync, renameSync, writeFileSync } from "node:fs";
@@ -87,7 +88,7 @@ export interface SidecarSnapshot {
 }
 
 function assertQuickCheckOk(db: DatabaseSync): void {
-  const rows = db.prepare("PRAGMA quick_check").all() as readonly Record<string, unknown>[];
+  const rows = duringDataCheck(db, () => db.prepare("PRAGMA quick_check").all());
   const values = rows
     .map((row) => Object.values(row)[0])
     .filter((value): value is string => typeof value === "string");

@@ -31,7 +31,7 @@ described in the [release policy](docs/release/release-policy.md).
 ### Fixed
 
 - Coding Workbench: Comments you write on changed lines are saved with the task. They are still there after a reload, a restart, the task's next run or a look at another task, and Keiko tells you when those lines may have changed. #5012
-- Updates and installation: Keiko finishes updating a long history when it starts, however long that takes, and says so. Before, the start gave up and began again each time. #5048
+- Updates and installation: When Keiko starts and has to update a long history, it now waits while that work goes on, and says so. Before, the start gave up and began again each time. #5048
 
 ## 1.15.0
 

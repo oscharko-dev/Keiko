@@ -66,7 +66,9 @@ describe("the watch over an upgrade that blocks its process", () => {
       failed,
     );
     work(() => Atomics.load(counter, 0) >= 1);
-    await vi.waitFor(() => { expect(failed).toHaveBeenCalledOnce(); });
+    await vi.waitFor(() => {
+      expect(failed).toHaveBeenCalledOnce();
+    });
     end();
   });
 });

@@ -355,6 +355,10 @@ describe("keiko start waits on a UI process that shows life", () => {
     });
     expect(result.code).toBe(1);
     expect(result.killed).toBe(true);
+    expect(healthEvent(result.events)?.extra).toMatchObject({
+      outcome: "health-timeout",
+      dataUpgrade: true,
+    });
     expect(result.endedAtSeconds).toBeGreaterThanOrEqual(180);
     expect(result.endedAtSeconds).toBeLessThan(190);
   });

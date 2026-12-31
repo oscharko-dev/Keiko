@@ -2216,8 +2216,8 @@ async function beginStartupProgress(
     },
   });
   startupProgress = progress;
-  const { setDataUpgradeObserver, setWindowsProgramObserver } = await loadSecurity();
-  setDataUpgradeObserver(progress.upgrading);
+  const { setStoredDataObserver, setWindowsProgramObserver } = await loadSecurity();
+  setStoredDataObserver(progress.watch);
   if (process.platform !== "win32") return;
   holdLaunchWitness(launchWitnessAddress(currentProcessId(), launchId), () => {
     launchWitnessState = "unavailable";
@@ -2237,8 +2237,8 @@ function endStartupProgress(): void {
   if (progress === undefined) return;
   startupProgress = undefined;
   progress.stop();
-  void loadSecurity().then(({ setDataUpgradeObserver, setWindowsProgramObserver }) => {
-    setDataUpgradeObserver(undefined);
+  void loadSecurity().then(({ setStoredDataObserver, setWindowsProgramObserver }) => {
+    setStoredDataObserver(undefined);
     setWindowsProgramObserver(undefined);
   });
 }

@@ -304,7 +304,9 @@ export {
   forgetTempDirectory,
 } from "./temp-ownership.js";
 export {
+  duringDataCheck,
   duringDataUpgrade,
-  setDataUpgradeObserver,
-  type DataUpgradeObserver,
+  setStoredDataObserver,
+  type StoredDataObserver,
+  type StoredDataWork,
 } from "./data-upgrade-notice.js";

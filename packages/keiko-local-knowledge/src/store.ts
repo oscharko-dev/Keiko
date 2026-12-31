@@ -34,7 +34,10 @@ import {
   ensureDirHardened,
   FILE_MODE,
 } from "@oscharko-dev/keiko-security/fs-hardening";
-import { duringDataUpgrade } from "@oscharko-dev/keiko-security/data-upgrade-notice";
+import {
+  duringDataCheck,
+  duringDataUpgrade,
+} from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 // Shared SQLite corruption classifier [GEN-DUP-SEMANTIC-019]: the pure classification vocabulary. The
 // KnowledgeStoreError-unwrap hook (see unwrapKnowledgeStoreError) resolves the sealed cause underneath.
@@ -475,7 +478,7 @@ function assertQuickCheckOnce(db: DatabaseSync, dbPath: string): void {
 }
 
 function assertQuickCheckOk(db: DatabaseSync): void {
-  const rows = db.prepare("PRAGMA quick_check").all() as readonly Record<string, unknown>[];
+  const rows = duringDataCheck(db, () => db.prepare("PRAGMA quick_check").all());
   const values = rows
     .map((row) => Object.values(row)[0])
     .filter((value): value is string => typeof value === "string");

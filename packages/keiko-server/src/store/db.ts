@@ -1,4 +1,5 @@
 import { createPatchCleanupStore } from "./patchCleanup.js";
+import { duringDataCheck } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { ASK_HUMAN_PRODUCT_ENABLED } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import { createUiAskHumanStore } from "../ask-human/store.js";
 import { chatToolTranscriptSize, updateChatToolTranscript } from "./chatToolTranscript.js";
@@ -1273,7 +1274,7 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
 }
 
 function assertQuickCheckOk(db: DatabaseSync): void {
-  const rows = db.prepare("PRAGMA quick_check").all() as readonly Record<string, unknown>[];
+  const rows = duringDataCheck(db, () => db.prepare("PRAGMA quick_check").all());
   const values = rows
     .map((row) => Object.values(row)[0])
     .filter((value): value is string => typeof value === "string");

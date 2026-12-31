@@ -103,7 +103,7 @@ describe("UI startup progress", () => {
 
   it("records an upgrade of stored data while the blocked process works", () => {
     const progress = begin();
-    const ended = progress.upgrading();
+    const ended = progress.watch("upgrade");
     const first = token();
     const until = performance.now() + 10_000;
     while (token() === first && performance.now() < until) Math.sqrt(performance.now());
@@ -119,10 +119,21 @@ describe("UI startup progress", () => {
     expect(readUiStartupSign(stateDir, LAUNCH_ID)?.upgrading).toBeUndefined();
   });
 
+  it("records the check of a large store as an ordinary step", () => {
+    const progress = begin();
+    const ended = progress.watch("check");
+    const first = token();
+    const until = performance.now() + 10_000;
+    while (token() === first && performance.now() < until) Math.sqrt(performance.now());
+    ended();
+    expect(token()).not.toBe(first);
+    expect(readUiStartupSign(stateDir, LAUNCH_ID)?.upgrading).toBeUndefined();
+  });
+
   it("reports nothing about an upgrade once the start is over", () => {
     const progress = begin();
     progress.stop();
-    progress.upgrading()();
+    progress.watch("upgrade")();
     expect(existsSync(uiStartupProgressPath(stateDir))).toBe(false);
   });
 

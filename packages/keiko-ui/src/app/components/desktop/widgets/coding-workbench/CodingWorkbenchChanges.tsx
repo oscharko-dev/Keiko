@@ -176,6 +176,14 @@ interface CodingWorkbenchReviewProps {
   readonly addReferences: (() => void) | null;
 }
 
+// The viewer draws no footer at all without one, so this decides instead of an empty component.
+function reviewFooter(references: ReviewReferences, addReferences: (() => void) | null): ReactNode {
+  if (references.items.length > 0 && addReferences)
+    return <ReviewDraftActions references={references} addReferences={addReferences} />;
+  if (!draftNeedsAttention(references.persistence)) return null;
+  return <ReviewDraftAlert persistence={references.persistence} />;
+}
+
 function CodingWorkbenchReview({
   references,
   onClose,
@@ -186,12 +194,6 @@ function CodingWorkbenchReview({
 }: CodingWorkbenchReviewProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const title = t("codingWorkbench.changes.title");
-  const footer =
-    references.items.length > 0 && addReferences ? (
-      <ReviewDraftActions references={references} addReferences={addReferences} />
-    ) : draftNeedsAttention(references.persistence) ? (
-      <ReviewDraftAlert persistence={references.persistence} />
-    ) : null;
   return (
     <ViewerDialog
       title={title}
@@ -200,7 +202,7 @@ function CodingWorkbenchReview({
       onClose={onClose}
       returnFocusFallback={returnFocus}
       testId="coding-workbench-review"
-      footer={footer}
+      footer={reviewFooter(references, addReferences)}
     >
       <section
         {...VIEWER_SCROLL_REGION}
@@ -223,9 +225,7 @@ function CodingWorkbenchReview({
   );
 }
 
-interface WorkbenchReviewLayerProps {
-  /** The reviewed task; marked lines belong to it and wait until they are handed over. */
-  readonly scope: string;
+interface ScopedReviewLayerProps {
   /** The task that keeps the comments; without one they stay with this view. */
   readonly task?: string | undefined;
   readonly drafts?: ReviewDraftController | undefined;
@@ -240,8 +240,13 @@ interface WorkbenchReviewLayerProps {
   readonly handoff: ReturnType<typeof useWorkbenchReviewHandoff>;
 }
 
-export function WorkbenchReviewLayer(props: WorkbenchReviewLayerProps): ReactNode {
-  return <ScopedReviewLayer key={props.scope} {...props} />;
+interface WorkbenchReviewLayerProps extends ScopedReviewLayerProps {
+  /** The reviewed task; marked lines belong to it and wait until they are handed over. */
+  readonly scope: string;
+}
+
+export function WorkbenchReviewLayer({ scope, ...layer }: WorkbenchReviewLayerProps): ReactNode {
+  return <ScopedReviewLayer key={scope} {...layer} />;
 }
 
 function ScopedReviewLayer({
@@ -255,7 +260,7 @@ function ScopedReviewLayer({
   returnFocus,
   addLineReference,
   handoff,
-}: WorkbenchReviewLayerProps): ReactNode {
+}: ScopedReviewLayerProps): ReactNode {
   const [used, setUsed] = useState(open);
   if (open && !used) setUsed(true);
   const references = useReviewReferences({ task, runId, drafts, used });

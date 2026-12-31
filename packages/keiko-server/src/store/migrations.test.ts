@@ -1,7 +1,7 @@
 // ADR-0013 D5 — Versioned migration runner using PRAGMA user_version. Forward-only, idempotent.
 
 import { describe, expect, it, vi } from "vitest";
-import { setDataUpgradeObserver } from "@oscharko-dev/keiko-security/data-upgrade-notice";
+import { setStoredDataObserver } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -841,7 +841,7 @@ describe("an upgrade that the computer does not finish", () => {
         exec(sql);
       });
       const seen: string[] = [];
-      setDataUpgradeObserver(() => {
+      setStoredDataObserver(() => {
         seen.push("begins");
         return (): void => void seen.push("ended");
       });
@@ -856,14 +856,14 @@ describe("an upgrade that the computer does not finish", () => {
       expect(left.prepare("PRAGMA quick_check").get()?.quick_check).toBe("ok");
       left.close();
     } finally {
-      setDataUpgradeObserver(undefined);
+      setStoredDataObserver(undefined);
       rmSync(folder, { recursive: true, force: true });
     }
   });
 
   it("tells nobody about a new store or one that is up to date", () => {
     const observer = vi.fn(() => (): void => undefined);
-    setDataUpgradeObserver(observer);
+    setStoredDataObserver(observer);
     try {
       const db = openMem();
       runMigrations(db);
@@ -871,7 +871,7 @@ describe("an upgrade that the computer does not finish", () => {
       db.close();
       expect(observer).not.toHaveBeenCalled();
     } finally {
-      setDataUpgradeObserver(undefined);
+      setStoredDataObserver(undefined);
     }
   });
 });
