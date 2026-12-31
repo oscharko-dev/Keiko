@@ -1884,6 +1884,22 @@ describe("a draft item's identity binds its relation scope", () => {
       expect(writes(jira)).toBe(1);
     });
 
+    it("never puts a quote or a backslash inside the phrase it asks Jira for", async () => {
+      const jira = syntheticJira({ labels: true, description: true });
+      const title = String.raw`Mount the 5" monitor on arm \ rail`;
+      await runItem(
+        jira,
+        draft([{ ...story("a", "KER-7"), fields: { summary: title } }]),
+        0,
+        new Map(),
+        tracedTo("KER-7", "0f0f0f0f0f0f", "0123abcd"),
+      );
+      const phrases = jira.queries.filter((query) => query.includes("summary ~"));
+      expect(phrases).not.toHaveLength(0);
+      // Inside the phrase's own quotes nothing is left that Jira's text search would choke on.
+      for (const query of phrases) expect(query).toMatch(/summary ~ "\\"[^"\\]*\\""/u);
+    });
+
     it.each([
       ["a hyphenated compound", "E-Mail-Benachrichtigung"],
       ["a slash", "CSV/PDF-Export"],

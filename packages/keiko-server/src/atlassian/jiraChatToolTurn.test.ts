@@ -1,4 +1,5 @@
 import { jiraDeclarationForTool, jiraOperationForTool } from "./jiraProviderComposition.js";
+import { createJiraChatTurnReviewPorts } from "./jiraChatToolTurn.js";
 import { largestBindingSelection } from "../../../../tests/support/jira-binding-probe.js";
 import { TOOL_CATALOG_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -2955,6 +2956,19 @@ describe("normal Chat write approval and durable outcome", () => {
     },
     60_000,
   );
+
+  // distinctFrom only ever asks for more consent, so a stored call that no longer matches its
+  // approval digest must not be read as "nothing to ask".
+  it("asks about distinctFrom even when the stored call no longer matches its digest", () => {
+    const args = { projectId: "10000", summary: "Export the report", distinctFrom: ["SYN-1"] };
+    const f = fixture(false);
+    const ports = createJiraChatTurnReviewPorts(
+      { deps: f.deps, message: { chatId: f.chatId } } as never,
+      { writeExchange: () => ({ call: { arguments: args } }) } as never,
+    );
+
+    expect(ports.createsAnyway({ actionId: "a", argumentsDigest: "stale" } as never)).toBe(true);
+  });
 
   it("shows the exact comment target and text in Ask for approval before the first native write", async () => {
     const f = fixture(true);

@@ -286,7 +286,8 @@ function createsAnyway(
   access: JiraChatTurnReviewAccess,
   action: ReviewAction,
 ): boolean {
-  const args = proposedWriteArguments(access, action);
+  // Read without the approval digest: naming issues to create beside only ever asks for more consent.
+  const args = access.writeExchange(action.actionId)?.call.arguments;
   if (args === undefined) return false;
   const draft = chatDraftArguments(options.deps.connectorDraftStore, options.message.chatId, args);
   if (!draft.ok) return false;

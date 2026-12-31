@@ -730,6 +730,11 @@ const JQL_QUOTE = String.raw`\"`;
 function jqlString(value: string): string {
   return `"${value.replaceAll("\\", JQL_BACKSLASH).replaceAll('"', JQL_QUOTE)}"`;
 }
+// A quote or a backslash inside the phrase is search syntax to Jira, which would refuse the whole
+// query for good. The hits are compared by their words or exact text afterwards anyway.
+function titlePhrase(fields: Readonly<Record<string, unknown>>): string {
+  return `"${normalizedSummary(fields).replace(/["\\]/gu, " ")}"`;
+}
 function identityQuery(item: JiraDraftItem, label: string | undefined, issueKey?: string): string {
   const scope = `project = ${item.projectId} AND issuetype = ${item.issueTypeId}`;
   if (issueKey !== undefined) return `${scope} AND key = ${jqlString(issueKey)}`;
@@ -737,8 +742,7 @@ function identityQuery(item: JiraDraftItem, label: string | undefined, issueKey?
     return `${scope} AND (labels = ${jqlString(label)} OR labels = ${jqlString(primaryMarker(item))})`;
   if (label !== undefined) return `${scope} AND labels = ${jqlString(label)}`;
   // Without a labels field the exact summary is the identity; Jira's text match is only a filter.
-  const phrase = '"' + normalizedSummary(item.fields) + '"';
-  return `${scope} AND summary ~ ${jqlString(phrase)}`;
+  return `${scope} AND summary ~ ${jqlString(titlePhrase(item.fields))}`;
 }
 interface SearchItem extends JiraDraftItem {
   readonly parentFields: readonly string[];
@@ -1748,7 +1752,7 @@ async function sameTitledIssue(
   const renamed = idsMayBeRenamed(item);
   // A renamed id stands somewhere in the title, so only its other words can be asked for. Any other
   // title is asked for as written, which stays narrow however common its words are.
-  const query = renamed ? searchWords(item.fields) : `"${normalizedSummary(item.fields)}"`;
+  const query = renamed ? searchWords(item.fields) : titlePhrase(item.fields);
   // Without labels and with stable ids there is nothing a title would add to the identity search.
   if (words === "" || (!renamed && !labelled)) return undefined;
   // A renamed id's title with nothing Jira can be asked for proves no absence: the person settles it.
