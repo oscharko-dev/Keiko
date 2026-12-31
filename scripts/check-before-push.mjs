@@ -690,12 +690,12 @@ function addedCommits(git, base) {
     }));
 }
 
-function blocked(lines, what) {
+function blocked(lines, what, repair) {
   if (lines.length === 0) return undefined;
   return [
     `${String(lines.length)} of the commits this branch adds to dev ${what}, so GitHub blocks the merge:`,
     ...lines,
-    "Put the same tree on a new branch from dev with signed commits.",
+    `Put the same tree on a new branch from dev with ${repair}.`,
   ].join("\n");
 }
 
@@ -705,12 +705,15 @@ function blocked(lines, what) {
  */
 function foreignCommitters(git, commits) {
   const own = git("config", "user.email");
-  if (own === undefined) return undefined;
+  if (own === undefined) return "git config user.email is not set, so no committer can be judged.";
+  const address = own.toLowerCase();
   const foreign = commits.flatMap(({ sha, header }) => {
     const email = COMMITTER.exec(header)?.[1];
-    return email === own || email === GITHUB_COMMITTER ? [] : [`  ${sha} ${String(email)}`];
+    return email?.toLowerCase() === address || email === GITHUB_COMMITTER
+      ? []
+      : [`  ${sha} ${String(email)}`];
   });
-  return blocked(foreign, `were not committed as ${own}`);
+  return blocked(foreign, `were not committed as ${own}`, `commits committed as ${own} and signed`);
 }
 
 /**
@@ -724,7 +727,9 @@ function unverifiableCommits(git, base) {
   const unsigned = commits
     .filter(({ header }) => !/^gpgsig(?:-sha256)? /mu.test(header))
     .map(({ sha }) => `  ${sha}`);
-  return blocked(unsigned, "have no signature") ?? foreignCommitters(git, commits);
+  return (
+    blocked(unsigned, "have no signature", "signed commits") ?? foreignCommitters(git, commits)
+  );
 }
 
 /** The merge base with `dev`, or a refusal: a reason the result would say nothing about the push. */

@@ -619,7 +619,24 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(await main([], root)).toBe(2);
     expect(printed).toContain("1 of the commits this branch adds to dev");
     expect(printed).toContain(`${other.slice(0, 12)} someone@example.invalid`);
+    expect(printed).toContain("committed as test@example.invalid and signed");
     expect(printed).toContain("test@example.invalid");
+  });
+
+  it("compares the addresses without regard to their case", async () => {
+    checkout();
+    commitWith(SIGNATURE, undefined, "Test@Example.invalid");
+    expect(await main([], root)).toBe(0);
+  }, 30_000);
+
+  it("refuses when the checkout names no address to compare with", async () => {
+    checkout();
+    commitWith(SIGNATURE);
+    vi.stubEnv("GIT_CONFIG_GLOBAL", join(root, "none"));
+    vi.stubEnv("GIT_CONFIG_SYSTEM", join(root, "none"));
+    git("config", "--unset", "user.email");
+    expect(await main([], root)).toBe(2);
+    expect(printed).toContain("git config user.email is not set");
   });
 
   it("accepts a commit that GitHub itself made and signed", async () => {
