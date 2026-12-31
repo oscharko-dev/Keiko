@@ -481,6 +481,33 @@ describe("undo of the newest turn", () => {
     expect(client.stageRevert).not.toHaveBeenCalled();
   });
 
+  // FU-1221-31.18: Undo takes back the person's newest request only (ADR-0137). A follow-up that
+  // only read, stopped or not, is that request: it offers nothing and never reaches further back.
+  it.each([
+    ["settled", { id: "msg_turn_idle", type: "idle" }],
+    ["was stopped", { id: "msg_turn_reply", type: "assistant", error: { type: "aborted" } }],
+  ])("keeps the earlier request's changes when a reading follow-up %s", async (_end, last) => {
+    const root = workspace({ "a.txt": "turn result\n" });
+    const { client, abortTask, port } = subject({
+      root,
+      messages: [...TURN.slice(0, 4), last],
+    });
+    client.sessionDiff.mockImplementation((_session, _signal, from) =>
+      Promise.resolve(from === "msg_turn_user" ? [] : [diff("a.txt")]),
+    );
+
+    await expect(port.revertState(RUN_ID)).resolves.toMatchObject({ staged: false, fileCount: 0 });
+    await expect(port.revertTurn(RUN_ID, "undo", CORRELATION_ID)).resolves.toEqual({
+      ok: false,
+      reason: "nothing-to-undo",
+    });
+    const asked = new Set(client.sessionDiff.mock.calls.map(([, , from]) => from));
+    expect([...asked]).toEqual(["msg_turn_user"]);
+    expect(abortTask).not.toHaveBeenCalled();
+    expect(client.stageRevert).not.toHaveBeenCalled();
+    expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("turn result\n");
+  });
+
   it("refuses a session that names no turn boundary before it interrupts anything", async () => {
     const { port, abortTask, client } = subject({
       busy: true,
