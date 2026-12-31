@@ -1,6 +1,8 @@
 import { it, expect } from "vitest";
 // Load the drivers with the suite. A first import inside a case would count against its time limit.
 import "../../../../scripts/testing/release-lab/files/active-responses.mjs";
+// jsdom takes seconds to load; the cases below only read it from the module cache.
+import "jsdom";
 import { refusedAttempt } from "../../../../scripts/testing/release-lab/files/evidence.mjs";
 import { assertDecisions } from "../../../../scripts/testing/release-lab/files/intents.mjs";
 
