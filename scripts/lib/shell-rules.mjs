@@ -75,7 +75,7 @@ function functionLines(lines) {
     const head = FUNCTION_HEAD.exec(code);
     if (head !== null) body = {};
     if (body === undefined) return;
-    const own = head === null ? text : text.slice(text.length - head[1].length);
+    const own = head === null ? text : (FUNCTION_HEAD.exec(text)?.[1] ?? "");
     if (POSITIONAL.test(own.replace(BOUND, ""))) found.push(index);
     body.depth = depthAfter(body, head === null ? code : head[1]);
     if (body.depth !== undefined && body.depth <= 0) body = undefined;
