@@ -2239,6 +2239,8 @@ describe("SettingsPanel model roles and calm states", () => {
     fireEvent.click(save);
     const message = await within(dialog).findByText(/Verbindung bearbeiten.*speichern/);
     expect(message).toBeVisible();
+    // FU-1223-04.57: the dialog reports in the shared inline message, never as bare text.
+    expect(message.closest('[data-tone="warn"]')).not.toBeNull();
     expect(save).toBeDisabled();
     expect(select).toBeEnabled();
     const saved = { ...SET_ROLES, rerankerModelId: null };
