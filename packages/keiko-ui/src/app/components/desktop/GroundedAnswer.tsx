@@ -513,6 +513,29 @@ function useCitationReference(
   );
 }
 
+// What stands before a citation's text: the document's format, and the file's icon where the
+// reference is not a link that draws its own.
+function CitationLead({
+  documentFormat,
+  plainPath,
+}: {
+  readonly documentFormat: string | undefined;
+  readonly plainPath: string | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <>
+      {documentFormat === undefined ? null : (
+        <>
+          <span className="grounded-citation-doc-badge">{documentFormat}</span>
+          <span className="sr-only">{t("grounded.citation.extractedText")}</span>
+        </>
+      )}
+      {plainPath === undefined ? null : <FileTypeIcon name={plainPath} size={14} inline />}
+    </>
+  );
+}
+
 function CitationReference({
   citation,
   repositoryRoots,
@@ -535,15 +558,10 @@ function CitationReference({
     repositoryRoots.length > 0;
   return (
     <span className="grounded-citation" title={citationTitle(citation, t)}>
-      {documentFormat === undefined ? null : (
-        <>
-          <span className="grounded-citation-doc-badge">{documentFormat}</span>
-          <span className="sr-only">{t("grounded.citation.extractedText")}</span>
-        </>
-      )}
-      {canOpenRepositoryCitation ? null : (
-        <FileTypeIcon name={citation.scopePath} size={14} inline />
-      )}
+      <CitationLead
+        documentFormat={documentFormat}
+        plainPath={canOpenRepositoryCitation ? undefined : citation.scopePath}
+      />
       <span className="grounded-citation-range">
         {canOpenRepositoryCitation ? (
           <RepositoryReferenceInline

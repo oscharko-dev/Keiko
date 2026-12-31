@@ -2828,7 +2828,7 @@ export function FilesWidget({
     return (
       <ViewerDialog
         title={pathTail(state.path)}
-        icon={<DiffIcon size={16} />}
+        icon={<FileTypeIcon name={state.path} size={16} />}
         meta={<span>{diffViewerMeta(state.path, t("filesWidget.diff.langLabel"))}</span>}
         closeLabel={t("filesWidget.diff.close")}
         returnFocusFallback={returnViewerFocus(state.path)}

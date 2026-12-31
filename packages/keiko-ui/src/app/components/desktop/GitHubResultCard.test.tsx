@@ -1923,6 +1923,11 @@ describe("GitHub tool receipts in Chat history", () => {
     const dialog = within(screen.getByRole("dialog", { name: "fixture.ts" }));
     // The window names the file once, with its repository, folder and what was added and removed.
     expect(dialog.getByText("synthetic/review · src")).toBeVisible();
+    // One file's window is headed by that file's type.
+    expect(screen.getByRole("dialog").querySelector("header [data-file-type]")).toHaveAttribute(
+      "data-file-type",
+      "typescript",
+    );
     expect(dialog.getAllByText("+1")).toHaveLength(2);
     // The shared diff view highlights syntax, so one line is several elements.
     const window = screen.getByRole("dialog");

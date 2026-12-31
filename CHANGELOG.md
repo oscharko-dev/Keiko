@@ -32,6 +32,9 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Coding Workbench: Comments you write on changed lines are saved with the task. They are still there after a reload, a restart, the task's next run or a look at another task, and Keiko tells you when those lines may have changed. #5012
 - Updates and installation: When Keiko starts and has to update a long history, it now waits while that work goes on, and says so. Before, the start gave up and began again each time. #5048
+### Fixed
+
+- Files: Wherever Keiko names a file, for example in the sources of an answer, Git diffs, Knowledge Pods and Workbench steps, it now shows the icon of that file’s type. #5012
 
 ## 1.15.0
 

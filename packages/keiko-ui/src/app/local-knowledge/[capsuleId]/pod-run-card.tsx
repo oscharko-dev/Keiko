@@ -156,8 +156,10 @@ function LargeDocumentList({ health }: { readonly health: CapsuleLargeDocumentHe
         return (
           <li key={String(doc.documentId)} data-status={now ? "now" : "done"}>
             {now ? <ClockIcon size={13} /> : <CheckIcon size={13} />}
-            <FileTypeIcon name={doc.safeDisplayName} size={14} />
-            <span>{doc.safeDisplayName}</span>
+            <span>
+              <FileTypeIcon name={doc.safeDisplayName} size={14} inline />
+              {doc.safeDisplayName}
+            </span>
             <span>{t(now ? "localKnowledge.run.now" : "localKnowledge.run.done")}</span>
           </li>
         );

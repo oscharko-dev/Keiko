@@ -54,6 +54,7 @@ import {
   useChangesSplit,
 } from "./useChangesSplit";
 import { FileOfFolder } from "./CodingWorkbenchTurnFiles";
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const VIRTUAL_THRESHOLD = 80;
@@ -848,7 +849,7 @@ function SelectedDiffViewer({
   return (
     <ViewerDialog
       title={path}
-      icon={<DiffIcon size={16} aria-hidden="true" />}
+      icon={<FileTypeIcon name={path} size={16} />}
       meta={t("codingWorkbench.changes.diff.title")}
       closeLabel={t("codingWorkbench.changes.diff.close")}
       onClose={onClose}

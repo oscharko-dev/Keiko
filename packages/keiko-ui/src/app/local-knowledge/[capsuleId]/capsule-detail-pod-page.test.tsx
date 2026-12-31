@@ -724,6 +724,7 @@ describe("CapsuleDetail — a single added file", () => {
     expect(within(folders).getByText("Rahmenvertrag.v2.pdf")).toBeInTheDocument();
     expect(within(folders).getByText(/^Verträge › fixtures/u)).toBeInTheDocument();
     expect(within(folders).queryByText(/single file/iu)).toBeNull();
+    expect(folders.querySelector("[data-file-type]")?.getAttribute("data-file-type")).toBe("pdf");
   });
 });
 

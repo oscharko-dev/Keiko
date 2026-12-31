@@ -1906,6 +1906,19 @@ describe("GroundedAnswer", () => {
     expect(checkHtmlManualCitation).toHaveBeenCalledWith(target);
     expect(await screen.findByText("Source verified")).toBeInTheDocument();
     expect(citation.htmlManual?.pageTitle).toBe("device\u202e.html");
+    // A page of a manual is no file, whatever its title ends in.
+    expect(document.querySelector("[data-file-type]")).toBeNull();
+  });
+
+  it.each([
+    ["a document", { label: "report.pdf · page 3" }, "pdf"],
+    ["a name of an unknown type", { label: "notes.zzz" }, undefined],
+  ])("draws the type of %s a Pod citation names", (_what, overrides, type) => {
+    const { container } = render(
+      <GroundedAnswer answer={localKnowledgeAnswer([knowledgeCitation(overrides)])} busy={false} />,
+    );
+    const icon = container.querySelector("[data-file-type]");
+    expect(icon?.getAttribute("data-file-type")).toBe(type);
   });
 
   it("opens a recoverable PDF citation chip through active authorization", () => {

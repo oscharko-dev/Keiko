@@ -202,6 +202,17 @@ describe("ConnectedScopePill", () => {
     expect(screen.getByText("File: api.ts")).toBeInTheDocument();
   });
 
+  it.each([
+    ["one file", { kind: "files", relativePaths: ["src/api.ts"] }, "typescript"],
+    ["several files", { kind: "files", relativePaths: ["a.ts", "b.ts"] }, undefined],
+    ["a folder", { kind: "directory", relativePaths: ["src/api.ts"] }, undefined],
+  ] as const)("draws a file type only for %s", (_what, scope, type) => {
+    const chat = makeChat({ connectedScope: { ...scope, connectedAtMs: 1 } });
+    const { container } = render(<ConnectedScopePill chat={chat} updateScopes={vi.fn()} />);
+    const icon = container.querySelector("[data-file-type]");
+    expect(icon?.getAttribute("data-file-type")).toBe(type);
+  });
+
   it("renders a folder label when the scope is a directory", () => {
     const chat = makeChat({
       connectedScope: { kind: "directory", relativePaths: ["src/lib"], connectedAtMs: 1 },

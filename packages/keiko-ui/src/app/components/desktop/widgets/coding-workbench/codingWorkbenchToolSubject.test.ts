@@ -9,6 +9,7 @@ import {
   completeDiffText,
   fileChangeStats,
   isFileChangeTool,
+  toolArgumentLabels,
   toolArgumentSubject,
 } from "./codingWorkbenchToolSubject";
 
@@ -174,5 +175,15 @@ describe("file changes", () => {
     ).toBeUndefined();
     expect(completeDiffText(call("read", { output: output(DIFF) }))).toBeUndefined();
     expect(fileChangeStats(call("edit"))).toBeUndefined();
+  });
+});
+
+describe("toolArgumentLabels", () => {
+  // The timeline draws a file's icon beside a subject only where the argument is a path.
+  it.each([
+    ["a file", "read", { filePath: "src/a.ts" }, true],
+    ["a pattern", "grep", { pattern: "a.ts" }, undefined],
+  ])("marks %s", (_what, tool, input, isPath) => {
+    expect(toolArgumentLabels(withInput(tool, input))?.isPath).toBe(isPath);
   });
 });

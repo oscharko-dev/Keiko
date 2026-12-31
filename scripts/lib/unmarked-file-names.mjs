@@ -20,13 +20,16 @@ const FILE_VALUES = new Set([
   "displayPath",
   "shownPath",
 ]);
-const PATH_HELPERS = /^(?:basename|lastPathSegment|scopePathBasename|shortPath|sourceTitle)$/u;
+const PATH_HELPERS =
+  /^(?:basename|lastPathSegment|pathTail|scopePathBasename|shortPath|sourceTitle)$/u;
+// `item.changedPath`, `row.targetPath`; a folder's path says so itself and is no file.
+const PATH_PROPERTY = /(?<!root|folder|directory|workspace|repository|project)Path$/iu;
 const FILE_HOLDER = /file|doc|attachment|entry|result|source|change|upload/iu;
 const HELD_NAMES = new Set(["name", "displayName", "label", "title", "text"]);
 const SPLITS_A_PATH = /^(?:splitPath|pathParts)$|\.attachment$/u;
 
 function isHeldName({ expression, name }) {
-  if (FILE_VALUES.has(name.text)) return true;
+  if (FILE_VALUES.has(name.text) || PATH_PROPERTY.test(name.text)) return true;
   if (!HELD_NAMES.has(name.text)) return false;
   const holder = expression.getText();
   if (name.text === "text") return FILE_VALUES.has(holder);
@@ -56,9 +59,17 @@ function takenFromPath(identifier) {
   return found;
 }
 
+// What a binary expression can put on the screen: not a condition, not a comparison.
+function shownSides({ left, operatorToken, right }) {
+  if (operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return [right];
+  const joins = [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken];
+  joins.push(ts.SyntaxKind.PlusToken);
+  return joins.includes(operatorToken.kind) ? [left, right] : [];
+}
+
 function branches(node) {
   if (ts.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse];
-  if (ts.isBinaryExpression(node)) return [node.left, node.right];
+  if (ts.isBinaryExpression(node)) return shownSides(node);
   if (ts.isTemplateExpression(node)) return node.templateSpans.map((span) => span.expression);
   if (ts.isParenthesizedExpression(node)) return [node.expression];
   return [];
@@ -94,33 +105,69 @@ function iconTags(source) {
   return tags;
 }
 
-function isMarked(expression, tags) {
-  let element = expression.parent;
-  for (let level = 0; level < 3; level += 1) {
-    if (!ts.isJsxElement(element) && !ts.isJsxFragment(element)) return false;
-    if (contains(element, tags)) return true;
-    element = element.parent;
-  }
-  return false;
-}
-
 const isChild = (node) =>
   ts.isJsxExpression(node) &&
   node.expression !== undefined &&
   (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent));
 
-/** The JSX children in a `.tsx` text that name a file without its icon, as `{ line, expression }`. */
+const namesOne = (node) =>
+  (isChild(node) && namesAFile(node.expression)) || ts.forEachChild(node, namesOne) === true;
+
+// A branch beside the name that names a file of its own keeps its icon to itself: the icon of one
+// row never excuses the next.
+function sharesIcon(element, own, tags) {
+  return element.children.some(
+    (child) => child !== own && !namesOne(child) && contains(child, tags),
+  );
+}
+
+function isMarked(expression, tags) {
+  let own = expression;
+  let element = expression.parent;
+  for (let level = 0; level < 3; level += 1) {
+    if (!ts.isJsxElement(element) && !ts.isJsxFragment(element)) return false;
+    if (sharesIcon(element, own, tags)) return true;
+    own = element;
+    element = element.parent;
+  }
+  return false;
+}
+
+function attributeValue(opening, name) {
+  const attribute = opening.attributes.properties.find(
+    (property) => ts.isJsxAttribute(property) && property.name.getText() === name,
+  );
+  return attribute?.initializer !== undefined && ts.isJsxExpression(attribute.initializer)
+    ? attribute.initializer.expression
+    : undefined;
+}
+
+// A dialog about one file takes its name and its icon as props (`title`, `icon`).
+function headedWithout(node, tags) {
+  if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return undefined;
+  const title = attributeValue(node, "title");
+  const icon = attributeValue(node, "icon");
+  if (title === undefined || icon === undefined || !namesAFile(title)) return undefined;
+  return contains(icon, tags) ? undefined : title;
+}
+
+/** The places in a `.tsx` text that name a file without its icon, as `{ line, expression }`. */
 export function unmarkedFileNames(path, text) {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const tags = iconTags(source);
   const found = [];
+  const add = (node, expression) => {
+    found.push({
+      line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1,
+      expression: expression.getText().replaceAll(/\s+/gu, " "),
+    });
+  };
   const visit = (node) => {
     if (isChild(node) && namesAFile(node.expression) && !isMarked(node, tags)) {
-      found.push({
-        line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1,
-        expression: node.expression.getText().replaceAll(/\s+/gu, " "),
-      });
+      add(node, node.expression);
     }
+    const heading = headedWithout(node, tags);
+    if (heading !== undefined) add(node, heading);
     ts.forEachChild(node, visit);
   };
   visit(source);

@@ -49,7 +49,10 @@ const DESKTOP = `${UI}/app/components/desktop`;
 // Surfaces hidden by owner decision (AGENTS.md, "Hidden surfaces"); they are judged when they return.
 const HIDDEN_SURFACES = /\/(?:figma|quality-intelligence)\/|PromptEnhancer/u;
 
-/** Names that look like a file's and are not, each with what it is. One use, one line. */
+/**
+ * Names that look like a file's and are not, each with what it is and, where the file writes it more
+ * than once, how often: a further use is judged like any other.
+ */
 export const NAMED_WITHOUT_ICON = Object.freeze({
   [`${DESKTOP}/JiraChatTools.tsx`]: {
     "mcp ? exchange.call.name : t(jiraToolLabel(exchange))": "the name of a tool",
@@ -64,13 +67,19 @@ export const NAMED_WITHOUT_ICON = Object.freeze({
   },
   [`${DESKTOP}/workspace-trust/WorkspaceTrustPanel.tsx`]: { "project.path": "a folder" },
   [`${DESKTOP}/widgets/cards/FilesWidget.tsx`]: { "entry.name": "a folder in the tree" },
+  [`${DESKTOP}/widgets/cards/shared/diffView.tsx`]: {
+    "labels?.previousPath(file.oldPath) ?? ` (was ${file.oldPath})`":
+      "a sentence about a renamed file",
+  },
   [`${DESKTOP}/widgets/coding-workbench/CodingWorkbenchInfoPanel.tsx`]: {
     path: "the folder a run works in",
   },
   [`${DESKTOP}/widgets/panels/EditorProfilesPanel.tsx`]: {
     "profile.displayName": "an editor profile",
   },
-  [`${DESKTOP}/widgets/cards/git-client/ConnectPanel.tsx`]: { "repo.path": "a repository folder" },
+  [`${DESKTOP}/widgets/cards/git-client/ConnectPanel.tsx`]: {
+    "repo.path": ["a repository folder", 2],
+  },
 });
 
 const SOURCE_RULES = [
@@ -234,23 +243,28 @@ const judgesNames = (path) =>
 /** The file names written without an icon, and allowances whose name is gone. */
 export function unmarkedFindings(path, text) {
   if (!judgesNames(path)) return [];
-  const allowed = Object.keys(NAMED_WITHOUT_ICON[path] ?? {});
-  const found = unmarkedFileNames(path, text);
+  const allowed = new Map(Object.entries(NAMED_WITHOUT_ICON[path] ?? {}));
+  const left = new Map([...allowed].map(([expression, why]) => [expression, usesOf(why)]));
   const fix = "put <FileTypeIcon name={…} inline /> before the name";
+  const unmarked = unmarkedFileNames(path, text).filter(({ expression }) => {
+    const uses = left.get(expression) ?? 0;
+    left.set(expression, uses - 1);
+    return uses <= 0;
+  });
   return [
-    ...found
-      .filter(({ expression }) => !allowed.includes(expression))
-      .map(({ line }) => ({ rule: "unmarked-file-name", path, line, fix })),
-    ...allowed
-      .filter((expression) => !found.some((name) => name.expression === expression))
+    ...unmarked.map(({ line }) => ({ rule: "unmarked-file-name", path, line, fix })),
+    ...[...allowed.keys()]
+      .filter((expression) => left.get(expression) > 0)
       .map((expression) => ({
         rule: "unmarked-file-name",
         path,
         line: 1,
-        fix: `remove "${expression}" from NAMED_WITHOUT_ICON`,
+        fix: `remove "${expression}" from NAMED_WITHOUT_ICON or lower its count`,
       })),
   ];
 }
+
+const usesOf = (why) => (Array.isArray(why) ? why[1] : 1);
 
 const isTest = (path) => /\.test\.|\/__tests__\//u.test(path);
 
