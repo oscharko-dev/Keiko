@@ -6,7 +6,6 @@
 
 import {
   getCapsule,
-  withKnowledgeReadSnapshot,
   QualityIntelligenceHandoff,
   readCappedCitationExcerpt,
   type CappedExcerpt,
@@ -29,7 +28,6 @@ import type {
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { effectiveContextWindow } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
-import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { excerptRedactor } from "./content-redactor.js";
 import type { GroundingLimits } from "./deps.js";
 import {
@@ -805,7 +803,6 @@ async function rankedPage(
   environment: KnowledgeToolEnvironment,
   turn: KnowledgeRetrievalTurn,
   search: Awaited<ReturnType<typeof searchForTurn>>,
-  texts: KnowledgeStore,
 ): Promise<Page | KnowledgeAdmissionLost> {
   const { LOCAL_KNOWLEDGE_RETRIEVAL_CANDIDATES, currentGroundingLimits } =
     await groundedAnswerModule();
@@ -824,7 +821,7 @@ async function rankedPage(
   const config = await currentModelConfig(environment);
   const count = passageCount(environment, turn, limits, config);
   const window = modelWindowTokens(environment, turn, config);
-  return nextPage({ ...environment, store: texts }, turn, ranked, {
+  return nextPage(environment, turn, ranked, {
     count,
     window,
     passageChars: limits.maxExcerptChars,
@@ -894,57 +891,17 @@ async function settledRetrieve(
   query: string,
   queryKey: string,
 ): Promise<KnowledgeToolRead> {
-  // Keep the passage reader on the WAL snapshot from before ranking. Ranking owns its own
-  // connection because it can publish vector cache metadata. Only the returned text proofs
-  // are rechecked on the live connection at admission.
-  const texts = openKnowledgeStoreForDeps(environment.deps, { recover: false });
-  try {
-    return await withKnowledgeReadSnapshot(texts.store, async () => {
-      const search = await searchForTurn(environment, turn, query);
-      return projectSearch(environment, turn, search, texts.store, queryKey);
-    });
-  } finally {
-    texts.close();
-  }
-}
-
-async function projectSearch(
-  environment: KnowledgeToolEnvironment,
-  turn: KnowledgeRetrievalTurn,
-  search: Awaited<ReturnType<typeof searchForTurn>>,
-  texts: KnowledgeStore,
-  queryKey: string,
-): Promise<KnowledgeToolRead> {
+  const search = await searchForTurn(environment, turn, query);
   const { outcomes } = search;
   if (refusedForReindex(outcomes)) return knowledgeToolFailure("pods-need-reindex");
   // A failed search is not a search without evidence: it neither counts nor ends the searching.
   if (searchUnavailable(search)) return knowledgeToolFailure("retrieval-unavailable");
-  // Reserve markers only for the admitted attempt. A replacement can keep the same file hash.
-  const staged = { ...turn, citable: [...turn.citable], repeated: new Map(turn.repeated) };
-  const cached = turnProjections.get(turn);
-  if (cached !== undefined) turnProjections.set(staged, new Map(cached));
-  const page = await rankedPage(environment, staged, search, texts);
+  const page = await rankedPage(environment, turn, search);
   if (page instanceof KnowledgeAdmissionLost) return knowledgeToolFailure(page.reason);
-  const result = (changed: boolean): NonNullable<KnowledgeToolRead["whenListingChanged"]> => {
-    const prepared = retrieveResult(turn, page, outcomes, changed, queryKey);
-    return {
-      ...prepared,
-      confirmModelOperation: (): void => {
-        const projections = turnProjections.get(staged);
-        if (projections !== undefined) turnProjections.set(turn, projections);
-        turn.citable.push(...staged.citable.slice(turn.citable.length));
-        for (const [marker, entry] of staged.repeated) turn.repeated.set(marker, entry);
-        prepared.confirmModelOperation?.();
-      },
-    };
-  };
   return {
-    ...result(false),
-    discardProjection: (): void => {
-      turnProjections.delete(turn);
-    },
+    ...retrieveResult(turn, page, outcomes, false, queryKey),
     passageReadProofs: page.passageReadProofs,
-    whenListingChanged: result(true),
+    whenListingChanged: retrieveResult(turn, page, outcomes, true, queryKey),
     assertEvidenceCurrent: (): void => {
       assertKnowledgeEmbeddingEpoch(environment.deps, environment.store, search.epoch);
     },
