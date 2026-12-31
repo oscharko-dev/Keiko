@@ -746,8 +746,18 @@
   },
   {
     "path": "packages/keiko-tools/src/git-mutation-node.ts",
+    "owner": "execUnstageRows",
+    "reason": "The failed read becomes the closed execution result with its failure category; nothing was changed, and the delivery orchestrator records that result."
+  },
+  {
+    "path": "packages/keiko-tools/src/git-mutation-node.ts",
     "owner": "reportConversionCleanup",
     "reason": "A cleanup report port that throws cannot replace the conversion's result; the lost report, like an absent port, surfaces only as the closed Node process warning KEIKO_GIT_CONVERSION_CLEANUP_UNREPORTED (the same accepted gap as KEIKO_GIT_CLEANUP_UNREPORTED); the port the server wires (logGitIndexCleanupIncomplete) is a plain log write that does not throw (#4573)."
+  },
+  {
+    "path": "packages/keiko-tools/src/git-mutation-node.ts",
+    "owner": "runIndexInfo",
+    "reason": "The failed step becomes the closed execution result with its failure category and step index, which the delivery orchestrator records."
   },
   {
     "path": "packages/keiko-tools/src/git-mutation-node.ts",
@@ -873,5 +883,10 @@
     "path": "packages/keiko-cli/src/state-paths.ts",
     "owner": "isForeignMark",
     "reason": "A mark that cannot be read is not taken for Keiko's: uninstall and repair keep the file and name it as kept."
+  },
+  {
+    "path": "packages/keiko-cli/src/undo-maintenance.ts",
+    "owner": "cleaned",
+    "reason": "The server records the refusal with its reason under the command's correlation id; the command tells the person that data stays and where."
   }
 ]
