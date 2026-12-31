@@ -272,8 +272,9 @@ export interface DictationController {
   readonly setTranscript: (value: string) => void;
 }
 
-// Maps a thrown error from the capture or transcription step to a non-blocking error phase.
-function classifyError(error: unknown): DictationError {
+// Maps a thrown error from the capture or transcription step to a non-blocking error phase. Once the
+// audio is uploading, an uncoded failure (a lost connection) is no longer a recording failure.
+function classifyError(error: unknown, uploading = false): DictationError {
   if (error instanceof DictationRecorderError) {
     return { reason: error.reason, message: error.message };
   }
@@ -284,7 +285,8 @@ function classifyError(error: unknown): DictationError {
       error.code === "VOICE_UNAVAILABLE" ? "unavailable" : "transcribe-failed";
     return { reason, message: error.message };
   }
-  return { reason: "capture-failed", message: "Dictation could not be completed." };
+  const reason: DictationErrorReason = uploading ? "transcribe-failed" : "capture-failed";
+  return { reason, message: "Dictation could not be completed." };
 }
 
 function classifyRealtimeError(error: unknown): DictationError {
@@ -684,6 +686,7 @@ export function useDictation(options: UseDictationOptions): DictationController 
     detachVad();
     session.requestData?.();
     dispatch({ type: "finalizing" });
+    let uploading = false;
     void new Promise<void>((resolve) => {
       setTimeout(resolve, postRollMs);
     })
@@ -702,6 +705,7 @@ export function useDictation(options: UseDictationOptions): DictationController 
         }
         releaseCapture();
         latency.mark("upload_start");
+        uploading = true;
         return transcribe(buildTranscribeRequest(capture, language));
       })
       .then((result) => {
@@ -715,7 +719,7 @@ export function useDictation(options: UseDictationOptions): DictationController 
       .catch((error: unknown) => {
         if (!batchCurrent(generation)) return;
         releaseCapture();
-        dispatch({ type: "error", ...classifyError(error) });
+        dispatch({ type: "error", ...classifyError(error, uploading) });
       })
       .finally(() => {
         if (generationRef.current === generation) stoppingRef.current = false;
