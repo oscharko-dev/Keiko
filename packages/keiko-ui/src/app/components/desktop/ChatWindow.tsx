@@ -1840,9 +1840,19 @@ function ChatTypingRow({
 
 export interface ConversationQuestionMapItem {
   readonly id: string;
-  readonly index: number;
+  /** Absent while earlier messages are not loaded: a count from the loaded ones would be wrong. */
+  readonly index?: number | undefined;
   readonly preview: string;
   readonly time: string;
+}
+
+function questionMapLabel(
+  { index, preview, time }: ConversationQuestionMapItem,
+  t: I18nTranslate,
+): string {
+  return index === undefined
+    ? t("chat.questionMap.jumpUnnumbered", { preview, time })
+    : t("chat.questionMap.jump", { index, preview, time });
 }
 
 function setQuestionMapButtonWave(button: HTMLButtonElement, wave: number, peak: boolean): void {
@@ -1951,11 +1961,7 @@ function ConversationQuestionMapImpl({
                   "--wave-width": "8px",
                 } as CSSProperties
               }
-              aria-label={t("chat.questionMap.jump", {
-                index: item.index,
-                preview: item.preview,
-                time: item.time,
-              })}
+              aria-label={questionMapLabel(item, t)}
               onFocus={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 setWaveFromPointer(rect.top + rect.height / 2);
@@ -6965,16 +6971,17 @@ export function ChatWindow({
   const questionAnchorsRef = useRef(new Map<string, HTMLDivElement>());
   const [focusedQuestionId, setFocusedQuestionId] = useState<string | null>(null);
   const pendingQuestionScrollRef = useRef<string | null>(null);
+  const startLoaded = session.loadEarlierMessages === undefined;
   const questionMapItems = useMemo<readonly ConversationQuestionMapItem[]>(() => {
     return visible
       .filter((message) => message.role === "user")
       .map((message, index) => ({
         id: message.id,
-        index: index + 1,
+        index: startLoaded ? index + 1 : undefined,
         preview: questionMapPreview(message.content),
         time: timeLabel(message.timestamp, locale),
       }));
-  }, [visible, locale]);
+  }, [visible, locale, startLoaded]);
   const showQuestionMap = questionMapItems.length >= 2;
   const registerQuestionAnchor = useCallback(
     (messageId: string, node: HTMLDivElement | null): void => {

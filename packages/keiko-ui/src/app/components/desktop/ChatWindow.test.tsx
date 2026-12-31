@@ -5183,6 +5183,28 @@ describe("ChatWindow message copy", () => {
     scrollSpy.mockRestore();
   });
 
+  // FU-1222-12.13: the first loaded question is not the first question of the conversation.
+  it("numbers the questions only when the conversation is loaded from its start", () => {
+    const messages = ["u1", "u2"].map((id, index) =>
+      makeMessage({ id, role: "user", content: `Ask ${id}`, timestamp: index }),
+    );
+    const names = (load?: () => Promise<void>): (string | null)[] => {
+      cleanup();
+      renderWindow(makeSession({ activeChat: makeChat(), messages, loadEarlierMessages: load }));
+      return within(screen.getByRole("navigation", { name: "Conversation questions" }))
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label"));
+    };
+    expect(names()).toEqual([
+      expect.stringMatching(/^Ask u1 .*: Jump to question 1$/u),
+      expect.stringMatching(/^Ask u2 .*: Jump to question 2$/u),
+    ]);
+    expect(names(() => Promise.resolve())).toEqual([
+      expect.stringMatching(/^Ask u1 .*: Jump to this question$/u),
+      expect.stringMatching(/^Ask u2 .*: Jump to this question$/u),
+    ]);
+  });
+
   it("offers the messages before the loaded ones, also when none is loaded yet", () => {
     const loadEarlierMessages = vi.fn().mockResolvedValue(undefined);
     const open = (messages: ChatMessage[], load?: typeof loadEarlierMessages): void => {

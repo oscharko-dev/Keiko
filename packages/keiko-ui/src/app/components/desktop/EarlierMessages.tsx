@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
+import { useOptionalAnnouncer } from "./context/AnnouncerContext";
 import { conversationTurnSpacerStyle } from "./conversationTurnWindow";
 import styles from "./EarlierMessages.module.css";
 import { Button } from "./widgets/shared/Button";
@@ -18,7 +19,8 @@ function handFocusToTranscript(button: HTMLButtonElement | null): void {
 /**
  * The top of a conversation that goes back further than its loaded rows. The button stays usable by
  * keyboard while it works. The rows being read stay in view, so the button leaves it with the rows
- * inserted under it: it hands the focus to the transcript.
+ * inserted under it: it hands the focus to the transcript. The arrival is spoken, since it is only
+ * seen otherwise.
  */
 export function EarlierMessages({
   load,
@@ -28,6 +30,7 @@ export function EarlierMessages({
   readonly beforeInsert: () => void;
 }): ReactNode {
   const t = useTranslate();
+  const { announce } = useOptionalAnnouncer();
   const [loading, setLoading] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const mounted = useRef(true);
@@ -46,6 +49,7 @@ export function EarlierMessages({
     await load(() => {
       beforeInsert();
       handFocusToTranscript(button.current);
+      announce(t("chat.earlier.loaded"));
     });
     if (mounted.current) setLoading(false);
   };
