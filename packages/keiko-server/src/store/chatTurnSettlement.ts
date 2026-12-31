@@ -227,7 +227,7 @@ class RefusedEndings implements ChatTurnSettlements {
   }
 
   public forgetMissing(exists: (chatId: string) => boolean): void {
-    for (const ending of [...this.refused.values()]) {
+    for (const ending of this.refused.values()) {
       if (!exists(ending.chatId)) this.completed(ending.storedTurnId);
     }
   }
