@@ -64,11 +64,9 @@ import { MAX_WORKSPACE_WINDOWS } from "./workspace-persistence";
 
 // These tests exercise a surface the interface hides (#4846). The feature stays in the product, so
 // it is tested as if offered; interfaceOffer.entry-paths.test.ts proves the hide itself.
-vi.mock("../windows/interfaceOffer", () => ({
-  INTERFACE_HIDDEN_WINDOW_TYPES: new Set(),
-  isWindowTypeOffered: (): boolean => true,
-  isFigmaSetupOffered: (): boolean => true,
-}));
+vi.mock("../windows/interfaceOffer", async (original) =>
+  (await import("../windows/__tests__/everythingOffered")).everythingOffered(original),
+);
 
 function win(type: AppWindow["type"], cfg: AppWindow["cfg"] = {}, id = `${type}-1`): AppWindow {
   return { id, type, x: 0, y: 0, w: 10, h: 10, z: 1, cfg, max: false };

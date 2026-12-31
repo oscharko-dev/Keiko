@@ -80,11 +80,9 @@ import {
 
 // These tests exercise a surface the interface hides. The feature stays in the product, so
 // it is tested as if offered; interfaceOffer.entry-paths.test.ts proves the hide itself.
-vi.mock("../../windows/interfaceOffer", () => ({
-  INTERFACE_HIDDEN_WINDOW_TYPES: new Set(),
-  isWindowTypeOffered: (): boolean => true,
-  isFigmaSetupOffered: (): boolean => true,
-}));
+vi.mock("../../windows/interfaceOffer", async (original) =>
+  (await import("../../windows/__tests__/everythingOffered")).everythingOffered(original),
+);
 
 // The per-model readiness action reads "Activate" until the model has a verdict and "Check again"
 // afterwards; it stays in place, disabled, while a check runs (design-system/settings-models.html).

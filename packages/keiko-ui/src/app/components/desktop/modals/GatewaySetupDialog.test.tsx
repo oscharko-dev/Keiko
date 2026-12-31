@@ -10,11 +10,11 @@ import { GATEWAY_CONFIG_UPDATED_EVENT } from "../widgets/shared/gatewaySetupBus"
 // Figma Snapshot is hidden from the interface (#4846), so its token field is too. Most tests below
 // still exercise the field as if offered; the hidden case is proven explicitly.
 const interfaceOffer = vi.hoisted(() => ({ figma: true }));
-vi.mock("../windows/interfaceOffer", () => ({
-  INTERFACE_HIDDEN_WINDOW_TYPES: new Set(),
-  isWindowTypeOffered: (): boolean => true,
-  isFigmaSetupOffered: (): boolean => interfaceOffer.figma,
-}));
+vi.mock("../windows/interfaceOffer", async (original) =>
+  (await import("../windows/__tests__/everythingOffered")).everythingOffered(original, {
+    isFigmaSetupOffered: () => interfaceOffer.figma,
+  }),
+);
 
 vi.mock("@/lib/api", () => ({
   ApiError: class ApiError extends Error {
