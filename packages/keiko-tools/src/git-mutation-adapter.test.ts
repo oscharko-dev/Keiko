@@ -18,21 +18,6 @@ import { isTerminalCommandAllowed } from "./terminal-policy.js";
 
 const NUL = "\u0000";
 
-describe("the old names of selected renames", () => {
-  it("come first and are read from the top of the repository", () => {
-    expect(buildUnstageArgv({ pathspecs: ["new.txt"] }, ["old/:(top)*.txt"])).toEqual([
-      ["restore", "--staged", "--", ":(top,literal)old/:(top)*.txt", ":(literal)new.txt"],
-    ]);
-    expect(buildStageArgv({ pathspecs: ["new.txt"] }, ["old.txt"])).toEqual([
-      ["add", "--", ":(top,literal)old.txt", ":(literal)new.txt"],
-    ]);
-  });
-
-  it("are validated like the selection", () => {
-    expect(() => buildUnstageArgv({ pathspecs: ["new.txt"] }, [""])).toThrow(GitMutationArgvError);
-  });
-});
-
 describe("argv builders — fixed, governed argument vectors", () => {
   it("branch-create builds `git branch <name> <start>`", () => {
     expect(buildBranchCreateArgv({ branchName: "feature/x", startPointRefHash: "abc123" })).toEqual(

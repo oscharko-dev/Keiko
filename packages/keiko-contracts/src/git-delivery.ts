@@ -530,7 +530,7 @@ export interface GitDeliveryExecutionResult {
   readonly signing?: GitCommitSigningDecision | undefined;
   // Set with `signing: "unknown-fail-closed"`: the closed class of the failed configuration read.
   readonly signingReadFailure?: GitCommitSigningReadFailure | undefined;
-  // Set by a stage or unstage only: how many old names of selected renames it changed as well.
+  // Set by an unstage only: how many staged renames it took back, each with its old name.
   readonly renameSourceCount?: number | undefined;
   // Set on a success only: a closed fact the person is told about (never text).
   readonly completionNote?: GitDeliveryExecutionNote | undefined;

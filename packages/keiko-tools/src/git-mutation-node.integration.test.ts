@@ -16,7 +16,6 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -1298,7 +1297,7 @@ describe("node git mutation adapter — successful local mutations", () => {
   // One row of the Git window is one change. Git lists a staged rename as one row under its new
   // name; taking back only that name left the old name's deletion staged, and the next commit
   // deleted the file (#3012).
-  describe("a rename is staged and unstaged as one change", () => {
+  describe("a rename is unstaged as one change", () => {
     const TEXT = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
     const staged = (): string => git(["diff", "--cached", "--no-renames", "--name-status"]).trim();
     const commitAll = (files: Readonly<Record<string, string>>): void => {
@@ -1447,16 +1446,97 @@ describe("node git mutation adapter — successful local mutations", () => {
       expect(staged()).toBe("D\told.txt");
     });
 
-    it("stages both sides of a rename Git found in the working tree", async () => {
-      commitAll({ "old.txt": TEXT });
-      renameSync(join(root, "old.txt"), join(root, "new.txt"));
-      git(["add", "--intent-to-add", "new.txt"]);
-      expect(git(["status", "--porcelain"])).toContain(" R old.txt -> new.txt");
+    // The window's list leaves the person's global settings out; the unstaging has to as well.
+    it.each(["status.renames", "diff.renames"])(
+      "takes a rename back whole although the global %s turns renames off",
+      async (key) => {
+        commitAll({ "old.txt": TEXT });
+        git(["mv", "old.txt", "new.txt"]);
+        const home = join(signingRoot, "renames-off");
+        mkdirSync(home);
+        execFileSync("git", ["config", "--file", join(home, ".gitconfig"), key, "false"]);
+        const personal = createNodeGitMutationAdapter({
+          workspace: info,
+          processEnv: { PATH: process.env.PATH ?? "", HOME: home, USERPROFILE: home },
+        });
 
-      const result = await adapter().stage({ pathspecs: ["new.txt"] });
+        const result = await personal.unstage({ pathspecs: ["new.txt"] });
+
+        expect(result).toMatchObject({ outcome: "succeeded", renameSourceCount: 1 });
+        expect(staged()).toBe("");
+      },
+    );
+
+    it("takes back a file that moved into a folder of its own name", async () => {
+      commitAll({ guide: TEXT, "other.txt": "other\n" });
+      rmSync(join(root, "guide"));
+      mkdirSync(join(root, "guide"));
+      writeFileSync(join(root, "guide", "start.txt"), TEXT);
+      writeFileSync(join(root, "other.txt"), "edited\n");
+      git(["add", "-A"]);
+
+      const result = await adapter().unstage({ pathspecs: ["guide/start.txt", "other.txt"] });
 
       expect(result).toMatchObject({ outcome: "succeeded", renameSourceCount: 1 });
-      expect(staged().split("\n")).toEqual(["A\tnew.txt", "D\told.txt"]);
+      expect(staged()).toBe("");
+      expect(readFileSync(join(root, "guide", "start.txt"), "utf8")).toBe(TEXT);
+    });
+
+    it("changes nothing when the old name is now a folder with other staged files", async () => {
+      commitAll({ guide: TEXT });
+      git(["mv", "guide", "moved.txt"]);
+      mkdirSync(join(root, "guide"));
+      writeFileSync(join(root, "guide", "own.txt"), "own work\n");
+      git(["add", "-A"]);
+      const before = git(["ls-files", "--stage"]);
+
+      const one = await adapter().unstage({ pathspecs: ["moved.txt"] });
+
+      expect(one).toMatchObject({ outcome: "failed", errorCode: "precondition-failed" });
+      expect(git(["ls-files", "--stage"])).toBe(before);
+
+      const all = await adapter().unstage({ pathspecs: ["moved.txt", "guide/own.txt"] });
+
+      expect(all).toMatchObject({ outcome: "succeeded" });
+      expect(staged()).toBe("");
+    });
+
+    it("still unstages other files beside one whose name reads like a credential", async () => {
+      const secret = `${["gh", "p_"].join("")}${"a1B2".repeat(9)}`;
+      commitAll({ [secret]: TEXT, "plain.txt": "plain\n" });
+      writeFileSync(join(root, "plain.txt"), "edited\n");
+      git(["mv", secret, `${secret}.txt`]);
+      git(["add", "plain.txt"]);
+      const before = git(["ls-files", "--stage", "--", secret, `${secret}.txt`]);
+
+      expect(await adapter().unstage({ pathspecs: ["plain.txt"] })).toMatchObject({
+        outcome: "succeeded",
+      });
+      // Which change the withheld name belongs to is unknown, so its half is never taken back alone.
+      expect(await adapter().unstage({ pathspecs: [`${secret}.txt`] })).toMatchObject({
+        outcome: "failed",
+        errorCode: "precondition-failed",
+      });
+      expect(git(["ls-files", "--stage", "--", secret, `${secret}.txt`])).toBe(before);
+    });
+
+    it("takes back more files than one Git process is given", async () => {
+      const names = Array.from({ length: 700 }, (_, index) => `folder/file-${String(index)}.txt`);
+      commitAll(Object.fromEntries(names.map((name) => [name, `${name}\n${TEXT}`])));
+      git(["mv", "folder", "moved"]);
+
+      const result = await adapter().unstage({
+        pathspecs: names.map((name) => name.replace("folder/", "moved/")),
+      });
+
+      expect(result).toMatchObject({ outcome: "succeeded", renameSourceCount: 700 });
+      expect(staged()).toBe("");
+    });
+
+    it("refuses a file that has nothing staged", async () => {
+      commitAll({ "old.txt": TEXT });
+      const result = await adapter().unstage({ pathspecs: ["old.txt"] });
+      expect(result).toMatchObject({ outcome: "failed", errorCode: "precondition-failed" });
     });
 
     it("changes nothing when the list of renames cannot be read", async () => {

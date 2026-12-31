@@ -182,7 +182,9 @@ Every local Git write the Git client window offers has one Chat path, the `git.w
 (`gitDelivery/chatGitWrite.ts`). It works with any remote and needs no Pod. Each operation runs
 on the existing owner, so the Chat adds no Git engine:
 
-- stage and unstage use the governed Git mutation and its index transaction;
+- stage and unstage use the governed Git mutation and its index transaction. Both the Git window and
+  Chat take a staged rename back whole: unstaging its new name also restores the old one, so no
+  deletion stays staged for the next commit;
 - branch creation and switching use the same governed mutation;
 - a commit is bound to the exact HEAD, branch and staged tree it shows, so anything staged or
   moved while the card is open makes the kernel refuse it; the commit-message policy and the

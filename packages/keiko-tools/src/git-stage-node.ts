@@ -819,7 +819,7 @@ async function indexEntries(
 // 64 KiB), so a selection of hundreds of files (U-28) is fed in parts. Each part is a complete run
 // on the transaction's private index copy, which replaces the live index only after every part
 // succeeded.
-function indexInfoParts(lines: readonly string[]): readonly Uint8Array[] {
+export function indexInfoParts(lines: readonly string[]): readonly Uint8Array[] {
   const parts: string[][] = [];
   let bytes = Infinity;
   for (const line of lines) {

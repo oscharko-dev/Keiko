@@ -3,6 +3,7 @@ import {
   readGitRawChangesAtHead,
   readGitStageCandidate,
   readGitStagedChangesAtHead,
+  readGitStagedRenameSources,
   readGitStageSupport,
   readStagedPaths,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
@@ -135,6 +136,22 @@ function truncationRefusal(raw: RawChangesRead): "output-truncated" | "unreprese
   return raw.unrepresentablePathCount > 0 ? "unrepresentable-path" : "output-truncated";
 }
 
+// Chat's status shows a staged rename as one change under its new name, while the change list this
+// selection is judged against holds both names. The old name joins the request, so its deletion is
+// never left staged for the next commit (#3012); one the person may not see refuses the request.
+async function wholeRenames(
+  { context, execution }: ChatGitStageOptions,
+  kind: "stage" | "unstage",
+  requested: readonly string[],
+): Promise<readonly string[]> {
+  if (kind === "stage") return requested;
+  const sources = await readGitStagedRenameSources(
+    runtimeGitReadDeps(context, execution),
+    requested,
+  );
+  return [...new Set([...requested, ...sources])];
+}
+
 export async function planChatGitStage(
   options: ChatGitStageOptions,
   kind: "stage" | "unstage",
@@ -148,9 +165,10 @@ export async function planChatGitStage(
   if (!current() || !isSafeGitRefName(raw.branch)) return undefined;
   if (raw.truncated) return truncationRefusal(raw);
   const admit = kind === "stage" ? admitStageSelection : admitUnstageSelection;
-  const selected = await admit(context, execution, requested, raw);
+  const named = await wholeRenames(options, kind, requested);
+  const selected = await admit(context, execution, named, raw);
   if (!current()) return undefined;
-  if (selected === undefined) return refusedSelection(options, admit, requested, raw);
+  if (selected === undefined) return refusedSelection(options, admit, named, raw);
   const pathspecs = selected.map(({ path }) => path);
   const verified = verifiedIndexPrecondition(raw);
   if (kind === "unstage") return { kind, pathspecs, verified };

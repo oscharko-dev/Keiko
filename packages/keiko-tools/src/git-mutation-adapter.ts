@@ -264,24 +264,8 @@ export function buildBranchSwitchArgv(req: GitBranchSwitchExecRequest): GitMutat
   return [["switch", "--no-overwrite-ignore", assertRef(req.branchName, "branchName")]];
 }
 
-// The old names of selected renames, as the status reader lists them: relative to the repository, not
-// to the opened folder, which may lie below it. They come before the selection, so a plan that stops
-// after one of its commands never leaves a deletion behind without its new name.
-function withRenameSources(
-  pathspecs: readonly string[],
-  renameSources: readonly string[],
-): readonly string[] {
-  const selected = assertPathspecs(pathspecs);
-  if (renameSources.length === 0) return selected;
-  assertPathspecs(renameSources);
-  return [...renameSources.map((path) => `:(top,literal)${path}`), ...selected];
-}
-
-export function buildStageArgv(
-  req: GitStageExecRequest,
-  renameSources: readonly string[] = [],
-): GitMutationArgvPlan {
-  return [["add", "--", ...withRenameSources(req.pathspecs, renameSources)]];
+export function buildStageArgv(req: GitStageExecRequest): GitMutationArgvPlan {
+  return [["add", "--", ...assertPathspecs(req.pathspecs)]];
 }
 
 // One `restore` run's pathspec text stays far below Windows' CreateProcess limit (about 32 K
@@ -297,22 +281,19 @@ const GIT_EMPTY_TREE_ID = Object.freeze({
   64: "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
 });
 
-function unstageRestorePrefix(head: GitHeadState | undefined): string[] {
+function unstageRestorePrefix(req: GitUnstageExecRequest): string[] {
+  const head = req.verified?.head;
   return head?.kind === "unborn"
     ? ["restore", "--source", GIT_EMPTY_TREE_ID[head.objectIdLength], "--staged", "--"]
     : ["restore", "--staged", "--"];
 }
 
-export function buildUnstageArgv(
-  req: GitUnstageExecRequest,
-  renameSources: readonly string[] = [],
-  head: GitHeadState | undefined = req.verified?.head,
-): GitMutationArgvPlan {
+export function buildUnstageArgv(req: GitUnstageExecRequest): GitMutationArgvPlan {
   const plan: string[][] = [];
   let used = Infinity;
-  for (const pathspec of withRenameSources(req.pathspecs, renameSources)) {
+  for (const pathspec of assertPathspecs(req.pathspecs)) {
     if (used + pathspec.length + 1 > UNSTAGE_ARGV_PATHSPEC_CHARS) {
-      plan.push(unstageRestorePrefix(head));
+      plan.push(unstageRestorePrefix(req));
       used = 0;
     }
     plan.at(-1)?.push(pathspec);

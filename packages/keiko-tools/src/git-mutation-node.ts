@@ -64,9 +64,11 @@ import {
   readGitCommitIdentity,
   readGitRevision,
   readGitTreeDigest,
-  readGitFolderPrefix,
   readGitHeadState,
-  readGitStatusRenames,
+  readGitStagedRows,
+  selectGitStagedRows,
+  type GitStagedRow,
+  type GitStagedRows,
   readGitCheckoutBranch,
   readGitBranchRefFacts,
   readGitBaseState,
@@ -93,6 +95,7 @@ import {
   gitStageFilesSupported,
   filterDriversOverridable,
   unstageExactFiles,
+  indexInfoParts,
   gitStagedObjectIdOf,
   gitStagedObjectPortArgvAllowed,
   gitConversionAttributesText,
@@ -533,57 +536,11 @@ const AUTOCRLF_LINE_ENDINGS: ReadonlyMap<string, GitStageLineEndings> = new Map(
   ["input", "autocrlf-input"],
 ]);
 
-// Git's status, and so the Git window, lists a rename as one change under its new name, while the
-// index holds two: the new name added and the old name deleted. A selection that carries no review of
-// its own names the change, so the old name goes with it; left alone, its deletion stayed staged and
-// the next commit deleted the file (#3012). A staged rename has no index entry under the old name,
-// so nothing staged can be lost by restoring it. A verified selection names each side itself.
-async function selectedRenameSources(
-  ctx: RunContext,
-  pathspecs: readonly string[],
-  staged: boolean,
-): Promise<readonly string[]> {
-  const deps = commitReadDeps(ctx);
-  const renames = (await readGitStatusRenames(deps)).filter((rename) => rename.staged === staged);
-  if (renames.length === 0) return [];
-  const prefix = await readGitFolderPrefix(deps);
-  const selected = pathspecs.map((path) => (path === "." ? prefix : `${prefix}${path}/`));
-  return renames
-    .filter(({ path }) => selected.some((folder) => `${path}/`.startsWith(folder)))
-    .map(({ source }) => source);
-}
-
-async function execSelection(
-  ctx: RunContext,
-  pathspecs: readonly string[],
-  staged: boolean,
-  build: (renameSources: readonly string[]) => Promise<GitMutationArgvPlan>,
-): Promise<GitDeliveryExecutionResult> {
-  let renameSources: readonly string[];
-  let plan: GitMutationArgvPlan;
-  try {
-    renameSources = await selectedRenameSources(ctx, pathspecs, staged);
-    plan = await build(renameSources);
-  } catch (error) {
-    // Which changes the selection holds is unknown, so nothing is changed. A failed read carries the
-    // caller's own cancellation or timeout as its cause.
-    const cause = error instanceof GitWorktreeReadFailure ? (error.cause ?? error) : error;
-    return failureFromThrow(cause, 0, 0);
-  }
-  const result = await runPlan(ctx, plan);
-  return renameSources.length === 0
-    ? result
-    : { ...result, renameSourceCount: renameSources.length };
-}
-
 async function execStage(
   ctx: RunContext,
   request: GitStageExecRequest,
 ): Promise<GitDeliveryExecutionResult> {
-  if (request.verified === undefined)
-    return execSelection(ctx, request.pathspecs, false, (sources) =>
-      Promise.resolve(buildStageArgv(request, sources)),
-    );
+  if (request.verified === undefined) return execPlan(ctx, () => buildStageArgv(request));
   try {
     const lineEndings = await configuredStageLineEndings(ctx);
     if (lineEndings === undefined || !(await verifiedFactsMatch(ctx, request)))
@@ -607,6 +564,78 @@ function failureFromIndexThrow(error: unknown): GitDeliveryExecutionResult {
   return failureFromThrow(error, 0, 0);
 }
 
+// The person's own unstaging takes back whole rows of the Git window. Git lists a staged rename as one
+// row under its new name, while the index holds two changes: naming only the new file left the old
+// one's deletion staged, and the next commit deleted the file (#3012). Every selected row's index
+// entries are written exactly as HEAD holds them, never by pathspec, which would also match the files
+// of a folder that carries a restored file's name. Both names of a rename share one Git process, so
+// no failure leaves half a rename.
+async function execUnstageRows(
+  ctx: RunContext,
+  pathspecs: readonly string[],
+): Promise<GitDeliveryExecutionResult> {
+  let rows: readonly GitStagedRow[] | undefined;
+  try {
+    const staged = await readGitStagedRows(commitReadDeps(ctx));
+    rows = selectGitStagedRows(staged, pathspecs);
+    if (rows === undefined || takesUnselectedRow(staged, rows)) return failureFromExit(0, 0);
+  } catch (error) {
+    // Nothing was changed. A failed read carries the caller's own cancellation or timeout as cause.
+    const cause = error instanceof GitWorktreeReadFailure ? (error.cause ?? error) : error;
+    return failureFromThrow(cause, 0, 0);
+  }
+  const renameSourceCount = rows.filter(({ source }) => source !== undefined).length;
+  const result = await runIndexInfo(ctx, indexInfoParts(rows.map(headEntriesOf)));
+  return renameSourceCount === 0 ? result : { ...result, renameSourceCount };
+}
+
+const NO_FILE_MODE = "000000";
+
+// Git replaces a folder in the index when a file of its name comes back, and the reverse. Such a
+// folder's files are staged changes of their own: unless they are selected too, nothing is changed.
+function takesUnselectedRow({ rows }: GitStagedRows, selected: readonly GitStagedRow[]): boolean {
+  const chosen = new Set(selected);
+  const others = rows.filter((row) => !chosen.has(row)).map(({ path }) => path);
+  if (others.length === 0) return false;
+  const files = new Set(others);
+  const folders = new Set(others.flatMap(parentFolders));
+  return selected
+    .filter(({ headMode }) => headMode !== NO_FILE_MODE)
+    .map(({ path, source }) => source ?? path)
+    .some((path) => folders.has(path) || parentFolders(path).some((name) => files.has(name)));
+}
+
+function parentFolders(path: string): readonly string[] {
+  const parts = path.split("/").slice(0, -1);
+  return parts.map((_part, index) => parts.slice(0, index + 1).join("/"));
+}
+
+// The `update-index --index-info` records that give one row back to HEAD's state.
+function headEntriesOf({ path, source, headMode, headId }: GitStagedRow): string {
+  const removed = `0 ${"0".repeat(headId.length)}\t${path}\0`;
+  if (headMode === NO_FILE_MODE) return removed;
+  const restored = `${headMode} ${headId}\t${source ?? path}\0`;
+  return source === undefined ? restored : `${removed}${restored}`;
+}
+
+async function runIndexInfo(
+  ctx: RunContext,
+  parts: readonly Uint8Array[],
+): Promise<GitDeliveryExecutionResult> {
+  const argv = ["update-index", "-z", "--index-info"];
+  let totalDuration = 0;
+  for (const [stepIndex, part] of parts.entries()) {
+    try {
+      const result = await runOne(ctx, argv, part); // NOSONAR typescript:S9382 -- the parts write one index one after the other
+      totalDuration += result.durationMs;
+      if (result.exitCode !== 0) return failureFromGitExit(result, totalDuration, stepIndex, argv);
+    } catch (error) {
+      return failureFromThrow(error, totalDuration, stepIndex);
+    }
+  }
+  return executionResult("succeeded", totalDuration);
+}
+
 // #3902 AC2 (PR #4064 review): an unstaging reviewed against a head, base and staged tree changes the
 // index only while all three still hold, checked inside the same index transaction as staging and
 // again, together with the run's authority, just before the reviewed index replaces the live one.
@@ -617,10 +646,7 @@ async function execUnstage(
   ctx: RunContext,
   request: GitUnstageExecRequest,
 ): Promise<GitDeliveryExecutionResult> {
-  if (request.verified === undefined)
-    return execSelection(ctx, request.pathspecs, true, async (sources) =>
-      buildUnstageArgv(request, sources, await readGitHeadState(commitReadDeps(ctx))),
-    );
+  if (request.verified === undefined) return execUnstageRows(ctx, request.pathspecs);
   if (!(await verifiedFactsMatch(ctx, request))) return failureFromExit(0, 0);
   if (ctx.signal.aborted || ctx.beforeIndexUpdate?.() === false) return failureFromExit(0, 0);
   try {
@@ -2076,6 +2102,7 @@ export {
   type GitStagedChangeEntry,
   readStagedConflictMarkerFileCount,
   readStagedPaths,
+  readGitStagedRenameSources,
   createGitReadSession,
   type NodeGitWorktreeReaderDeps,
   type GitReadSession,

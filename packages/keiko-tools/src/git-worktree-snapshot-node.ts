@@ -16,6 +16,7 @@
 
 import { gitEnv } from "@oscharko-dev/keiko-git";
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import {
   isDenied,
   PathDeniedError,
@@ -1605,55 +1606,109 @@ export async function readStagedPaths(deps: NodeGitWorktreeReaderDeps): Promise<
   return parseNulPathList(output);
 }
 
-/** One rename as `git status` lists it. Both names are relative to the repository. */
-export interface GitStatusRename {
+/** One staged change as `git status` lists it, with what HEAD holds for it. Paths are repository paths. */
+export interface GitStagedRow {
   readonly path: string;
-  readonly source: string;
-  readonly staged: boolean;
+  /** The old name of a staged rename; a copy has none, its source is a change of its own. */
+  readonly source?: string;
+  /** HEAD's mode and object for `source` or else `path`; mode `000000` when HEAD has no such file. */
+  readonly headMode: string;
+  readonly headId: string;
+}
+
+export interface GitStagedRows {
+  /** The opened folder below the repository's top: empty, or ending in a slash. */
+  readonly prefix: string;
+  readonly rows: readonly GitStagedRow[];
+  /** A changed name reads like a credential and was withheld, so its row is not listed. */
+  readonly withheld: boolean;
+}
+
+const STAGED_ROW = /^([12]) (.)\S (?:\S+) (\d{6}) \d{6} \d{6} ([0-9a-f]+) [0-9a-f]+ (.+)$/su;
+
+// Which staged changes Git lists as one rename depends on its settings. The Git window reads its list
+// without the person's global and system settings (`gitEnv`), so this read leaves them out as well;
+// with them, a global `status.renames=false` made one row here two (#3012).
+function windowStatusContext(deps: NodeGitWorktreeReaderDeps): ReadContext {
+  const policy = deps.policy ?? DEFAULT_SANDBOX_POLICY;
+  const { GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM, GIT_OPTIONAL_LOCKS } = gitEnv({});
+  const context = metadataReadContext({
+    ...deps,
+    policy: {
+      ...policy,
+      pinnedEnv: {
+        ...policy.pinnedEnv,
+        GIT_CONFIG_GLOBAL: GIT_CONFIG_GLOBAL ?? "",
+        GIT_CONFIG_NOSYSTEM: GIT_CONFIG_NOSYSTEM ?? "",
+        GIT_OPTIONAL_LOCKS: GIT_OPTIONAL_LOCKS ?? "",
+      },
+    },
+  });
+  // A withheld name drops its own row below instead of failing the read for every other file.
+  return { ...context, rejectRedactedMetadata: false };
+}
+
+/** The staged changes as the Git window lists them, one per row. */
+export async function readGitStagedRows(deps: NodeGitWorktreeReaderDeps): Promise<GitStagedRows> {
+  const context = windowStatusContext(deps);
+  const argv = ["status", "--porcelain=v2", "-z", "--untracked-files=no", "--"];
+  const records = (await runRead(context, argv)).split("\0");
+  if (records.pop() !== "") throw new GitWorktreeReadError("git status listing is incomplete");
+  const rows: GitStagedRow[] = [];
+  let withheld = false;
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index] ?? "";
+    // A rename or copy on either side is followed by one record with its old name.
+    const source = record.startsWith("2 ") ? records[(index += 1)] : undefined;
+    if (`${record}${source ?? ""}`.includes("[REDACTED]")) withheld = true;
+    else rows.push(...stagedRow(record, source));
+  }
+  const prefix = await runRead(context, ["rev-parse", "--show-prefix"]);
+  return { prefix: prefix.replace(/\n$/u, ""), rows, withheld };
+}
+
+function stagedRow(record: string, source: string | undefined): readonly GitStagedRow[] {
+  if (!/^[12] /u.test(record)) return [];
+  const match = STAGED_ROW.exec(record);
+  if (match === null) throw new GitWorktreeReadError("git status listing is malformed");
+  const field = (index: number): string => match[index] ?? "";
+  const [staged, mode, headId, name] = [field(2), field(3), field(4), field(5)];
+  if (staged === ".") return [];
+  // A rename or copy carries its similarity ("R100 ") before the name.
+  const path = field(1) === "2" ? name.slice(name.indexOf(" ") + 1) : name;
+  if (staged === "R" && source !== undefined) return [{ path, source, headMode: mode, headId }];
+  return [{ path, headMode: staged === "C" ? "000000" : mode, headId }];
+}
+
+/** The rows a selection of folder-relative files or folders names; `undefined` when it misses one. */
+export function selectGitStagedRows(
+  { prefix, rows }: GitStagedRows,
+  pathspecs: readonly string[],
+): readonly GitStagedRow[] | undefined {
+  const files = new Map(rows.map((row) => [row.path, row]));
+  const selected = new Set<GitStagedRow>();
+  for (const pathspec of pathspecs) {
+    const file = files.get(`${prefix}${pathspec}`);
+    const folder = pathspec === "." ? prefix : `${prefix}${pathspec}/`;
+    const named = file === undefined ? rows.filter(({ path }) => path.startsWith(folder)) : [file];
+    if (named.length === 0) return undefined;
+    for (const row of named) selected.add(row);
+  }
+  return [...selected];
 }
 
 /**
- * The renames `git status` lists, by the rename detection the person's own Git settings choose: the
- * same command the Git window's list comes from, so a row there and an entry here are the same
- * change. A copy is not a rename: its source is a change of its own.
+ * The old names of the staged renames a selection names, relative to the opened folder. A selection
+ * that is reviewed path by path has to list both names of such a change.
  */
-export async function readGitStatusRenames(
+export async function readGitStagedRenameSources(
   deps: NodeGitWorktreeReaderDeps,
-): Promise<readonly GitStatusRename[]> {
-  const records = parseNulRecords(
-    await runRead(metadataReadContext(deps), [
-      "status",
-      "--porcelain=v1",
-      "-z",
-      "--untracked-files=no",
-      "--",
-    ]),
-  );
-  const renames: GitStatusRename[] = [];
-  for (let index = 0; index < records.length; index += 1) {
-    const record = records[index] ?? "";
-    // A rename or copy, on either side, is followed by one record with its old name.
-    if (!/^(?:[RC]|.[RC])/u.test(record)) continue;
-    index += 1;
-    const source = records[index];
-    if (source === undefined) throw new GitWorktreeReadError("git status listing is incomplete");
-    const staged = record.startsWith("R");
-    if (staged || record.startsWith("R", 1))
-      renames.push({ path: record.slice(3), source, staged });
-  }
-  return renames;
-}
-
-function parseNulRecords(output: string): readonly string[] {
-  if (output === "") return [];
-  if (!output.endsWith("\0")) throw new GitWorktreeReadError("git status listing is incomplete");
-  return output.slice(0, -1).split("\0");
-}
-
-/** The opened folder below the repository's top, as Git writes it: empty, or ending in a slash. */
-export async function readGitFolderPrefix(deps: NodeGitWorktreeReaderDeps): Promise<string> {
-  const output = await runRead(metadataReadContext(deps), ["rev-parse", "--show-prefix"]);
-  return output.endsWith("\n") ? output.slice(0, -1) : output;
+  pathspecs: readonly string[],
+): Promise<readonly string[]> {
+  const staged = await readGitStagedRows(deps);
+  return pathspecs
+    .flatMap((pathspec) => selectGitStagedRows(staged, [pathspec]) ?? [])
+    .flatMap(({ source }) => (source === undefined ? [] : [posix.relative(staged.prefix, source)]));
 }
 
 /**

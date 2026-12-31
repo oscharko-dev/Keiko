@@ -243,7 +243,7 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
     preflightFindingCount: { type: "integer", dataClass: "count", required: true },
     preflightBlockingCount: { type: "integer", dataClass: "count", required: true },
     requiredApproverCount: { type: "integer", dataClass: "count", required: true },
-    // Old names of selected renames a stage or unstage changed together with the new ones.
+    // Staged renames an unstage took back, each with its old name.
     renameSourceCount: { type: "integer", dataClass: "count", required: false },
     // A branch that starts at a commit or detached HEAD rather than at a local branch (#4615).
     startPointKind: {

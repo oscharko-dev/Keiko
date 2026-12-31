@@ -632,6 +632,27 @@ describe("turn selection for a Chat with a connected folder", () => {
     ).not.toMatch(/budget\.txt|plan\.md/u);
   });
 
+  it("takes a staged rename back whole when only its new name is asked for", async () => {
+    const f = nativeIndexFixture("Unstage docs/forecast.txt", "autonomous-delivery", true);
+    const git = { cwd: f.root, env: gitEnv() };
+    const author = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com"];
+    execFileSync("git", [...author, "commit", "--quiet", "--message=base"], git);
+    execFileSync("git", ["mv", "docs/budget.txt", "docs/forecast.txt"], git);
+    const turn = await f.createTurn("repository-index-proof");
+    if (turn === undefined) throw new Error("Expected a repository turn");
+    await turn.call(
+      turn.meter(gitIndexModel("git.unstage", ["docs/forecast.txt"])),
+      { modelId: MODEL, messages: [{ role: "user", content: "Unstage docs/forecast.txt" }] },
+      new AbortController().signal,
+    );
+    // A deletion left staged here is what the next commit would take (#3012).
+    expect(indexPaths(f.root)).toBe("");
+    expect(sink.events.find((event) => event.op === "chat.git.write")?.extra).toMatchObject({
+      outcome: "completed",
+      pathCount: 2,
+    });
+  });
+
   it("tells the model about a change to more files than one result can name", async () => {
     const f = nativeIndexFixture("Stage all", "autonomous-delivery", false);
     // Forty long names: more than one result can name, fewer than the card lists.

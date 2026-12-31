@@ -844,6 +844,9 @@ branch created at a commit or a detached HEAD rather than at a local branch, fro
 New branch dialog or from Chat. The line names neither the branch nor the commit; the field is
 absent for a branch that starts at a local branch (#4615).
 
+The optional `renameSourceCount` on an unstage from the Git window counts the staged renames it took
+back whole, old name included. The field is absent when the selection held none.
+
 After a Git window branch switch in an existing Local checkout, the associated
 `task-workspace.lifecycle` line under the Git request's correlation records `operation: verify-head`
 and `reboundTaskCount`. The workspace and the operator's matching task rows are updated in one
