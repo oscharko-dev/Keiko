@@ -1036,6 +1036,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "the search model settings changed during processing. Choose again to continue",
   "localKnowledge.migration.choose.localOnly":
     "Its settings keep its content on this computer, so it cannot be processed with this search model.",
+  "localKnowledge.migration.targetChanged":
+    "The search model settings changed. Check the change again.",
   "localKnowledge.migration.choose.listChanged":
     "The list of Knowledge Pods changed. Check your choices.",
   "localKnowledge.migration.choose.deleteWarning.one":

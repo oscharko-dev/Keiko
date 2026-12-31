@@ -1056,6 +1056,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "die Einstellungen zum Suchmodell haben sich während des Einlesens geändert. Wähle erneut, um fortzufahren",
   "localKnowledge.migration.choose.localOnly":
     "Seine Einstellungen halten den Inhalt auf diesem Computer, deshalb kann er nicht mit diesem Suchmodell eingelesen werden.",
+  "localKnowledge.migration.targetChanged":
+    "Die Einstellungen zum Suchmodell haben sich geändert. Prüfe den Wechsel erneut.",
   "localKnowledge.migration.choose.listChanged":
     "Die Liste der Knowledge Pods hat sich geändert. Prüfe deine Auswahl.",
   "localKnowledge.migration.choose.deleteWarning.one":

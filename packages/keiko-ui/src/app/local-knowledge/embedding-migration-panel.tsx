@@ -1116,6 +1116,7 @@ interface DialogProps {
   readonly target: EmbeddingMigrationTargetModel;
   readonly mode: Mode;
   readonly initialStep: Step;
+  readonly targetChanged: boolean;
   readonly onCancel: () => void;
   readonly onRefresh: () => void;
   // Why the last start was refused. The panel keeps it: the refusal can restart the dialog.
@@ -1428,6 +1429,16 @@ function ListChanged({ changed }: { readonly changed: boolean }): ReactNode {
   );
 }
 
+// The dialog starts over with nothing chosen; a refused start says why itself.
+function TargetChanged({ changed }: { readonly changed: boolean }): ReactNode {
+  const t = useTranslate();
+  return (
+    <output className={styles.cmpMigrationNote}>
+      {changed ? t("localKnowledge.migration.targetChanged") : null}
+    </output>
+  );
+}
+
 /** Whether the pods asked about are others than when the dialog opened. */
 function useListChanged(pods: readonly EmbeddingMigrationPodStatus[]): boolean {
   const key = pods.map((pod) => pod.capsuleId).join("\n");
@@ -1490,6 +1501,7 @@ function MigrationDialog(props: DialogProps): ReactNode {
             <MigrationChoices {...choices} {...{ pods, mode, hintId }} to={props.target.modelId} />
           </>
         )}
+        <TargetChanged changed={props.targetChanged && props.refusal === null} />
         <DialogError id={errorId} error={props.refusal} />
         <DialogActions
           step={step}
@@ -1547,6 +1559,8 @@ interface OpenDialog {
   readonly step: Step;
   readonly mode: Mode;
   readonly target: EmbeddingMigrationTargetModel;
+  /** The configured model or its connection changed while this dialog was open. */
+  readonly targetChanged?: boolean;
 }
 
 // What the person is deciding about: the model with its connection, and whether every pod is asked
@@ -1587,7 +1601,15 @@ function useMigrationDialog(
 } {
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   if (dialog !== null && (subject === undefined || subjectKey(dialog) !== subjectKey(subject))) {
-    setDialog(subject === undefined ? null : { step: restartStep, ...subject });
+    setDialog(
+      subject === undefined
+        ? null
+        : {
+            step: restartStep,
+            ...subject,
+            targetChanged: subject.target.revision !== dialog.target.revision,
+          },
+    );
   }
   return {
     dialog,
@@ -1826,6 +1848,7 @@ function PanelDialog({
       target={dialog.target}
       mode={dialog.mode}
       initialStep={dialog.step}
+      targetChanged={dialog.targetChanged === true}
       onCancel={close}
       onRefresh={reload}
       refusal={refusal}
