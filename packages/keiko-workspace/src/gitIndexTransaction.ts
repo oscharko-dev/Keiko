@@ -620,7 +620,6 @@ function releaseUnpublishedHeadLock(
 ): void {
   const remove = options.removePath ?? defaultRemovePath;
   const close = options.closeDescriptor ?? closeSync;
-  if (!held.closeAttempted) forgetGitLock(held.descriptor);
   const descriptorFailed =
     held.closeFailed ||
     (!held.closeAttempted &&
@@ -630,6 +629,7 @@ function releaseUnpublishedHeadLock(
   const lockFailed = stepFailed(() => {
     remove(held.path, "file");
   });
+  if (!held.closeAttempted) forgetGitLock(held.descriptor, lockFailed);
   if (descriptorFailed || lockFailed)
     deliverCleanupReport(
       { refLocks: lockFailed ? 1 : 0, descriptors: descriptorFailed ? 1 : 0, directories: 0 },

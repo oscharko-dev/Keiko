@@ -1,6 +1,7 @@
 import {
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -49,15 +50,20 @@ export interface GitLockSystem {
   readonly processExists: (pid: number) => boolean;
 }
 
+// Some container images have none; host name, namespace and the record folder still tell them apart.
+function linuxMachineId(): string {
+  return existsSync("/etc/machine-id") ? readFileSync("/etc/machine-id", "utf8").trim() : "";
+}
+
 // Process ids of another namespace (a container, a second WSL distribution) or of another system on
 // the same machine (WSL beside Windows) say nothing here.
 function processNamespace(): string {
   if (platform() !== "linux") return "";
   try {
     // The namespace of the host itself has the same number on every computer; its id tells them apart.
-    return readFileSync("/etc/machine-id", "utf8").trim() + readlinkSync("/proc/self/ns/pid");
+    return linuxMachineId() + readlinkSync("/proc/self/ns/pid");
   } catch {
-    // Without both no other lock is comparable; the process id keeps the value distinct.
+    // Without the namespace no other lock is comparable; the process id keeps the value distinct.
     return `unknown-${String(process.pid)}`;
   }
 }
@@ -134,8 +140,8 @@ function signLock(descriptor: number, records: string, system: GitLockSystem): v
 }
 
 /**
- * Ends the record of a lock its holder released; called before the lock's descriptor is closed. A
- * record that stays is an empty private file that names no lock any more. A lock its holder could not
+ * Ends the record of a lock its holder released; called in the same synchronous step as the close,
+ * before the descriptor's number can name another lock. A record that stays is an empty private file that names no lock any more. A lock its holder could not
  * remove (`lockStayed`) keeps its record, so the next start of Keiko releases it.
  */
 export function forgetGitLock(descriptor: number, lockStayed = false): void {

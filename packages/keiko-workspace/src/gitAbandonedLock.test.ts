@@ -20,6 +20,7 @@ import {
   releaseAbandonedGitLocks,
   type GitLockSystem,
 } from "./gitAbandonedLock.js";
+import { nodeWorkspaceFs } from "./fs.js";
 import { repointSymbolicHead, withGitIndexTransaction } from "./gitIndexTransaction.js";
 
 let root: string;
@@ -220,6 +221,19 @@ describe("the locks Keiko takes", () => {
       },
     );
     const lock = readFileSync(inGit("index.lock"), "utf8");
+    expect(readdirSync(records)).toEqual([lock.split(" ")[2]]);
+  });
+
+  it("keep their record when HEAD.lock could not be removed", async () => {
+    await expect(
+      repointSymbolicHead(root, "other", "next", nodeWorkspaceFs, {
+        removePath: () => {
+          throw new Error("busy");
+        },
+        onCleanupFailure: () => undefined,
+      }),
+    ).rejects.toThrow("git-head-changed");
+    const lock = readFileSync(inGit("HEAD.lock"), "utf8");
     expect(readdirSync(records)).toEqual([lock.split(" ")[2]]);
   });
 
