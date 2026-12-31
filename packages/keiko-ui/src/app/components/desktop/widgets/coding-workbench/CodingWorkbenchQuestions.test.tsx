@@ -280,6 +280,35 @@ describe("CodingWorkbenchQuestions", () => {
       expect(screen.getByRole("textbox", { name: "Code" })).toHaveFocus();
     });
 
+    // FU-1222-04.15: the accepted answer moved the focus on from the question that had just taken it,
+    // so a screen reader was cut off and never read the second question.
+    it("leaves focus with the next question the accepted answer brought up", async () => {
+      const user = userEvent.setup();
+      let accept: (accepted: boolean) => void = () => undefined;
+      const answer = vi.fn(() => new Promise<boolean>((resolve) => (accept = resolve)));
+      const frame = createRef<HTMLHeadingElement>();
+      const second = { ...first, question: "Which branch should be used?" };
+      const view = (questions: UseCodingWorkbenchQuestionsResult["questions"]): ReactElement => (
+        <section data-state="running">
+          <h2 ref={frame} tabIndex={-1}>
+            Activity
+          </h2>
+          <CodingWorkbenchQuestionsSurface
+            variant="inline"
+            result={hookResult({ questions, answer })}
+            restoreFocusRef={frame}
+          />
+        </section>
+      );
+      const queued = { id: "que_2", questions: [second] };
+      const { rerender } = render(view([{ id: "que_1", questions: [first] }, queued]));
+      await user.click(screen.getByRole("button", { name: /Proceed/u }));
+      rerender(view([queued]));
+      await act(async () => accept(true));
+
+      expect(screen.getByRole("heading", { name: second.question })).toHaveFocus();
+    });
+
     // Review of #4923: an empty search field gave its focus up, and the digit meant for it answered.
     it("leaves focus and digits with an empty field that is not the composer", async () => {
       const user = userEvent.setup();

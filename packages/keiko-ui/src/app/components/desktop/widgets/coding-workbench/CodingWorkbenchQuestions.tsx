@@ -208,8 +208,18 @@ export function CodingWorkbenchQuestionsSurface({
   const firstRequestId = firstRequest?.id;
   const firstPrompt = firstRequest?.questions[0]?.question;
   const composerId = useWorkbenchDomId()("coding-workbench-task-intent");
-  const answer = useFocusRestoringAction(result.answer, restoreFocusRef, composerId);
-  const reject = useFocusRestoringAction(result.reject, restoreFocusRef, composerId);
+  const answer = useFocusRestoringAction(
+    result.answer,
+    restoreFocusRef,
+    composerId,
+    announcedRequestRef,
+  );
+  const reject = useFocusRestoringAction(
+    result.reject,
+    restoreFocusRef,
+    composerId,
+    announcedRequestRef,
+  );
 
   useEffect(() => {
     const heading = headingRef.current;
@@ -282,20 +292,23 @@ export function CodingWorkbenchQuestionsSurface({
   );
 }
 
+/** Hands the focus back to the frame, unless the next question has taken over meanwhile. */
 function useFocusRestoringAction<T extends readonly unknown[]>(
-  action: (...args: T) => Promise<boolean>,
+  action: (id: string, ...rest: T) => Promise<boolean>,
   restoreFocusRef: RefObject<HTMLElement | null> | undefined,
   composerId: string,
-): (...args: T) => Promise<boolean> {
+  shownRequestRef: RefObject<string | undefined>,
+): (id: string, ...rest: T) => Promise<boolean> {
   return useCallback(
-    async (...args: T): Promise<boolean> => {
-      const accepted = await action(...args);
+    async (id: string, ...rest: T): Promise<boolean> => {
+      const accepted = await action(id, ...rest);
+      if (shownRequestRef.current !== id) return accepted;
       const target = restoreFocusRef?.current ?? null;
       if (accepted && target !== null && mayTakeFocus(target, composerId))
         target.focus({ preventScroll: true });
       return accepted;
     },
-    [action, restoreFocusRef, composerId],
+    [action, restoreFocusRef, composerId, shownRequestRef],
   );
 }
 
