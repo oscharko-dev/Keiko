@@ -553,7 +553,9 @@ Tool `output` strings are redacted at two points:
    from the working file on every masked line, so the staging approval showed +468/-468 for a change
    Git records as 1/1. `readGitBlobBytesWithin` therefore receives the exact stdout bytes of its
    `cat-file --batch` run through `onStdoutBytes`, verifies each blob against its object id, and its
-   caller compares and counts them in memory. The `CommandResult` of that run stays scrubbed, and blob
+   caller compares and counts them in memory. The `CommandResult` of that run is never used as text, so
+   it takes the credential floor (`machine-metadata`) rather than the full redactor: the one
+   content-bearing read that may, on that condition. Blob
    text that is shown passes the default all-environment-value scrub first (`scrubGitBlobText`).
    The verification runtime-target probe (`resolveVerificationRuntimeTarget`) uses the `credentials-only` scrub for
    one reason: it runs only a fixed, repository-independent Node metadata script whose output is

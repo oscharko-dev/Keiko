@@ -270,8 +270,9 @@ export interface CodingWorkbenchRuntimePendingApprovalReview {
   readonly addedLines: number;
   readonly deletedLines: number;
   /**
-   * True when a file was too large to count: `addedLines` and `deletedLines` then cover the other
-   * files only. An honest marker, never a silent zero.
+   * True when the exact counts are not known: a file was too large or too different to count, its
+   * line-ending conversion is unsettled, or the total passes the contract's bound. The card then
+   * shows no line counts. An honest marker, never a silent zero.
    */
   readonly countsUnavailable?: boolean;
   /** Authenticated, transient human review only; never the durable runtime/event projection. */

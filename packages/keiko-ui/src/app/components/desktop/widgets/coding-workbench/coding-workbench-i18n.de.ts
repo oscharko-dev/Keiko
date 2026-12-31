@@ -1781,7 +1781,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.changes.scope": "Umfang: {scope}",
   "codingWorkbench.approval.changes.scopeWorkspace": "Umfang: gesamter Arbeitsbereich (.)",
   "codingWorkbench.approval.changes.countsUnavailable":
-    "Keiko konnte die geänderten Zeilen nicht genau zählen und zeigt deshalb keine Zeilenzahlen.",
+    "Genaue Zeilenzahlen sind für diese Änderung nicht verfügbar.",
   "codingWorkbench.approval.changes.loading": "Geänderte Dateien werden geladen …",
   "codingWorkbench.approval.changes.unavailable":
     "Geänderte Dateien nicht abrufbar. Ist dieser Browser nicht verbunden, wähle „Browser verbinden“, um sie vor der Entscheidung zu sehen.",

@@ -91,7 +91,7 @@ export async function readVerifiedCommitReview(
     fileCount: entries.length,
     addedLines: Math.min(added, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_COUNT),
     deletedLines: Math.min(deleted, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_COUNT),
-    // A count past the contract's bound is shown as the bound and said to be unavailable.
+    // A count past the contract's bound is sent as the bound and marked unavailable, so no number is shown.
     ...(capped ? { countsUnavailable: true } : {}),
     verifiedCommit: { result, message },
   };

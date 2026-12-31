@@ -12,7 +12,8 @@
  *
  * The search is bounded twice, by edit distance and by total work, over lines interned to integers
  * so that a comparison costs the same whatever a line's length. Past either bound the region is
- * reported as one replaced block: still a correct diff, just not a minimal one.
+ * shown as one replaced block: still a correct diff, just not a minimal one. A count has no such
+ * fallback: `countLineChanges` returns only the bound there, never a number.
  */
 
 /** One side of a comparison: its lines without terminators, and whether its last line lacks one. */

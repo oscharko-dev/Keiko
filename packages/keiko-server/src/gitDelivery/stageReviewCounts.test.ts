@@ -395,4 +395,24 @@ describe("the runtime diff of a file with masked content", () => {
       expect(JSON.stringify(diff)).not.toContain("hunter2hunter2");
     },
   );
+
+  it.each(["unstaged", "staged"] as const)(
+    "keeps the %s change of a file that ends in a masked block without a final newline",
+    async (scope) => {
+      const block = ["BEGIN", "MIIBVgIBADANBgkqhkiG9w0BAQ", "END"].map((part) =>
+        part.startsWith("MII") ? part : `-----${part} PRIVATE KEY-----`,
+      );
+      const body = (word: string): string => `alpha\n${word}\nomega\n${block.join("\n")}`;
+      write("notes.txt", body("one"));
+      commitAll();
+      write("notes.txt", body("two"));
+      if (scope === "staged") git(["add", "notes.txt"]);
+      const diff = await runtimeGitDiff(context(), { activityLog }, scope, ["notes.txt"]);
+      expect(diff.files).toEqual([
+        expect.objectContaining({ addedLines: 1, removedLines: 1, truncated: false }),
+      ]);
+      expect(diff.files[0]?.hunks).toHaveLength(1);
+      expect(JSON.stringify(diff)).not.toContain("MIIBVgIBADANBgkqhkiG9w0BAQ");
+    },
+  );
 });

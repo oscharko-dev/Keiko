@@ -159,6 +159,8 @@ export interface SandboxPolicy {
   //     text itself and fails closed by masking the rest of the output, so a tracked file named
   //     like source (`class A {`) or a YAML parse that overflowed the stack on a 300-file listing
   //     turned a healthy read into "git metadata was redacted" and made a commit impossible (U-25).
+  //     One batch blob read also takes it although it carries content: its text result is discarded
+  //     and only the raw bytes are compared in memory (ADR-0006 D5).
   readonly outputScrub?: OutputScrubMode | undefined;
   // Hard cap on combined stdout+stderr bytes buffered before the child is killed (flood guard).
   // With `outputOverflow: "retain-head-tail"` it is instead the size of the RETAINED window: the

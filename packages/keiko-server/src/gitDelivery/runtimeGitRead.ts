@@ -464,10 +464,15 @@ function unifiedPatch(sides: DiffSides, log: DiffSearchLog): string | undefined 
 // The lines a hunk may show for one compared side. The scrub keeps every line break; should it ever
 // not, the changed regions would name other lines, so there is no patch rather than a wrong one.
 function shownSide(content: SideContent, compared: LineDiffSide): LineDiffSide | undefined {
-  const { lines } = lineDiffSide(content.shown());
+  const lines = shownLines(content.shown(), compared);
   return lines.length === compared.lines.length
     ? { lines, missingFinalNewline: compared.missingFinalNewline }
     : undefined;
+}
+// Split by the compared side's ending, not the shown text's own: a masked span that ends a file
+// without a final newline is shown with its line breaks behind the marker.
+function shownLines(text: string, compared: LineDiffSide): readonly string[] {
+  return compared.missingFinalNewline && text !== "" ? text.split("\n") : lineDiffSide(text).lines;
 }
 function patchHeaders(sides: DiffSides, a: string, b: string): readonly string[] {
   return [

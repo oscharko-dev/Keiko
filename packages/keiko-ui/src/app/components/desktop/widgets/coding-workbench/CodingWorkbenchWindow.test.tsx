@@ -7152,7 +7152,7 @@ describe("CodingWorkbenchWindow", () => {
     renderWorkbench(editApprovalState());
 
     const changes = screen.getByRole("group", { name: "Files this change would write" });
-    expect(changes).toHaveTextContent("Keiko could not count the changed lines exactly");
+    expect(changes).toHaveTextContent("Exact line counts are not available");
     // No number at all: "+0 -0" beside that sentence would still read as a count.
     expect(within(changes).queryByText("Lines")).not.toBeInTheDocument();
   });
