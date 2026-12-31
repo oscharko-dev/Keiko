@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
+  BRACKET_TOKEN_COLOR_IDS,
   CHROME_TOKEN_COLOR_IDS,
   EDITOR_THEME_DEAD_COLOR_IDS,
   EDITOR_THEME_NAME,
@@ -218,6 +219,20 @@ describe("buildKeikoEditorMonacoTheme", () => {
       for (const colorId of colorIds) {
         expect(theme.colors[colorId]).toBe(tokens[tokenName]);
       }
+    }
+  });
+
+  it("colours nested and unmatched brackets from the design system", () => {
+    const tokens = fakeResolvedTokens();
+    const { colors } = buildKeikoEditorMonacoTheme("light", tokens);
+    // Monaco paints depths four to six only when a theme names them; its own three must be replaced.
+    for (const depth of [1, 2, 3]) {
+      expect(BRACKET_TOKEN_COLOR_IDS).toHaveProperty([
+        `editorBracketHighlight.foreground${String(depth)}`,
+      ]);
+    }
+    for (const [colorId, tokenName] of Object.entries(BRACKET_TOKEN_COLOR_IDS)) {
+      expect(colors[colorId]).toBe(tokens[tokenName]);
     }
   });
 

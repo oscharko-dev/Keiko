@@ -208,6 +208,18 @@ export const CHROME_TOKEN_COLOR_IDS: Readonly<Record<string, readonly string[]>>
 };
 
 /**
+ * Nested brackets (ADR-0068): Monaco repeats these three colours by depth. The outermost pair keeps
+ * the punctuation colour; a bracket without its partner takes the error colour.
+ * @internal
+ */
+export const BRACKET_TOKEN_COLOR_IDS: Readonly<Record<string, string>> = {
+  "editorBracketHighlight.foreground1": "--ed-syn-punct",
+  "editorBracketHighlight.foreground2": "--ed-syn-function",
+  "editorBracketHighlight.foreground3": "--ed-syn-type",
+  "editorBracketHighlight.unexpectedBracket.foreground": "--ed-error",
+};
+
+/**
  * Every `--ed-*` / `--ed-syn-*` token name the Monaco theme consumes — the contract the runtime
  * resolver must supply. Derived from the mapping tables so the two never drift.
  */
@@ -295,6 +307,10 @@ export function buildKeikoEditorMonacoTheme(
     for (const colorId of colorIds) {
       colors[colorId] = value;
     }
+  }
+
+  for (const [colorId, tokenName] of Object.entries(BRACKET_TOKEN_COLOR_IDS)) {
+    colors[colorId] = toColorValue(requireResolvedColor(tokens, tokenName));
   }
 
   return {
