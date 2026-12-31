@@ -657,7 +657,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.taskBranchConfirmFailed":
     "The branch could not be confirmed. Refresh the checkout and try again.",
   "codingWorkbench.composer.taskBranchActiveSchedules":
-    "Pause this task’s active schedules before continuing on another branch.",
+    "Pause this task’s active scheduled continuations before continuing on another branch.",
   "codingWorkbench.composer.resume": "Resume run",
   "codingWorkbench.composer.send": "Send follow-up",
   "codingWorkbench.composer.sendNow": "Send now",

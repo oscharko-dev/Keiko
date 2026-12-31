@@ -383,20 +383,20 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.importedNotice":
     "„{title}“ wurde aus einer Datei importiert. Deine nächste Nachricht setzt sie als neue Aufgabe fort, die diesen Verlauf behält und „{title}“ nicht verändert.",
   "codingWorkbench.history.finish": "Aufgabe abschließen",
-  "codingWorkbench.history.fork": "Aufgabe verzweigen",
+  "codingWorkbench.history.fork": "Aufgabe abzweigen",
   "codingWorkbench.history.showEarlier": "Frühere Nachrichten anzeigen ({count} ausgeblendet)",
   "codingWorkbench.history.loadEarlier": "Frühere Nachrichten laden",
   "codingWorkbench.history.earlierFailed":
     "Frühere Nachrichten konnten nicht geladen werden. Erneut versuchen.",
-  "codingWorkbench.history.forkFrom": "Ab hier verzweigen",
+  "codingWorkbench.history.forkFrom": "Ab hier abzweigen",
   "codingWorkbench.history.forkNotice":
-    "Deine nächste Nachricht startet eine neue Aufgabe, die von „{title}“ abzweigt. Die neue Aufgabe behält diesen Verlauf bis zum Verzweigungspunkt und verändert „{title}“ nicht.",
+    "Deine nächste Nachricht startet eine neue Aufgabe, die von „{title}“ abzweigt. Die neue Aufgabe behält diesen Verlauf bis zum Abzweigungspunkt und verändert „{title}“ nicht.",
   "codingWorkbench.history.forkNoticeBefore":
     "Deine nächste Nachricht startet eine neue Aufgabe, die von „{title}“ abzweigt, direkt vor der gewählten Nachricht. Die neue Aufgabe behält den Verlauf bis dahin und verändert „{title}“ nicht.",
   "codingWorkbench.history.forkNoticeWorkspace":
     "Deine nächste Nachricht startet eine neue Aufgabe im Arbeitsbereich „{workspace}“, fortgesetzt aus „{title}“. Die neue Aufgabe behält diesen Verlauf und verändert „{title}“ nicht.",
   "codingWorkbench.history.continueIn": "In „{workspace}“ fortsetzen",
-  "codingWorkbench.history.forkCancel": "Verzweigung abbrechen",
+  "codingWorkbench.history.forkCancel": "Abzweigung abbrechen",
   "codingWorkbench.history.location": "Speicherort des Aufgaben-Arbeitsbereichs",
   "codingWorkbench.history.transcript": "Bisheriger Verlauf",
   "codingWorkbench.history.truncated":
@@ -709,7 +709,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.taskBranchConfirmFailed":
     "Der Branch konnte nicht bestätigt werden. Aktualisiere den Checkout und versuche es erneut.",
   "codingWorkbench.composer.taskBranchActiveSchedules":
-    "Pausiere die aktiven Zeitpläne dieser Aufgabe, bevor du auf einem anderen Branch fortfährst.",
+    "Pausiere die aktiven geplanten Fortsetzungen dieser Aufgabe, bevor du auf einem anderen Branch fortfährst.",
   "codingWorkbench.composer.resume": "Lauf fortsetzen",
   "codingWorkbench.composer.send": "Rückfrage senden",
   "codingWorkbench.composer.sendNow": "Jetzt senden",

@@ -34,6 +34,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Command line: A dry run of removing shortcuts no longer says it cleared the record of a shortcut that is already gone; it says the record would be cleared. #5012
 - Coding Workbench: The German texts now say “anhalten” everywhere for stopping a run, as its button does. #5012
 - Coding Workbench: The number key for each choice of a question is now also passed to screen readers. #5012
+- Coding Workbench: The German interface now calls forking a task “abzweigen” everywhere, and the notice about switching branches names scheduled continuations like the menu does. #5012
 - Coding Workbench: A locked entry in the task menu now says what has to happen first. #5012
 - Coding Workbench: A file that cannot be attached because it is protected is no longer called password-protected, since the protection can also be a certificate or an old Office format. #5012
 - Coding Workbench: When a project agent is not offered because it could not be read, the message now also names the project’s OpenCode configuration file. #5012

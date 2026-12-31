@@ -22,6 +22,16 @@ function designPageText(): string {
 }
 
 describe("Coding Workbench translations", () => {
+  // FU-1222-04.25: one name per action, the one the design page's task menu uses.
+  it("calls forking and scheduled continuations by one name in German and English", () => {
+    const de = Object.values(DE_CODING_WORKBENCH_MESSAGES).join("\n");
+    expect(de).not.toMatch(/verzweig/iu);
+    expect(de).not.toContain("Zeitpläne dieser Aufgabe");
+    expect(
+      EN_CODING_WORKBENCH_MESSAGES["codingWorkbench.composer.taskBranchActiveSchedules"],
+    ).toContain("scheduled continuations");
+  });
+
   // FU-1225-02.12: a broken project configuration withholds every agent with this same reason.
   it.each([EN_CODING_WORKBENCH_MESSAGES, DE_CODING_WORKBENCH_MESSAGES])(
     "names the project's OpenCode configuration beside an unreadable agent",
