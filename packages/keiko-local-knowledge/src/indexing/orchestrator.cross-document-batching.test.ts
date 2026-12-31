@@ -904,6 +904,47 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(run.vectorsOf("b.txt")).toBe(1);
   });
 
+  // FU-1218-24.8: a document that needs no embedding settles at once and leaves the group waiting.
+  it("shares one call across unchanged, unsupported and unreadable documents between them", async () => {
+    const recorded = recordingAdapter();
+    const unchanged = "Text that stays as it is.";
+    const run = await indexFiles(
+      {
+        "a.txt": "First waiting document.",
+        "b.txt": unchanged,
+        "c.exe": "MZ no document",
+        "d.json": '{"broken":',
+        "e.txt": "Second waiting document.",
+      },
+      recorded.adapter,
+      { batchSize: 8 },
+      { previous: { "b.txt": unchanged } },
+    );
+    // The first call belongs to the earlier run.
+    expect(recorded.calls).toEqual([1, 2]);
+    expect(embeddedIds(run.events)).toEqual([idOf("a.txt"), idOf("e.txt")]);
+    expect(run.events.filter((event) => event.kind === "document-skipped")).toHaveLength(2);
+    expect(run.failedInJobRow).toBe(1);
+    for (const path of ["a.txt", "b.txt", "e.txt"]) expect(run.vectorsOf(path)).toBe(1);
+  });
+
+  it("embeds the waiting documents before a file read page by page starts", async () => {
+    const recorded = recordingAdapter();
+    const run = await indexFiles(
+      { "a.txt": "Waiting document.", "b.pdf": "not a pdf", "c.txt": "Later document." },
+      recorded.adapter,
+      { batchSize: 8 },
+    );
+    expect(recorded.calls).toEqual([1, 1]);
+    const embedded = run.events.findIndex((event) => event.kind === "document-embedded");
+    const pdf = run.events.findIndex(
+      (event) => event.kind === "document-discovered" && event.relativePath === "b.pdf",
+    );
+    expect(embedded).toBeGreaterThan(-1);
+    expect(embedded).toBeLessThan(pdf);
+    for (const path of ["a.txt", "c.txt"]) expect(run.vectorsOf(path)).toBe(1);
+  });
+
   it("shares a call between documents with identical text and stores both", async () => {
     const recorded = recordingAdapter();
     const run = await indexFiles(
