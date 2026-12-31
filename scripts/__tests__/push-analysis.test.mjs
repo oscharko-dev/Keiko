@@ -87,9 +87,11 @@ describe("the workflow hygiene actionlint binary", () => {
 
   // PR 5058: without shellcheck actionlint passed two run steps that GitHub's runner rejected.
   it("refuses a machine without shellcheck, which actionlint would silently do without", () => {
-    const run = vi.fn((tool) =>
-      tool === "shellcheck" ? { status: null } : { status: 0, stdout: "1.7.12" },
-    );
+    // The runner looks the program up first, so a missing one throws before it could run.
+    const run = vi.fn((tool) => {
+      if (tool === "shellcheck") throw new Error("trusted host executable is unavailable");
+      return { status: 0, stdout: "1.7.12" };
+    });
     expect(() => actionlint(hygiene, ["a.yml"], run)).toThrow(/Install shellcheck/u);
   });
 });

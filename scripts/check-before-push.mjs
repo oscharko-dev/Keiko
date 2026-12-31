@@ -783,6 +783,7 @@ function notRun({ leftOut, affected, untested, unmeasured }) {
       : undefined,
     "the test configurations that keiko-editor and keiko-sandbox hold themselves",
     "the browser journeys, keiko-ui's lint and the lint parts the change does not grow",
+    "the design-system reference tests in WebKit",
     `${String(leftOut.length)} other commands of the Linux jobs (--list)`,
     "the run steps in which no npm or node command was found, except the secret scan, each with its reason " +
       "(--list); steps that use an action are not listed, and neither are the steps of jobs without " +

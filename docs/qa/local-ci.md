@@ -96,8 +96,9 @@ scan is the zizmor step of `workflow-hygiene.yml`: the version and configuration
 installed `zizmor` of that version, without the audits that ask GitHub. A finding is red; a machine with
 neither program is told that the run is incomplete. The check runs the pinned actionlint binary from PATH, and needs
 `shellcheck` there too: without it actionlint skips every finding in a `run` step and says nothing. A change
-under `design-system/` or `packages/keiko-ui/src/` also runs the design-system reference tests in Chromium,
-which GitHub runs only inside its browser smoke job; without Playwright's Chromium the run is incomplete. The SHA search runs in the local CI job. Commit first: it refuses uncommitted
+under `design-system/`, to the interface or editor sources, or to the interface's tokens and public assets also
+runs the design-system reference tests in Chromium, which GitHub runs only inside its browser smoke jobs (their
+WebKit run is left to GitHub); without Playwright's Chromium the run is incomplete. The SHA search runs in the local CI job. Commit first: it refuses uncommitted
 work, because that is not what you push. It also refuses a clone whose release tags differ from those of
 the repository the root manifest names, which in a fork is not `origin`: the support registry history and what takes it over are derived from them, so a missing tag
 leaves them stale without anything looking stale. It asks that repository for the tags; no answer is a refusal too.

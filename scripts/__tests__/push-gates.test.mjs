@@ -203,7 +203,14 @@ describe("the design-system reference tests", () => {
   };
 
   it("runs them when the design system or the interface changes", () => {
-    for (const path of ["design-system/jira.css", "packages/keiko-ui/src/app/a.module.css"]) {
+    const inputs = [
+      "design-system/jira.css",
+      "packages/keiko-ui/src/app/a.module.css",
+      "packages/keiko-ui/design-tokens.mjs",
+      "packages/keiko-ui/public/avatar.svg",
+      "packages/keiko-editor/src/Panel.tsx",
+    ];
+    for (const path of inputs) {
       const { run, verdict } = judgeDesign([path], { status: 0, stdout: "" });
       expect(run).toHaveBeenCalledWith(
         process.execPath,

@@ -594,6 +594,16 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     commitWith(SIGNATURE, git("write-tree"));
   }
 
+  it("hands the design-system gate the files the branch deletes, too", async () => {
+    checkout();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    git("rm", "--quiet", "generated.txt");
+    commitSigned();
+    await main([], root);
+    const { paths } = designReferenceGate.mock.calls.at(-1)[0];
+    expect(paths).toContain("generated.txt");
+  }, 60_000);
+
   it("refuses a branch that holds an unsigned commit, also below signed ones", async () => {
     checkout();
     const unsigned = commitWith([]);
