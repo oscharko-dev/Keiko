@@ -5259,7 +5259,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       // A window can carry a choice from before the latest readiness check. Keep its explicit
       // intent for retry and never submit it while the gateway says that its check failed. A model
-      // that only waits for activation has no verdict: its chat opens and names that step.
+      // that only waits for activation has no verdict, so its chat opens.
       if (
         originalModelChoice?.kind === "explicit" &&
         failedConversationCheck(state.catalogCapabilities, originalModelChoice.modelId)
