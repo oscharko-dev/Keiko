@@ -31,5 +31,6 @@
   "scripts/lib/design-evidence-sources.mjs",
   "scripts/lib/host-executable.mjs",
   "scripts/lib/ui-browser-evidence.mjs",
+  "scripts/lib/ui-output-freshness.mjs",
   "scripts/lib/ui-static-root-boundary.mjs"
 ]

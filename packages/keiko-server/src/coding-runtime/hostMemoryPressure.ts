@@ -36,6 +36,7 @@ export function readDarwinBootSession(): string | undefined {
     maxBuffer: 1024,
     cwd: "/",
     env: {},
+    windowsHide: true,
   });
   return result.status === 0 ? result.stdout.trim() : undefined;
 }

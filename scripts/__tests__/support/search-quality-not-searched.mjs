@@ -57,6 +57,7 @@ export const NOT_SEARCH = [
   "packages/keiko-security/src/promptInjection.ts",
   "packages/keiko-security/src/secretbox.ts",
   "packages/keiko-security/src/sqlite-corruption.ts",
+  "packages/keiko-security/src/temp-ownership.ts",
   "packages/keiko-server/src/abort-race.ts",
   "packages/keiko-server/src/activity-line-fields.ts",
   "packages/keiko-server/src/assistant-response.ts",

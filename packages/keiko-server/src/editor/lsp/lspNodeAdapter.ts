@@ -23,6 +23,7 @@ import type {
 } from "node:child_process";
 import { rmSync, symlinkSync } from "node:fs";
 import { delimiter, extname, isAbsolute, join } from "node:path";
+import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import {
   activityLogErrorKindOr,
   activityLogEvent,
@@ -787,7 +788,7 @@ export function createDefaultLspSpawnFn(
       lendTempDirectories([
         home.path,
         env.CARGO_HOME,
-        ...(plan.options.env?.PATH?.split(delimiter) ?? []),
+        ...(environmentVariableValue(plan.options.env ?? {}, "PATH")?.split(delimiter) ?? []),
       ]);
       const child = spawnChild(plan.command, plan.args, plan.options);
       spawnedChild = child;
