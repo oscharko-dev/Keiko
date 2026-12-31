@@ -82,17 +82,22 @@ secret-redacted output, then maps the reason to a content-free `GitDeliveryExecu
 in evidence) and a reused `GitDeliveryRecoveryHint` (disposition + action hint) surfaced live. Raw stderr
 never crosses the boundary — only the typed reason, error code, and recovery hint.
 
-| Reason               | Error code            | Disposition  | Action hint                               |
-| -------------------- | --------------------- | ------------ | ----------------------------------------- |
-| `non-fast-forward`   | `precondition-failed` | user-fixable | resolve-conflicts                         |
-| `fetch-first`        | `precondition-failed` | user-fixable | resolve-conflicts                         |
-| `no-upstream`        | `precondition-failed` | user-fixable | configure-upstream                        |
-| `auth-failed`        | `provider-rejected`   | user-fixable | (none — the precise reason is the signal) |
-| `permission-denied`  | `provider-rejected`   | user-fixable | (none)                                    |
-| `protected-ref`      | `provider-rejected`   | user-fixable | adjust-policy-target                      |
-| `remote-unavailable` | `network-failure`     | retryable    | retry                                     |
-| `no-answer`          | `network-failure`     | user-fixable | (none)                                    |
-| `unknown`            | `provider-rejected`   | user-fixable | (none)                                    |
+| Reason                       | Error code            | Disposition  | Action hint                               |
+| ---------------------------- | --------------------- | ------------ | ----------------------------------------- |
+| `non-fast-forward`           | `precondition-failed` | user-fixable | resolve-conflicts                         |
+| `fetch-first`                | `precondition-failed` | user-fixable | resolve-conflicts                         |
+| `no-upstream`                | `precondition-failed` | user-fixable | configure-upstream                        |
+| `auth-failed`                | `provider-rejected`   | user-fixable | (none — the precise reason is the signal) |
+| `permission-denied`          | `provider-rejected`   | user-fixable | (none)                                    |
+| `protected-ref`              | `provider-rejected`   | user-fixable | adjust-policy-target                      |
+| `github-connection-required` | `precondition-failed` | user-fixable | (none)                                    |
+| `destination-changed`        | `precondition-failed` | user-fixable | (none)                                    |
+| `untrusted-host-key`         | `provider-rejected`   | user-fixable | (none)                                    |
+| `certificate-not-trusted`    | `provider-rejected`   | user-fixable | (none)                                    |
+| `repository-not-found`       | `provider-rejected`   | user-fixable | (none)                                    |
+| `remote-unavailable`         | `network-failure`     | retryable    | retry                                     |
+| `no-answer`                  | `network-failure`     | user-fixable | (none)                                    |
+| `unknown`                    | `provider-rejected`   | user-fixable | (none)                                    |
 
 `no-answer` means that the connection was there and ended before the server's answer, or that Keiko
 stopped a push that took too long (error code `timeout`). The commits may have arrived, so it is never

@@ -114,8 +114,8 @@ export const GIT_DELIVERY_EVIDENCE_LIFECYCLE_PHASES: readonly GitDeliveryEvidenc
 
 export interface GitDeliveryRecoveryMetadata {
   readonly disposition: GitDeliveryRecoveryDisposition;
-  // Present whenever a concrete recovery action applies (i.e. disposition !== "none"). Absent for a
-  // successful attempt, which needs no recovery.
+  // Present where one action of the vocabulary fits. Absent for a successful attempt, and for a
+  // failure whose own reason says what to do (a refused sign-in, a push without an answer).
   readonly actionHint?: GitDeliveryRecoveryActionHint | undefined;
   readonly executionErrorCode?: GitDeliveryExecutionErrorCode | undefined;
   readonly blockReason?: GitDeliveryBlockReason | undefined;
