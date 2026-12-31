@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "63f202247b0cff3d04529ace76f2b60595cc11e2efbdda6e0c9c26c1a9605b17",
+    "catalogDigest": "e250c4be2e8da6b7463e0315924477fb389e03ad5f08734d6224abc748626a96",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -41545,6 +41545,11 @@
             "dataClass": "count",
             "required": false
           },
+          "coveredChecksOmittedCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
           "proposalId": {
             "type": "string",
             "dataClass": "opaque-id",
@@ -41726,7 +41731,7 @@
         "proofIds": ["git.verified-commit.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/verifiedCommitService.ts:156",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/verifiedCommitService.ts:759"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/verifiedCommitService.ts:765"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -130501,6 +130506,12 @@
                   "name": "code",
                   "type": "string",
                   "dataClass": "error-kind",
+                  "required": false
+                },
+                {
+                  "name": "coveredChecksOmittedCount",
+                  "type": "integer",
+                  "dataClass": "count",
                   "required": false
                 },
                 {

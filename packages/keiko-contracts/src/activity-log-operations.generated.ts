@@ -39944,6 +39944,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      coveredChecksOmittedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       proposalId: {
         type: "string",
         dataClass: "opaque-id",

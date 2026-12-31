@@ -1718,6 +1718,11 @@ describe("verified Code-task commit service", () => {
 
       expect(made).toMatchObject({ status: "succeeded" });
       expect(made).not.toHaveProperty("coveredChecks");
+      expect(
+        events
+          .filter((event) => event.extra?.coveredChecksOmittedCount !== undefined)
+          .map((event) => event.extra?.coveredChecksOmittedCount),
+      ).toEqual([35, 35]);
     });
 
     // A shell line names no folder and may run only a part of a check.

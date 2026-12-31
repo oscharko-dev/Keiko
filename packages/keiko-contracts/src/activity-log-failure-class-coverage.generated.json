@@ -45594,6 +45594,12 @@
               "required": false
             },
             {
+              "name": "coveredChecksOmittedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "currentGeneration",
               "type": "integer",
               "dataClass": "count",
