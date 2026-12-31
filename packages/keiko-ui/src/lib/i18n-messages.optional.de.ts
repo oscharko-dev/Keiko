@@ -4659,9 +4659,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.turnEnd.reason.modelFailure": "Die Anfrage an das Modell ist fehlgeschlagen.",
   "chat.turnEnd.completed": "In diesem Durchgang erledigt:",
   "chat.turnEnd.unconfirmed":
-    "Gesendet, aber nicht bestätigt — prüfe das in Jira, bevor du es erneut versuchst:",
+    "Gesendet, aber nicht bestätigt — prüfe das, bevor du es erneut versuchst:",
   "chat.turnEnd.unsettled":
-    "Gestartet, aber nicht abgeschlossen — prüfe das in Jira, bevor du es erneut versuchst:",
+    "Gestartet, aber nicht abgeschlossen — prüfe das, bevor du es erneut versuchst:",
   "chat.turnEnd.notDone":
     "Nicht erledigt — von Jira abgelehnt, durch einen früheren Eintrag blockiert oder nicht rechtzeitig gestartet:",
   "chat.turnEnd.itemWithoutKey": "(Eintrag {item}, ohne Schlüssel)",

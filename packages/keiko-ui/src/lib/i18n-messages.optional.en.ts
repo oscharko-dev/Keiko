@@ -4423,8 +4423,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The model asked for an action that is not available in this chat. Ask again, or name the action you want.",
   "chat.turnEnd.reason.modelFailure": "The model request failed.",
   "chat.turnEnd.completed": "Completed in this turn:",
-  "chat.turnEnd.unconfirmed": "Sent but not confirmed — check these in Jira before retrying:",
-  "chat.turnEnd.unsettled": "Started but not settled — check these in Jira before retrying:",
+  "chat.turnEnd.unconfirmed": "Sent but not confirmed — check these before retrying:",
+  "chat.turnEnd.unsettled": "Started but not settled — check these before retrying:",
   "chat.turnEnd.notDone":
     "Not done — refused by Jira, blocked by an earlier item, or not started in time:",
   "chat.turnEnd.itemWithoutKey": "(item {item}, no key)",

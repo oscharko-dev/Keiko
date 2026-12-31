@@ -136,18 +136,18 @@ describe("chatToolTurnPartialAnswer", () => {
       "open the Knowledge Pods hub, replace the token and verify the connection",
     );
     expect(answer).toContain("Completed in this turn:\n- jira_create REQ-12\n- jira_create REQ-13");
-    expect(answer).toContain("check these in Jira before retrying:\n- jira_edit REQ-4");
+    expect(answer).toContain("check these before retrying:\n- jira_edit REQ-4");
   });
 
   it("names exactly the acknowledged writes and keeps unconfirmed ones apart", () => {
     const answer = chatToolTurnPartialAnswer(TRANSCRIPT, "budget-exhausted");
     expect(answer).toContain("this turn used up its tool-call budget");
     expect(answer).toContain("Completed in this turn:\n- jira_create REQ-12\n- jira_create REQ-13");
-    expect(answer).toContain("check these in Jira before retrying:\n- jira_edit REQ-4");
+    expect(answer).toContain("check these before retrying:\n- jira_edit REQ-4");
     expect(answer).toContain("Reads completed: 1. Refused or failed tool calls: 1.");
     // A call that started but never settled may have reached Jira, so it is named too.
     expect(answer).toContain(
-      "Started but not settled — check these in Jira before retrying:\n- jira_transition",
+      "Started but not settled — check these before retrying:\n- jira_transition",
     );
     // A key that is not a Jira issue key is never repeated into the answer.
     expect(answer).toContain("- jira_comment\n");
@@ -172,7 +172,7 @@ describe("chatToolTurnPartialAnswer", () => {
       "Completed in this turn:\n- jira_draft REQ-21 (created)\n- jira_draft REQ-22 (existing)",
     );
     expect(answer).toContain(
-      "check these in Jira before retrying:\n- jira_draft (item 3, no key) (uncertain)",
+      "check these before retrying:\n- jira_draft (item 3, no key) (uncertain)",
     );
   });
 
@@ -668,5 +668,39 @@ describe("receipts of a completed Git or GitHub write", () => {
     const end = chatToolTurnEnd(exchanges, "model-failure");
     expect(end.completed).toEqual([{ tool: name }]);
     expect(end.readCount).toBe(0);
+  });
+});
+
+// A Git or GitHub write that may have happened must not read as failed: the person would repeat it.
+describe("receipts of a Git or GitHub write whose outcome is uncertain", () => {
+  const exchange = (name: string, data: Record<string, unknown>): ChatToolExchange =>
+    ({
+      call: { id: name, name, arguments: {} },
+      result: { status: "failed", data },
+    }) as unknown as ChatToolExchange;
+
+  it.each([
+    ["git_write", { outcome: "failed", reason: "timeout" }],
+    ["git_write", { outcome: "failed", reason: "turn-aborted" }],
+    ["github_write", { outcome: "refused", reason: "outcome-unknown" }],
+    ["github_submit_review", { outcome: "refused", reason: "outcome-unknown" }],
+  ])("lists %s %o as sent but not confirmed", (name, data) => {
+    const exchanges = [exchange(name, data)];
+    const end = chatToolTurnEnd(exchanges, "model-failure");
+    expect(end.unconfirmed).toEqual([{ tool: name }]);
+    expect(end.refusedCount).toBe(0);
+    expect(chatToolTurnPartialAnswer(exchanges, "model-failure")).toContain(
+      `Sent but not confirmed — check these before retrying:\n- ${name}`,
+    );
+  });
+
+  it.each([
+    ["git_write", { outcome: "blocked", reason: "not-fast-forward" }],
+    ["git_write", { outcome: "approval-refused", reason: "declined" }],
+    ["github_write", { outcome: "refused", reason: "approval-stale" }],
+  ])("still counts %s %o as refused", (name, data) => {
+    const end = chatToolTurnEnd([exchange(name, data)], "model-failure");
+    expect(end.unconfirmed).toEqual([]);
+    expect(end.refusedCount).toBe(1);
   });
 });

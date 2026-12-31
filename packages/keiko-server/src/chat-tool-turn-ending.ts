@@ -155,13 +155,31 @@ function completedUnrecordedWrite(exchange: ChatToolExchange): boolean {
     UNRECORDED_WRITE_TOOLS.has(foldToolOperationName(exchange.call.name))
   );
 }
+/**
+ * A Git or GitHub write that may have happened: GitHub names it `outcome-unknown`, and the connected
+ * folder's Git write settles `failed` only after its approved command started. Calling it failed
+ * would invite the person to repeat it.
+ */
+function uncertainUnrecordedWrite(exchange: ChatToolExchange): boolean {
+  const data = exchange.result?.data as { readonly outcome?: unknown; readonly reason?: unknown };
+  if (data?.reason === "outcome-unknown") return true;
+  return (
+    data?.outcome === "failed" &&
+    foldToolOperationName(exchange.call.name) ===
+      foldToolOperationName(CONNECTED_FOLDER_GIT_WRITE_TOOL)
+  );
+}
 function count(result: Tally, exchange: ChatToolExchange): void {
   const outcome = exchange.mutationOutcome;
   if (exchange.result === undefined) result.unsettled.push({ tool: exchange.call.name });
   else if (countDraft(result, exchange)) return;
   else if (outcome === "succeeded" || completedUnrecordedWrite(exchange))
     result.succeeded.push(receipt(exchange));
-  else if (outcome === "succeeded-unconfirmed" || outcome === "unknown")
+  else if (
+    outcome === "succeeded-unconfirmed" ||
+    outcome === "unknown" ||
+    uncertainUnrecordedWrite(exchange)
+  )
     result.unconfirmed.push(receipt(exchange));
   else if (outcome === undefined && exchange.result.status === "completed") result.reads++;
   else result.refused++;
@@ -268,8 +286,8 @@ export function chatToolTurnPartialAnswer(
     `This request was not finished: ${REASON_TEXT[reason]}.`,
     "",
     ...bullets("Completed in this turn:", counts.succeeded),
-    ...bullets("Sent but not confirmed — check these in Jira before retrying:", counts.unconfirmed),
-    ...bullets("Started but not settled — check these in Jira before retrying:", counts.unsettled),
+    ...bullets("Sent but not confirmed — check these before retrying:", counts.unconfirmed),
+    ...bullets("Started but not settled — check these before retrying:", counts.unsettled),
     ...bullets(
       "Not done — refused by Jira, blocked by an earlier item, or not started in time:",
       counts.notDone,
