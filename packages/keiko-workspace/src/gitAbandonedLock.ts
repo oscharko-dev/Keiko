@@ -3,14 +3,16 @@ import {
   constants,
   fstatSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readFileSync,
   readlinkSync,
   readSync,
   rmSync,
+  writeFileSync,
   writeSync,
 } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { hostname, platform, uptime } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { nodeWorkspaceFs, type WorkspaceFs } from "./fs.js";
@@ -22,19 +24,23 @@ import { resolveGitStateDirectory } from "./gitHistory.js";
  * Keiko holds Git's own lock files (`index.lock`, `HEAD.lock`, `<branch>.lock`) while it proves and
  * writes. A process that dies in that moment leaves the file, and Git refuses every later write. A
  * lock file says nothing about its holder, so its age or an open-file scan can never prove that no
- * Git holds it: Keiko therefore signs the locks it creates, and releases only a lock that carries
- * its own signature and whose process is proved gone. Every other lock, Git's own and an unsigned
- * one, stays untouched whatever its age.
+ * Git holds it: Keiko therefore signs the locks it creates and keeps a record of each one in its own
+ * state folder. It releases only a lock whose signature names such a record and whose process is
+ * proved gone. The record is what makes a process id comparable: another computer on a shared drive,
+ * even one with the same name, holds a lock this state folder does not know. Every other lock, Git's
+ * own and an unsigned one, stays untouched whatever its age.
  */
 const SIGNATURE = "keiko-git-lock 1";
 const MAX_SIGNATURE_BYTES = 256;
-const SIGNED = /^keiko-git-lock 1 ([0-9a-f]{64}) (\d{1,10}) (\d{1,12})\n$/u;
+const SIGNED = /^keiko-git-lock 1 ([0-9a-f-]{36}) ([0-9a-f]{64}) (\d{1,10}) (\d{1,12})\n$/u;
 // Uptimes are whole seconds and some systems derive them from the clock: only a clear step back
 // says that the machine was restarted.
 const RESTART_MARGIN_SECONDS = 60;
 
 /** What the proof reads from the system; a test supplies its own. */
 export interface GitLockSystem {
+  /** Keiko's own folder with one record per held lock; without one no lock is signed or released. */
+  readonly records: string | undefined;
   /** Which process ids are comparable: this machine, its system and its process namespace. */
   readonly machine: string;
   readonly pid: number;
@@ -64,24 +70,34 @@ function processExists(pid: number): boolean {
   }
 }
 
-let currentSystem: GitLockSystem | undefined;
+let recordFolder: string | undefined;
+let machineDigest: string | undefined;
+/** The record of each lock this process holds, by the lock's descriptor. */
+const heldRecords = new Map<number, string>();
+
+/** Names Keiko's own state folder for the lock records; the server calls it when it starts. */
+export function keepGitLockRecordsIn(folder: string | undefined): void {
+  recordFolder = folder;
+}
 
 function nodeLockSystem(): GitLockSystem {
-  currentSystem ??= {
-    machine: createHash("sha256")
-      .update(JSON.stringify([platform(), hostname(), processNamespace()]))
-      .digest("hex"),
+  machineDigest ??= createHash("sha256")
+    .update(JSON.stringify([platform(), hostname(), processNamespace()]))
+    .digest("hex");
+  return {
+    records: recordFolder,
+    machine: machineDigest,
     pid: process.pid,
     uptimeSeconds: uptime,
     processExists,
   };
-  return currentSystem;
 }
 
 /**
  * Creates one of Git's lock files exclusively and signs it, so that a later start can prove it
- * abandoned. An existing lock is the `EEXIST` failure of its creation; a lock that cannot be signed
- * (a full disk) is taken back, because it could never be released after a crash.
+ * abandoned. An existing lock is the `EEXIST` failure of its creation. Without a state folder, or
+ * when the record cannot be written, the lock is as good as Git's own, only nobody ever releases it
+ * for a holder that crashed.
  */
 export function openSignedGitLock(path: string, system: GitLockSystem = nodeLockSystem()): number {
   const descriptor = openSync(
@@ -89,14 +105,47 @@ export function openSignedGitLock(path: string, system: GitLockSystem = nodeLock
     constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
     0o600,
   );
+  if (system.records === undefined) return descriptor;
   try {
-    const seconds = String(Math.floor(system.uptimeSeconds()));
-    writeSync(descriptor, `${SIGNATURE} ${system.machine} ${String(system.pid)} ${seconds}\n`, 0);
-    return descriptor;
-  } catch (error) {
-    closeSync(descriptor);
-    rmSync(path, { force: true });
-    throw error;
+    signLock(descriptor, system.records, system);
+  } catch {
+    // The lock itself holds; without its signature it is only never released after a crash.
+    forgetGitLock(descriptor);
+    process.emitWarning("A Git lock could not be signed", { code: "KEIKO_GIT_LOCK_UNSIGNED" });
+  }
+  return descriptor;
+}
+
+function signLock(descriptor: number, records: string, system: GitLockSystem): void {
+  if (lstatSync(records, { throwIfNoEntry: false }) === undefined)
+    mkdirSync(records, { mode: 0o700 });
+  const id = randomUUID();
+  const record = join(records, id);
+  writeFileSync(record, "", { flag: "wx", mode: 0o600 });
+  heldRecords.set(descriptor, record);
+  const facts = [
+    id,
+    system.machine,
+    String(system.pid),
+    String(Math.floor(system.uptimeSeconds())),
+  ];
+  writeSync(descriptor, `${SIGNATURE} ${facts.join(" ")}\n`, 0);
+}
+
+/**
+ * Ends the record of a lock its holder released; called before the lock's descriptor is closed. A
+ * record that stays is an empty private file that names no lock any more.
+ */
+export function forgetGitLock(descriptor: number): void {
+  const record = heldRecords.get(descriptor);
+  if (record === undefined) return;
+  heldRecords.delete(descriptor);
+  try {
+    rmSync(record, { force: true });
+  } catch {
+    process.emitWarning("A Git lock record was not removed", {
+      code: "KEIKO_GIT_LOCK_RECORD_LEFT",
+    });
   }
 }
 
@@ -120,14 +169,24 @@ function readSignature(path: string): string | undefined {
   }
 }
 
-function provedAbandoned(path: string, system: GitLockSystem): boolean {
+/** The record of the lock at `path` when its holder is proved gone, otherwise `undefined`. */
+function abandonedRecord(path: string, system: GitLockSystem): string | undefined {
   // Only a regular file is opened: opening a FIFO would wait for a writer.
-  if (lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true) return false;
+  if (system.records === undefined || !regularFile(path)) return undefined;
   const signed = SIGNED.exec(readSignature(path) ?? "");
-  if (signed?.[1] !== system.machine) return false;
-  const pid = Number(signed[2]);
-  if (system.uptimeSeconds() + RESTART_MARGIN_SECONDS < Number(signed[3])) return true;
+  if (signed?.[1] === undefined || signed[2] !== system.machine) return undefined;
+  const record = join(system.records, signed[1]);
+  if (!regularFile(record)) return undefined;
+  return holderGone(Number(signed[3]), Number(signed[4]), system) ? record : undefined;
+}
+
+function holderGone(pid: number, signedAtUptime: number, system: GitLockSystem): boolean {
+  if (system.uptimeSeconds() + RESTART_MARGIN_SECONDS < signedAtUptime) return true;
   return pid !== system.pid && !system.processExists(pid);
+}
+
+function regularFile(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
 }
 
 // Two Keikos may find the same abandoned lock. Without a guard the slower one could remove the lock
@@ -142,8 +201,10 @@ function releaseUnderGuard(path: string, system: GitLockSystem): boolean {
     0o600,
   );
   try {
-    if (!provedAbandoned(path, system)) return false;
+    const record = abandonedRecord(path, system);
+    if (record === undefined) return false;
     rmSync(path);
+    rmSync(record, { force: true });
     return true;
   } finally {
     closeSync(descriptor);
@@ -153,7 +214,7 @@ function releaseUnderGuard(path: string, system: GitLockSystem): boolean {
 
 function releaseAbandonedLock(path: string, system: GitLockSystem): boolean {
   try {
-    return provedAbandoned(path, system) && releaseUnderGuard(path, system);
+    return abandonedRecord(path, system) !== undefined && releaseUnderGuard(path, system);
   } catch {
     // A lock that cannot be read or removed stays, and the write that follows reports it as held.
     return false;

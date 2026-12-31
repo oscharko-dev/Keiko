@@ -923,5 +923,15 @@
     "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
     "owner": "releaseAbandonedLock",
     "reason": "A lock that cannot be read or removed stays, and the write that follows reports it as held."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "forgetGitLock",
+    "reason": "A record that cannot be removed is an empty private file; it surfaces as a closed process warning and never changes the write it belonged to."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "openSignedGitLock",
+    "reason": "A lock that cannot be signed still holds; it surfaces as a closed process warning and is only never released after a crash."
   }
 ]

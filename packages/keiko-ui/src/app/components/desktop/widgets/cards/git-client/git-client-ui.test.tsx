@@ -51,7 +51,7 @@ describe("Git mutation outcome", () => {
     const locked = outcome({ status: "recovery-required", executionErrorCode: "conflict" });
     show(locked);
     expect(screen.getByTestId("git-outcome-headline")).toHaveTextContent(
-      /Wait until it has finished.*no Git is running any more.*delete the file index\.lock/u,
+      /Wait until it has finished.*no Git is running any more.*delete its lock file.*index\.lock/u,
     );
     cleanup();
     show(outcome({ status: "blocked", blockReason: "checkout-busy" }));
@@ -60,7 +60,7 @@ describe("Git mutation outcome", () => {
     cleanup();
     window.localStorage.setItem(I18N_STORAGE_KEY, "de");
     show(locked);
-    expect(await screen.findByText(/Lösche dann die Datei index\.lock/u)).toBeInTheDocument();
+    expect(await screen.findByText(/Lösche dann die Sperrdatei.*index\.lock/u)).toBeInTheDocument();
   });
 
   it("announces an approval requirement politely", () => {

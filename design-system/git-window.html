@@ -2363,7 +2363,7 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <div class="c-msg-tt">This folder is in use right now</div>
                 <p class="c-msg-tx">
                   Nothing was sent. A Workbench task or another Git step is using it, or a finished
-                  task can still be undone. Try again when that is done.
+                  task's changes are being undone or restored. Try again when that is done.
                 </p>
               </div>
             </div>
@@ -2451,8 +2451,8 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <div class="c-msg-tt">Dieser Ordner wird gerade benutzt</div>
                 <p class="c-msg-tx">
                   Es wurde nichts gesendet. Eine Workbench-Aufgabe oder ein anderer Git-Schritt
-                  benutzt ihn, oder eine beendete Aufgabe lässt sich noch rückgängig machen.
-                  Versuche es erneut, wenn das erledigt ist.
+                  benutzt ihn, oder Änderungen einer beendeten Aufgabe werden gerade zurückgenommen
+                  oder wiederhergestellt. Versuche es erneut, wenn das erledigt ist.
                 </p>
               </div>
             </div>
@@ -3123,6 +3123,50 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
               </tr>
             </tbody>
           </table>
+        </div>
+        <p>
+          A stage, unstage, commit or branch step that meets a locked repository says that nothing
+          was changed and that waiting helps. Keiko removes a lock only when a crash of its own left
+          it. For any other lock it also names the file a person can delete once no Git is running.
+        </p>
+        <div class="gw-ask-pair">
+          <div class="gw-ask-says" lang="en">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Commit: Recovery required</div>
+                <p class="c-msg-tx">
+                  Another Git operation has this repository locked or just changed it, for example
+                  in another Workbench. Nothing was changed. Wait until it has finished, then try
+                  again. If this message stays and no Git is running any more, a crashed Git left
+                  its lock behind. Then delete its lock file and try again: usually index.lock in
+                  the repository's .git folder, for a task workspace in that repository's
+                  .git/worktrees folder.
+                </p>
+              </div>
+            </div>
+          </div>
+          <div class="gw-ask-says" lang="de">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Commit: Wiederherstellung erforderlich</div>
+                <p class="c-msg-tx">
+                  Ein anderer Git-Vorgang hat dieses Repository gerade gesperrt oder verändert, zum
+                  Beispiel in einer anderen Workbench. Es wurde nichts geändert. Warte, bis er
+                  fertig ist, und versuche es dann erneut. Wenn die Meldung bleibt und kein Git mehr
+                  läuft, hat ein abgestürztes Git seine Sperre liegen lassen. Lösche dann die
+                  Sperrdatei und versuche es erneut: meist index.lock im Ordner .git des
+                  Repositorys, bei einem Arbeitsbereich einer Aufgabe im Ordner .git/worktrees
+                  dieses Repositorys.
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 

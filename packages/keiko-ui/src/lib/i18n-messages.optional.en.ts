@@ -7703,7 +7703,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.repositoryBusy":
     "Another Git operation has this repository locked or just changed it, for example in another Workbench. Nothing was changed. Wait until it has finished, then try again.",
   "gitClientWindow.ui.leftoverLock":
-    "If this message stays and no Git is running any more, a crashed Git left its lock behind. Then delete the file index.lock in the repository's .git folder and try again.",
+    "If this message stays and no Git is running any more, a crashed Git left its lock behind. Then delete its lock file and try again: usually index.lock in the repository's .git folder, for a task workspace in that repository's .git/worktrees folder.",
   "gitClientWindow.ui.commitSigningRecovery":
     "Git could not sign this commit. Check this repository's signing key (user.signingKey) and format (gpg.format). Make sure Keiko can run the signing tool (gpg for OpenPGP or ssh-keygen for SSH). Then click Commit again.",
   "figmaJson.ui.qiSource": "QI source",

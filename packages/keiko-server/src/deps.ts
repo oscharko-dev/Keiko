@@ -1,3 +1,4 @@
+import { keepGitLockRecordsIn } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import {
   createRunTurnGitLedger,
   type TurnGitOutcomeLedger,
@@ -5171,6 +5172,7 @@ function composePersistenceTaskWorkspaceServices(
     Pick<PersistenceBundle, "workbenchSlot" | "managedTaskWorkspaceRoot">;
 } {
   const workspaceScriptTrust = composedWorkspaceScriptTrust(options, persistence, resolvedUiDbPath);
+  keepGitLockRecordsIn(join(dirname(resolvedUiDbPath), "git-locks"));
   const mutex = createWorkspaceMutexRegistry();
   const services = composeTaskWorkspaceServices({
     options,

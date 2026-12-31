@@ -26,12 +26,12 @@ import {
   type WorkspaceFs,
 } from "./fs.js";
 import { resolveGitdir, resolveGitStateDirectory } from "./gitHistory.js";
-import { branchRefsBase, openSignedGitLock } from "./gitAbandonedLock.js";
+import { branchRefsBase, forgetGitLock, openSignedGitLock } from "./gitAbandonedLock.js";
 import { assertContainedRealPath, resolveExistingAllowedWorkspaceRealRoot } from "./realpath.js";
 import { isDenied } from "./ignore.js";
 import { resolveWithinWorkspace } from "./paths.js";
 
-export { releaseAbandonedGitLocks } from "./gitAbandonedLock.js";
+export { keepGitLockRecordsIn, releaseAbandonedGitLocks } from "./gitAbandonedLock.js";
 
 const MAX_INDEX_BYTES = 16_777_216;
 /**
@@ -587,6 +587,7 @@ export async function repointSymbolicHead(
     // The new value replaces the signature the lock was created with.
     ftruncateSync(held.descriptor, 0);
     writeSync(held.descriptor, `ref: refs/heads/${targetBranch}\n`, 0);
+    forgetGitLock(held.descriptor);
     held.closeAttempted = true;
     held.closeFailed = stepFailed(() => {
       close(held.descriptor);
@@ -619,6 +620,7 @@ function releaseUnpublishedHeadLock(
 ): void {
   const remove = options.removePath ?? defaultRemovePath;
   const close = options.closeDescriptor ?? closeSync;
+  if (!held.closeAttempted) forgetGitLock(held.descriptor);
   const descriptorFailed =
     held.closeFailed ||
     (!held.closeAttempted &&
@@ -793,6 +795,7 @@ function releaseRefLock(
         remove(held.path, "file");
       }));
   const close = options.closeDescriptor ?? closeSync;
+  forgetGitLock(held.descriptor);
   const descriptor = stepFailed(() => {
     close(held.descriptor);
   });
@@ -836,6 +839,7 @@ function cleanupIndexTransaction(
       }));
   // The descriptor is closed whatever happened before; its failure is its own fact.
   const close = options.closeDescriptor ?? closeSync;
+  forgetGitLock(descriptor);
   const descriptorFailed = stepFailed(() => {
     close(descriptor);
   });

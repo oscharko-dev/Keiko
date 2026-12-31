@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -13,6 +14,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  forgetGitLock,
+  keepGitLockRecordsIn,
   openSignedGitLock,
   releaseAbandonedGitLocks,
   type GitLockSystem,
@@ -20,17 +23,23 @@ import {
 import { repointSymbolicHead, withGitIndexTransaction } from "./gitIndexTransaction.js";
 
 let root: string;
+let records: string;
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-abandoned-lock-")));
   execFileSync("git", ["init", "-q", "-b", "main", root]);
+  records = join(root, ".git", "records");
+  keepGitLockRecordsIn(records);
 });
 afterEach(() => {
+  keepGitLockRecordsIn(undefined);
   rmSync(root, { recursive: true, force: true });
 });
 
 const CRASHED = 4001;
+const ID = "00000000-0000-4000-8000-000000000000";
 const system = (overrides: Partial<GitLockSystem> = {}): GitLockSystem => ({
+  records,
   machine: "a".repeat(64),
   pid: 5002,
   uptimeSeconds: () => 10_000,
@@ -58,6 +67,7 @@ describe("a lock a crashed Keiko left", () => {
     expect(releaseAbandonedGitLocks(root, { system: system(), branches: ["feature/new"] })).toBe(4);
     expect(left.filter((path) => existsSync(path))).toEqual([]);
     expect(existsSync(inGit("index.lock.keiko.lock"))).toBe(false);
+    expect(readdirSync(records)).toEqual([]);
   });
 
   it("lets Git write again once the process that signed it is gone", () => {
@@ -100,6 +110,13 @@ describe("a lock that is not proved abandoned stays", () => {
   it("when another machine or process namespace signed it", () => {
     kept({ machine: "b".repeat(64) });
   });
+  it("when a computer of the same name on a shared drive holds it", () => {
+    // Its state folder is another one: only the lock itself is shared. It runs longer than this one.
+    kept({ records: join(root, "other-home"), uptimeSeconds: () => 90_000 });
+  });
+  it("when Keiko knows no state folder", () => {
+    kept({}, { records: undefined });
+  });
   it("when the uptime only wavered", () => {
     kept({ uptimeSeconds: () => 10_030 }, { processExists: () => true });
   });
@@ -107,9 +124,11 @@ describe("a lock that is not proved abandoned stays", () => {
   it.each([
     ["an empty lock, as Git and an older Keiko create it", ""],
     ["a lock that already holds Git's new index", "DIRC\0\0\0\u0002"],
-    ["a signature with something behind it", `keiko-git-lock 1 ${"a".repeat(64)} 4001 9\nx`],
-    ["an oversized file", `keiko-git-lock 1 ${"a".repeat(64)} 4001 9\n`.padEnd(400, "x")],
+    ["a signature with something behind it", `keiko-git-lock 1 ${ID} ${"a".repeat(64)} 4001 9\nx`],
+    ["an oversized file", `keiko-git-lock 1 ${ID} ${"a".repeat(64)} 4001 9\n`.padEnd(400, "x")],
   ])("%s", (_name, content) => {
+    mkdirSync(records);
+    writeFileSync(join(records, ID), "");
     writeFileSync(inGit("index.lock"), content);
     expect(releaseAbandonedGitLocks(root, { system: system() })).toBe(0);
     expect(readFileSync(inGit("index.lock"), "latin1")).toBe(content);
@@ -164,22 +183,39 @@ describe("the locks Keiko takes", () => {
       () => false,
     );
     expect(seen.released).toBe(0);
-    expect(seen.lock).toMatch(/^keiko-git-lock 1 [0-9a-f]{64} \d+ \d+\n$/u);
+    expect(seen.lock).toMatch(/^keiko-git-lock 1 [0-9a-f-]{36} [0-9a-f]{64} \d+ \d+\n$/u);
     expect(existsSync(inGit("index.lock"))).toBe(false);
+    expect(readdirSync(records)).toEqual([]);
+  });
+
+  it("stay empty without a state folder, as Git creates them", () => {
+    keepGitLockRecordsIn(undefined);
+    closeSync(openSignedGitLock(inGit("index.lock")));
+    expect(readFileSync(inGit("index.lock"), "utf8")).toBe("");
+  });
+
+  it("report a record that could not be removed instead of failing the write", async () => {
+    const descriptor = openSignedGitLock(inGit("index.lock"));
+    const [record] = readdirSync(records);
+    rmSync(join(records, record ?? ""));
+    mkdirSync(join(records, record ?? ""));
+    const warned = new Promise<Error>((resolve) => process.once("warning", resolve));
+    forgetGitLock(descriptor);
+    closeSync(descriptor);
+    expect((await warned).message).toBe("A Git lock record was not removed");
   });
 
   it("leave only the new value in HEAD", async () => {
     await repointSymbolicHead(root, "main", "next");
     expect(readFileSync(inGit("HEAD"), "utf8")).toBe("ref: refs/heads/next\n");
+    expect(readdirSync(records)).toEqual([]);
   });
 
-  it("are taken back when they cannot be signed", () => {
-    const failing = system({
-      uptimeSeconds: () => {
-        throw new Error("no uptime");
-      },
-    });
-    expect(() => openSignedGitLock(inGit("index.lock"), failing)).toThrow("no uptime");
-    expect(existsSync(inGit("index.lock"))).toBe(false);
+  it("hold unsigned, and say so, when the state folder is gone", async () => {
+    keepGitLockRecordsIn(join(root, "gone", "git-locks"));
+    const warned = new Promise<Error>((resolve) => process.once("warning", resolve));
+    closeSync(openSignedGitLock(inGit("index.lock")));
+    expect((await warned).message).toBe("A Git lock could not be signed");
+    expect(readFileSync(inGit("index.lock"), "utf8")).toBe("");
   });
 });
