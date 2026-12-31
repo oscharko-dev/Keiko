@@ -107,6 +107,20 @@ async function evaluate(root, { base, head, candidate }, overrides) {
 }
 
 describe("the GitHub CI selector entry point", () => {
+  it("names a candidate that was never fetched as the reason for the full plan", async () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-select-ci-"));
+    try {
+      const commits = fixture(root, "1.0.0");
+      const outputs = await evaluate(root, commits, { KEIKO_CANDIDATE_SHA: "f".repeat(40) });
+      expect(outputs).toContain("test-scope=");
+      expect(readFileSync(join(root, "summary.md"), "utf8")).toContain(
+        "Test selection: selection unavailable (candidate commit not fetched).",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     ["docs/adr/example.md", true],
     ["packages/keiko-evaluations/src/report.ts", false],
