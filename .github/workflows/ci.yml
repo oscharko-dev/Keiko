@@ -2924,6 +2924,19 @@ jobs:
         # Git prints forward slashes on Windows. Exercise the production binding and restore
         # paths against real Git so a Linux-only test run cannot hide a broken Windows checkout.
         run: node node_modules/vitest/vitest.mjs run packages/keiko-server/src/task-workspace/local-checkout.test.ts
+      - name: Verify Windows owner-private file inspection and named pipe refusal
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'owner-private-windows.json'
+          $cases = 'the Windows owner-private check through an injected inspection|refuses a named pipe without connecting to its server'
+          node node_modules/vitest/vitest.mjs run packages/keiko-server/src/ownerPrivateStateFile.test.ts -t $cases --reporter=default --reporter=json --outputFile="$report"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-vitest-report-ran.mjs "$report" --select $cases
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Content -Raw -LiteralPath $report | ConvertFrom-Json).numPassedTests -lt 4) {
+            throw 'The Windows owner-private check requires all four cases.'
+          }
       - name: Verify the npm proxy userconfig custody on Windows
         if: runner.os == 'Windows' && matrix.leg == 'full'
         # #4673: the install's proxy credential sits in an owner-private folder. Run Keiko's real DACL
