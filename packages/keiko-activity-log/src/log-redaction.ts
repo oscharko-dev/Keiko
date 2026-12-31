@@ -644,7 +644,7 @@ const BODY_FREE_CLIENT_NOTES: ReadonlySet<string> = new Set([
   "git-client: stale generated commit draft cleared (repository-revision-changed)",
   "git-client: generated commit draft discarded (composer edited before response)",
   "git-client: generated commit draft discarded (staged revision changed before response)",
-  "git-client: commit draft cleared (repository-selection-changed)",
+  "git-client: commit draft kept (repository-selection-changed)",
   "Keiko editor runtime notice: host-edit-ignored (reason=read-only)",
   "Keiko editor runtime notice: model-ownership-changed",
 ]);
