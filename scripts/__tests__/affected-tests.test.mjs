@@ -146,10 +146,10 @@ describe("the packages a change reaches", () => {
     const [root, ui] = suiteRuns(["keiko-contracts", "keiko-ui"]);
     expect(root.command).toBe(
       "node node_modules/vitest/vitest.mjs run --config vitest.coverage.packages.config.ts " +
-        "packages/keiko-contracts/src/",
+        "packages/keiko-contracts/src/ --coverage --coverage.reporter=lcovonly",
     );
     expect(ui.command).toBe(
-      "node node_modules/vitest/vitest.mjs run --config packages/keiko-ui/vitest.coverage.config.ts",
+      "node node_modules/vitest/vitest.mjs run --config packages/keiko-ui/vitest.coverage.config.ts --coverage --coverage.reporter=lcovonly",
     );
     expect(suiteRuns(["keiko-ui"])).toHaveLength(1);
   });

@@ -77,6 +77,15 @@ export function normaliseLcovPaths(lcov, root = repoRoot) {
   return normalised;
 }
 
+// keiko-ui's run names its files relative to its own folder; read as they stand they match no changed
+// path, and every new line of the interface went unjudged.
+const UI_REPORT = "packages/keiko-ui/coverage/lcov.info";
+const UI_RELATIVE = /^SF:(?!\/|[A-Za-z]:|packages[\\/])/gmu;
+
+function fromRoot(path, report) {
+  return path === UI_REPORT ? report.replace(UI_RELATIVE, "SF:packages/keiko-ui/") : report;
+}
+
 export function readReports(
   paths,
   exists = (path) => existsSync(join(repoRoot, path)),
@@ -85,7 +94,9 @@ export function readReports(
   const present = paths.filter((path) => exists(path));
   if (present.length === 0) return undefined;
   return {
-    lcov: normaliseLcovPaths(parseLcov(present.map((path) => read(path)).join("\n"))),
+    lcov: normaliseLcovPaths(
+      parseLcov(present.map((path) => fromRoot(path, read(path))).join("\n")),
+    ),
     sources: present,
   };
 }
@@ -109,7 +120,9 @@ export function evaluate({ argv = [], env = {}, run, exists, read, paths = LCOV_
   const resolved = resolveMergeBase(resolveBaseRef(argv, env), run);
   if (resolved.error !== undefined) return { failures: [resolved.error], ok: false };
   const result = newCodeCoverage({
-    addedLinesByFile: parseDiffAddedLines(run(["diff", "-U0", "--no-renames", `${resolved.base}..HEAD`, "--"])),
+    addedLinesByFile: parseDiffAddedLines(
+      run(["diff", "-U0", "--no-renames", `${resolved.base}..HEAD`, "--"]),
+    ),
     inScope: (path) => isCoverableProductSource(path),
     lcov: reports.lcov,
   });

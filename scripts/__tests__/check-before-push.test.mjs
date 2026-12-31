@@ -42,6 +42,7 @@ import {
   shellRuleGate,
   sonarGate,
 } from "../lib/push-gates.mjs";
+import { coverageGate, dropCoverageReports } from "../lib/push-coverage.mjs";
 import { secretScan } from "../lib/secret-scan.mjs";
 import { workflowScan } from "../lib/workflow-scan.mjs";
 import { checkProperty } from "../../tests/support/property-testing.ts";
@@ -81,6 +82,12 @@ vi.mock("../lib/secret-scan.mjs", () => ({ secretScan: vi.fn(() => undefined) })
 vi.mock("../lib/workflow-scan.mjs", () => ({ workflowScan: vi.fn(() => undefined) }));
 
 // push-gates.test.mjs covers what they judge. Nothing to judge by default.
+vi.mock("../lib/push-coverage.mjs", () => ({
+  COVERAGE_GATE: "coverage on new code (npm run check:coverage:new-code)",
+  coverageGate: vi.fn(() => undefined),
+  dropCoverageReports: vi.fn(),
+  scriptCoverageRuns: vi.fn(() => []),
+}));
 vi.mock("../lib/push-gates.mjs", () => ({
   LINT_BUDGET_PERCENT: 95,
   sonarGate: vi.fn(() => undefined),
@@ -818,8 +825,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     vi.stubEnv("KEIKO_EVIDENCE_DIR", "");
     expect(await main([], root, CAPABLE)).toBe(0);
     expect(runs()).toEqual([
-      "run --config vitest.coverage.packages.config.ts packages/keiko-server/src/",
-      "run --config packages/keiko-ui/vitest.coverage.config.ts",
+      "run --config vitest.coverage.packages.config.ts packages/keiko-server/src/ --coverage --coverage.reporter=lcovonly",
+      "run --config packages/keiko-ui/vitest.coverage.config.ts --coverage --coverage.reporter=lcovonly",
     ]);
     // Their jobs set neither the base nor the folder for evidence.
     expect(readFileSync(join(root, "environment"), "utf8")).toBe("[][]");
@@ -845,7 +852,20 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     commitSigned();
     expect(await main([], root, CAPABLE)).toBe(0);
     expect(runs()[0]).toContain("packages/keiko-contracts/src/");
-    expect(runs()).toContain("run --config packages/keiko-ui/vitest.coverage.config.ts");
+    expect(runs()).toContain(
+      `run --config packages/keiko-ui/vitest.coverage.config.ts --coverage --coverage.reporter=lcovonly`,
+    );
+  }, 60_000);
+
+  // PR 5057 was red on SonarCloud for coverage that no local step had measured.
+  it("is red when the measured new code is under the bar, and judges it after the suites", async () => {
+    packages()("packages/keiko-ui/src/app/page.ts");
+    const output = "new-code-coverage: 71.9% covered";
+    vi.mocked(coverageGate).mockReturnValueOnce({ code: 1, output, ms: 1 });
+    expect(await main([], root, CAPABLE)).toBe(1);
+    expect(dropCoverageReports).toHaveBeenCalledWith(root);
+    expect(printed).toContain(output);
+    expect(printed.slice(printed.indexOf("RED:"))).toContain("coverage on new code");
   }, 60_000);
 
   it("stops where Git cannot say what changed, instead of running no tests", async () => {
@@ -884,7 +904,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     packages()("scripts/lib/sizes.mjs");
     expect(await main([], root, CAPABLE)).toBe(0);
     expect(runs()).toEqual([
-      "run --config vitest.coverage.packages.config.ts packages/keiko-cli/src/",
+      "run --config vitest.coverage.packages.config.ts packages/keiko-cli/src/ --coverage --coverage.reporter=lcovonly",
     ]);
   }, 60_000);
 
@@ -895,8 +915,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       (n) => `packages/keiko-${n}/src/`,
     );
     expect(runs()).toEqual([
-      `run --config vitest.coverage.packages.config.ts ${folders.join(" ")}`,
-      "run --config packages/keiko-ui/vitest.coverage.config.ts",
+      `run --config vitest.coverage.packages.config.ts ${folders.join(" ")} --coverage --coverage.reporter=lcovonly`,
+      "run --config packages/keiko-ui/vitest.coverage.config.ts --coverage --coverage.reporter=lcovonly",
     ]);
   }, 60_000);
 
