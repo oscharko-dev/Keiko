@@ -20,6 +20,7 @@ import { createCapsule, getCapsule } from "../capsule-lifecycle.js";
 import { PinnedGenerationChangedError } from "../discovery/extract-progressive.js";
 import { documentIdFor } from "../discovery/index.js";
 import { folderScope, memoryFs } from "../discovery/test-support.js";
+import { searchVectorsForScope } from "../retrieval/_support.js";
 import type { KnowledgeLogEvent } from "../knowledge-log.js";
 import {
   createDefaultParserRegistry,
@@ -459,6 +460,68 @@ describe("a large document of a pod that moves onto another search model", () =>
       { phase: "complete", chunkCursor: vectorCount, embeddedChunkCursor: vectorCount },
     ]);
   }
+
+  // FU-1229-02.6: the pod's index is dropped because the stored text cannot be read. The run that
+  // repairs it must leave every passage the document had findable again.
+  async function found(modelId: string): Promise<readonly string[]> {
+    const adapter = scriptedAdapter({
+      responder: ({ input }) => ({
+        ok: true,
+        value: { vector: deterministicVector(input, 16), modelId },
+      }),
+    });
+    const texts = new Set<string>();
+    for (const passage of passages(large("A"))) {
+      const outcome = await searchVectorsForScope(store, adapter, { capsuleIds: [POD] }, passage, {
+        topK: PAGES.totalPages,
+      });
+      for (const reference of outcome.references) texts.add(JSON.stringify(reference.citation));
+    }
+    return [...texts].sort((left, right) => left.localeCompare(right));
+  }
+
+  function loseStoredText(): void {
+    store._internal.db.exec(
+      "DELETE FROM document_texts; DELETE FROM document_text_windows; " +
+        "UPDATE chunks SET augmented_text = NULL",
+    );
+  }
+
+  it("finds every passage again after a dropped index is rebuilt", async () => {
+    await run(large("A"));
+    const before = await found(DEFAULT_EMBEDDING.modelId);
+    expect(before).toHaveLength(PAGES.totalPages);
+
+    loseStoredText();
+    const { events } = await move(large("A"));
+
+    expect(events.at(-1)?.kind).toBe("job-completed");
+    expect(log.find((event) => event.op === "indexing.pod.model-replaced")?.extra).toMatchObject({
+      outcome: "index-dropped",
+    });
+    expect(await found(NEXT.modelId)).toEqual(before);
+    // The words alone would still be found: the vectors and the document have to be back too.
+    expect(version().vectors).toHaveLength(PAGES.totalPages);
+    expect(status()).toBe("extracted");
+  });
+
+  it.each([1, 3, 5])(
+    "reads a partly indexed document from its first page again (%i passages embedded)",
+    async (answered) => {
+      await run(large("A"), { embeddingAdapter: failingAdapter(answered) });
+      expect(version().vectors).not.toHaveLength(PAGES.totalPages);
+
+      loseStoredText();
+      const { events } = await move(large("A"));
+
+      expect(events.at(-1)?.kind).toBe("job-completed");
+      expect(log.find((event) => event.op === "indexing.pod.model-replaced")?.extra).toMatchObject({
+        outcome: "index-dropped",
+      });
+      expect(version().vectors).toHaveLength(PAGES.totalPages);
+      expect(await found(NEXT.modelId)).toHaveLength(PAGES.totalPages);
+    },
+  );
 
   it("embeds every passage once in a full rebuild", async () => {
     await run(large("A"));
