@@ -25,6 +25,7 @@ import {
 import {
   DEPENDENCY_APPROVED_REGISTRY,
   DEPENDENCY_INSTALL_ARGS,
+  npmInstallRoot,
   planDependencyBootstrap,
   runDependencyBootstrap,
   type DependencyBootstrapDeps,
@@ -882,6 +883,22 @@ describe("planDependencyBootstrap — workspace members", () => {
       });
     },
   );
+});
+
+describe("npmInstallRoot", () => {
+  it("reports a package folder it cannot read and leaves the install there", () => {
+    const error = Object.assign(new Error("denied"), { code: "EACCES" });
+    const onFailure = vi.fn();
+    const fs: WorkspaceFs = {
+      ...nodeWorkspaceFs,
+      realPath: () => {
+        throw error;
+      },
+    };
+    const root = join(tmpdir(), "keiko-install-root");
+    expect(npmInstallRoot(root, "packages/ui", fs, onFailure)).toBe(join(root, "packages/ui"));
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith({ stage: "inspection", error });
+  });
 });
 
 describe("runDependencyBootstrap — settled plans (no spawn)", () => {

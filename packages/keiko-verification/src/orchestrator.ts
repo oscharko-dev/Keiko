@@ -1160,7 +1160,12 @@ function bootstrapScope(
     ...deps,
     workspace: {
       ...deps.workspace,
-      root: npmInstallRoot(deps.workspace.root, plan.packageDir, fs),
+      root: npmInstallRoot(
+        deps.workspace.root,
+        plan.packageDir,
+        fs,
+        deps.onDependencyBootstrapFailure,
+      ),
     },
   };
 }

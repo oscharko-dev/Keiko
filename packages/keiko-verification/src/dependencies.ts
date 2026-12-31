@@ -968,12 +968,23 @@ function membersDeclareDependencies(root: string, fs: WorkspaceFs): boolean {
 /**
  * Where npm installs what the package in `packageDir` needs: at the nearest folder above it, up to
  * the workspace root, whose `workspaces` name it, because npm keeps one tree for all members there;
- * otherwise in the package folder itself. A list Keiko cannot resolve does not move the install.
+ * otherwise in the package folder itself. A list Keiko cannot resolve does not move the install, nor
+ * does a package folder that cannot be read, which is reported.
  */
-export function npmInstallRoot(workspaceRoot: string, packageDir: string, fs: WorkspaceFs): string {
+export function npmInstallRoot(
+  workspaceRoot: string,
+  packageDir: string,
+  fs: WorkspaceFs,
+  onFailure?: DependencyBootstrapDeps["onFailure"],
+): string {
   const packageRoot = join(workspaceRoot, packageDir);
-  const target = realPathOrUndefined(packageRoot, fs);
-  if (target === undefined) return packageRoot;
+  let target: string;
+  try {
+    target = fs.realPath(packageRoot);
+  } catch (error) {
+    reportDependencyBootstrapFailure({ onFailure }, "inspection", error);
+    return packageRoot;
+  }
   let folder = posix.normalize(packageDir);
   while (folder !== ".") {
     folder = posix.dirname(folder);
@@ -981,14 +992,6 @@ export function npmInstallRoot(workspaceRoot: string, packageDir: string, fs: Wo
     if (memberFolders(root, fs).has(target)) return root;
   }
   return packageRoot;
-}
-
-function realPathOrUndefined(path: string, fs: WorkspaceFs): string | undefined {
-  try {
-    return fs.realPath(path);
-  } catch {
-    return undefined;
-  }
 }
 
 export function planDependencyBootstrap(
