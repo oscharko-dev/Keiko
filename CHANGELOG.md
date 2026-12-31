@@ -68,6 +68,10 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: For a protected document Keiko now also names the other possible causes, a certificate or an old Office format. #4867
 - GitHub Pod: When the answer to saving is lost, Keiko says that the result is unknown instead of claiming that saving failed. #4867
 - Editor: JSON and JSONC files are now shown with syntax colours. #5012
+- Editor: Every file type uses Keiko's own syntax colours, also for tags, SQL texts, numbers and nested brackets. #5012
+- Editor: When Git fails again after Retry, the notice stays and says that the repository could not be read. #5002
+- Editor: When Keiko does not answer while you save, format, compare or rename, the message appears in your language. #5012
+- Settings: After you save a language server's settings, Keiko asks for the restart instead of reporting a degraded service. #4905
 - Chat: In German, the voice dialogue shows its status in German. #5058
 - Chat: When the microphone cannot be used or recording fails, Keiko says what to do next. #5058
 - Coding Workbench: A button in the left rail and a mark in the window list take you back to a Workbench that waits for your decision. #4931
