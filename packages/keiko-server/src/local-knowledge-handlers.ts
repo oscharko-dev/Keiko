@@ -4465,8 +4465,6 @@ export async function handleConnectLocalKnowledgeCapsule(
       attempt,
     );
     return withSourcePod(attempt, deps, async (env, capsule) => {
-      const confirmation = requireSourceConfirmation(attempt, guarded, confirmBroadFolder);
-      if (confirmation !== undefined) return confirmation;
       // Idempotent connect: re-connecting an identical scope (double-click, trailing-slash or
       // symlink-alias spelling of the same folder) must not create a second source row — a
       // duplicate would double-index every document and double every grounded citation.
@@ -4487,6 +4485,8 @@ export async function handleConnectLocalKnowledgeCapsule(
           ),
         };
       }
+      const confirmation = requireSourceConfirmation(attempt, guarded, confirmBroadFolder);
+      if (confirmation !== undefined) return confirmation;
       addSourceToCapsule(
         env.store,
         capsule.id,

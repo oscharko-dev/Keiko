@@ -1274,6 +1274,23 @@ describe("a broad folder is added only after the person confirmed its file count
     expect(result.body).toMatchObject({ sources: [{ scope: { kind: "folder" } }] });
   });
 
+  // FU-1219-27.7: the question ran before the idempotency check, so connecting the same broad
+  // folder a second time asked for a confirmation that changes nothing.
+  it("answers a broad folder that is already connected without asking again", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const root = broadFolder(tmp);
+    await connect(deps, capsuleId, root, true);
+    const sink = capture();
+
+    const result = await connect(deps, capsuleId, root);
+
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(result.body).toMatchObject({ sources: [{ scope: { kind: "folder" } }] });
+    expect(sink.events.some((event) => event.op === SOURCE_CONFIRMATION)).toBe(false);
+  });
+
   it("adds an ordinary folder without asking", async () => {
     const tmp = tempWorkspace();
     const deps = scalarEmbeddingDeps(tmp);
