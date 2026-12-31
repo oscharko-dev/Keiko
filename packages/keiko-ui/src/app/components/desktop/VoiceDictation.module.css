@@ -4,7 +4,8 @@
   justify-content: flex-end;
   flex: 1 1 0;
   min-width: 0;
-  /* Takes back the row's gap before it: without room the level costs the other controls nothing. */
+  /* Takes back the row's gap before it, COMPOSER_BAR_GAP in composerBarPlan.ts:
+     without room the level costs the other controls nothing. */
   margin-inline-start: -6px;
   min-height: 36px;
   overflow: hidden;

@@ -213,7 +213,8 @@ test("a recording in the narrowest running task takes the room of the model's ic
   const bar = frame.locator(".cmp-box .cmp-bar").first();
   await setWindowWidth(frame, 330);
   const mode = bar.getByRole("combobox", { name: "Run authority" });
-  const width = (await mode.boundingBox())?.width;
+  const width = (await mode.boundingBox())?.width ?? 0;
+  expect(width).toBeGreaterThan(0);
   await bar.locator("[data-composer-plus]").click();
   const menu = page.getByRole("region", { name: "Add and more" });
   await menu.getByRole("button", { name: /Dictate/u }).click();
