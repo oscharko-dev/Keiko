@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { plantSymlinkOrSkip } from "../../../tests/support/symlink-fixture.js";
 import { writeBrowserHandoffPage } from "@oscharko-dev/keiko-security";
-import { writeLauncherSecretFile } from "./launcher-secret-file.js";
+import { writeLauncherSecretFile } from "./launcher-handoff-file.js";
 import {
   ACTIVITY_LOG_STORE_POLICY_FILE_NAME,
   activityLogPinFileName,

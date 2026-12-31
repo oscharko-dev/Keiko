@@ -20,7 +20,7 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
-import { writeLauncherSecretFile } from "./launcher-secret-file.js";
+import { writeLauncherSecretFile } from "./launcher-handoff-file.js";
 
 const SECRET = "a".repeat(64);
 const directories: string[] = [];

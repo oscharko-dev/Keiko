@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "be47b9bd7c19aa4bca304ddc453bbf25687a8e75b9b0836d6602245ff440f541",
+    "catalogDigest": "a4b50a0e1621accd504c9f43d33781de36aebe2e5133619de71cb8aba64510ab",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -6685,8 +6685,8 @@
         "failureClasses": ["process-startup"],
         "proofIds": ["cli.launcher-secret.cleanup-failed.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/launcher-secret-file.ts:21",
-        "emitterSites": ["packages/keiko-cli/src/launcher-secret-file.ts:70"]
+        "registrationSite": "packages/keiko-cli/src/launcher-handoff-file.ts:21",
+        "emitterSites": ["packages/keiko-cli/src/launcher-handoff-file.ts:70"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -154942,7 +154942,7 @@
     {
       "op": "cli.launcher-secret.cleanup-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/launcher-secret-file.ts:24",
+      "site": "packages/keiko-cli/src/launcher-handoff-file.ts:24",
       "package": "keiko-cli"
     },
     {

@@ -67,7 +67,7 @@ import {
   type LifecycleHealthOutcome,
 } from "./lifecycle-health-activity.js";
 import { emitNativeUiOwnership } from "./lifecycle-native-activity.js";
-import { writeLauncherSecretFile, type LauncherSecretFile } from "./launcher-secret-file.js";
+import { writeLauncherSecretFile, type LauncherSecretFile } from "./launcher-handoff-file.js";
 import {
   nativeUiGenerationReaped,
   nativeUiGenerationOwned,

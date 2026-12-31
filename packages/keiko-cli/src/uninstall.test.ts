@@ -26,7 +26,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { activityLogEventRegistration } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { writeBrowserHandoffPage, type SecurityLogEvent } from "@oscharko-dev/keiko-security";
-import { writeLauncherSecretFile } from "./launcher-secret-file.js";
+import { writeLauncherSecretFile } from "./launcher-handoff-file.js";
 import { runUninstallCli, type UninstallCliDeps } from "./uninstall.js";
 import { runLauncherCli } from "./launcher.js";
 import { runPortableCli } from "./portable.js";
