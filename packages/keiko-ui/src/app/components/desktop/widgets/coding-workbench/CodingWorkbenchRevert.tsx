@@ -276,7 +276,8 @@ export function CodingWorkbenchRevertBar({
 }: CodingWorkbenchRevertBarProps): ReactNode {
   // One fact, one notice: the run's own state says it, or the system offers no Undo for any run.
   const reason =
-    row.revert?.unavailable ?? (row.revert === null && unavailable === true ? "windows" : undefined);
+    row.revert?.unavailable ??
+    (row.revert === null && unavailable === true ? "windows" : undefined);
   if (reason !== undefined) return <UndoUnavailableNotice reason={reason} />;
   // Nothing is offered while the files settle neither state: the notice names the two ways out.
   return row.revert?.unsettled === true ? (
@@ -540,7 +541,7 @@ function RevertConfirmation({
       onKeyDown={onKeyDown}
     >
       <p id={textId} className={styles.cmpRevertConfirmText}>
-        {text}
+        {text} {action === "undo" ? t("codingWorkbench.revert.sessionOnly") : null}
       </p>
       {named ? (
         <UnattributedFiles

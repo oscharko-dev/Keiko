@@ -221,10 +221,13 @@ function attestCopyFile(
   });
 }
 
-function allocationProfile(correlationId: string): CheckedProfile {
+function allocationProfile(
+  correlationId: string,
+  select: () => string = copyParent,
+): CheckedProfile {
   const securityLogSink = processServerLogSinkFor(correlationId);
   const root = verifyCopyStage(correlationId, "profile", () => {
-    const profile = copyParent();
+    const profile = select();
     assertWindowsLocalVolume(profile, { securityLogSink });
     return profile;
   });
@@ -236,21 +239,35 @@ function allocationProfile(correlationId: string): CheckedProfile {
 }
 
 export interface WindowsRunStateCustody {
-  readonly profile: string;
+  readonly localAppData: string;
   readonly protect: (base: string) => void;
   readonly inspect: (parent: string, base?: string) => void;
+}
+
+// An inherited variable cannot nominate a different tree, even on another local disk.
+// The volume and every ancestor (including AppData and Local) must also pass custody.
+function checkedLocalAppData(): string {
+  const local = win32.join(copyParent(), "AppData", "Local");
+  const configured = process.env.LOCALAPPDATA;
+  if (
+    configured === undefined ||
+    !isWindowsLocalDriveFilePath(configured) ||
+    win32.relative(local, configured) !== ""
+  )
+    return unsafeCopy();
+  return local;
 }
 
 /** Reuse the supervisor's local account and ancestor proof for private Windows run state. */
 export function windowsRunStateCustody(
   correlationId: string = UNKNOWN_CORRELATION_ID,
 ): WindowsRunStateCustody {
-  const profile = allocationProfile(correlationId);
+  const profile = allocationProfile(correlationId, checkedLocalAppData);
   const { root, parents } = profile;
   let parentIdentity: BigIntStats | undefined;
   const securityLogSink = processServerLogSinkFor(correlationId);
   return {
-    profile: root,
+    localAppData: root,
     protect(base): void {
       assertFreshCopyDirectory({ path: base, identity: lstatSync(base, { bigint: true }) });
       protectWindowsOwnerPrivateFile(base, { inheritToChildren: true, securityLogSink });
@@ -261,7 +278,7 @@ export function windowsRunStateCustody(
       const facts = inspectWindowsOwnerPrivateFiles(paths, { securityLogSink });
       if (facts.principal.userSid !== profile.account) unsafeCopy();
       attestProfileParents(profile, facts);
-      const current = attestDirectory(parent, parents.length, facts, "directory-parent");
+      const current = attestDirectory(parent, parents.length, facts, "none");
       if (parentIdentity !== undefined && !sameIdentity(parentIdentity, current.identity))
         unsafeCopy();
       parentIdentity = current.identity;

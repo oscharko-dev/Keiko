@@ -42,8 +42,8 @@ import {
   linkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { delimiter, dirname, join, relative } from "node:path";
+import { homedir, tmpdir, userInfo } from "node:os";
+import { delimiter, dirname, join, relative, win32 } from "node:path";
 import {
   resolveWindowsSystemBinary,
   resolveWindowsSystemDirectory,
@@ -4763,6 +4763,16 @@ describe("grantableWindowsCheckout", () => {
     processEnv: { USERPROFILE: String.raw`C:\Users\dev` },
     runtimeStateRoot: String.raw`C:\Users\dev\keiko-state`,
   };
+
+  it("keeps the Local Undo tree and its ancestors out of inherited checkout grants", () => {
+    expect(grantableWindowsCheckout("D:\\repos\\app", input)).toBe(true);
+    const account =
+      process.platform === "win32" ? userInfo().homedir : input.processEnv.USERPROFILE;
+    for (const folder of ["AppData", "AppData\\Local", "AppData\\Local\\Koc\\private"]) {
+      const path = win32.join(account, folder);
+      expect(grantableWindowsCheckout(path, input)).toBe(false);
+    }
+  });
 
   it("grants an ordinary checkout inside the profile", () => {
     expect(grantableWindowsCheckout(String.raw`C:\Users\dev\src\app`, input)).toBe(true);

@@ -1,5 +1,6 @@
 import { lstatSync, type BigIntStats } from "node:fs";
 import { userInfo } from "node:os";
+import { win32 } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   assertWindowsLocalVolume,
@@ -59,15 +60,27 @@ const REPLACEABLE = Buffer.from(
   "base64",
 );
 
-function custodyFacts(profileDescriptor: Uint8Array, baseDescriptor: Uint8Array = PRIVATE): void {
+const LOCAL = win32.join(PROFILE, "AppData", "Local");
+const PARENT = `${LOCAL}\\Koc`;
+
+function custodyFacts(
+  profileDescriptor: Uint8Array,
+  baseDescriptor: Uint8Array = PRIVATE,
+  localDescriptor: Uint8Array = PRIVATE,
+): void {
   const identities = new Map([
     ["C:\\", 11n],
     ["C:\\Users", 12n],
     [PROFILE, 13n],
-    [`${PROFILE}\\.keiko`, 16n],
-    [`${PROFILE}\\.keiko\\private`, 17n],
+    [PARENT, 16n],
+    [win32.join(PARENT, "private"), 17n],
     [`${PROFILE}\\AppData`, 14n],
-    [`${PROFILE}\\AppData\\Local`, 15n],
+    [LOCAL, 15n],
+  ]);
+  const descriptors = new Map<string, Uint8Array>([
+    [PROFILE, profileDescriptor],
+    [LOCAL, localDescriptor],
+    [PARENT, PRIVATE],
   ]);
   vi.mocked(lstatSync).mockImplementation(
     (path) =>
@@ -85,12 +98,7 @@ function custodyFacts(profileDescriptor: Uint8Array, baseDescriptor: Uint8Array 
       volumeSerial: 1n,
       fileIndex: identities.get(path) ?? 0n,
       links: 1,
-      descriptor:
-        path === PROFILE
-          ? profileDescriptor
-          : path.endsWith("\\Local")
-            ? REPLACEABLE
-            : baseDescriptor,
+      descriptor: descriptors.get(path) ?? baseDescriptor,
     })),
   }));
 }
@@ -140,20 +148,38 @@ it("anchors allocation at the verified OS profile without using AppData or ambie
 
 it("checks the real profile and refuses a readable run base or a replaceable parent", () => {
   custodyFacts(PRIVATE);
+  vi.stubEnv("LOCALAPPDATA", LOCAL);
   const custody = windowsRunStateCustody();
-  const parent = String.raw`C:\Users\fixture\.keiko`;
-  expect(custody.profile).toBe(PROFILE);
-  const base = `${parent}\\private`;
-  custody.inspect(parent, base);
+  expect(custody.localAppData).toBe(LOCAL);
+  expect(assertWindowsLocalVolume).toHaveBeenCalledWith(LOCAL, expect.anything());
+  const base = win32.join(PARENT, "private");
+  custody.inspect(PARENT, base);
   custody.protect(base);
   expect(protectWindowsOwnerPrivateFile).toHaveBeenCalledWith(
     base,
     expect.objectContaining({ inheritToChildren: true }),
   );
   custodyFacts(PRIVATE, READABLE);
-  expect(() => custody.inspect(parent, base)).toThrow();
+  expect(() => custody.inspect(PARENT, base)).toThrow();
   custodyFacts(REPLACEABLE);
   expect(() => windowsRunStateCustody()).toThrow();
+});
+
+it.each([undefined, "D:\\untrusted-data", PROFILE + "\\AppData\\Roaming", "\\\\host\\share"])(
+  "rejects a missing, roaming or redirected Local AppData before any writes (%#)",
+  (path) => {
+    custodyFacts(PRIVATE);
+    vi.stubEnv("LOCALAPPDATA", path);
+    expect(() => windowsRunStateCustody()).toThrow();
+    expect(assertWindowsLocalVolume).not.toHaveBeenCalled();
+  },
+);
+
+it("refuses a replaceable Local AppData before any writes", () => {
+  vi.stubEnv("LOCALAPPDATA", LOCAL);
+  custodyFacts(PRIVATE, PRIVATE, REPLACEABLE);
+  expect(() => windowsRunStateCustody()).toThrow();
+  expect(protectWindowsOwnerPrivateFile).not.toHaveBeenCalled();
 });
 
 it("refuses a replaceable profile before lease creation and names only its closed stage", () => {

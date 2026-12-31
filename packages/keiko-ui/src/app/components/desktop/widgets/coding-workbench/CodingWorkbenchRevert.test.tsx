@@ -315,6 +315,7 @@ describe("CodingWorkbenchRevertBar", () => {
     it("asks as before when Keiko's own edits explain every file", async () => {
       const group = await askFor(NEWEST);
       expect(group).toHaveTextContent("You can restore the changes until your next request");
+      expect(group).toHaveTextContent("A backup of .keiko");
       expect(group).not.toHaveTextContent("Look at these files first");
       expect(group).not.toHaveAttribute("aria-describedby");
     });

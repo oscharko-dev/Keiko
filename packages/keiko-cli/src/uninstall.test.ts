@@ -31,6 +31,7 @@ import { runUninstallCli, type UninstallCliDeps } from "./uninstall.js";
 import { runLauncherCli } from "./launcher.js";
 import { runPortableCli } from "./portable.js";
 import { KEIKO_START_SCRIPT, KEIKO_STOP_SCRIPT } from "./init.js";
+import * as undoMaintenance from "./undo-maintenance.js";
 import { ATLASSIAN_CREDENTIAL_ARTIFACTS, defaultUiDataDir } from "./state-paths.js";
 import { makeCapturedIo } from "./test-support/cli-io.js";
 import { writePortableRuntimePayload } from "./test-support/portable-runtime-payload.js";
@@ -1117,6 +1118,26 @@ describe("runUninstallCli — what stays", () => {
       runUninstallCli(["--state", "--dry-run"], c.io, {}, { cwd: root, homedir: () => root }),
     ).resolves.toBe(0);
     expect(c.out()).not.toContain("nothing of Keiko's was kept");
+  });
+});
+
+describe("runUninstallCli — Windows Undo scope", () => {
+  it("includes the selected state after the server guard and respects dry-run", async () => {
+    const root = makeRoot();
+    const state = join(root, ".keiko");
+    mkdirSync(state, { recursive: true, mode: 0o700 });
+    const sweep = vi.spyOn(undoMaintenance, "maintainWindowsUndo").mockResolvedValue(true);
+    const deps = { cwd: root, homedir: (): string => root };
+    try {
+      await runUninstallCli(["--launchers", "--dry-run"], makeIo().io, {}, deps);
+      expect(sweep).not.toHaveBeenCalled();
+      await runUninstallCli(["--state", "--dry-run"], makeIo().io, {}, deps);
+      expect(sweep).toHaveBeenCalledWith(state, true);
+      await runUninstallCli(["--state"], makeIo().io, {}, deps);
+      expect(sweep).toHaveBeenLastCalledWith(state, false);
+    } finally {
+      sweep.mockRestore();
+    }
   });
 });
 

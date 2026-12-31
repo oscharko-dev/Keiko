@@ -3516,13 +3516,17 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   the same route reads the revert state). A native run confined in Keiko's Windows sandbox
   reports `unavailable: "windows"` after a settled turn whose own edits left files changed.
   A new standalone Windows run first checks the private Git initialisation budget under
-  `<UI state>/oc`. If it overflows, Keiko may use a shorter owner-private run base under the
-  OS account's `.keiko`. The installation's random marker and canonical location bind that base.
-  The local volume, account, directory chain, private ACL and ownership marker must be proven
-  before use or orphan removal. Launch and permission checks share the chosen root. Disposal
-  removes the run there. Startup also sweeps the original bases with the same retention predicate.
-  Existing runs keep their original directories. Retained sessions stay in the configured state
-  folder, which earlier versions can reopen without a conversion.
+  `<UI state>/oc`. If it overflows, Keiko may use `%LOCALAPPDATA%\Koc\<installation>`
+  under the OS account's verified local profile. The random marker and canonical UI state
+  location bind the installation. Verify the local volume, account, directory chain, private
+  inheritable ACLs and complete ownership digest before use or orphan removal. Reserve this
+  namespace in the data-folder and checkout guards. Launch and permission checks share the
+  chosen root. Disposal removes the run there. Startup sweeps the original bases and this
+  installation with the same retention predicate. Offline repair and state uninstall verify
+  the same binding under the lifecycle guard, with no search across the account.
+  Retained conversations stay in the configured state folder. Undo and Restore depend on the
+  original live run. The confirmation and reopened history explain that a state backup cannot
+  resume that authority. Earlier versions can reopen the durable data without conversion.
   When Keiko verifies a lasting native edit but the runtime has an empty diff and no index
   target, settlement keeps a turn-specific reason through process shutdown. The Workbench
   explains `state-path-too-long` when the Windows snapshot exceeds the path budget and its

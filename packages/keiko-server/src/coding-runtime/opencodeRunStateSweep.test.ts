@@ -53,13 +53,20 @@ function records(): {
 describe("orphaned OpenCode run state sweep", () => {
   it("reports a refused launch base without the private location", () => {
     const diagnostics = records();
-    recordRunStateBaseFailure(diagnostics.sink, new Error("PRIVATE_LOCATION"), "launch", "run-1");
+    const runId = "run-340282366920938463463374607431768211455";
+    recordRunStateBaseFailure(diagnostics.sink, new Error("PRIVATE_LOCATION"), "launch", runId);
     expect(diagnostics.seen[0]).toMatchObject({
       operation: "coding-runtime.run-state",
-      correlationId: "run-1",
+      correlationId: runId,
       code: "stage=launch:reason=run-state-base-unavailable",
     });
     expect(JSON.stringify(diagnostics.seen)).not.toContain("PRIVATE_LOCATION");
+  });
+
+  it("still sanitizes a launch id shorter than eight characters", () => {
+    const diagnostics = records();
+    recordRunStateBaseFailure(diagnostics.sink, new Error("refused"), "launch", "run-1");
+    expect(diagnostics.seen[0]?.correlationId).toBe("invalid-correlation-id");
   });
 
   it("removes the state of runs that are neither live nor recoverable and keeps the rest", () => {

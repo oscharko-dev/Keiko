@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { maintainWindowsUndo } from "./undo-maintenance.js";
 import { withUiLifecycleGuard } from "./ui-lifecycle-guard.js";
 import { RENEW_SHORTCUT, RENEW_WINDOWS_SCRIPT_SHORTCUT } from "./launcher-location.js";
 import { nativeUiGenerationReaped } from "./native-ui-reap.js";
@@ -89,6 +90,7 @@ import {
   defaultUiDataDir,
   defaultIsProcessAlive,
   inspectStateRoot,
+  readUiLifecycleTracking,
   resolveStateDir,
   scanRuntimeState,
   type RetainedNode,
@@ -127,7 +129,7 @@ const USAGE = `Usage:
   keiko repair [--state-dir PATH] [--config PATH] [--dry-run]
 
 Runs an offline diagnostic-and-repair pass over the local Keiko install:
-  - removes a stale UI pid file left by an unclean shutdown
+  - removes a stale UI pid file and cleans private Windows Undo runs while Keiko is stopped
   - tightens the .keiko state directory permissions to 0o700
   - tightens known Keiko-owned runtime artifacts (DBs, Evidence/QI, credential
     vaults, sidecars) to owner-only 0o700/0o600 without touching customer files
@@ -1330,6 +1332,22 @@ function credentialResults(
     : checkCredentialStorage(args, env, outside, vault);
 }
 
+async function checkOfflineUndo(
+  stateDir: string,
+  parsed: RepairOptions,
+): Promise<readonly CheckResult[]> {
+  if (inspectStateRoot(stateDir).status !== "directory") return [];
+  if (readUiLifecycleTracking(join(stateDir, "ui.pid")).kind !== "absent") return [];
+  const found = await maintainWindowsUndo(stateDir, parsed.dryRun);
+  if (!found) return [];
+  const label = "Workbench Undo";
+  return [
+    parsed.dryRun
+      ? fixable(label, "offline Windows run data can be removed")
+      : fixed(label, "removed offline Windows run data"),
+  ];
+}
+
 export async function runRepairCli(
   args: readonly string[],
   io: CliIo,
@@ -1355,8 +1373,10 @@ export async function runRepairCli(
   try {
     const vault = await loadCredentialVault();
     const stateDir = resolveStateDir(resolved.cwd, env, parsed.stateDirArg);
-    const operation = (): Promise<readonly CheckResult[]> =>
-      Promise.resolve(collectRepairResults(args, io, env, parsed, resolved, vault));
+    const operation = async (): Promise<readonly CheckResult[]> => [
+      ...collectRepairResults(args, io, env, parsed, resolved, vault),
+      ...(await checkOfflineUndo(stateDir, parsed)),
+    ];
     const guarded = parsed.dryRun
       ? { kind: "complete" as const, value: await operation() }
       : await withUiLifecycleGuard(stateDir, true, operation, resolved.homedir());

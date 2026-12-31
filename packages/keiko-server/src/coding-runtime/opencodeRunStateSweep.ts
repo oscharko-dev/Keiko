@@ -43,6 +43,8 @@ function runIdOfStateName(name: string): string {
 export interface OrphanedRunStateSweepInput {
   /** The owned directory that holds one subdirectory per run, such as `<state>/coding-runtime/opencode`. */
   readonly stateBaseRoot: string;
+  /** A private Windows installation contains only the reversible spelling of decimal run ids. */
+  readonly shortNamesOnly?: boolean;
   /** Whether a run is live or can still be recovered; its directory is then left alone. */
   readonly isRetained: (runId: string) => boolean;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
@@ -110,8 +112,9 @@ function sweepEntries(
   let retained = 0;
   let skipped = 0;
   let failed = 0;
+  const pattern = input.shortNamesOnly === true ? SHORT_RUN_STATE_NAME : RUN_STATE_DIRECTORY_NAME;
   for (const name of names) {
-    if (!RUN_STATE_DIRECTORY_NAME.test(name)) {
+    if (!pattern.test(name)) {
       skipped += 1;
     } else if (input.isRetained(runIdOfStateName(name))) {
       retained += 1;

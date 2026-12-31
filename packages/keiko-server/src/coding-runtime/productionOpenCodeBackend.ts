@@ -50,9 +50,10 @@ import type { NativeWebSearch } from "./nativeWebSearch.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { windowsUndoParent } from "../keiko-data-folders.js";
 import { keikoDataFolderNames } from "../launch-directory.js";
 import { nativeBuildCacheAdmitted } from "./nativeBuildSettings.js";
-import { homedir, totalmem } from "node:os";
+import { homedir, totalmem, userInfo } from "node:os";
 import { NativeRuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
 import { darwinMemoryPressure } from "./hostMemoryPressure.js";
 import { delimiter, dirname, isAbsolute, join, win32 } from "node:path";
@@ -211,7 +212,7 @@ import {
   recordRunStateBaseFailure,
   sweepOrphanedOpenCodeRunState,
 } from "./opencodeRunStateSweep.js";
-import { windowsRunStateBase, windowsRunStateForSweep } from "./opencodeWindowsRunState.js";
+import { sweepWindowsRunState, windowsRunStateBase } from "./opencodeWindowsRunState.js";
 import { createOpenCodeRuntimeQuestionPort } from "./productionCodingRuntimeQuestionPort.js";
 import { createOpenCodeRuntimePermissionPort } from "./productionCodingRuntimePermissionPort.js";
 import { createOpenCodeRuntimeTurnPort } from "./productionCodingRuntimePorts.js";
@@ -493,9 +494,7 @@ function sweepRunStateDirectories(
     });
   if (process.platform !== "win32") return;
   try {
-    const stateBaseRoot = windowsRunStateForSweep(join(root, SHORT_RUN_STATE_DIRECTORY));
-    if (stateBaseRoot !== undefined)
-      sweepOrphanedOpenCodeRunState({ stateBaseRoot, isRetained, diagnostics: input.diagnostics });
+    sweepWindowsRunState(join(root, SHORT_RUN_STATE_DIRECTORY), isRetained, input.diagnostics);
   } catch (error) {
     recordRunStateBaseFailure(input.diagnostics, error);
   }
@@ -766,12 +765,17 @@ export function grantableWindowsCheckout(
   if (!win32.isAbsolute(root) || win32.parse(root).root === root) return false;
   const profile = (input.processEnv ?? process.env).USERPROFILE ?? homedir();
   const state = input.runtimeStateRoot;
+  const undo = windowsUndoParent(process.platform === "win32" ? userInfo().homedir : profile);
   return (
+    !overlapsWindowsState(root, undo) &&
     !windowsPathContains(root, profile) &&
     !windowsPathContains(win32.join(profile, ".keiko"), root) &&
-    !windowsPathContains(root, state) &&
-    !windowsPathContains(state, root)
+    !overlapsWindowsState(root, state)
   );
+}
+
+function overlapsWindowsState(root: string, state: string): boolean {
+  return windowsPathContains(root, state) || windowsPathContains(state, root);
 }
 
 /** Whether `child` is `parent` or lies inside it; Windows compares paths case-insensitively. */

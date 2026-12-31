@@ -2656,6 +2656,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Restore the changes, or stop the run to keep the undo. Until then no new task starts in this run.",
   "codingWorkbench.revert.staged.settled":
     "You can restore the changes until your next request, for at most 30 minutes after the run.",
+  "codingWorkbench.revert.sessionOnly":
+    "Undo and Restore expire when Keiko closes. A backup of .keiko cannot bring them back.",
   "codingWorkbench.revert.staged.restoreUnavailable":
     "Undo is staged. Keiko could not verify the file state needed to restore the changes.",
   "codingWorkbench.revert.staged.keepUndo": "Stop the run to keep the undo.",

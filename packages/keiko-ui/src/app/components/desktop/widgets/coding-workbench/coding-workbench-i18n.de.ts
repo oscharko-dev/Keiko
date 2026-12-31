@@ -2759,6 +2759,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Stelle die Änderungen wieder her oder halte den Lauf an, um das Rückgängigmachen beizubehalten. Bis dahin startet in diesem Lauf keine neue Aufgabe.",
   "codingWorkbench.revert.staged.settled":
     "Bis zu deiner nächsten Anfrage kannst du die Änderungen wiederherstellen, höchstens 30 Minuten nach dem Lauf.",
+  "codingWorkbench.revert.sessionOnly":
+    "Beim Beenden von Keiko verfallen die Einträge für Rückgängig und Wiederherstellen. Eine Sicherung von .keiko kann sie nicht zurückholen.",
   "codingWorkbench.revert.staged.restoreUnavailable":
     "Das Rückgängigmachen ist vorgemerkt. Keiko konnte den für die Wiederherstellung nötigen Dateizustand nicht bestätigen.",
   "codingWorkbench.revert.staged.keepUndo":

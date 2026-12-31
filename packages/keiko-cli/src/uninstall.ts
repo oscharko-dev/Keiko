@@ -1,3 +1,4 @@
+import { maintainWindowsUndo } from "./undo-maintenance.js";
 import { withUiLifecycleGuard } from "./ui-lifecycle-guard.js";
 import { nativeUiGenerationReaped } from "./native-ui-reap.js";
 // `keiko uninstall` — reverses the runtime artifacts Keiko creates on a machine so a
@@ -105,8 +106,8 @@ const USAGE = `Usage:
 Reverses the runtime artifacts Keiko creates on this machine:
   --launchers  remove the user-local OS shortcut(s) (\`keiko launcher install\`)
   --scripts    remove the keiko:start / keiko:stop scripts from package.json
-  --state      remove Keiko-owned runtime state under .keiko: lifecycle/launcher files,
-               UI / Memory / Local-Knowledge databases and their WAL/SHM sidecars,
+  --state      remove private Windows Undo runs and Keiko-owned runtime state under .keiko:
+               lifecycle/launcher files, UI / Memory / Local-Knowledge databases and sidecars,
                Evidence and Quality-Intelligence records, the sealed credential vaults,
                and any attested portable-managed install + user-local registration
 
@@ -1327,6 +1328,13 @@ function printKeptSummary(
   );
 }
 
+async function removeUndoStep(stateDir: string, io: CliIo, dryRun: boolean): Promise<void> {
+  if (!(await maintainWindowsUndo(stateDir, dryRun))) return;
+  io.out(
+    dryRun ? "Would remove private Windows Undo data.\n" : "Removed private Windows Undo data.\n",
+  );
+}
+
 async function executeUninstall(
   opts: UninstallOptions,
   io: CliIo,
@@ -1353,6 +1361,7 @@ async function executeUninstall(
     emitUninstallFailure(activity, "UninstallStateInUseError", "server-stop-refused");
     return 1;
   }
+  if (opts.scopes.state) await removeUndoStep(stateDir, io, opts.dryRun);
   const gatewayServiceRetention = opts.scopes.state
     ? reportWindowsGatewayServiceRetention({ platform: deps.platform, env, io })
     : undefined;
