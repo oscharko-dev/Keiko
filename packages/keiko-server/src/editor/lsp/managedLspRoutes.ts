@@ -138,7 +138,7 @@ export async function handleGetManagedLspControl(
       ...snapshot,
       languages: projectManagedLspLiveLanguages(snapshot, health),
       configurationDefaults: managedLspConfigurationDefaults(snapshot.revision, snapshot.etag),
-      health,
+      health: currentManagedLspHealth(snapshot, health),
       providerMetadata: [
         {
           language: "python",
@@ -171,16 +171,28 @@ export function projectManagedLspLiveLanguages(
   return snapshot.languages.map((current) => liveLanguage(current, snapshot, health));
 }
 
+// A saved change disposes the running server, and its last sample can outlive it. While the restart
+// is pending that sample describes nothing. Without a pending restart it stays: a disposal that
+// could not confirm the process is gone keeps the entry, and the language must not look available.
+export function currentManagedLspHealth(
+  snapshot: ManagedLspControlSnapshot,
+  health: readonly ManagedLspProcessHealthSnapshot[],
+): readonly ManagedLspProcessHealthSnapshot[] {
+  return health.filter(
+    (entry) =>
+      entry.status !== "DISPOSED" ||
+      snapshot.settings.find((item) => item.language === entry.language)?.restartRequired !== true,
+  );
+}
+
 function liveLanguage(
   current: ManagedLspControlSnapshot["languages"][number],
   snapshot: ManagedLspControlSnapshot,
   health: readonly ManagedLspProcessHealthSnapshot[],
 ): ManagedLspControlSnapshot["languages"][number] {
   if (!current.ok || !liveProjectableState(current.state)) return current;
-  // A disposed server keeps its last sample in the list but runs nothing: it says nothing about the
-  // health of this language, and must not hide the restart a saved change asks for.
-  const runtime = health.find(
-    (entry) => entry.language === current.language && entry.status !== "DISPOSED",
+  const runtime = currentManagedLspHealth(snapshot, health).find(
+    (entry) => entry.language === current.language,
   );
   const settings = snapshot.settings.find((entry) => entry.language === current.language);
   const restartRequired = settings?.restartRequired ?? false;

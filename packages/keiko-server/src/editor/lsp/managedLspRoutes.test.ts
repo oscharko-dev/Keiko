@@ -24,7 +24,7 @@ import {
   managedLspWorkspaceFingerprint,
 } from "./managedLspActivationStore.js";
 import { createManagedLspControlService } from "./managedLspControl.js";
-import { projectManagedLspLiveLanguages } from "./managedLspRoutes.js";
+import { currentManagedLspHealth, projectManagedLspLiveLanguages } from "./managedLspRoutes.js";
 
 let server: Server;
 let staticRoot: string;
@@ -602,6 +602,46 @@ describe("managed LSP same-origin control routes", () => {
     );
 
     expect(shell).toMatchObject({ state: "restartRequired", reasonCode: "RESTART_REQUIRED" });
+    // The response drops the sample too: the card must not show the old server's counts.
+    expect(currentManagedLspHealth(raw, [healthSnapshot("DISPOSED", 0)])).toEqual([]);
+    expect(currentManagedLspHealth(raw, [healthSnapshot("READY", 0)])).toHaveLength(1);
+  });
+
+  // A disposal that could not confirm the process is gone keeps the entry and blocks a new server.
+  it("keeps a disposed runtime visible as degraded when no restart is pending", async (): Promise<void> => {
+    const control = createManagedLspControlService({
+      store: createManagedLspActivationStore({ stateDir }),
+      processEnv: {},
+      provisioning: () => true,
+      disposePoolEntry: () => Promise.resolve(),
+      workspaceTrust: () => "trusted",
+      runtimeApproved: () => true,
+      configurationSafe: () => true,
+      projectEvidence: () => "projected",
+      mutex: createWorkspaceMutexRegistry(),
+    });
+    const initial = await control.read(workspaceRoot);
+    await control.mutate({
+      action: "configure",
+      actorClass: "localHuman",
+      expectedRevision: 0,
+      expectedEtag: initial.etag,
+      idempotencyKey: "configure-then-nothing-pending",
+      language: "shell",
+      root: workspaceRoot,
+      configuration: shellConfigureBody(initial.etag).configuration as ManagedLspShellConfiguration,
+    });
+    const raw = await control.read(workspaceRoot);
+    const settled = {
+      ...raw,
+      settings: raw.settings.map((entry) => ({ ...entry, restartRequired: false })),
+    };
+
+    const shell = projectManagedLspLiveLanguages(settled, [healthSnapshot("DISPOSED", 0)]).find(
+      (entry) => entry.ok && entry.language === "shell",
+    );
+
+    expect(shell).toMatchObject({ state: "degraded" });
   });
 
   it.each(["python", "go", "shell", "java", "rust"] as const)(
