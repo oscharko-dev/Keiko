@@ -3350,23 +3350,29 @@ type DeferredGitDelivery =
 
 type DeferredFn<K extends DeferredGitDelivery> = (
   input: Parameters<GitWorkbenchApi[K]>[1],
-  signal?: AbortSignal,
+  signal?: Parameters<GitWorkbenchApi[K]>[2],
+  correlationId?: Parameters<GitWorkbenchApi[K]>[3],
 ) => ReturnType<GitWorkbenchApi[K]>;
 
 // Delivery bodies share the lazy Git owner. The command is snapshotted before the asynchronous
 // module load so caller changes cannot alter the reviewed command, and an aborted load is refused
 // before the HTTP port is invoked.
 function deferGitDelivery<K extends DeferredGitDelivery>(name: K): DeferredFn<K> {
-  return (async (input: Parameters<GitWorkbenchApi[K]>[1], signal?: AbortSignal) => {
+  return (async (
+    input: Parameters<GitWorkbenchApi[K]>[1],
+    signal?: AbortSignal,
+    correlationId?: string,
+  ) => {
     const command = structuredClone(input);
-    const api = await loadGitWorkbenchApi();
+    const api = await loadGitWorkbenchApi("git-sync", correlationId);
     signal?.throwIfAborted();
     const call = api[name] as (
       fetchJson: Parameters<GitWorkbenchApi[K]>[0],
       command: unknown,
       signal?: AbortSignal,
+      correlationId?: string,
     ) => unknown;
-    return call(fetchJson, command, signal);
+    return call(fetchJson, command, signal, correlationId);
   }) as DeferredFn<K>;
 }
 

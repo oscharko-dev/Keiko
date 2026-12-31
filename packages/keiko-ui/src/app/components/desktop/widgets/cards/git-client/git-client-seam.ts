@@ -306,7 +306,12 @@ function useCommitPreviewFlow(client: GitClientSeam, projectId: string): CommitP
           : {}),
         previewBusy: true,
       }));
-      void client.commitPreview({ projectId, messageDraft }).then(
+      const request = { projectId, messageDraft };
+      const answer =
+        retried === undefined
+          ? client.commitPreview(request)
+          : client.commitPreview(request, undefined, retried.correlationId);
+      void answer.then(
         (preview) => {
           if (previewSeqRef.current !== seq) return;
           retry.end((report) => report.recovered());

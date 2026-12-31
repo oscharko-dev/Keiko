@@ -120,6 +120,7 @@ import {
   connectGitChangeToChat,
   refreshGitChangeScope,
   fetchGitDeliveryCommitDraft,
+  fetchGitDeliveryCommitPreview,
   fetchGitDeliveryCommitApprove,
   fetchGitDeliveryLocalBranchCreate,
   fetchGitDeliveryPushApprove,
@@ -5141,6 +5142,20 @@ describe("Git-to-Chat connect/refresh API (#3400)", () => {
 describe("Governed commit draft API", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("sends a repeated commit preview under the identity its report names", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ schemaVersion: "1" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchGitDeliveryCommitPreview({ projectId: "/repo" }, undefined, "corr-preview-retry");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/git-delivery/commit/preview",
+      expect.objectContaining({
+        headers: expect.objectContaining({ "X-Keiko-Correlation-Id": "corr-preview-retry" }),
+      }),
+    );
   });
 
   it("posts an explicit Keiko draft request with the optional operator instruction", async () => {

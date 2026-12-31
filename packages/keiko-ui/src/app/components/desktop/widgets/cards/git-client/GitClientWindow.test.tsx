@@ -181,7 +181,7 @@ function statusReadPaths(client: GitClientSeam): unknown[] {
 }
 
 // The Git-client settlements a test's diagnostic writer captured (PR #3625 review).
-function captureRetrySettlements(): () => unknown[] {
+function captureRetrySettlements(): () => ClientDiagnosticMeta[] {
   const metas: (ClientDiagnosticMeta | undefined)[] = [];
   setClientDiagnosticWriter((_message, meta) => metas.push(meta));
   return () => metas.flatMap((meta) => (meta?.gitClientOperation === undefined ? [] : [meta]));
@@ -8134,6 +8134,9 @@ describe("GitClientWindow — commit composer (Issue #1575)", () => {
     await act(async () => {
       finishRetry(makeCommitPreview());
     });
+    // The repeated request carries the identity its report names, so both sides share a timeline.
+    expect(commitPreview.mock.lastCall?.[2]).toBe(settlements()[0]?.correlationId);
+    expect(commitPreview.mock.lastCall?.[2]).toEqual(expect.any(String));
     expect(retry).not.toBeInTheDocument();
     expect(settlements()).toEqual([
       {
