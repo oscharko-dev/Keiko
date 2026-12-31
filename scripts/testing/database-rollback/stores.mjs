@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL, URL } from "node:url";
 import ts from "typescript";
 
 const [root, files, version, phase, ...blocked] = process.argv.slice(2);
@@ -220,7 +220,7 @@ await check("keiko-memory.db", memory);
 await check("capsules.db", knowledge);
 await check("spend.db", spend);
 for (const name of ["jira", "github"]) {
-  await check(name + "/" + name + ".sqlite", (path) => connector(join(files, name), name));
+  await check(name + "/" + name + ".sqlite", () => connector(join(files, name), name));
 }
 if (version === "1.15.0") {
   const directory = join(files, "ask");
