@@ -233,6 +233,7 @@ import {
   jiraDraftDependencies,
   jiraDraftParentKey,
   JIRA_DRAFT_STAND_IN_KEY,
+  parseDistinctFrom,
   parseJiraDraft,
   reconcileJiraDraftItem,
   resolveJiraDraftItem,
@@ -529,8 +530,14 @@ function createArgumentsRefusal(
 ): Refusal | undefined {
   return argumentRefusal(
     args,
-    ["projectId", "issueTypeId", "fields", "links", "requirementIds"],
+    ["projectId", "issueTypeId", "fields", "links", "requirementIds", "distinctFrom"],
     [
+      [
+        parseDistinctFrom(args.distinctFrom) !== undefined,
+        "distinctFrom",
+        "invalid-field",
+        "distinctFrom must be the keys of the equally titled issues the user said are other work.",
+      ],
       [
         numericId(args.projectId),
         "projectId",
@@ -613,9 +620,10 @@ async function prepareCreateForPolicy(
   // Narrowing only: the refusal above already named every argument these reject.
   if (!numericId(projectId) || !numericId(issueTypeId) || fields === undefined) return INVALID;
   if (links === undefined) return INVALID;
+  const distinctFrom = parseDistinctFrom(args.distinctFrom);
   return prepareWithAdmittedArguments(
     request,
-    { projectId, issueTypeId, fields, links },
+    { projectId, issueTypeId, fields, links, ...(distinctFrom ? { distinctFrom } : {}) },
     policy,
     trace,
   );
@@ -727,6 +735,7 @@ function twinItem(
         projectId: create.projectId,
         issueTypeId: create.issueTypeId,
         fields: create.fields,
+        ...(create.distinctFrom === undefined ? {} : { distinctFrom: create.distinctFrom }),
       },
     ],
   })?.items[0];
@@ -785,6 +794,7 @@ interface CreateRequest {
   readonly issueTypeId: string;
   readonly fields: Readonly<Record<string, unknown>>;
   readonly links: readonly JiraIssueLinkRequest[];
+  readonly distinctFrom?: readonly string[];
   readonly descriptionConvertedHeadingCount?: number;
   readonly descriptionProjection?: "supported-markdown";
 }

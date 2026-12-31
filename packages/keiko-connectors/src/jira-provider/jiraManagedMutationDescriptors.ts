@@ -182,6 +182,14 @@ import {
 export const JIRA_DRAFT_ID_SCHEMA = { ...text(36), format: "uuid", pattern: "^[0-9a-f-]{36}$" };
 
 const ISSUE_KEY = { ...text(128), minLength: 1 };
+const DISTINCT_FROM = {
+  type: "array",
+  minItems: 1,
+  maxItems: 50,
+  items: ISSUE_KEY,
+  description:
+    "Only after the user said so: keys of equally titled issues that are other work, so the issue is created anyway.",
+};
 const REQUIREMENT_IDS = {
   type: "array",
   maxItems: JIRA_REQUIREMENT_IDS_MAX,
@@ -313,14 +321,7 @@ export const JIRA_DRAFT_ITEM_SCHEMA = object(
     parent: JIRA_DRAFT_PARENT_SCHEMA,
     links: DRAFT_LINKS,
     requirementIds: REQUIREMENT_IDS,
-    distinctFrom: {
-      type: "array",
-      minItems: 1,
-      maxItems: JIRA_IDENTITY_CONFLICT_KEYS_MAX,
-      items: ISSUE_KEY,
-      description:
-        "Only after the user said so: keys of equally titled issues that are other work, so this item is created anyway.",
-    },
+    distinctFrom: DISTINCT_FROM,
   },
   ["ref", "projectId", "issueTypeId", "fields"],
 );
@@ -645,6 +646,7 @@ const DEFINITIONS: Readonly<
         fields: FIELDS,
         links: LINKS,
         requirementIds: REQUIREMENT_IDS,
+        distinctFrom: DISTINCT_FROM,
       },
       ["projectId", "issueTypeId", "fields"],
     ),

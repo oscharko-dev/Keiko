@@ -1947,6 +1947,19 @@ describe("a draft item's identity binds its relation scope", () => {
       expect(writes(jira)).toBe(2);
     });
 
+    it("never lets distinctFrom pass an issue Keiko marked itself", async () => {
+      const jira = syntheticJira({ labels: true, description: true });
+      const run = (item: CatalogJsonObject): ReturnType<typeof runItem> =>
+        runItem(jira, draft([item]), 0, new Map(), tracedTo("KER-7", "0f0f0f0f0f0f", "0123abcd"));
+      const own = { ...story("a", "KER-7"), fields: { summary: "Export the report" } };
+      await run(own);
+      expect(await run({ ...own, distinctFrom: ["SYN-1"] })).toMatchObject({
+        ok: true,
+        receipt: { issueKey: "SYN-1" },
+      });
+      expect(writes(jira)).toBe(1);
+    });
+
     it.each([
       [403, { reason: "conflict", detail: { needsPerson: true } }],
       [500, { reason: "unavailable" }],

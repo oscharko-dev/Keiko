@@ -1127,9 +1127,7 @@ describe("Jira write approvals never show the request as JSON (#4178)", () => {
     const review = await reviewed("jira.draft", {
       items: [{ ...item, fields: { summary: "Item A" }, distinctFrom: ["KER-4"] }],
     });
-    expect(review.text).toContain(
-      "Created anyway as separate work beside KER-4, which has the same title.",
-    );
+    expect(review.text).toContain("Created anyway as separate work beside KER-4 (same title).");
     expectNoJson(review);
   });
 

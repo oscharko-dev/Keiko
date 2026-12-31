@@ -226,13 +226,13 @@ export function parseRequirementIds(value: unknown): readonly string[] | null | 
   return list as readonly string[];
 }
 
-function parseDistinctFrom(value: unknown): readonly string[] | null | undefined {
+export function parseDistinctFrom(value: unknown): readonly string[] | null | undefined {
   if (value === undefined) return null;
   const list = asArray(value);
   const usable =
     list !== undefined &&
     list.length > 0 &&
-    list.length <= JIRA_IDENTITY_CONFLICT_KEYS_MAX &&
+    list.length <= JIRA_DISTINCT_FROM_MAX &&
     list.every((entry) => typeof entry === "string" && isSafeAtlassianIdentifier(entry));
   return usable ? list : undefined;
 }
@@ -744,10 +744,23 @@ interface SearchItem extends JiraDraftItem {
   readonly parentFields: readonly string[];
 }
 
-/** Issues the person has said are other work are no candidates for this item. */
+/** Equally titled issues a person can name as other work; a conflict shows five at a time. */
+export const JIRA_DISTINCT_FROM_MAX = 50;
+
+/** An issue Keiko marked: it is told apart by mark, description and parent, never by say-so. */
+function markedByKeiko(candidate: Candidate): boolean {
+  return (asArray(candidate.fields.labels) ?? []).some(
+    (label) => typeof label === "string" && label.startsWith(JIRA_DRAFT_IDENTITY_PREFIX),
+  );
+}
+
+/** Issues nobody marked that the person has said are other work are no candidates. */
 function withoutDistinct(found: Candidates, distinct: readonly string[] | undefined): Candidates {
   if (!found.ok || distinct === undefined) return found;
-  return { ok: true, candidates: found.candidates.filter(({ key }) => !distinct.includes(key)) };
+  const candidates = found.candidates.filter(
+    (issue) => markedByKeiko(issue) || !distinct.includes(issue.key),
+  );
+  return { ok: true, candidates };
 }
 
 async function searchCandidates(
@@ -1698,21 +1711,6 @@ function idsMayBeRenamed(item: SearchItem): boolean {
   );
 }
 
-/**
- * An issue Keiko marked is told apart by its mark, description and parent. One without a mark was
- * written by someone else, and only the person knows whether it is this work. A screen without
- * labels leaves no mark to read.
- */
-function writtenByOthers(candidate: Candidate, labelled: boolean): boolean {
-  const labels = asArray(candidate.fields.labels) ?? [];
-  return (
-    labelled &&
-    !labels.some(
-      (label) => typeof label === "string" && label.startsWith(JIRA_DRAFT_IDENTITY_PREFIX),
-    )
-  );
-}
-
 /** Another requirement of the very same document is other work, however alike it is titled. */
 function otherRequirementOfSameDocument(candidate: Candidate, item: SearchItem): boolean {
   const theirs = jiraTraceSource(candidate.fields.description, candidate.fields.labels).documents;
@@ -1720,7 +1718,12 @@ function otherRequirementOfSameDocument(candidate: Candidate, item: SearchItem):
   return theirs.size > 0 && theirs.size === ours.size && [...theirs].every((doc) => ours.has(doc));
 }
 
-function titleSearchFailed(attempt: JiraMutationAttempt): JiraDraftReconciliation {
+function titleSearchFailed(
+  attempt: JiraMutationAttempt,
+  renamed: boolean,
+): JiraDraftReconciliation | undefined {
+  // More matches than Keiko reads would refuse an ordinary title for ever; only a renamed id waits.
+  if (!renamed && !attempt.ok && attempt.reason === "bounds-exceeded") return undefined;
   const settled =
     !attempt.ok &&
     (attempt.reason === "bounds-exceeded" || SETTLED_READ_FAILURES.has(attempt.reason));
@@ -1746,20 +1749,22 @@ async function sameTitledIssue(
   const renamed = idsMayBeRenamed(item);
   // Without labels and with stable ids there is nothing a title would add to the identity search.
   if (words === "" || (!renamed && !labelled)) return undefined;
-  // A title with nothing Jira can be asked for proves no absence: the person settles it.
-  if (query === "") return identityConflict([]);
+  // A renamed id's title with nothing Jira can be asked for proves no absence: the person settles it.
+  // An ordinary title like that would be refused even in an empty project, so it is not compared.
+  if (query === "") return renamed ? identityConflict([]) : undefined;
   const base = new URLSearchParams({
-    jql: `project = ${item.projectId} AND issuetype = ${item.issueTypeId} AND summary ~ ${jqlString(query)}`,
+    // A renamed item keeps its type; an issue written by hand may have any type of the project.
+    jql: `project = ${item.projectId}${renamed ? ` AND issuetype = ${item.issueTypeId}` : ""} AND summary ~ ${jqlString(query)}`,
     fields: ["summary", "description", "labels", ...item.parentFields].join(","),
     maxResults: String(JIRA_DRAFT_SEARCH_PAGE_SIZE),
   });
   const found = await collectCandidates({ request, base, parentFields: item.parentFields }, 0, []);
   // A refused or endless search is for the person; anything passing is retried. Neither creates.
-  if (!found.ok) return titleSearchFailed(found.attempt);
+  if (!found.ok) return titleSearchFailed(found.attempt, renamed);
   const hits = found.candidates.filter(
     (issue) =>
       !assigned.has(issue.key) &&
-      (renamed || writtenByOthers(issue, labelled)) &&
+      (renamed || (labelled && !markedByKeiko(issue))) &&
       summaryWords(issue.fields) === words &&
       !otherRequirementOfSameDocument(issue, item),
   );

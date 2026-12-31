@@ -1275,7 +1275,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.draft.empty": "(leer)",
   "chat.jira.draft.cleared": "Geleert",
   "chat.jira.draft.distinctFrom":
-    "Wird trotzdem als eigene Arbeit angelegt, neben {issues} mit gleicher Überschrift.",
+    "Wird trotzdem als eigene Arbeit neben {issues} angelegt (gleiche Überschrift).",
   "chat.jira.draft.requirements": "Anforderungen: {ids}",
   "chat.jira.draft.requirementsMissing":
     "Keine Anforderungsreferenzen: Die Freigabe erstellt dieses Issue ohne Quellnachverfolgung.",
@@ -2541,6 +2541,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.fact.assigneeCleared": "Geleert (nicht zugewiesen)",
   "chat.jira.fact.file": "Datei",
   "chat.jira.fact.fileName": "Dateiname",
+  "chat.jira.fact.distinctFrom": "Trotzdem angelegt neben (gleiche Überschrift)",
   "chat.jira.fact.requirements": "Anforderungen",
   "chat.jira.fact.links": "Verknüpfungen",
   "chat.jira.fact.updates": "Änderungen",

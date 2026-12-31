@@ -128,7 +128,7 @@ function invalidPageGuidance(raw: CatalogJsonObject): string {
   const subject =
     index < 0
       ? `Send draftId (when appending) and 1 to ${String(JIRA_DRAFT_PAGE_ITEMS_MAX)} items.`
-      : `Item ${String(index + 1)} is not in the jira.draft item form: ref, projectId, issueTypeId and fields with summary; optionally parent, links and requirementIds.`;
+      : `Item ${String(index + 1)} is not in the jira.draft item form: ref, projectId, issueTypeId and fields with summary; optionally parent, links, requirementIds and distinctFrom.`;
   return `${subject} Correct the page and send it again; nothing was staged.`;
 }
 

@@ -1205,8 +1205,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.draft.showLess": "Show less",
   "chat.jira.draft.empty": "(empty)",
   "chat.jira.draft.cleared": "Cleared",
-  "chat.jira.draft.distinctFrom":
-    "Created anyway as separate work beside {issues}, which has the same title.",
+  "chat.jira.draft.distinctFrom": "Created anyway as separate work beside {issues} (same title).",
   "chat.jira.draft.requirements": "Requirements: {ids}",
   "chat.jira.draft.requirementsMissing":
     "No requirement references: approval creates this issue without a source trace.",
@@ -2395,6 +2394,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.fact.assigneeCleared": "Cleared (unassigned)",
   "chat.jira.fact.file": "File",
   "chat.jira.fact.fileName": "File name",
+  "chat.jira.fact.distinctFrom": "Created anyway beside (same title)",
   "chat.jira.fact.requirements": "Requirements",
   "chat.jira.fact.links": "Links",
   "chat.jira.fact.updates": "Changes",
