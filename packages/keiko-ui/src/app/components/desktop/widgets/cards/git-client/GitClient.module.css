@@ -1065,6 +1065,9 @@
   color: var(--text-primary);
   font: var(--weight-semibold) var(--text-body-sm) / 1.5 var(--font-ui);
 }
+.cmpOutcomeHeadline::first-letter {
+  text-transform: uppercase;
+}
 .cmpCard[data-outcome="success"] {
   border-color: color-mix(in oklch, var(--feedback-success) 42%, var(--border-default));
 }

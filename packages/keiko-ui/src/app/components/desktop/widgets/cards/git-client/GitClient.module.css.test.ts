@@ -278,4 +278,12 @@ describe("Git window interaction states", () => {
     });
     expect(touch).toStrictEqual([shown]);
   });
+
+  // FU-1220-11.14: the result line starts with the action's name, which reads as a raw code
+  // while it is lower case.
+  it("starts the result line of a Git action with a capital", () => {
+    expect(declarations(".cmpOutcomeHeadline::first-letter")).toStrictEqual({
+      "text-transform": "uppercase",
+    });
+  });
 });
