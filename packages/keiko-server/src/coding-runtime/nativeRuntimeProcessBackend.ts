@@ -431,6 +431,12 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     admission.beforeSpawn();
     const guarded = await this.attemptMacosGuardedLaunch(request, sandbox, admission.signal);
     if ("tree" in guarded) return guarded.tree;
+    // Only the native profile admits the in-sandbox resource monitor (ADR-0043 D23).
+    if (this.options.gatewayConfinement?.profile === "keiko-gateway") {
+      const error = new Error(GATEWAY_UNSUPPORTED_ON_HOST_REASON);
+      recordNativeConfinementFailure(this.options.activityLog, request.runId, error);
+      throw error;
+    }
     const fallback = this.options.macosSandboxFallback;
     if (fallback === undefined || !isMacosSeatbeltLaunch(sandbox))
       throw new Error("runtime-gateway-confinement-unavailable");

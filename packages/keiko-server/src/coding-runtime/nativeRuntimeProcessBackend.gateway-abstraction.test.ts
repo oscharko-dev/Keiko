@@ -32,13 +32,8 @@ import {
 import { planLongLivedRuntimeSandbox } from "@oscharko-dev/keiko-sandbox";
 import {
   createDevLaneRuntimeProcessBackend,
-  type DevLaneRuntimeChildProcess,
   type DevLaneRuntimeSpawn,
 } from "./devLaneRuntimeProcessBackend.js";
-import {
-  RuntimeDescendantTracker,
-  type DescendantTrackerOptions,
-} from "./darwinRuntimeDescendants.js";
 import { encodeLaunchPacket } from "./nativeRuntimeProcessProtocol.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 
@@ -154,50 +149,24 @@ function nativeFallbackPolicy(paths: ReturnType<typeof fixture>): RuntimeGateway
   );
 }
 
-function sandboxChildFixture(kill: DevLaneRuntimeChildProcess["kill"]): {
-  readonly child: DevLaneRuntimeChildProcess;
-  readonly exit: () => void;
-} {
-  const lifecycle = new EventEmitter();
-  let exited = false;
-  return {
-    child: {
-      // Outside the host PID range. Process inspection and group signalling are injected below.
-      pid: Number.MAX_SAFE_INTEGER,
-      stdout: new PassThrough(),
-      stderr: new PassThrough(),
-      settled: (): boolean => exited,
-      kill,
-      onExit(listener): void {
-        lifecycle.once("exit", listener);
-      },
-      onError: vi.fn(),
-    },
-    exit(): void {
-      exited = true;
-      lifecycle.emit("exit", 0);
-    },
-  };
-}
-
 it.for([
   ["keiko-gateway", true],
   ["keiko-gateway", false],
   ["keiko-native", true],
-] as const)("requires a real Seatbelt launch plan for %o", async ([profile, seatbelt], context) => {
+] as const)("requires a monitored fallback for %o", async ([profile, seatbelt], context) => {
   skipSeatbeltRootsOnWindowsHost(context);
   const paths = fixture();
   const policy = profile === "keiko-native" ? nativeFallbackPolicy(paths) : gatewayConfinement();
   const git = { path: "/usr/bin/git", sha256: "e".repeat(64), source: "selected" as const };
-  const killChild = vi.fn<DevLaneRuntimeChildProcess["kill"]>();
-  const { child, exit } = sandboxChildFixture(killChild);
-  const spawnRuntime = vi.fn<DevLaneRuntimeSpawn>(() => child);
-  const killProcessGroup = vi.fn();
-  const readTable = vi.fn((): Promise<never> =>
-    Promise.reject(new Error("unexpected process read")),
-  );
-  const trackDescendants = (options: DescendantTrackerOptions): RuntimeDescendantTracker =>
-    new RuntimeDescendantTracker({ ...options, readTable, settleMs: 0 });
+  const spawnRuntime = vi.fn<DevLaneRuntimeSpawn>(() => ({
+    pid: Number.MAX_SAFE_INTEGER,
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    settled: (): boolean => false,
+    kill: vi.fn(),
+    onExit: vi.fn(),
+    onError: vi.fn(),
+  }));
   const configuration = {
     gatewayConfinement: policy,
     probeAvailability: (): typeof MACOS_AVAILABILITY => ({ ...MACOS_AVAILABILITY, seatbelt }),
@@ -230,8 +199,6 @@ it.for([
       platform: "darwin",
       runtimeRoot,
       spawnRuntime,
-      killProcessGroup,
-      trackDescendants,
       activityLog,
       ...configuration,
     }),
@@ -251,48 +218,28 @@ it.for([
     expect(spawnRuntime).not.toHaveBeenCalled();
     return;
   }
-  expect(result).toMatchObject({ ok: true, processGuardUnavailable: true });
-  if (!result?.ok) throw new Error("expected a launched Seatbelt tree");
-  if (profile === "keiko-native") {
-    expect(spawnHelper).not.toHaveBeenCalled();
-    expect(spawnRuntime).toHaveBeenCalledExactlyOnceWith(
-      "/usr/bin/sandbox-exec",
-      expect.arrayContaining([realpathSync(paths.runtime)]),
-      expect.objectContaining({ sandboxMember: true, shell: false }),
-    );
-    expect(activityLog.events[0]).toMatchObject({
-      op: "runtime.process-guard.seatbelt-fallback",
-      extra: { reason: "launch-profile-too-large" },
+  if (profile === "keiko-gateway") {
+    expect(result).toEqual({ ok: false, failureCode: "spawn-failed" });
+    expect(spawnHelper).toHaveBeenCalledOnce();
+    expect(spawnRuntime).not.toHaveBeenCalled();
+    expect(activityLog.events.at(-1)).toMatchObject({
+      op: "runtime.confinement.failed",
+      correlationId: launch.runId,
+      errorKind: "unavailable",
     });
     return;
   }
-  const wrapped = buildRuntimeGatewaySeatbeltCommand(
-    policy,
-    realpathSync(paths.runtime),
-    launch.args,
-    git.path,
-  );
+  expect(result).toMatchObject({ ok: true, processGuardUnavailable: true });
+  expect(spawnHelper).not.toHaveBeenCalled();
   expect(spawnRuntime).toHaveBeenCalledExactlyOnceWith(
     "/usr/bin/sandbox-exec",
-    wrapped.args,
-    expect.objectContaining({ sandboxMember: false, shell: false }),
+    expect.arrayContaining([realpathSync(paths.runtime)]),
+    expect.objectContaining({ sandboxMember: true, shell: false }),
   );
   expect(activityLog.events[0]).toMatchObject({
     op: "runtime.process-guard.seatbelt-fallback",
-    extra: { reason: "helper-start-failed" },
+    extra: { reason: "launch-profile-too-large" },
   });
-  exit();
-  await expect(supervisor.waitForCompleteTreeExit(result.tree, 0)).resolves.toEqual({
-    status: "recovery-required",
-  });
-  await expect(supervisor.reconcile(result.tree)).resolves.toEqual({ status: "recovery-required" });
-  supervisor.terminate(result.tree, "force");
-  expect(killProcessGroup).not.toHaveBeenCalled();
-  expect(killChild).not.toHaveBeenCalled();
-  expect(readTable).not.toHaveBeenCalled();
-  expect(
-    activityLog.events.find((event) => event.op === "coding-runtime.descendants.swept"),
-  ).toMatchObject({ extra: { outcome: "unproven" } });
 });
 
 describe("native runtime process backend and gateway confinement", () => {
