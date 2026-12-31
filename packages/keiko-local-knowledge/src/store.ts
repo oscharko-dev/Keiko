@@ -34,6 +34,7 @@ import {
   ensureDirHardened,
   FILE_MODE,
 } from "@oscharko-dev/keiko-security/fs-hardening";
+import { duringDataUpgrade } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 // Shared SQLite corruption classifier [GEN-DUP-SEMANTIC-019]: the pure classification vocabulary. The
 // KnowledgeStoreError-unwrap hook (see unwrapKnowledgeStoreError) resolves the sealed cause underneath.
@@ -364,9 +365,13 @@ function runMigrations(db: DatabaseSync, logSink?: KnowledgeLogSink): void {
   if (pending.length === 0) return;
   const started = performance.now();
   try {
-    for (const group of groupPendingMigrations(pending)) {
-      applyMigrationGroup(db, group);
-    }
+    const upgrade = (): void => {
+      for (const group of groupPendingMigrations(pending)) {
+        applyMigrationGroup(db, group);
+      }
+    };
+    if (start > 0) duringDataUpgrade(upgrade);
+    else upgrade();
   } catch (error) {
     throw new KnowledgeStoreError(
       `Failed to apply knowledge-capsule migration (start=${String(start)})`,

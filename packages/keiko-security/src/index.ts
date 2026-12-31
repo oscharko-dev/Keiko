@@ -303,3 +303,8 @@ export {
   lendTempDirectories,
   forgetTempDirectory,
 } from "./temp-ownership.js";
+export {
+  duringDataUpgrade,
+  setDataUpgradeObserver,
+  type DataUpgradeObserver,
+} from "./data-upgrade-notice.js";

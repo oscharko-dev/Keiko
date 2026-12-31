@@ -15,6 +15,10 @@
 //   - Before a step that legitimately blocks the whole process for a known bound (an inbox
 //     PowerShell program, bounded by keiko-security), the main thread ANNOUNCES that bound, so the
 //     launcher waits that long for the next record instead of one window. There is no heartbeat.
+//   - An UPGRADE of the person's stored data blocks the main thread for a time nobody knows in
+//     advance, and ending it early undoes it, so that the next start begins it again. While one
+//     runs, a second thread records a step only when the process did measurable work
+//     (data-upgrade-watch.ts); such a record says that it is an upgrade.
 //
 // The record is one fixed-width line in `<stateDir>/ui.starting`, written through one descriptor
 // opened once without following a link. It carries the launch id, a counter and the announced
@@ -31,6 +35,7 @@ import {
 import * as nodeModule from "node:module";
 import { join } from "node:path";
 import { isKeikoUiLaunchId } from "@oscharko-dev/keiko-contracts/runtime/ui-launch";
+import { watchDataUpgrade } from "./data-upgrade-watch.js";
 import {
   assertRegularSingleLinkFile,
   openPidFileNoFollow,
@@ -43,14 +48,16 @@ export const UI_STARTUP_MAX_HORIZON_MS = 120_000;
 export const UI_STARTUP_PROGRESS_INTERVAL_MS = 250;
 const COUNTER_WIDTH = 16;
 const HORIZON_WIDTH = 7;
-const RECORD_BYTES = 32 + 1 + COUNTER_WIDTH + 1 + HORIZON_WIDTH + 1;
-const RECORD_PATTERN = /^([0-9a-f]{32}) (\d{16}) (\d{7})\n$/u;
+const RECORD_BYTES = 32 + 1 + COUNTER_WIDTH + 1 + HORIZON_WIDTH + 2;
+const RECORD_PATTERN = /^([0-9a-f]{32}) (\d{16}) (\d{7})([su])\n$/u;
 
 export interface UiStartupSign {
   /** Changes with every record; equal tokens are the same record. */
   readonly token: string;
   /** The bound the UI process announced for its current blocking step; 0 when it named none. */
   readonly horizonMs: number;
+  /** An upgrade of stored data is at work: the record is one of the watching thread. */
+  readonly upgrading?: boolean | undefined;
 }
 
 export interface UiStartupProgress {
@@ -58,6 +65,8 @@ export interface UiStartupProgress {
   readonly advance: () => void;
   /** Announces a step that blocks the whole process for at most `horizonMs`. */
   readonly announce: (horizonMs: number) => void;
+  /** An upgrade of stored data begins; the returned function ends its watch. */
+  readonly upgrading: () => () => void;
   /** Ends the reporting and removes the record. Idempotent. */
   readonly stop: () => void;
 }
@@ -85,10 +94,14 @@ export function uiStartupProgressPath(stateDir: string): string {
   return join(stateDir, UI_STARTUP_PROGRESS_STATE_FILE);
 }
 
-function record(launchId: string, counter: number, horizonMs: number): Buffer {
+function horizonField(horizonMs: number): string {
   const horizon = Math.min(UI_STARTUP_MAX_HORIZON_MS, Math.max(0, Math.trunc(horizonMs)));
+  return String(horizon).padStart(HORIZON_WIDTH, "0");
+}
+
+function record(launchId: string, counter: number, horizonMs: number): Buffer {
   return Buffer.from(
-    `${launchId} ${String(counter).padStart(COUNTER_WIDTH, "0")} ${String(horizon).padStart(HORIZON_WIDTH, "0")}\n`,
+    `${launchId} ${String(counter).padStart(COUNTER_WIDTH, "0")} ${horizonField(horizonMs)}s\n`,
     "ascii",
   );
 }
@@ -122,6 +135,7 @@ const nodeLoadHook: UiStartupLoadHook = (onLoad) => {
 const INERT: UiStartupProgress = {
   advance: (): void => undefined,
   announce: (): void => undefined,
+  upgrading: () => (): void => undefined,
   stop: (): void => undefined,
 };
 
@@ -148,18 +162,43 @@ interface Reporting {
   readonly registerLoadHook: UiStartupLoadHook;
 }
 
+// The upgrade itself must run whether or not somebody can watch it.
+function watched(
+  input: Reporting,
+  counter: Int32Array<SharedArrayBuffer>,
+): (() => void) | undefined {
+  const failed = (): void => {
+    input.recordFailure("write-failed");
+  };
+  try {
+    return watchDataUpgrade(
+      {
+        fd: input.fd,
+        counter,
+        before: `${input.launchId} `,
+        after: ` ${horizonField(UI_STARTUP_MAX_HORIZON_MS)}u\n`,
+        counterWidth: COUNTER_WIDTH,
+      },
+      failed,
+    );
+  } catch {
+    failed();
+    return undefined;
+  }
+}
+
 function reporting(input: Reporting): UiStartupProgress {
   const { recordFailure } = input;
   let open = true;
-  let counter = 0;
+  const counter = new Int32Array(new SharedArrayBuffer(4));
   let lastWriteAt = Number.NEGATIVE_INFINITY;
   // A record that cannot be written ends the report for this start: the same as no record.
   const write = (horizonMs: number): void => {
     if (!open) return;
-    counter += 1;
+    const token = Atomics.add(counter, 0, 1) + 1;
     lastWriteAt = input.now();
     try {
-      writeSync(input.fd, record(input.launchId, counter, horizonMs), 0, RECORD_BYTES, 0);
+      writeSync(input.fd, record(input.launchId, token, horizonMs), 0, RECORD_BYTES, 0);
     } catch {
       open = false;
       recordFailure("write-failed");
@@ -173,6 +212,11 @@ function reporting(input: Reporting): UiStartupProgress {
   return {
     advance,
     announce: write,
+    upgrading: (): (() => void) => {
+      if (!open) return (): void => undefined;
+      write(UI_STARTUP_MAX_HORIZON_MS);
+      return watched(input, counter) ?? ((): void => undefined);
+    },
     stop: (): void => {
       open = false;
       removeLoadHook();
@@ -214,6 +258,7 @@ function once(progress: UiStartupProgress): UiStartupProgress {
     announce: (horizonMs): void => {
       if (!stopped) progress.announce(horizonMs);
     },
+    upgrading: () => (stopped ? (): void => undefined : progress.upgrading()),
     stop: (): void => {
       if (stopped) return;
       stopped = true;
@@ -281,5 +326,6 @@ export function readUiStartupSign(
   return {
     token: match[2] ?? "",
     horizonMs: Math.min(UI_STARTUP_MAX_HORIZON_MS, Number(match[3])),
+    ...(match[4] === "u" ? { upgrading: true } : {}),
   };
 }

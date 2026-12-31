@@ -329,6 +329,36 @@ describe("keiko start waits on a UI process that shows life", () => {
     expect(result.endedAtSeconds).toBeLessThan(73);
   });
 
+  // A large history needed 32 s to upgrade: every start ended it, undid it and began it again.
+  it("lets an upgrade of stored data finish while it works, and says what happens", async () => {
+    const result = await start({
+      sign: (seconds) => ({
+        token: String(Math.floor(seconds)),
+        horizonMs: 120_000,
+        upgrading: true,
+      }),
+      healthyFromSeconds: 600,
+    });
+    expect(result.code).toBe(0);
+    expect(result.killed).toBe(false);
+    expect(result.out.split("bringing your saved data up to date")).toHaveLength(2);
+    expect(result.out).not.toContain("still starting");
+  });
+
+  it("ends an upgrade that stopped working", async () => {
+    const result = await start({
+      sign: (seconds) => ({
+        token: String(Math.floor(Math.min(seconds, 60))),
+        horizonMs: 120_000,
+        upgrading: true,
+      }),
+    });
+    expect(result.code).toBe(1);
+    expect(result.killed).toBe(true);
+    expect(result.endedAtSeconds).toBeGreaterThanOrEqual(180);
+    expect(result.endedAtSeconds).toBeLessThan(190);
+  });
+
   it("answers a UI that turns healthy inside an announced blocking step", async () => {
     const announced: UiStartupSign = { token: "1", horizonMs: 70_000 };
     const result = await start({ sign: () => announced, healthyFromSeconds: 45 });

@@ -1120,6 +1120,9 @@ const START_CEILING_MS = 15 * 60_000;
 const SILENT_START_MS = 5 * 60_000;
 const STILL_STARTING_NOTICE =
   "Keiko is still starting. Run `keiko status` with the same state folder to check readiness.\n";
+const DATA_UPGRADE_NOTICE =
+  "Keiko is bringing your saved data up to date. With a long history this can take several minutes. " +
+  "Your data is safe, and Keiko opens when it is done.\n";
 
 /**
  * Module loading and synchronous startup checks alternate. A cold machine that needed minutes
@@ -1132,6 +1135,7 @@ class StartWindow {
   private signs = 0;
   private unreadable = 0;
   private announced = false;
+  private upgradeAnnounced = false;
   private answered = false;
   private readonly ceiling: number;
   private readonly noticeAt: number;
@@ -1142,6 +1146,7 @@ class StartWindow {
     private deadline: number,
     private readonly read: ((recordFailure: () => void) => UiStartupSign | undefined) | undefined,
     private readonly onExtended: () => void,
+    private readonly onUpgrade: () => void,
     /** How long a process without any record is waited for; 0 keeps the window for it. */
     silentMs: number,
   ) {
@@ -1178,6 +1183,14 @@ class StartWindow {
     this.onExtended();
   }
 
+  private announceUpgrade(): void {
+    if (this.upgradeAnnounced) return;
+    this.upgradeAnnounced = true;
+    // This says why the start takes longer; the general notice would add nothing.
+    this.announced = true;
+    this.onUpgrade();
+  }
+
   /** The current deadline, after taking a new progress record into account. */
   public current(): number {
     if (this.read === undefined) return this.deadline;
@@ -1189,6 +1202,7 @@ class StartWindow {
     if (sign !== undefined && sign.token !== this.lastToken) {
       this.lastToken = sign.token;
       this.signs += 1;
+      if (sign.upgrading === true) this.announceUpgrade();
       const credit = Math.min(
         UI_STARTUP_MAX_HORIZON_MS,
         (this.signs - 1) * UI_STARTUP_PROGRESS_INTERVAL_MS,
@@ -1218,6 +1232,9 @@ function startWindow(
       : undefined,
     () => {
       io.out(STILL_STARTING_NOTICE);
+    },
+    () => {
+      io.out(DATA_UPGRADE_NOTICE);
     },
     silentMs,
   );

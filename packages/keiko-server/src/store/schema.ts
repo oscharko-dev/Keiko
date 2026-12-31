@@ -2,6 +2,7 @@
 // transactional. Each migration is a `.sql` string of one or more CREATE/ALTER statements; the
 // runner applies migrations whose 1-based index > current user_version.
 
+import { duringDataUpgrade } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { ensureChatCutAnswersTable } from "./chatCutAnswers.js";
 import { ASK_HUMAN_SCHEMA_SQL } from "../ask-human/schema.js";
 import { createHash } from "node:crypto";
@@ -4207,7 +4208,13 @@ export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): vo
             }
           },
         };
-  if (pending.length > 0) applyPending(db, pending, safeLog);
+  if (pending.length > 0) {
+    const upgrade = (): void => {
+      applyPending(db, pending, safeLog);
+    };
+    if (start > 0) duringDataUpgrade(upgrade);
+    else upgrade();
+  }
   ensureChatCutAnswersTable(db);
   if (start >= LEGACY_MANIFEST_BACKFILL_SCHEMA_VERSION) repairOrphanWorkspaceManifests(db, safeLog);
   // The open that migrates to the purge version scrubs the store files itself. Every later open
