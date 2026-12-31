@@ -2970,6 +2970,21 @@ describe("normal Chat write approval and durable outcome", () => {
     expect(ports.createsAnyway({ actionId: "a", argumentsDigest: "stale" } as never)).toBe(true);
   });
 
+  // Every request of a draft run asks again; reading a 1,200 item draft each time made the run
+  // quadratic.
+  it("reads the arguments of one action for distinctFrom only once", () => {
+    const f = fixture(false);
+    const writeExchange = vi.fn(() => ({ call: { arguments: { issueKey: "SYN-1" } } }));
+    const ports = createJiraChatTurnReviewPorts(
+      { deps: f.deps, message: { chatId: f.chatId } } as never,
+      { writeExchange } as never,
+    );
+    const action = { actionId: "a", argumentsDigest: "stale" } as never;
+
+    expect([ports.createsAnyway(action), ports.createsAnyway(action)]).toEqual([false, false]);
+    expect(writeExchange).toHaveBeenCalledOnce();
+  });
+
   it("shows the exact comment target and text in Ask for approval before the first native write", async () => {
     const f = fixture(true);
     const pending = send(f, "claim-exact-preview");
