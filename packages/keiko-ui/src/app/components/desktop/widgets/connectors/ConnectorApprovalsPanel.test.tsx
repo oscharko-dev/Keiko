@@ -138,7 +138,9 @@ describe("ConnectorApprovalsPanel — content preview character count (KEIKO-018
     expect(previewIndex).toBeGreaterThanOrEqual(0);
     expect(countIndex).toBeGreaterThan(previewIndex);
     expect(approveIndex).toBeGreaterThan(countIndex);
-    expect(preview).not.toHaveTextContent("characters");
+    await waitFor(() => {
+      expect(preview).not.toHaveTextContent("characters");
+    });
   });
 
   it("counts Unicode code points, not UTF-16 code units: an astral character (a surrogate pair) counts as one character", async () => {

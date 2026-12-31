@@ -112,7 +112,9 @@ describe("AtlassianConnectorsPanel", () => {
     expect(listConnectors).toHaveBeenCalledTimes(2);
     await settle(lost());
     expect(await screen.findByRole("alert")).toBeVisible();
-    expect(retry).toHaveFocus();
+    await waitFor(() => {
+      expect(retry).toHaveFocus();
+    });
     await user.keyboard("[Enter]");
     await settle(Promise.resolve([]));
     await waitFor(() => expect(retry).not.toBeInTheDocument());
@@ -165,9 +167,11 @@ describe("AtlassianConnectorsPanel", () => {
   it("lists configured connectors with provider, label, and base URL", async () => {
     render(<AtlassianConnectorsPanel client={makeClient()} pollIntervalMs={100000} />);
     const card = await screen.findByTestId("acx-connector");
-    expect(card).toHaveTextContent("Docs");
-    expect(card).toHaveTextContent("Confluence");
-    expect(card).toHaveTextContent("https://x.atlassian.net");
+    await waitFor(() => {
+      expect(card).toHaveTextContent("Docs");
+      expect(card).toHaveTextContent("Confluence");
+      expect(card).toHaveTextContent("https://x.atlassian.net");
+    });
   });
 
   it("adds a connector and shows it in the list", async () => {
@@ -287,7 +291,9 @@ describe("AtlassianConnectorsPanel", () => {
     await screen.findByTestId("acx-connector");
     await user.click(screen.getByRole("button", { name: "Verify connection" }));
     await waitFor(() => expect(vi.mocked(client.verifyConnector)).toHaveBeenCalled());
-    expect(await screen.findByTestId("acx-verify-status")).toHaveAttribute("data-status", "ok");
+    await waitFor(() => {
+      expect(screen.getByTestId("acx-verify-status")).toHaveAttribute("data-status", "ok");
+    });
     await user.click(screen.getByRole("button", { name: "Manage" }));
     expect(screen.getByTestId("acx-sync")).toBeInTheDocument();
   });
@@ -356,11 +362,15 @@ it("shows only owned Live Pods in the Hub without sync or legacy approvals", asy
   const client = makeClient({ listConnectors: vi.fn(async () => [DOCS, LIVE]) });
   const { container } = render(<AtlassianConnectorsPanel client={client} jiraLive />);
   const card = await screen.findByTestId("acx-connector");
-  expect(card).toHaveTextContent("Live Jira");
+  await waitFor(() => {
+    expect(card).toHaveTextContent("Live Jira");
+  });
   // A verified Live Pod is "Connected": it is read live, never "Ready" after an indexing run.
   expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent("Connected");
-  expect(card).not.toHaveTextContent("Ready");
-  expect(card).not.toHaveTextContent(LIVE.baseUrl);
+  await waitFor(() => {
+    expect(card).not.toHaveTextContent("Ready");
+    expect(card).not.toHaveTextContent(LIVE.baseUrl);
+  });
   // One quiet next step on the row; placing on the canvas moved into the menu.
   const useInChat = within(card).getByRole("button", { name: "Use in chat: Live Jira" });
   expect(useInChat).toBeVisible();

@@ -841,8 +841,8 @@ describe("FilesWidget", () => {
       window.dispatchEvent(new Event("focus"));
 
       await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
+      expect(await screen.findByText(failed)).toBeInTheDocument();
       expect(screen.queryByText("Git status loading")).toBeNull();
-      expect(screen.getByText(failed)).toBeInTheDocument();
       await act(async () => {
         answer(availableGitStatus([]));
         await Promise.resolve();

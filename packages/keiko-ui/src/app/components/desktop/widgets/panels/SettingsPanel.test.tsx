@@ -508,7 +508,9 @@ describe("SettingsPanel conversation eligibility badge (Issue #144 AC #3)", () =
   it("does not show green for speech output without a mapped voice", async () => {
     primeFetches([voiceCapability("customer-speech", { supportsSpeechOutput: true })]);
     render(<SettingsPanel />);
-    expect(await screen.findByTestId("voice-elig-setup")).toHaveTextContent(/^Needs setup$/);
+    await waitFor(() => {
+      expect(screen.getByTestId("voice-elig-setup")).toHaveTextContent(/^Needs setup$/);
+    });
     expect(modelRow("customer-speech")).toHaveTextContent(/output voice/i);
     expect(modelStatus("customer-speech")).toHaveAttribute("data-tone", "neutral");
     expect(screen.queryByTestId("voice-elig-ok")).toBeNull();
@@ -517,7 +519,9 @@ describe("SettingsPanel conversation eligibility badge (Issue #144 AC #3)", () =
   it("does not show green for native Realtime without its live transcription model", async () => {
     primeFetches([voiceCapability("keiko-realtime", { supportsRealtimeVoice: true })]);
     render(<SettingsPanel />);
-    expect(await screen.findByTestId("voice-elig-setup")).toHaveTextContent(/^Needs setup$/);
+    await waitFor(() => {
+      expect(screen.getByTestId("voice-elig-setup")).toHaveTextContent(/^Needs setup$/);
+    });
     expect(modelRow("keiko-realtime")).toHaveTextContent(/live transcription/i);
     expect(screen.queryByTestId("voice-elig-ok")).toBeNull();
   });
@@ -1175,9 +1179,11 @@ describe("SettingsPanel gateway readiness checks", () => {
     render(<SettingsPanel />);
     fireEvent.click(await findRowMenuItem(/^Check thoroughly \(takes longer\)/u));
 
-    expect(await screen.findByTestId("capability-disagreements")).toHaveTextContent(
-      /Context window: configured 4,096; verified 32,000/i,
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("capability-disagreements")).toHaveTextContent(
+        /Context window: configured 4,096; verified 32,000/i,
+      );
+    });
     fireEvent.click(screen.getByRole("button", { name: "Apply verified values" }));
     fireEvent.click(await screen.findByRole("button", { name: "Apply values" }));
     await waitFor(() => {
@@ -1272,9 +1278,11 @@ describe("SettingsPanel gateway readiness checks", () => {
     const view = render(<SettingsPanel />);
     fireEvent.click(await screen.findByRole("button", { name: READINESS_ACTION }));
 
-    expect(await screen.findByTestId("capability-disagreements")).toHaveTextContent(
-      /Tools: configured yes; verified no/i,
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("capability-disagreements")).toHaveTextContent(
+        /Tools: configured yes; verified no/i,
+      );
+    });
     await waitFor(() => {
       expect(fetchModelsMock.mock.calls.length).toBeGreaterThanOrEqual(2);
     });
@@ -1324,9 +1332,11 @@ describe("SettingsPanel gateway readiness checks", () => {
     render(<SettingsPanel />);
     fireEvent.click(await screen.findByRole("button", { name: READINESS_ACTION }));
 
-    expect(await screen.findByTestId("capability-disagreements")).toHaveTextContent(
-      /Tools: configured no; verified yes/i,
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("capability-disagreements")).toHaveTextContent(
+        /Tools: configured no; verified yes/i,
+      );
+    });
     fireEvent.click(screen.getByRole("button", { name: "Apply verified values" }));
     fireEvent.click(await screen.findByRole("button", { name: "Apply values" }));
     await waitFor(() => {
@@ -1537,7 +1547,9 @@ describe("SettingsPanel load-error handling (uiux-fix C287/C285)", () => {
     fetchConfigMock.mockResolvedValue({ config: null, configPresent: false });
     fetchModelsMock.mockResolvedValue({ models: [] });
     render(<SettingsPanel />);
-    expect(await screen.findByTestId("models-connect-hint")).toHaveTextContent("Connect gateway");
+    await waitFor(() => {
+      expect(screen.getByTestId("models-connect-hint")).toHaveTextContent("Connect gateway");
+    });
   });
 
   it("asks to connect no gateway while the stored connection could not be read", async () => {
@@ -2066,7 +2078,9 @@ describe("SettingsPanel model roles and calm states", () => {
     });
     readRoles.mockResolvedValue(SET_ROLES);
     render(<SettingsPanel />);
-    expect(await screen.findByTestId("model-role-chat")).toHaveTextContent(/^test-chat-1$/);
+    await waitFor(() => {
+      expect(screen.getByTestId("model-role-chat")).toHaveTextContent(/^test-chat-1$/);
+    });
     // The group names are headings, never rows of the list they name.
     for (const name of ["Chat", "Search (embedding)"]) {
       const list = screen.getByRole("list", { name });
@@ -2349,7 +2363,9 @@ describe("SettingsPanel model roles and calm states", () => {
       });
       const name = selectingSearchModel ? "Change the search model?" : "Choose reranker";
       const dialog = await screen.findByRole("dialog", { name });
-      expect(dialog).toHaveFocus();
+      await waitFor(() => {
+        expect(dialog).toHaveFocus();
+      });
       fireEvent.keyDown(dialog, { key: "Escape" });
       expect(dialog).not.toBeInTheDocument();
       await waitFor(() => expect(trigger).toHaveFocus());

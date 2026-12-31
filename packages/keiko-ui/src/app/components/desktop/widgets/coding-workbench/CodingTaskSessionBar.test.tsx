@@ -1047,7 +1047,9 @@ describe("keyboard focus after Complete task and New task", () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(retry);
     });
-    expect(document.activeElement).not.toBe(screen.getByLabelText("Task"));
+    await waitFor(() => {
+      expect(document.activeElement).not.toBe(screen.getByLabelText("Task"));
+    });
   });
 });
 

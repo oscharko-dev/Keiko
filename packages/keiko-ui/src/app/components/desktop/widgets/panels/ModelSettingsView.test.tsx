@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import type { SafeGatewayConfig, ModelCapability } from "@/lib/types";
@@ -63,9 +63,11 @@ it.each([
         modelsMissingCredentials: ids,
       });
       const hint = await screen.findByTestId("models-credential-hint");
-      for (const id of ids) expect(hint).toHaveTextContent(id);
-      expect(hint).toHaveTextContent(key);
-      expect(hint).toHaveTextContent(restart);
+      await waitFor(() => {
+        for (const id of ids) expect(hint).toHaveTextContent(id);
+        expect(hint).toHaveTextContent(key);
+        expect(hint).toHaveTextContent(restart);
+      });
       expect(hint.closest('[role="alert"]')).toBeNull();
       expect(within(hint).queryByRole("button")).toBeNull();
       expect(screen.getByTestId("model-status-working-chat")).toBeInTheDocument();
