@@ -222,9 +222,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
       );
       const card = await screen.findByTestId("acx-connector");
       expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent(label);
-      await waitFor(() => {
-        expect(card).not.toHaveTextContent(connector.baseUrl);
-      });
+      expect(card).not.toHaveTextContent(connector.baseUrl);
       // The repair is the row's one next step; Use in chat waits until the Pod is connected.
       expect(within(card).getByRole("button", { name: `${repair}: Lab Jira` })).toBeVisible();
       expect(within(card).queryByRole("button", { name: /Use in chat/u })).toBeNull();
