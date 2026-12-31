@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -214,6 +214,23 @@ describe("CI test escape report and green receipts", () => {
     mockGitHub();
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     expect(runReportEscapes(["node", "script", directory], env)).toBe(0);
+  });
+
+  it("accepts an inventory folder in a RUNNER_TEMP outside the home and temporary folders", () => {
+    const env = fixture();
+    mockGitHub();
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    // A self-hosted runner may keep its scratch folder elsewhere: move home and tmp away from it.
+    const elsewhere = join(directory, "elsewhere");
+    mkdirSync(elsewhere);
+    for (const name of ["HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP"]) {
+      vi.stubEnv(name, elsewhere);
+    }
+    const io = { error: vi.fn() };
+    const inventory = ["node", "script", directory];
+    expect(runReportEscapes(inventory, { ...env, RUNNER_TEMP: "" }, io)).toBe(1);
+    expect(runReportEscapes(inventory, { ...env, RUNNER_TEMP: dirname(directory) }, io)).toBe(0);
+    vi.unstubAllEnvs();
   });
 
   it("writes a receipt after all full-control inventories are green", () => {

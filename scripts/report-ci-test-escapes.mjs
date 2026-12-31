@@ -8,12 +8,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
-import { permittedDirectoryPath } from "./lib/json-argument.mjs";
+import { permittedDirectoryPath, permittedRoots } from "./lib/json-argument.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
 const SKIP_ARTIFACT = "ci-skipped-tests-v1";
@@ -333,9 +333,16 @@ export function reportEscapes(directory, env) {
   return escapes.length > 0 || unread > 0 || count !== expected ? 1 : 0;
 }
 
+// A self-hosted runner may keep `RUNNER_TEMP` outside the home and temporary folders.
+function inventoryRoots(env) {
+  const folders = [process.cwd(), homedir(), tmpdir(), env.RUNNER_TEMP];
+  return permittedRoots(folders.filter((folder) => folder !== undefined && folder !== ""));
+}
+
 /**
  * The command-line entry: the failure-inventory folder is untrusted input and must be a folder in
- * the working directory, the home folder or the temporary folder (SonarCloud jssecurity:S8707).
+ * the working directory, the home folder, the temporary folder or the runner's temporary folder
+ * (SonarCloud jssecurity:S8707).
  */
 export function runReportEscapes(argv, env, io = console) {
   const argument = argv[2];
@@ -345,7 +352,7 @@ export function runReportEscapes(argv, env, io = console) {
   }
   let directory;
   try {
-    directory = permittedDirectoryPath(argument);
+    directory = permittedDirectoryPath(argument, inventoryRoots(env));
   } catch (error) {
     io.error(
       `report-ci-test-escapes: FAIL cannot read the failure inventory folder (${error.code ?? "error"})`,
@@ -354,7 +361,7 @@ export function runReportEscapes(argv, env, io = console) {
   }
   if (directory === undefined) {
     io.error(
-      "report-ci-test-escapes: FAIL the failure inventory must be a folder in the working directory, the home folder or the temporary folder",
+      "report-ci-test-escapes: FAIL the failure inventory must be a folder in the working directory, the home folder or a temporary folder",
     );
     return 1;
   }
