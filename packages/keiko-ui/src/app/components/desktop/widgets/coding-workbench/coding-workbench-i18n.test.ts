@@ -994,8 +994,11 @@ describe("Coding Workbench native profile copy", () => {
 
   // FU-1222-04.23: the control says "anhalten", so every other German text does too.
   it("names stopping with the verb of its control", () => {
-    const stoppen = Object.entries(DE_CODING_WORKBENCH_MESSAGES).filter(([, text]) =>
-      /stopp/iu.test(text),
+    const memoryNotes = Object.entries(OPTIONAL_WIDGET_DE_MESSAGES).filter(([key]) =>
+      key.startsWith("memory.liveCodingSession"),
+    );
+    const stoppen = [...Object.entries(DE_CODING_WORKBENCH_MESSAGES), ...memoryNotes].filter(
+      ([, text]) => /stopp/iu.test(text),
     );
     expect(stoppen.map(([key]) => key)).toEqual([]);
   });

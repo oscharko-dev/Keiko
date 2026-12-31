@@ -6263,13 +6263,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.removedBody":
     "Die Erinnerung ist gelöscht. Kein neuer Chat und keine neue Aufgabe nutzt sie.",
   "memory.liveCodingSessionKeeps":
-    "Eine laufende Coding-Aufgabe hat diese Erinnerung schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
+    "Eine laufende Coding-Aufgabe hat diese Erinnerung schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench anhalten.",
   "memory.liveCodingSessionKeepsMany":
-    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
+    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench anhalten.",
   "memory.liveCodingSessionMayKeep":
-    "Falls eine laufende Coding-Aufgabe diese Erinnerung schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
+    "Falls eine laufende Coding-Aufgabe diese Erinnerung schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench anhalten.",
   "memory.liveCodingSessionMayKeepMany":
-    "Falls eine laufende Coding-Aufgabe einige dieser Erinnerungen schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
+    "Falls eine laufende Coding-Aufgabe einige dieser Erinnerungen schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench anhalten.",
   "memoria.notFoundTitle": "Erinnerung nicht gefunden",
   "memoria.notFoundBody":
     "Diese Erinnerung wurde möglicherweise gelöscht. Öffne stattdessen eine Erinnerung aus der Liste.",
