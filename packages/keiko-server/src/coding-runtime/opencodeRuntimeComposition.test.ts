@@ -1763,6 +1763,18 @@ function stateDirectoryOf(control: StartBridgeControl | undefined): string {
   return control?.stateDirectory ?? "state";
 }
 
+function stateBaseOf(
+  control: StartBridgeControl | undefined,
+  root: string,
+  stateBaseRoot: string,
+): Pick<OpenCodeRuntimeCompositionInput, "stateBaseRoot" | "chooseStateBase"> {
+  if (control?.chooseStateBase === undefined) return { stateBaseRoot };
+  return {
+    stateBaseRoot: join(root, "unused"),
+    chooseStateBase: (): Promise<string> => Promise.resolve(stateBaseRoot),
+  };
+}
+
 async function startBridgeFixture(
   facade: CodingToolFacade,
   toolBridge: { readonly requestDeadlineMs: number; readonly maxInFlight: number } = {
@@ -2067,12 +2079,7 @@ async function startBridgeFixture(
       resourceRoot,
       target: portable.verification.summary.platformTarget,
     },
-    ...(control?.chooseStateBase === undefined
-      ? { stateBaseRoot }
-      : {
-          stateBaseRoot: join(root, "unused"),
-          chooseStateBase: (): Promise<string> => Promise.resolve(stateBaseRoot),
-        }),
+    ...stateBaseOf(control, root, stateBaseRoot),
     contextGeometry: fixtureContextGeometry(control),
     capabilities: {
       modelGatewayCapability: MODEL_CAPABILITY,
