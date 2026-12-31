@@ -7238,16 +7238,16 @@ describe("asynchronous portable launch attestation", () => {
       });
       return { manager, request };
     });
-    const startAll = (): CodingRuntimeStartResult[] =>
-      starts.map(({ manager, request }) => manager.start(request));
-    const results = startAll();
+    const startAll = (): Promise<CodingRuntimeStartResult[]> =>
+      Promise.all(starts.map(({ manager, request }) => Promise.resolve(manager.start(request))));
+    const results = await startAll();
     const stops = starts.map(({ manager, request }) => manager.stop(request.runId));
     for (const stopped of await Promise.all(stops)) expect(stopped).toMatchObject({ ok: true });
     for (const result of results) expect(result).toMatchObject({ ok: true });
     expect(harness.children).toHaveLength(starts.length);
 
     writeFileSync(join(portable.resourceRoot, portable.verification.licenseEvidencePath), "drift");
-    for (const result of startAll()) {
+    for (const result of await startAll()) {
       expect(result).toMatchObject({ ok: false, failureCode: "archive-digest-mismatch" });
     }
     expect(harness.children).toHaveLength(starts.length);
