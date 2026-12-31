@@ -266,6 +266,11 @@ test("says at once that Keiko keeps trying while the gateway is overloaded @smok
     timeout: 20_000,
   });
   await expect(notice).toBeHidden();
+  // The two busy answers count against the model. Only a finished answer clears them, and the next
+  // spec shares this server and its breaker.
+  await expect(chat.getByRole("button", { name: "Cancel response" })).toBeHidden({
+    timeout: 20_000,
+  });
 });
 
 // The Coding Workbench composer carries the same quiet gauge right of its model chip, grey at rest,
