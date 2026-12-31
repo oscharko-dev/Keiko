@@ -97,7 +97,7 @@ it("asks to check tools again when a previous proof no longer grants tool access
 });
 
 // FU-1218-07.10: one announcement region serves the whole list, not one per chat row.
-it("announces a copied report through one live region for the list", () => {
+it("keeps one live region for the whole model list", () => {
   renderModels([model({ id: "first-chat" }), model({ id: "second-chat" })], null);
   expect(screen.getByTestId("model-status-second-chat")).toBeInTheDocument();
   expect(document.querySelectorAll("output.visually-hidden[aria-live]")).toHaveLength(1);
