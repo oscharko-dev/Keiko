@@ -590,39 +590,51 @@ function emitAuthorizationAuditIfPossible(
   }
 }
 
+type SingleCitationSelection =
+  | { readonly kind: "single"; readonly citation: StoredPdfCitationPreviewCitation }
+  | {
+      readonly kind: "refused";
+      readonly failure: RejectedPreviewOutcome;
+      readonly audited: readonly StoredPdfCitationPreviewCitation[];
+    };
+
+function refusedSelection(
+  failure: RejectedPreviewOutcome,
+  audited: readonly StoredPdfCitationPreviewCitation[] = [],
+): SingleCitationSelection {
+  return { kind: "refused", failure, audited };
+}
+
+// Authorization and the later access check select the same single stored citation.
+function selectSingleCitation(
+  deps: UiHandlerDeps,
+  input: PdfCitationPreviewSelection,
+): SingleCitationSelection {
+  const loaded = loadMessageContext(deps, input.chatId, input.assistantMessageId);
+  if ("kind" in loaded) return refusedSelection(loaded);
+  if (loaded.citations === undefined) return refusedSelection(reject("preview-metadata-missing"));
+  const selected = selectedCitations(loaded.citations, input.marker, input.stableId);
+  if (selected.kind !== "selected") return refusedSelection(selected, selected.citations);
+  const [citation] = selected.citations;
+  if (selected.citations.length !== 1 || citation === undefined) {
+    const display = citation === undefined ? undefined : citationDisplay(citation);
+    const failure = reject("citation-not-found", display, selected.citations);
+    return refusedSelection(failure, selected.citations);
+  }
+  return { kind: "single", citation };
+}
+
 export function authorizePdfCitationPreview(
   deps: UiHandlerDeps,
   input: PdfCitationPreviewSelection,
   correlationId?: string,
 ): PdfCitationPreviewAuthorizationResult {
-  const loaded = loadMessageContext(deps, input.chatId, input.assistantMessageId);
-  if ("kind" in loaded) {
-    return loaded;
+  const selection = selectSingleCitation(deps, input);
+  if (selection.kind === "refused") {
+    emitAuthorizationAuditIfPossible(deps, selection.audited, selection.failure);
+    return selection.failure;
   }
-  if (loaded.citations === undefined) {
-    return reject("preview-metadata-missing");
-  }
-  const selected = selectedCitations(loaded.citations, input.marker, input.stableId);
-  if (selected.kind !== "selected") {
-    if (selected.citations !== undefined && selected.citations.length > 0) {
-      emitAuthorizationAuditIfPossible(deps, selected.citations, selected);
-    }
-    return selected;
-  }
-  if (selected.citations.length !== 1) {
-    const failure = reject(
-      "citation-not-found",
-      selected.citations[0] === undefined ? undefined : citationDisplay(selected.citations[0]),
-      selected.citations,
-    );
-    emitAuthorizationAuditIfPossible(deps, selected.citations, failure);
-    return failure;
-  }
-  const citation = selected.citations[0];
-  if (citation === undefined) {
-    const failure = reject("citation-not-found");
-    return failure;
-  }
+  const { citation } = selection;
   const session = openStoreForDeps(deps);
   try {
     const outcome = evaluateStoredCitation(session.store, citation, correlationId);
@@ -644,28 +656,9 @@ export function verifyPdfCitationPreviewDocumentAccess(
   input: PdfCitationPreviewSelection,
   expected: PdfCitationPreviewAuthority,
 ): PdfCitationPreviewDocumentAccessResult {
-  const loaded = loadMessageContext(deps, input.chatId, input.assistantMessageId);
-  if ("kind" in loaded) {
-    return loaded;
-  }
-  if (loaded.citations === undefined) {
-    return reject("preview-metadata-missing");
-  }
-  const selected = selectedCitations(loaded.citations, input.marker, input.stableId);
-  if (selected.kind !== "selected") {
-    return selected;
-  }
-  if (selected.citations.length !== 1) {
-    return reject(
-      "citation-not-found",
-      selected.citations[0] === undefined ? undefined : citationDisplay(selected.citations[0]),
-      selected.citations,
-    );
-  }
-  const citation = selected.citations[0];
-  if (citation === undefined) {
-    return reject("citation-not-found");
-  }
+  const selection = selectSingleCitation(deps, input);
+  if (selection.kind === "refused") return selection.failure;
+  const { citation } = selection;
   const selectedAuthority: PdfCitationPreviewAuthority = { citation };
   if (!sameCitationAuthority(selectedAuthority, expected)) {
     return reject("lineage-mismatch", citationDisplay(citation), [citation]);
