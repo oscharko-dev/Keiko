@@ -3684,7 +3684,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["request"],
+        values: ["request", "review"],
       },
       saveOperation: {
         type: "string",
@@ -6596,6 +6596,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
       unreadableSigns: {
         type: "integer",
         dataClass: "count",
+        required: false,
+      },
+      dataUpgrade: {
+        type: "boolean",
+        dataClass: "closed-enum",
         required: false,
       },
       launchBound: {

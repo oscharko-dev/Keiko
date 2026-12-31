@@ -56739,6 +56739,12 @@
           "analyzerProjection": "process-lifecycle",
           "safeContextFields": [
             {
+              "name": "dataUpgrade",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "healthRetries",
               "type": "integer",
               "dataClass": "count",
