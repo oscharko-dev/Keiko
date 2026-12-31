@@ -98,11 +98,13 @@
 .wf-head button.ghost {
   cursor: pointer;
 }
-.wf-head button.ghost:hover {
+.wf-head button.ghost:hover,
+.wf-btn.ghost.is-hover {
   background: var(--button-ghost-surface-hover);
   color: var(--fg);
 }
-.wf-head button.ghost:focus-visible {
+.wf-head button.ghost:focus-visible,
+.wf-btn.ghost.is-focus {
   outline: var(--focus-width) solid var(--focus-ring);
   outline-offset: 2px;
 }
