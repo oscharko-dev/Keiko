@@ -146,6 +146,23 @@ describe("DamagedDataNotice", () => {
     expect(screen.getByRole("region")).not.toHaveTextContent(EARLY.path);
   });
 
+  it("looks again with the health of Keiko, and reports one lost connection once", async () => {
+    vi.useFakeTimers();
+    request.mockImplementation(() => answer([{ store: "files" }]));
+    show();
+    await vi.waitFor(() => expect(failures()).toHaveLength(1));
+    const reads = request.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(HEALTH_POLL_INTERVAL_MS));
+    await vi.waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(reads));
+    request.mockImplementation(() => answer([LATE]));
+    await act(() => vi.advanceTimersByTimeAsync(HEALTH_POLL_INTERVAL_MS));
+    await vi.waitFor(() =>
+      expect(screen.getByRole("region", { name: /chats and projects/u })).toBeVisible(),
+    );
+    expect(failures()).toHaveLength(1);
+  });
+
+  // Last: the refused browser leaves a session repair running, whose reads would join the next case.
   it("stays silent in a browser that is not connected yet", async () => {
     request.mockImplementation(() =>
       Promise.resolve(
@@ -162,19 +179,5 @@ describe("DamagedDataNotice", () => {
     await act(() => Promise.resolve());
     expect(container).toBeEmptyDOMElement();
     expect(failures()).toHaveLength(0);
-  });
-
-  it("looks again with the health of Keiko, and reports one lost connection once", async () => {
-    vi.useFakeTimers();
-    request.mockImplementation(() => answer([{ store: "files" }]));
-    show();
-    await vi.waitFor(() => expect(failures()).toHaveLength(1));
-    await act(() => vi.advanceTimersByTimeAsync(HEALTH_POLL_INTERVAL_MS));
-    request.mockImplementation(() => answer([LATE]));
-    await act(() => vi.advanceTimersByTimeAsync(HEALTH_POLL_INTERVAL_MS));
-    await vi.waitFor(() =>
-      expect(screen.getByRole("region", { name: /chats and projects/u })).toBeVisible(),
-    );
-    expect(failures()).toHaveLength(1);
   });
 });
