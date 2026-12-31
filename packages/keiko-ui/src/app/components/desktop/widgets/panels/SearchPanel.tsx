@@ -55,7 +55,7 @@ import {
   type RootAwareSearchResult,
   type SearchResultGroup,
 } from "./SearchResultList";
-import { WORKSPACE_SEARCH_FOCUS_EVENT } from "./searchPanelEvents";
+import { onWorkspaceSearchFocusRequest, takeWorkspaceSearchFocus } from "./searchPanelEvents";
 import { useLocale, type Locale } from "@/lib/i18n";
 import validation from "./search-validation-i18n.messages.json";
 import styles from "./SearchPanel.module.css";
@@ -939,11 +939,12 @@ function useReplaceOperationRefs(
 }
 
 function useSearchFocus(queryInputRef: RefObject<HTMLInputElement | null>): void {
-  useEffect(() => {
-    const focusSearch = (): void => queryInputRef.current?.focus();
-    window.addEventListener(WORKSPACE_SEARCH_FOCUS_EVENT, focusSearch);
-    return () => window.removeEventListener(WORKSPACE_SEARCH_FOCUS_EVENT, focusSearch);
-  }, [queryInputRef]);
+  useEffect(
+    () => onWorkspaceSearchFocusRequest(() => takeWorkspaceSearchFocus(queryInputRef.current)),
+    [queryInputRef],
+  );
+  // After every drawing: the field appears, or becomes usable, in one the request came before.
+  useEffect(() => takeWorkspaceSearchFocus(queryInputRef.current));
 }
 
 async function fetchSearchAggregate(

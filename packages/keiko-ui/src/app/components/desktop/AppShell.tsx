@@ -131,7 +131,7 @@ import type { WorkspaceUiAction, WorkspaceUndoStackApi } from "@oscharko-dev/kei
 import { resolveWorkspaceFileIdentifier } from "@oscharko-dev/keiko-contracts/runtime/editor-workspace-path";
 import { applyShellUndoAction, shellPanelIsOpen } from "./shell-undo-bindings";
 import type { ShellShortcutState } from "./shellShortcutState";
-import { WORKSPACE_SEARCH_FOCUS_EVENT } from "./widgets/panels/searchPanelEvents";
+import { requestWorkspaceSearchFocus } from "./widgets/panels/searchPanelEvents";
 import { EditorPaletteHostRegistryProvider } from "./EditorPaletteHostRegistryContext";
 import { EditorShellActionsProvider } from "./EditorShellActionsContext";
 import { WorkspaceReplaceBufferProvider } from "./WorkspaceReplaceBufferContext";
@@ -464,10 +464,6 @@ function railOpenCounts(
   return { chat: { open: chat, limit }, coding: { open: coding, limit } };
 }
 
-function dispatchWorkspaceSearchFocus(): void {
-  window.requestAnimationFrame(() => window.dispatchEvent(new Event(WORKSPACE_SEARCH_FOCUS_EVENT)));
-}
-
 function nonEmptyRoot(value: AppWindow["cfg"][string] | string | null): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
@@ -526,7 +522,7 @@ export function openOrFocusSearchWindow(
   // clears a stale persisted root, so an unowned or ambiguous Search fails visibly before routing.
   // It answers null when the window limit refused the window: nothing opened, nothing to focus.
   const id = api.add("search", { root });
-  if (id !== null) dispatchWorkspaceSearchFocus();
+  if (id !== null) requestWorkspaceSearchFocus();
   return id;
 }
 

@@ -277,6 +277,37 @@ test("workspace search panel opens a result at its reported start line", async (
   expect(pageErrors).toEqual([]);
 });
 
+test("the first search from inside the editor takes the typed words, not the document", async ({
+  page,
+  request,
+}) => {
+  const root = createWorkspace("search-focus");
+  await ensureProject(request, root);
+  await seedWindows(page, [
+    {
+      id: "editor-2090-focus",
+      type: "editor",
+      x: 24,
+      y: 24,
+      w: 760,
+      h: 620,
+      z: 10,
+      cfg: { root, file: "src/search-target.ts", openFiles: ["src/search-target.ts"] },
+      max: false,
+    },
+  ]);
+  await page.goto("/");
+  const pane = firstPane(await openEditorWorkspace(page));
+  await pane.locator(".monaco-editor .view-line").first().click();
+  const searchbox = page.getByRole("searchbox", { name: "Search files and symbols" });
+  await page.keyboard.press(`${SHELL_CHORD_MODIFIER}+Shift+KeyF`);
+  // The panel is loaded for the first time here, which is when the words went into the document.
+  await expect(searchbox).toBeFocused();
+  await page.keyboard.type("workspaceSearchNeedle");
+  await expect(searchbox).toHaveValue("workspaceSearchNeedle");
+  await expect(pane.locator(".ed-tab")).not.toHaveAttribute("data-dirty", "true");
+});
+
 test("replace preview applies closed files and dirty open buffers only after confirmation", async ({
   page,
   request,
