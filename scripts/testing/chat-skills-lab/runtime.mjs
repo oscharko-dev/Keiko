@@ -514,7 +514,12 @@ async function activateModelOrClose(bff, close) {
   try {
     await activateModel(bff);
   } catch (error) {
-    await close();
+    const [cleanup] = await Promise.allSettled([close()]);
+    if (cleanup.status === "rejected") {
+      throw new AggregateError([error, cleanup.reason], "model-activation-and-cleanup-failed", {
+        cause: error,
+      });
+    }
     throw error;
   }
 }
