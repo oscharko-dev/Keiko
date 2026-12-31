@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { useTranslate } from "@/lib/i18n";
 import { StagePlaceholder } from "./StagePlaceholder";
 import type { WindowStage } from "../hooks/useWindowStageEvidence";
+import type { AppWindow } from "../windows/types";
 
 // Named, not just styled. A window body chunk and the chat bind that follows it both render a
 // "Loading…" placeholder, and while they were indistinguishable a stalled chunk, a stalled bind and a
@@ -49,6 +50,43 @@ export function createWindowChunkFallback(
     );
   }
   return WindowChunkFallback;
+}
+
+/**
+ * Stands in for the window frame when its chunk is gone, most often because Keiko was updated while
+ * the page was open. Every window needs the frame, so each one says so in its own place; the rail,
+ * the header and the arrangement stay, and the reload brings the windows back. It must not load
+ * anything itself: the rest of the old build is gone as well.
+ */
+export function MissingWindow({
+  win,
+  reload = reloadKeiko,
+}: {
+  readonly win: Pick<AppWindow, "id" | "x" | "y" | "w" | "h" | "z">;
+  readonly reload?: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <section
+      className="window lk-empty"
+      role="alert"
+      data-window-id={win.id}
+      data-window-chunk="missing"
+      style={{
+        width: win.w,
+        height: win.h,
+        zIndex: win.z,
+        transform: `translate3d(${String(win.x)}px, ${String(win.y)}px, 0)`,
+      }}
+    >
+      <p className="lk-empty-title">{t("window.error.chunkTitle")}</p>
+      <p className="lk-empty-body">{t("window.error.chunkBody")}</p>
+      <button type="button" className="lk-btn" onClick={reload}>
+        {t("shell.error.reload")}
+      </button>
+      <LazySupportReportButton />
+    </section>
+  );
 }
 
 function reloadKeiko(): void {

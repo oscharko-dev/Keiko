@@ -6,12 +6,16 @@
 // in-product affordance to undo it. A blank page cannot be recovered from; this surface can: it
 // names what happened and offers the reset for the persisted setting that causes it.
 //
+// A part of Keiko that could not be loaded is no such setting: the page outlived an update and the
+// server no longer has the part. That failure is named as what it is and offers the reload alone,
+// like the boundary of a single window (WindowBodyBoundary, #4103 F1).
+//
 // Mirrors WindowBodyBoundary (the repo's per-window boundary): class component,
 // getDerivedStateFromError, a fallback with zero heavy dependencies. It renders inside I18nProvider
 // but above the shell, so every string still goes through the i18n API.
 
 import { LazySupportReportButton } from "./LazySupportReportButton";
-import { clientErrorEvidence } from "@/lib/client-error-evidence";
+import { clientErrorEvidence, isChunkLoadFailure } from "@/lib/client-error-evidence";
 import { Component, type ReactNode } from "react";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import { resetPersistedShortcutOverrides } from "./shellRecovery";
@@ -34,6 +38,7 @@ type RecoveryState = "idle" | "running" | "failed";
 
 interface AppShellBoundaryState {
   readonly failed: boolean;
+  readonly partMissing?: boolean | undefined;
   readonly correlationId?: string | undefined;
   readonly recovery: RecoveryState;
 }
@@ -41,8 +46,8 @@ interface AppShellBoundaryState {
 class InnerAppShellBoundary extends Component<InnerAppShellBoundaryProps, AppShellBoundaryState> {
   public override state: AppShellBoundaryState = { failed: false, recovery: "idle" };
 
-  public static getDerivedStateFromError(): AppShellBoundaryState {
-    return { failed: true, recovery: "idle" };
+  public static getDerivedStateFromError(error: unknown): AppShellBoundaryState {
+    return { failed: true, partMissing: isChunkLoadFailure(error), recovery: "idle" };
   }
 
   public override componentDidCatch(error: Error): void {
@@ -54,7 +59,7 @@ class InnerAppShellBoundary extends Component<InnerAppShellBoundaryProps, AppShe
       correlationId,
       kind: "boundary",
       renderFailure: "shell",
-      errorKind: "internal",
+      errorKind: isChunkLoadFailure(error) ? "unavailable" : "internal",
       errorEvidence: clientErrorEvidence(error),
     });
   }
@@ -74,30 +79,55 @@ class InnerAppShellBoundary extends Component<InnerAppShellBoundaryProps, AppShe
 
   public override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
-    const t = this.props.t;
     return (
       <div className={styles.surface} data-app-shell-crashed="true">
-        <div className={styles.panel} role="alert">
-          <p className={styles.title}>{t("shell.error.title")}</p>
-          <p className={styles.body}>{t("shell.error.body")}</p>
-          <p className={styles.hint}>{t("shell.error.hint")}</p>
-          {this.state.recovery === "failed" ? (
-            <p className={styles.failure}>{t("shell.error.resetFailed")}</p>
-          ) : null}
-          <div className={styles.actions}>
-            <button
-              type="button"
-              className={styles.action}
-              disabled={this.state.recovery === "running"}
-              onClick={this.resetAndReload}
-            >
-              {t("shell.error.resetShortcuts")}
-            </button>
-            <button type="button" className={styles.action} onClick={this.reload}>
-              {t("shell.error.reload")}
-            </button>
-            <LazySupportReportButton correlationId={this.state.correlationId} />
-          </div>
+        {this.state.partMissing === true ? this.renderMissingPart() : this.renderCrash()}
+      </div>
+    );
+  }
+
+  private renderReload(): ReactNode {
+    return (
+      <>
+        <button type="button" className={styles.action} onClick={this.reload}>
+          {this.props.t("shell.error.reload")}
+        </button>
+        <LazySupportReportButton correlationId={this.state.correlationId} />
+      </>
+    );
+  }
+
+  private renderMissingPart(): ReactNode {
+    const t = this.props.t;
+    return (
+      <div className={styles.panel} role="alert">
+        <p className={styles.title}>{t("window.error.chunkTitle")}</p>
+        <p className={styles.hint}>{t("window.error.chunkBody")}</p>
+        <div className={styles.actions}>{this.renderReload()}</div>
+      </div>
+    );
+  }
+
+  private renderCrash(): ReactNode {
+    const t = this.props.t;
+    return (
+      <div className={styles.panel} role="alert">
+        <p className={styles.title}>{t("shell.error.title")}</p>
+        <p className={styles.body}>{t("shell.error.body")}</p>
+        <p className={styles.hint}>{t("shell.error.hint")}</p>
+        {this.state.recovery === "failed" ? (
+          <p className={styles.failure}>{t("shell.error.resetFailed")}</p>
+        ) : null}
+        <div className={styles.actions}>
+          <button
+            type="button"
+            className={styles.action}
+            disabled={this.state.recovery === "running"}
+            onClick={this.resetAndReload}
+          >
+            {t("shell.error.resetShortcuts")}
+          </button>
+          {this.renderReload()}
         </div>
       </div>
     );

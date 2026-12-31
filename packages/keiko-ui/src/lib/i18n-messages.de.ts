@@ -210,7 +210,7 @@ export const DE_MESSAGES = {
   "shell.error.body":
     "Der Desktop ist beim Rendern fehlgeschlagen, daher konnte nichts angezeigt werden. Deine Projekte, Chats und Dateien sind unverändert.",
   "shell.error.hint":
-    "Meist liegt es an einer gespeicherten Tastenkürzel-Anpassung, die bei jedem Start erneut angewendet wird. Setze die gespeicherten Tastenkürzel zurück, um sie zu entfernen, oder lade neu, wenn der Fehler einmalig war.",
+    "Lade Keiko zuerst neu. Passiert es jedes Mal, kann eine gespeicherte Tastenkürzel-Anpassung die Ursache sein. Das Zurücksetzen entfernt dann alle Tastenkürzel, die du selbst geändert hast.",
   "shell.error.resetShortcuts": "Gespeicherte Tastenkürzel zurücksetzen und neu laden",
   "shell.error.reload": "Keiko neu laden",
   "shell.error.resetFailed":

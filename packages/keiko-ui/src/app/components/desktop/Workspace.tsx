@@ -25,7 +25,7 @@ import {
   isTextInputTarget,
   workspaceInteractionLocked,
 } from "./interactionGuards";
-import { createWindowChunkFallback } from "./widgets/WindowChunkFallback";
+import { createWindowChunkFallback, MissingWindow } from "./widgets/WindowChunkFallback";
 import { KNOWLEDGE_CONNECTOR_NODE_SIZE } from "./windows/WindowsRegistry";
 import { canConnect } from "./windows/connectionUtils";
 import type { AppWindow, ConnState, ConnectingState, Connection, SnapPrev } from "./windows/types";
@@ -88,7 +88,13 @@ const WORKSPACE_DRAG_TYPES: ReadonlySet<string> = new Set([
 
 // Window chrome is only needed when a window exists; keep the empty canvas interactive first.
 const WindowFrame = dynamic(
-  () => import("./windows/WindowFrame").then((module) => module.WindowFrame),
+  () =>
+    import("./windows/WindowFrame")
+      .then((module) => module.WindowFrame)
+      .catch((error: unknown) => {
+        leaveOutPart(error);
+        return MissingWindow;
+      }),
   { ssr: false, loading: createWindowChunkFallback("window chunk") },
 );
 
