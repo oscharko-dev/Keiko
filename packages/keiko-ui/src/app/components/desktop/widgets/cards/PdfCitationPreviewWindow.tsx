@@ -118,6 +118,10 @@ function loadPdfJs(): Promise<PdfJsModule> {
     pdfjs.GlobalWorkerOptions.workerSrc = `${worker}?type=module`;
     return pdfjs;
   });
+  // A failed load is not kept: the preview's Retry loads again (#4905).
+  pdfJsModulePromise.catch(() => {
+    pdfJsModulePromise = null;
+  });
   return pdfJsModulePromise;
 }
 

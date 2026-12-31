@@ -259,6 +259,43 @@ describe("PdfCitationPreviewWindow", () => {
     expect(await screen.findByRole("button", { name: /next/i })).toBeInTheDocument();
   });
 
+  // The PDF.js load is shared by every preview: a failed one must not stay the answer for good.
+  it("loads PDF.js again on retry after its load failed", async () => {
+    vi.resetModules();
+    const fresh = await import("./PdfCitationPreviewWindow");
+    const session = await import("./pdf-citation-preview-session");
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const workerSrc = pdfjs.GlobalWorkerOptions.workerSrc;
+    let loads = 0;
+    Object.defineProperty(pdfjs.GlobalWorkerOptions, "workerSrc", {
+      configurable: true,
+      set: () => {
+        loads += 1;
+        if (loads === 1) throw new TypeError("Failed to fetch dynamically imported module");
+      },
+    });
+    const add = vi.fn<Parameters<typeof openPdfCitationPreviewWindow>[0]>(() => "pdf-preview-1");
+    const windowId = session.openPdfCitationPreviewWindow(add, PREVIEW);
+    render(
+      <fresh.PdfCitationPreviewWindow
+        cfg={add.mock.calls[0]?.[1] as Record<string, unknown>}
+        updateCfg={vi.fn()}
+        windowId={windowId ?? "missing"}
+      />,
+    );
+
+    await userEvent.click(await screen.findByRole("button", { name: /retry preview/i }));
+
+    expect(await screen.findByRole("button", { name: /next/i })).toBeInTheDocument();
+    expect(loads).toBe(2);
+    session.clearPdfCitationPreviewWindowRegistryForTests();
+    Object.defineProperty(pdfjs.GlobalWorkerOptions, "workerSrc", {
+      configurable: true,
+      writable: true,
+      value: workerSrc,
+    });
+  });
+
   it.each([
     [404, /preview session ended/i, /reopen preview/i],
     [410, /preview session ended/i, /reopen preview/i],
