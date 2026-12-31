@@ -54,11 +54,11 @@ export function EditorDocumentActions({ label, actions }: Props): ReactNode {
     trigger.current?.focus();
   };
   return (
-    <details ref={details} className={`ed-tab-summary-menu ${styles.documentActions}`}>
+    <details ref={details} className={`ed-tab-summary-menu ${styles.cmpDocumentActions}`}>
       <summary ref={trigger} aria-label={label} title={label}>
         <DotsIcon size={20} />
       </summary>
-      <div className={`ed-tab-summary-panel ${styles.documentActionPanel}`}>
+      <div className={`ed-tab-summary-panel ${styles.cmpDocumentActionPanel}`}>
         {actions.map((action) => (
           <button
             key={action.label}

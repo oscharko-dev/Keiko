@@ -30,6 +30,8 @@ import type { OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { FilesWidget } from "./FilesWidget";
 import styles from "./MultiRootFilesWidget.module.css";
 
+const ArrowUpIcon = Icons.arrowUp;
+
 const ChevronRightIcon = Icons.chevronR;
 const CloseIcon = Icons.close;
 const ROOT_GROUP_NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
@@ -215,7 +217,7 @@ function RootGroup({
           aria-label={t("filesWidget.multiRoot.moveUp", { name: root.displayName })}
           onClick={() => move(-1)}
         >
-          ↑
+          <ArrowUpIcon size={14} />
         </button>
         <button
           type="button"
@@ -224,7 +226,9 @@ function RootGroup({
           aria-label={t("filesWidget.multiRoot.moveDown", { name: root.displayName })}
           onClick={() => move(1)}
         >
-          ↓
+          <span className={styles.cmpDown}>
+            <ArrowUpIcon size={14} />
+          </span>
         </button>
         <button
           type="button"

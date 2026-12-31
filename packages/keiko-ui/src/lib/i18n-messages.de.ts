@@ -162,6 +162,7 @@ export const DE_MESSAGES = {
   "common.tryAgain": "Erneut versuchen",
   "common.dismiss": "Ausblenden",
   "common.close": "Schließen",
+  "common.opensInNewTab": "(öffnet in neuem Tab)",
   "gatewaySetup.loading.title": "Modell-Gateway-Einrichtung wird vorbereitet",
   "gatewaySetup.loading.description":
     "Die lokalen Einrichtungsfelder werden geladen. Es wurde noch keine Anbieteranfrage gestartet.",
@@ -358,10 +359,7 @@ export const DE_MESSAGES = {
   "command.toggleTheme": "Hellen / dunklen Modus umschalten",
   "command.undoLabelled": "Rückgängig: {label}",
 
-  "chat.modelSelectionRemoved":
-    "Das für diesen Chat gewählte Modell ist nicht mehr verfügbar. Wähle ein anderes Modell, um fortzufahren.",
-  "chat.modelSelectionUnavailable":
-    "Das ausgewählte Modell ist vorübergehend nicht verfügbar. Wähle ein anderes verfügbares Modell oder warte auf seine Wiederherstellung.",
+  "chat.error.openModels": "Modelleinstellungen öffnen",
   "chat.error.modelNotReady.action": "Modellprüfung öffnen",
   "chat.error.group.retry.message":
     "Das hat gerade nicht geklappt. Das ist meistens nur vorübergehend.",
@@ -590,7 +588,7 @@ export const DE_MESSAGES = {
   "attachment.notice.noTextLayer":
     "„{name}“ enthält keinen lesbaren Text (etwa ein Scan oder ein Bild) — deine Nachricht wird ohne die Datei gesendet. Hänge das Bild als Bild an ein Modell an, das Bilder annimmt.",
   "attachment.notice.protectedDocument":
-    "„{name}“ ist passwortgeschützt — deine Nachricht wird ohne die Datei gesendet. Entferne den Schutz und hänge sie erneut an.",
+    "„{name}“ ist geschützt (Passwort oder Zertifikat) oder in einem alten Office-Format gespeichert — deine Nachricht wird ohne die Datei gesendet. Entferne den Schutz oder speichere sie in einem aktuellen Format und hänge sie erneut an.",
   "attachment.notice.oversizedDocument":
     "„{name}“ ist entpackt zu groß — deine Nachricht wird ohne die Datei gesendet. Teile das Dokument in kleinere Dateien auf und hänge diese an.",
   "attachment.notice.imageUndeliverable":

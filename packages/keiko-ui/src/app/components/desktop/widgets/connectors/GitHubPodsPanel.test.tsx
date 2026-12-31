@@ -314,6 +314,24 @@ describe("GitHub Pods hub", () => {
     return edit;
   }
 
+  it.each([
+    [new ApiError("DENIED", "Denied.", 403), "The connection could not be saved."],
+    [new TypeError("Failed to fetch"), "the connection may or may not be saved"],
+  ])("speaks of the connection when saving it fails: %s", async (error, text) => {
+    vi.mocked(listGitHubPods).mockResolvedValue([]);
+    vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [] });
+    vi.mocked(saveGitHubConnection).mockRejectedValueOnce(error);
+    const user = userEvent.setup();
+    render(<GitHubPodsPanel />);
+    await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
+    const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
+    await user.type(edit.getByLabelText("Name", { exact: true }), "Release review");
+    await user.type(edit.getByLabelText("Access token"), "synthetic-token");
+    await user.click(edit.getByRole("button", { name: "Verify connection" }));
+    expect(await edit.findByRole("alert")).toHaveTextContent(text);
+    expect(createGitHubPod).not.toHaveBeenCalled();
+  });
+
   it("creates the connection and the Pod in one form, like a Jira Pod", async () => {
     vi.mocked(createGitHubPod).mockResolvedValue({ status: "saved", pod: POD });
     const user = userEvent.setup();
@@ -587,6 +605,24 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
       expectedRevision: POD.revision,
       displayName: "Renamed review",
     });
+  });
+
+  // A refusal is an answer: only a lost answer leaves the outcome open.
+  it.each([
+    [
+      new ApiError("GITHUB_POD_CHANGED", "The GitHub Pod changed.", 409),
+      { en: "could not be saved", de: "konnte nicht gespeichert werden" },
+    ],
+    [new TypeError("Failed to fetch"), { en: "Keiko got no answer", de: "keine Antwort bekommen" }],
+  ])("says what a failed save means for the Pod: %s", async (error, text) => {
+    const user = userEvent.setup();
+    vi.mocked(updateGitHubPod).mockRejectedValueOnce(error);
+    await showPods(locale);
+    await choose(user, labels.more, labels.edit);
+    const edit = within(await screen.findByRole("form", { name: labels.edit }));
+    await user.type(edit.getByLabelText(labels.name, { exact: true }), " 2");
+    await user.click(edit.getByRole("button", { name: labels.save }));
+    expect(await edit.findByRole("alert")).toHaveTextContent(text[locale]);
   });
 
   it("persists a changed repository set and an independently chosen default", async () => {

@@ -17,6 +17,8 @@ import {
 } from "@/lib/optional-widget-i18n";
 import styles from "./ChatContextMeter.module.css";
 
+const ChevronIcon = Icons.chevronR;
+
 const LockIcon = Icons.lock;
 const UNCOMPACTED_SEGMENTS = new Set<ChatContextSegmentWire["id"]>([
   "system",
@@ -448,7 +450,7 @@ function ContextExplanation({
         onClick={toggle}
       >
         <span className={styles.cmpChevron} aria-hidden="true">
-          ›
+          <ChevronIcon size={14} />
         </span>
         {t("chat.context.details")}
       </button>

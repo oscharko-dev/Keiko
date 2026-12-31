@@ -1,5 +1,6 @@
 "use client";
 
+import { Icons } from "../../Icons";
 import { ConnectorMessage, FieldMessage } from "./ConnectorMessage";
 import { Button } from "../shared/Button";
 
@@ -24,6 +25,8 @@ import {
   isSafeConfluenceSpaceKey,
   isSafeJiraProjectKey,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+
+const CloseIcon = Icons.close;
 
 export interface ConnectorScopeValue {
   readonly keys: readonly string[];
@@ -111,7 +114,7 @@ function ScopeChips({
             aria-label={t("atlassianConnectors.scope.removeKey", { key })}
             onClick={() => onRemove(key)}
           >
-            ×
+            <CloseIcon size={14} />
           </button>
         </li>
       ))}

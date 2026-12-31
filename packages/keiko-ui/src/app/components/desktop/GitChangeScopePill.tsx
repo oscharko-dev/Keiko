@@ -1,5 +1,6 @@
 "use client";
 
+import { Icons } from "./Icons";
 import scopeNoticeStyles from "./ChatScopeNotice.module.css";
 import {
   useOptionalWidgetTranslate as useTranslate,
@@ -55,6 +56,10 @@ import type {
   GitDeliveryPrDescriptionApproveResponse,
   PrDescriptionApplicationResultWire,
 } from "@/lib/api";
+
+const BranchIcon = Icons.branch;
+const RefreshIcon = Icons.regenerate;
+const CloseIcon = Icons.close;
 
 // #3400 final-audit F5 — the ONLY write action a Chat-connected git-change scope offers beyond
 // disconnect/refresh (Frozen Product Decision 6): a normal-chat-refined description is applied
@@ -842,7 +847,7 @@ function PendingGitChangePillItem({
   return (
     <span className={`scope-pill-wrap ${scopeNoticeStyles.cmpPillWrap}`}>
       <span className="scope-pill" data-testid="git-change-scope-pending">
-        <span aria-hidden="true">⇄</span>
+        <BranchIcon size={14} />
         <span aria-label={accessibleLabel}>{label}</span>
         <span className="cmp-budget-badge cmp-budget-badge-moderate scope-pill-status">
           {t("gitChangeScope.status.connecting")}
@@ -873,7 +878,7 @@ function GitChangePillRow({
   const accessibleLabel = t("gitChangeScope.pill.accessible", { label: scope.comparisonLabel });
   return (
     <span className="scope-pill">
-      <span aria-hidden="true">⇄</span>
+      <BranchIcon size={14} />
       <span aria-label={accessibleLabel}>{scope.comparisonLabel}</span>
       <ScopePillStatus status={status} t={t} />
       <button
@@ -884,7 +889,7 @@ function GitChangePillRow({
         title={t("gitChangeScope.refresh.title")}
         onClick={handleRefresh}
       >
-        <span aria-hidden="true">↻</span>
+        <RefreshIcon size={14} />
       </button>
       <button
         type="button"
@@ -895,7 +900,7 @@ function GitChangePillRow({
         title={t("gitChangeScope.disconnect.title", { label: scope.comparisonLabel })}
         onClick={handleDisconnect}
       >
-        <span aria-hidden="true">×</span>
+        <CloseIcon size={14} />
       </button>
     </span>
   );

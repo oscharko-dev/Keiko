@@ -109,27 +109,24 @@ export function useOptionalWidgetTranslate(): OptionalWidgetTranslate {
   );
 }
 
+// The sentence in the person's language with the code of the signal behind it, the form every chat
+// error keeps (`format-error.ts`): the code gives the notice its title, its level and its action.
+const SESSION_SIGNALS = {
+  "draft-attachments-unsaved": ["chat.draft.attachmentsUnsaved", "DRAFT_ATTACHMENTS_UNSAVED"],
+  "attachment-cleanup-deferred": ["attachment.cleanupDeferred", "ATTACHMENT_CLEANUP_DEFERRED"],
+  "skill-selection-unavailable": ["chat.skills.requestError", "SKILL_SELECTION_UNAVAILABLE"],
+  "model-not-ready": ["chat.error.modelNotReady", "MODEL_NOT_READY"],
+  "model-check-cooldown": ["chat.error.modelCheckCooldown", "MODEL_CHECK_COOLDOWN"],
+  "model-checking": ["chat.error.modelChecking", "MODEL_CHECKING"],
+} as const satisfies Readonly<Record<string, readonly [WidgetMessageKey, string]>>;
+
 export function presentChatSessionError(
   error: string | undefined,
   t: OptionalWidgetTranslate,
 ): string | undefined {
   const presentation = chatSessionErrorPresentation(error);
-  switch (presentation.kind) {
-    case "draft-attachments-unsaved":
-      return t("chat.draft.attachmentsUnsaved");
-    case "none":
-      return undefined;
-    case "attachment-cleanup-deferred":
-      return t("attachment.cleanupDeferred");
-    case "skill-selection-unavailable":
-      return t("chat.skills.requestError");
-    case "model-not-ready":
-      return t("chat.error.modelNotReady");
-    case "model-check-cooldown":
-      return t("chat.error.modelCheckCooldown");
-    case "model-checking":
-      return t("chat.error.modelChecking");
-    case "message":
-      return presentation.message;
-  }
+  if (presentation.kind === "none") return undefined;
+  if (presentation.kind === "message") return presentation.message;
+  const [key, code] = SESSION_SIGNALS[presentation.kind];
+  return `${t(key)} (${code})`;
 }

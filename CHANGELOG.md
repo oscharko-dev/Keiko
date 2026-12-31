@@ -39,6 +39,15 @@ described in the [release policy](docs/release/release-policy.md).
 - Knowledge Pods: The names a screen reader or voice control uses for “Process now” and the rebuild and repair buttons now contain the words on the button. #5012
 - Knowledge Pods: When a GitHub Pod card announces a problem, screen readers now hear the name of the Pod with it. #5012
 - Connected folders: When Keiko explains in an answer why it could not open a protected file, it no longer names only a password, since the protection can also be a certificate or an old Office format. #5012
+- Chat: When no model is set up or the chosen model can’t answer, Keiko shows a calm hint in your language with a button to the model settings, instead of a red error in English. #4867
+- Settings: Functions that a policy switches off no longer look like an error under Languages, Debugging and Editor. #4867
+- Editor: The entries of the “More file actions” menu have the size and spacing of every other menu again. #4867
+- Desktop: The command palette opens in the middle of the window instead of at its left edge. #4867
+- Desktop: Many symbols that were typed characters are now icons and look the same on every computer. #4867
+- Editor: Messages about a file that changed on disk, a rename or a replace now appear in German when you use Keiko in German. #4867
+- Chat: The question for more context now appears in English when you use Keiko in English. #4867
+- Chat: For a protected document Keiko now also names the other possible causes, a certificate or an old Office format. #4867
+- GitHub Pod: When the answer to saving is lost, Keiko says that the result is unknown instead of claiming that saving failed. #4867
 
 ## 1.15.0
 

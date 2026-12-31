@@ -1,5 +1,6 @@
 "use client";
 
+import { Icons } from "./Icons";
 import scopeNoticeStyles from "./ChatScopeNotice.module.css";
 import { replaceGroundingScopeList } from "@/lib/chat-grounding-mutation";
 
@@ -30,6 +31,9 @@ import { restoreScopeHeaderFocus } from "./ConnectedScopePill";
 import { formatUserError } from "./format-error";
 import { effectiveLocalKnowledgeScopes } from "./hooks/workspaceActions";
 import type { Chat, ChatLocalKnowledgeScope } from "@/lib/types";
+
+const PodIcon = Icons.localKnowledge;
+const CloseIcon = Icons.close;
 
 export interface ConnectorScopePillProps {
   readonly chat: Chat;
@@ -134,7 +138,7 @@ function ConnectorPillItem(props: ConnectorPillItemProps): ReactNode {
   return (
     <span className={`scope-pill-wrap ${scopeNoticeStyles.cmpPillWrap}`}>
       <span className="scope-pill scope-pill--connector">
-        <span aria-hidden="true">◆</span>
+        <PodIcon size={14} />
         {/* GEN-UI-STATE-001 (WCAG 4.1.3): plain label span — NOT a live region. A per-pill
             role="status" re-announced the unchanged label on every routine re-render / chat switch.
             The genuine binding-change announcement lives in one always-mounted sr-only region at the
@@ -153,7 +157,7 @@ function ConnectorPillItem(props: ConnectorPillItemProps): ReactNode {
             void handleDisconnect();
           }}
         >
-          <span aria-hidden="true">×</span>
+          <CloseIcon size={14} />
         </button>
       </span>
     </span>

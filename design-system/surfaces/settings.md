@@ -30,6 +30,7 @@ The generic settings study lacks model role, verification, import and authorizat
 - [McpSettingsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/McpSettingsPanel.tsx)
 - [ModelSettings.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ModelSettings.module.css)
 - [ModelSettingsView.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ModelSettingsView.tsx)
+- [SettingsIssue.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsIssue.tsx)
 - [SettingsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsPanel.tsx)
 - [WorkspaceSnippetsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/WorkspaceSnippetsPanel.tsx)
 - [modelReadiness.ts](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/modelReadiness.ts)

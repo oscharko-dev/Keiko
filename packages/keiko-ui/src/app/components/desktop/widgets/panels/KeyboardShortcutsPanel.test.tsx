@@ -375,7 +375,9 @@ describe("KeyboardShortcutsPanel", () => {
       shiftKey: true,
     });
 
-    expect(screen.getByRole("alert")).toHaveTextContent("KEYBINDING_COLLISION");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Another command already uses this shortcut. Choose another one.",
+    );
     expect(currentView.setValue).not.toHaveBeenCalled();
   });
 

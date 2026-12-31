@@ -176,6 +176,42 @@ describe("EditorProfilePortability", () => {
     expect(screen.queryByRole("button", { name: "Apply import" })).toBeNull();
   });
 
+  it.each([
+    [{ settingId: "wordWrap", disposition: "add", value: "off" }, "Word wrap", "Off"],
+    [{ settingId: "insertSpaces", disposition: "add", value: true }, "Insert spaces", "On"],
+    [{ settingId: "insertSpaces", disposition: "add", value: false }, "Insert spaces", "Off"],
+    [{ settingId: "tabSize", disposition: "add", value: 4 }, "Tab size", "4"],
+    [
+      { settingId: "watcherExclusions", disposition: "add", value: ["dist", "out"] },
+      "Folders not watched",
+      "dist, out",
+    ],
+    [{ settingId: "wordWrap", disposition: "add", value: "newMode" }, "Word wrap", "newMode"],
+    [{ settingId: "tabSize", disposition: "add" }, "Tab size", "null"],
+    [
+      { settingId: "newSetting", disposition: "rejected", reasonCode: "UNKNOWN_SETTING" },
+      "newSetting",
+      "Keiko cannot use this setting here.",
+    ],
+    [
+      { settingId: "tabSize", disposition: "rejected" },
+      "Tab size",
+      "Keiko cannot use this setting here.",
+    ],
+  ] as const)("shows an imported setting in words: %o", async (row, label, value) => {
+    api.preview.mockResolvedValue({ ...preview, rows: [row] });
+    render(
+      <I18nProvider>
+        <EditorProfilePortability root="/repo" selected={selected} view={view()} />
+      </I18nProvider>,
+    );
+    const file = new File(["{}"], "focus.json", { type: "application/json" });
+    Object.defineProperty(file, "text", { value: () => Promise.resolve("{}") });
+    fireEvent.change(screen.getByLabelText("Import profile file"), { target: { files: [file] } });
+    const heading = await screen.findByRole("rowheader", { name: label });
+    expect(heading.closest("tr")?.lastElementChild).toHaveTextContent(value);
+  });
+
   it("requires a server preview before applying a new profile", async () => {
     api.preview.mockResolvedValue(preview);
     api.apply.mockResolvedValue({ kind: "ok" });
@@ -191,7 +227,7 @@ describe("EditorProfilePortability", () => {
 
     fireEvent.change(screen.getByLabelText("Import profile file"), { target: { files: [file] } });
     expect(await screen.findByText("New profile: Focus (Imported)")).toBeInTheDocument();
-    expect(screen.getByText("VALUE_OUT_OF_BOUNDS")).toBeInTheDocument();
+    expect(screen.getByText("The value is outside the allowed range.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Apply import" })).toBeEnabled();
     fireEvent.click(screen.getByRole("checkbox", { name: "Switch after import" }));
     fireEvent.click(screen.getByRole("button", { name: "Apply import" }));

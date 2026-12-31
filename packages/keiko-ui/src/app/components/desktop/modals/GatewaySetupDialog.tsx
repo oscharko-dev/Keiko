@@ -48,6 +48,7 @@ import { restoreModalTriggerFocus } from "../hooks/useModalInteractionLock";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { NATIVE_BLOCK_STYLE } from "../native-element-styles";
 import dynamic from "next/dynamic";
+import { DisclosureSummary } from "../widgets/shared/DisclosureSummary";
 import { notifyGatewayConfigUpdated } from "../widgets/shared/gatewaySetupBus";
 import { OPEN_MODEL_MIGRATION_EVENT } from "../widgets/panels/model-retrieval-navigation";
 import {
@@ -1727,7 +1728,7 @@ function GatewayStoredCredentials({
         </div>
       </div>
       <details className="gw-replace">
-        <summary>{t("gatewaySetup.ui.replaceGateway")}</summary>
+        <DisclosureSummary>{t("gatewaySetup.ui.replaceGateway")}</DisclosureSummary>
         {fields}
       </details>
     </>
@@ -2591,7 +2592,7 @@ function VoiceFieldsSection(props: VoiceFieldsSectionProps): ReactNode {
         disabled={disabled}
       />
       <details className="gw-replace gw-span-2" data-testid="voice-advanced-settings">
-        <summary>{props.t("gatewaySetup.voice.advancedSettings")}</summary>
+        <DisclosureSummary>{props.t("gatewaySetup.voice.advancedSettings")}</DisclosureSummary>
         <div className="gw-grid">
           <VoiceAdvancedDeploymentFields {...props} disabled={disabled} />
           <VoiceConnectionFields
@@ -2652,7 +2653,7 @@ function VoiceStoredCredentials({
         ) : null}
       </div>
       <details className="gw-replace" open={needsSetup}>
-        <summary>{t("gatewaySetup.voice.updateSettings")}</summary>
+        <DisclosureSummary>{t("gatewaySetup.voice.updateSettings")}</DisclosureSummary>
         {fields}
       </details>
     </>

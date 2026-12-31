@@ -1,3 +1,4 @@
+import { chooseKeikoOption } from "@/test-utils/keiko-select";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +21,7 @@ import {
   resolveEditorM11Settings,
 } from "@oscharko-dev/keiko-contracts/runtime/editor-m11-settings";
 import { I18nProvider } from "@/lib/i18n";
+import { isSettingsMessageKey } from "./settings-i18n";
 import { EditorSettingsPanel } from "./EditorSettingsPanel";
 import type { EditorSettingsIssue, EditorSettingsView } from "../cards/useEditorSettings";
 
@@ -135,9 +137,9 @@ describe("EditorSettingsPanel", () => {
   it("offers the two governed commit-message policy modes through Settings", () => {
     renderPanel();
     const policy = screen.getByRole("combobox", { name: "Commit message policy" });
-    expect(policy).toHaveValue("keiko-conventional");
+    expect(policy).toHaveTextContent("Keiko's form (type: subject)");
 
-    fireEvent.change(policy, { target: { value: "repository-native" } });
+    chooseKeikoOption("Commit message policy", "The repository's own form");
     expect(editorSettingsView.current.setValue).toHaveBeenCalledWith(
       "user",
       "gitCommitMessagePolicy",
@@ -163,9 +165,7 @@ describe("EditorSettingsPanel", () => {
     });
     renderPanel();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Scope" }), {
-      target: { value: "root" },
-    });
+    chooseKeikoOption("Scope", "Root");
     fireEvent.change(screen.getByRole("spinbutton", { name: "Font size" }), {
       target: { value: "20" },
     });
@@ -216,9 +216,7 @@ describe("EditorSettingsPanel", () => {
 
     expect(screen.getByText("Current profile: Focus")).toBeInTheDocument();
     expect(screen.getAllByText("Source: profile").length).toBeGreaterThan(0);
-    fireEvent.change(screen.getByRole("combobox", { name: "Scope" }), {
-      target: { value: "profile" },
-    });
+    chooseKeikoOption("Scope", "Active profile");
     fireEvent.change(screen.getByRole("spinbutton", { name: "Font size" }), {
       target: { value: "19" },
     });
@@ -239,7 +237,7 @@ describe("EditorSettingsPanel", () => {
     expect(screen.getByRole("checkbox", { name: "Inline AI completion" })).toBeDisabled();
     expect(screen.getAllByText(/Locked by policy/u).length).toBeGreaterThan(0);
     expect(screen.getByRole("combobox", { name: "External reload" })).toBeDisabled();
-    expect(screen.getByText(/watcher milestone/u)).toBeInTheDocument();
+    expect(screen.getByText(/can't change it yet/u)).toBeInTheDocument();
   });
 
   it("filters to modified settings without inventing local applied state", () => {
@@ -317,7 +315,9 @@ describe("EditorSettingsPanel", () => {
       shiftKey: true,
     });
 
-    expect(screen.getByRole("alert")).toHaveTextContent("KEYBINDING_COLLISION");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Another command already uses this shortcut. Choose another one.",
+    );
     expect(editorSettingsView.current.setValue).not.toHaveBeenCalledWith(
       "user",
       "keybindingOverrides",
@@ -399,15 +399,14 @@ describe("EditorSettingsPanel mutation issues", () => {
 describe("EditorSettingsPanel workspace-scope guardrail", () => {
   it("shows the workspace warning when no workspace is open", () => {
     editorSettingsView.current = view();
-    render(
+    // The workspace scopes can't be picked without a workspace; a workspace closed later leaves one.
+    const { rerender } = renderPanel();
+    chooseKeikoOption("Scope", "Workspace");
+    rerender(
       <I18nProvider>
         <EditorSettingsPanel />
       </I18nProvider>,
     );
-
-    fireEvent.change(screen.getByRole("combobox", { name: "Scope" }), {
-      target: { value: "workspace" },
-    });
 
     const messages = screen.getAllByText("Open a workspace to edit workspace-scoped settings.");
     expect(messages.length).toBeGreaterThan(0);
@@ -472,9 +471,7 @@ describe("EditorSettingsPanel AI activation confirmation", () => {
   it("skips the mutation and closes the dialog when the operator declines", () => {
     renderPanel();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Scope" }), {
-      target: { value: "workspace" },
-    });
+    chooseKeikoOption("Scope", "Workspace");
     fireEvent.click(screen.getByRole("checkbox", { name: "AI test generation" }));
 
     const dialog = screen.getByRole("alertdialog", { name: "Confirm AI-assist activation" });
@@ -524,9 +521,7 @@ describe("EditorSettingsPanel AI activation confirmation", () => {
   it("prompts with the patch-apply copy for the AI patch apply toggle", () => {
     renderPanel();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Scope" }), {
-      target: { value: "workspace" },
-    });
+    chooseKeikoOption("Scope", "Workspace");
     fireEvent.click(screen.getByRole("checkbox", { name: "AI patch apply" }));
 
     const dialog = screen.getByRole("alertdialog", { name: "Confirm AI-assist activation" });
@@ -542,6 +537,11 @@ describe("EditorSettingsPanel AI activation confirmation", () => {
 });
 
 describe("EditorSettingsPanel AI status badges", () => {
+  const AI_REASONS: Partial<Record<EditorM7AiState, EditorM7AiActivationStatus["reasonCode"]>> = {
+    active: "ACTIVE",
+    available: "EXPLICIT_OPT_IN_REQUIRED",
+  };
+
   function status(
     feature: "inlineCompletion" | "testGeneration" | "patchApply",
     state: EditorM7AiState,
@@ -550,7 +550,7 @@ describe("EditorSettingsPanel AI status badges", () => {
       schemaVersion: EDITOR_M7_SCHEMA_VERSION,
       feature,
       state,
-      reasonCode: state === "active" ? "ACTIVE" : "OPERATOR_CEILING_DENIED",
+      reasonCode: AI_REASONS[state] ?? "OPERATOR_CEILING_DENIED",
       policyResult: state === "denied" ? "denied" : "allowed",
     };
   }
@@ -574,14 +574,40 @@ describe("EditorSettingsPanel AI status badges", () => {
   });
 
   it.each<{ readonly needle: RegExp; readonly tone: string }>([
-    { needle: /AI status: active/u, tone: "success" },
-    { needle: /AI status: denied/u, tone: "danger" },
-    { needle: /AI status: available/u, tone: "warning" },
-  ])("renders the $tone badge tone", ({ needle, tone }) => {
+    { needle: /AI is active/u, tone: "ok" },
+    // design-system/messages.html#mapping: denied by design is Info, never red, and the sentence
+    // says who can change it instead of printing the server's code.
+    { needle: /AI is switched off for this installation\. Only its operator/u, tone: "info" },
+    { needle: /AI is off\. Switch the setting on/u, tone: "neutral" },
+  ])("shows the $tone state in words", ({ needle, tone }) => {
     renderPanel();
 
-    const badge = screen.getByText(needle);
-    expect(badge).toHaveAttribute("data-tone", tone);
+    const label = screen.getByText(needle).parentElement;
+    expect(label).toHaveAttribute("data-tone", tone);
+    expect(label?.querySelector("svg")).not.toBeNull();
+    expect(screen.queryByText(/[A-Z]+_[A-Z_]+/u)).toBeNull();
+  });
+
+  it("words every setting, value and reason in both languages", () => {
+    const reasons: readonly EditorM7AiActivationStatus["reasonCode"][] = [
+      "ACTIVE",
+      "PROVIDER_UNVERIFIED",
+      "PROVIDER_UNHEALTHY",
+      "OPERATOR_CEILING_DENIED",
+      "SECURITY_PREREQUISITE_MISSING",
+      "EXPLICIT_OPT_IN_REQUIRED",
+      "MODEL_CAPABILITY_MISSING",
+      "BUDGET_UNAVAILABLE",
+      "PRODUCT_UNSUPPORTED",
+    ];
+    const keys = [
+      ...reasons.map((reason) => `settings.editor.aiReason.${reason}`),
+      ...EDITOR_M7_SETTING_REGISTRY.flatMap(({ id, enumValues }) => [
+        `settings.editor.help.${id}`,
+        ...(enumValues ?? []).map((value) => `settings.editor.value.${id}.${value}`),
+      ]),
+    ];
+    expect(keys.filter((key) => !isSettingsMessageKey(key))).toEqual([]);
   });
 
   // F-01: the server now reports PROVIDER_UNVERIFIED when no readiness probe has confirmed a model
@@ -609,9 +635,9 @@ describe("EditorSettingsPanel AI status badges", () => {
     };
     renderPanel();
 
-    const badge = screen.getByText(/AI status: not verified/u);
-    expect(badge).toHaveAttribute("data-tone", "warning");
-    expect(badge.textContent).toContain("no gateway readiness check");
+    const label = screen.getByText(/Not checked yet/u);
+    expect(label.parentElement).toHaveAttribute("data-tone", "neutral");
+    expect(label).toHaveTextContent("no model check has confirmed a model");
     expect(screen.queryByText(/PROVIDER_UNVERIFIED/u)).toBeNull();
   });
 });
