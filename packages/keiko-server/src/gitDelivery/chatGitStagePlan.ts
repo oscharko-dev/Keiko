@@ -4,7 +4,8 @@ import {
   readGitStageCandidate,
   readGitStagedChangesAtHead,
   readGitStagedRows,
-  wholeGitStagedRenames,
+  takesUnnamedEntry,
+  withGitStagedRenameSources,
   readGitStageSupport,
   readStagedPaths,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
@@ -140,7 +141,7 @@ function truncationRefusal(raw: RawChangesRead): "output-truncated" | "unreprese
 // Chat's status shows a staged rename as one change under its new name, while the change list this
 // selection is judged against holds both names. The old name joins the request, so its deletion is
 // never left staged for the next commit (#3012). An old name the person may not see refuses the request,
-// and so does one that is by now a folder with other staged files, which Git would take as well.
+// and so does a name that is by now a folder with other staged files, which Git would take as well.
 async function admitWholeUnstage(
   context: ChatGitStageOptions["context"],
   execution: ChatGitStageOptions["execution"],
@@ -148,8 +149,10 @@ async function admitWholeUnstage(
   raw?: RawChangesRead,
 ): ReturnType<typeof admitUnstageSelection> {
   const staged = await readGitStagedRows(runtimeGitReadDeps(context, execution));
-  const whole = wholeGitStagedRenames(staged, requested);
-  return whole === undefined ? undefined : admitUnstageSelection(context, execution, whole, raw);
+  const whole = withGitStagedRenameSources(staged, requested);
+  const selected = await admitUnstageSelection(context, execution, whole, raw);
+  const paths = selected?.map(({ path }) => path) ?? [];
+  return takesUnnamedEntry(staged, paths) ? undefined : selected;
 }
 
 export async function planChatGitStage(

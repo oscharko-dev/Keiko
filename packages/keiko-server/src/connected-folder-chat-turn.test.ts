@@ -653,27 +653,35 @@ describe("turn selection for a Chat with a connected folder", () => {
     });
   });
 
-  it("refuses a staged rename whose old name is now a folder of other staged files", async () => {
-    const f = nativeIndexFixture("Unstage docs/forecast.txt", "autonomous-delivery", true);
-    const git = { cwd: f.root, env: gitEnv() };
-    const author = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com"];
-    execFileSync("git", [...author, "commit", "--quiet", "--message=base"], git);
-    execFileSync("git", ["mv", "docs/budget.txt", "docs/forecast.txt"], git);
-    mkdirSync(join(f.root, "docs/budget.txt"));
-    writeFileSync(join(f.root, "docs/budget.txt/own.txt"), "own work\n");
-    execFileSync("git", ["add", "docs/budget.txt"], git);
-    rmSync(join(f.root, "docs/budget.txt"), { recursive: true });
-    const before = indexPaths(f.root);
-    const turn = await f.createTurn("repository-index-proof");
-    if (turn === undefined) throw new Error("Expected a repository turn");
-    await turn.call(
-      turn.meter(gitIndexModel("git.unstage", ["docs/forecast.txt"])),
-      { modelId: MODEL, messages: [{ role: "user", content: "Unstage docs/forecast.txt" }] },
-      new AbortController().signal,
-    );
-    expect(before).toContain("docs/budget.txt/own.txt");
-    expect(indexPaths(f.root)).toBe(before);
-  });
+  // Git keeps no other copy of a staged file that is gone from disk.
+  it.each([
+    ["Unstage docs/forecast.txt", ["docs/forecast.txt"], "own.txt"],
+    ["Unstage docs/budget.txt", ["docs/budget.txt"], "own.txt"],
+    ["Unstage all", true, ".env"],
+  ] as const)(
+    "refuses to take back a rename over a folder: %s",
+    async (message, selection, name) => {
+      const f = nativeIndexFixture(message, "autonomous-delivery", true);
+      const git = { cwd: f.root, env: gitEnv() };
+      const author = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com"];
+      execFileSync("git", [...author, "commit", "--quiet", "--message=base"], git);
+      execFileSync("git", ["mv", "docs/budget.txt", "docs/forecast.txt"], git);
+      mkdirSync(join(f.root, "docs/budget.txt"));
+      writeFileSync(join(f.root, "docs/budget.txt", name), "own work\n");
+      execFileSync("git", ["add", "--force", "docs/budget.txt"], git);
+      rmSync(join(f.root, "docs/budget.txt"), { recursive: true });
+      const before = indexPaths(f.root);
+      const turn = await f.createTurn("repository-index-proof");
+      if (turn === undefined) throw new Error("Expected a repository turn");
+      await turn.call(
+        turn.meter(gitIndexModel("git.unstage", selection)),
+        { modelId: MODEL, messages: [{ role: "user", content: message }] },
+        new AbortController().signal,
+      );
+      expect(before).toContain(`docs/budget.txt/${name}`);
+      expect(indexPaths(f.root)).toBe(before);
+    },
+  );
 
   it("tells the model about a change to more files than one result can name", async () => {
     const f = nativeIndexFixture("Stage all", "autonomous-delivery", false);

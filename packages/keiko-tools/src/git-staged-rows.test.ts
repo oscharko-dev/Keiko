@@ -3,7 +3,8 @@ import {
   parseGitStagedRows,
   selectGitStagedRows,
   takesUnselectedEntry,
-  wholeGitStagedRenames,
+  takesUnnamedEntry,
+  withGitStagedRenameSources,
   type GitStagedRows,
 } from "./git-staged-rows.js";
 
@@ -86,11 +87,11 @@ describe("a selection of staged rows", () => {
   });
 
   it("names the old name of each rename relative to the opened folder", () => {
-    expect(wholeGitStagedRenames(parsed(listing, "sub/"), ["to.txt"])).toEqual([
+    expect(withGitStagedRenameSources(parsed(listing, "sub/"), ["to.txt"])).toEqual([
       "to.txt",
       "../from.txt",
     ]);
-    expect(wholeGitStagedRenames(parsed(listing), ["sub/x.txt", "other"])).toEqual([
+    expect(withGitStagedRenameSources(parsed(listing), ["sub/x.txt", "other"])).toEqual([
       "sub/x.txt",
       "other",
     ]);
@@ -104,12 +105,15 @@ describe("a selection of staged rows", () => {
     ["an illegible name below the old name", changed("A.", "from.txt/[REDACTED]", "000000"), true],
     ["an illegible name that may be anywhere", changed("A.", "[REDACTED]", "000000"), true],
     ["an illegible name elsewhere", changed("A.", "docs/[REDACTED]", "000000"), false],
+    ["an illegible name that is only edited", changed(".M", "[REDACTED]"), false],
+    ["an old name that moved below itself", moved("R.", "from.txt/c", "x.txt"), true],
+    ["a marked name with an illegible old one", moved(".R", "from.txt/c", "[REDACTED]"), true],
     ["a file whose name only starts alike", changed("A.", "from.txt.bak", "000000"), false],
   ])("sees %s", (_label, other, takes) => {
     const staged = parsed(moved("R.", "to.txt", "from.txt") + other);
     const selected = selectGitStagedRows(staged, ["to.txt"]) ?? [];
     expect(takesUnselectedEntry(staged, selected)).toBe(takes);
-    expect(wholeGitStagedRenames(staged, ["to.txt"]) === undefined).toBe(takes);
+    expect(takesUnnamedEntry(staged, ["to.txt", "from.txt"])).toBe(takes);
   });
 
   it("sees a file that now stands where the restored file's folder was", () => {
@@ -117,6 +121,18 @@ describe("a selection of staged rows", () => {
     const deletion = selectGitStagedRows(staged, ["a/b"]) ?? [];
     expect(takesUnselectedEntry(staged, deletion)).toBe(true);
     expect(takesUnselectedEntry(staged, staged.rows)).toBe(false);
+  });
+
+  it("counts the files a pathspec matches below its name, below the opened folder too", () => {
+    const staged = parsed(changed("A.", "sub/a", "000000") + changed("D.", "sub/a/b"), "sub/");
+    expect(takesUnnamedEntry(staged, ["a"])).toBe(true);
+    expect(takesUnnamedEntry(staged, ["a", "a/b"])).toBe(false);
+  });
+
+  it("sees the new name when only the old one is handed over", () => {
+    const staged = parsed(moved("R.", "a/b", "a"));
+    expect(takesUnnamedEntry(staged, ["a"])).toBe(true);
+    expect(takesUnnamedEntry(staged, ["a", "a/b"])).toBe(false);
   });
 
   it("never stops a change that puts no name back", () => {

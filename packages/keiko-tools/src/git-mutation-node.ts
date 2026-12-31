@@ -625,6 +625,9 @@ async function execUnstage(
 ): Promise<GitDeliveryExecutionResult> {
   if (request.verified === undefined) return execUnstageRows(ctx, request.pathspecs);
   if (!(await verifiedFactsMatch(ctx, request))) return failureFromExit(0, 0);
+  // Reviewed file by file: a name that by now is also a folder would take that folder's files along.
+  if (takesUnnamedEntry(await readGitStagedRows(commitReadDeps(ctx)), request.pathspecs))
+    return failureFromExit(0, 0);
   if (ctx.signal.aborted || ctx.beforeIndexUpdate?.() === false) return failureFromExit(0, 0);
   try {
     const succeeded = await unstageExactFiles(
@@ -2193,7 +2196,8 @@ export type {
 import {
   NO_FILE_MODE,
   selectGitStagedRows,
+  takesUnnamedEntry,
   takesUnselectedEntry,
   type GitStagedRow,
 } from "./git-staged-rows.js";
-export { wholeGitStagedRenames } from "./git-staged-rows.js";
+export { takesUnnamedEntry, withGitStagedRenameSources } from "./git-staged-rows.js";

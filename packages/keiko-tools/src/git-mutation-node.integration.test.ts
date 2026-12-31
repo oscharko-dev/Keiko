@@ -1577,6 +1577,19 @@ describe("node git mutation adapter — successful local mutations", () => {
       expect(staged()).toBe("");
     });
 
+    it("counts no rename while another Git process holds the index", async () => {
+      commitAll({ "old.txt": TEXT });
+      git(["mv", "old.txt", "new.txt"]);
+      const before = git(["ls-files", "--stage"]);
+      writeFileSync(join(root, ".git", "index.lock"), "");
+
+      const result = await adapter().unstage({ pathspecs: ["new.txt"] });
+
+      expect(result).toMatchObject({ outcome: "failed", errorCode: "conflict" });
+      expect(result).not.toHaveProperty("renameSourceCount");
+      expect(git(["ls-files", "--stage"])).toBe(before);
+    });
+
     it("refuses a file that has nothing staged", async () => {
       commitAll({ "old.txt": TEXT });
       const result = await adapter().unstage({ pathspecs: ["old.txt"] });

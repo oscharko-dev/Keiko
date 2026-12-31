@@ -16,7 +16,7 @@ export interface GitStagedRows {
   /** The opened folder below the repository's top: empty, or ending in a slash. */
   readonly prefix: string;
   readonly rows: readonly GitStagedRow[];
-  /** Listed names without a staged change: edited, unmerged, or only marked with `git add -N`. */
+  /** Listed names without a staged change: unmerged, deleted on disk, or marked with `git add -N`. */
   readonly reserved: readonly string[];
   /**
    * What is legible at the start of a changed name this listing cannot give exactly: one that reads
@@ -27,7 +27,7 @@ export interface GitStagedRows {
 
 export const NO_FILE_MODE = "000000";
 
-const STAGED_ROW = /^([12]) (.)\S (?:\S+) (\d{6}) \d{6} \d{6} ([0-9a-f]+) [0-9a-f]+ (.+)$/su;
+const STAGED_ROW = /^([12]) (.)(\S) (?:\S+) (\d{6}) \d{6} \d{6} ([0-9a-f]+) [0-9a-f]+ (.+)$/su;
 const UNMERGED_ROW = /^u (?:\S+ ){9}(.+)$/su;
 const ILLEGIBLE = /\[REDACTED\]|\uFFFD/u;
 
@@ -55,7 +55,10 @@ export function parseGitStagedRows(output: string, prefix: string): GitStagedRow
 }
 
 function listedChange(record: string, source: string | undefined): Listed | undefined {
-  if (record.startsWith("u ")) return unmergedChange(UNMERGED_ROW.exec(record)?.[1]);
+  if (record.startsWith("u ")) {
+    const path = UNMERGED_ROW.exec(record)?.[1];
+    return path === undefined ? undefined : unstagedName(path);
+  }
   if (!/^[12] /u.test(record)) return {};
   const match = STAGED_ROW.exec(record);
   return match === null ? undefined : trackedChange(match, source);
@@ -63,12 +66,15 @@ function listedChange(record: string, source: string | undefined): Listed | unde
 
 function trackedChange(match: RegExpExecArray, source: string | undefined): Listed {
   const field = (index: number): string => match[index] ?? "";
-  const [staged, headMode, headId, name] = [field(2), field(3), field(4), field(5)];
+  const [staged, worktree, headMode, headId] = [field(2), field(3), field(4), field(5)];
+  const name = field(6);
   // A rename or copy carries its similarity ("R100 ") before the name.
   const path = field(1) === "2" ? name.slice(name.indexOf(" ") + 1) : name;
+  // Only edited: the index holds HEAD's file, which no returning name can stand beside.
+  if (staged === "." && /[MT]/u.test(worktree)) return {};
+  if (staged === ".") return unstagedName(path);
   const illegible = [path, source ?? ""].find((text) => ILLEGIBLE.test(text));
   if (illegible !== undefined) return { illegible: legibleStart(illegible) };
-  if (staged === ".") return { reserved: path };
   return { row: stagedRow(staged, { path, headMode, headId }, source) };
 }
 
@@ -82,8 +88,7 @@ function stagedRow(
   return { ...row, returns: staged === "D" };
 }
 
-function unmergedChange(path: string | undefined): Listed | undefined {
-  if (path === undefined) return undefined;
+function unstagedName(path: string): Listed {
   return ILLEGIBLE.test(path) ? { illegible: legibleStart(path) } : { reserved: path };
 }
 
@@ -93,7 +98,7 @@ function legibleStart(name: string): string {
 
 /**
  * The rows a selection of folder-relative files or folders names; `undefined` when it misses one, or
- * names a folder while a changed name is illegible and may belong to it.
+ * names a folder while a changed name is illegible, which may belong to it.
  */
 export function selectGitStagedRows(
   { prefix, rows, illegible }: GitStagedRows,
@@ -112,29 +117,56 @@ export function selectGitStagedRows(
 }
 
 /**
- * Git replaces a folder in the index when a file of its name comes back, and the reverse. Such a
- * folder's files are changes of their own: whether giving `selected` back to HEAD would take one that
- * is not selected.
+ * Whether giving the selected rows back to HEAD would take an index entry that is not selected: Git
+ * replaces a folder in the index when a file of its name comes back, and the reverse, and such a
+ * folder's files are changes of their own.
  */
 export function takesUnselectedEntry(
-  { rows, reserved, illegible }: GitStagedRows,
+  staged: GitStagedRows,
   selected: readonly GitStagedRow[],
 ): boolean {
-  const chosen = new Set(selected);
-  const files = new Set([
-    ...rows.filter((row) => !chosen.has(row)).map(({ path }) => path),
-    ...reserved,
-  ]);
-  const folders = new Set([...files].flatMap(parentFolders));
-  return selected
+  const chosen = new Set(selected.map(({ path }) => path));
+  const back = selected.filter(({ returns }) => returns).map(({ path, source }) => source ?? path);
+  return replacesEntry(entriesBeside(staged, chosen), staged.illegible, back);
+}
+
+/**
+ * The same for a list of folder-relative file names handed to Git as pathspecs. A pathspec also
+ * matches every file below a folder of its name, whatever it does to the file itself.
+ */
+export function takesUnnamedEntry(staged: GitStagedRows, pathspecs: readonly string[]): boolean {
+  const names = new Set(pathspecs.map((path) => posix.join(staged.prefix, path)));
+  const beside = entriesBeside(staged, names);
+  const back = staged.rows
     .filter(({ returns }) => returns)
     .map(({ path, source }) => source ?? path)
-    .some(
-      (path) =>
-        folders.has(path) ||
-        parentFolders(path).some((name) => files.has(name)) ||
-        illegible.some((start) => start.startsWith(`${path}/`) || `${path}/`.startsWith(start)),
-    );
+    .filter((path) => names.has(path));
+  return (
+    beside.flatMap(parentFolders).some((folder) => names.has(folder)) ||
+    replacesEntry(beside, staged.illegible, back)
+  );
+}
+
+function entriesBeside(
+  { rows, reserved }: GitStagedRows,
+  names: ReadonlySet<string>,
+): readonly string[] {
+  return [...rows.map(({ path }) => path), ...reserved].filter((path) => !names.has(path));
+}
+
+function replacesEntry(
+  beside: readonly string[],
+  illegible: readonly string[],
+  back: readonly string[],
+): boolean {
+  const files = new Set(beside);
+  const folders = new Set(beside.flatMap(parentFolders));
+  return back.some(
+    (path) =>
+      folders.has(path) ||
+      parentFolders(path).some((name) => files.has(name)) ||
+      illegible.some((start) => start.startsWith(`${path}/`) || `${path}/`.startsWith(start)),
+  );
 }
 
 function parentFolders(path: string): readonly string[] {
@@ -142,18 +174,13 @@ function parentFolders(path: string): readonly string[] {
   return parts.map((_part, index) => parts.slice(0, index + 1).join("/"));
 }
 
-/**
- * A folder-relative selection with the old name of every staged rename in it, for a selection that is
- * reviewed path by path; `undefined` when taking it back would also take a change it does not name.
- */
-export function wholeGitStagedRenames(
+/** A folder-relative selection, reviewed path by path, with the old name of every staged rename in it. */
+export function withGitStagedRenameSources(
   staged: GitStagedRows,
   pathspecs: readonly string[],
-): readonly string[] | undefined {
-  const selected = pathspecs.flatMap((pathspec) => selectGitStagedRows(staged, [pathspec]) ?? []);
-  if (takesUnselectedEntry(staged, selected)) return undefined;
-  const sources = selected.flatMap(({ source }) =>
-    source === undefined ? [] : [posix.relative(staged.prefix, source)],
-  );
+): readonly string[] {
+  const sources = pathspecs
+    .flatMap((pathspec) => selectGitStagedRows(staged, [pathspec]) ?? [])
+    .flatMap(({ source }) => (source === undefined ? [] : [posix.relative(staged.prefix, source)]));
   return [...new Set([...pathspecs, ...sources])];
 }
