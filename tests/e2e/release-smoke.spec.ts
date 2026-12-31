@@ -10,6 +10,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/editor-m7";
 import { isMemoriaVivaOffered } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { resolveEditorM11Settings } from "@oscharko-dev/keiko-contracts/runtime/editor-m11-settings";
+import { allControlsTabKey } from "./support/keyboard-navigation.js";
 import { allowMemory } from "./support/memory-enablement.js";
 import { expectViewportModal } from "./support/modal.js";
 import { clickWindowChromeButton } from "./support/window-chrome.js";
@@ -258,8 +259,9 @@ test("keeps the empty workspace's keyboard focus ring inside its clip on a narro
 });
 
 async function focusByKeyboard(page: Page, target: Locator): Promise<void> {
+  const tab = await allControlsTabKey(page);
   for (let step = 0; step < 40; step += 1) {
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(tab);
     if (await target.evaluate((element) => element === document.activeElement)) return;
   }
   throw new Error("keyboard focus never reached the target within 40 Tab presses");

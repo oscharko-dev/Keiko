@@ -18,6 +18,7 @@ import {
 import { readSupportReportFile } from "../../packages/keiko-cli/src/support-export.js";
 import { runSupportCli } from "../../packages/keiko-cli/src/support.js";
 import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
+import { allControlsTabKey } from "./support/keyboard-navigation.js";
 
 const projects: string[] = [];
 const title = "Support download regression";
@@ -362,11 +363,7 @@ async function checkBrowserNoticeConnection(
     (await invoker.getAttribute("data-e2e-invoker-focused")) === "true";
   expect(focusedBeforeConnection || before.invokerActive).toBe(true);
   await invoker.focus();
-  // Safari on macOS uses Option-Tab for native button navigation, as in the a11y smoke lane.
-  const tab =
-    process.platform === "darwin" && page.context().browser()?.browserType().name() === "webkit"
-      ? "Alt+Tab"
-      : "Tab";
+  const tab = await allControlsTabKey(page);
   await page.keyboard.press(tab);
   await page.keyboard.press(`Shift+${tab}`);
   await expect(invoker).toBeFocused();
