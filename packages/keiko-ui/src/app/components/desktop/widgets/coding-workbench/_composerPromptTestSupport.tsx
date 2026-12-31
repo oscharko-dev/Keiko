@@ -13,6 +13,7 @@ import {
   type DraftSettlement,
   type TaskComposerActions,
 } from "./CodingWorkbenchSections";
+import { useClearedDraft } from "./CodingWorkbenchDraftLine";
 
 // Shared fixtures of the composer's prompt-input suites (ADR-0137 D10): the `@` file picker, the
 // `/` command menu and Send now / Queue all render the same composer with the same props.
@@ -142,6 +143,8 @@ export function Harness(inputProps: {
 }): ReactNode {
   const [draft, setDraft] = useState(inputProps.initialDraft ?? "");
   const [owner, setOwner] = useState(0);
+  // The draft line as the window wires it, over this harness's own draft.
+  const cleared = useClearedDraft(draft, String(owner));
   const [settlement, setSettlement] = useState<DraftSettlement>({ seq: 0, accepted: false });
   const settle = (accepted: boolean): void => {
     setSettlement((last) => ({ seq: last.seq + 1, accepted }));
@@ -154,6 +157,7 @@ export function Harness(inputProps: {
           referenceRoot: ROOT,
           ...inputProps.overrides,
         })}
+        draftLine={{ ...cleared, clearable: true }}
         taskIntent={draft}
         onTaskIntentChange={setDraft}
         draftOwner={owner}

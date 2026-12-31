@@ -770,6 +770,34 @@
           </p>
           <p class="muted-cap"><span class="cls">.cmp-box / .cmp-input / .cmp-send</span></p>
         </div>
+        <fieldset class="lang-switch" aria-label="Example language">
+          <button type="button" data-lang-set="en" aria-pressed="true">EN</button
+          ><button type="button" data-lang-set="de" aria-pressed="false">DE</button>
+        </fieldset>
+        <div class="card demo-card" lang="en" id="composer-draft-demo">
+          <div style="max-width: 620px">
+            <div class="c-composer" inert>
+              <textarea rows="1" aria-label="Task" data-de="Behebe den fehlschlagenden Login-Test">
+Fix the failing login test</textarea>
+            </div>
+            <p class="c-composer-draft">
+              <span data-de="Entwurf">Draft</span>
+              <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Leeren">
+                Clear
+              </button>
+            </p>
+            <div class="c-composer" inert>
+              <textarea rows="1" aria-label="Task" placeholder="…"></textarea>
+            </div>
+            <p class="c-composer-draft">
+              <span data-de="Entwurf geleert">Draft cleared</span>
+              <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Rückgängig">
+                Undo
+              </button>
+            </p>
+          </div>
+          <p class="muted-cap">With a draft, and after Clear.</p>
+        </div>
         <table class="tbl map-table" style="margin-top: 18px">
           <thead>
             <tr>
@@ -833,6 +861,19 @@
                 level from the <a href="messages.html#mapping">severity mapping</a>: only the glyph
                 carries the tone, a hint stays calm, and an error is announced with
                 <span class="cls">role="alert"</span>.
+              </td>
+            </tr>
+            <tr id="composer-draft">
+              <td>Draft</td>
+              <td>
+                The Coding Workbench keeps an unsent task text as a draft of its window, and says
+                so: one caption line under the input, without a glyph, with the word
+                <b>Draft</b> and the ghost button <b>Clear</b> (<span class="cls"
+                  >ComposerDraftNote</span
+                >). After <b>Clear</b> the line reads <b>Draft cleared</b> and offers <b>Undo</b>,
+                which brings the text back. The offer ends when the person types something new or
+                leaves the task, and a reload ends it too. A field that is empty, locked or held
+                shows no line.
               </td>
             </tr>
             <tr>
@@ -1567,6 +1608,28 @@
           tabs[n].focus();
         });
       });
+    </script>
+    <script>
+      (function () {
+        var scope = document.getElementById("composer");
+        var buttons = scope.querySelectorAll("[data-lang-set]");
+        var texts = scope.querySelectorAll("[data-de]");
+        texts.forEach(function (n) {
+          n.dataset.en = n.textContent;
+        });
+        buttons.forEach(function (button) {
+          button.addEventListener("click", function () {
+            var lang = button.dataset.langSet;
+            texts.forEach(function (n) {
+              n.textContent = lang === "de" ? n.dataset.de : n.dataset.en;
+            });
+            document.getElementById("composer-draft-demo").setAttribute("lang", lang);
+            buttons.forEach(function (b) {
+              b.setAttribute("aria-pressed", String(b === button));
+            });
+          });
+        });
+      })();
     </script>
     <script>
       // The speed-gauge examples carry their copy in English and German; ?lang=de opens German.

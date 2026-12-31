@@ -65,6 +65,7 @@ import { useTypedInComposer } from "./useTypedInComposer";
 import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSession";
 import { usePromptDeliveryNotice } from "./usePromptDeliveryNotice";
 import { useActiveRunConflictNotice } from "./useActiveRunConflictNotice";
+import { useClearedDraft, type ComposerDraftLine } from "./CodingWorkbenchDraftLine";
 import {
   CodingTaskPreview,
   CodingTaskSessionBar,
@@ -2173,6 +2174,7 @@ export function CodingWorkbenchWindow({
             selectedRoot={selectedRoot}
             selectedBranch={selectedBranch}
             taskIntent={taskIntent}
+            savedDraftText={draftIntent}
             draftOwner={draftOwner}
             composerHasFiles={composerHasFiles}
             onComposerFiles={composerFiles.report}
@@ -2846,6 +2848,8 @@ interface WorkbenchContentProps {
   readonly folderMode: boolean;
   readonly locationState: WorkbenchExecutionLocationState;
   readonly taskIntent: string;
+  /** The window's saved draft; it differs from `taskIntent` while a refused task is held. */
+  readonly savedDraftText: string;
   /** Who the draft belongs to; counted up each time the task is left and the draft reset. */
   readonly draftOwner: number;
   /** Whether files are added to the composer, or being prepared for it. */
@@ -4318,6 +4322,7 @@ interface WorkbenchColumnDraft {
   readonly draftSettlement: ReturnType<typeof useDraftSettlement>;
   readonly summaryTarget: ReturnType<typeof summaryWorkspaceKey>;
   readonly summaryDraft: ReturnType<typeof useBoundSummaryDraft>;
+  readonly draftLine: ComposerDraftLine;
   readonly taskIntent: string;
   readonly onTaskIntentChange: (intent: string) => void;
   readonly canOfferSummaryDraft: boolean;
@@ -4411,6 +4416,25 @@ function useSentInformation(mutation: CodingWorkbenchMutationState, editor: Draf
   }, [mutation, editor]);
 }
 
+/** The task a cleared draft was typed for: "Undo" never carries it into another one. */
+function draftScope(owner: number, history: CodingTaskSession): string {
+  return [owner, history.detail?.task.id, history.conversationId].join("|");
+}
+
+// Only the window's own saved draft, read and in order, can be cleared: not a held or offered task.
+function draftLineOf(
+  cleared: ReturnType<typeof useClearedDraft>,
+  props: WorkbenchColumnsProps,
+  requestShown: boolean,
+): ComposerDraftLine {
+  const saved = props.draftPersistence;
+  const settled = saved !== undefined && savedDraftRead(saved) && !draftNeedsAttention(saved);
+  return {
+    ...cleared,
+    clearable: settled && !requestShown && props.taskIntent === props.savedDraftText,
+  };
+}
+
 function useWorkbenchColumnDraft(
   props: WorkbenchColumnsProps,
   issuePending: boolean,
@@ -4420,12 +4444,14 @@ function useWorkbenchColumnDraft(
   const draftSettlement = useDraftSettlement(state.mutation);
   const summaryTarget = summaryWorkspaceKey(props);
   const inComposer = useInComposer(composerHandle);
+  const cleared = useClearedDraft(props.taskIntent, draftScope(props.draftOwner, history));
   const summaryDraft = useBoundSummaryDraft(
     summaryTarget,
     props.taskIntent,
     props.onTaskIntentChange,
     () => composerHandle.current?.focus(),
-    inComposer || !savedDraftRead(props.draftPersistence),
+    // A cleared draft still occupies the field, so no waiting request takes it before "Undo".
+    inComposer || cleared.cleared !== undefined || !savedDraftRead(props.draftPersistence),
     props.draftController,
   );
   const { text: taskIntent, change: onTaskIntentChange } = summaryDraft;
@@ -4446,6 +4472,7 @@ function useWorkbenchColumnDraft(
     draftSettlement,
     summaryTarget,
     summaryDraft,
+    draftLine: draftLineOf(cleared, props, summaryDraft.active),
     taskIntent,
     onTaskIntentChange,
     canOfferSummaryDraft:
@@ -4715,6 +4742,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     draftSettlement,
     summaryTarget,
     summaryDraft,
+    draftLine,
     taskIntent,
     onTaskIntentChange,
     canOfferSummaryDraft,
@@ -4895,6 +4923,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     <TaskStartSection
       workspaceControls={renderWorkbenchRepositoryControls(props, runIsActive, "composer")}
       temporaryDraft={summaryDraft.active}
+      draftLine={draftLine}
       onAttachmentsPresent={props.onComposerFiles}
       taskIntent={taskIntent}
       onTaskIntentChange={recordDraftClear(onTaskIntentChange, props.askHuman.editor)}

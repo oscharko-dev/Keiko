@@ -759,6 +759,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "A primary agent this repository defines; it works within the selected mode.",
   "codingWorkbench.composer.enterIgnored":
     "The question you were answering is no longer open, so Enter did nothing here. To use Enter again, click into this field, or leave it and come back.",
+  "codingWorkbench.composer.draft": "Draft",
+  "codingWorkbench.composer.draftClear": "Clear",
+  "codingWorkbench.composer.draftCleared": "Draft cleared",
+  "codingWorkbench.composer.draftUndo": "Undo",
   "codingWorkbench.composer.help":
     "Pause the run to send this follow-up. Queuing is unavailable for this run.",
   "codingWorkbench.composer.taskSeedWaiting":

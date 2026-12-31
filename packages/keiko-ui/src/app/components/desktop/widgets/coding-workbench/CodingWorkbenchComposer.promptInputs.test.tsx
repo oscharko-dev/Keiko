@@ -332,6 +332,26 @@ describe("the @ file picker", () => {
     expect(taskActions.onPause).not.toHaveBeenCalled();
   });
 
+  it("brings a referenced file back with the text when Clear is undone", async () => {
+    respondWith("src/app.ts");
+    const taskActions = actions();
+    render(<Harness runState="running" taskActions={taskActions} />);
+    const user = await typeMention();
+    await screen.findByRole("list", { name: "Matching task files" });
+    await user.keyboard("{Enter}");
+
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByRole("list", { name: "Referenced files" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+
+    const chips = screen.getByRole("list", { name: "Referenced files" });
+    expect(within(chips).getByText("src/app.ts")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Send now" }));
+    expect(taskActions.onDeliver).toHaveBeenLastCalledWith("look at @src/app.ts ", "steer", [
+      { path: "src/app.ts" },
+    ]);
+  });
+
   it("wraps the active option with the arrow keys and picks with Tab or a pointer too", async () => {
     respondWith("a.ts", "b.ts", "c.ts");
     render(<Harness runState="paused" taskActions={actions()} />);

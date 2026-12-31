@@ -103,6 +103,7 @@ import { ConnectorsMenu } from "../../ConnectorsMenu";
 import { useConnectorWindows } from "../../connector-windows-context";
 import { WorkbenchPickers, useWorkbenchModelSetupStep } from "./workbenchSetupStep";
 import { useComposerMenuPress } from "./useComposerMenuPress";
+import { ComposerDraftNote, type ComposerDraftLine } from "./CodingWorkbenchDraftLine";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
 const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
@@ -301,6 +302,8 @@ interface TaskStartSectionProps {
    * every one still being prepared, as the draft's text is reset.
    */
   readonly draftOwner?: number | undefined;
+  /** Says the text is a draft and offers "Clear" and "Undo"; absent where nothing is kept. */
+  readonly draftLine?: ComposerDraftLine | undefined;
   /** The answer to the last prompt-consuming request; an accepted one takes its files along. */
   readonly draftSettlement?: DraftSettlement | undefined;
   /** Filled by the composer: what the Issue Retry and the Recovery Retry send with the draft. */
@@ -777,7 +780,8 @@ function useComposerPicker(
     agents: mentions.agents,
     root: files ? (input.referenceRoot ?? null) : null,
     draft: input.taskIntent,
-    draftSetAside: input.temporaryDraft,
+    // A cleared draft is only set aside: "Undo" brings its picked files back with the text.
+    draftSetAside: input.temporaryDraft === true || input.draftLine?.cleared !== undefined,
     onDraftChange: input.onTaskIntentChange,
     textareaRef,
   });
@@ -1126,6 +1130,15 @@ function ComposerBelowInput({
   return (
     <>
       <FileReferenceChips picker={controller.picker} locked={input.draftHeld === true} t={t} />
+      {input.draftLine === undefined || draftLocked(input) ? null : (
+        <ComposerDraftNote
+          line={input.draftLine}
+          text={input.taskIntent}
+          onChange={input.onTaskIntentChange}
+          inputRef={controller.textareaRef}
+          t={t}
+        />
+      )}
       <WorkbenchAttachmentNotice attachments={controller.attachments} t={t} />
       {helpId === undefined ? null : (
         <ComposerNotice tone="hint" id={helpId}>

@@ -3412,6 +3412,81 @@ describe("CodingWorkbenchWindow", () => {
     expect(callbacks.start).not.toHaveBeenCalled();
   });
 
+  describe("the draft line (FU-1220-11.12)", () => {
+    async function typedDraft(text: string): Promise<HTMLElement> {
+      vi.mocked(readCodingWorkbenchDraft).mockReset().mockResolvedValue({ text: "", revision: 0 });
+      vi.mocked(writeCodingWorkbenchDraft)
+        .mockReset()
+        .mockImplementation(async (_id, update) => ({
+          text: update.text,
+          revision: update.expectedRevision + 1,
+        }));
+      runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+      render(
+        <I18nProvider>
+          <CodingWorkbenchWindow draftKey="coding" selectedRoot="/repo" />
+        </I18nProvider>,
+      );
+      await waitFor(() => expect(readCodingWorkbenchDraft).toHaveBeenCalled());
+      const input = screen.getByRole("textbox");
+      await userEvent.setup().type(input, text);
+      return input;
+    }
+
+    it("says the text is a draft, clears it and brings it back", async () => {
+      const user = userEvent.setup();
+      const input = await typedDraft("Investigate the failing test");
+      expect(screen.getByText("Draft")).toBeVisible();
+
+      await user.click(screen.getByRole("button", { name: "Clear" }));
+
+      expect(input).toHaveValue("");
+      expect(input).toHaveFocus();
+      expect(screen.getByText("Draft cleared")).toBeVisible();
+
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+
+      expect(input).toHaveValue("Investigate the failing test");
+      await waitFor(() =>
+        expect(writeCodingWorkbenchDraft).toHaveBeenLastCalledWith("coding", {
+          text: "Investigate the failing test",
+          expectedRevision: expect.any(Number) as unknown as number,
+        }),
+      );
+    });
+
+    it("shows the line in German and keeps a waiting summary request out of the cleared field", async () => {
+      window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+      await loadLocaleMessages("de");
+      onTestFinished(() => {
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      });
+      const user = userEvent.setup();
+      const input = await typedDraft("Erste Idee");
+
+      await user.click(screen.getByRole("button", { name: "Leeren" }));
+      expect(screen.getByText("Entwurf geleert")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Rückgängig" }));
+
+      expect(input).toHaveValue("Erste Idee");
+      expect(screen.getByText("Entwurf")).toBeVisible();
+    });
+
+    it("ends the offer once the person types something new", async () => {
+      const user = userEvent.setup();
+      const input = await typedDraft("First idea");
+      await user.click(screen.getByRole("button", { name: "Clear" }));
+      await user.type(input, "Second");
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+
+      await user.clear(input);
+
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+      expect(screen.queryByText("Draft")).toBeNull();
+    });
+  });
+
   it("restores the unsent task text after a reload while Start was pending (#4271)", async () => {
     const user = userEvent.setup();
     const liveActions = actions();

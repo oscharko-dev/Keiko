@@ -148,6 +148,16 @@
   padding: 0 10px;
   font-size: 12px;
 }
+/* The draft line under a composer (components.html#composer-draft): a caption and one ghost button. */
+.c-composer-draft {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  padding-inline: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
 .c-iconbtn {
   width: 32px;
   height: 32px;

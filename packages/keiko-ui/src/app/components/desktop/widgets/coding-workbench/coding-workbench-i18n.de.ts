@@ -813,6 +813,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Ein Primär-Agent, den dieses Repository definiert; er arbeitet im gewählten Modus.",
   "codingWorkbench.composer.enterIgnored":
     "Die Frage, die du gerade beantwortet hast, ist nicht mehr offen. Enter hat hier deshalb nichts ausgelöst. Klicke in dieses Feld oder verlasse es und komm zurück, dann wirkt Enter wieder.",
+  "codingWorkbench.composer.draft": "Entwurf",
+  "codingWorkbench.composer.draftClear": "Leeren",
+  "codingWorkbench.composer.draftCleared": "Entwurf geleert",
+  "codingWorkbench.composer.draftUndo": "Rückgängig",
   "codingWorkbench.composer.help":
     "Pausiere den Lauf, um die Rückfrage zu senden. Für diesen Lauf ist keine Warteschlange verfügbar.",
   "codingWorkbench.composer.taskSeedWaiting":
