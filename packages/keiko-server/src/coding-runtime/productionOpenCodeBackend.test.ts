@@ -636,7 +636,10 @@ describe("production OpenCode backend composition", () => {
         expect.objectContaining({
           op: "runtime.confinement.unavailable",
           correlationId: request.minted.authorityRef.runId,
-          extra: expect.objectContaining({ platform: "darwin", backend: "macos-app-sandbox" }),
+          extra: expect.objectContaining({
+            platform: "darwin",
+            backend: "macos-app-sandbox",
+          }) as unknown,
         }),
       );
     } finally {

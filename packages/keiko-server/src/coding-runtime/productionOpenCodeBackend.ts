@@ -2808,7 +2808,11 @@ function appSandboxSupervisor(
   // These lanes have no native supervisor. Only the native profile admits the member
   // that proves even detached descendants have exited (ADR-0043 D23).
   if (policy.profile !== "keiko-native") {
-    recordConfinementUnavailable(input.activityLog ?? processServerLogSink(), runId, options.identity);
+    recordConfinementUnavailable(
+      input.activityLog ?? processServerLogSink(),
+      runId,
+      options.identity,
+    );
     throw new CodingRuntimeLaunchRejectedError("runtime-unqualified");
   }
   return createRuntimeProcessSupervisor({

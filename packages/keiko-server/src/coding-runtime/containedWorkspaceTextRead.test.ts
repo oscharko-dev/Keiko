@@ -949,7 +949,7 @@ describe("Windows Workbench reader identification before the request", () => {
           agentRefusedCount: 3,
           commandAdmittedCount: 1,
           commandRefusedCount: 2,
-          refusalReasons: expect.arrayContaining(["items-unsupported"]),
+          refusalReasons: expect.arrayContaining(["items-unsupported"]) as unknown,
         },
       });
       expect(JSON.stringify(event)).not.toContain("config-agent");

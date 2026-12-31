@@ -161,7 +161,8 @@ function completedUnrecordedWrite(exchange: ChatToolExchange): boolean {
  * would invite the person to repeat it.
  */
 function uncertainUnrecordedWrite(exchange: ChatToolExchange): boolean {
-  const data = exchange.result?.data as { readonly outcome?: unknown; readonly reason?: unknown };
+  const data = exchange.result?.data as
+    { readonly outcome?: unknown; readonly reason?: unknown } | undefined;
   if (data?.reason === "outcome-unknown") return true;
   return (
     data?.outcome === "failed" &&

@@ -11792,7 +11792,7 @@ describe("mapped OpenCode MCP offers", () => {
     const system = (index: number): string[] =>
       (chat.mock.calls[index]?.[0].messages ?? [])
         .filter(({ role }) => role === "system")
-        .map(({ content }) => String(content));
+        .map(({ content }) => content);
     expect(system(0)).toEqual([`Agent rules. ${ASK_HUMAN_GUIDANCE}`]);
     expect(system(1)).toEqual(["Agent rules."]);
     expect(system(2)).toEqual(["Agent rules."]);
