@@ -19,14 +19,15 @@ const VOICE_EN_MESSAGES = {
     "Microphone access was denied. Allow microphone access in your browser to dictate.",
   "voice.dictation.error.unsupported":
     "This browser does not support microphone dictation. Type your message instead.",
-  "voice.dictation.error.unavailable": "Speech-to-text dictation is not available right now.",
+  "voice.dictation.error.unavailable":
+    "Speech recognition is unavailable. Type your message or try again later.",
   "voice.dictation.error.negotiationFailed":
     "Live dictation could not connect. Try again to use standard dictation.",
   "voice.dictation.error.connectionFailed":
     "The live dictation connection was interrupted. Try again to use standard dictation.",
   "voice.dictation.error.supportId": "Support ID: {correlationId}",
-  "voice.dictation.error.failed":
-    "Dictation could not be completed. Try again or type your message.",
+  "voice.dictation.error.transcription":
+    "Transcription failed. Dictate your message again or type it.",
   "voice.dictation.error.capture":
     "Recording failed. Check your microphone and browser access, then try again or type your message.",
   "voice.dictation.error.draftTooLong":
@@ -99,14 +100,15 @@ const VOICE_DE_MESSAGES: VoiceMessageCatalog = {
     "Der Zugriff auf das Mikrofon wurde verweigert. Erlaube den Mikrofonzugriff im Browser, um diktieren zu können.",
   "voice.dictation.error.unsupported":
     "Dieser Browser unterstützt kein Mikrofondiktat. Tippe deine Nachricht ein.",
-  "voice.dictation.error.unavailable": "Speech-to-Text-Diktat ist gerade nicht verfügbar.",
+  "voice.dictation.error.unavailable":
+    "Die Spracherkennung ist nicht verfügbar. Tippe deine Nachricht ein oder versuche es später erneut.",
   "voice.dictation.error.negotiationFailed":
     "Live-Diktat konnte keine Verbindung herstellen. Versuche es erneut, um das Standarddiktat zu verwenden.",
   "voice.dictation.error.connectionFailed":
     "Die Live-Diktat-Verbindung wurde unterbrochen. Versuche es erneut, um das Standarddiktat zu verwenden.",
   "voice.dictation.error.supportId": "Support-ID: {correlationId}",
-  "voice.dictation.error.failed":
-    "Das Diktat konnte nicht abgeschlossen werden. Versuche es erneut oder tippe deine Nachricht.",
+  "voice.dictation.error.transcription":
+    "Die Transkription ist fehlgeschlagen. Diktiere deine Nachricht erneut oder tippe sie ein.",
   "voice.dictation.error.capture":
     "Die Aufnahme ist fehlgeschlagen. Prüfe dein Mikrofon und den Mikrofonzugriff im Browser. Versuche es erneut oder tippe deine Nachricht.",
   "voice.dictation.error.draftTooLong":

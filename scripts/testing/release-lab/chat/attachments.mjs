@@ -499,7 +499,7 @@ function posted(response, route, baseURL) {
 }
 
 function dictationAlert(page) {
-  return page.getByRole("alert").filter({ hasText: "Dictation could not be completed." });
+  return page.getByRole("alert").filter({ hasText: /^(Recording|Transcription) failed\./u });
 }
 
 function lastProviderCall(stt, count) {

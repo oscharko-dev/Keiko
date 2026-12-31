@@ -338,10 +338,10 @@ describe("VoiceDictationPreview", () => {
     ["permission-denied", /Microphone access was denied/u],
     ["no-microphone", /No microphone was found/u],
     ["unsupported", /does not support microphone dictation/u],
-    ["unavailable", /not available right now/u],
+    ["unavailable", /Speech recognition is unavailable.*Type your message/u],
     ["negotiation-failed", /could not connect/u],
     ["connection-failed", /connection was interrupted/u],
-    ["transcribe-failed", /could not be completed.*type your message/u],
+    ["transcribe-failed", /Transcription failed.*type it/u],
     ["capture-failed", /Check your microphone.*access/u],
   ] as const)("renders a scoped headline for the %s error reason", (reason, pattern) => {
     render(
