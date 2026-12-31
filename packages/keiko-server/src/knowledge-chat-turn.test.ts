@@ -708,6 +708,8 @@ it("accounts for Knowledge tool definitions without admitting a host", async () 
     reservedOutputTokens: 2000,
     safetyMarginTokens: 1000,
   });
+  // The count follows the chat's selected model, so select the one this fixture verified for tools.
+  deps.store.updateChat(pod.chatId, { selectedModel: MODEL });
   const tools = chatConnectorTools(
     deps,
     deps.store.findChatById(pod.chatId),

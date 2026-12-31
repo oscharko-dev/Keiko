@@ -448,12 +448,12 @@ async function runSuites(suites, context) {
   return [...failed, ...(await runSuites(rest, context))];
 }
 
-const EVALUATION = /^node dist\/cli\/index\.js evaluate/u;
+const EVALUATION = "node dist/cli/index.js evaluate";
 
 // The evaluation gets state and evidence folders of its own, as its CI step does: state folders an
 // earlier run left in the checkout are not trusted, and it would refuse to start beside them.
 async function executeWithOwnState(command, context) {
-  if (!EVALUATION.test(command)) return execute(command, context);
+  if (!command.startsWith(EVALUATION)) return execute(command, context);
   const folder = mkdtempSync(join(tmpdir(), "keiko-before-push-"));
   const environment = {
     ...context.environment,
