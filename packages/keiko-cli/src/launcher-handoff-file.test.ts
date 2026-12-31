@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CODING_APP_SESSION_LAUNCHER_SECRET_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV,
@@ -22,10 +22,29 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { writeLauncherSecretFile } from "./launcher-handoff-file.js";
 
+// The next write stores one byte only, fails, or the next close fails; everything else is the real fs.
+const fault = vi.hoisted(() => ({ write: "", close: false }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...fs,
+    writeSync: (fd: number, bytes: Buffer): number => {
+      if (fault.write === "throws") throw new Error("disk full");
+      return fault.write === "short" ? 1 : fs.writeSync(fd, bytes);
+    },
+    closeSync: (fd: number): void => {
+      fs.closeSync(fd);
+      if (fault.close) throw new Error("close failed");
+    },
+  };
+});
+
 const SECRET = "a".repeat(64);
 const directories: string[] = [];
 
 afterEach(() => {
+  fault.write = "";
+  fault.close = false;
   for (const directory of directories.splice(0))
     rmSync(directory, { recursive: true, force: true });
 });
@@ -89,5 +108,34 @@ describe("writeLauncherSecretFile", () => {
     file.discard();
     file.discard();
     expect(events).toEqual([]);
+  });
+
+  it.each([
+    { name: "a short write", write: "short", close: false, error: "short-write", lines: 0 },
+    { name: "a failed write", write: "throws", close: false, error: "disk full", lines: 0 },
+    {
+      name: "a failed close after a failed write",
+      write: "throws",
+      close: true,
+      error: "disk full",
+      lines: 1,
+    },
+    {
+      name: "a failed close after the whole write",
+      write: "",
+      close: true,
+      error: "close failed",
+      lines: 0,
+    },
+  ])("leaves no partial file behind after $name", ({ write, close, error, lines }) => {
+    const dir = stateDir();
+    const events: SecurityLogEvent[] = [];
+    fault.write = write;
+    fault.close = close;
+    expect(() =>
+      writeLauncherSecretFile(dir, "launch-5", SECRET, { write: (event) => events.push(event) }),
+    ).toThrow(error);
+    expect(existsSync(join(dir, "launcher-secret-launch-5"))).toBe(false);
+    expect(events).toHaveLength(lines);
   });
 });
