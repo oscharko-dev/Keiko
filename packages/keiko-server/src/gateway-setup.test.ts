@@ -14614,7 +14614,7 @@ describe("gateway setup says what to do next", () => {
     },
   );
 
-  it.each([500, 503])(
+  it.each([400, 500, 503])(
     "names no missing deployments when /openai/v1 answers %s after a bare 404",
     async (status) => {
       vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0]) =>
