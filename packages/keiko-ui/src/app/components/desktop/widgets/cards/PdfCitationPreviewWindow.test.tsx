@@ -259,21 +259,18 @@ describe("PdfCitationPreviewWindow", () => {
     expect(await screen.findByRole("button", { name: /next/i })).toBeInTheDocument();
   });
 
-  // The PDF.js load is shared by every preview: a failed one must not stay the answer for good.
-  it("loads PDF.js again on retry after its load failed", async () => {
+  // The PDF.js import is shared by every preview: a failed one must not stay the answer for good. A
+  // built app asks for a chunk again after a failed load; here the first import of the module fails.
+  it("loads PDF.js again on retry after its import failed", async () => {
     vi.resetModules();
+    let imports = 0;
+    vi.doMock("pdfjs-dist/legacy/build/pdf.mjs", () => {
+      imports += 1;
+      if (imports === 1) throw new TypeError("Failed to load chunk");
+      return { GlobalWorkerOptions, getDocument };
+    });
     const fresh = await import("./PdfCitationPreviewWindow");
     const session = await import("./pdf-citation-preview-session");
-    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    const workerSrc = pdfjs.GlobalWorkerOptions.workerSrc;
-    let loads = 0;
-    Object.defineProperty(pdfjs.GlobalWorkerOptions, "workerSrc", {
-      configurable: true,
-      set: () => {
-        loads += 1;
-        if (loads === 1) throw new TypeError("Failed to fetch dynamically imported module");
-      },
-    });
     const add = vi.fn<Parameters<typeof openPdfCitationPreviewWindow>[0]>(() => "pdf-preview-1");
     const windowId = session.openPdfCitationPreviewWindow(add, PREVIEW);
     render(
@@ -287,13 +284,9 @@ describe("PdfCitationPreviewWindow", () => {
     await userEvent.click(await screen.findByRole("button", { name: /retry preview/i }));
 
     expect(await screen.findByRole("button", { name: /next/i })).toBeInTheDocument();
-    expect(loads).toBe(2);
+    expect(imports).toBe(2);
     session.clearPdfCitationPreviewWindowRegistryForTests();
-    Object.defineProperty(pdfjs.GlobalWorkerOptions, "workerSrc", {
-      configurable: true,
-      writable: true,
-      value: workerSrc,
-    });
+    vi.doUnmock("pdfjs-dist/legacy/build/pdf.mjs");
   });
 
   it.each([
