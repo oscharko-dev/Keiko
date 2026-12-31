@@ -61,7 +61,6 @@ The transcript study leaves frame, long-session navigation, disclosures, interru
 - [CodingWorkbenchTurnLines.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchTurnLines.tsx)
 - [CodingWorkbenchTurnSummary.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchTurnSummary.module.css)
 - [useWorkbenchStopShortcut.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/useWorkbenchStopShortcut.tsx)
-- [CodingWorkbenchJiraRead.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJiraRead.module.css)
 - [CodingWorkbenchJourneyOutcome.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJourneyOutcome.module.css)
 - [CodingWorkbenchJourneyOutcome.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJourneyOutcome.tsx)
 - [CodingWorkbenchDraftLine.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDraftLine.tsx)
