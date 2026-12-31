@@ -22,6 +22,14 @@ function designPageText(): string {
 }
 
 describe("Coding Workbench translations", () => {
+  // FU-1225-02.12: a broken project configuration withholds every agent with this same reason.
+  it.each([EN_CODING_WORKBENCH_MESSAGES, DE_CODING_WORKBENCH_MESSAGES])(
+    "names the project's OpenCode configuration beside an unreadable agent",
+    (messages) => {
+      expect(messages["codingWorkbench.projectAgents.unreadable"]).toContain("opencode.json");
+    },
+  );
+
   // The design page leads: a reason of the result card is written there first, then here.
   it.each([
     ["en", EN_CODING_WORKBENCH_MESSAGES],
