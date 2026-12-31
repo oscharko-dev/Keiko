@@ -517,6 +517,7 @@ function DirectQuestionChoices({
           type="button"
           disabled={disabled}
           data-decision-key={index < 4 ? index + 1 : undefined}
+          aria-keyshortcuts={index < 4 ? String(index + 1) : undefined}
           onClick={() => choose(label)}
         >
           <span className={styles.questionOptionText}>
