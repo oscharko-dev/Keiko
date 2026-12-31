@@ -832,6 +832,45 @@ describe("useChatSession bootstrap", () => {
       },
     );
 
+    it("says why nothing is sent when the list read fails while a chat is being created", async () => {
+      const { result, settle } = await sessionWithPendingCatalog([]);
+      await act(async () => settle());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      act(() => result.current.setSelectedModel("chat-second"));
+      const creation = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+      vi.mocked(createDesktopChat).mockReturnValue(creation.promise);
+      let opening: Promise<unknown> | undefined;
+      act(() => {
+        opening = result.current.openNewChat();
+      });
+      vi.mocked(fetchModels).mockRejectedValue(new TypeError("Synthetic catalog failure"));
+      act(() => requestGatewayModelCatalogRefresh());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("failed"));
+      const reason = result.current.error;
+      expect(reason).toBeDefined();
+      await act(async () => {
+        creation.resolve({
+          chat: { ...stored, id: "chat-created" },
+          project: project("/repo"),
+          projects: [project("/repo")],
+          chats: [{ ...stored, id: "chat-created" }],
+          messages: [],
+        });
+        await opening;
+      });
+      expect(result.current.activeChat?.id).toBe("chat-created");
+      await act(async () => {
+        expect(await result.current.sendMessage({ text: "A small task" })).toEqual({
+          status: "not-sent",
+        });
+      });
+      expect(result.current.error).toBe(reason);
+      vi.mocked(fetchModels).mockResolvedValue(catalog);
+      act(() => requestGatewayModelCatalogRefresh());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      expect(result.current.selectedModel).toBe("chat-second");
+    });
+
     it("holds the chosen model of a chat that was being created when the list changed", async () => {
       const { result, settle } = await sessionWithPendingCatalog([]);
       await act(async () => settle());
