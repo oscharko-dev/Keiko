@@ -828,7 +828,7 @@ export const JIRA_DRAFT_UNKNOWN_SOURCE_REFUSAL_GUIDANCE =
 /** An item only the person can settle: resending the draft would repeat it or duplicate (#4885). */
 export const JIRA_DRAFT_NEEDS_PERSON_GUIDANCE =
   "At least one Jira item needs the user's decision. Report the saved state of each draft item and explain any refusals in plain language. " +
-  "Name the possible Jira issue keys recorded in identityConflict and ask the user what to do. Do not send the draft again until the user has answered.";
+  "Name the possible Jira issue keys recorded in identityConflict and ask the user what to do. Do not send the draft again until the user has answered. If the user wants an item created beside an equally titled issue, send the draft again with that key in the item's distinctFrom.";
 /**
  * The words for failed items that carry an explanation, by who refused them. Keiko's share counts
  * over every failed item: a template refusal explains itself through violations, not messages.

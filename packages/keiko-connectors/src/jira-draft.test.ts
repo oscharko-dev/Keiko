@@ -1924,6 +1924,29 @@ describe("a draft item's identity binds its relation scope", () => {
       expect(writes(jira)).toBe(1);
     });
 
+    it("asks before creating beside a hand-written issue, also for an own id, unless the person said so", async () => {
+      const jira = syntheticJira({ labels: true, description: true });
+      const run = (item: CatalogJsonObject): ReturnType<typeof runItem> =>
+        runItem(jira, draft([item]), 0, new Map(), tracedTo("KER-7", "0f0f0f0f0f0f", "0123abcd"));
+      const own = { ...story("a", "KER-7"), fields: { summary: "Export the report" } };
+      await run(own);
+      const issue = jira.issues[0];
+      if (issue === undefined) throw new Error("Missing issue");
+      jira.issues[0] = {
+        ...issue,
+        fields: { summary: "Export the report", description: "Written by hand" },
+      };
+      expect(await run(own)).toMatchObject({
+        ok: false,
+        reason: "conflict",
+        detail: { identityConflict: { issueKeys: ["SYN-1"] } },
+      });
+      expect(writes(jira)).toBe(1);
+      const again = await run({ ...own, distinctFrom: ["SYN-1"] });
+      expect(again).toMatchObject({ ok: true });
+      expect(writes(jira)).toBe(2);
+    });
+
     it.each([
       [403, { reason: "conflict", detail: { needsPerson: true } }],
       [500, { reason: "unavailable" }],
@@ -2495,7 +2518,8 @@ describe("a draft item's identity search is complete or refused", () => {
       );
     });
     const result = await runItem(jira, draft([item("a")]), 0);
-    expect(pages).toHaveLength(10);
+    // The identity search reads ten pages; a create also compares titles over the same ten.
+    expect(pages).toHaveLength(total === 10 ? 20 : 10);
     expect(result).toMatchObject(
       total === 10 ? { ok: true } : { ok: false, reason: "bounds-exceeded" },
     );

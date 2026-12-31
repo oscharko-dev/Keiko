@@ -1274,6 +1274,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.draft.showLess": "Weniger anzeigen",
   "chat.jira.draft.empty": "(leer)",
   "chat.jira.draft.cleared": "Geleert",
+  "chat.jira.draft.distinctFrom":
+    "Wird trotzdem als eigene Arbeit angelegt, neben {issues} mit gleicher Überschrift.",
   "chat.jira.draft.requirements": "Anforderungen: {ids}",
   "chat.jira.draft.requirementsMissing":
     "Keine Anforderungsreferenzen: Die Freigabe erstellt dieses Issue ohne Quellnachverfolgung.",

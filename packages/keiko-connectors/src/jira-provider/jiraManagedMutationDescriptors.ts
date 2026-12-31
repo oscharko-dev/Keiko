@@ -313,6 +313,14 @@ export const JIRA_DRAFT_ITEM_SCHEMA = object(
     parent: JIRA_DRAFT_PARENT_SCHEMA,
     links: DRAFT_LINKS,
     requirementIds: REQUIREMENT_IDS,
+    distinctFrom: {
+      type: "array",
+      minItems: 1,
+      maxItems: JIRA_IDENTITY_CONFLICT_KEYS_MAX,
+      items: ISSUE_KEY,
+      description:
+        "Only after the user said so: keys of equally titled issues that are other work, so this item is created anyway.",
+    },
   },
   ["ref", "projectId", "issueTypeId", "fields"],
 );

@@ -52,6 +52,8 @@ export interface JiraDraftTreeItem {
   readonly links: readonly JiraDraftTreeLink[];
   /** Requirement references the item carries into its trace footer, as the model named them. */
   readonly requirementIds: readonly string[];
+  /** Equally titled issues the item is created beside, as the person is asked to approve it. */
+  readonly distinctFrom: readonly string[];
   readonly children: readonly JiraDraftTreeItem[];
 }
 export interface JiraDraftTree {
@@ -81,7 +83,7 @@ function linkOf(value: unknown): JiraDraftTreeLink | undefined {
 interface FlatItem extends Omit<JiraDraftTreeItem, "children"> {
   readonly linkRefs: readonly string[];
 }
-function requirementIdsOf(value: unknown): readonly string[] | undefined {
+function textsOf(value: unknown): readonly string[] | undefined {
   if (value === undefined) return [];
   return Array.isArray(value) && value.every((entry) => typeof entry === "string")
     ? (value as readonly string[])
@@ -223,13 +225,15 @@ function itemOf(value: unknown): FlatItem | undefined {
   const identity = identityOf(raw, fields);
   const links = linksOf(raw?.links);
   const parent = parentOf(raw?.parent);
-  const requirementIds = requirementIdsOf(raw?.requirementIds);
+  const requirementIds = textsOf(raw?.requirementIds);
+  const distinctFrom = textsOf(raw?.distinctFrom);
   if (
     identity === undefined ||
     fields === undefined ||
     links === undefined ||
     parent === undefined ||
-    requirementIds === undefined
+    requirementIds === undefined ||
+    distinctFrom === undefined
   )
     return undefined;
   return {
@@ -237,6 +241,7 @@ function itemOf(value: unknown): FlatItem | undefined {
     fields: fieldsOf(fields),
     links,
     requirementIds,
+    distinctFrom,
     linkRefs: links.filter((link) => !link.existing).map((link) => link.target),
     ...parent,
   };

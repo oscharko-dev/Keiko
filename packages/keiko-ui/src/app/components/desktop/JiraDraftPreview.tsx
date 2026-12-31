@@ -175,6 +175,9 @@ function ItemRelations({ item }: { readonly item: JiraDraftTreeItem }): ReactNod
     ...(item.requirementIds.length === 0
       ? [t("chat.jira.draft.requirementsMissing")]
       : [t("chat.jira.draft.requirements", { ids: item.requirementIds.join(", ") })]),
+    ...(item.distinctFrom.length === 0
+      ? []
+      : [t("chat.jira.draft.distinctFrom", { issues: item.distinctFrom.join(", ") })]),
     ...(item.parentFieldId === undefined || parent === undefined
       ? []
       : [

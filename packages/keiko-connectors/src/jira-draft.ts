@@ -57,6 +57,8 @@ interface ParsedJiraDraftItem {
   readonly links: readonly JiraDraftLink[];
   /** Explicit source requirements the item derives from; the server validates and traces them. */
   readonly requirementIds?: readonly string[];
+  /** Issues of the same title the person has said are other work; approval of the draft binds it. */
+  readonly distinctFrom?: readonly string[];
 }
 export interface JiraDraftItem extends ParsedJiraDraftItem {
   /** The deterministic label this item leaves on its issue; see `withIdentities`. */
@@ -97,6 +99,7 @@ const ITEM_KEYS: ReadonlySet<string> = new Set([
   "parent",
   "links",
   "requirementIds",
+  "distinctFrom",
 ]);
 /** Jira's create screens carry `labels` by default; the identity label is Keiko's own. */
 export const JIRA_DRAFT_IDENTITY_PREFIX = "keiko-draft-";
@@ -223,10 +226,22 @@ export function parseRequirementIds(value: unknown): readonly string[] | null | 
   return list as readonly string[];
 }
 
+function parseDistinctFrom(value: unknown): readonly string[] | null | undefined {
+  if (value === undefined) return null;
+  const list = asArray(value);
+  const usable =
+    list !== undefined &&
+    list.length > 0 &&
+    list.length <= JIRA_IDENTITY_CONFLICT_KEYS_MAX &&
+    list.every((entry) => typeof entry === "string" && isSafeAtlassianIdentifier(entry));
+  return usable ? list : undefined;
+}
+
 interface ItemRelations {
   readonly parent: JiraDraftParent | null;
   readonly links: ParsedJiraDraftItem["links"];
   readonly requirementIds: readonly string[] | null;
+  readonly distinctFrom: readonly string[] | null;
 }
 
 /** Why a draft was refused; the server turns each into one fixed instruction for the model. */
@@ -262,7 +277,19 @@ function parseRelations(raw: Record<string, unknown>): ItemRelations | JiraDraft
   const links = parseLinks(raw.links);
   if (links === undefined) return "item-links";
   const requirementIds = parseRequirementIds(raw.requirementIds);
-  return requirementIds === undefined ? "item-requirements" : { parent, links, requirementIds };
+  if (requirementIds === undefined) return "item-requirements";
+  const distinctFrom = parseDistinctFrom(raw.distinctFrom);
+  return distinctFrom === undefined
+    ? "item-shape"
+    : { parent, links, requirementIds, distinctFrom };
+}
+
+/** A list the item left out stays out, so it never enters the draft digest. */
+function declared<Key extends "requirementIds" | "distinctFrom">(
+  key: Key,
+  list: readonly string[] | null,
+): Partial<Record<Key, readonly string[]>> {
+  return list === null ? {} : ({ [key]: list } as Partial<Record<Key, readonly string[]>>);
 }
 
 function parseItem(value: unknown): ParsedJiraDraftItem | JiraDraftProblem {
@@ -273,7 +300,7 @@ function parseItem(value: unknown): ParsedJiraDraftItem | JiraDraftProblem {
   if (!numericId(projectId) || !numericId(issueTypeId)) return "item-ids";
   const relations = parseRelations(raw);
   if (typeof relations === "string") return relations;
-  const { parent, links, requirementIds } = relations;
+  const { parent, links, requirementIds, distinctFrom } = relations;
   const fields = itemFields(raw.fields, parent, { project: projectId, issuetype: issueTypeId });
   if (fields === undefined) return "item-fields";
   return {
@@ -283,7 +310,8 @@ function parseItem(value: unknown): ParsedJiraDraftItem | JiraDraftProblem {
     fields,
     links,
     ...(parent === null ? {} : { parent }),
-    ...(requirementIds === null ? {} : { requirementIds }),
+    ...declared("requirementIds", requirementIds),
+    ...declared("distinctFrom", distinctFrom),
   };
 }
 
@@ -716,7 +744,13 @@ interface SearchItem extends JiraDraftItem {
   readonly parentFields: readonly string[];
 }
 
-function searchCandidates(
+/** Issues the person has said are other work are no candidates for this item. */
+function withoutDistinct(found: Candidates, distinct: readonly string[] | undefined): Candidates {
+  if (!found.ok || distinct === undefined) return found;
+  return { ok: true, candidates: found.candidates.filter(({ key }) => !distinct.includes(key)) };
+}
+
+async function searchCandidates(
   request: JiraMutationRequest,
   item: SearchItem,
   label: string | undefined,
@@ -731,7 +765,8 @@ function searchCandidates(
     fields: fields.join(","),
     maxResults: String(JIRA_DRAFT_SEARCH_PAGE_SIZE),
   });
-  return collectCandidates({ request, base, parentFields: item.parentFields }, 0, []);
+  const found = await collectCandidates({ request, base, parentFields: item.parentFields }, 0, []);
+  return withoutDistinct(found, item.distinctFrom);
 }
 function issueKeyOf(value: unknown): string | undefined {
   if (typeof value === "string") return value;
@@ -1663,6 +1698,21 @@ function idsMayBeRenamed(item: SearchItem): boolean {
   );
 }
 
+/**
+ * An issue Keiko marked is told apart by its mark, description and parent. One without a mark was
+ * written by someone else, and only the person knows whether it is this work. A screen without
+ * labels leaves no mark to read.
+ */
+function writtenByOthers(candidate: Candidate, labelled: boolean): boolean {
+  const labels = asArray(candidate.fields.labels) ?? [];
+  return (
+    labelled &&
+    !labels.some(
+      (label) => typeof label === "string" && label.startsWith(JIRA_DRAFT_IDENTITY_PREFIX),
+    )
+  );
+}
+
 /** Another requirement of the very same document is other work, however alike it is titled. */
 function otherRequirementOfSameDocument(candidate: Candidate, item: SearchItem): boolean {
   const theirs = jiraTraceSource(candidate.fields.description, candidate.fields.labels).documents;
@@ -1680,18 +1730,22 @@ function titleSearchFailed(attempt: JiraMutationAttempt): JiraDraftReconciliatio
 }
 
 /**
- * A generated id changes when its Pod is added again, and with it every label the identity search
- * reads. So before such an item is created, the titles are compared without the ids. A title alone
- * proves nothing either way: a hit, like a search that cannot be completed, goes to the person.
+ * The identity search only finds what Keiko marked and can still recognise: an issue written by hand,
+ * or marked before a Pod was added again with new ids, is none of that. So before an item is
+ * created, the titles of its project and type are compared. A title alone proves nothing either way:
+ * a hit, like a search that cannot be completed, goes to the person.
  */
 async function sameTitledIssue(
   request: JiraMutationRequest,
   item: SearchItem,
   assigned: ReadonlySet<string>,
+  labelled: boolean,
 ): Promise<JiraDraftReconciliation | undefined> {
   const words = summaryWords(item.fields);
   const query = searchWords(item.fields);
-  if (words === "" || !idsMayBeRenamed(item)) return undefined;
+  const renamed = idsMayBeRenamed(item);
+  // Without labels and with stable ids there is nothing a title would add to the identity search.
+  if (words === "" || (!renamed && !labelled)) return undefined;
   // A title with nothing Jira can be asked for proves no absence: the person settles it.
   if (query === "") return identityConflict([]);
   const base = new URLSearchParams({
@@ -1705,6 +1759,7 @@ async function sameTitledIssue(
   const hits = found.candidates.filter(
     (issue) =>
       !assigned.has(issue.key) &&
+      (renamed || writtenByOthers(issue, labelled)) &&
       summaryWords(issue.fields) === words &&
       !otherRequirementOfSameDocument(issue, item),
   );
@@ -1747,7 +1802,7 @@ async function reconcileByIdentity(
   return recoverSelection({ request, item, parentKey, keys, assigned }, matches);
 }
 
-/** The identity search, and behind an absence the comparison of titles without generated ids. */
+/** The identity search, and behind an absence the comparison of titles. */
 export async function reconcileJiraDraftItem(
   request: JiraMutationRequest,
   draft: JiraDraftItem,
@@ -1759,7 +1814,8 @@ export async function reconcileJiraDraftItem(
   const known = await reconcileByIdentity(request, draft, metadata, parentKey, keys, mode);
   if (known.kind !== "absent" || mode !== "approval") return known;
   const item = searchItem(draft, metadata);
-  return (await sameTitledIssue(request, item, new Set(keys.values()))) ?? known;
+  const settledAsOther = new Set([...keys.values(), ...(draft.distinctFrom ?? [])]);
+  return (await sameTitledIssue(request, item, settledAsOther, labelsWritable(metadata))) ?? known;
 }
 
 async function searchBySummary(

@@ -758,7 +758,7 @@ export const JIRA_LOCAL_REFUSAL_GUIDANCE =
   "Keiko refused this change before sending it to Jira, and nothing was changed. Do what the messages say: correct the argument named in fieldId, or read the current state again, then send the corrected change once. If it is refused again, tell the user in plain language what is wrong.";
 /** Keiko cannot settle it: sending the change again would only repeat the refusal or duplicate. */
 export const JIRA_NEEDS_PERSON_GUIDANCE =
-  "Keiko sent nothing to Jira for this change because only the user can settle it. Do not send it again yourself and do not reword it to get past the refusal. Tell the user in plain language why this was refused, report the possible Jira issue keys in identityConflict, and ask what to do. If the user says it is different work, ask them for a title that tells the two apart.";
+  "Keiko sent nothing to Jira for this change because only the user can settle it. Do not send it again yourself and do not reword it to get past the refusal. Tell the user in plain language why this was refused, report the possible Jira issue keys in identityConflict, and ask what to do. If the user says an equally titled issue is other work and the item is wanted anyway, send it with jira.draft and list those keys in its distinctFrom; with no keys, ask them for a title that tells the two apart.";
 /** A permission refusal is not a field to correct: retrying cannot succeed. */
 export const JIRA_PERMISSION_GUIDANCE =
   "Jira's permissions do not allow this connection to make this change or to read what it needs, and nothing was changed. Do not retry it. Tell the user in plain language that the Jira account lacks the permission, and what the messages say.";
