@@ -1095,7 +1095,7 @@ function restoredFile(
   resolvedRoot: string | null,
   directory: string | null,
 ): string | null {
-  if (saved === null || saved.root !== resolvedRoot || saved.directory !== directory) return null;
+  if (saved?.root !== resolvedRoot || saved.directory !== directory) return null;
   return saved.file;
 }
 

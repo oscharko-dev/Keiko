@@ -7,6 +7,8 @@
 // `RegExp.prototype.exec` is the one step that `test`, `replace`, `matchAll`, `split` and `search`
 // all go through, so the count covers every regular expression the call uses.
 
+import { vi } from "vitest";
+
 function prefixesOf(pattern: RegExp): readonly RegExp[] {
   // Plain string calls: a regular expression here would be counted itself.
   const flags = `${pattern.flags.replace("g", "").replace("y", "")}y`;
@@ -24,9 +26,7 @@ function prefixesOf(pattern: RegExp): readonly RegExp[] {
 
 /** The characters read by the regular expressions that `run` applies, counted per attempted offset. */
 export function regexScanWork(run: () => void): number {
-  const descriptor = Object.getOwnPropertyDescriptor(RegExp.prototype, "exec");
-  if (descriptor === undefined) throw new Error("RegExp.prototype.exec is missing");
-  const native = descriptor.value as RegExp["exec"];
+  const native = Object.getOwnPropertyDescriptor(RegExp.prototype, "exec")?.value as RegExp["exec"];
   const known = new Map<string, readonly RegExp[]>();
   let work = 0;
 
@@ -50,11 +50,11 @@ export function regexScanWork(run: () => void): number {
     return match;
   }
 
-  Object.defineProperty(RegExp.prototype, "exec", { ...descriptor, value: countingExec });
+  const spy = vi.spyOn(RegExp.prototype, "exec").mockImplementation(countingExec);
   try {
     run();
   } finally {
-    Object.defineProperty(RegExp.prototype, "exec", descriptor);
+    spy.mockRestore();
   }
   return work;
 }
