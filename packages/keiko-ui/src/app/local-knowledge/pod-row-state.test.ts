@@ -215,6 +215,14 @@ describe("capsuleRowState — long runs (knowledge-pods.html#mock-long-states)",
     },
   );
 
+  it("reads a pod that still answers after a failed run with unreadable files as Partly read", () => {
+    const current = {
+      ...capsule({ latestRun: run({ status: "failed", failedDocuments: 1 }) }),
+      failedDocuments: 1,
+    };
+    expect(capsuleRowState(current)).toMatchObject({ kind: "partly-read", tone: "warn" });
+  });
+
   it("keeps a failed run red with Try again, and a clean run Ready", () => {
     expect(
       capsuleRowState(capsule({ lifecycleState: "error", latestRun: run({ status: "failed" }) })),
