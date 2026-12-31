@@ -111,6 +111,14 @@ function unmodifiedDecisionKey(event: KeyboardEvent<HTMLElement>): boolean {
   );
 }
 
+/** A locked entry says what has to happen first (ActionsMenu's description). */
+function unavailable(
+  locked: boolean,
+  why: string,
+): Pick<ActionsMenuItem, "disabled" | "description"> {
+  return locked ? { disabled: true, description: why } : { disabled: false };
+}
+
 export function useWorkbenchMenuActions(
   open: (panel: FramePanel) => void,
   available: {
@@ -128,28 +136,28 @@ export function useWorkbenchMenuActions(
       label: available.planned
         ? t("codingWorkbench.schedules.menuCount", { count: available.planned })
         : t("codingWorkbench.schedules.title"),
-      disabled: !available.hasTask,
+      ...unavailable(!available.hasTask, t("codingWorkbench.menuReason.schedules")),
       icon: <ClockIcon size={16} />,
       onSelect: () => open("schedules"),
     },
     {
       key: "inbox",
       label: t("codingWorkbench.inbox.title"),
-      disabled: !available.canQueue,
+      ...unavailable(!available.canQueue, t("codingWorkbench.menuReason.inbox")),
       icon: <BellIcon size={16} />,
       onSelect: () => open("inbox"),
     },
     {
       key: "technical",
       label: t("codingWorkbench.timeline.technicalEvents"),
-      disabled: !available.hasEvents,
+      ...unavailable(!available.hasEvents, t("codingWorkbench.menuReason.technical")),
       icon: <ActivityIcon size={16} />,
       onSelect: () => open("technical"),
     },
     {
       key: "find",
       label: t("codingWorkbench.find.label"),
-      disabled: !available.bound,
+      ...unavailable(!available.bound, t("codingWorkbench.menuReason.find")),
       icon: <SearchIcon size={16} />,
       onSelect: () => open("find"),
     },

@@ -9103,7 +9103,7 @@ describe("CodingWorkbenchWindow", () => {
       });
       render(<CodingWorkbenchWindow {...(root === null ? {} : { selectedRoot: root })} />);
       fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
-      const item = screen.getByRole("menuitem", { name: "Technical events" });
+      const item = screen.getByRole("menuitem", { name: /^Technical events/u });
       if (disabled) expect(item).toHaveAttribute("aria-disabled", "true");
       else expect(item).not.toHaveAttribute("aria-disabled", "true");
     },

@@ -529,12 +529,14 @@ describe("attaching images to a Workbench prompt", () => {
     },
   );
 
-  it("names a password-protected document and a scan without text", async () => {
+  it("names a protected document without claiming a password, and a scan without text", async () => {
     renderComposer();
     readTextMock.mockResolvedValueOnce({ outcome: "encrypted" });
     await paste([new File(["x"], "locked.docx", { type: "application/msword" })]);
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent("password-protected");
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "protected (password or certificate) or stored in an old Office format",
+      );
     });
     readTextMock.mockResolvedValueOnce({ outcome: "no-text-layer" });
     await paste([new File(["x"], "scan.pdf", { type: "application/pdf" })]);
