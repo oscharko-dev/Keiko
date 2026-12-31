@@ -3885,6 +3885,7 @@
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDeliveryReview",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDisclosureChevron",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDraftDelivery",
+    "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDraftLine",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchFileReferences",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchFrameActions",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchInbox",
