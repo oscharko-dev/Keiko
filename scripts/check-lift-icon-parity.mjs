@@ -535,7 +535,7 @@ const RECT_RE = /<rect\b([^/>]*)\/>/gu;
 // pathological input, so we scan the tape once with no backtracking.
 const isNameStart = (ch) => ch !== undefined && /[A-Za-z]/u.test(ch);
 const isNameTail = (ch) => ch !== undefined && /[A-Za-z0-9_-]/u.test(ch);
-const isInlineSpace = (ch) => ch === " " || ch === "\t";
+const isInlineSpace = (ch) => ch !== undefined && /\s/u.test(ch);
 
 function skipInlineSpace(src, from) {
   let i = from;
@@ -556,17 +556,22 @@ function readQuotedValue(src, from) {
   return { value: src.slice(from, i), end: i + 1 };
 }
 
+// A bare or unquoted attribute would still draw, so text that is no `name="value"` pair is refused.
+function refuseAttribute(src, from) {
+  throw new Error(`unreadable attribute text in an icon element: ${src.slice(from).trim()}`);
+}
+
 function parseOneAttribute(src, from) {
   let i = skipInlineSpace(src, from);
   if (i >= src.length) return { done: true };
-  if (!isNameStart(src[i])) return { skipTo: i + 1 };
+  if (!isNameStart(src[i])) refuseAttribute(src, i);
   const { name, end: afterName } = readName(src, i);
   i = skipInlineSpace(src, afterName);
-  if (src[i] !== "=") return { skipTo: afterName };
+  if (src[i] !== "=") refuseAttribute(src, from);
   i = skipInlineSpace(src, i + 1);
-  if (src[i] !== '"') return { skipTo: i };
+  if (src[i] !== '"') refuseAttribute(src, from);
   const value = readQuotedValue(src, i + 1);
-  if (value === null) return { done: true };
+  if (value === null) refuseAttribute(src, from);
   return { name, value: value.value, next: value.end };
 }
 
@@ -576,10 +581,6 @@ function parseAttrList(attrsSrc) {
   while (i < attrsSrc.length) {
     const step = parseOneAttribute(attrsSrc, i);
     if (step.done) break;
-    if (step.skipTo !== undefined) {
-      i = step.skipTo;
-      continue;
-    }
     attrs[step.name] = step.value;
     i = step.next;
   }

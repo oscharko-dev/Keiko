@@ -180,6 +180,18 @@ describe("scripts/check-lift-icon-parity.mjs — lift-icons.jsx ↔ lift-glyphs.
       'r="5" fill="currentColor"',
       'r="5" transform={shift} fill="currentColor"',
     ],
+    [
+      "an unquoted attribute on a <circle>",
+      "js",
+      '<circle cx="6" cy="17.4" r="2.3"/>',
+      '<circle cx="6" cy="17.4" r="2.3" transform=scale(2)/>',
+    ],
+    [
+      "a bare attribute on a <circle>",
+      "js",
+      '<circle cx="6" cy="17.4" r="2.3"/>',
+      '<circle cx="6" cy="17.4" r="2.3" hidden/>',
+    ],
   ])("refuses %s instead of ignoring it", (_shape, side, search, replacement) => {
     const { jsxCopy, jsCopy } = fixtureCopy();
     const target = side === "js" ? jsCopy : jsxCopy;
@@ -188,6 +200,8 @@ describe("scripts/check-lift-icon-parity.mjs — lift-icons.jsx ↔ lift-glyphs.
     expect(mutated, "sanity: the mutated text must exist").not.toBe(original);
     writeFileSync(target, mutated);
 
-    expect(() => checkParity({ jsxPath: jsxCopy, jsPath: jsCopy })).toThrow(/unrecognised/u);
+    expect(() => checkParity({ jsxPath: jsxCopy, jsPath: jsCopy })).toThrow(
+      /unrecognised|unreadable/u,
+    );
   });
 });
