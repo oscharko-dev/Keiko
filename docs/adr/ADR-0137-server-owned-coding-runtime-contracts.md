@@ -3618,7 +3618,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   the coordinator admits undo and restore of the held run, and the counts behind them, under the
   settled snapshot's revision and a one-use request id; the revision advances, the settlement time
   does not. The dispatcher admits them under the current workspace binding
-  (`productionWorkspaceMatches`) in place of the ended run authority and refuses every other
+  (`heldWorkspaceMatches`: identity, branch, and for a managed worktree the head Keiko recorded, while
+  in a Local checkout every head is the person's own and the proof per file decides) in place of the
+  ended run authority and refuses every other
   operation on a held run. When the window closes, an undo left staged is committed with
   `session.revert.commit` (the run is settled and its history captured by then, so no live
   projection depends on the rewound messages), then the runtime is stopped and its session retained
