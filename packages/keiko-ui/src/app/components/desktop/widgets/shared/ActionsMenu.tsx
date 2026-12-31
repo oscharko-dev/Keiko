@@ -45,6 +45,14 @@ function nextIndex(key: string, current: number, count: number): number | undefi
   return undefined;
 }
 
+/** The room inside a window's border, in measured pixels, and the workspace zoom behind them. */
+function innerRoom(frame: HTMLElement): { left: number; width: number; zoom: number } {
+  const bounds = frame.getBoundingClientRect();
+  const zoom = frame.offsetWidth > 0 ? bounds.width / frame.offsetWidth : 1;
+  const width = frame.clientWidth > 0 ? frame.clientWidth * zoom : bounds.width;
+  return { left: bounds.left + frame.clientLeft * zoom, width, zoom };
+}
+
 /**
  * The list hangs from the trigger's end. A header that wraps on a narrow window can leave the trigger
  * near the start edge, where the list would reach past the window and lie under the left rail: it
@@ -54,21 +62,22 @@ function useListSide(menu: RefObject<HTMLDivElement | null>): "start" | "end" {
   const [side, setSide] = useState<"start" | "end">("end");
   useLayoutEffect(() => {
     const list = menu.current;
-    const frame = list?.closest(".window");
+    const frame = list?.closest<HTMLElement>(".window");
     const anchor = list?.parentElement;
     if (!list || !anchor || !frame) return;
     const fit = (): void => {
-      const bounds = frame.getBoundingClientRect();
-      if (bounds.width <= 0) return;
-      list.style.setProperty("--actions-frame", `${bounds.width}px`);
+      const room = innerRoom(frame);
+      if (room.width <= 0) return;
+      const end = room.left + room.width;
+      list.style.setProperty("--actions-frame", `${room.width / room.zoom}px`);
       const trigger = anchor.getBoundingClientRect();
       const width = list.getBoundingClientRect().width;
-      const start = trigger.right - width < bounds.left && trigger.left + width <= bounds.right;
+      const start = trigger.right - width < room.left && trigger.left + width <= end;
       setSide(start ? "start" : "end");
       // A wrapped trigger can leave too little room on either side. Slide only the excess.
       const left = start ? trigger.left : trigger.right - width;
-      const clamped = Math.max(bounds.left, Math.min(left, bounds.right - width));
-      list.style.translate = `${clamped - left}px`;
+      const clamped = Math.max(room.left, Math.min(left, end - width));
+      list.style.translate = `${(clamped - left) / room.zoom}px`;
     };
     fit();
     if (typeof ResizeObserver === "undefined") return;
