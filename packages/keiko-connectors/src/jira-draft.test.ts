@@ -1,5 +1,6 @@
 import { sanitizeJiraMutationFailureDetail } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { describe, expect, it, vi } from "vitest";
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
   permissiveJiraTemplates,
   SYNTHETIC_ISSUE_TYPES,
