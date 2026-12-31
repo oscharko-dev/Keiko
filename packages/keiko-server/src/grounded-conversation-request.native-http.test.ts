@@ -75,16 +75,20 @@ interface CaseMaterializer {
     }[]
   >;
 }
-async function originalNote(): Promise<string> {
+// The catalog script loads the built server graph natively on first use. That takes as long as the
+// machine needs to load it, so it happens while this file is collected: no case's time limit covers
+// loading a fixture.
+async function loadAuthoredCases(): ReturnType<CaseMaterializer["materializeCompactionCases"]> {
   const url = new URL(
     "../../../scripts/testing/coding-workbench-lab/connected-chat-cases.mjs",
     import.meta.url,
   );
   const catalog = (await import(url.href)) as CaseMaterializer;
-  const rows = await catalog.materializeCompactionCases(
-    deriveContextProfileFromCapability(CAPABILITY),
-  );
-  const note = rows.find((row) => row.id === "compaction-setup-note-1");
+  return catalog.materializeCompactionCases(deriveContextProfileFromCapability(CAPABILITY));
+}
+const AUTHORED_CASES = await loadAuthoredCases();
+function originalNote(): string {
+  const note = AUTHORED_CASES.find((row) => row.id === "compaction-setup-note-1");
   expect(note?.setup?.chargedUserNoteTokens).toBe(4400);
   if (note?.question === undefined) throw new TypeError("Missing production-authored user note");
   expect(createHash("sha256").update(note.question).digest("hex")).toBe(
@@ -230,7 +234,7 @@ describe("native supplied-context acknowledgement with a connected folder", () =
     async (kind) => {
       const note =
         kind === "original"
-          ? await originalNote()
+          ? originalNote()
           : "These are my working notes. Confirm receipt of this message.";
       const planned = createExplorationPlan({
         scope: {
@@ -359,16 +363,8 @@ describe("native supplied-context acknowledgement with a connected folder", () =
   });
 });
 
-async function originalGeneralQuestion(caseId = "compaction-general-after"): Promise<string> {
-  const url = new URL(
-    "../../../scripts/testing/coding-workbench-lab/connected-chat-cases.mjs",
-    import.meta.url,
-  );
-  const catalog = (await import(url.href)) as CaseMaterializer;
-  const rows = await catalog.materializeCompactionCases(
-    deriveContextProfileFromCapability(CAPABILITY),
-  );
-  const question = rows.find((row) => row.id === caseId)?.question;
+function originalGeneralQuestion(caseId = "compaction-general-after"): string {
+  const question = AUTHORED_CASES.find((row) => row.id === caseId)?.question;
   if (question === undefined) throw new TypeError("Missing production-authored general question");
   return question;
 }
@@ -437,11 +433,11 @@ function assertPlainAssessment(answer: GroundedAnswer, text: string): void {
 describe("plaintext output under positively classified conversation authority", () => {
   it("attributes the unchanged authored preference acknowledgement without model tags", async () => {
     const text = "I will compare options, explain uncertainty, and propose reversible steps.";
-    assertPlainAssessment(await replyAfterSource(await originalNote(), text), text);
+    assertPlainAssessment(await replyAfterSource(originalNote(), text), text);
   });
   it("routes the unchanged general-process question and retains numbered advice without model tags", async () => {
     const text = "1. State the decision.\n2. Compare assumptions.\n3. Try a reversible step.";
-    assertPlainAssessment(await replyAfterSource(await originalGeneralQuestion(), text), text);
+    assertPlainAssessment(await replyAfterSource(originalGeneralQuestion(), text), text);
   });
   it.each([
     "This is verified. [src/target.ts:1]",
@@ -467,12 +463,7 @@ describe("plaintext output under positively classified conversation authority", 
       handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
     });
     servers.push(started.server);
-    const response = await ask(
-      started.port,
-      chatId,
-      await originalGeneralQuestion(),
-      "disabled-general",
-    );
+    const response = await ask(started.port, chatId, originalGeneralQuestion(), "disabled-general");
     expect(response.status).toBe(400);
     await response.json();
     expect(requests).toHaveLength(0);
@@ -648,7 +639,7 @@ describe("native marker-only repair for route paths", () => {
 
 describe("native original source plus general-advice request", () => {
   it("sends only the admitted named source and preserves the whole original question", async () => {
-    const question = await originalGeneralQuestion("compaction-mixed-after");
+    const question = originalGeneralQuestion("compaction-mixed-after");
     const requests: ProviderRequest[] = [];
     const { deps, chatId } = runtime(await provider(requests), false);
     const started = await startUiTestServer({
@@ -680,7 +671,7 @@ describe("native original source plus general-advice request", () => {
 
 describe("native original return to a named source", () => {
   it("sends only the freshly admitted source for the unchanged return question", async () => {
-    const question = await originalGeneralQuestion("compaction-source-return");
+    const question = originalGeneralQuestion("compaction-source-return");
     const requests: ProviderRequest[] = [];
     const { deps, chatId } = runtime(await provider(requests), false);
     const started = await startUiTestServer({
