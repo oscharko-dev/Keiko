@@ -1064,6 +1064,7 @@ interface GitReadFetchOptions {
 // `git status` failing answers HTTP 200 with `available: false`, and that gets the same message and
 // Retry as a rejection (PR #3625 review).
 interface GitReadSpec<T> {
+  // Set where an empty answer is one a later refresh may replace.
   readonly isEmpty?: (response: T) => boolean;
   readonly operation: GitReadOperation;
   // `correlationId` is a manual retry's minted id, sent with its request so the server's lines for
