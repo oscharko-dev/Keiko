@@ -557,8 +557,9 @@ describe("a large document of a pod that moves onto another search model", () =>
       progressiveExtractors: [
         {
           ...extractorWith(),
-          async *extractWindows(): AsyncGenerator<ProgressiveExtractionWindow> {
+          extractWindows: (source, options): AsyncIterable<ProgressiveExtractionWindow> => {
             stop.abort();
+            return extractorWith().extractWindows(source, options);
           },
         },
       ],
