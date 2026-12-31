@@ -4393,6 +4393,7 @@
     "keiko-ui/test-utils/keiko-select",
     "keiko-ui/test-utils/managed-lsp-settings-fixture",
     "keiko-ui/test-utils/origin-locks-fixture",
+    "keiko-ui/test-utils/regex-scan-work",
     "keiko-ui/test-utils/support-report-fixture",
     "keiko-ui/test-utils/wait-for-ready-session",
     "keiko-ui/test-utils/workbench-stream-connection-fixture",

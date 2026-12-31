@@ -1,4 +1,5 @@
 import { expectDiagnosticWireAccepted } from "@/test-utils/diagnostic-wire";
+import { regexScanGrowth } from "@/test-utils/regex-scan-work";
 // Issue #185 AC3 — tests for the grounded-request cancel button in ChatWindow.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -5868,18 +5869,17 @@ describe("ChatWindow message copy", () => {
   // whitespace that never resolves into a marker, a backtracking engine retries the whole run
   // from every offset inside it (O(n^2)). Newlines (not spaces/tabs) keep the run intact through
   // sanitizeRepositoryEvidenceText's own space/tab collapsing pass, so this exercises the citation
-  // stripper directly. Empirically, the old shape took ~300ms at this input size on ordinary
-  // hardware; the fixed implementation (matchAll + a bounded backward whitespace scan) is O(n)
-  // and completes in low single-digit milliseconds.
+  // stripper directly. The text read is counted, not timed: a loaded machine cannot fail it.
   it("strips citation markers from a huge non-matching whitespace run in O(n), not O(n^2)", () => {
-    const adversarial = `${"\n".repeat(25_000)}no marker here`;
-    const start = performance.now();
-    const result = copyableMessageText(adversarial);
-    const elapsed = performance.now() - start;
+    const adversarial = (size: number): string => `${"\n".repeat(size)}no marker here`;
 
-    expect(result).toBe(adversarial);
-    // A loaded runner makes a wall-clock verdict flaky (ADR-0139 D1).
-    if (process.env.KEIKO_ENFORCE_WALL_CLOCK_BUDGETS === "1") expect(elapsed).toBeLessThan(200);
+    expect(copyableMessageText(adversarial(25_000))).toBe(adversarial(25_000));
+    expect(regexScanGrowth((size) => copyableMessageText(adversarial(size), 1))).toBeLessThan(2.5);
+    // A marker after the run is stripped with its whitespace, read back once.
+    expect(copyableMessageText(`End${"\n".repeat(400)}[1]`, 1)).toBe("End");
+    expect(
+      regexScanGrowth((size) => copyableMessageText(`End${"\n".repeat(size)}[1]`, 1)),
+    ).toBeLessThan(2.5);
   });
 
   describe("rootDisplayName", () => {
@@ -5896,18 +5896,12 @@ describe("ChatWindow message copy", () => {
 
     // SonarCloud S8786 regression — `/\/+$/u` is unanchored at the start, so a backtracking
     // engine retries a long slash run that never reaches the true end from every offset inside
-    // it (O(n^2)). Empirically, the old shape took ~225ms at this input size on ordinary
-    // hardware; the fixed implementation (a manual backward scan) is O(n) and completes in
-    // low single-digit milliseconds.
+    // it (O(n^2)). The text read is counted, not timed: a loaded machine cannot fail it.
     it("trims a huge non-terminal slash run in O(n), not O(n^2)", () => {
-      const adversarial = `${"/".repeat(25_000)}x`;
-      const start = performance.now();
-      const result = rootDisplayName(adversarial);
-      const elapsed = performance.now() - start;
+      const adversarial = (size: number): string => `${"/".repeat(size)}x`;
 
-      expect(result).toBe("x");
-      // A loaded runner makes a wall-clock verdict flaky (ADR-0139 D1).
-      if (process.env.KEIKO_ENFORCE_WALL_CLOCK_BUDGETS === "1") expect(elapsed).toBeLessThan(200);
+      expect(rootDisplayName(adversarial(25_000))).toBe("x");
+      expect(regexScanGrowth((size) => rootDisplayName(adversarial(size)))).toBeLessThan(2.5);
     });
   });
 
