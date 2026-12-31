@@ -162,6 +162,7 @@ export const DE_MESSAGES = {
   "common.tryAgain": "Erneut versuchen",
   "common.dismiss": "Ausblenden",
   "common.close": "Schließen",
+  "common.opensInNewTab": "(öffnet in neuem Tab)",
   "gatewaySetup.loading.title": "Modell-Gateway-Einrichtung wird vorbereitet",
   "gatewaySetup.loading.description":
     "Die lokalen Einrichtungsfelder werden geladen. Es wurde noch keine Anbieteranfrage gestartet.",

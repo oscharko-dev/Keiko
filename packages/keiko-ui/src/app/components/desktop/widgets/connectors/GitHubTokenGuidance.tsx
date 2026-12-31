@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
 import { ConnectorMessage } from "./ConnectorMessage";
 import styles from "./connectors.module.css";
+import { DisclosureSummary } from "../shared/DisclosureSummary";
 import { githubTokenCreationUrl } from "./githubTokenUrl";
 
 const READ_PERMISSIONS = [
@@ -47,7 +48,7 @@ export function GitHubTokenGuidance({ baseUrl }: { readonly baseUrl: string }): 
   const href = githubTokenCreationUrl(baseUrl);
   return (
     <details className={styles.cmpTokenGuide}>
-      <summary>{t("githubPods.tokenGuide.summary")}</summary>
+      <DisclosureSummary>{t("githubPods.tokenGuide.summary")}</DisclosureSummary>
       <ConnectorMessage
         tone="hint"
         details={

@@ -15,11 +15,16 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Settings: The editor settings are fully translated into German and explain each option in plain words. #4963
 - Settings: Keiko explains why an AI function of the editor is off and who can change it, instead of showing an internal code. #4867
+- Editor: The status bar, the outline and the notices of the editor now appear in German when you use Keiko in German. #4963
+- Editor: The status bar counts errors and warnings in words. #4867
 
 ### Fixed
 
 - Chat: When no model is set up or the chosen model can’t answer, Keiko shows a calm hint in your language with a button to the model settings, instead of a red error in English. #4867
 - Settings: Functions that a policy switches off no longer look like an error under Languages, Debugging and Editor. #4867
+- Editor: The entries of the “More file actions” menu have the size and spacing of every other menu again. #4867
+- Desktop: The command palette opens in the middle of the window instead of at its left edge. #4867
+- Desktop: Symbols that were typed characters are now icons and look the same on every computer. #4867
 
 ## 1.15.0
 

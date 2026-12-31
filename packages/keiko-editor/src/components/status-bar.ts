@@ -13,6 +13,12 @@
 import type { EditorBuiltinFormattingSource } from "@oscharko-dev/keiko-contracts";
 
 import type { EditorLanguageId } from "../languages.js";
+import {
+  EDITOR_STATUS_TEXT,
+  editorStatusSay,
+  type EditorStatusSay,
+  type EditorStatusText,
+} from "./status-bar-text.js";
 import type { EditorSaveStatus } from "./types.js";
 
 /** Human-readable language label for the status bar, keyed by every governed {@link EditorLanguageId}. */
@@ -142,6 +148,8 @@ export interface EditorStatusBarInput {
   readonly run?: EditorStatusRun | undefined;
   readonly debug?: EditorStatusDebug | undefined;
   readonly readOnly?: boolean | undefined;
+  /** The bar's words in the person's language; English when the host supplies none. */
+  readonly text?: EditorStatusText | undefined;
 }
 
 /**
@@ -162,6 +170,8 @@ export interface EditorStatusField {
 }
 
 export interface EditorStatusBarViewModel {
+  /** The accessible name of the whole bar. */
+  readonly name: string;
   readonly fields: readonly EditorStatusField[];
   /** Polite screen-reader summary of meaningful, non-critical changes (never the cursor position). */
   readonly liveSummary: string;
@@ -169,16 +179,21 @@ export interface EditorStatusBarViewModel {
   readonly alertSummary: string;
 }
 
-function pluralize(count: number, noun: string): string {
-  return `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
+type ProblemKind = "error" | "warning" | "info";
+
+function problemCount(count: number, kind: ProblemKind, say: EditorStatusSay): string {
+  return say(count === 1 ? `problems.${kind}` : `problems.${kind}s`, { count });
 }
 
-function cursorField(cursor: EditorStatusBarInput["cursor"]): EditorStatusField {
+function cursorField(
+  cursor: EditorStatusBarInput["cursor"],
+  say: EditorStatusSay,
+): EditorStatusField {
   if (cursor === null) {
     return {
       id: "cursor",
-      label: "Ln —, Col —",
-      ariaLabel: "Cursor position unavailable",
+      label: say("cursor.unknown"),
+      ariaLabel: say("cursor.unknown.aria"),
       tone: "default",
       live: false,
       assertive: false,
@@ -189,33 +204,39 @@ function cursorField(cursor: EditorStatusBarInput["cursor"]): EditorStatusField 
   const column = cursor.column + 1;
   return {
     id: "cursor",
-    label: `Ln ${String(line)}, Col ${String(column)}`,
-    ariaLabel: `Line ${String(line)}, column ${String(column)}`,
+    label: say("cursor", { line, column }),
+    ariaLabel: say("cursor.aria", { line, column }),
     tone: "default",
     live: false,
     assertive: false,
   };
 }
 
-function saveField(input: EditorStatusBarInput): EditorStatusField {
+function saveField(input: EditorStatusBarInput, say: EditorStatusSay): EditorStatusField {
   const base = { id: "save", live: true } as const;
   switch (input.saveStatus) {
     case "saving":
-      return { ...base, label: "Saving…", ariaLabel: "Saving", tone: "accent", assertive: false };
+      return {
+        ...base,
+        label: say("save.saving"),
+        ariaLabel: say("save.saving.aria"),
+        tone: "accent",
+        assertive: false,
+      };
     case "error":
       // A failed or conflicting save is critical and announced assertively (role="alert").
       return {
         ...base,
-        label: "Save failed",
-        ariaLabel: "Save failed",
+        label: say("save.failed"),
+        ariaLabel: say("save.failed"),
         tone: "error",
         assertive: true,
       };
     case "conflict":
       return {
         ...base,
-        label: "Conflict",
-        ariaLabel: "Save conflict: the file changed elsewhere",
+        label: say("save.conflict"),
+        ariaLabel: say("save.conflict.aria"),
         tone: "warn",
         assertive: true,
       };
@@ -226,32 +247,25 @@ function saveField(input: EditorStatusBarInput): EditorStatusField {
   if (input.dirty) {
     return {
       ...base,
-      label: "Unsaved",
-      ariaLabel: "Unsaved changes",
+      label: say("save.unsaved"),
+      ariaLabel: say("save.unsaved.aria"),
       tone: "accent",
       assertive: false,
     };
   }
   return {
     ...base,
-    label: "Saved",
-    ariaLabel: "All changes saved",
+    label: say("save.saved"),
+    ariaLabel: say("save.saved.aria"),
     tone: "default",
     assertive: false,
   };
 }
 
-/** The compact, sighted-user label for the diagnostics field. Infos-only (errors===0 &&
- * warnings===0, infos>0) has no glyph convention in this file, so it falls back to the same
- * textual form `ariaLabel` already uses (KEIKO-0260) — otherwise the compact label would read the
- * misleading "0 ⚠ 0" for a diagnostics set that is not actually empty. */
-function diagnosticsLabel(errors: number, warnings: number, infos: number): string {
-  return errors === 0 && warnings === 0
-    ? pluralize(infos, "info")
-    : `${String(errors)} ⚠ ${String(warnings)}`;
-}
-
-function diagnosticsField(summary: EditorDiagnosticsSummary | null): EditorStatusField | null {
+function diagnosticsField(
+  summary: EditorDiagnosticsSummary | null,
+  say: EditorStatusSay,
+): EditorStatusField | null {
   if (summary === null) {
     return null;
   }
@@ -259,8 +273,8 @@ function diagnosticsField(summary: EditorDiagnosticsSummary | null): EditorStatu
   if (errors === 0 && warnings === 0 && infos === 0) {
     return {
       id: "problems",
-      label: "No problems",
-      ariaLabel: "No problems",
+      label: say("problems.none"),
+      ariaLabel: say("problems.none"),
       tone: "default",
       live: true,
       assertive: false,
@@ -275,11 +289,12 @@ function diagnosticsField(summary: EditorDiagnosticsSummary | null): EditorStatu
     tone = "default";
   }
   const parts: string[] = [];
-  if (errors > 0) parts.push(pluralize(errors, "error"));
-  if (warnings > 0) parts.push(pluralize(warnings, "warning"));
-  if (infos > 0) parts.push(pluralize(infos, "info"));
-  const ariaLabel = `Problems: ${parts.join(", ")}`;
-  const label = diagnosticsLabel(errors, warnings, infos);
+  if (errors > 0) parts.push(problemCount(errors, "error", say));
+  if (warnings > 0) parts.push(problemCount(warnings, "warning", say));
+  // The bar names infos only when nothing weighs more; the spoken label always names all three.
+  const label = parts.length > 0 ? parts.join(", ") : problemCount(infos, "info", say);
+  if (infos > 0) parts.push(problemCount(infos, "info", say));
+  const ariaLabel = say("problems.aria", { problems: parts.join(", ") });
   // Diagnostics are informational and announced politely; they never interrupt with an alert.
   return { id: "problems", label, ariaLabel, tone, live: true, assertive: false };
 }
@@ -315,12 +330,15 @@ function runField(run: EditorStatusRun | undefined): EditorStatusField | null {
 // A paused session is announced distinctly when the pause was caused by an uncaught exception —
 // otherwise a screen-reader user hears the identical "Debug session paused" for that highest-signal
 // moment and for a routine breakpoint hit (Epic #2096 a11y-sweep finding 3).
-function pausedDebugField(isExceptionPause: boolean | undefined): EditorStatusField {
+function pausedDebugField(
+  isExceptionPause: boolean | undefined,
+  say: EditorStatusSay,
+): EditorStatusField {
   if (isExceptionPause === true) {
     return {
       id: "debug",
-      label: "Debug paused: exception",
-      ariaLabel: "Debug session paused by an uncaught exception",
+      label: say("debug.exception"),
+      ariaLabel: say("debug.exception.aria"),
       tone: "error",
       live: true,
       assertive: true,
@@ -328,22 +346,25 @@ function pausedDebugField(isExceptionPause: boolean | undefined): EditorStatusFi
   }
   return {
     id: "debug",
-    label: "Debug paused",
-    ariaLabel: "Debug session paused",
+    label: say("debug.paused"),
+    ariaLabel: say("debug.paused.aria"),
     tone: "accent",
     live: true,
     assertive: true,
   };
 }
 
-export function debugField(debug: EditorStatusDebug | undefined): EditorStatusField | null {
+export function debugField(
+  debug: EditorStatusDebug | undefined,
+  say: EditorStatusSay = editorStatusSay(EDITOR_STATUS_TEXT),
+): EditorStatusField | null {
   if (debug === undefined) return null;
-  if (debug.state === "paused") return pausedDebugField(debug.isExceptionPause);
+  if (debug.state === "paused") return pausedDebugField(debug.isExceptionPause, say);
   if (debug.state === "failed" || debug.state === "revoked") {
     return {
       id: "debug",
-      label: "Debug unavailable",
-      ariaLabel: "Debug session unavailable",
+      label: say("debug.unavailable"),
+      ariaLabel: say("debug.unavailable.aria"),
       tone: "error",
       live: true,
       assertive: true,
@@ -352,8 +373,8 @@ export function debugField(debug: EditorStatusDebug | undefined): EditorStatusFi
   if (debug.state === "stopped") {
     return {
       id: "debug",
-      label: "Debug stopped",
-      ariaLabel: "Debug session stopped",
+      label: say("debug.stopped"),
+      ariaLabel: say("debug.stopped.aria"),
       tone: "default",
       live: true,
       assertive: false,
@@ -362,29 +383,30 @@ export function debugField(debug: EditorStatusDebug | undefined): EditorStatusFi
   if (debug.state === "stopping") {
     return {
       id: "debug",
-      label: "Debug stopping",
-      ariaLabel: "Debug session stopping",
+      label: say("debug.stopping"),
+      ariaLabel: say("debug.stopping.aria"),
       tone: "accent",
       live: true,
       assertive: false,
     };
   }
-  const label = debug.state === "running" ? "Debug running" : "Debug starting";
+  const label = debug.state === "running" ? say("debug.running") : say("debug.starting");
   return { id: "debug", label, ariaLabel: label, tone: "accent", live: true, assertive: false };
 }
 
 function languageServiceField(
   service: EditorStatusLanguageService | undefined,
+  say: EditorStatusSay,
 ): EditorStatusField | null {
   if (service === undefined) return null;
   if (!service.available) {
     return {
       id: "language-service",
-      label: "LSP unavailable",
+      label: say("service.unavailable"),
       ariaLabel:
         service.unavailableReason === undefined
-          ? "Language provider unavailable"
-          : `Language provider unavailable: ${service.unavailableReason}`,
+          ? say("service.unavailable.aria")
+          : say("service.unavailableReason.aria", { reason: service.unavailableReason }),
       tone: "warn",
       live: false,
       assertive: false,
@@ -392,11 +414,14 @@ function languageServiceField(
   }
   return {
     id: "language-service",
-    label: service.providerId === null ? "Language ready" : `${service.providerId} ready`,
+    label:
+      service.providerId === null
+        ? say("service.ready")
+        : say("service.providerReady", { provider: service.providerId }),
     ariaLabel:
       service.providerId === null
-        ? "Language provider available"
-        : `Language provider available: ${service.providerId}`,
+        ? say("service.ready.aria")
+        : say("service.providerReady.aria", { provider: service.providerId }),
     tone: "default",
     live: false,
     assertive: false,
@@ -425,13 +450,16 @@ function languageIntelligenceField(
 // is not a live event the user needs interrupted for). Omitted when the host wires no formatting
 // state. The `source` is part of the input contract for symmetry with the gate; the wording is
 // content-free and the same for either reachable source.
-function formattingField(formatting: EditorStatusBarInput["formatting"]): EditorStatusField | null {
+function formattingField(
+  formatting: EditorStatusBarInput["formatting"],
+  say: EditorStatusSay,
+): EditorStatusField | null {
   if (formatting === undefined) return null;
   if (!formatting.available) {
     return {
       id: "formatting",
-      label: "Format unavailable",
-      ariaLabel: "Document formatting is unavailable for this language",
+      label: say("formatting.unavailable"),
+      ariaLabel: say("formatting.unavailable.aria"),
       tone: "warn",
       live: false,
       assertive: false,
@@ -439,19 +467,22 @@ function formattingField(formatting: EditorStatusBarInput["formatting"]): Editor
   }
   return {
     id: "formatting",
-    label: "Format ready",
-    ariaLabel: "Document formatting available",
+    label: say("formatting.ready"),
+    ariaLabel: say("formatting.ready.aria"),
     tone: "default",
     live: false,
     assertive: false,
   };
 }
 
-function selectionField(selectedLineCount: number | undefined): EditorStatusField | null {
+function selectionField(
+  selectedLineCount: number | undefined,
+  say: EditorStatusSay,
+): EditorStatusField | null {
   if (selectedLineCount === undefined || selectedLineCount <= 1) {
     return null;
   }
-  const label = `${String(selectedLineCount)} lines selected`;
+  const label = say("selection", { count: selectedLineCount });
   return {
     id: "selection",
     label,
@@ -462,50 +493,54 @@ function selectionField(selectedLineCount: number | undefined): EditorStatusFiel
   };
 }
 
-function largeFileField(mode: "normal" | "degraded" | undefined): EditorStatusField | null {
+function largeFileField(
+  mode: "normal" | "degraded" | undefined,
+  say: EditorStatusSay,
+): EditorStatusField | null {
   if (mode !== "degraded") {
     return null;
   }
   return {
     id: "large-file",
-    label: "Large file mode",
-    ariaLabel: "Large file mode: completions and analysis disabled",
+    label: say("largeFile"),
+    ariaLabel: say("largeFile.aria"),
     tone: "warn",
     live: true,
     assertive: false,
   };
 }
 
-function languageField(languageId: EditorLanguageId): EditorStatusField {
+function languageField(languageId: EditorLanguageId, say: EditorStatusSay): EditorStatusField {
   return {
     id: "language",
     label: editorLanguageLabel(languageId),
-    ariaLabel: `Language: ${editorLanguageLabel(languageId)}`,
+    ariaLabel: say("language.aria", { language: editorLanguageLabel(languageId) }),
     tone: "default",
     live: false,
     assertive: false,
   };
 }
 
-function readonlyField(readOnly: boolean | undefined): EditorStatusField | null {
+function readonlyField(
+  readOnly: boolean | undefined,
+  say: EditorStatusSay,
+): EditorStatusField | null {
   if (readOnly !== true) return null;
   return {
     id: "readonly",
-    label: "Read-only",
-    ariaLabel: "Read-only document",
+    label: say("readonly"),
+    ariaLabel: say("readonly.aria"),
     tone: "warn",
     live: true,
     assertive: false,
   };
 }
 
-function completionsField(enabled: boolean): EditorStatusField {
+function completionsField(enabled: boolean, say: EditorStatusSay): EditorStatusField {
   return {
     id: "completions",
-    label: enabled ? "Completions on" : "Completions off",
-    ariaLabel: enabled
-      ? "Governed completions enabled"
-      : "Governed completions unavailable for this file type",
+    label: enabled ? say("completions.on") : say("completions.off"),
+    ariaLabel: enabled ? say("completions.on.aria") : say("completions.off.aria"),
     tone: "default",
     live: false,
     assertive: false,
@@ -531,26 +566,28 @@ function statusSummary(fields: readonly EditorStatusField[], assertive: boolean)
  */
 export function deriveEditorStatusBar(input: EditorStatusBarInput): EditorStatusBarViewModel {
   const fields: EditorStatusField[] = [];
+  const say = editorStatusSay(input.text ?? EDITOR_STATUS_TEXT);
 
-  fields.push(languageField(input.languageId));
-  pushOptional(fields, readonlyField(input.readOnly));
-  fields.push(completionsField(input.completionsEnabled));
-  pushOptional(fields, largeFileField(input.largeFileMode));
-  pushOptional(fields, diagnosticsField(input.diagnostics));
+  fields.push(languageField(input.languageId, say));
+  pushOptional(fields, readonlyField(input.readOnly, say));
+  fields.push(completionsField(input.completionsEnabled, say));
+  pushOptional(fields, largeFileField(input.largeFileMode, say));
+  pushOptional(fields, diagnosticsField(input.diagnostics, say));
   pushOptional(fields, mergeConflictsField(input.mergeConflicts));
-  pushOptional(fields, languageServiceField(input.languageService));
+  pushOptional(fields, languageServiceField(input.languageService, say));
   pushOptional(fields, languageIntelligenceField(input.languageIntelligence));
-  pushOptional(fields, formattingField(input.formatting));
+  pushOptional(fields, formattingField(input.formatting, say));
   pushOptional(fields, runField(input.run));
-  pushOptional(fields, debugField(input.debug));
-  fields.push(cursorField(input.cursor));
-  pushOptional(fields, selectionField(input.selectedLineCount));
-  fields.push(saveField(input));
+  pushOptional(fields, debugField(input.debug, say));
+  fields.push(cursorField(input.cursor, say));
+  pushOptional(fields, selectionField(input.selectedLineCount, say));
+  fields.push(saveField(input, say));
 
   // Polite summary: meaningful, non-critical live fields. Assertive summary: critical fields only.
   // Splitting them keeps the cursor out of every announcement and lets a save error/conflict
   // interrupt without mutating a single region's role.
   return {
+    name: say("bar"),
     fields,
     liveSummary: statusSummary(fields, false),
     alertSummary: statusSummary(fields, true),

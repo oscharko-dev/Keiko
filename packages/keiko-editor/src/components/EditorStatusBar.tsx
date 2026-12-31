@@ -44,7 +44,7 @@ export function EditorStatusBar({ viewModel, runAction }: EditorStatusBarProps):
     <div
       className="ed-statusbar"
       role="group"
-      aria-label="Editor status"
+      aria-label={viewModel.name}
       data-testid="editor-status-bar"
       tabIndex={-1}
     >

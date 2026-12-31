@@ -627,7 +627,7 @@ export function RelationshipListPanel({
           list="rel-type-filter-options"
           value={typeFilter}
           onChange={handleTypeFilterChange}
-          placeholder="e.g. reads-context"
+          placeholder={tUi("relationships.list.typeExample")}
           // No aria-label: the visible <label htmlFor="rel-type-filter"> is the accessible
           // name. An aria-label here would override it and break Label-in-Name (WCAG 2.5.3,
           // GEN-UI-A11Y-023).
@@ -732,7 +732,7 @@ export function RelationshipListPanel({
           NATIVE_BLOCK_STYLE restores the block box <output> does not have (#2721). */}
       {loading && items.length === 0 && (
         <output className="insp-empty" style={NATIVE_BLOCK_STYLE}>
-          Loading…
+          {tUi("relationships.impact.loading")}
         </output>
       )}
 
@@ -859,7 +859,7 @@ export function RelationshipListPanel({
               style={{ fontSize: 12, color: "var(--fg-muted)", padding: "4px 6px" }}
               data-testid="animation-cap-aggregate"
             >
-              +{String(extraAnimated)} more: {overflowSummary}
+              {tUi("relationships.list.more", { count: extraAnimated, summary: overflowSummary })}
             </li>
           )}
         </ul>

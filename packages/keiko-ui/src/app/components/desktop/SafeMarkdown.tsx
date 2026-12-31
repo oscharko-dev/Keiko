@@ -746,6 +746,11 @@ function renderInlineCode(
   );
 }
 
+function NewTabNote(): ReactNode {
+  const t = useTranslate();
+  return <span className="sr-only"> {t("common.opensInNewTab")}</span>;
+}
+
 function linkLabel(node: SafeMarkdownNode): ReactNode {
   return (
     node.children?.map((part) =>
@@ -794,7 +799,7 @@ function renderInlineNode(
           {linkLabel(node)}
           {/* target="_blank" is invisible to screen readers — announce the context
               switch in the accessible name without changing the visual layout (C316). */}
-          <span className="sr-only"> (opens in new tab)</span>
+          <NewTabNote />
           {trailing}
         </a>
       );

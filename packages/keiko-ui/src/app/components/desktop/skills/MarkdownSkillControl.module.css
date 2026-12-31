@@ -493,7 +493,14 @@
   color: var(--feedback-warning);
 }
 .cmpDirty::before {
-  content: "● ";
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  vertical-align: middle;
 }
 .cmpTemplateLine {
   padding: 8px 12px;

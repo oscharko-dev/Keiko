@@ -155,6 +155,7 @@ export const EN_MESSAGES = {
   "common.tryAgain": "Try again",
   "common.dismiss": "Dismiss",
   "common.close": "Close",
+  "common.opensInNewTab": "(opens in new tab)",
   "gatewaySetup.loading.title": "Preparing model gateway setup",
   "gatewaySetup.loading.description":
     "Loading the local setup controls. No provider request has been started.",

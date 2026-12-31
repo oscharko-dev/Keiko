@@ -3,10 +3,13 @@
 import dynamic from "next/dynamic";
 import { useState, type ReactNode } from "react";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
+import { Icons } from "../Icons";
 import { DynamicChunkLoadFailure } from "../DynamicChunkLoadFailure";
 import type { ChatMarkdownSkill } from "../hooks/useChatMarkdownSkill";
 import styles from "./MarkdownSkillControl.module.css";
 import { ComposerNotice } from "../composer/ComposerShell";
+
+const CloseIcon = Icons.close;
 
 const MarkdownSkillDialog = dynamic(
   () => import("./MarkdownSkillDialog").then((module) => module.MarkdownSkillDialog),
@@ -86,7 +89,7 @@ function SelectedSkillChip({
           void skill.select(null).catch(() => undefined);
         }}
       >
-        ×
+        <CloseIcon size={14} />
       </button>
     </span>
   );

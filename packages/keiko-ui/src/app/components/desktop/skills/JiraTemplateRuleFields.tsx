@@ -13,8 +13,11 @@ import {
   type JiraTemplateForm,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
+import { Icons } from "../Icons";
 import type { JiraOptionsRead } from "./useJiraTemplateOptions";
 import styles from "./JiraTemplateMetadata.module.css";
+
+const CloseIcon = Icons.close;
 
 interface RuleChoice {
   readonly value: string;
@@ -111,7 +114,7 @@ function RuleValues({
             aria-label={t("chat.skills.jira.form.remove", { subject: display(value) })}
             onClick={() => onChange(values.filter((_, offset) => offset !== index))}
           >
-            ×
+            <CloseIcon size={14} />
           </button>
         </li>
       ))}

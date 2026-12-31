@@ -249,7 +249,8 @@ export function CommandPalette(props: CommandPaletteProps): ReactNode {
         aria-labelledby="command-palette-title"
         aria-describedby="command-palette-desc"
         tabIndex={-1}
-        style={{ margin: 0, padding: 0 }}
+        // The browser pins an open dialog to the start edge; the overlay centres it.
+        style={{ position: "relative", margin: 0, padding: 0 }}
         onPointerDown={(event) => event.stopPropagation()}
       >
         <h2 id="command-palette-title" className="sr-only">

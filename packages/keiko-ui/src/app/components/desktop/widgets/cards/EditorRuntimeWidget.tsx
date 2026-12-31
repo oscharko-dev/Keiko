@@ -121,6 +121,7 @@ import {
   type EditorSymbolsResponse,
   type EditorTextEdit,
   type InlineCompletionTelemetrySnapshot,
+  type EditorStatusLanguageService,
   type KeikoEditorLoadState,
   type PatchPreviewModel,
   type PatchPreviewSource,
@@ -204,6 +205,7 @@ import type { OpenEditorFileRequest, OpenEditorFileResult } from "../../hooks/us
 import { Icons } from "../../Icons";
 import conflictStyles from "./EditorConflicts.module.css";
 import runtimeStyles from "./EditorRuntimeWidget.module.css";
+import { editorStatusText } from "./editor-status-bar-i18n";
 import { EditorDocumentActions, type EditorDocumentAction } from "./EditorDocumentActions";
 import { useEditorBufferSafety } from "./useEditorBufferSafety";
 
@@ -1708,6 +1710,17 @@ function useLatestSurfaceReveal(
   const current = fresh ?? selected;
   setSeen(new Map(seen).set(target, { ids, selected: current?.id }));
   return current;
+}
+
+function languageServiceStatus(
+  provider: ReturnType<typeof providerForLanguage>,
+): EditorStatusLanguageService {
+  if (provider === null) return { providerId: null, available: false };
+  return {
+    providerId: provider.id === "none" ? null : provider.id,
+    available: provider.availability === "available",
+    unavailableReason: provider.unavailableReason,
+  };
 }
 
 function EditorRuntimeWidget({
@@ -4101,10 +4114,10 @@ function EditorRuntimeWidget({
     reload();
   }, [reload]);
   const saveUnavailableReason = (): string => {
-    if (!hasTarget) return "No file open to save.";
-    if (saveStatus === "saving") return "Already saving.";
-    if (loadState.status !== "ready") return "The file is still loading.";
-    return "Nothing to save.";
+    if (!hasTarget) return optionalT("editor.notice.saveNoFile");
+    if (saveStatus === "saving") return optionalT("editor.notice.saveRunning");
+    if (loadState.status !== "ready") return optionalT("editor.notice.saveLoading");
+    return optionalT("editor.notice.saveNothing");
   };
 
   const buffer: EditorBuffer | null = useMemo(
@@ -4225,11 +4238,11 @@ function EditorRuntimeWidget({
   );
   const runRename = useCallback((): void => {
     if (!canRename || root === undefined || file === undefined || fileModel === null) {
-      announceToolbarNotice("Rename is unavailable for this file.");
+      announceToolbarNotice(optionalT("editor.notice.renameUnavailable"));
       return;
     }
     if (cursor === null) {
-      announceToolbarNotice("Place the cursor on a symbol to rename.");
+      announceToolbarNotice(optionalT("editor.notice.renamePlaceCursor"));
       return;
     }
     void (async (): Promise<void> => {
@@ -4272,10 +4285,21 @@ function EditorRuntimeWidget({
           truncation: renameChangesetTruncation(changeset),
         });
       } catch (error) {
-        announceToolbarNotice(error instanceof Error ? error.message : "Rename failed.");
+        announceToolbarNotice(
+          error instanceof Error ? error.message : optionalT("editor.notice.renameFailed"),
+        );
       }
     })();
-  }, [announceToolbarNotice, canRename, cursor, file, fileModel, loadRenameSources, root]);
+  }, [
+    announceToolbarNotice,
+    canRename,
+    cursor,
+    file,
+    fileModel,
+    loadRenameSources,
+    optionalT,
+    root,
+  ]);
   const reviewActive = externalChange.compareOpen || recoveryCompare || renameReview !== null;
 
   // Issue #1205: derive the unified status-bar view model from host state. Diagnostics are surfaced
@@ -4292,16 +4316,6 @@ function EditorRuntimeWidget({
       languageIntelligenceNotice(summarizeLanguageIntelligence(languageIntelligence)),
       languageIntelligenceT,
     );
-    const languageService =
-      languageProvider === null
-        ? { providerId: null, available: false }
-        : {
-            providerId: languageProvider.id === "none" ? null : languageProvider.id,
-            available: languageProvider.availability === "available",
-            ...(languageProvider.unavailableReason === undefined
-              ? {}
-              : { unavailableReason: languageProvider.unavailableReason }),
-          };
     return deriveEditorStatusBar({
       languageId: fileModel.identity.language,
       cursor,
@@ -4320,12 +4334,13 @@ function EditorRuntimeWidget({
               ariaLabel: sourceControlT("conflicts.statusAria", { count: mergeConflicts.count }),
             },
           }),
-      languageService,
+      languageService: languageServiceStatus(languageProvider),
       ...(languageIntelligenceStatus === undefined
         ? {}
         : { languageIntelligence: languageIntelligenceStatus }),
       readOnly: largeFileDegraded,
       formatting: { available: formattingEnabled, source: builtinFormatting },
+      text: editorStatusText(locale),
       ...(verification.statusBarRun === null ? {} : { run: verification.statusBarRun }),
       ...(debugSessionState === null
         ? {}
@@ -4590,7 +4605,7 @@ function EditorRuntimeWidget({
       return (
         <div style={EDITOR_REVIEW_SURFACE_STYLE}>
           <fieldset
-            aria-label={`Compare external changes for ${definedOr(file, "this file")}`}
+            aria-label={optionalT("editor.notice.compareExternal", { file: file ?? "" })}
             style={EDITOR_REVIEW_DIFF_GROUP_STYLE}
           >
             <span className="sr-only">{optionalT("editor.ui.srExternal")}</span>
@@ -4637,7 +4652,7 @@ function EditorRuntimeWidget({
       return (
         <div style={EDITOR_REVIEW_SURFACE_STYLE}>
           <fieldset
-            aria-label={`Compare recovered changes for ${definedOr(file, "this file")}`}
+            aria-label={optionalT("editor.notice.compareRecovered", { file: file ?? "" })}
             style={EDITOR_REVIEW_DIFF_GROUP_STYLE}
           >
             <span className="sr-only">{optionalT("editor.ui.srRecovery")}</span>
@@ -4873,9 +4888,7 @@ function EditorRuntimeWidget({
         <FileTypeIcon name={path} />
         <span className="ed-tab-summary-label">{path}</span>
         {tabDirty ? (
-          <span className="ed-dirty" aria-hidden="true">
-            ●
-          </span>
+          <span className={`ed-dirty ${runtimeStyles.cmpDirty}`} aria-hidden="true" />
         ) : null}
       </button>
     );
@@ -4916,7 +4929,7 @@ function EditorRuntimeWidget({
           void handleCloseTab(path);
         }}
       >
-        <CloseIcon size={24} sw={2} />
+        <CloseIcon size={14} />
       </span>
     );
   };
@@ -4991,9 +5004,7 @@ function EditorRuntimeWidget({
             </span>
           ) : null}
           {tabDirty ? (
-            <span className="ed-dirty" aria-hidden="true">
-              ●
-            </span>
+            <span className={`ed-dirty ${runtimeStyles.cmpDirty}`} aria-hidden="true" />
           ) : null}
           {renderTabCloseAffordance(path)}
         </button>
@@ -5049,7 +5060,7 @@ function EditorRuntimeWidget({
         >
           <summary
             className="ed-tab-summary"
-            aria-label={`${String(summaryTabs.length)} more open documents`}
+            aria-label={optionalT("editor.notice.moreDocuments", { count: summaryTabs.length })}
             aria-haspopup="menu"
             aria-expanded={summaryMenuOpen ? "true" : "false"}
             aria-controls={summaryMenuId}
@@ -5070,7 +5081,7 @@ function EditorRuntimeWidget({
 
   const handleFormatClick = (): void => {
     if (canFormat) setFormatRequestNonce((value) => value + 1);
-    else announceToolbarNotice("Formatting is unavailable for this file.");
+    else announceToolbarNotice(optionalT("editor.notice.formatUnavailable"));
   };
 
   const handleSaveClick = (): void => {
