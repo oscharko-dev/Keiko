@@ -20,6 +20,7 @@ import { disposeMemoryLearningRuntime, memoryLearningRuntime } from "./memory-le
 import { applySecurityHeaders } from "./headers.js";
 import { isAllowedHost } from "./host-check.js";
 import { requestAlreadyClosed } from "./request-cancellation.js";
+import { unhandledFailure } from "./route-error.js";
 import { resolveContainedPath, serveFile } from "./static.js";
 import {
   errorBody,
@@ -754,7 +755,8 @@ function reportTopLevelFailure(
     }),
   );
   if (!res.headersSent) {
-    writeJson(req, res, 500, errorBody("INTERNAL", "An unexpected error occurred.", correlationId));
+    const { status, code, message } = unhandledFailure(error);
+    writeJson(req, res, status, errorBody(code, message, correlationId));
   } else {
     res.end();
   }

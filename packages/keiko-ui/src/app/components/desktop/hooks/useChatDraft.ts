@@ -15,6 +15,8 @@ export interface ChatDraftPersistence {
   readonly awaitsBrowser?: boolean;
   /** The last read or save was refused for a lost browser connection and has not been repeated. */
   readonly lostSession?: boolean;
+  /** The save failed because this computer's disk is full. */
+  readonly diskFull?: boolean;
   readonly hasUnsavedChanges: boolean;
   readonly retry: () => Promise<void>;
   readonly prepareClose: () => Promise<boolean>;
@@ -163,6 +165,7 @@ export function usePrivateDraft(
       phase: entry.phase,
       awaitsBrowser,
       lostSession,
+      diskFull: entry.diskFull === true,
       pending: entry.pending,
       hasUnsavedChanges,
       retry,
@@ -175,6 +178,7 @@ export function usePrivateDraft(
       entry.phase,
       awaitsBrowser,
       lostSession,
+      entry.diskFull,
       entry.pending,
       hasUnsavedChanges,
       retry,

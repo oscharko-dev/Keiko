@@ -1,3 +1,4 @@
+import { isStorageFullError } from "@oscharko-dev/keiko-security";
 import {
   isMarkdownSkillRefusalReason,
   type GitCloneKept,
@@ -33,4 +34,19 @@ export function errorBody(
       ...(known && refusal.line !== undefined ? { line: refusal.line } : {}),
     },
   };
+}
+
+/** What a person learns about a failure no route answered itself: a full disk by name, else nothing. */
+export function unhandledFailure(error: unknown): {
+  readonly status: 500 | 507;
+  readonly code: string;
+  readonly message: string;
+} {
+  return isStorageFullError(error)
+    ? {
+        status: 507,
+        code: "STORAGE_FULL",
+        message: "The disk of this computer is full. Free some space, then try again.",
+      }
+    : { status: 500, code: "INTERNAL", message: "An unexpected error occurred." };
 }

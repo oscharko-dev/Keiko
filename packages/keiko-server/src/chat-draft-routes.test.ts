@@ -216,6 +216,18 @@ describe("private chat draft routes", () => {
     expect((await handleReadChatDraft(context(cookie, "missing"), deps)).status).toBe(404);
   });
 
+  it("records a save a full disk refused with the status the person gets", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const { deps, cookie, chatId } = fixture();
+    vi.spyOn(deps.store, "readChatDraft").mockImplementation(() => {
+      throw Object.assign(new Error("full"), { errcode: 13 });
+    });
+    await expect(handleReadChatDraft(context(cookie, chatId), deps)).rejects.toThrow("full");
+    const lines = sink.events.filter((entry) => entry.op === "chat.draft.operation");
+    expect(lines.at(-1)?.extra).toMatchObject({ phase: "failed", httpStatus: 507 });
+  });
+
   it("records body-free lifecycle evidence for success, rejection and storage failure", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "debug" }));

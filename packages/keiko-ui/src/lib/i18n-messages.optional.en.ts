@@ -3654,6 +3654,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.draft.loadFailedUnsaved":
     "The saved draft could not be loaded. Your changes have not been saved. Keep this window open and retry.",
   "chat.draft.failed": "This draft could not be saved. Keep this window open and retry.",
+  "chat.draft.diskFull":
+    "The disk of this computer is full. Keep this window open, free some space and retry.",
   "chat.draft.awaitsBrowser": "Your draft stays in this window.",
   "jiraWait.openPods": "Open Knowledge Pods",
   "browserApproval.connectToSend": "Connect the browser to send",

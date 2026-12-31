@@ -317,6 +317,10 @@ const CODES: ReadonlyMap<string, string> = new Map([
   ["BUSY", "Das wird gerade bearbeitet. Versuche es gleich noch einmal."],
   ["RATE_LIMITED", "Das waren zu viele Anfragen. Warte einen Moment und versuche es noch einmal."],
   ["STARTUP_RECOVERY_PENDING", "Keiko startet noch. Versuche es gleich noch einmal."],
+  [
+    "STORAGE_FULL",
+    "Die Festplatte dieses Computers ist voll. Gib Speicherplatz frei und versuche es dann erneut.",
+  ],
   ["ENOSPC", "Auf diesem Computer ist kein Speicherplatz mehr frei."],
   ["ENOENT", "Diese Datei oder diesen Ordner gibt es nicht mehr."],
   ["EACCES", "Keiko darf hier nicht lesen oder schreiben."],

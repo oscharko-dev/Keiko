@@ -35,6 +35,8 @@ export interface DraftEntry {
   phase: DraftPhase;
   /** When (`performance.now()`) the last read or save met a browser that is no longer connected. */
   refusedAt?: number | undefined;
+  /** The last read or save failed because this computer's disk is full. */
+  diskFull?: boolean | undefined;
   pending: boolean;
   refreshQueued: boolean;
   readonly idleWaiters: Array<() => void>;
