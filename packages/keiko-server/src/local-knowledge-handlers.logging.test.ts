@@ -755,6 +755,38 @@ describe("every refusal of a start names which refusal it was", () => {
     expect(renamed).toMatchObject({ status: 200, body: { capsule: { displayName: "Team wiki" } } });
   });
 
+  it("names a start refused because a source moved into a denied location (FU-1223-04.19)", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const denied = join(tmp, ".aws");
+    mkdirSync(denied, { recursive: true });
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    addSourceToCapsule(store, capsuleId as KnowledgeCapsuleId, {
+      id: "src-denied" as KnowledgeSourceId,
+      displayName: "denied",
+      tags: [],
+      scope: { kind: "folder", rootPath: denied, recursive: true },
+    });
+    store.close();
+    const sink = capture();
+
+    const result = await handleStartLocalKnowledgeCapsuleIndexing(
+      { ...ctx("POST"), params: { capsuleId } },
+      deps,
+    );
+
+    expect(result.status).toBe(400);
+    expect(
+      expectActivityLogProof(
+        "indexing.start.refused.line",
+        formatActivityLogProofLine(lineFor(sink, START_REFUSED)),
+      ),
+    ).toMatchObject({ reason: "source-location-denied", errorKind: "authority-denied" });
+  });
+
   it.each([
     ["full-rebuild", false],
     ["full-rebuild", true],

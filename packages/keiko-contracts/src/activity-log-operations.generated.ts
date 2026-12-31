@@ -48494,6 +48494,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "resume-job-unavailable",
           "job-already-running",
           "run-already-starting",
+          "source-location-denied",
         ],
       },
     },

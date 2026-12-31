@@ -3325,6 +3325,7 @@ const INDEXING_START_REFUSED_OPERATION = defineActivityLogOperation({
         "resume-job-unavailable",
         "job-already-running",
         "run-already-starting",
+        "source-location-denied",
       ],
     },
   },
@@ -3503,7 +3504,8 @@ type IndexingStartRefusal =
   | ProcessingModelRefusal
   | "resume-job-unavailable"
   | "job-already-running"
-  | "run-already-starting";
+  | "run-already-starting"
+  | "source-location-denied";
 
 const UNAVAILABLE_MODEL_REFUSALS: ReadonlySet<IndexingStartRefusal> = new Set([
   "no-embedding-capable-model",
@@ -3515,6 +3517,7 @@ const INVALID_START_REFUSALS: ReadonlySet<IndexingStartRefusal> = new Set([
 ]);
 
 function indexingStartRefusalErrorKind(reason: IndexingStartRefusal): ActivityLogErrorKind {
+  if (reason === "source-location-denied") return "authority-denied";
   if (UNAVAILABLE_MODEL_REFUSALS.has(reason)) return "unavailable";
   return INVALID_START_REFUSALS.has(reason) ? "invalid-request" : "conflict";
 }
@@ -3786,7 +3789,19 @@ function acceptDetachedIndexingStart(
   // violation must answer this request as a 400 — detaching it would demote a refused
   // credential-directory walk to a buried diagnostic. The detached run repeats the
   // (idempotent) canonicalization harmlessly.
-  canonicalizeCapsuleSourceRoots(store, resolved.capsule, requestCorrelationId);
+  try {
+    canonicalizeCapsuleSourceRoots(store, resolved.capsule, requestCorrelationId);
+  } catch (error) {
+    // The start's own line: a refused location answers 400 like every other refused start (#4963).
+    if (error instanceof InvalidRequest) {
+      refuseIndexingStart(
+        log,
+        "source-location-denied",
+        badRequest("INVALID_REQUEST", error.message),
+      );
+    }
+    throw error;
+  }
   // Repository pods mint their job id inside their own refresh flow; the standard path
   // pins the id up front so the 202 names the job the caller can poll.
   const jobId =
