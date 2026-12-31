@@ -376,6 +376,37 @@ describe("Coding History on the existing conversation store", () => {
     );
   });
 
+  // A continued run is handed the run just before it in the same task: the nearest one, never one
+  // that another task started in between.
+  it("names the run before a run within its own task", () => {
+    const history = codingHistory();
+    const create = (name: string): string =>
+      history.create({
+        projectPath: root,
+        title: name,
+        modelId: "coding",
+        workspaceId: `ws_${name}`,
+        taskId: `task_${name}`,
+        branch: `keiko/task/${name}`,
+        operatorDigest: "a".repeat(64),
+      }).id;
+    const first = create("first");
+    const other = create("other");
+    // Run numbers count per task, so both tasks have a first and a second run.
+    history.bindRun(first, "run-1");
+    history.bindRun(other, "run-other-1");
+    history.bindRun(first, "run-2");
+    history.bindRun(other, "run-other-2");
+    history.bindRun(first, "run-3");
+
+    expect(history.runBefore("run-3")).toBe("run-2");
+    expect(history.runBefore("run-2")).toBe("run-1");
+    expect(history.runBefore("run-other-2")).toBe("run-other-1");
+    expect(history.runBefore("run-1")).toBeUndefined();
+    expect(history.runBefore("run-other-1")).toBeUndefined();
+    expect(history.runBefore("run-unknown")).toBeUndefined();
+  });
+
   // #3610: 1.1.x stored every run's task prompt twice — once as the run's intent and once more
   // under the runtime's own message id. Reading such a task shows each question once, and the
   // context handed to a continued run carries it once, without rewriting the stored rows.
