@@ -3026,6 +3026,50 @@ describe("local-knowledge handlers", () => {
     });
   });
 
+  it("answers one Pod detail from one state while another process writes", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId, dbPath } = seedStore(tmp);
+    addSourceToCapsule(store, capId, {
+      id: "src-1" as never,
+      displayName: "Policies",
+      tags: [],
+      scope: { kind: "folder", rootPath: join(tmp, "docs"), recursive: true },
+    });
+    // A damaged entry makes the route report between reading the history and reading the health.
+    store._internal.db
+      .prepare(
+        "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, finished_at, status, total_documents, processed_documents, failed_documents, skipped_documents, last_error_code, last_error_message, resume_token, cancellation_requested) VALUES ('job-damaged', :c, '[]', 12, 13, 'who-knows', 1, 1, 0, 0, NULL, NULL, NULL, 0)",
+      )
+      .run({ c: capId });
+    store.close();
+    let written = 0;
+    const deps: UiHandlerDeps = {
+      ...depsFor(tmp),
+      diagnostics: {
+        record: () => {
+          const other = openKnowledgeStore({ dbPath });
+          written += Number(
+            other._internal.db
+              .prepare(
+                "INSERT INTO documents (id, capsule_id, source_id, document_path, size_bytes, media_type, content_hash, parser_id, parser_version, last_extracted_at, status, safe_display_name) VALUES ('doc-new', :c, 'src-1', 'new.txt', 10, 'text/plain', 'bb', 'text', '1', 10, 'extracted', 'new.txt')",
+              )
+              .run({ c: capId }).changes,
+          );
+          other.close();
+        },
+      },
+    };
+
+    const result = await handleGetLocalKnowledgeCapsule(
+      { ...baseCtx(tmp, "GET"), params: { capsuleId: "cap-1" } },
+      deps,
+    );
+
+    expect(written).toBe(1);
+    expect(result.body).toMatchObject({ health: { documentCount: 0 } });
+  });
+
   it("counts unsupported documents in skipped health totals", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);
