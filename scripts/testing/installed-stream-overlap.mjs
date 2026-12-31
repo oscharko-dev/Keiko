@@ -154,7 +154,10 @@ async function newChat(session, slot, chat) {
   const row = history
     .getByRole("article", { name: title, exact: true })
     .and(history.locator(`[data-chat-id=${JSON.stringify(chat.id)}][data-state="active"]`));
-  await row.getByRole("button").filter({ has: page.getByText(title, { exact: true }) }).click();
+  await row
+    .getByRole("button")
+    .filter({ has: page.getByText(title, { exact: true }) })
+    .click();
   const region = page.getByRole("region", { name: "Chat — " + title });
   const frame = region.and(page.locator('[data-window-type="chat"][data-top="true"]'));
   await expect(frame.getByRole("textbox", { name: "Chat message" })).toBeVisible();

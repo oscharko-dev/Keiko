@@ -55,7 +55,10 @@ describe("local knowledge translations", () => {
   });
 
   it("explains where processing resumes after Keiko closes in both run states", () => {
-    for (const key of ["localKnowledge.run.note", "localKnowledge.run.noteAnsweringLarge"] as const) {
+    for (const key of [
+      "localKnowledge.run.note",
+      "localKnowledge.run.noteAnsweringLarge",
+    ] as const) {
       expect(translateLocalKnowledge("de", key)).toContain(
         "Beendest du Keiko, geht es beim nächsten Start an dieser Stelle weiter.",
       );
@@ -64,8 +67,12 @@ describe("local knowledge translations", () => {
 
   it("uses the visible German resume action in recovery guidance and its accessible name", () => {
     const label = translateLocalKnowledge("de", "localKnowledge.pod.action.continue");
-    expect(translateLocalKnowledge("de", "localKnowledge.detail.recovery.resumeAria")).toContain(label);
-    expect(translateLocalKnowledge("de", "localKnowledge.detail.recovery.resumable")).toContain(label);
+    expect(translateLocalKnowledge("de", "localKnowledge.detail.recovery.resumeAria")).toContain(
+      label,
+    );
+    expect(translateLocalKnowledge("de", "localKnowledge.detail.recovery.resumable")).toContain(
+      label,
+    );
   });
 
   it("interpolates every named value", () => {
