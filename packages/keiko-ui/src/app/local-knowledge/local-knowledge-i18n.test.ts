@@ -103,6 +103,16 @@ describe.each([
     .map((key) => [key, `${key.slice(0, -".aria".length)}.button`] as const)
     .filter(([, button]) => messages[button] !== undefined);
 
+  // A renamed key would otherwise drop out of the rule without a failure.
+  it("holds every pair of name and button", () => {
+    expect(named.map(([name]) => name.split(".").at(-2)).sort()).toEqual([
+      "index",
+      "rebuild",
+      "reembed",
+      "repair",
+    ]);
+  });
+
   it.each(named)("%s contains the words on its button", (name, button) => {
     expect(messages[name]?.toLowerCase()).toContain(messages[button]?.toLowerCase());
   });
