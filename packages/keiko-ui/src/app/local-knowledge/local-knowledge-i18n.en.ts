@@ -219,7 +219,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.partial.needsProcessing.description.noModel":
     "The pod answers again once its search model is connected. File notes under Technical details say why a document could not be read.",
   "localKnowledge.detail.partial.needsProcessing.description.interrupted":
-    "The pod answers once you continue processing and it is complete.",
+    "The pod answers once you continue processing and it is complete. File notes under Technical details say why a document could not be read.",
   "localKnowledge.detail.partial.needsProcessing.description.waiting":
     "The pod answers once processing is complete. File notes under Technical details say why a document could not be read.",
   "localKnowledge.disconnect.title": "Remove documents from pod",

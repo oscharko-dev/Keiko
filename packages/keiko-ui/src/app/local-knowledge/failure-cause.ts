@@ -80,7 +80,7 @@ function cannotAnswer(capsule: Parameters<typeof shownLifecycleState>[0]): boole
  * The lifecycle state a pod is named with. The server marks a pod whose run ended on a changed
  * search model as an error; for a person it needs processing, and no surface may call it failed. A
  * ready pod that was left behind by a change of the search model needs processing as well. A pod
- * whose run a restart cut off keeps the indexing lifecycle, but nothing is processing it.
+ * whose run a restart cut off is not being processed and has not failed: it is interrupted.
  */
 export function shownLifecycleState<State extends string>(capsule: {
   readonly lifecycleState: State;
@@ -94,7 +94,9 @@ export function shownLifecycleState<State extends string>(capsule: {
     | undefined;
 }): State | "stale" | "interrupted" {
   const { lifecycleState, latestRun } = capsule;
-  if (lifecycleState === "indexing" && runWasInterrupted(latestRun)) return "interrupted";
+  // A cut-off run that cannot be continued settles the pod as an error: not a failure, never red.
+  if ((lifecycleState === "indexing" || lifecycleState === "error") && runWasInterrupted(latestRun))
+    return "interrupted";
   if (lifecycleState === "ready" && cannotAnswer(capsule)) return "stale";
   return lifecycleState === "error" && stoppedByChangedModel(latestRun) ? "stale" : lifecycleState;
 }

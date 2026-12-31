@@ -68,11 +68,20 @@ export interface ConnectorPickerWidgetProps {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+/** The option names the pod's lifecycle, except that a cut-off run is not being processed. */
+function optionState(
+  capsule: CapsuleListEntry,
+): CapsuleListEntry["lifecycleState"] | "interrupted" {
+  return shownLifecycleState(capsule) === "interrupted" ? "interrupted" : capsule.lifecycleState;
+}
+
 function lifecycleLabel(
   t: LocalKnowledgeTranslate,
-  state: CapsuleListEntry["lifecycleState"],
+  state: CapsuleListEntry["lifecycleState"] | "interrupted",
 ): string {
   switch (state) {
+    case "interrupted":
+      return t("localKnowledge.pod.state.interrupted");
     case "ready":
       return t("localKnowledge.picker.state.ready");
     case "indexing":
@@ -662,7 +671,7 @@ export function ConnectorPickerWidget({
                   label: lkT("localKnowledge.picker.sectionPods"),
                   options: capsules.map((cap) => ({
                     value: `capsule:${cap.id}`,
-                    label: `${cap.displayName} (${lifecycleLabel(lkT, cap.lifecycleState)})`,
+                    label: `${cap.displayName} (${lifecycleLabel(lkT, optionState(cap))})`,
                     ...pickerOptionGuidance(cap, lkT),
                   })),
                 },

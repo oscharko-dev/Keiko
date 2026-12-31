@@ -1119,3 +1119,16 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     expect(onOpenModelSettings).toHaveBeenCalledOnce();
   });
 });
+
+describe("the unreadable documents of an interrupted pod", () => {
+  it("says to continue processing, not to wait for it", async () => {
+    const data = {
+      ...INTERRUPTED_POD,
+      health: { ...INTERRUPTED_POD.health, failedDocuments: 2 },
+    } as CapsuleDetailData;
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    expect(
+      await screen.findByText(/once you continue processing and it is complete\. File notes/u),
+    ).toBeVisible();
+  });
+});

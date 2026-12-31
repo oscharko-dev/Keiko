@@ -647,12 +647,6 @@ function headerMenuItems(props: HeaderActionsProps): readonly ActionsMenuItem[] 
   return [...items, ...placeOnCanvasItems(payload, t("localKnowledge.pod.menu.placeOnCanvas"))];
 }
 
-/**
- * Use in chat is the primary step only while the pod answers questions. Before that (processing,
- * paused, failed, a changed search model) it stays in place, quiet and inactive, and a line under
- * the buttons says why. The line is also the button's description, never a tooltip alone: touch and
- * screen readers get the reason too.
- */
 function useInChatReasonKey(
   lifecycleState: CapsuleLifecycleState,
   next: HeaderActionsProps["next"],
@@ -664,6 +658,12 @@ function useInChatReasonKey(
     : "localKnowledge.pod.useInChat.processing";
 }
 
+/**
+ * Use in chat is the primary step only while the pod answers questions. Before that (processing,
+ * paused, failed, a changed search model) it stays in place, quiet and inactive, and a line under
+ * the buttons says why. The line is also the button's description, never a tooltip alone: touch and
+ * screen readers get the reason too.
+ */
 function UseInChatButton(
   props: Pick<
     HeaderActionsProps,

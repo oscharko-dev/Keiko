@@ -221,7 +221,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.partial.needsProcessing.description.noModel":
     "Der Pod antwortet wieder, sobald sein Suchmodell verbunden ist. Die Dateihinweise unter Technische Details nennen den Grund, warum ein Dokument nicht gelesen werden konnte.",
   "localKnowledge.detail.partial.needsProcessing.description.interrupted":
-    "Der Pod antwortet, sobald du das Einlesen fortsetzt und es fertig ist.",
+    "Der Pod antwortet, sobald du das Einlesen fortsetzt und es fertig ist. Die Dateihinweise unter Technische Details nennen den Grund, warum ein Dokument nicht gelesen werden konnte.",
   "localKnowledge.detail.partial.needsProcessing.description.waiting":
     "Der Pod antwortet, sobald das Einlesen abgeschlossen ist. Die Dateihinweise unter Technische Details nennen den Grund, warum ein Dokument nicht gelesen werden konnte.",
   "localKnowledge.disconnect.title": "Dokumente aus dem Pod entfernen",

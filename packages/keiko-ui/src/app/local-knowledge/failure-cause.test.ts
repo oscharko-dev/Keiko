@@ -62,6 +62,13 @@ describe("a pod whose run a restart cut off", () => {
     expect(shownLifecycleState({ lifecycleState: "indexing", latestRun: run })).toBe("interrupted");
   });
 
+  it("is not named failed when the run cannot be continued", () => {
+    const settled = { ...run, status: "failed", lastErrorCode: "INDEXING_INTERRUPTED" } as const;
+    expect(shownLifecycleState({ lifecycleState: "error", latestRun: settled })).toBe(
+      "interrupted",
+    );
+  });
+
   it("keeps the processing name while a run works on it", () => {
     const { resumeJobId: _ended, ...live } = run;
     expect(shownLifecycleState({ lifecycleState: "indexing", latestRun: live })).toBe("indexing");
