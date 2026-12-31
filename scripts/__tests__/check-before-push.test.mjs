@@ -1254,6 +1254,22 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     30_000,
   );
 
+  it("gives the evaluation its own state, so folders left in the checkout cannot stop it", async () => {
+    checkout();
+    const evaluate = "node dist/cli/index.js evaluate --suite all";
+    writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(evaluate));
+    mkdirSync(join(root, "dist", "cli"), { recursive: true });
+    writeFileSync(
+      join(root, "dist", "cli", "index.js"),
+      "const { KEIKO_STATE_DIR: a, KEIKO_EVIDENCE_DIR: b } = process.env;\n" +
+        "process.exit(a && b && !a.startsWith(process.cwd()) ? 0 : 1);\n",
+    );
+    git("add", "-f", ".");
+    commitSigned();
+    await main([], root, CAPABLE);
+    expect(printed).toContain(`✔ ${evaluate}`);
+  }, 30_000);
+
   it("shows the warning of a check that passed", async () => {
     checkout({
       "check:a": "node -e \"console.log('quiet'); console.log('::warning::stale soon')\"",

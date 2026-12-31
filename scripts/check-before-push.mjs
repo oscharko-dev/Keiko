@@ -448,6 +448,25 @@ async function runSuites(suites, context) {
   return [...failed, ...(await runSuites(rest, context))];
 }
 
+const EVALUATION = /^node dist\/cli\/index\.js evaluate/u;
+
+// The evaluation gets state and evidence folders of its own, as its CI step does: state folders an
+// earlier run left in the checkout are not trusted, and it would refuse to start beside them.
+async function executeWithOwnState(command, context) {
+  if (!EVALUATION.test(command)) return execute(command, context);
+  const folder = mkdtempSync(join(tmpdir(), "keiko-before-push-"));
+  const environment = {
+    ...context.environment,
+    KEIKO_STATE_DIR: join(folder, "state"),
+    KEIKO_EVIDENCE_DIR: join(folder, "evidence"),
+  };
+  try {
+    return await execute(command, { ...context, environment });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 /** Runs the commands, `parallel` at once, prints each result and returns the failed ones. */
 async function runAll(commands, context, parallel) {
   const failed = [];
@@ -455,7 +474,7 @@ async function runAll(commands, context, parallel) {
   const worker = async () => {
     const command = queue.shift();
     if (command === undefined) return;
-    const result = await execute(command, context);
+    const result = await executeWithOwnState(command, context);
     report(result);
     if (result.code !== 0) failed.push(command);
     await worker();
