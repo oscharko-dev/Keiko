@@ -132,9 +132,17 @@ describe("deniedOutputSegment", () => {
 });
 
 describe("adapter ranges", () => {
+  it.each(["01.0.0", "1.05.0", "2.0.0-rc..1", "2.0.0-rc.01", "2.0.0-."])(
+    "refuses %s for adapter selection as the command line does",
+    (version) => {
+      expect(() => compareVersions(version, "1.0.0")).toThrow(/not an exact product version/u);
+      expect(usage(["--from", version, "--to", "checkout"])).toBe("usage");
+    },
+  );
+
   it("parses exact versions and refuses anything else", () => {
-    expect(parseVersion("1.7.2")).toEqual([1, 7, 2, undefined]);
-    expect(parseVersion("2.0.0-rc.1")).toEqual([2, 0, 0, "rc.1"]);
+    expect(parseVersion("1.7.2")).toEqual([1n, 7n, 2n, undefined]);
+    expect(parseVersion("2.0.0-rc.1")).toEqual([2n, 0n, 0n, "rc.1"]);
     for (const value of ["1.7", "v1.7.2", "", undefined, 172, "1.7.2 "]) {
       expect(() => parseVersion(value)).toThrow(BenchError);
     }
@@ -157,6 +165,11 @@ describe("adapter ranges", () => {
     expect(compareVersions("2.0.0-alpha.1", "2.0.0-alpha")).toBe(1);
     expect(compareVersions("2.0.0-alpha.beta", "2.0.0-beta")).toBe(-1);
     expect(compareVersions("2.0.0-rc.1", "2.0.0-rc.1")).toBe(0);
+    // 2^53 and 2^53 + 1 round to one Number; a lab that reads them as equal allows a step back.
+    const [low, high] = ["9007199254740992", "9007199254740993"];
+    expect(compareVersions(`2.0.0-rc.${low}`, `2.0.0-rc.${high}`)).toBe(-1);
+    expect(compareVersions(`2.0.0-rc.${high}`, `2.0.0-rc.${low}`)).toBe(1);
+    expect(compareVersions(`${low}.0.0`, `${high}.0.0`)).toBe(-1);
   });
 
   it("covers the edges of each half-open range", () => {
