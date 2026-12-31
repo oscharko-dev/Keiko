@@ -20,8 +20,8 @@
     "de": "Gespeicherte Modelleinstellungen nicht verwendet"
   },
   "settings.models.memoryRefusedBody": {
-    "en": "Other people could change the file, so Keiko did not use it and left it unchanged. Restore a trusted backup with its permissions, then restart Keiko. Or activate your model again: Keiko keeps the old file beside the new one.",
-    "de": "Andere könnten die Datei ändern, darum hat Keiko sie nicht verwendet und nicht verändert. Stelle eine vertrauenswürdige Sicherung samt Berechtigungen wieder her und starte Keiko neu. Oder aktiviere dein Modell neu: Keiko behält die alte Datei neben der neuen."
+    "en": "Other people could change the file, so Keiko did not use it and left it unchanged. Restore a trusted backup with its permissions, then restart Keiko. Or make sure only you can change the folder, activate your model again and pick it again for Chat and the Coding Workbench. Keiko keeps the old files beside the new ones.",
+    "de": "Andere könnten die Datei ändern, darum hat Keiko sie nicht verwendet und nicht verändert. Stelle eine vertrauenswürdige Sicherung samt Berechtigungen wieder her und starte Keiko neu. Oder sorge dafür, dass nur du den Ordner ändern kannst, aktiviere dein Modell neu und wähle es für Chat und Coding Workbench erneut aus. Keiko behält die alten Dateien neben den neuen."
   },
   "settings.models.connectGateway": {
     "en": "Connect gateway",

@@ -3,6 +3,7 @@ import { processServerLogSinkFor } from "./process-log-sink.js";
 import {
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   lstatSync,
   openSync,
@@ -134,7 +135,7 @@ const refusedModelFiles = new Set<string>();
 
 /** Whether a model file of this process is refused for its permissions and still where it was. */
 export function hasRefusedModelFile(): boolean {
-  return refusedModelFiles.size > 0;
+  return [...refusedModelFiles].some((path) => existsSync(path));
 }
 
 /**
@@ -147,8 +148,11 @@ export function setRefusedModelFileAside(path: string, maxBytes: number): boolea
     readModelMemoryFile(path, maxBytes, "request");
     return false;
   } catch (error) {
-    // Held by another program or unreadable for another reason: the write decides as before.
-    if (!(error instanceof OwnerPrivateFileRefused && isUnreadModelMemory(error))) return false;
+    // Refused now or earlier in this process. A file merely held by another program is written as
+    // before; `readModelMemoryFile` counts one it may not open as refused.
+    const refused =
+      error instanceof OwnerPrivateFileRefused && error.reason === "not-owner-private";
+    if (!refused && !refusedModelFiles.has(path)) return false;
   }
   renameSync(path, `${path}.refused-${String(Date.now())}-${randomBytes(4).toString("hex")}`);
   refusedModelFiles.delete(path);
@@ -196,7 +200,13 @@ export function readModelMemoryFile(
       }
     }
   }
+  if (isAccessDenied(last)) refusedModelFiles.add(path);
   throw new ModelMemoryFileUnread(last);
+}
+
+function isAccessDenied(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EACCES" || code === "EPERM";
 }
 
 /** A refusal that reading again cannot change; a file replaced meanwhile is worth another read. */
