@@ -463,6 +463,7 @@ describe("a large document of a pod that moves onto another search model", () =>
 
   // FU-1229-02.6: the pod's index is dropped because the stored text cannot be read. The run that
   // repairs it must leave every passage the document had findable again.
+  // This covers a move onto another model. A move that changes only the input form is still open.
   async function found(modelId: string): Promise<readonly string[]> {
     const adapter = scriptedAdapter({
       responder: ({ input }) => ({
