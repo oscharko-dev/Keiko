@@ -116,10 +116,15 @@ export async function readChatGitCommitIndex(
  * kind (`nothing-selected`), only some do (`partly-selected`; the request is refused whole, like
  * every selection), the changes were too many or too large to judge the request against
  * (`output-truncated`), or the repository holds a file name the status read cannot represent, so
- * whether that file changed is unknown (`unrepresentable-path`).
+ * whether that file changed is unknown (`unrepresentable-path`), or Git would take staged changes
+ * with it that the request does not name (`takes-unnamed-changes`).
  */
 export type ChatGitStageRefusal =
-  "nothing-selected" | "partly-selected" | "output-truncated" | "unrepresentable-path";
+  | "nothing-selected"
+  | "partly-selected"
+  | "output-truncated"
+  | "unrepresentable-path"
+  | "takes-unnamed-changes";
 
 // A refused selection is refused whole; whether any one of its paths alone would have been taken
 // tells "nothing to do" apart from "only some of these".
@@ -150,9 +155,17 @@ async function admitWholeUnstage(
 ): ReturnType<typeof admitUnstageSelection> {
   const staged = await readGitStagedRows(runtimeGitReadDeps(context, execution));
   const whole = withGitStagedRenameSources(staged, requested);
-  const selected = await admitUnstageSelection(context, execution, whole, raw);
-  const paths = selected?.map(({ path }) => path) ?? [];
-  return takesUnnamedEntry(staged, paths) ? undefined : selected;
+  return admitUnstageSelection(context, execution, whole, raw);
+}
+
+async function unstageCommand(
+  { context, execution }: ChatGitStageOptions,
+  pathspecs: readonly string[],
+  verified: NonNullable<GitUnstageCommand["verified"]>,
+): Promise<GitUnstageCommand | "takes-unnamed-changes"> {
+  const staged = await readGitStagedRows(runtimeGitReadDeps(context, execution));
+  if (takesUnnamedEntry(staged, pathspecs)) return "takes-unnamed-changes";
+  return { kind: "unstage", pathspecs, verified };
 }
 
 export async function planChatGitStage(
@@ -173,7 +186,7 @@ export async function planChatGitStage(
   if (selected === undefined) return refusedSelection(options, admit, requested, raw);
   const pathspecs = selected.map(({ path }) => path);
   const verified = verifiedIndexPrecondition(raw);
-  if (kind === "unstage") return { kind, pathspecs, verified };
+  if (kind === "unstage") return unstageCommand(options, pathspecs, verified);
   const worktreeDigest = await candidateDigest(options, pathspecs);
   return worktreeDigest === undefined
     ? undefined

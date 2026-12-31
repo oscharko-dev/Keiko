@@ -1123,6 +1123,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.reason.nothingToUnstage": "Es ist nichts vorgemerkt, das zurückgenommen werden kann.",
   "chat.git.reason.someUnchanged": "Einige dieser Dateien haben keine Änderungen zum Vormerken.",
   "chat.git.reason.someNotStaged": "Einige dieser Dateien sind nicht vorgemerkt.",
+  "chat.git.reason.takesUnnamed":
+    "Git würde weitere vorgemerkte Änderungen mit zurücknehmen, die du nicht genannt hast.",
   "chat.git.reason.pathNotFound": "Es gibt keine Datei und keinen Ordner mit diesem Namen.",
   "chat.git.reason.messagePolicy":
     "Die Commit-Nachricht erfüllt die Commit-Regeln dieses Repositorys nicht.",

@@ -680,6 +680,10 @@ describe("turn selection for a Chat with a connected folder", () => {
       );
       expect(before).toContain(`docs/budget.txt/${name}`);
       expect(indexPaths(f.root)).toBe(before);
+      expect(sink.events.find((event) => event.op === "chat.git.write")?.extra).toMatchObject({
+        outcome: "blocked",
+        kernelReason: "takes-unnamed-changes",
+      });
     },
   );
 

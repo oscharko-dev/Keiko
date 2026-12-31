@@ -1067,6 +1067,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.nothingToUnstage": "There is nothing staged to unstage.",
   "chat.git.reason.someUnchanged": "Some of these files have no changes to stage.",
   "chat.git.reason.someNotStaged": "Some of these files are not staged.",
+  "chat.git.reason.takesUnnamed":
+    "Git would also unstage other staged changes that you did not name.",
   "chat.git.reason.pathNotFound": "There is no file or folder with this name.",
   "chat.git.reason.messagePolicy":
     "The commit message does not meet this repository's commit rules.",

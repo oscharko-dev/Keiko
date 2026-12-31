@@ -717,7 +717,8 @@ preflight finding, execution error or lifecycle category, such as `protected-bra
 `no-changes-to-stage` or `precondition-failed`, in `kernelReason`. A protected branch, or a stage
 or unstage that selects nothing, is refused before anyone is asked: a named path that does not
 exist is `path-not-found`, and a selection only some of whose paths have something to stage or
-unstage is refused whole as `some-paths-unchanged` or `some-paths-not-staged`. A commit, stage or
+unstage is refused whole as `some-paths-unchanged` or `some-paths-not-staged`. An unstage that would
+also take staged files below a folder of the same name is `takes-unnamed-changes`. A commit, stage or
 unstage during a merge, cherry-pick or revert records `operation-in-progress` in `kernelReason`,
 and one beside unresolved conflicts `unresolved-conflicts`; a commit whose index holds a staged path
 Keiko may not show is `protected-paths-staged`, also when it is the only staged path, and one

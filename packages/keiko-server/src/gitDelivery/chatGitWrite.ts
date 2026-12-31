@@ -206,6 +206,7 @@ const LOG = defineActivityLogOperation({
         "switch-target-missing",
         "no-changes-to-stage",
         "nothing-staged-to-unstage",
+        "takes-unnamed-changes",
         "nothing-staged-to-commit",
         "untracked-files-impacted",
         "no-upstream-configured",

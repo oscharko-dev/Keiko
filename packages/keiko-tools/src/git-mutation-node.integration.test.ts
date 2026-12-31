@@ -1672,6 +1672,25 @@ describe("node git mutation adapter — verified unstage", () => {
     };
   }
 
+  it("never takes the staged files below a reviewed name along", async () => {
+    const reviewed = await reviewedState();
+    git(["mv", "a.txt", "moved.txt"]);
+    mkdirSync(join(root, "a.txt"));
+    writeFileSync(join(root, "a.txt", "own.txt"), "own work\n");
+    git(["add", "-A"]);
+    const before = git(["ls-files", "--stage"]);
+    const stagedTreeDigest = await readGitIndexTreeDigest({
+      workspace: info,
+      processEnv: { PATH: process.env.PATH ?? "" },
+    });
+    const verified = { ...reviewed, stagedTreeDigest };
+
+    const refused = await adapter().unstage({ pathspecs: ["a.txt", "moved.txt"], verified });
+
+    expect(refused).toMatchObject({ outcome: "failed", errorCode: "precondition-failed" });
+    expect(git(["ls-files", "--stage"])).toBe(before);
+  });
+
   const DRIFTS: Readonly<Record<string, () => void>> = {
     index: () => {
       writeFileSync(join(root, "c.txt"), "another\n", "utf8");

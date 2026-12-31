@@ -10427,6 +10427,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "taken-over",
   "taken-verbatim",
   "takeover",
+  "takes-unnamed-changes",
   "target",
   "target-admission",
   "target-attestation",

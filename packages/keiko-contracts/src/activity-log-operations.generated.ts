@@ -3942,6 +3942,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "switch-target-missing",
           "no-changes-to-stage",
           "nothing-staged-to-unstage",
+          "takes-unnamed-changes",
           "nothing-staged-to-commit",
           "untracked-files-impacted",
           "no-upstream-configured",

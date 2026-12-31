@@ -38,10 +38,10 @@ export function parseGitStagedRows(output: string, prefix: string): GitStagedRow
   const records = output.split("\0");
   if (records.pop() !== "") return undefined;
   const listed: Listed[] = [];
-  for (let index = 0; index < records.length; index += 1) {
-    const record = records[index] ?? "";
+  const remaining = records.values();
+  for (const record of remaining) {
     // A rename or copy on either side is followed by one record with its old name.
-    const source = record.startsWith("2 ") ? records[(index += 1)] : undefined;
+    const source = record.startsWith("2 ") ? remaining.next().value : undefined;
     const entry = listedChange(record, source);
     if (entry === undefined) return undefined;
     listed.push(entry);
