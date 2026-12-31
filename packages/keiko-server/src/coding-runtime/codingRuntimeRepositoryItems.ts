@@ -265,8 +265,8 @@ export interface WorkspaceScan extends TextScan {
 }
 
 interface Scan extends WorkspaceScan {
-  /** The Windows text-only path uses project config to enforce restrictions only. */
-  readonly configRestrictionsOnly?: true;
+  /** The Windows text reader enforces config restrictions and retains only names for the notice. */
+  readonly unsupportedConfigAgents?: Set<string>;
   readonly files: AdmittedRepositoryFile[];
   /** Agents admitted as subagents so far: the only agents a command may name. */
   readonly subagents: Set<string>;
@@ -419,14 +419,14 @@ export function openTextScan(
 
 async function listableScan(
   scan: TextScan,
-): Promise<WorkspaceScan & Pick<Scan, "configRestrictionsOnly">> {
+): Promise<WorkspaceScan & Pick<Scan, "unsupportedConfigAgents">> {
   const candidates = await scan.source.repositoryItemCandidates?.(scan.signal);
   if (candidates !== undefined)
     return {
       ...scan,
       source: { readText: candidates.readText },
       io: candidates,
-      configRestrictionsOnly: true,
+      unsupportedConfigAgents: new Set<string>(),
     };
   const io = scan.source.nativeFileIO;
   if (io === undefined) throw new RepositoryItemsStop("listing-unavailable");
@@ -465,7 +465,23 @@ async function scanWorkspace(
   await admitFrom("agent", unbarred, 0, scan);
   await admitFrom("command", joinedCandidates("command", commands, config.command, scan), 0, scan);
   await admitFrom("skill", skills, 0, scan);
+  noteUnsupportedConfigAgents(scan);
   return scan;
+}
+
+// A Markdown definition can supply the agent or give a more specific reason for its absence.
+function noteUnsupportedConfigAgents(scan: Scan): void {
+  const names = scan.unsupportedConfigAgents;
+  if (names === undefined) return;
+  for (const { name } of scan.refusedAgents) names.delete(name);
+  for (const file of scan.files) {
+    if (file.kind === "agent") names.delete(agentName(file.relativePath));
+  }
+  for (const name of names) {
+    if (scan.disabled.has(name)) continue;
+    refuse(scan, "agent", "items-unsupported");
+    noteRefusedAgent(scan, name, "items-unsupported");
+  }
 }
 
 // A configuration refused as a whole may restrict any agent, so none is admitted less restricted
@@ -543,7 +559,6 @@ function admitConfigFile(
   scan.tally.strippedAuthority += parsed.strippedAuthorityKeyCount;
   scan.tally.strippedOther += parsed.strippedOtherKeyCount;
   noteConfigRefusals(scan, parsed.refused);
-  if (scan.configRestrictionsOnly === true) return;
   for (const item of parsed.items) admitConfigName(scan, path, item, found);
 }
 
@@ -563,8 +578,10 @@ function admitConfigName(
   found: Record<"agent" | "command", Candidate[]>,
 ): void {
   const refusal = repositoryItemNameRefusal(item.name);
+  if (scan.unsupportedConfigAgents !== undefined && item.kind !== "agent") return;
   if (refusal === undefined) {
-    found[item.kind].push({ name: item.name, path, text: item.text });
+    if (scan.unsupportedConfigAgents !== undefined) scan.unsupportedConfigAgents.add(item.name);
+    else found[item.kind].push({ name: item.name, path, text: item.text });
     return;
   }
   refuse(scan, item.kind, refusal);

@@ -893,15 +893,21 @@ describe("Windows Workbench reader identification before the request", () => {
 
   it("keeps project restrictions without importing JSON definitions on the Windows Markdown path", async () => {
     const { path, copy, text } = repositoryDefinitions[0];
+    const activityLog = createBufferedServerLogSink();
     const files = new Map([
       [path, text],
+      [".opencode/agents/inspector.md", text],
       [
         "opencode.json",
         JSON.stringify({
           agents: {
             reviewer: { disable: true },
+            inspector: { system: "Use the Markdown definition." },
+            guarded: { permission: { edit: "deny" }, system: "Guard." },
+            build: { model: "lab/small" },
             "config-agent": { description: "Sample agent", mode: "subagent", system: "Check it." },
           },
+          agent: { guarded: { prompt: "Another definition." } },
           commands: { "config-command": { template: "Check the sample." } },
         }),
       ],
@@ -917,10 +923,28 @@ describe("Windows Workbench reader identification before the request", () => {
         enabled: true,
         source: port,
         isRunWorkspace: () => true,
-        activityLog: undefined,
+        activityLog,
       }).admitForRun({ runId: "reader-markdown-only", discoveryRoot });
       expect(asked).toContain("opencode.json");
-      expect(admission.withheldAgents).toEqual(new Set(["reviewer"]));
+      expect(admission.agents).toEqual(new Set(["inspector"]));
+      expect(admission.withheldAgents).toEqual(new Set(["reviewer", "guarded"]));
+      expect(admission.refusedAgents).toEqual([
+        { name: "guarded", reason: "restriction-unrepresentable" },
+        { name: "config-agent", reason: "items-unsupported" },
+      ]);
+      const event = activityLog.events.find(
+        ({ op }) => op === "coding-runtime.repository-items.admitted",
+      );
+      expect(event).toMatchObject({
+        extra: {
+          agentAdmittedCount: 1,
+          // The reserved agent's settings count as a refusal but add no notice.
+          agentRefusedCount: 3,
+          refusalReasons: expect.arrayContaining(["items-unsupported"]),
+        },
+      });
+      expect(JSON.stringify(event)).not.toContain("config-agent");
+      expect(JSON.stringify(event)).not.toContain("Check it.");
       expect(fs.existsSync(join(discoveryRoot, copy))).toBe(false);
       expect(fs.existsSync(join(discoveryRoot, "agents/config-agent.md"))).toBe(false);
       expect(fs.existsSync(join(discoveryRoot, "commands/config-command.md"))).toBe(false);

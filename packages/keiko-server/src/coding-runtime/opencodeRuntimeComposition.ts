@@ -4342,6 +4342,7 @@ function announceRefusedAgentModels(
 const NOTICE_REASONS: Readonly<
   Partial<Record<RepositoryItemRefusalReason, CodingWorkbenchRefusedProjectAgent["reason"]>>
 > = {
+  "items-unsupported": "unsupported",
   "restriction-unrepresentable": "restriction",
   "reserved-name": "reserved-name",
   "invalid-name": "invalid-name",
