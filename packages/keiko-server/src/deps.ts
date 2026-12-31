@@ -8269,6 +8269,8 @@ function runtimeShutdownStartState(
     openSseStreamCount: currentOpenSseStreamCount(),
     activeRunCount:
       readOwnedActiveRunCount?.() ??
+      // A run that is still starting has no ledger row yet, but the shutdown ends it all the same:
+      // the count asks for a live run, not only for an executing one.
       codingRunWindows(services).filter(
         (window) =>
           (
