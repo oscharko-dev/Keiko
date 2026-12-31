@@ -4859,6 +4859,39 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(screen.queryByText("Could not load the Git remotes.")).not.toBeInTheDocument();
   });
 
+  it.each(["listBranches", "getSummary"] as const)(
+    "drops a failed %s read that settles after the repository is gone",
+    async (read) => {
+      let fail: (error: Error) => void = () => undefined;
+      let projects = [REPO_A];
+      const client = makeClient({
+        listRepositories: vi.fn(() => Promise.resolve({ projects })),
+        [read]: vi.fn(
+          () =>
+            new Promise((_resolve, reject) => {
+              fail = reject;
+            }),
+        ),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+      await waitFor(() => expect(client[read]).toHaveBeenCalled());
+
+      projects = [];
+      act(() => {
+        notifyProjectRemoved(REPO_A.path);
+      });
+      await waitFor(() => expect(client.listRepositories).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        fail(new TypeError("Failed to fetch"));
+        await Promise.resolve();
+      });
+
+      expect(screen.getByRole("alert")).toHaveTextContent("This local repository is unavailable.");
+      // The notice about the repository keeps its own Retry; the dropped read adds none.
+      expect(screen.getAllByRole("button", { name: /^Retry/u })).toHaveLength(1);
+    },
+  );
+
   it("reports a retry that the removal of its repository ended as superseded", async () => {
     const settlements = captureRetrySettlements();
     let projects = [REPO_A];
