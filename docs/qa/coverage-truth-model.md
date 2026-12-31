@@ -159,7 +159,9 @@ coverage, avoiding a second execution of previously measured tests. Scoped reuse
 requires a single unexpired plan artifact matching the receipt's exact package list.
 Missing or mismatched evidence restores full measurement.
 
-Set the repository Actions variable `KEIKO_CI_FULL_TESTS=true` to restore full runs.
+Set the repository Actions variable `KEIKO_CI_FULL_TESTS=true` to restore full runs. The switch
+fails towards more tests: every value except the empty string and the exact word `false`, `0` and
+`off` included, forces a full run.
 The nightly CI run and release cuts always use full coverage. Repository-wide inputs,
 workspace manifests, lockfiles, release and updater paths, security and data handling,
 and changes outside the source allowlist also use full coverage.
