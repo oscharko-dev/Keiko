@@ -174,6 +174,9 @@ measures. When the next eligible
 full control fails, its job summary names matching skipped files and source runs.
 A failure on the same candidate or identical integrated tree confirms an escape.
 A failure on a later tree is flagged as a candidate until its cause is reproduced.
+The skipped-file and green-control artifacts are written by the pull request's own workflow run,
+so an attribution is only as trustworthy as that workflow. It guides diagnosis; the red full run
+is the actual catch.
 The scheduled control has distinct check names from the required release checks.
 
 ## Reading a public site result
