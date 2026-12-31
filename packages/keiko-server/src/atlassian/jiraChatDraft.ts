@@ -966,6 +966,9 @@ export function draftResult(
   const complete = items.every((item) => !item.recovery && SETTLED_STATES.has(item.state));
   const projected = projectRows(baseUrl, items);
   const compact = projected.compact ? compactData(baseUrl, items, projected) : {};
+  // The card links the possible matches of an identity conflict, which carry keys without addresses.
+  const conflicted = projected.rows.some((row) => row.identityConflict !== undefined);
+  const prefix = conflicted ? browsePrefix(baseUrl) : undefined;
   const guidance =
     jiraDraftGuidance(items) ??
     (compact.rangesTruncated === true ? JIRA_DRAFT_UNLISTED_GUIDANCE : undefined);
@@ -974,6 +977,7 @@ export function draftResult(
       outcome,
       ...(guidance === undefined ? {} : { guidance }),
       items: [...projected.rows],
+      ...(prefix === undefined ? {} : { browseUrlPrefix: prefix }),
       ...compact,
       ...counts,
     },

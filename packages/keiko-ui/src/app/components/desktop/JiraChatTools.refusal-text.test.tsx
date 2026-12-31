@@ -322,6 +322,7 @@ it.each<{
           data: {
             outcome: "rejected",
             ...summary,
+            browseUrlPrefix: "https://jira.example/browse/",
             items: [
               {
                 ref: "review",
@@ -339,11 +340,11 @@ it.each<{
       },
       "en",
     );
-    expect(
-      screen.getByText(
-        "Check SYN-4, SYN-5 in Jira for a possible match before you continue with this change.",
-      ),
-    ).toBeVisible();
+    const link = screen.getByRole("link", { name: /^SYN-4/u });
+    expect(link).toHaveAttribute("href", "https://jira.example/browse/SYN-4");
+    expect(link.parentElement).toHaveTextContent(
+      /^Check SYN-4.*, SYN-5.* in Jira for a possible match before you continue with this change\.$/u,
+    );
     const generic = screen.queryByText(/The Jira state changed\./u);
     if (showGeneric) expect(generic).toBeVisible();
     else expect(generic).toBeNull();
