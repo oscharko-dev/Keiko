@@ -1805,6 +1805,28 @@ describe("a draft item's identity binds its relation scope", () => {
       },
     );
 
+    // FU-1222-12.2: a generated id is salted with the document, so a re-added Pod renames it.
+    it.each([true, false])(
+      "never creates a second issue when a re-added Pod renames a generated requirement id (labels: %s)",
+      async (labels) => {
+        const jira = syntheticJira({ labels, description: true });
+        const run = (id: string, document: string): ReturnType<typeof runItem> =>
+          runItem(
+            jira,
+            draft([story("a", id)]),
+            0,
+            new Map(),
+            tracedTo(id, "0f0f0f0f0f0f", document),
+          );
+        await run("DRV-ABCDEFGH", "0123abcd");
+        expect(await run("DRV-IJKLMNOP", "feedbeef")).toMatchObject({
+          ok: false,
+          reason: "conflict",
+        });
+        expect(writes(jira)).toBe(1);
+      },
+    );
+
     it("lets a single create of another requirement pass, and refuses one of the same", async () => {
       const jira = syntheticJira({ labels: true, description: true });
       await runItem(jira, draft([story("a", "REQ-1")]), 0, new Map(), tracedTo("REQ-1"));
