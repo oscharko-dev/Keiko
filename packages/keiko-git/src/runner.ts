@@ -777,8 +777,9 @@ function proxyConfigArgs(
 
 // curl reads NO_PROXY itself and knows no port in an entry, so a `host:port` rule would never match.
 // Giving it without its port would widen it to every port and subdomain, so such a rule is kept as
-// `host` only when it names the target's own host and port, and dropped otherwise. A list that holds
-// `*` is `*` alone, which is how curl reads "every host".
+// target's `host` only when it covers the target's own host and port, and dropped otherwise. curl never
+// matches `*.domain`; `.domain` is its spelling of the same rule. A list that holds `*` is `*` alone,
+// which is how curl reads "every host".
 function noProxyEnv(
   noProxy: readonly string[] | undefined,
   target: string | undefined,
@@ -801,14 +802,23 @@ function curlNoProxyEntries(
   for (const entry of entries) {
     const rule = portRule(entry);
     if (rule === undefined) kept.push(curlHost(entry.replace(/^\[([^\]]+)\]$/u, "$1")));
-    else if (rule.host === goal?.host && rule.port === goal.port) kept.push(rule.host);
+    else if (goal !== undefined && portRuleCovers(rule, goal)) kept.push(goal.host);
   }
   return [...new Set(kept)];
+}
+
+// `host:port` names that host alone; a leading `.` or `*.` also covers its subdomains.
+function portRuleCovers(rule: HostPort, goal: HostPort): boolean {
+  if (rule.port !== goal.port) return false;
+  const domain = rule.host.replace(/^\*?\./u, "");
+  if (rule.host === goal.host || domain === goal.host) return true;
+  return domain !== rule.host && goal.host.endsWith(`.${domain}`);
 }
 
 // Some Git builds compare portless IPv6 rules as text. Use the same spelling as the
 // parsed remote URL. Leave host names, CIDR ranges and scoped addresses alone.
 function curlHost(host: string): string {
+  if (host.startsWith("*.")) return host.slice(1);
   if (!isIPv6(host) || host.includes("%")) return host;
   return new URL(`http://[${host}]/`).hostname.slice(1, -1);
 }

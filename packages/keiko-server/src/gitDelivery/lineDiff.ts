@@ -265,8 +265,9 @@ function sharedLineIds(
 }
 
 /**
- * The added and deleted lines of a shortest script between two sides, or the bound the search stopped at. Unlike the rendered blocks a count has no
- * safe approximation: past a bound there is no number, never the size of the whole region.
+ * The added and deleted lines of a shortest script between two sides, or the bound the search
+ * stopped at. Unlike the rendered blocks a count has no safe approximation: past a bound there is no
+ * number, never the size of the whole region.
  */
 export function countLineChanges(
   before: LineDiffSide,

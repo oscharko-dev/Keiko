@@ -42,8 +42,9 @@ single-credential posture: the proxy layer may not introduce additional secrets.
 4. **Proxy semantics.** HTTPS targets tunnel via CONNECT (with connect/header timeouts mapping to
    `PROXY_UNREACHABLE`); the in-tunnel request sends a default-port-free `Host` header so
    pre-signed (SigV4) URLs survive proxying. `NO_PROXY` supports `*`, `name`, `.suffix`,
-   `*.suffix`, `host:port` and address-range (`10.0.0.0/8`) rules. As in curl, `name`, `.suffix` and
-   `*.suffix` without a port exempt that name and every subdomain. `host:port` names that host on that port
+   `*.suffix`, `host:port` and address-range (`10.0.0.0/8`) rules. `name`, `.suffix` and `*.suffix`
+   without a port exempt that name and every subdomain. curl knows only the first two, so Git
+   receives `*.suffix` as `.suffix`. `host:port` names that host on that port
    only; `.suffix:port` and `*.suffix:port` also cover the subdomains on that port; `*:port` matches
    nothing. Proxy URLs must not embed credentials (`PROXY_AUTH_REQUIRED` at use time);
    proxy auth, if ever needed, will be a separate explicit secret — not a URL userinfo field.

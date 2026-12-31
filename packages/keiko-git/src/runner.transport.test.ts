@@ -212,6 +212,24 @@ describe("the transport settings Git is given", () => {
     expect(http?.configArgs).not.toContain(`http.proxySSLCAInfo=${ca}`);
   });
 
+  // curl reads `*.domain` as text and never matches it, while Keiko's own requests exempt the domain
+  // and its subdomains; a rule with a port and a leading dot names the subdomains on that port.
+  it.each([
+    ["*.corp.example", "https://git.corp.example/a.git", ".corp.example"],
+    [".corp.example", "https://git.corp.example/a.git", ".corp.example"],
+    ["*.corp.example:443", "https://git.corp.example/a.git", "git.corp.example"],
+    [".corp.example:8443", "https://git.corp.example:8443/a.git", "git.corp.example"],
+    [".corp.example:443", "https://corp.example/a.git", "corp.example"],
+    [".corp.example:8443", "https://git.corp.example/a.git", ""],
+    [".corp.example:443", "https://notcorp.example/a.git", ""],
+    ["*:443", "https://git.corp.example/a.git", ""],
+  ] as const)("gives the rule %s for %s to curl as '%s'", (rule, target, expected) => {
+    const settings = gitConnectorTransportSettings({ noProxy: [rule], target });
+    expect(settings?.env).toEqual(
+      expected === "" ? {} : { NO_PROXY: expected, no_proxy: expected },
+    );
+  });
+
   // #4659 review: curl knows no port in a NO_PROXY entry. A `host:port` rule is kept (as `host`) only
   // for the target's own host and port: written bare it would bypass every port and subdomain.
   it.each([
