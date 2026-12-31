@@ -107,8 +107,8 @@ The standard run measures each criterion where it means something:
 | reduced motion       | every surface, both themes, English                                                              |
 
 A standard run has four sessions (light/dark × en/de) and measures reduced motion in English only.
-`--full` runs axe, the Tab walk and the zoom measurement under all nine contrast × zoom steps in all
-four sessions, adds pointer-only controls, tabindex and target size at 100 % in every contrast mode,
+`--full` runs axe and the Tab walk under all nine contrast × zoom steps in all four sessions, with
+resize text at 200 % and reflow at 400 %, adds pointer-only controls, tabindex and target size at 100 % in every contrast mode,
 and measures reduced motion in both languages. `--quick` has one session.
 
 ## Measurements, criteria and EN 301 549

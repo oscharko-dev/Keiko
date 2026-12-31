@@ -15,6 +15,8 @@ export async function everythingOffered(
     INTERFACE_HIDDEN_WINDOW_TYPES: new Set(),
     isWindowTypeOffered: () => true,
     isFigmaSetupOffered: () => true,
+    // The module's own export reads the real list, not the override above.
+    isMemoryInterfaceOffered: () => true,
     ...overrides,
   };
 }
