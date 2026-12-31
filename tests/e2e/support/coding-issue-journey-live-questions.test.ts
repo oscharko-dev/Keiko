@@ -16,11 +16,11 @@ import {
 describe("runtime question clicks", () => {
   it.each(["hidden", "disabled", "detached", "clicked"])("reports a %s control", async (state) => {
     const control = {
-      isVisible: async () => state !== "hidden",
-      isEnabled: async () => state !== "disabled",
-      click: vi.fn(async () => {
-        if (state === "detached") throw new Error("detached");
-      }),
+      isVisible: (): Promise<boolean> => Promise.resolve(state !== "hidden"),
+      isEnabled: (): Promise<boolean> => Promise.resolve(state !== "disabled"),
+      click: vi.fn((): Promise<void> =>
+        state === "detached" ? Promise.reject(new Error("detached")) : Promise.resolve(),
+      ),
     };
     expect(await clickWhenActionable(control)).toBe(state === "clicked");
     expect(control.click).toHaveBeenCalledTimes(state === "hidden" || state === "disabled" ? 0 : 1);

@@ -570,7 +570,9 @@ describe("MemoryListContent — old proposed records", () => {
     expect(row).not.toBeNull();
     const scope = within(row as HTMLElement);
     expect(scope.getByText(/Keiko does not use this/)).toBeInTheDocument();
-    expect(row).toHaveAttribute("data-status", "proposed");
+    await waitFor(() => {
+      expect(row).toHaveAttribute("data-status", "proposed");
+    });
     expect(
       scope.getByRole("button", { name: /^Delete: An old proposed fact/ }),
     ).toBeInTheDocument();

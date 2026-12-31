@@ -749,7 +749,9 @@ describe("workspace widget renderer registry", () => {
     expect(connectedSourcesModuleLoadsAtRegistryImport).toBe(0);
     render(<>{WIN_TYPES.quality.render({}, makeCtx())}</>);
     expect(screen.queryByTestId("qi-hub")).not.toBeInTheDocument();
-    expect(await screen.findByTestId("qi-hub")).toHaveTextContent("/repo");
+    await waitFor(() => {
+      expect(screen.getByTestId("qi-hub")).toHaveTextContent("/repo");
+    });
     expect(connectedSourcesModuleLoaded).toHaveBeenCalledTimes(1);
   });
 
@@ -934,7 +936,9 @@ describe("workspace widget renderer registry", () => {
     const ctx = makeCtx();
     const view = render(<>{WIN_TYPES.files.render({ root: "/repo" }, ctx)}</>);
 
-    expect(await screen.findByTestId("files-root")).toHaveTextContent("/repo");
+    await waitFor(() => {
+      expect(screen.getByTestId("files-root")).toHaveTextContent("/repo");
+    });
     fireEvent.click(screen.getByRole("button", { name: "Active file" }));
     expect(ctx.updateCfg).toHaveBeenCalledWith({
       activeFilePath: "src/app.ts",
@@ -983,9 +987,11 @@ describe("workspace widget renderer registry", () => {
         {WIN_TYPES.agents.render({ workflow: "verify", access: "full", keikoMode: true }, ctx)}
       </>,
     );
-    expect(await screen.findByTestId("editor-widget")).toHaveTextContent(
-      "/repo:src/app.ts:src/app.ts|package.json::/repo:src/app.ts:cap-1:set-1:7:10:reveal-1",
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-widget")).toHaveTextContent(
+        "/repo:src/app.ts:src/app.ts|package.json::/repo:src/app.ts:cap-1:set-1:7:10:reveal-1",
+      );
+    });
     fireEvent.click(screen.getByRole("button", { name: "Open blame commit" }));
     expect(ctx.openWindow).toHaveBeenCalledWith("governedGit", {
       projectPath: "/repo",
@@ -1003,15 +1009,21 @@ describe("workspace widget renderer registry", () => {
       openFiles: ["README.md"],
       layoutJson: '{"version":1}',
     });
-    expect(await screen.findByTestId("agent-widget")).toHaveTextContent("verify:/repo:src/app.ts");
+    await waitFor(() => {
+      expect(screen.getByTestId("agent-widget")).toHaveTextContent("verify:/repo:src/app.ts");
+    });
 
     view.rerender(<>{WIN_TYPES.promptEnhancer.render({}, ctx)}</>);
-    expect(await screen.findByTestId("prompt-enhancer-panel")).toHaveTextContent(
-      "/repo:src/app.ts:/repo|/docs",
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("prompt-enhancer-panel")).toHaveTextContent(
+        "/repo:src/app.ts:/repo|/docs",
+      );
+    });
 
     view.rerender(<>{WIN_TYPES.settings.render({}, ctx)}</>);
-    expect(await screen.findByTestId("settings-panel")).toHaveTextContent("SettingsPanel:/repo");
+    await waitFor(() => {
+      expect(screen.getByTestId("settings-panel")).toHaveTextContent("SettingsPanel:/repo");
+    });
     // The tab waits in the window's own state, so a panel that loads late still opens on it.
     view.rerender(<>{WIN_TYPES.settings.render({ initialTab: "editor" }, ctx)}</>);
     expect(screen.getByTestId("settings-panel")).toHaveAttribute("data-tab", "editor");
@@ -1021,7 +1033,9 @@ describe("workspace widget renderer registry", () => {
     expect(ctx.openWindow).toHaveBeenCalledWith("updates", { entrypoint: "settings" });
 
     view.rerender(<>{WIN_TYPES.updates.render({}, ctx)}</>);
-    expect(await screen.findByTestId("update-window")).toHaveTextContent("UpdateWindow");
+    await waitFor(() => {
+      expect(screen.getByTestId("update-window")).toHaveTextContent("UpdateWindow");
+    });
   });
 
   it("renders the Coding Workbench singleton through the workspace registry", async () => {
@@ -1032,7 +1046,9 @@ describe("workspace widget renderer registry", () => {
     const workbench = await screen.findByTestId("coding-workbench-window", undefined, {
       timeout: 5_000,
     });
-    expect(workbench).toHaveTextContent("Coding Workbench");
+    await waitFor(() => {
+      expect(workbench).toHaveTextContent("Coding Workbench");
+    });
   });
 
   // #3390 — the Workbench hands the description over in two degrees of knowledge: the retained
@@ -1109,7 +1125,9 @@ describe("workspace widget renderer registry", () => {
         )}
       </>,
     );
-    expect(await screen.findByTestId("connector-widget")).toHaveTextContent("inline:cap-1");
+    await waitFor(() => {
+      expect(screen.getByTestId("connector-widget")).toHaveTextContent("inline:cap-1");
+    });
     fireEvent.click(screen.getByRole("button", { name: "Select Knowledge Pod" }));
     expect(ctx.updateCfg).toHaveBeenCalledWith({ selectedKind: "capsule", selectedId: "cap-1" });
     fireEvent.click(screen.getByRole("button", { name: "Manage Knowledge Pods" }));
@@ -1137,7 +1155,9 @@ describe("workspace widget renderer registry", () => {
         )}
       </>,
     );
-    expect(await screen.findByTestId("figma-window")).toHaveTextContent("ctx-window:fs-1:screen-1");
+    await waitFor(() => {
+      expect(screen.getByTestId("figma-window")).toHaveTextContent("ctx-window:fs-1:screen-1");
+    });
 
     view.rerender(
       <>
@@ -1151,7 +1171,9 @@ describe("workspace widget renderer registry", () => {
         )}
       </>,
     );
-    expect(await screen.findByTestId("figma-window")).toHaveTextContent("ctx-window:fs-1:screen-1");
+    await waitFor(() => {
+      expect(screen.getByTestId("figma-window")).toHaveTextContent("ctx-window:fs-1:screen-1");
+    });
 
     view.rerender(
       <>
@@ -1161,9 +1183,9 @@ describe("workspace widget renderer registry", () => {
         )}
       </>,
     );
-    expect(await screen.findByTestId("figma-json-window")).toHaveTextContent(
-      "fs-1:screen-1:Screen 1",
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("figma-json-window")).toHaveTextContent("fs-1:screen-1:Screen 1");
+    });
 
     view.rerender(
       <>
@@ -1176,9 +1198,11 @@ describe("workspace widget renderer registry", () => {
         )}
       </>,
     );
-    expect(await screen.findByTestId("figma-image-window")).toHaveTextContent(
-      "/api/figma/snapshots/fs-1/screens/0/image:Screen 1",
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("figma-image-window")).toHaveTextContent(
+        "/api/figma/snapshots/fs-1/screens/0/image:Screen 1",
+      );
+    });
 
     view.rerender(<>{WIN_TYPES.chatHistory.render({}, ctx)}</>);
     fireEvent.click(await screen.findByRole("button", { name: "Open history chat" }));
@@ -1195,14 +1219,18 @@ describe("workspace widget renderer registry", () => {
         {WIN_TYPES.relationships.render({}, ctx)}
       </>,
     );
-    expect(await screen.findByTestId("chat-window")).toHaveTextContent("true:/repo");
+    await waitFor(() => {
+      expect(screen.getByTestId("chat-window")).toHaveTextContent("true:/repo");
+    });
     fireEvent.click(screen.getByRole("button", { name: "Open chat run" }));
     expect(ctx.openWindow).toHaveBeenCalledWith("agents", {
       runId: "run-chat",
       workflow: "unit-test-generation",
       workspaceRoot: "/repo",
     });
-    expect(await screen.findByTestId("connector-graph")).toHaveTextContent("false");
+    await waitFor(() => {
+      expect(screen.getByTestId("connector-graph")).toHaveTextContent("false");
+    });
     expect(await screen.findByText("RelationshipsView")).toBeInTheDocument();
   });
 });
@@ -1224,7 +1252,9 @@ describe("active workspace binding override (Issue #446)", () => {
 
     render(<>{WIN_TYPES.editor.render({}, boundCtx(null, selectedRoot))}</>);
 
-    expect(await screen.findByTestId("editor-widget")).toHaveTextContent(`${selectedRoot}:`);
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-widget")).toHaveTextContent(`${selectedRoot}:`);
+    });
   });
 
   it("hands issue cloning to Git and selects the registered checkout in its originating Coding window", async () => {
@@ -1310,7 +1340,9 @@ describe("active workspace binding override (Issue #446)", () => {
         )}
       </>,
     );
-    expect(await screen.findByTestId("git-client-window")).toHaveTextContent("/repos/keiko");
+    await waitFor(() => {
+      expect(screen.getByTestId("git-client-window")).toHaveTextContent("/repos/keiko");
+    });
     fireEvent.click(screen.getByRole("button", { name: "Open Git files" }));
     expect(ctx.openWindow).toHaveBeenCalledWith("files", {
       root: "/repos/keiko",
@@ -1377,7 +1409,9 @@ describe("active workspace binding override (Issue #446)", () => {
 
     render(<>{WIN_TYPES.governedGit.render({}, ctx)}</>);
 
-    expect(await screen.findByTestId("git-client-window")).toHaveTextContent("/repos/keiko");
+    await waitFor(() => {
+      expect(screen.getByTestId("git-client-window")).toHaveTextContent("/repos/keiko");
+    });
     expect(screen.getByTestId("git-client-window")).not.toHaveTextContent("/worktrees/active-task");
     expect(screen.getByTestId("git-client-window")).toHaveAttribute("data-locked", "false");
   });
@@ -1397,7 +1431,9 @@ describe("active workspace binding override (Issue #446)", () => {
       </>,
     );
 
-    expect(await screen.findByTestId("git-client-window")).toHaveTextContent("/repos/product");
+    await waitFor(() => {
+      expect(screen.getByTestId("git-client-window")).toHaveTextContent("/repos/product");
+    });
     expect(screen.getByTestId("git-client-window")).not.toHaveTextContent("ws-old");
     await waitFor(() =>
       expect(ctx.updateCfg).toHaveBeenCalledWith({
@@ -1424,7 +1460,9 @@ describe("active workspace binding override (Issue #446)", () => {
 
     render(<>{WIN_TYPES.governedGit.render({}, ctx)}</>);
 
-    expect(await screen.findByTestId("git-client-window")).toHaveTextContent("unbound");
+    await waitFor(() => {
+      expect(screen.getByTestId("git-client-window")).toHaveTextContent("unbound");
+    });
     expect(screen.getByTestId("git-client-window")).not.toHaveTextContent("/worktrees/active-task");
     expect(screen.getByTestId("git-client-window")).toHaveAttribute("data-locked", "false");
   });
@@ -1453,14 +1491,18 @@ describe("active workspace binding override (Issue #446)", () => {
       </>,
     );
 
-    expect(await screen.findByTestId("git-client-window")).toHaveTextContent("/repos/keiko");
+    await waitFor(() => {
+      expect(screen.getByTestId("git-client-window")).toHaveTextContent("/repos/keiko");
+    });
     expect(screen.getByTestId("git-client-window")).not.toHaveTextContent("/worktrees/active-task");
     expect(screen.getByTestId("git-client-window")).toHaveAttribute("data-locked", "false");
   });
 
   it("files renderer uses the active root, overriding the per-window cfg root", async () => {
     render(<>{WIN_TYPES.files.render({ root: "/cfg/old" }, boundCtx("/wt/active"))}</>);
-    expect(await screen.findByTestId("files-root")).toHaveTextContent("/wt/active");
+    await waitFor(() => {
+      expect(screen.getByTestId("files-root")).toHaveTextContent("/wt/active");
+    });
   });
 
   it("keeps repository-bound Files windows on the repository during an active run", async () => {
@@ -1472,7 +1514,9 @@ describe("active workspace binding override (Issue #446)", () => {
         )}
       </>,
     );
-    expect(await screen.findByTestId("files-root")).toHaveTextContent("/repos/keiko");
+    await waitFor(() => {
+      expect(screen.getByTestId("files-root")).toHaveTextContent("/repos/keiko");
+    });
   });
 
   it("repairs legacy repository Files windows with stale task-workspace resolved roots", async () => {
@@ -1493,7 +1537,9 @@ describe("active workspace binding override (Issue #446)", () => {
       </>,
     );
 
-    expect(await screen.findByTestId("files-root")).toHaveTextContent("/repos/product");
+    await waitFor(() => {
+      expect(screen.getByTestId("files-root")).toHaveTextContent("/repos/product");
+    });
     await waitFor(() =>
       expect(ctx.updateCfg).toHaveBeenCalledWith({
         root: "/repos/product",
@@ -1521,7 +1567,9 @@ describe("active workspace binding override (Issue #446)", () => {
       </>,
     );
 
-    expect(await screen.findByTestId("files-root")).toHaveTextContent("/wt/active");
+    await waitFor(() => {
+      expect(screen.getByTestId("files-root")).toHaveTextContent("/wt/active");
+    });
     expect(ctx.updateCfg).not.toHaveBeenCalledWith(
       expect.objectContaining({ rootBinding: "coding-repository" }),
     );
@@ -1529,7 +1577,9 @@ describe("active workspace binding override (Issue #446)", () => {
 
   it("files renderer falls back to the cfg root in unbound mode", async () => {
     render(<>{WIN_TYPES.files.render({ root: "/cfg/old" }, boundCtx(null))}</>);
-    expect(await screen.findByTestId("files-root")).toHaveTextContent("/cfg/old");
+    await waitFor(() => {
+      expect(screen.getByTestId("files-root")).toHaveTextContent("/cfg/old");
+    });
   });
 
   it("files renderer preserves an explicitly selected folder in unbound mode", async () => {
@@ -1539,7 +1589,9 @@ describe("active workspace binding override (Issue #446)", () => {
       </>,
     );
 
-    expect(await screen.findByTestId("files-root")).toHaveTextContent("/picked/folder");
+    await waitFor(() => {
+      expect(screen.getByTestId("files-root")).toHaveTextContent("/picked/folder");
+    });
   });
 
   // RELOCATED REGRESSION PIN (Issue #446, ADR-0090 D4) — do not delete, move it if the layer moves.
@@ -1556,12 +1608,18 @@ describe("active workspace binding override (Issue #446)", () => {
     const view = render(
       <>{WIN_TYPES.editor.render({ root: "/cfg/old" }, boundCtx("/wt/active"))}</>,
     );
-    expect(await screen.findByTestId("editor-widget")).toHaveTextContent("/wt/active:");
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-widget")).toHaveTextContent("/wt/active:");
+    });
 
     view.rerender(<>{WIN_TYPES.editor.render({ root: "/cfg/old" }, boundCtx("/wt/a"))}</>);
-    expect(await screen.findByTestId("editor-widget")).toHaveTextContent("/wt/a:");
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-widget")).toHaveTextContent("/wt/a:");
+    });
     view.rerender(<>{WIN_TYPES.editor.render({ root: "/cfg/old" }, boundCtx("/wt/b"))}</>);
-    expect(await screen.findByTestId("editor-widget")).toHaveTextContent("/wt/b:");
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-widget")).toHaveTextContent("/wt/b:");
+    });
 
     // Each switch built a new editor and destroyed the previous one. An in-place update would leave
     // one mount and no unmount here — that is the shape this pin exists to reject.
@@ -1571,7 +1629,9 @@ describe("active workspace binding override (Issue #446)", () => {
     // Unbound mode keeps the window's own cfg root, and re-rendering an unchanged root must NOT
     // remount: the identity is derived from the root, never from the render count.
     view.rerender(<>{WIN_TYPES.editor.render({ root: "/cfg/old" }, boundCtx(null))}</>);
-    expect(await screen.findByTestId("editor-widget")).toHaveTextContent("/cfg/old:");
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-widget")).toHaveTextContent("/cfg/old:");
+    });
     view.rerender(<>{WIN_TYPES.editor.render({ root: "/cfg/old" }, boundCtx(null))}</>);
     expect(editorWidgetMounts).toEqual(["/wt/active", "/wt/a", "/wt/b", "/cfg/old"]);
 
@@ -1633,7 +1693,9 @@ describe("active workspace binding override (Issue #446)", () => {
       );
       view.rerender(<>{WIN_TYPES.editor.render(accepted.cfg, boundCtx("/wt/next-task"))}</>);
 
-      expect(await screen.findByTestId("editor-widget")).toHaveTextContent(`${expectedRoot}:`);
+      await waitFor(() => {
+        expect(screen.getByTestId("editor-widget")).toHaveTextContent(`${expectedRoot}:`);
+      });
     },
   );
 
@@ -1648,7 +1710,9 @@ describe("active workspace binding override (Issue #446)", () => {
         )}
       </>,
     );
-    expect(await screen.findByTestId("editor-widget")).toHaveTextContent("/repos/keiko:");
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-widget")).toHaveTextContent("/repos/keiko:");
+    });
   });
 
   it("repairs legacy repository editor windows with stale task-workspace resolved roots", async () => {
@@ -1666,7 +1730,9 @@ describe("active workspace binding override (Issue #446)", () => {
       </>,
     );
 
-    expect(await screen.findByTestId("editor-widget")).toHaveTextContent("/repos/product:");
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-widget")).toHaveTextContent("/repos/product:");
+    });
     await waitFor(() =>
       expect(ctx.updateCfg).toHaveBeenCalledWith({
         root: "/repos/product",
@@ -1691,7 +1757,9 @@ describe("active workspace binding override (Issue #446)", () => {
       </>,
     );
 
-    expect(await screen.findByTestId("editor-widget")).toHaveTextContent("/wt/active:");
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-widget")).toHaveTextContent("/wt/active:");
+    });
     expect(ctx.updateCfg).not.toHaveBeenCalledWith(
       expect.objectContaining({ rootBinding: "coding-repository" }),
     );
@@ -1701,11 +1769,15 @@ describe("active workspace binding override (Issue #446)", () => {
     render(
       <>{WIN_TYPES.search.render({}, { ...boundCtx("/wt/active"), linkedRoot: "/linked" })}</>,
     );
-    expect(await screen.findByTestId("search-panel")).toHaveTextContent("/wt/active");
+    await waitFor(() => {
+      expect(screen.getByTestId("search-panel")).toHaveTextContent("/wt/active");
+    });
   });
 
   it("search renderer stays unbound instead of borrowing the active Chat project", async (): Promise<void> => {
     render(<>{WIN_TYPES.search.render({}, boundCtx(null))}</>);
-    expect(await screen.findByTestId("search-panel")).toHaveTextContent("none");
+    await waitFor(() => {
+      expect(screen.getByTestId("search-panel")).toHaveTextContent("none");
+    });
   });
 });

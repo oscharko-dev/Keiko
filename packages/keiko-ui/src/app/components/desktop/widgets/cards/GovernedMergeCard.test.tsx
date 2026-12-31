@@ -793,7 +793,9 @@ describe("GovernedMergeCard", () => {
       fireEvent.click(preview);
       expect(await screen.findByTestId("gm-readiness")).toBeInTheDocument();
       fireEvent.click(submit);
-      expect(await screen.findByTestId("gm-outcome")).toHaveTextContent(message);
+      await waitFor(() => {
+        expect(screen.getByTestId("gm-outcome")).toHaveTextContent(message);
+      });
       expect(submit).toBeDisabled();
       fireEvent.click(preview);
       const readiness = within(await screen.findByTestId("gm-readiness"));

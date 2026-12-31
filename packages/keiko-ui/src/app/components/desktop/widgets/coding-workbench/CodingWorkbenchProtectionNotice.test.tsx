@@ -477,7 +477,9 @@ describe("native Windows project commands", () => {
     view.rerender(status(history, { runtime: NATIVE_WINDOWS }));
     const notice = await screen.findByTestId(NOTICE);
     expect(notice).toHaveAccessibleName("Commands run without a sandbox on Windows");
-    expect(notice).not.toHaveTextContent("keiko-runtime-supervisor.exe");
+    await waitFor(() => {
+      expect(notice).not.toHaveTextContent("keiko-runtime-supervisor.exe");
+    });
     expect(screen.getByTestId("coding-runtime-protection")).toHaveTextContent(
       "This run works without the Windows sandbox.",
     );
@@ -516,8 +518,12 @@ describe("native Windows project commands", () => {
     await waitFor(() =>
       expect(notice).toHaveAccessibleName("Unter Windows laufen Befehle ohne Sandbox"),
     );
-    expect(notice).toHaveTextContent("Rechten deines Windows-Kontos");
-    expect(notice).toHaveTextContent("wann Keiko um Freigabe fragt");
+    await waitFor(() => {
+      expect(notice).toHaveTextContent("Rechten deines Windows-Kontos");
+    });
+    await waitFor(() => {
+      expect(notice).toHaveTextContent("wann Keiko um Freigabe fragt");
+    });
     expect(keiko.requests).toEqual(["commands"]);
   });
 
@@ -525,8 +531,12 @@ describe("native Windows project commands", () => {
     render(status(CHOSEN));
     const notice = await screen.findByTestId(NOTICE);
     expect(notice).toHaveAccessibleName("Commands run without a sandbox on Windows");
-    expect(notice).toHaveTextContent("your Windows account");
-    expect(notice).toHaveTextContent("mode you choose");
+    await waitFor(() => {
+      expect(notice).toHaveTextContent("your Windows account");
+    });
+    await waitFor(() => {
+      expect(notice).toHaveTextContent("mode you choose");
+    });
     expect(within(notice).queryByRole("button", { name: "Change protection" })).toBeNull();
     fireEvent.click(closeButton());
     expect(screen.queryByTestId(NOTICE)).toBeNull();
@@ -573,8 +583,12 @@ it("says on macOS that the sandbox still confines the run", async () => {
   render(status(MACOS));
   const notice = await screen.findByTestId(NOTICE);
   expect(notice).toHaveAccessibleName("The macOS sandbox confines this run");
-  expect(notice).toHaveTextContent("You don’t need to do anything.");
-  expect(notice).not.toHaveTextContent(/Endpoint Security|Windows/u);
+  await waitFor(() => {
+    expect(notice).toHaveTextContent("You don’t need to do anything.");
+  });
+  await waitFor(() => {
+    expect(notice).not.toHaveTextContent(/Endpoint Security|Windows/u);
+  });
   expect(within(notice).getByRole("link")).toHaveAttribute(
     "href",
     expect.stringContaining("#coding-run-confinement"),
