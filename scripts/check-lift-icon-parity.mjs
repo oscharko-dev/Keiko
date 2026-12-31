@@ -581,6 +581,8 @@ function parseAttrList(attrsSrc) {
   while (i < attrsSrc.length) {
     const step = parseOneAttribute(attrsSrc, i);
     if (step.done) break;
+    // A browser draws the first of two equal names, this reader would keep the last.
+    if (Object.hasOwn(attrs, step.name)) refuseAttribute(attrsSrc, i);
     attrs[step.name] = step.value;
     i = step.next;
   }

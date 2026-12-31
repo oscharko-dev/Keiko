@@ -192,6 +192,12 @@ describe("scripts/check-lift-icon-parity.mjs — lift-icons.jsx ↔ lift-glyphs.
       '<circle cx="6" cy="17.4" r="2.3"/>',
       '<circle cx="6" cy="17.4" r="2.3" hidden/>',
     ],
+    [
+      "a repeated attribute on a <circle>",
+      "js",
+      '<circle cx="6" cy="17.4" r="2.3"/>',
+      '<circle cx="6" cy="17.4" r="9" r="2.3"/>',
+    ],
   ])("refuses %s instead of ignoring it", (_shape, side, search, replacement) => {
     const { jsxCopy, jsCopy } = fixtureCopy();
     const target = side === "js" ? jsCopy : jsxCopy;
