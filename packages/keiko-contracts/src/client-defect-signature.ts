@@ -21,6 +21,7 @@ const CLIENT_CONTEXT_VALUES: ReadonlySet<string> = new Set([
   "stage:files-directory-navigation",
   "stage:files-project-selection",
   "stage:editor-project-selection",
+  "stage:debug-frame-navigation",
   "stage:window-chunk",
   "stage:chat-window-chunk",
   "stage:editor-widget-chunk",

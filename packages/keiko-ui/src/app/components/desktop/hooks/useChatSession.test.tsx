@@ -871,6 +871,53 @@ describe("useChatSession bootstrap", () => {
       expect(result.current.selectedModel).toBe("chat-second");
     });
 
+    // A pick belongs to the new chat only until the person moves on to another one.
+    it.each([
+      ["before", "created", ["chat-created"]],
+      ["after", "created", [stored.id]],
+      ["after", "refused", [stored.id]],
+      ["before", "refused", []],
+    ] as const)(
+      "saves a pick made %s another chat was opened during a creation (%s)",
+      async (when, outcome, saved) => {
+        const open = { ...stored, selectedModel: "chat-first" };
+        const other = { ...stored, id: "chat-other", selectedModel: "chat-first" };
+        const target = saved.map((id) => (id === stored.id ? other.id : id));
+        const { result, settle } = await sessionWithPendingCatalog([open, other]);
+        await act(async () => settle());
+        await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+        const creation = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+        vi.mocked(createDesktopChat).mockReturnValue(creation.promise);
+        vi.mocked(updateChat).mockClear();
+        let opening: Promise<unknown> | undefined;
+        act(() => {
+          opening = result.current.openNewChat();
+        });
+        if (when === "before") act(() => result.current.setSelectedModel("chat-second"));
+        await act(async () => result.current.openChat(other));
+        if (when === "after") act(() => result.current.setSelectedModel("chat-second"));
+        const created = { ...stored, id: "chat-created", selectedModel: "chat-first" };
+        await act(async () => {
+          if (outcome === "created")
+            creation.resolve({
+              chat: created,
+              project: project("/repo"),
+              projects: [project("/repo")],
+              chats: [created, open, other],
+              messages: [],
+            });
+          else creation.reject(new Error("refused"));
+          await opening;
+        });
+        expect(vi.mocked(updateChat).mock.calls.map(([id]) => id)).toEqual(target);
+        expect(result.current.activeChat?.id).toBe(other.id);
+        // Nothing stays behind to become the explicit choice of the next new chat.
+        expect(result.current.creationModelChoice).toMatchObject({
+          modelId: when === "after" ? "chat-second" : "chat-first",
+        });
+      },
+    );
+
     it("holds the chosen model of a chat that was being created when the list changed", async () => {
       const { result, settle } = await sessionWithPendingCatalog([]);
       await act(async () => settle());

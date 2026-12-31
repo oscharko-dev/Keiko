@@ -231,7 +231,7 @@
       "count": 9
     },
     "max-lines-per-function": {
-      "count": 11
+      "count": 10
     }
   },
   "src/app/components/desktop/hooks/useDialogTabTrap.ts": {

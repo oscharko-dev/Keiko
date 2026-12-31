@@ -81,7 +81,9 @@ describe("GatewaySetupDialog", () => {
       fireEvent.change(screen.getByLabelText(/base url/iu), {
         target: { value: "https://llm.example.com/v1" },
       });
-      fireEvent.change(screen.getByLabelText(/api token/iu), { target: { value: "example-token" } });
+      fireEvent.change(screen.getByLabelText(/api token/iu), {
+        target: { value: "example-token" },
+      });
       fireEvent.click(screen.getByRole("button", { name: /test & save/iu }));
       act(() => {
         vi.advanceTimersByTime(57_000);

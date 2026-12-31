@@ -141,6 +141,10 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: When you answer a question and another one is waiting, the focus now stays with the next question, so a screen reader reads it. #5012
 - Chat: The list of questions no longer gives a question a wrong number while earlier messages are not loaded, and screen readers hear when earlier messages have loaded. #5012
 
+### Known limits
+
+- Coding Workbench: On Windows, tasks run without a sandbox. Commands run with your Windows account’s permissions, so run only tasks you trust. #5058
+
 ## 1.15.0
 
 ### Before you update

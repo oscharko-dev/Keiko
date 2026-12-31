@@ -643,6 +643,9 @@ export function DebugPanel({
     if (request === null) return;
     if (request.path === activeFile && onRevealFrame !== undefined) {
       onRevealFrame(frame);
+      // An earlier frame's refusal no longer describes what the person sees.
+      setOpenRefusal(undefined);
+      setActionError(false);
       return;
     }
     if (openEditorFile === undefined) return;

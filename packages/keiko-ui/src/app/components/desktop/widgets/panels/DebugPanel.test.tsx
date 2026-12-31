@@ -306,6 +306,26 @@ describe("DebugPanel", () => {
     expect(screen.queryByText(/debug action failed/i)).toBeNull();
   });
 
+  it("drops an earlier frame's refusal once a frame in the open file is revealed", async () => {
+    const user = userEvent.setup();
+    render(
+      <DebugPanel
+        root="/repo"
+        workspaceId="canonical-workspace-id"
+        activeFile="src/first.ts"
+        debugEnabled
+        openEditorFile={() => ({ ok: false, message: "limit", reason: "window-limit" })}
+        onRevealFrame={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /second/i }));
+    expect(screen.getByText(/close a window and select the frame again/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /first/i }));
+
+    expect(screen.queryByText(/close a window and select the frame again/i)).toBeNull();
+  });
+
   it("reveals a same-file frame through onRevealFrame and never re-runs the window-mutation open-editor path", async () => {
     const user = userEvent.setup();
     const openEditorFile = vi.fn(() => ({ ok: true as const, windowId: "editor" }));
