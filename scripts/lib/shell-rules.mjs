@@ -60,7 +60,7 @@ function scriptLines(script) {
 /** `<<` inside `(( … ))` shifts a number and opens no here-document. */
 function shifts(code) {
   const open = code.indexOf("((");
-  return open !== -1 && code.indexOf("<<", open + 2) !== -1;
+  return open !== -1 && code.slice(open + 2).includes("<<");
 }
 
 function count(text, char) {
