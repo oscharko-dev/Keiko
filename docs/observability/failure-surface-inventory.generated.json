@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "acf9fc45b62a99084e7e87c8d82c513c94278aa51c197eca245fadf5f3ec4b30"
+    "catalogDigest": "ce7de5bd2d606176458a36a475fb6f0d5e12b9172edee467cd6ce974ed57a7c5"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 927,
-    "proofCount": 961,
-    "resolvedProofCount": 961,
-    "failureClassCount": 470,
+    "operationCount": 929,
+    "proofCount": 963,
+    "resolvedProofCount": 963,
+    "failureClassCount": 471,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -259,9 +259,11 @@
         "skills.workflow.attached",
         "sse.run-events.resume",
         "sse.stream.closed",
+        "store.damaged-notice-closed",
         "store.grounded-memory.purged",
         "store.journey-outcomes.migration",
         "store.opened",
+        "store.quarantined",
         "store.workspace-manifest.repaired",
         "store.workspace-places.recorded",
         "support.report.ui.completed",
@@ -1566,6 +1568,7 @@
     "ui-process-stop-request": ["ui.crash"],
     "ui-store-migration": ["bff.dependency-failure"],
     "sqlite-state-path": ["runtime-packages.rejection"],
+    "ui-store-corruption": ["bff.dependency-failure"],
     "ui-store-open": ["bff.dependency-failure"],
     "update-candidate-authority": ["runtime-packages.rejection"],
     "update-package": ["runtime-packages.dependency-failure"],
@@ -4178,6 +4181,7 @@
     ],
     "sse.run-events.resume.line": ["packages/keiko-server/src/run-handlers-sse-resume.test.ts"],
     "sse.stream.closed.line": ["packages/keiko-server/src/sse-write.test.ts"],
+    "store.damaged-notice-closed.line": ["packages/keiko-server/src/damaged-data.test.ts"],
     "store.encryption-checkpoint-degraded.state": [
       "packages/keiko-local-knowledge/src/store-content-encryption.test.ts"
     ],
@@ -4192,6 +4196,7 @@
       "packages/keiko-server/src/store/journeyOutcomeMigration.test.ts"
     ],
     "store.opened.identity": ["packages/keiko-server/src/store/db.test.ts"],
+    "store.quarantined.recovery": ["packages/keiko-server/src/store/db.test.ts"],
     "store.workspace-manifest.repaired.count": [
       "packages/keiko-server/src/store/workspaceManifests.test.ts"
     ],
