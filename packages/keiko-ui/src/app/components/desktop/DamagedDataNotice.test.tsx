@@ -134,15 +134,15 @@ describe("DamagedDataNotice", () => {
       init?.method === "PUT" ? Promise.reject(new TypeError("offline")) : answer(files),
     );
     show();
-    await act(() => vi.advanceTimersByTimeAsync(0));
+    // An answer is read by real I/O, which fake timers do not advance: wait for what it changes.
+    await vi.waitFor(() => screen.getByRole("button", { name: "Close message" }));
     fireEvent.click(screen.getByRole("button", { name: "Close message" }));
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(failures()).toHaveLength(1);
+    await vi.waitFor(() => expect(failures()).toHaveLength(1));
     expect(JSON.stringify(reported.mock.calls)).not.toContain("/data/ui");
     expect(screen.queryByRole("region")).toBeNull();
     files = [LATE, EARLY];
     await act(() => vi.advanceTimersByTimeAsync(HEALTH_POLL_INTERVAL_MS));
-    expect(screen.getByRole("region")).toHaveTextContent(LATE.path);
+    await vi.waitFor(() => expect(screen.getByRole("region")).toHaveTextContent(LATE.path));
     expect(screen.getByRole("region")).not.toHaveTextContent(EARLY.path);
   });
 
@@ -168,10 +168,13 @@ describe("DamagedDataNotice", () => {
     vi.useFakeTimers();
     request.mockImplementation(() => answer([{ store: "files" }]));
     show();
+    await vi.waitFor(() => expect(failures()).toHaveLength(1));
     await act(() => vi.advanceTimersByTimeAsync(HEALTH_POLL_INTERVAL_MS));
-    expect(failures()).toHaveLength(1);
     request.mockImplementation(() => answer([LATE]));
     await act(() => vi.advanceTimersByTimeAsync(HEALTH_POLL_INTERVAL_MS));
-    expect(screen.getByRole("region", { name: /chats and projects/u })).toBeVisible();
+    await vi.waitFor(() =>
+      expect(screen.getByRole("region", { name: /chats and projects/u })).toBeVisible(),
+    );
+    expect(failures()).toHaveLength(1);
   });
 });
