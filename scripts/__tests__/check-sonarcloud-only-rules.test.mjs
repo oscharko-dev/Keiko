@@ -75,8 +75,8 @@ describe("added lines", () => {
 describe("the gate before a push", () => {
   const run = (path, source) => (_git, args) => {
     let stdout = source;
-    if (args.includes("--name-only")) stdout = `${path}\n`;
-    else if (args.includes("-U0")) stdout = "@@ -0,0 +1,2 @@\n";
+    if (args.includes("-U0"))
+      stdout = `diff --git a/${path} b/${path}\n+++ b/${path}\n@@ -0,0 +1,2 @@\n`;
     return { status: 0, stdout };
   };
 
@@ -91,9 +91,25 @@ describe("the gate before a push", () => {
     log.mockRestore();
   });
 
+  const big = `function Big {\n${"if ($a) { }\n".repeat(16)}}\n${"$x\n".repeat(3)}`;
+  const edited = (line) => (_git, args) => ({
+    status: 0,
+    stdout: args.includes("-U0")
+      ? `diff --git a/a.ps1 b/a.ps1\n+++ b/a.ps1\n@@ -1 +${String(line)} @@\n`
+      : big,
+  });
+
+  it("counts a long function when one of its lines changed", () => {
+    expect(() => sonarCloudOnlyGate("base", edited(9))).toThrow(/Big scores 16/u);
+    expect(() => sonarCloudOnlyGate("base", edited(20))).not.toThrow();
+  });
+
+  it("counts a do loop once", () => {
+    const loop = `function F { do { } while ($a)\n${"if ($a) { }\n".repeat(14)}}`;
+    expect(powershellComplexity(loop)).toEqual([]);
+  });
+
   it("refuses when the changed lines cannot be read", () => {
-    expect(() => sonarCloudOnlyGate("base", () => ({ status: 1, stdout: "" }))).toThrow(
-      /git diff/u,
-    );
+    expect(() => sonarCloudOnlyGate("base", () => ({ status: 1, stdout: "" }))).toThrow(/git -c/u);
   });
 });

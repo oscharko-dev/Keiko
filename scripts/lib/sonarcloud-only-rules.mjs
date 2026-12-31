@@ -29,38 +29,48 @@ export function powershellNegations(source) {
 const BLOCKS = /^(?:if|for|foreach|while|switch|catch|do|trap)$/iu;
 const FLAT = /^(?:elseif|else)$/iu;
 
+const lineOf = (code, index) => code.slice(0, index).split("\n").length;
+
 const functionAt = (code, match) => ({
   name: /^\s+([\w:-]+)/u.exec(code.slice(match.index + match[0].length))?.[1] ?? "(unnamed)",
   score: 0,
-  line: code.slice(0, match.index).split("\n").length,
+  line: lineOf(code, match.index),
 });
 
-function closeBlock(scan, limit) {
+function closeBlock(scan, limit, end) {
   const frame = scan.stack.pop();
+  scan.closedDo = frame?.loop === true;
   if (frame?.name === undefined || frame.score <= limit) return;
   scan.findings.push({
     line: frame.line,
+    end,
     rule: "powershell-complexity",
     message: `function ${frame.name} scores ${String(frame.score)}, limit ${String(limit)}`,
   });
+}
+
+function countOperator(scan, current, operator) {
+  if (scan.operator !== operator) current.score += 1;
+  scan.operator = operator;
 }
 
 // A branch or loop counts one plus its depth, `else` and each run of one logical operator one.
 function weigh(scan, token) {
   const current = scan.stack.findLast((frame) => frame.name !== undefined);
   if (current === undefined) return;
-  if (BLOCKS.test(token)) {
+  // The `while` or `until` behind a `do` block is that loop's condition, counted with its `do`.
+  const closesDo = scan.closedDo && /^while$/iu.test(token);
+  if (token !== "\n") scan.closedDo = false;
+  if (closesDo) return;
+  if (/^-(?:and|or)$/iu.test(token)) countOperator(scan, current, token.toLowerCase());
+  else if (token === ";" || token === "\n") scan.operator = undefined;
+  else if (BLOCKS.test(token)) {
     const inner = scan.stack.slice(scan.stack.indexOf(current) + 1);
     current.score += 1 + inner.filter((frame) => frame.block).length;
-    scan.open = { block: true };
+    scan.open = { block: true, loop: /^do$/iu.test(token) };
   } else if (FLAT.test(token)) {
     current.score += 1;
     scan.open = { block: true };
-  } else if (/^-(?:and|or)$/iu.test(token)) {
-    if (scan.operator !== token.toLowerCase()) current.score += 1;
-    scan.operator = token.toLowerCase();
-  } else if (token === ";" || token === "\n") {
-    scan.operator = undefined;
   }
 }
 
@@ -73,7 +83,7 @@ export function powershellComplexity(source, limit = POWERSHELL_COMPLEXITY_LIMIT
     if (token === "{") {
       scan.stack.push(scan.open ?? {});
       scan.open = undefined;
-    } else if (token === "}") closeBlock(scan, limit);
+    } else if (token === "}") closeBlock(scan, limit, lineOf(code, match.index));
     else if (/^(?:function|filter)$/iu.test(token)) scan.open = functionAt(code, match);
     else weigh(scan, token);
   }

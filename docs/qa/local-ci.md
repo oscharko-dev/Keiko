@@ -52,6 +52,11 @@ npm run check:before-push -- --group codeql origin/dev
 ```
 
 The first invocation runs both groups. The optional last argument supplies the base revision.
+The analysis group also judges changed lines for two PowerShell rules that only SonarCloud measures
+(negation with `!`, function complexity) and fails on them. A command-line value that reaches a
+process, path, database or address unchecked is named as a warning
+(`node scripts/check-sonarcloud-only-rules.mjs <base> [head]` lists both).
+
 The workflow group checks the CI actionlint version on PATH and runs the pinned offline zizmor
 audit over the checkout. The checkout check examines every job in a changed workflow with a
 privileged trigger, even a job whose own condition rules out that event. CodeQL uses the default

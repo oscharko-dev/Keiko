@@ -17,17 +17,29 @@ export function addedLines(diff) {
   return lines;
 }
 
+// A function counts when one of its lines changed, everything else only on a changed line.
+const touched = ({ line, end = line }, changed) =>
+  Array.from({ length: end - line + 1 }, (_, at) => line + at).some((at) => changed.has(at));
+
+/** The changed lines of every file, by its new name; a renamed file keeps only its edits. */
+export function changedLines(diff) {
+  const files = new Map();
+  for (const part of diff.split(/^diff --git /mu)) {
+    const path = /^\+\+\+ b\/(.+?)\t?$/mu.exec(part)?.[1];
+    if (path) files.set(path, addedLines(part));
+  }
+  return files;
+}
+
 export function judge(base, head, git) {
-  const names = git("diff", "--name-only", "--diff-filter=d", `${base}..${head}`, "--");
-  return names
-    .split("\n")
-    .filter((path) => /\.(?:ps1|psm1|[cm]?[jt]sx?)$/iu.test(path) && !TESTS.test(path))
-    .flatMap((path) => {
-      const changed = addedLines(git("diff", "-U0", `${base}..${head}`, "--", path));
-      return sonarCloudOnlyFindings(path, git("show", `${head}:${path}`))
-        .filter((finding) => finding.rule === "powershell-complexity" || changed.has(finding.line))
-        .map((finding) => ({ path, ...finding }));
-    });
+  const diff = git("-c", "core.quotePath=false", "diff", "-U0", "-M", `${base}..${head}`, "--");
+  return [...changedLines(diff)]
+    .filter(([path]) => /\.(?:ps1|psm1|[cm]?[jt]sx?)$/iu.test(path) && !TESTS.test(path))
+    .flatMap(([path, changed]) =>
+      sonarCloudOnlyFindings(path, git("show", `${head}:${path}`))
+        .filter((finding) => touched(finding, changed))
+        .map((finding) => ({ path, ...finding })),
+    );
 }
 
 const shown = ({ path, line, rule, message }) => `${path}:${String(line)} ${rule}: ${message}`;
