@@ -210,6 +210,8 @@ export interface CodingRuntimeRepositoryItemsAdmission {
   readonly agents: ReadonlySet<string>;
   /** The project's agents this run does not have, for the person who wrote them. */
   readonly refusedAgents: readonly RefusedRepositoryAgent[];
+  /** Configuration commands the text-only reader cannot supply through Markdown. */
+  readonly unsupportedCommands?: readonly string[];
   /** Names a definition restricts or switches off: not even a built-in agent gets a model. */
   readonly withheldAgents: ReadonlySet<string>;
   /** The model each admitted agent names itself: the routed one, or the wish nobody serves. */
@@ -266,7 +268,7 @@ export interface WorkspaceScan extends TextScan {
 
 interface Scan extends WorkspaceScan {
   /** The Windows text reader enforces config restrictions and retains only names for the notice. */
-  readonly unsupportedConfigAgents?: Set<string>;
+  readonly unsupportedConfig?: Record<"agent" | "command", Set<string>>;
   readonly files: AdmittedRepositoryFile[];
   /** Agents admitted as subagents so far: the only agents a command may name. */
   readonly subagents: Set<string>;
@@ -369,17 +371,23 @@ export function scannedState(tally: Tally): AdmissionState {
 function admissionOf({
   files,
   refusedAgents,
+  unsupportedConfig,
   barred,
   disabled,
   agentModels,
 }: Scan): CodingRuntimeRepositoryItemsAdmission {
   const agents = new Set(
-    files.filter(({ kind }) => kind === "agent").map(({ relativePath }) => agentName(relativePath)),
+    files
+      .filter(({ kind }) => kind === "agent")
+      .map(({ relativePath }) => itemName("agent", relativePath)),
   );
   // A second definition of an admitted name is no refusal the person has to act on.
   const byName = new Map(refusedAgents.map((refused) => [refused.name, refused]));
   return {
     agents,
+    ...(unsupportedConfig === undefined
+      ? {}
+      : { unsupportedCommands: [...unsupportedConfig.command] }),
     refusedAgents: [...byName.values()].filter(
       ({ name }) => !agents.has(name) && !disabled.has(name),
     ),
@@ -388,8 +396,8 @@ function admissionOf({
   };
 }
 
-function agentName(relativePath: string): string {
-  return relativePath.slice(`${DESTINATION_DIRECTORY.agent}/`.length, -".md".length);
+function itemName(kind: "agent" | "command", relativePath: string): string {
+  return relativePath.slice(`${DESTINATION_DIRECTORY[kind]}/`.length, -".md".length);
 }
 
 function sum(counts: PerKind): number {
@@ -419,14 +427,14 @@ export function openTextScan(
 
 async function listableScan(
   scan: TextScan,
-): Promise<WorkspaceScan & Pick<Scan, "unsupportedConfigAgents">> {
+): Promise<WorkspaceScan & Pick<Scan, "unsupportedConfig">> {
   const candidates = await scan.source.repositoryItemCandidates?.(scan.signal);
   if (candidates !== undefined)
     return {
       ...scan,
       source: { readText: candidates.readText },
       io: candidates,
-      unsupportedConfigAgents: new Set<string>(),
+      unsupportedConfig: { agent: new Set<string>(), command: new Set<string>() },
     };
   const io = scan.source.nativeFileIO;
   if (io === undefined) throw new RepositoryItemsStop("listing-unavailable");
@@ -465,19 +473,20 @@ async function scanWorkspace(
   await admitFrom("agent", unbarred, 0, scan);
   await admitFrom("command", joinedCandidates("command", commands, config.command, scan), 0, scan);
   await admitFrom("skill", skills, 0, scan);
-  noteUnsupportedConfigAgents(scan);
+  noteUnsupportedConfigItems(scan);
   return scan;
 }
 
-// A Markdown definition can supply the agent or give a more specific reason for its absence.
-function noteUnsupportedConfigAgents(scan: Scan): void {
-  const names = scan.unsupportedConfigAgents;
+// A Markdown definition can supply the item or give a more specific reason for an agent's absence.
+function noteUnsupportedConfigItems(scan: Scan): void {
+  const names = scan.unsupportedConfig;
   if (names === undefined) return;
-  for (const { name } of scan.refusedAgents) names.delete(name);
-  for (const file of scan.files) {
-    if (file.kind === "agent") names.delete(agentName(file.relativePath));
+  for (const { name } of scan.refusedAgents) names.agent.delete(name);
+  for (const { kind, relativePath } of scan.files) {
+    if (kind !== "skill") names[kind].delete(itemName(kind, relativePath));
   }
-  for (const name of names) {
+  if (names.command.size > 0) refuse(scan, "command", "items-unsupported", names.command.size);
+  for (const name of names.agent) {
     if (scan.disabled.has(name)) continue;
     refuse(scan, "agent", "items-unsupported");
     noteRefusedAgent(scan, name, "items-unsupported");
@@ -578,9 +587,8 @@ function admitConfigName(
   found: Record<"agent" | "command", Candidate[]>,
 ): void {
   const refusal = repositoryItemNameRefusal(item.name);
-  if (scan.unsupportedConfigAgents !== undefined && item.kind !== "agent") return;
   if (refusal === undefined) {
-    if (scan.unsupportedConfigAgents !== undefined) scan.unsupportedConfigAgents.add(item.name);
+    if (scan.unsupportedConfig !== undefined) scan.unsupportedConfig[item.kind].add(item.name);
     else found[item.kind].push({ name: item.name, path, text: item.text });
     return;
   }
