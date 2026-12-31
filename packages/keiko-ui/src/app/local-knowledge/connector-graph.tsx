@@ -77,6 +77,7 @@ import {
   deletingPodRowState,
   type PodNextStep,
   type PodRowState,
+  runWasInterrupted,
 } from "./pod-row-state";
 import { rowRunMeta, rowRunProgress } from "./pod-row-meta";
 import { estimableStep } from "./pod-run-model";
@@ -1275,7 +1276,11 @@ function catalogAnnouncement(
   const known = connectorCounts.filter((count) => typeof count === "number");
   const pods = known.reduce((sum, count) => sum + count, capsules.length);
   if (pods === 0 && known.length < connectorCounts.length) return null;
-  const indexing = capsules.filter((c) => c.lifecycleState === "indexing").length;
+  // A pod whose run Keiko's restart cut off keeps the lifecycle but is read by no one; its row
+  // says it was interrupted, so the summary must not say it is being read.
+  const indexing = capsules.filter(
+    (c) => c.lifecycleState === "indexing" && !runWasInterrupted(c.latestRun),
+  ).length;
   const base = `${pods.toString()} Knowledge Pod${pods === 1 ? "" : "s"}`;
   const setBase = `${capsuleSets.length.toString()} Knowledge Pod Set${
     capsuleSets.length === 1 ? "" : "s"
