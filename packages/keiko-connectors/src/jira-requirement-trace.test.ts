@@ -16,6 +16,7 @@ import {
   traceEditArguments,
   type JiraTraceOutcome,
   type JiraTraceRequest,
+  withoutGeneratedRequirementIds,
 } from "./jira-requirement-trace.js";
 import type { JiraMutationRequest } from "./jira-managed-mutation-metadata.js";
 import { parseJiraDraft } from "./jira-draft.js";
@@ -514,5 +515,18 @@ describe("draft items name their requirements explicitly", () => {
     ["a non-array", "LH-001"],
   ])("refuses %s", (_name, requirementIds) => {
     expect(parseJiraDraft({ items: [item({ requirementIds })] })).toBeUndefined();
+  });
+});
+
+describe("withoutGeneratedRequirementIds", () => {
+  it.each([
+    ["Export the report (0123abcd:DRV-ABCDEFGH)", "Export the report"],
+    ["DRV-ABCDEFGH: Export the report", "Export the report"],
+    ["Export [DRV-ABCDEFGH#AC1, DRV-IJKLMNOP] the report", "Export the report"],
+    ["Export the report - 0123abcd:DRV-ABCDEFGH", "Export the report"],
+    ["Export (REQ-1) the report", "Export (REQ-1) the report"],
+    ["DRV-ABCDEFGH", "DRV-ABCDEFGH"],
+  ])("reads %s as %s", (written, expected) => {
+    expect(withoutGeneratedRequirementIds(written)).toBe(expected);
   });
 });

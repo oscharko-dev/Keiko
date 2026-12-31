@@ -31,6 +31,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: Comments you write on changed lines are saved with the task. They are still there after a reload, a restart, the task's next run or a look at another task, and Keiko tells you when those lines may have changed. #5012
 - Updates and installation: When Keiko starts and has to update a long history, it now waits while that work goes on, and says so. Before, the start gave up and began again each time. #5048
 - Files: Keiko now shows the icon of a file’s type in more places, for example in the sources of an answer, Git diffs, Knowledge Pods and Workbench steps. #5012
+- Jira: Backlog drafts no longer write a generated requirement id into an issue summary, which could create the same issue again after its Knowledge Pod was added again. #5012
 - Command line: A dry run of removing shortcuts no longer says it cleared the record of a shortcut that is already gone; it says the record would be cleared. #5012
 - Coding Workbench: The German texts now say “anhalten” everywhere for stopping a run, as its button does. #5012
 - Coding Workbench: The number key for each choice of a question is now also passed to screen readers. #5012
@@ -101,7 +102,6 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: Keiko runs a further document search even when the model writes it in quotes or as a list item. #5049
 - Chat: When a further search finds the same passage twice, the citation keeps the best match. #5049
 - Chat: Keiko now explains when an approval ends before a Git push starts. #5049
-- Jira: A backlog draft no longer writes a generated requirement id into an issue summary, which could create the same issue again after its Knowledge Pod was added again. #5012
 - Jira and Confluence: If Confluence accepts a page or comment but confirms it incompletely, Keiko asks you to check the page before trying again. #2953
 - Knowledge Pods: A Pod keeps its previous search index if a model change cannot cover the indexed passages. #5047
 - Knowledge Pods: If Keiko stops during a search model change, it recovers the Pod at the next start. #4887

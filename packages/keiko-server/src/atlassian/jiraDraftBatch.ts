@@ -1,3 +1,7 @@
+import {
+  isGeneratedRequirementId,
+  withoutGeneratedRequirementIds,
+} from "@oscharko-dev/keiko-connectors";
 import type { JiraTemplateRuleId } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import type { ChatToolBatchProgress } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -501,14 +505,11 @@ function recordStaged(
 
 const SUMMARY_CHARS_MAX = 255;
 
-/** A generated id (`requirementInventory.derivedRequirementId`) changes when its Pod is added again. */
-const GENERATED_ID = /^DRV-[A-P]{8}$/u;
-
 /** The written requirement ids of an entry; a generated one would not survive a re-added Pod. */
 function compactIds(entry: DraftBatchEntry): string {
   const ids = entry.requirements
     .map((item) => item.ref.slice(item.ref.lastIndexOf(":") + 1))
-    .filter((id) => !GENERATED_ID.test(id));
+    .filter((id) => !isGeneratedRequirementId(id));
   return ids.length > 3 ? `${ids.slice(0, 3).join(", ")}, …` : ids.join(", ");
 }
 
@@ -521,7 +522,8 @@ function summarySuffix(ids: string, n: number): string {
 
 /**
  * Jira refuses a second issue with the summary of a first one after approval, so a summary that is
- * already taken in this draft gets the written requirement ids, else a number, appended, compactly, before it is staged.
+ * already taken in this draft gets a suffix before it is staged: the written requirement ids, else
+ * a number.
  */
 function uniqueSummary(state: BatchState, entry: DraftBatchEntry, summary: string): string {
   const free = (text: string): boolean => {
@@ -545,7 +547,7 @@ function stageItems(state: BatchState, page: readonly DraftBatchEntry[]): Catalo
   return page.flatMap((entry) => {
     const written = state.written.get(entry.ref);
     if (written === undefined) return [];
-    const summary = uniqueSummary(state, entry, written.summary);
+    const summary = uniqueSummary(state, entry, withoutGeneratedRequirementIds(written.summary));
     return [draftItem(entry, { ...written, summary }, instructions, placement)];
   });
 }
