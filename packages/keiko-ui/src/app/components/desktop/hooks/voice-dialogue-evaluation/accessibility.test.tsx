@@ -97,7 +97,6 @@ describe("AC4 — dialogue accessibility checks", () => {
   it("axe-clean: the composed dialogue surface has no accessibility violations in any session state", async () => {
     for (const state of ALL_STATES) {
       const container = renderPanel(state);
-      // eslint-disable-next-line no-await-in-loop -- axe must run per rendered state, serially
       const results = await axe(container);
       expect(results).toHaveNoViolations();
     }
