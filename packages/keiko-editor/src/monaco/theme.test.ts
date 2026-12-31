@@ -303,3 +303,43 @@ describe("theme code carries no colour literals (Issue #1193 AC)", () => {
     expect(code).not.toMatch(/\brgba?\s*\(/);
   });
 });
+
+// Monaco's base themes carry their own rules for some grammar tokens (`keyword.json`). Where such a
+// rule is more specific than ours it wins, and the token leaves the design system's colours.
+describe("JSON grammar tokens", () => {
+  interface BaseTheme {
+    readonly rules: readonly { readonly token: string }[];
+  }
+
+  /** The scope Monaco picks for a token: the longest dot-separated prefix any rule names. */
+  function winningScope(token: string, scopes: ReadonlySet<string>): string {
+    const parts = token.split(".");
+    while (parts.length > 0 && !scopes.has(parts.join("."))) parts.pop();
+    return parts.join(".");
+  }
+
+  it("take a design-system colour in every theme variant", async () => {
+    const themes = (await import(
+      require.resolve("monaco-editor/editor/standalone/common/themes.js")
+    )) as Record<string, BaseTheme>;
+    const grammar = (await import(
+      require.resolve("monaco-editor/languages/features/json/tokenization.js")
+    )) as Record<string, unknown>;
+    const jsonTokens = Object.entries(grammar)
+      .filter(([name]) => name.startsWith("TOKEN_"))
+      .map(([, token]) => String(token));
+    const ours = new Set(Object.values(SYNTAX_TOKEN_SCOPES).flat());
+    const baseName = { vs: "vs", "vs-dark": "vs_dark", "hc-black": "hc_black" } as const;
+
+    const foreign = EDITOR_THEME_VARIANTS.flatMap((variant) => {
+      const base = themes[baseName[MONACO_BASE_THEME[variant] as keyof typeof baseName]];
+      const scopes = new Set([...ours, ...(base?.rules.map((rule) => rule.token) ?? [])]);
+      return jsonTokens
+        .filter((token) => !ours.has(winningScope(token, scopes)))
+        .map((token) => `${variant}: ${token}`);
+    });
+
+    expect(jsonTokens.length).toBeGreaterThan(5);
+    expect(foreign).toEqual([]);
+  });
+});

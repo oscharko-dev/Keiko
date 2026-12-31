@@ -2,6 +2,22 @@
 // underlying failure carried a correlation id, using the same "{feature}.supportId" i18n key
 // pattern already proven at VoiceDictation.tsx and WorkspaceTrustSurfaces.tsx.
 
+import {
+  loadOptionalWidgetMessages,
+  presentChatSessionError,
+  translateOptionalWidget,
+} from "@/lib/optional-widget-i18n";
+import {
+  ATTACHMENT_CLEANUP_DEFERRED_ERROR,
+  DRAFT_ATTACHMENTS_UNSAVED_ERROR,
+  MODEL_CHECK_COOLDOWN_ERROR,
+  MODEL_CHECKING_ERROR,
+  MODEL_NOT_READY_ERROR,
+  MODEL_SELECTION_HELD_ERROR,
+  SKILL_SELECTION_UNAVAILABLE_ERROR,
+  MODEL_SELECTION_REMOVED_ERROR,
+  NO_CONVERSATION_MODEL_ERROR,
+} from "@/lib/chat-session-error";
 import { StrictMode } from "react";
 import * as errorEvidence from "@/lib/client-error-evidence";
 import * as clientDiagnostics from "@/lib/client-diagnostics";
@@ -21,7 +37,6 @@ import {
   loadLocaleMessages,
   resetLoadedMessageCatalogs,
 } from "@/lib/i18n";
-import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import styles from "./ErrorNotice.module.css";
 import { canonicalSupportReportFixture } from "@/test-utils/support-report-fixture";
 import * as reportApi from "@/lib/support-report-api";
@@ -620,10 +635,77 @@ describe("a Jira connection that waits for the person", () => {
 
 it.each([
   ["GATEWAY_CONTEXT_OVERFLOW", "warn"],
+  ["CONVERSATION_MODEL_NOT_READY", "warn"],
+  ["CLARIFICATION_NEEDED", "warn"],
+  ["REQUEST_CANCELLED", "info"],
+  ["CHAT_TURN_IN_PROGRESS", "info"],
+  ["NO_MODEL", "hint"],
   ["GATEWAY_TIMEOUT", "danger"],
 ])("shows %s in the %s level", (code, tone) => {
   const { container } = render(
     <ErrorNoticeFromError error={new ApiError(code, "Request failed", 0)} fallback="Failed." />,
   );
   expect(container.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe(tone);
+});
+
+// The session's own signals carry their code through the translated sentence.
+describe("a signal of the chat session", () => {
+  it.each([
+    [MODEL_NOT_READY_ERROR, "warn", "Modellprüfung erforderlich", true],
+    [MODEL_CHECK_COOLDOWN_ERROR, "warn", "Wähle ein anderes Modell", true],
+    [MODEL_CHECKING_ERROR, "info", "Das Modell wird noch geprüft", false],
+    [DRAFT_ATTACHMENTS_UNSAVED_ERROR, "warn", "Deine Anhänge sind noch nicht gespeichert", false],
+    [ATTACHMENT_CLEANUP_DEFERRED_ERROR, "info", "Die Bildkopie wird später entfernt", false],
+    [SKILL_SELECTION_UNAVAILABLE_ERROR, "danger", "Die Skill-Auswahl konnte nicht", false],
+  ])("shows %s at its level with a title of its own", async (signal, tone, title, settings) => {
+    await Promise.all([loadLocaleMessages("de"), loadOptionalWidgetMessages("de")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const error = presentChatSessionError(signal, (key, values) =>
+      translateOptionalWidget("de", key, values),
+    );
+    const { container } = render(
+      <I18nProvider>
+        <ErrorNoticeFromError error={error} fallback="x" />
+      </I18nProvider>,
+    );
+    const card = container.querySelector("[data-tone]");
+    expect(card).toHaveAttribute("data-tone", tone);
+    expect(card).toHaveTextContent(title);
+    expect(card).not.toHaveTextContent("schiefgegangen");
+    expect(screen.queryAllByRole("button", { name: "Modelleinstellungen öffnen" })).toHaveLength(
+      settings ? 1 : 0,
+    );
+    if (tone !== "danger") expect(card).not.toHaveTextContent(signal);
+  });
+});
+
+// design-system/messages.html names a red "Something went wrong" for a missing model as the example
+// of what a setup state must never look like.
+describe("a setup state the chat session notices itself", () => {
+  it.each([
+    [NO_CONVERSATION_MODEL_ERROR, "hint", "Es ist kein Modell eingerichtet"],
+    [MODEL_SELECTION_HELD_ERROR, "warn", "Wähle ein anderes Modell"],
+    [MODEL_SELECTION_REMOVED_ERROR, "warn", "Wähle ein anderes Modell"],
+  ])("shows %s as a calm step in the person's language", async (error, tone, title) => {
+    await loadLocaleMessages("de");
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const open = vi.fn();
+    window.addEventListener(OPEN_MODEL_SETTINGS_EVENT, open);
+    const { container } = render(
+      <I18nProvider>
+        <ErrorNoticeFromError error={error} fallback="x" />
+      </I18nProvider>,
+    );
+    const card = container.querySelector("[data-tone]");
+    expect(card).toHaveAttribute("data-tone", tone);
+    expect(card).toHaveTextContent(title);
+    expect(card).not.toHaveTextContent(/schiefgegangen|Connect a gateway|temporarily|_/u);
+    // Nothing failed, so there is nothing to report or to copy: the one action is the next step.
+    const actions = screen.getAllByRole("button", { name: /^(?!Fehler ausblenden)/u });
+    expect(actions.map((button) => button.textContent)).toContain("Modelleinstellungen öffnen");
+    expect(screen.queryByRole("button", { name: /Supportbericht|kopieren/iu })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Modelleinstellungen öffnen" }));
+    expect(open).toHaveBeenCalledOnce();
+    window.removeEventListener(OPEN_MODEL_SETTINGS_EVENT, open);
+  });
 });

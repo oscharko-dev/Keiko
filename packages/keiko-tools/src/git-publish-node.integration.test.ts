@@ -122,12 +122,14 @@ function connectedPublishAdapter(
     readonly signal?: AbortSignal;
     readonly onTerminated?: (evidence: CommandTerminationEvidence) => void;
     readonly spawn?: SpawnFn;
+    readonly timeoutMs?: number;
   } = {},
 ): ReturnType<typeof createNodeGitPublishAdapter> {
   return createNodeGitPublishAdapter({
     workspace: info,
     processEnv: { PATH: process.env.PATH ?? "" },
     spawn: options.spawn ?? localTransport(),
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     signal: options.signal,
     onTerminated: options.onTerminated,
     beforeUpstreamTracking: options.trackingCurrent,
@@ -462,6 +464,42 @@ describe("governed remote publish (Node) — AC5", () => {
     );
     expect(trackingFailures).toBe(1);
   });
+
+  // The commits arrive, and what the push then prints or does is all Keiko gets to see.
+  function arrivesThen(script: string): SpawnFn {
+    return (_command, _args, options) => {
+      git(work, ["push", "-q", remote, "HEAD:refs/heads/feat/x"]);
+      return nodeSpawnFn(process.execPath, ["-e", script], options);
+    };
+  }
+
+  it.each([
+    [
+      "the connection ends before the server's answer",
+      `process.stderr.write("send-pack: unexpected disconnect while reading sideband packet\\nerror: error in sideband demultiplexer\\n"); process.exitCode = 1;`,
+      undefined,
+      "network-failure",
+    ],
+    ["Keiko stops a push that takes too long", "setInterval(() => {}, 1000);", 300, "timeout"],
+  ])(
+    "never calls a push refused when %s",
+    async (_case, script, timeoutMs, errorCode) => {
+      const command = pushCommand();
+      const adapter = connectedPublishAdapter({
+        spawn: arrivesThen(script),
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      });
+      expect(await adapter.publish(command)).toMatchObject({
+        outcome: "failed",
+        rejectionReason: "no-answer",
+        errorCode,
+      });
+      expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(
+        command.verifiedCommitSha,
+      );
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
 
   it("installs only the trusted host-scoped HTTPS credential helper after the reset", async () => {
     const commit = git(work, ["rev-parse", "HEAD"]).trim();

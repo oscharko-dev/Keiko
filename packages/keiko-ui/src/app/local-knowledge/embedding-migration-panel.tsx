@@ -1116,11 +1116,12 @@ interface DialogProps {
   readonly target: EmbeddingMigrationTargetModel;
   readonly mode: Mode;
   readonly initialStep: Step;
+  readonly targetChanged: boolean;
   readonly onCancel: () => void;
   readonly onRefresh: () => void;
   // Why the last start was refused. The panel keeps it: the refusal can restart the dialog.
   readonly refusal: string | null;
-  readonly onRefused: (reason: string | null) => void;
+  readonly onRefused: (reason: string | null, explainsRestart?: boolean) => void;
   // A refusal that leaves nothing to decide closes the dialog: the panel says it instead.
   readonly onClosingRefusal: (reason: string, holds: RefusalHolds) => void;
   readonly onStarting: (starting: boolean) => void;
@@ -1199,7 +1200,10 @@ function useStartMigration(
       .catch((cause: unknown) => {
         report("Embedding-model change could not be started.", cause);
         const reason = refusalText(cause, t);
-        props.onRefused(reason);
+        props.onRefused(
+          reason,
+          cause instanceof ApiError && cause.code === "MIGRATION_TARGET_CHANGED",
+        );
         const holds = cause instanceof ApiError ? CLOSING_REFUSALS[cause.code] : undefined;
         if (holds !== undefined) props.onClosingRefusal(reason, holds);
         // The pod list may have changed since the dialog opened (a pod created or deleted, a run
@@ -1428,6 +1432,17 @@ function ListChanged({ changed }: { readonly changed: boolean }): ReactNode {
   );
 }
 
+// Why the dialog started over, as its description: it is remounted, so a live region would not be
+// read. It is answered once the person starts again.
+function useRestartNote(targetChanged: boolean): {
+  readonly id: string | undefined;
+  readonly dismiss: () => void;
+} {
+  const id = useId();
+  const [dismissed, setDismissed] = useState(false);
+  return { id: targetChanged && !dismissed ? id : undefined, dismiss: () => setDismissed(true) };
+}
+
 /** Whether the pods asked about are others than when the dialog opened. */
 function useListChanged(pods: readonly EmbeddingMigrationPodStatus[]): boolean {
   const key = pods.map((pod) => pod.capsuleId).join("\n");
@@ -1470,6 +1485,7 @@ function MigrationDialog(props: DialogProps): ReactNode {
   const listChanged = useListChanged(pods);
   const choices = useDialogChoices(pods, mode);
   const { starting, start } = useStartMigration(props, choices.choices);
+  const restart = useRestartNote(props.targetChanged);
   const cancel = useGuardedCancel(starting, props.onCancel);
   const { dialogRef, titleRef, cancelRef, focus } = useDialogFocus(step, cancel);
   return (
@@ -1480,16 +1496,14 @@ function MigrationDialog(props: DialogProps): ReactNode {
       {...(step === "choose" && choices.toDelete.names.length > 0 ? { role: "alertdialog" } : {})}
       className={styles.cmpMigrationDialog}
       busy={starting}
+      {...(restart.id === undefined ? {} : { descriptionId: restart.id })}
     >
       <div {...focus} className={styles.cmpMigrationFocus}>
-        {step === "confirm" ? (
-          <ConfirmStep status={status} />
-        ) : (
-          <>
-            <ListChanged changed={listChanged} />
-            <MigrationChoices {...choices} {...{ pods, mode, hintId }} to={props.target.modelId} />
-          </>
-        )}
+        <StepContent
+          {...{ step, status, listChanged, pods, mode, hintId, choices }}
+          noteId={restart.id}
+          to={props.target.modelId}
+        />
         <DialogError id={errorId} error={props.refusal} />
         <DialogActions
           step={step}
@@ -1502,10 +1516,52 @@ function MigrationDialog(props: DialogProps): ReactNode {
           onCancel={cancel}
           onBack={() => setStep("confirm")}
           onContinue={() => setStep("choose")}
-          onStart={start}
+          onStart={() => {
+            restart.dismiss();
+            start();
+          }}
         />
       </div>
     </KnowledgePodDialog>
+  );
+}
+
+// What the step shows, under the reason the dialog started over, if it has one.
+function StepContent({
+  noteId,
+  step,
+  status,
+  listChanged,
+  choices,
+  ...subject
+}: {
+  readonly noteId: string | undefined;
+  readonly step: Step;
+  readonly status: EmbeddingMigrationStatusResponse;
+  readonly listChanged: boolean;
+  readonly choices: ReturnType<typeof useDialogChoices>;
+  readonly pods: readonly EmbeddingMigrationPodStatus[];
+  readonly to: string;
+  readonly mode: Mode;
+  readonly hintId: string;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <>
+      {noteId === undefined ? null : (
+        <p id={noteId} className={styles.cmpMigrationNote}>
+          {t("localKnowledge.migration.targetChanged")}
+        </p>
+      )}
+      {step === "confirm" ? (
+        <ConfirmStep status={status} />
+      ) : (
+        <>
+          <ListChanged changed={listChanged} />
+          <MigrationChoices {...choices} {...subject} />
+        </>
+      )}
+    </>
   );
 }
 
@@ -1547,6 +1603,8 @@ interface OpenDialog {
   readonly step: Step;
   readonly mode: Mode;
   readonly target: EmbeddingMigrationTargetModel;
+  /** The configured model or its connection changed while this dialog was open. */
+  readonly targetChanged?: boolean;
 }
 
 // What the person is deciding about: the model with its connection, and whether every pod is asked
@@ -1580,6 +1638,7 @@ function dialogSubject(
 function useMigrationDialog(
   subject: DialogSubject | undefined,
   restartStep: Step,
+  restartExplained: boolean,
 ): {
   readonly dialog: OpenDialog | null;
   readonly open: (step: Step) => void;
@@ -1587,7 +1646,15 @@ function useMigrationDialog(
 } {
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   if (dialog !== null && (subject === undefined || subjectKey(dialog) !== subjectKey(subject))) {
-    setDialog(subject === undefined ? null : { step: restartStep, ...subject });
+    setDialog(
+      subject === undefined
+        ? null
+        : {
+            step: restartStep,
+            ...subject,
+            targetChanged: !restartExplained && subject.target.revision !== dialog.target.revision,
+          },
+    );
   }
   return {
     dialog,
@@ -1614,16 +1681,21 @@ function usePanelDialog(
   mode: Mode | undefined,
 ): ReturnType<typeof useMigrationDialog> & {
   readonly refusal: string | null;
-  readonly setRefusal: (reason: string | null) => void;
+  readonly setRefusal: (reason: string | null, explainsRestart?: boolean) => void;
   readonly setStarting: (starting: boolean) => void;
 } {
   const [starting, setStarting] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ reason: string; explainsRestart: boolean } | null>(null);
+  const refusal = refused?.reason ?? null;
+  const setRefusal = useCallback((reason: string | null, explainsRestart = false): void => {
+    setRefused(reason === null ? null : { reason, explainsRestart });
+  }, []);
   // After a refusal the status last read may still name this start: it counts until the next one.
   const ownStart = starting || (refusal !== null && (reloading || failed));
   const dialog = useMigrationDialog(
     dialogSubject(status, mode, ownStart),
     dialogSteps(status, mode).restart,
+    refused?.explainsRestart === true,
   );
   return { ...dialog, refusal, setRefusal, setStarting };
 }
@@ -1756,7 +1828,7 @@ interface PanelActionsInput {
   readonly dialog: {
     readonly open: (step: Step) => void;
     readonly close: () => void;
-    readonly setRefusal: (reason: string | null) => void;
+    readonly setRefusal: (reason: string | null, explainsRestart?: boolean) => void;
   };
   readonly say: (notice: PanelNotice | undefined) => void;
   readonly onPodsChanged: () => void;
@@ -1826,6 +1898,7 @@ function PanelDialog({
       target={dialog.target}
       mode={dialog.mode}
       initialStep={dialog.step}
+      targetChanged={dialog.targetChanged === true}
       onCancel={close}
       onRefresh={reload}
       refusal={refusal}

@@ -62,7 +62,12 @@ export const SYNTAX_TOKEN_SCOPES: Readonly<Record<string, readonly string[]>> = 
     "string.key.json",
   ],
   "--ed-syn-number": ["number", "constant.numeric"],
-  "--ed-syn-constant": ["constant.language", "constant.language.boolean", "keyword.constant"],
+  "--ed-syn-constant": [
+    "constant.language",
+    "constant.language.boolean",
+    "keyword.constant",
+    "keyword.json",
+  ],
   "--ed-syn-variable": ["variable", "identifier", "variable.other", "variable.parameter"],
   "--ed-syn-operator": ["operator", "keyword.operator"],
   "--ed-syn-punct": ["delimiter", "delimiter.bracket", "delimiter.parenthesis", "punctuation"],

@@ -5,6 +5,7 @@ import type {
   GitHubRepositoryIdentity,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { I18nProvider } from "@/lib/i18n";
+import { ConnectorMessage } from "./ConnectorMessage";
 import { GitHubPodCard } from "./GitHubPodCard";
 
 const ONE: GitHubRepositoryIdentity = { id: 1, owner: "org", name: "one" };
@@ -49,4 +50,27 @@ it("names the affected Pod on a missing connection notice even beside a second P
   expect(messages).toHaveLength(2);
   expect(messages[0]).toHaveAccessibleName(/^Alpha: .+/u);
   expect(messages[1]).toHaveAccessibleName(/^Beta: .+/u);
+});
+
+it.each([
+  ["at once", { urgent: true }, "alert"],
+  ["politely", { announce: true }, "status"],
+] as const)("announces a Pod's message %s with the Pod's name", (_how, spoken, role) => {
+  render(
+    <ConnectorMessage tone="warn" subject="Alpha" {...spoken}>
+      The token was replaced in part.
+    </ConnectorMessage>,
+  );
+  expect(screen.getByRole(role)).toHaveTextContent("Alpha: The token was replaced in part.");
+});
+
+it("shows a quiet message without the Pod's name in its words", () => {
+  render(
+    <ConnectorMessage tone="hint" subject="Alpha">
+      No connection yet.
+    </ConnectorMessage>,
+  );
+  expect(screen.getByRole("region", { name: "Alpha: No connection yet." })).toHaveTextContent(
+    /^No connection yet\.$/u,
+  );
 });

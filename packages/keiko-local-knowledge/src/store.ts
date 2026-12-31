@@ -34,11 +34,14 @@ import {
   ensureDirHardened,
   FILE_MODE,
 } from "@oscharko-dev/keiko-security/fs-hardening";
+import {
+  assertQuickCheckOk,
+  duringDataUpgrade,
+} from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 // Shared SQLite corruption classifier [GEN-DUP-SEMANTIC-019]: the pure classification vocabulary. The
 // KnowledgeStoreError-unwrap hook (see unwrapKnowledgeStoreError) resolves the sealed cause underneath.
 import {
-  SqliteQuickCheckError,
   errorRecord as sharedErrorRecord,
   isSqliteCorruptionError as sharedIsSqliteCorruptionError,
 } from "@oscharko-dev/keiko-security/sqlite-corruption";
@@ -364,9 +367,13 @@ function runMigrations(db: DatabaseSync, logSink?: KnowledgeLogSink): void {
   if (pending.length === 0) return;
   const started = performance.now();
   try {
-    for (const group of groupPendingMigrations(pending)) {
-      applyMigrationGroup(db, group);
-    }
+    const upgrade = (): void => {
+      for (const group of groupPendingMigrations(pending)) {
+        applyMigrationGroup(db, group);
+      }
+    };
+    if (start > 0) duringDataUpgrade(upgrade);
+    else upgrade();
   } catch (error) {
     throw new KnowledgeStoreError(
       `Failed to apply knowledge-capsule migration (start=${String(start)})`,
@@ -467,15 +474,6 @@ function assertQuickCheckOnce(db: DatabaseSync, dbPath: string): void {
   if (identity !== undefined && quickCheckedFiles.has(identity)) return;
   assertQuickCheckOk(db);
   if (identity !== undefined) quickCheckedFiles.add(identity);
-}
-
-function assertQuickCheckOk(db: DatabaseSync): void {
-  const rows = db.prepare("PRAGMA quick_check").all() as readonly Record<string, unknown>[];
-  const values = rows
-    .map((row) => Object.values(row)[0])
-    .filter((value): value is string => typeof value === "string");
-  if (values.length === 1 && values[0] === "ok") return;
-  throw new SqliteQuickCheckError(values.length > 0 ? values : ["no quick_check rows returned"]);
 }
 
 function quarantineFile(target: string, cause?: unknown): void {

@@ -551,7 +551,8 @@ function processRemoveEntry(
     return "refused";
   }
   if (health === "missing") {
-    io.out(`missing: ${safeForTerminal(entry.path)} (already gone — state cleared)\n`);
+    const record = args.dryRun || args.explain ? "state would be cleared" : "state cleared";
+    io.out(`missing: ${safeForTerminal(entry.path)} (already gone — ${record})\n`);
     return "missing";
   }
   if (health === "modified") {

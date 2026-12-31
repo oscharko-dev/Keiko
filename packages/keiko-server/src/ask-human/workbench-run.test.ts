@@ -147,6 +147,81 @@ async function ask(
   );
 }
 
+async function wakeWithChildReport(
+  product: ProductAskHuman,
+  runtime: ReturnType<typeof native>,
+  point: WorkbenchAskHumanCheckpoint,
+): Promise<{
+  history: readonly Record<string, unknown>[];
+  messages: readonly WorkbenchGatewayMessage[];
+}> {
+  const wake = workbenchWakePrompt(point);
+  const report = {
+    type: "synthetic",
+    metadata: { source: "subagent", childID: "ses_fixture_child" },
+    text: '<background-result kind="subagent" sessionID="ses_fixture_child">Done</background-result>',
+  };
+  const user = { type: "user", id: point.wakeMessageId, text: wake };
+  const messages = [
+    { role: "user", content: wake },
+    { role: "user", content: report.text },
+  ];
+  const next = (): ReturnType<typeof workbenchAskHumanGateway> =>
+    workbenchAskHumanGateway(product, turn.runId, messages);
+  runtime.setHistory([user]);
+  expect((await next()).kind).toBe("hold");
+  runtime.setHistory([user, report, { ...user, id: "another" }]);
+  expect((await next()).kind).toBe("hold");
+  runtime.setHistory([user, { ...report, text: "different" }]);
+  expect((await next()).kind).toBe("hold");
+  const history = [user, report];
+  runtime.setHistory(history);
+  return { history, messages };
+}
+
+it.each(["decline", "answer"] as const)(
+  "resumes a %s decision when OpenCode projects a native background report after the wake",
+  async (action) => {
+    const fixture = disk();
+    const product = fixture.create();
+    const run = createWorkbenchAskHumanRun(product, turn, authority);
+    try {
+      const runtime = native();
+      run.bind(runtime.binding);
+      const point = await nativePending(product, run, runtime);
+      const response = action === "decline" ? { action } : { action, text: "Version 8." };
+      expect(
+        await product.respond({ ...turn, requestId: point.requestId }, response, () => true),
+      ).toEqual({ accepted: true });
+      expect(await run.wait(new AbortController().signal)).toMatchObject({ phase: "waking" });
+      const { history, messages } = await wakeWithChildReport(product, runtime, point);
+      const call = workbenchStatusCall(point);
+      expect(await workbenchAskHumanGateway(product, turn.runId, messages)).toMatchObject({
+        kind: "status-step",
+        call,
+      });
+      runtime.setHistory([...history, assistant("running", call.arguments, "", call)]);
+      const result = await status(run, point.requestId);
+      expect(result.structuredContent).toMatchObject({
+        resumed: true,
+        result: { status: action === "decline" ? "declined" : "answered" },
+      });
+      const output = JSON.stringify(result.structuredContent);
+      runtime.setHistory([...history, assistant("completed", call.arguments, output, call)]);
+      const exact = [...messages, ...gatewayReceipt(output, call)];
+      const admitted = await workbenchAskHumanGateway(product, turn.runId, exact);
+      if (admitted.kind !== "accept-receipt") throw new Error("Missing status receipt.");
+      await deliverNativeReceipt(product, admitted.delivery);
+      expect((await workbenchAskHumanGateway(product, turn.runId, exact)).kind).toBe(
+        "retired-step",
+      );
+    } finally {
+      await run.close();
+      fixture.close();
+    }
+  },
+);
+
 it("binds the request to the active native tool and withholds new gateway work while parked", async () => {
   const fixture = disk();
   const product = fixture.create();

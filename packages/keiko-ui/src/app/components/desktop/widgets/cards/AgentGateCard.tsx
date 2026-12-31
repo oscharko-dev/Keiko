@@ -6,6 +6,9 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { useEffect, useId, useRef } from "react";
 import { Icons } from "../../Icons";
 
+const CheckIcon = Icons.check;
+const CloseIcon = Icons.close;
+
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const BellIcon = Icons.bell;
 
@@ -76,12 +79,14 @@ export function AgentGateCard({
       <div className="ai-permit-scope" aria-label={tUi("agentGate.ui.permissionScope")}>
         <div className="row">
           <span className="gr" aria-hidden="true">
-            ✓
+            <CheckIcon size={14} />
           </span>
           {tUi("agentGate.ui.allowAfterReview", { kind: gate.kind })}
         </div>
         <div className="row">
-          <span aria-hidden="true">✗</span>
+          <span aria-hidden="true">
+            <CloseIcon size={14} />
+          </span>
           {tUi("agentGate.ui.noExtraAuthority")}
         </div>
       </div>

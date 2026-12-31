@@ -6718,6 +6718,21 @@ describe("clarificationUserMessage", () => {
     );
     expect(message).toBe("Die verbundene Quelle konnte nicht durchsucht werden.");
   });
+
+  // `format-error.ts` of the interface reads this form to give it in another language.
+  it("adds the anchor hint and at most two example questions", () => {
+    const message = clarificationUserMessage(
+      new ClarificationNeededError({
+        reason: "too-generic",
+        suggestedQuestions: ["First?", "Second?", "Third?"],
+        minimumAnchorCount: 1,
+      }),
+    );
+    expect(message).toBe(
+      "Keiko braucht mehr Kontext, um die verbundenen Quellen gezielt zu durchsuchen. Nenne eine konkrete Datei, einen Identifier, eine Fehlermeldung oder eine exakte Phrase. " +
+        'Zum Beispiel: "First?" oder "Second?"',
+    );
+  });
 });
 
 // ─── #3347 P1: one request-wide directory snapshot for ring retrieval ─────────

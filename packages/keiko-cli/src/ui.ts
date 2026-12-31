@@ -2216,11 +2216,12 @@ async function beginStartupProgress(
     },
   });
   startupProgress = progress;
+  const { setStoredDataObserver, setWindowsProgramObserver } = await loadSecurity();
+  setStoredDataObserver(progress.watch);
   if (process.platform !== "win32") return;
   holdLaunchWitness(launchWitnessAddress(currentProcessId(), launchId), () => {
     launchWitnessState = "unavailable";
   });
-  const { setWindowsProgramObserver } = await loadSecurity();
   setWindowsProgramObserver((boundMs) => {
     progress.announce(boundMs);
   });
@@ -2236,8 +2237,8 @@ function endStartupProgress(): void {
   if (progress === undefined) return;
   startupProgress = undefined;
   progress.stop();
-  if (process.platform !== "win32") return;
-  void loadSecurity().then(({ setWindowsProgramObserver }) => {
+  void loadSecurity().then(({ setStoredDataObserver, setWindowsProgramObserver }) => {
+    setStoredDataObserver(undefined);
     setWindowsProgramObserver(undefined);
   });
 }

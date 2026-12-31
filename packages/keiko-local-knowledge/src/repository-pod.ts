@@ -264,6 +264,7 @@ type DiscoveryFailureCode = `DISCOVERY_FAILED:${DiscoveryErrorCode}`;
 // baseline replacement or destructive pruning.
 const COMPLETE_DISCOVERY_FAILURE_CODES: ReadonlySet<DiscoveryFailureCode> = new Set([
   "DISCOVERY_FAILED:PATH_ESCAPE",
+  "DISCOVERY_FAILED:POLICY_DENIED",
   "DISCOVERY_FAILED:OVERSIZED_FILE",
   "DISCOVERY_FAILED:UNSUPPORTED_FORMAT",
   // A discovered file whose content could not be processed. One damaged file must not keep the
@@ -559,7 +560,7 @@ function publishRefresh(
   const next = failedWithheldBaseline(scan.fingerprints, indexed.failedRelativePaths);
   const enumerationComplete = scan.complete && indexed.walk.enumerationComplete;
   const applied = indexingResultCanApply(result, scan.rejectedEntries, enumerationComplete);
-  const removedPaths = enumerationComplete ? pathsRemovedSince(view) : [];
+  const removedPaths = applied ? pathsRemovedSince(view) : [];
   if (applied) {
     replaceRepositoryFileFingerprints(
       deps.store,
@@ -577,7 +578,7 @@ function publishRefresh(
     deps,
     runId,
     prior,
-    next,
+    persisted,
     result,
     scan.rejectedEntries,
     removedPaths.length,

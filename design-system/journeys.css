@@ -88,6 +88,15 @@
   outline: var(--focus-width) solid var(--control-focus);
   outline-offset: calc(-1 * var(--focus-width));
 }
+.book .c-ctx-item small {
+  display: block;
+  color: var(--text-muted);
+  font: var(--text-caption) var(--font-ui);
+}
+.book .c-ctx-item[aria-disabled="true"] {
+  cursor: default;
+  color: var(--text-muted);
+}
 .book .c-ctx-item .mark {
   pointer-events: none;
 }

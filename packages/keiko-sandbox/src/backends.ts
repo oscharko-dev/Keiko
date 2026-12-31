@@ -12,6 +12,7 @@ import {
   executionRootSeatbeltProfile,
   gatewayFilesystemSeatbeltRules,
   nativeWorkspaceSeatbeltRules,
+  nodeCellarPrefix,
   OWN_PROCESS_TARGETS_SEATBELT_RULE,
 } from "./seatbelt-execution-root.js";
 import type {
@@ -218,10 +219,7 @@ export function executionRootSystemReadRoots(
   const reads = ["/bin", "/usr/bin", "/usr/lib", bin, resolve(bin, "../lib")];
   // Homebrew links the runtime's npm to a package outside the keg. An approved
   // lifecycle script needs the same npm as bootstrap, never its global siblings.
-  const prefix =
-    /^(\/opt\/homebrew|\/usr\/local)\/Cellar\/node(?:@\d+)?\/\d[\d._]*\/bin\/node$/u.exec(
-      execPath,
-    )?.[1];
+  const prefix = execPath.endsWith("/node") ? nodeCellarPrefix(bin) : undefined;
   if (prefix !== undefined) reads.push(`${prefix}/lib/node_modules/npm`);
   return reads;
 }

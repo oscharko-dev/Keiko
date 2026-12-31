@@ -691,6 +691,8 @@ export {
 } from "./components/command-actions.js";
 export type { KeybindingDisplay } from "./components/command-actions.js";
 export { deriveEditorStatusBar, editorLanguageLabel } from "./components/status-bar.js";
+export { EDITOR_STATUS_TEXT } from "./components/status-bar-text.js";
+export type { EditorStatusText } from "./components/status-bar-text.js";
 export type {
   EditorDiagnosticsSummary,
   EditorStatusLanguageIntelligence,

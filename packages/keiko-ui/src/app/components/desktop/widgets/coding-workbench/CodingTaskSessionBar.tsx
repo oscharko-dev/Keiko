@@ -172,6 +172,8 @@ function taskMenuActions(
 ): readonly ActionsMenuItem[] {
   if (session.detail === null) return [];
   const locked = active || session.pending;
+  // Only two things lock these entries: something still running, or a fork already open.
+  const why = t(locked ? "codingWorkbench.menuReason.busy" : "codingWorkbench.menuReason.forkOpen");
   return [
     {
       label: t("codingWorkbench.history.fork"),
@@ -189,6 +191,7 @@ function taskMenuActions(
     icon: <Icon size={16} aria-hidden="true" />,
     onSelect: run,
     disabled,
+    ...(disabled ? { description: why } : {}),
   }));
 }
 

@@ -2,6 +2,7 @@
 // proven ADR-0013 D3 pattern in keiko-server/store/db.ts so the two SQLite surfaces have the
 // same operational shape (audit, rotation, recovery).
 
+import { assertQuickCheckOk } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { existsSync, renameSync, writeFileSync } from "node:fs";
@@ -21,9 +22,9 @@ import {
 } from "@oscharko-dev/keiko-security/fs-hardening";
 import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 // Shared SQLite corruption classifier [GEN-DUP-SEMANTIC-019]. The pure classification vocabulary is
-// owned by keiko-security; the fs-bound recovery machinery (quarantine, quick_check, open) stays here.
+// owned by keiko-security, as is the whole-file check; the fs-bound recovery (quarantine, open)
+// stays here.
 import {
-  SqliteQuickCheckError,
   errorRecord,
   isSqliteCorruptionError,
 } from "@oscharko-dev/keiko-security/sqlite-corruption";
@@ -84,15 +85,6 @@ function configureWalDatabase(db: DatabaseSync): void {
 export interface SidecarSnapshot {
   readonly hadWal: boolean;
   readonly hadShm: boolean;
-}
-
-function assertQuickCheckOk(db: DatabaseSync): void {
-  const rows = db.prepare("PRAGMA quick_check").all() as readonly Record<string, unknown>[];
-  const values = rows
-    .map((row) => Object.values(row)[0])
-    .filter((value): value is string => typeof value === "string");
-  if (values.length === 1 && values[0] === "ok") return;
-  throw new SqliteQuickCheckError(values.length > 0 ? values : ["no quick_check rows returned"]);
 }
 
 // Rotate a single sidecar path to its .corrupt.<ts> form. If `hadAtSnapshot` is true, the

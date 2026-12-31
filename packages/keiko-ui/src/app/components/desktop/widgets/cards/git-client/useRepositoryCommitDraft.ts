@@ -64,7 +64,7 @@ function useSlotDiagnostic(controller: Message["controller"], slot: string): voi
     const previousSlot = lastSlot.current;
     if (previousSlot === slot) return;
     if (controller.entry(previousSlot).text.trim() !== "") {
-      reportClientDiagnostic("git-client: commit draft cleared (repository-selection-changed)");
+      reportClientDiagnostic("git-client: commit draft kept (repository-selection-changed)");
     }
     lastSlot.current = slot;
   }, [controller, slot]);

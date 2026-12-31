@@ -81,6 +81,7 @@ import {
   chatToolTurnEnd,
   chatToolTurnEndReason,
   chatToolTurnHoldsWrite,
+  chatToolTurnOnlyRead,
   chatToolTurnPartialAnswer,
   recordChatToolTurnContextFitted,
   recordChatToolTurnResultCondensed,
@@ -1482,9 +1483,14 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     );
   }
 
-  private transcriptExchangeCount(): number {
+  /** An unreadable store throws here: a turn whose calls are unknown keeps no cut text. */
+  private transcriptExchanges(): readonly ChatToolExchange[] {
     const { deps, message } = this.options;
-    return deps.store.findMessageById(message.id)?.toolTranscript?.exchanges.length ?? 0;
+    return deps.store.findMessageById(message.id)?.toolTranscript?.exchanges ?? [];
+  }
+
+  private transcriptExchangeCount(): number {
+    return this.transcriptExchanges().length;
   }
 
   private knowledgeAnswer(answer: NormalizedResponse): NormalizedResponse {
@@ -2153,9 +2159,9 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   }
 
   /**
-   * A cut answer is kept only where its text is all the turn has to show. After settled calls the
-   * turn answers from their receipts (#4355), and a cut correction leaves the finished answer
-   * standing; both are refused here with the true reason.
+   * A cut answer is kept unless the turn has something better to show. Once a call may have written,
+   * the turn answers from its receipts (#4355), and a cut correction leaves the finished answer
+   * standing; both are refused here with the true reason. A turn that only read keeps its text.
    */
   private answerCut(
     response: NormalizedResponse,
@@ -2164,7 +2170,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     const cut = assistantAnswerCut(response, modelId);
     if (
       cut !== undefined &&
-      (this.uncorrectedAnswer !== undefined || this.transcriptExchangeCount() > 0)
+      (this.uncorrectedAnswer !== undefined || !chatToolTurnOnlyRead(this.transcriptExchanges()))
     )
       throw new ProviderOutputExhaustedError(modelId);
     return cut;

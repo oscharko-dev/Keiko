@@ -5,6 +5,7 @@
 // large documents of the run, how long it runs and, once the numbers are steady, about how long is
 // left. It reads only the detail the 2 s poll already fetched, and it shows only what that proves.
 
+import { FileTypeIcon } from "../../components/desktop/files/FileTypeIcon";
 import type { ReactNode } from "react";
 import type {
   CapsuleLargeDocumentHealth,
@@ -123,7 +124,7 @@ function LargeDocumentCard({
   return (
     <div className={styles.cmpRunCard} data-testid="pod-run-document">
       <div className={styles.cmpRunDoc}>
-        <FilesIcon size={15} />
+        <FileTypeIcon name={doc.safeDisplayName} size={16} />
         <span className={styles.cmpName}>{doc.safeDisplayName}</span>
         <span>{doc.sizeBytes === undefined ? "" : formatBytes(doc.sizeBytes, locale)}</span>
       </div>
@@ -155,7 +156,10 @@ function LargeDocumentList({ health }: { readonly health: CapsuleLargeDocumentHe
         return (
           <li key={String(doc.documentId)} data-status={now ? "now" : "done"}>
             {now ? <ClockIcon size={13} /> : <CheckIcon size={13} />}
-            <span>{doc.safeDisplayName}</span>
+            <span>
+              <FileTypeIcon name={doc.safeDisplayName} size={14} inline />
+              {doc.safeDisplayName}
+            </span>
             <span>{t(now ? "localKnowledge.run.now" : "localKnowledge.run.done")}</span>
           </li>
         );

@@ -17,6 +17,7 @@ import {
   readPersistedActivityLog,
   persistedActivityLogLines,
 } from "../../../../tests/support/activity-log-proof.js";
+import { createInMemoryUiStore } from "../store/index.js";
 import { chatAuthorityFixture } from "../editor/chatAuthority.test-support.js";
 import {
   AtlassianActionApprovalRegistry,
@@ -608,6 +609,74 @@ describe("the projects a Jira write approval names are display data only (F09)",
 });
 
 describe("the memory bound of retained approvals", () => {
+  function fillWriteHistory(registry: AtlassianActionApprovalRegistry): void {
+    for (let index = 0; index < ATLASSIAN_ACTION_APPROVAL_MAX_RETAINED; index += 1) {
+      const done = pending(`done-${String(index)}`);
+      expect(registry.createChatWriteApproval(done).ok).toBe(true);
+      expect(registry.revokeChatWriteApproval(done.approval.approvalId)).toBe(true);
+    }
+  }
+
+  it("leaves room for a persisted Pod decision when write history fills the registry", () => {
+    const directory = mkdtempSync(join(tmpdir(), "keiko-consent-"));
+    const store = createInMemoryUiStore();
+    const sink = createFileServerLogSink(directory, { level: "debug" });
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    try {
+      const grants = store.chatToolReadGrants;
+      if (grants === undefined) throw new Error("Missing Chat consent store");
+      store.createProject(directory);
+      const chat = store.createChat(directory, "Consent", "model");
+      const registry = new AtlassianActionApprovalRegistry(() => NOW, grants);
+      const { subject, authority } = pending();
+      expect(
+        registry.createChatReadGrant({
+          authority,
+          grant: {
+            schemaVersion: "1",
+            kind: "jira-chat-read-grant",
+            grantId: "pod-read",
+            subject: { ...subject, chatId: chat.id },
+            disclosureVersion: "jira-chat-read-v1",
+            requestedAt: NOW,
+            expiresAt: NOW + ATLASSIAN_ACTION_APPROVAL_TTL_MS,
+            state: "pending",
+            consentProofDigest: null,
+          },
+        }).ok,
+      ).toBe(true);
+      expect(registry.revokeChatReadGrant("pod-read")).toBe(true);
+      fillWriteHistory(registry);
+
+      expect(registry.getChatReadGrant("pod-read")?.grant.state).toBe("revoked");
+      expect(registry.getChatWriteApproval("done-0")).toBeUndefined();
+      expect(registry.getChatWriteApproval("done-1")?.approval.state).toBe("revoked");
+      const peer = new AtlassianActionApprovalRegistry(() => NOW, grants);
+      expect(peer.getChatReadGrant("pod-read")?.grant.state).toBe("revoked");
+    } finally {
+      sink.close?.();
+      resetServerLogger();
+      store.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses another approval when every retained write is running", () => {
+    const registry = new AtlassianActionApprovalRegistry(() => NOW);
+    for (let index = 0; index < ATLASSIAN_ACTION_APPROVAL_MAX_RETAINED; index += 1) {
+      const running = pending(`running-${String(index)}`);
+      expect(registry.createChatWriteApproval(running).ok).toBe(true);
+      accept(registry, running);
+      expect(claim(registry, running).ok).toBe(true);
+    }
+
+    expect(registry.createChatWriteApproval(pending("overflow"))).toEqual({
+      ok: false,
+      reason: "capacity-exhausted",
+    });
+    expect(retainedEntry(registry, "running-0").approval.state).toBe("claimed");
+  });
+
   it("keeps a running write while it drops older decided entries (#4885)", () => {
     const registry = new AtlassianActionApprovalRegistry(() => NOW);
     const running = pending("running");
@@ -615,11 +684,7 @@ describe("the memory bound of retained approvals", () => {
     accept(registry, running);
     expect(claim(registry, running).ok).toBe(true);
 
-    for (let index = 0; index < ATLASSIAN_ACTION_APPROVAL_MAX_RETAINED; index += 1) {
-      const done = pending(`done-${String(index)}`);
-      expect(registry.createChatWriteApproval(done).ok).toBe(true);
-      expect(registry.revokeChatWriteApproval(done.approval.approvalId)).toBe(true);
-    }
+    fillWriteHistory(registry);
 
     expect(registry.getChatWriteApproval("done-0")).toBeUndefined();
     expect(retainedEntry(registry, "running").approval.state).toBe("claimed");

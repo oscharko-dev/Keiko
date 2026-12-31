@@ -1,5 +1,7 @@
 "use client";
 
+import { FileTypeIcon } from "../files/FileTypeIcon";
+import styles from "./ViewerFileJump.module.css";
 import { useState, type ReactNode } from "react";
 
 /** One id per listed file that survives a changed list; a path may be listed more than once. */
@@ -47,16 +49,20 @@ export function ViewerFileJump({
     >
       <label>
         <span>{label}</span>
-        <select
-          value={selected}
-          onChange={(event) => setChoice({ shown, id: event.currentTarget.value })}
-        >
-          {files.map((file, index) => (
-            <option key={ids[index]} value={ids[index]}>
-              {file.path}
-            </option>
-          ))}
-        </select>
+        {/* A native option holds no drawing: the chosen file's type stands beside the list. */}
+        <span className={styles.cmpChosen}>
+          <FileTypeIcon name={files[ids.indexOf(selected)]?.path ?? ""} size={16} />
+          <select
+            value={selected}
+            onChange={(event) => setChoice({ shown, id: event.currentTarget.value })}
+          >
+            {files.map((file, index) => (
+              <option key={ids[index]} value={ids[index]}>
+                {file.path}
+              </option>
+            ))}
+          </select>
+        </span>
       </label>
       <button type="submit">{submitLabel}</button>
     </form>

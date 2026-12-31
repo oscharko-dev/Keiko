@@ -162,6 +162,7 @@ export const DE_MESSAGES = {
   "common.tryAgain": "Erneut versuchen",
   "common.dismiss": "Ausblenden",
   "common.close": "Schließen",
+  "common.opensInNewTab": "(öffnet in neuem Tab)",
   "gatewaySetup.loading.title": "Modell-Gateway-Einrichtung wird vorbereitet",
   "gatewaySetup.loading.description":
     "Die lokalen Einrichtungsfelder werden geladen. Es wurde noch keine Anbieteranfrage gestartet.",
@@ -174,7 +175,7 @@ export const DE_MESSAGES = {
   "shell.command.redo.panelOnly": "Wiederherstellen (nur Panel-Änderungen)",
   "workspace.selection.none": "Keine Arbeitsbereichsfenster ausgewählt",
   "workspace.binding.restoreVerificationFailed":
-    "Der aktive Task-Workspace hat die erneute Verifizierung nicht bestanden. Binden Sie ihn neu, bevor Sie einen Coding-Lauf starten.",
+    "Der aktive Task-Workspace hat die erneute Verifizierung nicht bestanden. Binde ihn neu, bevor du einen Coding-Lauf startest.",
   "workspace.binding.folderSettlementFailed":
     "Keiko konnte die Ordnerauswahl nicht prüfen. Prüfe den Arbeitsbereich erneut.",
   "workspace.binding.provisionFailed":
@@ -196,9 +197,9 @@ export const DE_MESSAGES = {
     "{count} ausgewählte Fenster übersprungen (nicht duplizierbar)",
   "workspace.clipboard.overflow.one": "1 weiteres Fenster passte nicht in diese Kopie",
   "workspace.clipboard.overflow.many": "{count} weitere Fenster passten nicht in diese Kopie",
-  "workspace.clipboard.noSelection": "Wählen Sie zuerst ein oder mehrere Fenster aus",
+  "workspace.clipboard.noSelection": "Wähle zuerst ein oder mehrere Fenster aus",
   "workspace.clipboard.nothingToPaste":
-    "Nichts zum Einfügen — kopieren oder schneiden Sie zuerst Fenster aus",
+    "Nichts zum Einfügen — kopiere oder schneide zuerst Fenster aus",
   "workspace.clipboard.workspaceFull": "Der Arbeitsbereich hat keinen Platz für weitere Fenster",
   "workspace.clipboard.noneEligible":
     "Die ausgewählten Fenster können nicht dupliziert werden — Chat- und Einzelinstanz-Fenster sind ausgenommen",
@@ -358,10 +359,7 @@ export const DE_MESSAGES = {
   "command.toggleTheme": "Hellen / dunklen Modus umschalten",
   "command.undoLabelled": "Rückgängig: {label}",
 
-  "chat.modelSelectionRemoved":
-    "Das für diesen Chat gewählte Modell ist nicht mehr verfügbar. Wähle ein anderes Modell, um fortzufahren.",
-  "chat.modelSelectionUnavailable":
-    "Das ausgewählte Modell ist vorübergehend nicht verfügbar. Wähle ein anderes verfügbares Modell oder warte auf seine Wiederherstellung.",
+  "chat.error.openModels": "Modelleinstellungen öffnen",
   "chat.error.modelNotReady.action": "Modellprüfung öffnen",
   "chat.error.group.retry.message":
     "Das hat gerade nicht geklappt. Das ist meistens nur vorübergehend.",
@@ -590,7 +588,7 @@ export const DE_MESSAGES = {
   "attachment.notice.noTextLayer":
     "„{name}“ enthält keinen lesbaren Text (etwa ein Scan oder ein Bild) — deine Nachricht wird ohne die Datei gesendet. Hänge das Bild als Bild an ein Modell an, das Bilder annimmt.",
   "attachment.notice.protectedDocument":
-    "„{name}“ ist passwortgeschützt — deine Nachricht wird ohne die Datei gesendet. Entferne den Schutz und hänge sie erneut an.",
+    "„{name}“ ist geschützt (Passwort oder Zertifikat) oder in einem alten Office-Format gespeichert — deine Nachricht wird ohne die Datei gesendet. Entferne den Schutz oder speichere sie in einem aktuellen Format und hänge sie erneut an.",
   "attachment.notice.oversizedDocument":
     "„{name}“ ist entpackt zu groß — deine Nachricht wird ohne die Datei gesendet. Teile das Dokument in kleinere Dateien auf und hänge diese an.",
   "attachment.notice.imageUndeliverable":
@@ -605,9 +603,9 @@ export const DE_MESSAGES = {
   "permControl.askEveryAction": "Jede Aktion nachfragen",
   "permControl.fullAccess": "Vollzugriff",
   "permControl.noteKeiko":
-    "Standardmäßig keine Rechte. Im manuellen Modus genehmigen Sie; im autonomen Modus steuert Keiko nach Richtlinie.",
+    "Standardmäßig keine Rechte. Im manuellen Modus genehmigst du; im autonomen Modus steuert Keiko nach Richtlinie.",
   "permControl.noteLegacyFull": "Älterer Modus: Der Agent handelt ohne Rückfrage.",
-  "permControl.noteLegacyAsk": "Älterer Modus: Sie genehmigen jede privilegierte Aktion.",
+  "permControl.noteLegacyAsk": "Älterer Modus: Du genehmigst jede privilegierte Aktion.",
 } satisfies MessageCatalog;
 
 export { germanServerMessage } from "./i18n-messages.server.de";

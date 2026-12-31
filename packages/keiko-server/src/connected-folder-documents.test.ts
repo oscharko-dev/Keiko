@@ -147,6 +147,15 @@ describe("folder.files on documents (#4757)", () => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("does not claim a password for a protected or old-format Office file", async () => {
+    put("locked.docx", ENCRYPTED_OFFICE);
+    const data = await call({ view: "read", path: "locked.docx" });
+    expect(data.nextStep).toContain(
+      "protected (password or certificate) or stored in an old Office format",
+    );
+    expect(data.nextStep).not.toContain("password-protected");
+  });
+
   it("refuses a document above the input ceiling before reading it", async () => {
     const fs: WorkspaceFs = {
       ...nodeWorkspaceFs,

@@ -152,7 +152,7 @@ describe("translate", () => {
       "Runtime authority no longer permits this action",
     );
     expect(translateOptionalWidget("de", "gitDelivery.blockReason.checkout-busy")).toBe(
-      "Ein anderer Vorgang verwendet diesen Checkout. Versuchen Sie es gleich erneut.",
+      "Ein anderer Vorgang verwendet diesen Checkout. Versuche es gleich erneut.",
     );
     expect(translateOptionalWidget("en", "gitDelivery.blockReason.checkout-busy")).toBe(
       "Another operation is using this checkout. Try again shortly.",
@@ -169,14 +169,14 @@ describe("translate", () => {
         translateOptionalWidget("en", key, values),
       ),
     ).toBe(
-      "The encrypted local image copy could not be removed now and will expire automatically.",
+      "The encrypted local image copy could not be removed now and will expire automatically. (ATTACHMENT_CLEANUP_DEFERRED)",
     );
     expect(
       presentChatSessionError(ATTACHMENT_CLEANUP_DEFERRED_ERROR, (key, values) =>
         translateOptionalWidget("de", key, values),
       ),
     ).toBe(
-      "Die verschlüsselte lokale Bildkopie konnte jetzt nicht entfernt werden und läuft automatisch ab.",
+      "Die verschlüsselte lokale Bildkopie konnte jetzt nicht entfernt werden und läuft automatisch ab. (ATTACHMENT_CLEANUP_DEFERRED)",
     );
     expect(
       presentChatSessionError("opaque-session-error", (key, values) =>

@@ -303,3 +303,10 @@ export {
   lendTempDirectories,
   forgetTempDirectory,
 } from "./temp-ownership.js";
+export {
+  assertQuickCheckOk,
+  duringDataUpgrade,
+  setStoredDataObserver,
+  type StoredDataObserver,
+  type StoredDataWork,
+} from "./data-upgrade-notice.js";

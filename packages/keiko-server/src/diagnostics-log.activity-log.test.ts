@@ -16,6 +16,7 @@ import {
   defaultServerDiagnosticSink,
   serverDiagnosticFromError,
 } from "./diagnostics-log.js";
+import { UnreadableLearnerAnswerError } from "./memory-salience.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { closeFileServerLogSinks, SERVER_LOG_LEVEL_ENV } from "./observability/index.js";
 
@@ -58,6 +59,22 @@ describe("diagnostic records on the activity log", () => {
       errorKind: "timeout",
       code: "GATEWAY_CALLER_DEADLINE",
       correlationId: "keiko-time-limit-proof",
+    });
+  });
+
+  it("records an unreadable learner answer as a failed validation, not as an internal fault", () => {
+    defaultServerDiagnosticSink.record(
+      serverDiagnosticFromError({
+        correlationId: "unreadable-learner-proof",
+        operation: "memory.learn.pass",
+        source: "memory-salience.learnStoredTurn",
+        error: new UnreadableLearnerAnswerError(),
+        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      }),
+    );
+    expect(readActivityLine(stateDir)).toMatchObject({
+      errorKind: "validation-failed",
+      correlationId: "unreadable-learner-proof",
     });
   });
 

@@ -9585,6 +9585,12 @@
               "required": false
             },
             {
+              "name": "startCancelReason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "surface",
               "type": "string",
               "dataClass": "closed-enum",
@@ -29629,6 +29635,12 @@
               "required": true
             },
             {
+              "name": "discardedVectorCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "movedVectorCount",
               "type": "integer",
               "dataClass": "count",
@@ -29638,6 +29650,12 @@
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reusedVectorCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": true
             }
           ],
@@ -36440,6 +36458,12 @@
             },
             {
               "name": "ownerCheck",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "previousFile",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
@@ -45591,6 +45615,12 @@
               "name": "code",
               "type": "string",
               "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "coveredChecksOmittedCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -56721,6 +56751,12 @@
           "analyzerProjection": "process-lifecycle",
           "safeContextFields": [
             {
+              "name": "dataUpgrade",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "healthRetries",
               "type": "integer",
               "dataClass": "count",
@@ -66268,6 +66304,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "customCaConfigured",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "durationMs",
               "type": "integer",
               "dataClass": "count",
@@ -66283,6 +66325,12 @@
               "name": "httpStatus",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "proxyConfigured",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {

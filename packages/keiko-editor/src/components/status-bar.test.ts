@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { EDITOR_STATUS_TEXT, type EditorStatusText } from "./status-bar-text.js";
 import {
   deriveEditorStatusBar,
   debugField,
@@ -140,8 +141,16 @@ describe("deriveEditorStatusBar diagnostics field", () => {
     const problems = field(view, "problems");
     expect(problems?.tone).toBe("default");
     expect(problems?.ariaLabel).toBe("Problems: 2 infos");
-    expect(problems?.label).not.toBe("0 ⚠ 0");
     expect(problems?.label).toBe("2 infos");
+  });
+
+  it("counts problems in words, never with a stand-in character", () => {
+    const label = (errors: number, warnings: number, infos: number): string | undefined =>
+      field(deriveEditorStatusBar(input({ diagnostics: { errors, warnings, infos } })), "problems")
+        ?.label;
+    expect(label(1, 0, 0)).toBe("1 error");
+    expect(label(0, 1, 4)).toBe("1 warning");
+    expect(label(1, 511, 4)).toBe("1 error, 511 warnings");
   });
 });
 
@@ -375,5 +384,39 @@ describe("language-intelligence field", () => {
     expect(fresh.liveSummary).toContain("Verification: failed");
     expect(field(announced, "run")?.label).toBe("Verification: failed");
     expect(announced.liveSummary).not.toContain("Verification: failed");
+  });
+});
+
+describe("deriveEditorStatusBar words", () => {
+  // Every phrase is replaced by its own id, so a word that skips the table shows up as English.
+  const marked = Object.fromEntries(
+    Object.keys(EDITOR_STATUS_TEXT).map((id) => [id, `<${id}>`]),
+  ) as EditorStatusText;
+
+  it.each<Partial<EditorStatusBarInput>>([
+    { cursor: null, completionsEnabled: false, readOnly: true, largeFileMode: "degraded" },
+    { saveStatus: "saving", selectedLineCount: 3, debug: { state: "paused" } },
+    { saveStatus: "error", debug: { state: "paused", isExceptionPause: true } },
+    { saveStatus: "conflict", debug: { state: "failed" } },
+    { dirty: true, debug: { state: "stopped" }, diagnostics: { errors: 1, warnings: 2, infos: 1 } },
+    { debug: { state: "stopping" }, diagnostics: { errors: 0, warnings: 0, infos: 0 } },
+    {
+      debug: { state: "running" },
+      formatting: { available: true, source: "none" },
+      languageService: { providerId: null, available: true },
+    },
+    {
+      debug: { state: "starting" },
+      formatting: { available: false, source: "none" },
+      languageService: { providerId: null, available: false },
+    },
+    { languageService: { providerId: "x", available: true } },
+    { languageService: { providerId: "x", available: false, unavailableReason: "y" } },
+  ])("takes every phrase from the host's table: %o", (overrides) => {
+    const view = deriveEditorStatusBar(input({ ...overrides, text: marked }));
+    for (const entry of view.fields) {
+      if (entry.id !== "language") expect(entry.label).toMatch(/^<.+>$/u);
+      expect(entry.ariaLabel).toMatch(/^<.+>$/u);
+    }
   });
 });

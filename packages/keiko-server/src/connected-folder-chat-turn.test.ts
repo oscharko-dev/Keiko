@@ -18,6 +18,7 @@ import { gitEnv } from "@oscharko-dev/keiko-git";
 import { PULL_CONFLICT_FILES_MAX } from "./gitDelivery/syncPullRecovery.js";
 import { CHAT_GIT_DESTINATION_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import { CODING_RUNTIME_GIT_MAX_STAGE_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-git";
+import * as chatGitWritePlans from "./gitDelivery/chatGitWritePlans.js";
 import * as gitDeliveryExecution from "./gitDelivery/execution.js";
 import type {
   ChatToolWriteApprovalView,
@@ -772,6 +773,15 @@ describe("turn selection for a Chat with a connected folder", () => {
     expect(JSON.stringify(f.diagnostics)).not.toContain(hidden);
   });
 
+  it("reads a failure before the approved change starts as refused, not as failed", async () => {
+    const message = "Stage docs/budget.txt";
+    const f = nativeIndexFixture(message, "autonomous-delivery", false);
+    vi.spyOn(chatGitWritePlans, "planChatGitWrite").mockRejectedValueOnce(new Error("no plan"));
+    await callIndex(f, message, "git.stage");
+    expect(indexPaths(f.root)).toBe("");
+    expect(lastWrite()).toMatchObject({ outcome: "refused", reason: "internal" });
+  });
+
   // Git may already have made the change when the answer is stopped during the approved run, so the
   // change reads as failed ("cannot tell"), never as one stopped before Git made it.
   it("reports a turn stopped while the approved change runs as failed, not as unchanged", async () => {
@@ -1212,6 +1222,7 @@ describe("grounded guidance of a folder tool turn", () => {
       .filter((message) => message.role === "system")
       .map((message) => message.content);
     expect(system).toContain(GROUNDED_FOLDER_TOOL_TURN_GUIDANCE);
+    expect(system.join(" ")).not.toContain("ask_human");
     expect(system.join("\n")).not.toContain("label Jira tool results");
     // A Git result has no file reference: the shared rule asking for one on every repository claim
     // made the lab's local model cite Git answers with markers such as [git_write:stage] (#4615).

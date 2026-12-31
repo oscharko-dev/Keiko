@@ -54,6 +54,7 @@ import {
   MAX_QUEUED_APPROVALS_PER_RUN,
   resolveCodingRuntimeSidecarLaunchTarget,
   type CodingRuntimeManager,
+  type CodingRuntimeStartResult,
   type CodingRuntimeManagerDeps,
   type CodingRuntimeLaunchRequest,
   type OpenCodeLifecycleAdapter,
@@ -7217,6 +7218,41 @@ describe("immutable draft delivery manager approvals", () => {
 });
 
 describe("asynchronous portable launch attestation", () => {
+  it("checks a shared Windows payload at five concurrent starts and again after drift", async () => {
+    const portable = createPortableRuntimeFixture();
+    const harness = reapingSpawnHarness();
+    const starts = Array.from({ length: 5 }, (_, index) => {
+      const { workspaceRoot, managedRoot, executablePath } = createManagedFixture();
+      const request = {
+        ...launchRequest(workspaceRoot, managedRoot, executablePath),
+        runId: `run-${String(index)}`,
+      };
+      const manager = createTestCodingRuntimeManager({
+        processEnv: {},
+        supervisor: testSupervisor(harness.spawn),
+        portableRuntimeResolver: () => ({
+          verification: portable.verification,
+          resourceRoot: portable.resourceRoot,
+          target: "windows-x64",
+        }),
+      });
+      return { manager, request };
+    });
+    const startAll = (): Promise<CodingRuntimeStartResult[]> =>
+      Promise.all(starts.map(({ manager, request }) => Promise.resolve(manager.start(request))));
+    const results = await startAll();
+    const stops = starts.map(({ manager, request }) => manager.stop(request.runId));
+    for (const stopped of await Promise.all(stops)) expect(stopped).toMatchObject({ ok: true });
+    for (const result of results) expect(result).toMatchObject({ ok: true });
+    expect(harness.children).toHaveLength(starts.length);
+
+    writeFileSync(join(portable.resourceRoot, portable.verification.licenseEvidencePath), "drift");
+    for (const result of await startAll()) {
+      expect(result).toMatchObject({ ok: false, failureCode: "archive-digest-mismatch" });
+    }
+    expect(harness.children).toHaveLength(starts.length);
+  });
+
   it("services a scheduled callback before a portable payload can spawn", async () => {
     const fixture = createManagedFixture();
     const portable = createPortableRuntimeFixture();

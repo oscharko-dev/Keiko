@@ -4384,6 +4384,23 @@ describe("Files reads refused while the session was gone", () => {
     expect(screen.queryByText(/not connected/u)).not.toBeInTheDocument();
   });
 
+  it("lists the folder again that was read while Keiko was not running", async () => {
+    vi.mocked(fetchFilesTree)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue({ root: "/repo", path: "", entries: [], truncated: false });
+    vi.mocked(fetchGitStatus).mockRejectedValue(refused);
+    render(<FilesWidget root="/repo" />);
+    expect(await screen.findByText(/unable to read this folder/iu)).toBeInTheDocument();
+    expect(fetchFilesTree).toHaveBeenCalledTimes(1);
+
+    await returnSession();
+
+    await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByText(/unable to read this folder/iu)).not.toBeInTheDocument(),
+    );
+  });
+
   it("goes on saying it while the folder is still refused although the session was confirmed", async () => {
     vi.mocked(fetchFilesTree).mockReset().mockRejectedValue(refused);
     const { rerender } = render(<FilesWidget root="/repo" />);

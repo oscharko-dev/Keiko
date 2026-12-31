@@ -1,5 +1,6 @@
 "use client";
 
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import { askHumanScopeId } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import { CodingRunAgentModelsNotice } from "./CodingRunAgentModelsNotice";
 import { CodingRunProjectAgentsNotice } from "./CodingRunProjectAgentsNotice";
@@ -65,6 +66,11 @@ import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSes
 import { usePromptDeliveryNotice } from "./usePromptDeliveryNotice";
 import { useActiveRunConflictNotice } from "./useActiveRunConflictNotice";
 import {
+  draftClearable,
+  useClearedDraft,
+  type ComposerDraftLine,
+} from "./CodingWorkbenchDraftLine";
+import {
   CodingTaskPreview,
   CodingTaskSessionBar,
   CodingTaskTranscript,
@@ -85,6 +91,8 @@ import {
   useWorkbenchReviewHandoff,
   type AcceptLineReference,
 } from "./codingWorkbenchReviewHandoff";
+import { ReviewDraftNotice } from "./CodingWorkbenchReviewComments";
+import { reviewTask } from "./codingWorkbenchReviewNotes";
 import type { ActionsMenuCount } from "../shared/ActionsMenu";
 import { WorkbenchHeadNoticePlace, WorkbenchHeadNotices } from "./codingWorkbenchHeadNotices";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
@@ -194,6 +202,7 @@ import {
 } from "@/lib/useCodingWorkbenchRuntime";
 import { isCodingWorkbenchRunAdmission } from "@/lib/coding-workbench-runtime-hooks";
 import { useAutonomyModePolicy } from "../../hooks/useAutonomyModePolicy";
+import { usePersonPicks } from "./usePersonPicks";
 import {
   codingWorkbenchVisibleIdentity,
   offeredCodingWorkbenchAgents,
@@ -595,6 +604,8 @@ interface ResumeModeSelection {
 
 interface WorkbenchAuthoritySelection {
   readonly pending: boolean;
+  /** The stored mode is being read, or the shown one is only now taking it over. */
+  readonly settling: boolean;
   readonly errorMessage: string | null;
   readonly onChange: (mode: CodingWorkbenchMode) => void;
 }
@@ -606,6 +617,11 @@ function useWorkbenchAuthoritySelection(
 ): WorkbenchAuthoritySelection {
   const policy = useAutonomyModePolicy();
   const runState = state.run.value?.state;
+  // Still false in the commit that brings the stored mode, where the effect below applies it.
+  const [applied, setApplied] = useState(!policy.pending);
+  useEffect(() => {
+    if (!policy.pending) setApplied(true);
+  }, [policy.pending]);
   useEffect(() => {
     if (
       activeRunState(runState) ||
@@ -626,6 +642,7 @@ function useWorkbenchAuthoritySelection(
   ]);
   return {
     pending: policy.pending,
+    settling: policy.pending || !applied,
     errorMessage:
       policy.error === null ? null : t(`codingWorkbench.composer.authority.error.${policy.error}`),
     onChange: (mode): void => {
@@ -2007,6 +2024,7 @@ export function CodingWorkbenchWindow({
   const approvalAction = useRef(false);
   const t = useCodingWorkbenchTranslate();
   const authority = useWorkbenchAuthoritySelection(state, actions, t);
+  const picks = usePersonPicks();
   const workbenchLabel = useTranslate()("rail.coding");
   const pendingPermission = runPendingPermission(state);
   const runIsActive = runIsActiveFrom(state);
@@ -2147,7 +2165,11 @@ export function CodingWorkbenchWindow({
             onOpenHistory={onOpenHistory}
             onOpenWorkbench={onOpenWorkbench}
             state={state}
-            actions={actions}
+            actions={{
+              ...actions,
+              setReasoningEffort: picks.counted(actions.setReasoningEffort),
+            }}
+            personPicks={picks.count}
             holdDraftWhile={holdDraftWhile}
             draftJoinHold={joinHold}
             draftController={draftController}
@@ -2156,6 +2178,7 @@ export function CodingWorkbenchWindow({
             selectedRoot={selectedRoot}
             selectedBranch={selectedBranch}
             taskIntent={taskIntent}
+            savedDraftText={draftIntent}
             draftOwner={draftOwner}
             composerHasFiles={composerHasFiles}
             onComposerFiles={composerFiles.report}
@@ -2177,15 +2200,15 @@ export function CodingWorkbenchWindow({
             skills={skills}
             codingModels={codingModels}
             heldModel={heldCodingModel(chatCatalog, codingModels, state.selectedModelId)}
-            onSelectedModelChange={modelSelection.onChange}
-            authority={authority}
+            onSelectedModelChange={picks.counted(modelSelection.onChange)}
+            authority={{ ...authority, onChange: picks.counted(authority.onChange) }}
             onOpenGit={onOpenGit}
-            onSelectRepository={onSelectRepository}
-            onSelectBranch={branchChoice.select}
+            onSelectRepository={picks.counted(onSelectRepository)}
+            onSelectBranch={picks.counted(branchChoice.select)}
             location={location}
             folderMode={folderMode}
             locationState={locationState}
-            onSelectLocation={onSelectLocation}
+            onSelectLocation={picks.counted(onSelectLocation)}
             runWorkspace={runWorkspace}
             repositoryRoot={repositoryRoot}
             runIsActive={runIsActive}
@@ -2201,7 +2224,10 @@ export function CodingWorkbenchWindow({
     activeWorkspace,
     onSelectRepository,
     onOpenHistory,
-    earlierDraftRecovery,
+    <>
+      {earlierDraftRecovery}
+      <ReviewDraftNotice drafts={draftController} />
+    </>,
     <AskHumanWindow {...askHuman} suspended={false} noticeOnly />,
   );
 }
@@ -2806,6 +2832,7 @@ function NewWorkbenchButton({ onOpen }: { readonly onOpen: (() => void) | undefi
 }
 
 interface WorkbenchContentProps {
+  readonly personPicks: number;
   readonly askHuman: ComponentProps<typeof AskHumanWindow>;
   readonly shell: RefObject<HTMLElement | null>;
   readonly draftKey: string | undefined;
@@ -2825,6 +2852,8 @@ interface WorkbenchContentProps {
   readonly folderMode: boolean;
   readonly locationState: WorkbenchExecutionLocationState;
   readonly taskIntent: string;
+  /** The window's saved draft; it differs from `taskIntent` while a refused task is held. */
+  readonly savedDraftText: string;
   /** Who the draft belongs to; counted up each time the task is left and the draft reset. */
   readonly draftOwner: number;
   /** Whether files are added to the composer, or being prepared for it. */
@@ -3449,6 +3478,28 @@ type WorkbenchColumnsInput = Omit<
   "alert" | "workbenchLabel" | "earlierDraftRecovery"
 >;
 
+/**
+ * Drafts beside the composer's own that wait for the person. An open review says its own itself, and
+ * a task preview, which hides this surface, says them all.
+ */
+function OwnDraftNotices({
+  columns,
+  reviewOpen,
+  children,
+}: {
+  readonly columns: WorkbenchColumnsInput;
+  readonly reviewOpen: boolean;
+  readonly children: ReactNode;
+}): ReactNode {
+  if (columns.history.preview !== undefined) return null;
+  return (
+    <>
+      {children}
+      {reviewOpen ? null : <ReviewDraftNotice drafts={columns.draftController} />}
+    </>
+  );
+}
+
 function WorkbenchContent(props: WorkbenchContentProps): ReactNode {
   const { alert, workbenchLabel, earlierDraftRecovery, ...columns } = props;
   const { shell, state, repositoryRoot, selectedBranch, history } = columns;
@@ -3485,7 +3536,9 @@ function WorkbenchContent(props: WorkbenchContentProps): ReactNode {
                 columns={columns}
                 alert={alert}
                 earlierDraftRecovery={
-                  history.preview === undefined ? earlierDraftRecovery : undefined
+                  <OwnDraftNotices columns={columns} reviewOpen={frame.panel === "review"}>
+                    {earlierDraftRecovery}
+                  </OwnDraftNotices>
                 }
                 notices={<WorkbenchNotices columns={columns} />}
                 onReviewChanges={reviewChanges}
@@ -3924,6 +3977,8 @@ function startHasKnownHold(props: WorkbenchColumnsProps): boolean {
 
 function startSelectionIsReading(props: WorkbenchColumnsProps): boolean {
   const { locationState, taskBranchMove, state } = props;
+  // The mode on screen is not the stored one yet; a Start now would run with the wrong one.
+  if (props.authority.settling) return true;
   if (startHasKnownHold(props)) return false;
   if (canStartAtLocation(state, locationState, taskBranchMove)) return false;
   if (!locationState.ready) return locationState.pending;
@@ -4271,6 +4326,7 @@ interface WorkbenchColumnDraft {
   readonly draftSettlement: ReturnType<typeof useDraftSettlement>;
   readonly summaryTarget: ReturnType<typeof summaryWorkspaceKey>;
   readonly summaryDraft: ReturnType<typeof useBoundSummaryDraft>;
+  readonly draftLine: ComposerDraftLine;
   readonly taskIntent: string;
   readonly onTaskIntentChange: (intent: string) => void;
   readonly canOfferSummaryDraft: boolean;
@@ -4364,6 +4420,28 @@ function useSentInformation(mutation: CodingWorkbenchMutationState, editor: Draf
   }, [mutation, editor]);
 }
 
+/** The task a cleared draft was typed for: "Undo" never carries it into another one. */
+function draftScope(owner: number, history: CodingTaskSession): string {
+  return [owner, history.detail?.task.id, history.conversationId].join("|");
+}
+
+function draftLineOf(
+  cleared: ReturnType<typeof useClearedDraft>,
+  props: WorkbenchColumnsProps,
+  requestShown: boolean,
+): ComposerDraftLine {
+  const saved = props.draftPersistence;
+  return {
+    ...cleared,
+    clearable: draftClearable({
+      saved: savedDraftRead(saved) ? saved : undefined,
+      requestShown,
+      historyPending: props.history.pending,
+      heldTask: props.taskIntent !== props.savedDraftText,
+    }),
+  };
+}
+
 function useWorkbenchColumnDraft(
   props: WorkbenchColumnsProps,
   issuePending: boolean,
@@ -4373,12 +4451,14 @@ function useWorkbenchColumnDraft(
   const draftSettlement = useDraftSettlement(state.mutation);
   const summaryTarget = summaryWorkspaceKey(props);
   const inComposer = useInComposer(composerHandle);
+  const cleared = useClearedDraft(props.taskIntent, draftScope(props.draftOwner, history));
   const summaryDraft = useBoundSummaryDraft(
     summaryTarget,
     props.taskIntent,
     props.onTaskIntentChange,
     () => composerHandle.current?.focus(),
-    inComposer || !savedDraftRead(props.draftPersistence),
+    // A cleared draft still occupies the field, so no waiting request takes it before "Undo".
+    inComposer || cleared.cleared !== undefined || !savedDraftRead(props.draftPersistence),
     props.draftController,
   );
   const { text: taskIntent, change: onTaskIntentChange } = summaryDraft;
@@ -4399,6 +4479,7 @@ function useWorkbenchColumnDraft(
     draftSettlement,
     summaryTarget,
     summaryDraft,
+    draftLine: draftLineOf(cleared, props, summaryDraft.active),
     taskIntent,
     onTaskIntentChange,
     canOfferSummaryDraft:
@@ -4668,6 +4749,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     draftSettlement,
     summaryTarget,
     summaryDraft,
+    draftLine,
     taskIntent,
     onTaskIntentChange,
     canOfferSummaryDraft,
@@ -4730,7 +4812,8 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const freshSessionNotice = useRef<HTMLParagraphElement>(null);
   const runId = state.run.value?.runId;
   const shownTaskId = history.detail?.task.id;
-  const reviewScope = JSON.stringify([runId, shownTaskId, repositoryRoot, selectedBranch]);
+  const reviewedTask = reviewTask(state.run.value, shownTaskId);
+  const reviewScope = reviewedTask ?? JSON.stringify([runId, repositoryRoot]);
   const reviewHandoff = useWorkbenchReviewHandoff(
     reviewScope,
     props.reviewOpen,
@@ -4847,6 +4930,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     <TaskStartSection
       workspaceControls={renderWorkbenchRepositoryControls(props, runIsActive, "composer")}
       temporaryDraft={summaryDraft.active}
+      draftLine={draftLine}
       onAttachmentsPresent={props.onComposerFiles}
       taskIntent={taskIntent}
       onTaskIntentChange={recordDraftClear(onTaskIntentChange, props.askHuman.editor)}
@@ -4865,8 +4949,6 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       composerHandle={composerHandle}
       canStart={canStartAtLocation(state, locationState, taskBranchMove)}
       startSelection={JSON.stringify([
-        props.selectedRoot ?? repositoryRoot,
-        selectedBranch,
         props.location,
         props.draftOwner,
         summaryDraft.active ? summaryTarget : null,
@@ -4874,18 +4956,23 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
         history.fork?.taskId,
         history.fork?.beforeMessageId,
         history.fork?.targetWorkspace?.workspaceId,
-        state.selectedModelId,
         state.runtimePreference,
-        state.requestedMode,
-        state.reasoningEffort,
         state.agent,
+        state.requestedMode,
+        props.personPicks,
         connectors.jiraPodId,
         connectors.githubPodId,
         connectors.knowledgeScopes,
         connectors.connectorScopes,
         connectors.mcpServerPicks,
       ])}
-      startBinding={startBinding}
+      startArrivals={[
+        props.selectedRoot ?? repositoryRoot ?? undefined,
+        selectedBranch ?? undefined,
+        startBinding,
+        state.selectedModelId ?? undefined,
+        state.reasoningEffort ?? undefined,
+      ]}
       startSelectionPending={startSelectionIsReading(props)}
       draftJoinHold={summaryDraft.joinHold ?? props.draftJoinHold}
       runState={state.run.value?.state}
@@ -5051,6 +5138,9 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
         {stop.confirmation}
         <WorkbenchReviewLayer
           scope={reviewScope}
+          task={reviewedTask}
+          drafts={props.draftController}
+          runId={runId ?? history.detail?.task.latestRunId}
           open={props.reviewOpen}
           pairing={state.pairing}
           changes={journeyChanges}
@@ -6340,6 +6430,7 @@ function ApprovalChangedPaths({
     >
       {review.paths.map((path) => (
         <li className={styles.approvalChangedFile} key={path}>
+          <FileTypeIcon name={path} size={14} inline />
           {renamedFrom(review, path)}
           {path}
         </li>

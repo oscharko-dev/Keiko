@@ -3684,7 +3684,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["request"],
+        values: ["request", "review"],
       },
       saveOperation: {
         type: "string",
@@ -3945,6 +3945,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "non-fast-forward",
           "remote-alias-missing",
           "remote-unreachable",
+          "no-answer",
           "operation-in-progress",
           "no-operation-to-abort",
           "recovery-target-unset",
@@ -6598,6 +6599,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      dataUpgrade: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       launchBound: {
         type: "boolean",
         dataClass: "closed-enum",
@@ -8384,6 +8390,19 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         values: ["started", "recovered", "exhausted"],
       },
+      startCancelReason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "by-person",
+          "draft-changed",
+          "selection-changed",
+          "workspace-changed",
+          "blocked",
+          "window-closed",
+        ],
+      },
       startBlocker: {
         type: "string",
         dataClass: "closed-enum",
@@ -8565,6 +8584,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "coding-task-reset",
           "coding-task-reset-deferred",
           "coding-task-reset-superseded",
+          "coding-task-draft-cleared",
+          "coding-task-draft-restored",
           "markdown-view-changed",
           "markdown-rich-unavailable",
         ],
@@ -21086,7 +21107,13 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["run-active", "workspace-inactive", "retrying", "unprotected-choice"],
+        values: [
+          "run-active",
+          "workspace-inactive",
+          "retrying",
+          "unprotected-choice",
+          "new-message",
+        ],
       },
       refusal: {
         type: "string",
@@ -29957,7 +29984,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["restored", "discarded", "saved", "kept"],
+        values: ["restored", "discarded", "saved", "kept", "set-aside"],
       },
       reason: {
         type: "string",
@@ -31251,6 +31278,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "unread",
           "failed",
         ],
+      },
+      previousFile: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["set-aside"],
       },
       ownerCheck: {
         type: "string",
@@ -35847,6 +35880,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "certificate-not-trusted",
           "repository-not-found",
           "remote-unavailable",
+          "no-answer",
           "not-mergeable",
           "checks-failing",
           "approvals-missing",
@@ -39940,6 +39974,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       omittedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      coveredChecksOmittedCount: {
         type: "integer",
         dataClass: "count",
         required: false,
@@ -47853,9 +47892,19 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["reembedded", "index-dropped"],
+        values: ["reembedded", "index-dropped", "not-published"],
       },
       movedVectorCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      reusedVectorCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      discardedVectorCount: {
         type: "integer",
         dataClass: "count",
         required: true,
@@ -66482,6 +66531,16 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "boolean",
         dataClass: "closed-enum",
         required: true,
+      },
+      proxyConfigured: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      customCaConfigured: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
       },
       durationMs: {
         type: "integer",

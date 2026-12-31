@@ -59,21 +59,39 @@ function commandReadRoots(command: string): readonly string[] {
     : [directory];
 }
 
+// Only a versioned Node keg identifies a custom prefix. The prefix enters a Seatbelt
+// regular expression, so accept canonical components with a closed alphabet and quote dots.
+export function nodeCellarPrefix(bin: string): string | undefined {
+  const match = /^(.*)\/Cellar\/node(?:@\d+)?\/\d[\d._]*\/bin$/u.exec(bin);
+  const prefix = match?.[1];
+  if (!prefix?.startsWith("/")) return undefined;
+  const parts = prefix.slice(1).split("/");
+  if (parts.some((part) => part === "." || part === ".." || !/^[\w. -]+$/u.test(part)))
+    return undefined;
+  return prefix;
+}
+
 function installedLibraryReads(systemReadRoots: readonly string[]): string {
-  const prefixes = ["/opt/homebrew", "/usr/local"].filter((prefix) =>
-    systemReadRoots.some((root) => root.startsWith(`${prefix}/Cellar/`)),
+  const prefixes = new Set<string>();
+  for (const root of systemReadRoots) {
+    const prefix = nodeCellarPrefix(root);
+    if (prefix !== undefined) prefixes.add(prefix);
+  }
+  return [...prefixes].map(installedPrefixReads).join("");
+}
+
+function installedPrefixReads(prefix: string): string {
+  const base = prefix.replaceAll(".", "[.]");
+  const library = `^${base}/(Cellar/[^/]+/[^/]+|opt/[^/]+)/lib/[^/]+[.]dylib$`;
+  const openssl = `^${base}/Cellar/openssl@3/[0-9._]+/lib/ossl-modules/legacy[.]dylib$`;
+  const icu = `^${base}/Cellar/icu4c(@[0-9]+)?/[0-9._]+/share/icu/[0-9.]+/icudt[0-9]+l[.]dat$`;
+  return (
+    `(allow file-read-metadata (subpath ${sbplString(prefix + "/Cellar")}) ` +
+    `(subpath ${sbplString(prefix + "/opt")}) ` +
+    `(subpath ${sbplString(prefix + "/bin")}))` +
+    `(allow file-read-data (regex ${sbplString(library)}))` +
+    `(allow file-read-data (regex ${sbplString(openssl)}) (regex ${sbplString(icu)}))`
   );
-  return prefixes
-    .map((prefix) => {
-      const library = `^${prefix}/(Cellar/[^/]+/[^/]+|opt/[^/]+)/lib/[^/]+[.]dylib$`;
-      return (
-        `(allow file-read-metadata (subpath ${sbplString(prefix + "/Cellar")}) ` +
-        `(subpath ${sbplString(prefix + "/opt")}) ` +
-        `(subpath ${sbplString(prefix + "/bin")}))` +
-        `(allow file-read-data (regex ${sbplString(library)}))`
-      );
-    })
-    .join("");
 }
 
 // What the native profile's read boundary admits besides the workspace, the private state and the

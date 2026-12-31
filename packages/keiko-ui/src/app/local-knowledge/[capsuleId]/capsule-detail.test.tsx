@@ -1159,10 +1159,9 @@ describe("CapsuleDetail — contextual retrieval section", () => {
     });
     expect(screen.getByText("7")).toBeInTheDocument();
     expect(screen.getByText(/1 degraded/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /full rebuild Knowledge Pod/i })).toHaveAttribute(
-      "data-recommended",
-      "true",
-    );
+    expect(
+      screen.getByRole("button", { name: /full rebuild \/ rechunk: Knowledge Pod/i }),
+    ).toHaveAttribute("data-recommended", "true");
   });
 });
 
@@ -1571,7 +1570,9 @@ describe("CapsuleDetail — vectorCompatible=false", () => {
     await waitFor(() => {
       expect(screen.getAllByText(/Incompatible/i).length).toBeGreaterThan(0);
     });
-    expect(screen.getByRole("button", { name: /current embedding model/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /full re-embed current model/i }),
+    ).toBeInTheDocument();
   });
 
   it("renders stale-reason list items when staleReasons is non-empty", async () => {
@@ -1696,6 +1697,20 @@ function detailWithLargeDocs(health: CapsuleLargeDocumentHealth): CapsuleDetailD
 }
 
 describe("CapsuleDetail — large-document progress", () => {
+  it("shows a PDF read as text only calmly and in plain words", async () => {
+    const health = largeDocumentHealth();
+    const progress = health.progress.map((entry) => ({ ...entry, coverage: "text-only" as const }));
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={resolveDetail(detailWithLargeDocs({ ...health, progress }))}
+      />,
+    );
+
+    const label = await screen.findByText("All text covered");
+    expect(label).toHaveAttribute("data-tone", "ok");
+    expect(screen.queryByText("text-only coverage")).toBeNull();
+  });
+
   it("renders per-document phase progress, partial-coverage badge, and quality warnings", async () => {
     render(
       <CapsuleDetail fetchDetailImpl={resolveDetail(detailWithLargeDocs(largeDocumentHealth()))} />,

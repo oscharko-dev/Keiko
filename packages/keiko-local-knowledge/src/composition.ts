@@ -149,7 +149,7 @@ function composeScopeFromSet(store: KnowledgeStore, set: CapsuleSet): ComposedRe
   const alwaysQueryCapsuleIds = capsules.filter((c) => c.alwaysQuery === true).map((c) => c.id);
   const routingMap = new Map<KnowledgeCapsuleId, string>();
   for (const capsule of capsules) {
-    validateSourceRoutingForCapsule(capsule, listCapsuleSources(store, capsule.id));
+    validateSourceRoutingForCapsule(capsule, listCapsuleSources(store, capsule.id), store);
     if (capsule.sourceRoutingInstructions !== undefined) {
       routingMap.set(capsule.id, capsule.sourceRoutingInstructions);
     }

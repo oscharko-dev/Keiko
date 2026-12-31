@@ -7,6 +7,8 @@
 // UI's lib/types re-export. Citations are static evidence references until a future change wires
 // them to the Files-window preview at the cited line range.
 
+import { FileTypeIcon } from "./files/FileTypeIcon";
+import { fileTypeOf } from "./files/file-types";
 import { useCallback, useId, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -511,6 +513,29 @@ function useCitationReference(
   );
 }
 
+// What stands before a citation's text: the document's format, and the file's icon where the
+// reference is not a link that draws its own.
+function CitationLead({
+  documentFormat,
+  plainPath,
+}: {
+  readonly documentFormat: string | undefined;
+  readonly plainPath: string | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <>
+      {documentFormat === undefined ? null : (
+        <>
+          <span className="grounded-citation-doc-badge">{documentFormat}</span>
+          <span className="sr-only">{t("grounded.citation.extractedText")}</span>
+        </>
+      )}
+      {plainPath === undefined ? null : <FileTypeIcon name={plainPath} size={14} inline />}
+    </>
+  );
+}
+
 function CitationReference({
   citation,
   repositoryRoots,
@@ -533,12 +558,10 @@ function CitationReference({
     repositoryRoots.length > 0;
   return (
     <span className="grounded-citation" title={citationTitle(citation, t)}>
-      {documentFormat === undefined ? null : (
-        <>
-          <span className="grounded-citation-doc-badge">{documentFormat}</span>
-          <span className="sr-only">{t("grounded.citation.extractedText")}</span>
-        </>
-      )}
+      <CitationLead
+        documentFormat={documentFormat}
+        plainPath={canOpenRepositoryCitation ? undefined : citation.scopePath}
+      />
       <span className="grounded-citation-range">
         {canOpenRepositoryCitation ? (
           <RepositoryReferenceInline
@@ -1044,6 +1067,18 @@ function UnverifiedSupportBadge(): ReactNode {
   );
 }
 
+// A Pod citation reads "report.pdf · page 3": the document's name comes first. A page of a manual
+// or a Jira issue carries no file type, and gets no file's icon.
+function KnowledgeDocumentIcon({
+  citation,
+}: {
+  readonly citation: LocalKnowledgeEvidenceCitation;
+}): ReactNode {
+  const [documentName = ""] = citation.label.split(" · ");
+  if (citation.htmlManual !== undefined || fileTypeOf(documentName).key === "other") return null;
+  return <FileTypeIcon name={documentName} size={14} inline />;
+}
+
 function knowledgeCitationLabel(
   citation: LocalKnowledgeEvidenceCitation,
   t: I18nTranslate,
@@ -1272,6 +1307,7 @@ function KnowledgeEditorCitationChip({
           void controller.openCitation(citation);
         }}
       >
+        <KnowledgeDocumentIcon citation={citation} />
         <span className="grounded-citation-range">{label}</span>
         {unverified ? <UnverifiedSupportBadge /> : null}
         <span className="grounded-citation-action-label">{actionLabel}</span>
@@ -1308,6 +1344,7 @@ function KnowledgeCitationWithoutPdf({
   }
   return (
     <span className="grounded-citation" title={knowledgeCitationTitle(citation, t)}>
+      <KnowledgeDocumentIcon citation={citation} />
       <span className="grounded-citation-range">{label}</span>
       {unverified ? <UnverifiedSupportBadge /> : null}
     </span>
@@ -1371,6 +1408,7 @@ function KnowledgeCitationChip({
         void citationPreview.openCitation(citation, "citation-chip");
       }}
     >
+      <KnowledgeDocumentIcon citation={citation} />
       <span className="grounded-citation-range">{label}</span>
       {unverified ? <UnverifiedSupportBadge /> : null}
       <span className="grounded-citation-action-label">{actionLabel}</span>

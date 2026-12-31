@@ -393,6 +393,21 @@ describe("useDictation — enabled happy path (AC2)", () => {
     expect(result.current.phase).toBe("idle");
   });
 
+  it("reports a connection lost during upload as a failed transcription", async () => {
+    const recorder = makeRecorder({});
+    const { result } = setup({
+      recorder,
+      transcribe: () => Promise.reject(new TypeError("Failed to fetch")),
+    });
+
+    act(() => result.current.start());
+    await waitFor(() => expect(result.current.phase).toBe("recording"));
+    act(() => result.current.stop());
+
+    await waitFor(() => expect(result.current.phase).toBe("error"));
+    expect(result.current.error?.reason).toBe("transcribe-failed");
+  });
+
   it("records, transcribes, previews, edits, and inserts the transcript", async () => {
     const recorder = makeRecorder({});
     const { result, onInsert, transcribe } = setup({ recorder, language: "en" });

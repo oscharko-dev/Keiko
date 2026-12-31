@@ -14,6 +14,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import type { CliIo } from "./runner.js";
+import { keepPackageManifestMark, parsePackageManifestJson } from "./package-manifest-json.js";
 
 export const KEIKO_START_SCRIPT = "node ./node_modules/@oscharko-dev/keiko/dist/cli/index.js start";
 export const KEIKO_STOP_SCRIPT = "node ./node_modules/@oscharko-dev/keiko/dist/cli/index.js stop";
@@ -46,6 +47,7 @@ interface LoadedPackageJson {
   readonly ok: true;
   readonly packageJson: Record<string, unknown>;
   readonly indent: string | number;
+  readonly raw: string;
 }
 
 interface InitializedPackageJson {
@@ -267,7 +269,7 @@ function loadPackageJson(packagePath: string): LoadedPackageJson | InitError {
   }
   let packageJson: unknown;
   try {
-    packageJson = JSON.parse(raw);
+    packageJson = parsePackageManifestJson(raw);
   } catch {
     return {
       ok: false,
@@ -277,7 +279,7 @@ function loadPackageJson(packagePath: string): LoadedPackageJson | InitError {
   if (!isRecord(packageJson)) {
     return { ok: false, message: "keiko init: package.json must contain a JSON object.\n" };
   }
-  return { ok: true, packageJson, indent: detectIndent(raw) };
+  return { ok: true, packageJson, indent: detectIndent(raw), raw };
 }
 
 // #KEIKO-0503: temp-file-then-renameSync in the same directory as parsed.packagePath
@@ -491,7 +493,10 @@ export function runInitCli(
     return 1;
   }
 
-  const rendered = stringifyPackageJson(initialized.value, loaded.indent);
+  const rendered = keepPackageManifestMark(
+    loaded.raw,
+    stringifyPackageJson(initialized.value, loaded.indent),
+  );
   if (parsed.dryRun) {
     io.out(rendered);
     return 0;

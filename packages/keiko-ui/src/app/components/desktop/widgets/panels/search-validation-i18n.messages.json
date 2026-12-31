@@ -1,0 +1,62 @@
+{
+  "replacement too large": {
+    "en": "The replacement is too long. Shorten it and try again.",
+    "de": "Der Ersatztext ist zu lang. Kürze ihn und versuche es erneut."
+  },
+  "replacement invalid": {
+    "en": "Check the replacement text.",
+    "de": "Prüfe den Ersatztext."
+  },
+  "query empty": {
+    "en": "Enter a search term.",
+    "de": "Gib einen Suchbegriff ein."
+  },
+  "query too long": {
+    "en": "Shorten the search term.",
+    "de": "Kürze den Suchbegriff."
+  },
+  "query regex too long": {
+    "en": "Shorten the regular expression.",
+    "de": "Kürze den regulären Ausdruck."
+  },
+  "query regex unsafe": {
+    "en": "Simplify the regular expression to avoid excessive backtracking.",
+    "de": "Vereinfache den regulären Ausdruck, um zu viele Suchschritte zu vermeiden."
+  },
+  "query regex invalid": {
+    "en": "Check the regular expression.",
+    "de": "Prüfe den regulären Ausdruck."
+  },
+  "includeGlobs invalid": {
+    "en": "Check the file patterns to include.",
+    "de": "Prüfe die Muster für einzuschließende Dateien."
+  },
+  "excludeGlobs invalid": {
+    "en": "Check the file patterns to exclude.",
+    "de": "Prüfe die Muster für auszuschließende Dateien."
+  },
+  "includeGlobs too many": {
+    "en": "Use fewer inclusion patterns.",
+    "de": "Verwende weniger Einschlussmuster."
+  },
+  "excludeGlobs too many": {
+    "en": "Use fewer exclusion patterns.",
+    "de": "Verwende weniger Ausschlussmuster."
+  },
+  "files too many": {
+    "en": "Select fewer files.",
+    "de": "Wähle weniger Dateien aus."
+  },
+  "root empty": {
+    "en": "Select a project folder.",
+    "de": "Wähle einen Projektordner aus."
+  },
+  "scopePath invalid": {
+    "en": "Check the search path.",
+    "de": "Prüfe den Suchpfad."
+  },
+  "invalid": {
+    "en": "Check the search options and try again.",
+    "de": "Prüfe die Suchoptionen und versuche es erneut."
+  }
+}

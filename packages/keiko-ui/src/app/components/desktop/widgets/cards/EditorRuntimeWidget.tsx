@@ -121,6 +121,7 @@ import {
   type EditorSymbolsResponse,
   type EditorTextEdit,
   type InlineCompletionTelemetrySnapshot,
+  type EditorStatusLanguageService,
   type KeikoEditorLoadState,
   type PatchPreviewModel,
   type PatchPreviewSource,
@@ -188,7 +189,10 @@ import {
   mapWireToEditorSymbolsResponse,
 } from "../../../../../lib/editor-language";
 import { useLocale, useTranslate, type I18nTranslate } from "../../../../../lib/i18n";
-import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import {
+  useOptionalWidgetTranslate,
+  type OptionalWidgetTranslate,
+} from "@/lib/optional-widget-i18n";
 import { EN_MESSAGES } from "../../../../../lib/i18n-messages.en";
 import type {
   EditorAgentPaneSnapshot,
@@ -204,6 +208,7 @@ import type { OpenEditorFileRequest, OpenEditorFileResult } from "../../hooks/us
 import { Icons } from "../../Icons";
 import conflictStyles from "./EditorConflicts.module.css";
 import runtimeStyles from "./EditorRuntimeWidget.module.css";
+import { editorStatusText } from "./editorStatusBarText";
 import { EditorDocumentActions, type EditorDocumentAction } from "./EditorDocumentActions";
 import { useEditorBufferSafety } from "./useEditorBufferSafety";
 
@@ -451,9 +456,6 @@ const FORMAT_ON_SAVE_DEADLINE_MS = 5_000;
  * edits instead would persist a half-formatted file under a clean "saved" — the same silent partial
  * application the rename changeset refuses (0.3.0 release audit).
  */
-const FORMAT_ON_SAVE_CAPPED_MESSAGE =
-  "Format-on-save stopped because the formatter hit a result limit and returned only part of the " +
-  "reformat. Nothing was written. Turn format-on-save off to save this file unformatted.";
 const UTF8_ENCODER = new TextEncoder();
 
 /**
@@ -673,6 +675,7 @@ function textForRange(text: string, range: WorkspaceReplacePreviewTextRange): st
 function reviewedReplaceConflict(
   request: WorkspaceReplacePreviewFileEdit,
   current: string,
+  t: OptionalWidgetTranslate,
 ): WorkspaceReplaceApplyConflict | null {
   const movedInsertion = !matchesReviewedInsertions(request, current);
   if (movedInsertion) {
@@ -688,7 +691,7 @@ function reviewedReplaceConflict(
   return {
     path: request.path,
     reason: "write-conflict",
-    detail: "The open editor buffer no longer matches the reviewed replacement preview.",
+    detail: t("editor.replace.changed"),
   };
 }
 
@@ -838,10 +841,10 @@ function renameIncompleteNotice(
   return `${notice} ${unreadable}`;
 }
 
-function promptRenameSymbol(placeholder: string): string | null {
+function promptRenameSymbol(title: string, placeholder: string): string | null {
   const prompt = globalThis.window?.prompt;
   if (typeof prompt !== "function") return null;
-  const value = prompt("Rename symbol", placeholder);
+  const value = prompt(title, placeholder);
   if (value === null) return null;
   const trimmed = value.trim();
   return trimmed.length === 0 ? null : trimmed;
@@ -978,23 +981,24 @@ function symbolCacheMatches(
 function targetPreconditionConflict(
   change: LanguageRenameChangesetFile,
   target: RenameApplyTarget | null,
+  t: OptionalWidgetTranslate,
 ): RenameApplyConflict | null {
   if (target?.version === undefined || target.version === null || target.fileModel === null) {
     return {
       code: "VERSION_MISMATCH",
-      message: `Rename target ${change.path} is not loaded in the editor.`,
+      message: t("editor.rename.notLoaded", { file: change.path }),
     };
   }
   if (isDocumentDirty(target.fileModel)) {
     return {
       code: "DIRTY",
-      message: `Rename target ${change.path} has unsaved changes.`,
+      message: t("editor.rename.unsaved", { file: change.path }),
     };
   }
   if (target.version.contentHash !== change.expectedContentHash) {
     return {
       code: "CONTENT_HASH_MISMATCH",
-      message: `Rename target ${change.path} changed since the rename was computed.`,
+      message: t("editor.rename.changed", { file: change.path }),
     };
   }
   return null;
@@ -1003,14 +1007,15 @@ function targetPreconditionConflict(
 function buildRenamePlan(
   change: LanguageRenameChangesetFile,
   target: RenameApplyTarget | null,
+  t: OptionalWidgetTranslate,
 ): RenameApplyPlan | RenameApplyConflict {
   if (target === null) {
     return {
       code: "VERSION_MISMATCH",
-      message: `Rename target ${change.path} is not loaded in the editor.`,
+      message: t("editor.rename.notLoaded", { file: change.path }),
     };
   }
-  const conflict = targetPreconditionConflict(change, target);
+  const conflict = targetPreconditionConflict(change, target, t);
   if (conflict !== null) return conflict;
   return { target, nextContent: applyTextEditsToText(target.content, renameEditsToEditor(change)) };
 }
@@ -1211,25 +1216,36 @@ function workspaceWatchEventTouchesPath(
   );
 }
 
-function externalChangeMessage(state: EditorExternalChangeState, file: string | undefined): string {
-  const subject = file !== undefined && file.length > 0 ? file : "this file";
+function movedOrDegradedMessage(
+  state: EditorExternalChangeState,
+  subject: string,
+  t: OptionalWidgetTranslate,
+): string {
+  if (state.status === "renamed") {
+    return state.oldRelativePath === null
+      ? t("editor.external.moved", { file: subject })
+      : t("editor.external.movedFrom", { file: state.oldRelativePath });
+  }
+  return t(state.status === "degraded" ? "editor.external.degraded" : "editor.external.behind");
+}
+
+export function externalChangeMessage(
+  state: EditorExternalChangeState,
+  file: string | undefined,
+  t: OptionalWidgetTranslate,
+): string {
+  const subject = file !== undefined && file.length > 0 ? file : t("editor.external.thisFile");
   switch (state.status) {
     case "cleanChanged":
-      return `The file changed on disk: ${subject}.`;
+      return t("editor.external.changed", { file: subject });
     case "dirtyChanged":
-      return `The file changed on disk while you have unsaved edits: ${subject}.`;
+      return t("editor.external.changedUnsaved", { file: subject });
     case "deleted":
-      return `The file was deleted on disk: ${subject}.`;
+      return t("editor.external.deleted", { file: subject });
     case "renamed":
-      return state.oldRelativePath === null
-        ? `The file may have moved on disk: ${subject}.`
-        : `The file may have moved on disk from ${state.oldRelativePath}.`;
     case "rescanRequired":
-      return "Workspace file events fell behind. Refresh before trusting stale editor state.";
     case "degraded":
-      return state.reason === null
-        ? "Workspace file watching is degraded. Refresh before trusting stale editor state."
-        : `Workspace file watching is degraded: ${state.reason}.`;
+      return movedOrDegradedMessage(state, subject, t);
     case "idle":
       return "";
   }
@@ -1708,6 +1724,17 @@ function useLatestSurfaceReveal(
   const current = fresh ?? selected;
   setSeen(new Map(seen).set(target, { ids, selected: current?.id }));
   return current;
+}
+
+function languageServiceStatus(
+  provider: ReturnType<typeof providerForLanguage>,
+): EditorStatusLanguageService {
+  if (provider === null) return { providerId: null, available: false };
+  return {
+    providerId: provider.id === "none" ? null : provider.id,
+    available: provider.availability === "available",
+    unavailableReason: provider.unavailableReason,
+  };
 }
 
 function EditorRuntimeWidget({
@@ -2821,9 +2848,7 @@ function EditorRuntimeWidget({
           controller.signal,
         );
         if (contentRef.current !== text || versionRef.current !== baseVersion) {
-          return failFormatOnSave(
-            "Format-on-save stopped because the file changed while formatting.",
-          );
+          return failFormatOnSave(optionalT("editor.formatOnSave.changed"));
         }
         // This path WRITES the result to disk, so the shared apply gate decides — a capped reformat
         // is refused rather than persisted as a finished format. The empty-edit case is inside the
@@ -2833,20 +2858,20 @@ function EditorRuntimeWidget({
           mapWireToEditorFormattingResponse(request.request, wire),
         );
         if (decision.status === "refused") {
-          return failFormatOnSave(FORMAT_ON_SAVE_CAPPED_MESSAGE);
+          return failFormatOnSave(optionalT("editor.formatOnSave.capped"));
         }
         return decision.edits.length === 0 ? text : applyTextEditsToText(text, decision.edits);
       } catch (error: unknown) {
         return failFormatOnSave(
           error instanceof DOMException && error.name === "AbortError"
-            ? "Format-on-save timed out. Save again after formatting is available."
-            : `Format-on-save failed: ${errorMessage(error)}`,
+            ? optionalT("editor.formatOnSave.timeout")
+            : optionalT("editor.formatOnSave.failed", { reason: errorMessage(error) }),
         );
       } finally {
         window.clearTimeout(timeout);
       }
     },
-    [failFormatOnSave],
+    [failFormatOnSave, optionalT],
   );
 
   const markBufferEdited = useCallback((text: string): void => {
@@ -3827,12 +3852,12 @@ function EditorRuntimeWidget({
           conflict: {
             path: request.path,
             reason: "invalid-patch" as const,
-            detail: "The open editor buffer is read-only for large-file protection.",
+            detail: optionalT("editor.replace.readOnly"),
           },
         };
       }
       const current = contentRef.current;
-      const conflict = reviewedReplaceConflict(request, current);
+      const conflict = reviewedReplaceConflict(request, current, optionalT);
       if (conflict !== null) return { status: "conflict", conflict };
       try {
         const next = applyTextEditsToText(current, request.edits.map(replaceEditToEditorEdit));
@@ -3851,12 +3876,12 @@ function EditorRuntimeWidget({
           conflict: {
             path: request.path,
             reason: "invalid-patch" as const,
-            detail: "The reviewed replacement preview could not be applied to the open buffer.",
+            detail: optionalT("editor.replace.failed"),
           },
         };
       }
     },
-    [file, fileModelMatchesTarget, largeFileDegraded],
+    [file, fileModelMatchesTarget, largeFileDegraded, optionalT],
   );
   useRegisterWorkspaceReplaceBuffer(root, file, applyWorkspaceReplaceBuffer);
 
@@ -4101,10 +4126,10 @@ function EditorRuntimeWidget({
     reload();
   }, [reload]);
   const saveUnavailableReason = (): string => {
-    if (!hasTarget) return "No file open to save.";
-    if (saveStatus === "saving") return "Already saving.";
-    if (loadState.status !== "ready") return "The file is still loading.";
-    return "Nothing to save.";
+    if (!hasTarget) return optionalT("editor.notice.saveNoFile");
+    if (saveStatus === "saving") return optionalT("editor.notice.saveRunning");
+    if (loadState.status !== "ready") return optionalT("editor.notice.saveLoading");
+    return optionalT("editor.notice.saveNothing");
   };
 
   const buffer: EditorBuffer | null = useMemo(
@@ -4174,7 +4199,7 @@ function EditorRuntimeWidget({
             status: "conflict",
             conflict: {
               code: "CONTENT_HASH_MISMATCH",
-              message: `Rename target ${fileChange.path} changed since the rename was computed.`,
+              message: optionalT("editor.rename.changed", { file: fileChange.path }),
             },
           };
         }
@@ -4190,7 +4215,7 @@ function EditorRuntimeWidget({
       }
       return { status: "ready", sources, snapshots };
     },
-    [editorModelScope, file, root],
+    [editorModelScope, file, optionalT, root],
   );
   const renameTargetForPath = useCallback(
     (
@@ -4225,11 +4250,11 @@ function EditorRuntimeWidget({
   );
   const runRename = useCallback((): void => {
     if (!canRename || root === undefined || file === undefined || fileModel === null) {
-      announceToolbarNotice("Rename is unavailable for this file.");
+      announceToolbarNotice(optionalT("editor.notice.renameUnavailable"));
       return;
     }
     if (cursor === null) {
-      announceToolbarNotice("Place the cursor on a symbol to rename.");
+      announceToolbarNotice(optionalT("editor.notice.renamePlaceCursor"));
       return;
     }
     void (async (): Promise<void> => {
@@ -4246,7 +4271,7 @@ function EditorRuntimeWidget({
           announceToolbarNotice(prepare.reason);
           return;
         }
-        const newName = promptRenameSymbol(prepare.placeholder);
+        const newName = promptRenameSymbol(optionalT("editor.rename.prompt"), prepare.placeholder);
         if (newName === null || newName === prepare.placeholder) return;
         const changeset = await requestEditorRenameApply({
           root,
@@ -4272,10 +4297,21 @@ function EditorRuntimeWidget({
           truncation: renameChangesetTruncation(changeset),
         });
       } catch (error) {
-        announceToolbarNotice(error instanceof Error ? error.message : "Rename failed.");
+        announceToolbarNotice(
+          error instanceof Error ? error.message : optionalT("editor.notice.renameFailed"),
+        );
       }
     })();
-  }, [announceToolbarNotice, canRename, cursor, file, fileModel, loadRenameSources, root]);
+  }, [
+    announceToolbarNotice,
+    canRename,
+    cursor,
+    file,
+    fileModel,
+    loadRenameSources,
+    optionalT,
+    root,
+  ]);
   const reviewActive = externalChange.compareOpen || recoveryCompare || renameReview !== null;
 
   // Issue #1205: derive the unified status-bar view model from host state. Diagnostics are surfaced
@@ -4292,16 +4328,6 @@ function EditorRuntimeWidget({
       languageIntelligenceNotice(summarizeLanguageIntelligence(languageIntelligence)),
       languageIntelligenceT,
     );
-    const languageService =
-      languageProvider === null
-        ? { providerId: null, available: false }
-        : {
-            providerId: languageProvider.id === "none" ? null : languageProvider.id,
-            available: languageProvider.availability === "available",
-            ...(languageProvider.unavailableReason === undefined
-              ? {}
-              : { unavailableReason: languageProvider.unavailableReason }),
-          };
     return deriveEditorStatusBar({
       languageId: fileModel.identity.language,
       cursor,
@@ -4320,12 +4346,13 @@ function EditorRuntimeWidget({
               ariaLabel: sourceControlT("conflicts.statusAria", { count: mergeConflicts.count }),
             },
           }),
-      languageService,
+      languageService: languageServiceStatus(languageProvider),
       ...(languageIntelligenceStatus === undefined
         ? {}
         : { languageIntelligence: languageIntelligenceStatus }),
       readOnly: largeFileDegraded,
       formatting: { available: formattingEnabled, source: builtinFormatting },
+      text: editorStatusText(locale),
       ...(verification.statusBarRun === null ? {} : { run: verification.statusBarRun }),
       ...(debugSessionState === null
         ? {}
@@ -4455,6 +4482,7 @@ function EditorRuntimeWidget({
       const plan = buildRenamePlan(
         change,
         renameTargetForPath(change.path, renameReview.snapshots),
+        optionalT,
       );
       if ("code" in plan) {
         setEditorConflict({ code: plan.code, message: plan.message });
@@ -4492,7 +4520,7 @@ function EditorRuntimeWidget({
       }
     }
     setRenameReview(null);
-  }, [announceToolbarNotice, onDirtyChange, renameReview, renameTargetForPath, root, t]);
+  }, [announceToolbarNotice, onDirtyChange, optionalT, renameReview, renameTargetForPath, root, t]);
 
   const handleRenameReject = useCallback((): void => {
     setRenameReview(null);
@@ -4590,7 +4618,7 @@ function EditorRuntimeWidget({
       return (
         <div style={EDITOR_REVIEW_SURFACE_STYLE}>
           <fieldset
-            aria-label={`Compare external changes for ${definedOr(file, "this file")}`}
+            aria-label={optionalT("editor.notice.compareExternal", { file: file ?? "" })}
             style={EDITOR_REVIEW_DIFF_GROUP_STYLE}
           >
             <span className="sr-only">{optionalT("editor.ui.srExternal")}</span>
@@ -4617,7 +4645,7 @@ function EditorRuntimeWidget({
             >
               {optionalT("editor.ui.reload")}
             </button>
-            <button type="button" className="ed-icon-action" onClick={closeExternalCompare}>
+            <button type="button" className="ed-reload" onClick={closeExternalCompare}>
               {optionalT("editor.ui.closeCompare")}
             </button>
           </div>
@@ -4637,7 +4665,7 @@ function EditorRuntimeWidget({
       return (
         <div style={EDITOR_REVIEW_SURFACE_STYLE}>
           <fieldset
-            aria-label={`Compare recovered changes for ${definedOr(file, "this file")}`}
+            aria-label={optionalT("editor.notice.compareRecovered", { file: file ?? "" })}
             style={EDITOR_REVIEW_DIFF_GROUP_STYLE}
           >
             <span className="sr-only">{optionalT("editor.ui.srRecovery")}</span>
@@ -4659,7 +4687,7 @@ function EditorRuntimeWidget({
             <button type="button" className="ed-reload" onClick={discardRecovery}>
               {optionalT("editor.ui.useDisk")}
             </button>
-            <button type="button" className="ed-icon-action" onClick={closeRecoveryCompare}>
+            <button type="button" className="ed-reload" onClick={closeRecoveryCompare}>
               {optionalT("editor.ui.closeCompare")}
             </button>
           </div>
@@ -4873,9 +4901,7 @@ function EditorRuntimeWidget({
         <FileTypeIcon name={path} />
         <span className="ed-tab-summary-label">{path}</span>
         {tabDirty ? (
-          <span className="ed-dirty" aria-hidden="true">
-            ●
-          </span>
+          <span className={`ed-dirty ${runtimeStyles.cmpDirty}`} aria-hidden="true" />
         ) : null}
       </button>
     );
@@ -4916,7 +4942,7 @@ function EditorRuntimeWidget({
           void handleCloseTab(path);
         }}
       >
-        <CloseIcon size={24} sw={2} />
+        <CloseIcon size={14} />
       </span>
     );
   };
@@ -4991,9 +5017,7 @@ function EditorRuntimeWidget({
             </span>
           ) : null}
           {tabDirty ? (
-            <span className="ed-dirty" aria-hidden="true">
-              ●
-            </span>
+            <span className={`ed-dirty ${runtimeStyles.cmpDirty}`} aria-hidden="true" />
           ) : null}
           {renderTabCloseAffordance(path)}
         </button>
@@ -5049,7 +5073,7 @@ function EditorRuntimeWidget({
         >
           <summary
             className="ed-tab-summary"
-            aria-label={`${String(summaryTabs.length)} more open documents`}
+            aria-label={optionalT("editor.notice.moreDocuments", { count: summaryTabs.length })}
             aria-haspopup="menu"
             aria-expanded={summaryMenuOpen ? "true" : "false"}
             aria-controls={summaryMenuId}
@@ -5070,7 +5094,7 @@ function EditorRuntimeWidget({
 
   const handleFormatClick = (): void => {
     if (canFormat) setFormatRequestNonce((value) => value + 1);
-    else announceToolbarNotice("Formatting is unavailable for this file.");
+    else announceToolbarNotice(optionalT("editor.notice.formatUnavailable"));
   };
 
   const handleSaveClick = (): void => {
@@ -5205,7 +5229,7 @@ function EditorRuntimeWidget({
     <>
       {showExternalChangeBanner ? (
         <output className="ed-recovery" data-testid="editor-external-change-banner">
-          <span>{externalChangeMessage(externalChange, file)}</span>
+          <span>{externalChangeMessage(externalChange, file, optionalT)}</span>
           <span className="spacer" />
           {externalChangeCanCompare(externalChange) ? (
             <button type="button" className="ed-reload" onClick={compareExternalChange}>
@@ -5254,7 +5278,7 @@ function EditorRuntimeWidget({
           {recoveryDiskChanged ? (
             <button
               type="button"
-              className="ed-icon-action"
+              className="ed-reload"
               onClick={() => {
                 setRecoverySnapshot(null);
                 setRecoveryCompare(false);
@@ -5295,7 +5319,7 @@ function EditorRuntimeWidget({
             <button type="button" className="ed-reload" onClick={confirmReloadDiscard}>
               {optionalT("editor.ui.discardReload")}
             </button>
-            <button type="button" className="ed-icon-action" onClick={cancelReloadDiscard}>
+            <button type="button" className="ed-reload" onClick={cancelReloadDiscard}>
               {optionalT("editor.ui.cancel")}
             </button>
           </div>

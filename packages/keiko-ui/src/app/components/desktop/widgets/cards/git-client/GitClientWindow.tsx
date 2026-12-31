@@ -1064,6 +1064,8 @@ interface GitReadFetchOptions {
 // `git status` failing answers HTTP 200 with `available: false`, and that gets the same message and
 // Retry as a rejection (PR #3625 review).
 interface GitReadSpec<T> {
+  // Set where an empty answer is one a later refresh may replace.
+  readonly isEmpty?: (response: T) => boolean;
   readonly operation: GitReadOperation;
   // `correlationId` is a manual retry's minted id, sent with its request so the server's lines for
   // that read join the retry's attempt and settlement lines; an automatic read carries its own request id.
@@ -1090,6 +1092,29 @@ const UNFILTERED_STATUS_READ: GitReadSpec<GitRepositoryStatusResponse> = {
   ...STATUS_READ,
   fetch: (client, path, options) => client.getStatus(path, { ...options, hideKeikoFiles: false }),
 };
+
+// Only where neither read names a remote: a single one is enough to leave the way open.
+function hasNoRemote(
+  summary: GitRepositorySummary | null | undefined,
+  remotes: readonly unknown[],
+): boolean {
+  return summary?.available === true && summary.remotes.length === 0 && remotes.length === 0;
+}
+
+// Adding a remote changes no `git status`, so nothing else re-reads it: while none is known, the
+// return to the window does, and so does the timed check (FU-1220-11.14).
+function useRemoteRecheck(): {
+  readonly revision: number;
+  readonly missingRef: RefObject<boolean>;
+  readonly onReturn: () => void;
+} {
+  const [revision, setRevision] = useState(0);
+  const missingRef = useRef(false);
+  const onReturn = useCallback((): void => {
+    if (missingRef.current) setRevision((value): number => value + 1);
+  }, []);
+  return { revision, missingRef, onReturn };
+}
 
 /** Keiko's own files stay out of the changes until the person asks, per repository and per visit. */
 function useKeikoFileReveal(selectedPath: string | null): {
@@ -1127,6 +1152,8 @@ const SUMMARY_READ: GitReadSpec<GitRepositorySummary> = {
 // is a failed read must never look like a repository without remotes.
 const REMOTES_READ: GitReadSpec<GitRemotesResponse> = {
   operation: "remotes-read",
+  // A list with nothing in it is not one to keep: the person may have added a remote since.
+  isEmpty: (response) => response.remotes.length === 0,
   fetch: (client, path, options) => client.getRemotes(path, options),
   failureKey: (response) =>
     isFailedGitRead(response.reason)
@@ -1297,7 +1324,11 @@ function useGitReadRefresh<T>(
   // A working-tree refresh can recover a failed remotes read. Reuse a good list and
   // leave an in-flight attempt alone. A new repository or session always reads.
   const refresh = useEffectEvent((): void => {
-    if (spec.operation !== "remotes-read" || (state.error !== null && !state.loading)) load(false);
+    const wanted =
+      spec.operation !== "remotes-read" ||
+      state.error !== null ||
+      (state.response !== null && spec.isEmpty?.(state.response) === true);
+    if (wanted && !(spec.operation === "remotes-read" && state.loading)) load(false);
   });
   const previous = useRef({ load, redemptions, statusRevision });
   useEffect(() => {
@@ -2070,10 +2101,15 @@ export function GitClientWindow({
   // switching and New branch with no explanation and no retry.
   const branchesRead = useGitRead({ ...readInput, spec: BRANCHES_READ });
   // The repository summary carries upstream/ahead/behind/remotes for the #1576 sync control.
-  const summaryRead = useGitRead({ ...readInput, spec: SUMMARY_READ });
+  const remoteRecheck = useRemoteRecheck();
+  const remoteReadInput = {
+    ...readInput,
+    statusRevision: readInput.statusRevision + remoteRecheck.revision,
+  };
+  const summaryRead = useGitRead({ ...remoteReadInput, spec: SUMMARY_READ });
   // Dedicated remotes data may contain provider URLs for safe owner/repo inference. The compact
   // summary remains alias-only so sync state never needs URL metadata.
-  const remotesRead = useGitRead({ ...readInput, spec: REMOTES_READ });
+  const remotesRead = useGitRead({ ...remoteReadInput, spec: REMOTES_READ });
   const projectKey = selectedPath ?? "";
   const {
     mutationRepositoryRoot,
@@ -2431,6 +2467,7 @@ export function GitClientWindow({
     shownStatusRef.current = statusRead.projectKey === selectedPath ? statusRead.response : null;
     windowBusyRef.current = windowBusy;
   }, [selectedPath, statusRead.projectKey, statusRead.response, windowBusy]);
+  const { onReturn: onReturnWithoutRemote, missingRef: remoteMissingRef } = remoteRecheck;
   const ambientRefresh = useMemo(
     (): AmbientRefresh => ({
       // No probe or focus check runs while a read or a mutation is in flight.
@@ -2442,6 +2479,7 @@ export function GitClientWindow({
       // file that was already unstaged and changed again keeps its path, status and counters.
       refreshDiff: (): void => {
         setDiffRevision((revision): number => revision + 1);
+        onReturnWithoutRemote();
       },
       // A minimized window stays mounted under a hidden ancestor while the document is visible.
       isPaused: (): boolean => workspaceRef.current?.checkVisibility?.() === false,
@@ -2476,7 +2514,7 @@ export function GitClientWindow({
         return changed;
       },
     }),
-    [client, selectedPath, hideKeikoFiles],
+    [client, selectedPath, hideKeikoFiles, onReturnWithoutRemote],
   );
   useRepositoryStatusRefresh(selectedPath, mutationRepositoryRoot, refreshStatus, ambientRefresh);
 
@@ -3198,6 +3236,10 @@ export function GitClientWindow({
     },
     [commitPreviewRevision, hasActiveConflicts, runCommitPreview],
   );
+  const remoteMissing = hasNoRemote(activeSummary, activeRemotes);
+  useLayoutEffect((): void => {
+    remoteMissingRef.current = remoteMissing;
+  }, [remoteMissing, remoteMissingRef]);
   const commitComposer = (
     <CommitComposer
       draftNotice={commitDraftNotice}
@@ -3224,6 +3266,7 @@ export function GitClientWindow({
       operationInProgress={activeStatus?.operationInProgress}
       onCreatePullRequest={() => openRightPane("pull-request")}
       onMerge={() => openRightPane("merge")}
+      remoteMissing={remoteMissing}
     />
   );
 

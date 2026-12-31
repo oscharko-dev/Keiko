@@ -22,6 +22,24 @@ function designPageText(): string {
 }
 
 describe("Coding Workbench translations", () => {
+  // FU-1222-04.25: one name per action, the one the design page's task menu uses.
+  it("calls forking and scheduled continuations by one name in German and English", () => {
+    const de = Object.values(DE_CODING_WORKBENCH_MESSAGES).join("\n");
+    expect(de).not.toMatch(/verzweig/iu);
+    expect(de).not.toContain("Zeitpläne dieser Aufgabe");
+    expect(
+      EN_CODING_WORKBENCH_MESSAGES["codingWorkbench.composer.taskBranchActiveSchedules"],
+    ).toContain("scheduled continuations");
+  });
+
+  // FU-1225-02.12: a broken project configuration withholds every agent with this same reason.
+  it.each([EN_CODING_WORKBENCH_MESSAGES, DE_CODING_WORKBENCH_MESSAGES])(
+    "names the project's OpenCode configuration beside an unreadable agent",
+    (messages) => {
+      expect(messages["codingWorkbench.projectAgents.unreadable"]).toContain("opencode.json");
+    },
+  );
+
   // The design page leads: a reason of the result card is written there first, then here.
   it.each([
     ["en", EN_CODING_WORKBENCH_MESSAGES],
@@ -807,7 +825,7 @@ describe("Coding Workbench translations", () => {
     expect(en).toMatch(/nothing failed/iu);
     expect(en).not.toMatch(/internal error/iu);
     expect(en).not.toMatch(/\byou stopped\b|\bstopped by you\b|\boperator\b/iu);
-    expect(de).toMatch(/dieser Lauf wurde gestoppt/iu);
+    expect(de).toMatch(/dieser Lauf wurde angehalten/iu);
     expect(de).not.toMatch(/interne[nr]? Fehler/iu);
     expect(de).not.toMatch(/\bdu hast\b|\bvon dir\b|\bBetreiber\b/iu);
     expect(de).not.toMatch(/\b(?:Sie|Ihre?[mnrs]?)\b/u);
@@ -990,5 +1008,16 @@ describe("Coding Workbench native profile copy", () => {
     const placeholders = (text: string): string[] =>
       [...text.matchAll(/\{(\w+)\}/gu)].map((m) => m[1] ?? "").sort();
     expect(placeholders(de)).toEqual(placeholders(en));
+  });
+
+  // FU-1222-04.23: the control says "anhalten", so every other German text does too.
+  it("names stopping with the verb of its control", () => {
+    const memoryNotes = Object.entries(OPTIONAL_WIDGET_DE_MESSAGES).filter(([key]) =>
+      key.startsWith("memory.liveCodingSession"),
+    );
+    const stoppen = [...Object.entries(DE_CODING_WORKBENCH_MESSAGES), ...memoryNotes].filter(
+      ([, text]) => /stopp/iu.test(text),
+    );
+    expect(stoppen.map(([key]) => key)).toEqual([]);
   });
 });

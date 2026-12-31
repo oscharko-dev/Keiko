@@ -36,8 +36,11 @@ import {
   type AcceptLineReference,
   type useWorkbenchReviewHandoff,
 } from "./codingWorkbenchReviewHandoff";
+import { draftNeedsAttention } from "../../ChatDraftStatus";
 import {
   ReviewDraftActions,
+  ReviewDraftAlert,
+  type ReviewDraftController,
   useReviewReferences,
   type ReviewReferences,
 } from "./CodingWorkbenchReviewComments";
@@ -51,6 +54,7 @@ import {
   useChangesSplit,
 } from "./useChangesSplit";
 import { FileOfFolder } from "./CodingWorkbenchTurnFiles";
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const VIRTUAL_THRESHOLD = 80;
@@ -173,6 +177,14 @@ interface CodingWorkbenchReviewProps {
   readonly addReferences: (() => void) | null;
 }
 
+// The viewer draws no footer at all without one, so this decides instead of an empty component.
+function reviewFooter(references: ReviewReferences, addReferences: (() => void) | null): ReactNode {
+  if (references.items.length > 0 && addReferences)
+    return <ReviewDraftActions references={references} addReferences={addReferences} />;
+  if (!draftNeedsAttention(references.persistence)) return null;
+  return <ReviewDraftAlert persistence={references.persistence} />;
+}
+
 function CodingWorkbenchReview({
   references,
   onClose,
@@ -183,10 +195,6 @@ function CodingWorkbenchReview({
 }: CodingWorkbenchReviewProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const title = t("codingWorkbench.changes.title");
-  const footer =
-    references.items.length > 0 && addReferences ? (
-      <ReviewDraftActions references={references} addReferences={addReferences} />
-    ) : null;
   return (
     <ViewerDialog
       title={title}
@@ -195,7 +203,7 @@ function CodingWorkbenchReview({
       onClose={onClose}
       returnFocusFallback={returnFocus}
       testId="coding-workbench-review"
-      footer={footer}
+      footer={reviewFooter(references, addReferences)}
     >
       <section
         {...VIEWER_SCROLL_REGION}
@@ -218,9 +226,12 @@ function CodingWorkbenchReview({
   );
 }
 
-interface WorkbenchReviewLayerProps {
-  /** What the review shows; marked lines belong to it and wait until they are handed over. */
-  readonly scope: string;
+interface ScopedReviewLayerProps {
+  /** The task that keeps the comments; without one they stay with this view. */
+  readonly task?: string | undefined;
+  readonly drafts?: ReviewDraftController | undefined;
+  /** The task's latest run, also once another task's run took its place; earlier marks say so. */
+  readonly runId?: string | undefined;
   readonly open: boolean;
   readonly pairing: CodingWorkbenchPairingState;
   readonly changes: UseCodingWorkbenchChangesResult;
@@ -230,12 +241,19 @@ interface WorkbenchReviewLayerProps {
   readonly handoff: ReturnType<typeof useWorkbenchReviewHandoff>;
 }
 
-export function WorkbenchReviewLayer(props: WorkbenchReviewLayerProps): ReactNode {
-  return <ScopedReviewLayer key={props.scope} {...props} />;
+interface WorkbenchReviewLayerProps extends ScopedReviewLayerProps {
+  /** The reviewed task; marked lines belong to it and wait until they are handed over. */
+  readonly scope: string;
+}
+
+export function WorkbenchReviewLayer({ scope, ...layer }: WorkbenchReviewLayerProps): ReactNode {
+  return <ScopedReviewLayer key={scope} {...layer} />;
 }
 
 function ScopedReviewLayer({
-  scope,
+  task,
+  drafts,
+  runId,
   open,
   pairing,
   changes,
@@ -243,8 +261,10 @@ function ScopedReviewLayer({
   returnFocus,
   addLineReference,
   handoff,
-}: WorkbenchReviewLayerProps): ReactNode {
-  const references = useReviewReferences(scope);
+}: ScopedReviewLayerProps): ReactNode {
+  const [used, setUsed] = useState(open);
+  if (open && !used) setUsed(true);
+  const references = useReviewReferences({ task, runId, drafts, used });
   // The composer that takes the lines is the one there once the review has closed.
   const deliver = useRef<() => void>(() => undefined);
   useLayoutEffect(() => {
@@ -829,7 +849,7 @@ function SelectedDiffViewer({
   return (
     <ViewerDialog
       title={path}
-      icon={<DiffIcon size={16} aria-hidden="true" />}
+      icon={<FileTypeIcon name={path} size={16} />}
       meta={t("codingWorkbench.changes.diff.title")}
       closeLabel={t("codingWorkbench.changes.diff.close")}
       onClose={onClose}

@@ -15,6 +15,9 @@ import {
 import { useWorkspaceSnippets } from "../cards/useWorkspaceSnippets";
 import { useSettingsTranslate as useTranslate, type I18nTranslate } from "./settings-i18n";
 
+import { Button } from "../shared/Button";
+import { StatusLabel } from "../shared/StatusLabel";
+import { SettingsIssue } from "./SettingsIssue";
 import styles from "./EditorSettingsPanel.module.css";
 
 export function WorkspaceSnippetsPanel({
@@ -40,9 +43,10 @@ export function WorkspaceSnippetsPanel({
         <p className={styles.empty}>{t("settings.snippets.noWorkspace")}</p>
       ) : null}
       {view.issue === undefined ? null : (
-        <div className={styles.alert} role="alert">
-          {t("settings.snippets.issue", { issue: view.issue })}
-        </div>
+        <SettingsIssue
+          waitsOnPerson={view.issue === "conflict" || view.issue === "invalid"}
+          title={t(`settings.snippets.issue.${view.issue}`)}
+        />
       )}
       <SnippetEditor
         disabled={disabled}
@@ -66,16 +70,14 @@ export function WorkspaceSnippetsPanel({
         }}
       />
       <div className={styles.toolbar}>
-        <button
-          type="button"
-          className={styles.button}
+        <Button
           disabled={disabled || snippets.length === 0}
           onClick={() => {
             void view.reset();
           }}
         >
           {t("settings.snippets.reset")}
-        </button>
+        </Button>
       </div>
       <SnippetList
         disabled={disabled}
@@ -189,12 +191,12 @@ function SnippetEditor({
         />
       </label>
       <div className={styles.control}>
-        <button type="button" className={styles.button} disabled={disabled} onClick={onPreview}>
+        <Button disabled={disabled} onClick={onPreview}>
           {t("settings.snippets.preview")}
-        </button>
-        <button type="button" className={styles.button} disabled={saveDisabled} onClick={onSave}>
+        </Button>
+        <Button disabled={saveDisabled} onClick={onSave}>
           {t("settings.snippets.save")}
-        </button>
+        </Button>
       </div>
       {renderPreviewResult(preview, styles, t)}
     </article>
@@ -250,14 +252,9 @@ function SnippetList({
                 {t("settings.snippets.lines", { count: snippet.body.length })}
               </div>
             </div>
-            <button
-              type="button"
-              className={styles.button}
-              disabled={disabled}
-              onClick={() => onDelete(snippet.id)}
-            >
+            <Button disabled={disabled} onClick={() => onDelete(snippet.id)}>
               {t("settings.snippets.delete")}
-            </button>
+            </Button>
           </div>
         </article>
       ))}
@@ -291,8 +288,8 @@ function renderPreviewResult(
   if (preview === undefined) return null;
   if (preview.ok) return <pre className={styles.meta}>{preview.preview}</pre>;
   return (
-    <div className={styles.alert} role="alert">
-      {snippetPreviewErrorMessage(preview.reasonCode, t)}
+    <div role="alert">
+      <StatusLabel tone="warn">{snippetPreviewErrorMessage(preview.reasonCode, t)}</StatusLabel>
     </div>
   );
 }

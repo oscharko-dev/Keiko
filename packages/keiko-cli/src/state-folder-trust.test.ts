@@ -197,7 +197,7 @@ describe("a state folder Keiko does not recognise", () => {
       expect(read).toContain("have not replaced or downloaded the folder again since");
       expect(read).toContain("it is most likely yours");
       expect(read).toContain("nicht ersetzt oder neu heruntergeladen");
-      expect(read).toContain("sehr wahrscheinlich Ihr eigener");
+      expect(read).toContain("sehr wahrscheinlich dein eigener");
       expect(read).not.toMatch(/delete|löschen|did not create|nicht angelegt/iu);
       expect(profileLog()).toContain("security.state-folder.trust");
       expect(profileLog()).toContain("no-terminal");

@@ -1,7 +1,8 @@
 // ADR-0013 D5 — Versioned migration runner using PRAGMA user_version. Forward-only, idempotent.
 
 import { describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { setStoredDataObserver } from "@oscharko-dev/keiko-security/data-upgrade-notice";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -795,5 +796,82 @@ describe("runMigrations", () => {
     expect(plan.map((row) => row.detail).join("\n")).toContain(
       "USING COVERING INDEX idx_coding_runtime_predecessor",
     );
+  });
+});
+
+describe("an upgrade that the computer does not finish", () => {
+  const MESSAGES = 2_000;
+  const messages = (db: DatabaseSync): unknown =>
+    db.prepare("SELECT count(*) AS count FROM chat_messages").get()?.count;
+  const version = (db: DatabaseSync): unknown =>
+    db.prepare("PRAGMA user_version").get()?.user_version;
+
+  function seedOldHistory(path: string): DatabaseSync {
+    const db = new DatabaseSync(path);
+    db.exec("PRAGMA journal_mode = WAL");
+    runMigrations(db);
+    rewindSchemaFixture(db, 55);
+    db.exec(
+      `INSERT INTO projects (path, name, created_at, last_opened_at) VALUES ('/p', 'p', 1, 1);
+       INSERT INTO chats (id, project_path, title, selected_model, created_at, updated_at)
+         VALUES ('c', '/p', 't', 'm', 1, 1);
+       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${String(MESSAGES)})
+         INSERT INTO chat_messages (id, chat_id, role, content, timestamp)
+         SELECT 'm' || i, 'c', 'user', 'word ' || i, i FROM n;
+       PRAGMA wal_checkpoint(TRUNCATE);`,
+    );
+    return db;
+  }
+
+  it("keeps the old history whole after a power cut, and finishes at the next start", () => {
+    const folder = mkdtempSync(join(tmpdir(), "keiko-upgrade-cut-"));
+    try {
+      const path = join(folder, "ui.db");
+      const cut = join(folder, "cut.db");
+      const db = seedOldHistory(path);
+      // Pages leave the memory at once, as they do for a history larger than the cache.
+      db.exec("PRAGMA cache_size = 1; PRAGMA cache_spill = 1");
+      const exec = db.exec.bind(db);
+      vi.spyOn(db, "exec").mockImplementation((sql) => {
+        // The files as a computer that loses power just before the end leaves them.
+        if (sql === "COMMIT") {
+          copyFileSync(path, cut);
+          copyFileSync(`${path}-wal`, `${cut}-wal`);
+        }
+        exec(sql);
+      });
+      const seen: string[] = [];
+      setStoredDataObserver(() => {
+        seen.push("begins");
+        return (): void => void seen.push("ended");
+      });
+      runMigrations(db);
+      db.close();
+      expect(seen).toEqual(["begins", "ended"]);
+
+      const left = new DatabaseSync(cut);
+      expect([version(left), messages(left)]).toEqual([55, MESSAGES]);
+      runMigrations(left);
+      expect([version(left), messages(left)]).toEqual([SCHEMA_VERSION, MESSAGES]);
+      expect(left.prepare("PRAGMA quick_check").get()?.quick_check).toBe("ok");
+      left.close();
+    } finally {
+      setStoredDataObserver(undefined);
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("tells nobody about a new store or one that is up to date", () => {
+    const observer = vi.fn(() => (): void => undefined);
+    setStoredDataObserver(observer);
+    try {
+      const db = openMem();
+      runMigrations(db);
+      runMigrations(db);
+      db.close();
+      expect(observer).not.toHaveBeenCalled();
+    } finally {
+      setStoredDataObserver(undefined);
+    }
   });
 });

@@ -49,6 +49,11 @@ export const DOCUMENT_PARSE_TIMEOUT_MS = 5_000; // per-document wall-clock budge
 export const MAX_DOCUMENT_PARSE_UNITS = 20_000; // bounds paragraphs/rows/pages parsed
 const CACHED_TEXT_CHARS_MAX = 32 * 1024 * 1024; // redacted text one request keeps for itself
 
+// Why a protected document cannot be opened. The same signature covers a password, a certificate
+// and an old Office format, so what the model is told never claims one of them alone.
+export const PROTECTED_DOCUMENT_REASON =
+  "protected (password or certificate) or stored in an old Office format";
+
 interface FormatBinding {
   readonly format: BoundedDocumentFormat;
   readonly mediaType: string;

@@ -347,6 +347,9 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     git("config", "commit.gpgsign", "false");
     git("config", "tag.gpgsign", "false");
     git("config", "tag.forceSignAnnotated", "false");
+    // The identity of this fixture's commits; the committer check compares with it.
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.invalid");
     git("add", ".");
     git("commit", "--quiet", "-m", "base");
     git("update-ref", "refs/remotes/origin/dev", "HEAD");
@@ -562,13 +565,14 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   });
 
   /** A commit as Git stores it, on the current one; Git itself never judges the signature here. */
-  function commitWith(signature, tree = git("rev-parse", "HEAD^{tree}")) {
+  function commitWith(signature, tree = git("rev-parse", "HEAD^{tree}"), committer = "test") {
     const who = "Test <test@example.invalid> 1700000000 +0000";
+    const mail = committer === "test" ? "test@example.invalid" : committer;
     const header = [`tree ${tree}`, `parent ${git("rev-parse", "HEAD")}`];
     const raw = [
       ...header,
       `author ${who}`,
-      `committer ${who}`,
+      `committer Test <${mail}> 1700000000 +0000`,
       ...signature,
       "",
       "gpgsig in the text",
@@ -603,6 +607,41 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     commitWith([]);
     git("update-ref", "refs/remotes/origin/dev", "HEAD");
     commitWith(SIGNATURE);
+    expect(await main([], root)).toBe(0);
+  }, 30_000);
+
+  // #5058: GitHub checks a signature against the committer's address, so a commit signed here
+  // under another address arrives unverified and dev refuses it.
+  it("refuses a signed commit whose committer is not this checkout's identity", async () => {
+    checkout();
+    const other = commitWith(SIGNATURE, undefined, "someone@example.invalid");
+    commitWith(SIGNATURE);
+    expect(await main([], root)).toBe(2);
+    expect(printed).toContain("1 of the commits this branch adds to dev");
+    expect(printed).toContain(`${other.slice(0, 12)} someone@example.invalid`);
+    expect(printed).toContain("committed as test@example.invalid and signed");
+    expect(printed).toContain("test@example.invalid");
+  });
+
+  it("compares the addresses without regard to their case", async () => {
+    checkout();
+    commitWith(SIGNATURE, undefined, "Test@Example.invalid");
+    expect(await main([], root)).toBe(0);
+  }, 30_000);
+
+  it("refuses when the checkout names no address to compare with", async () => {
+    checkout();
+    commitWith(SIGNATURE);
+    vi.stubEnv("GIT_CONFIG_GLOBAL", join(root, "none"));
+    vi.stubEnv("GIT_CONFIG_SYSTEM", join(root, "none"));
+    git("config", "--unset", "user.email");
+    expect(await main([], root)).toBe(2);
+    expect(printed).toContain("git config user.email is not set");
+  });
+
+  it("accepts a commit that GitHub itself made and signed", async () => {
+    checkout();
+    commitWith(SIGNATURE, undefined, "noreply@github.com");
     expect(await main([], root)).toBe(0);
   }, 30_000);
 
@@ -1253,6 +1292,22 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     },
     30_000,
   );
+
+  it("gives the evaluation its own state, so folders left in the checkout cannot stop it", async () => {
+    checkout();
+    const evaluate = "node dist/cli/index.js evaluate --suite all";
+    writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(evaluate));
+    mkdirSync(join(root, "dist", "cli"), { recursive: true });
+    writeFileSync(
+      join(root, "dist", "cli", "index.js"),
+      "const { KEIKO_STATE_DIR: a, KEIKO_EVIDENCE_DIR: b } = process.env;\n" +
+        "process.exit(a && b && !a.startsWith(process.cwd()) ? 0 : 1);\n",
+    );
+    git("add", "-f", ".");
+    commitSigned();
+    await main([], root, CAPABLE);
+    expect(printed).toContain(`✔ ${evaluate}`);
+  }, 30_000);
 
   it("shows the warning of a check that passed", async () => {
     checkout({

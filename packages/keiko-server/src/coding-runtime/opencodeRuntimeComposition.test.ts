@@ -7184,7 +7184,9 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
               { name: "guarded", reason: "restriction-unrepresentable" },
               { name: "build", reason: "reserved-name" },
               { name: "odd", reason: "value-invalid" },
+              { name: "config-agent", reason: "items-unsupported" },
             ],
+            unsupportedCommands: ["config-command"],
             withheldAgents: new Set<string>(),
             agentModels: new Map(),
           }),
@@ -7207,6 +7209,8 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
           { name: "guarded", reason: "restriction" },
           { name: "build", reason: "reserved-name" },
           { name: "odd", reason: "unreadable" },
+          { name: "config-agent", reason: "unsupported" },
+          { name: "config-command", kind: "command", reason: "unsupported" },
         ]);
       } finally {
         await fixture.stop();

@@ -48,6 +48,18 @@ afterEach(() => {
 });
 
 describe("runInitCli", () => {
+  it("adds the scripts to a manifest with a byte order mark and keeps the mark", () => {
+    const root = makeTempPackage({ name: "target-project" });
+    const manifest = join(root, "package.json");
+    writeFileSync(manifest, '\uFEFF{"name":"target-project"}\n', "utf8");
+
+    expect(runInitCli([], makeIo().io, {}, { cwd: root })).toBe(0);
+
+    const written = readFileSync(manifest, "utf8");
+    expect(written.startsWith("\uFEFF{")).toBe(true);
+    expect(written).toContain("keiko:start");
+  });
+
   it("adds local Keiko start and stop scripts to package.json", () => {
     const root = makeTempPackage({ name: "target-project", version: "1.0.0" });
     const c = makeIo();

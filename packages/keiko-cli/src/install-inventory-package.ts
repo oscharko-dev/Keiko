@@ -8,6 +8,7 @@
 import { realpathSync, statSync, type Stats } from "node:fs";
 import { readBoundedRegularFile } from "./small-state-file.js";
 import { posix, win32 } from "node:path";
+import { parsePackageManifestJson } from "./package-manifest-json.js";
 import { isProductVersion } from "@oscharko-dev/keiko-contracts/runtime/version";
 import { hasBuiltKeikoLayout } from "./install-layout.js";
 import type {
@@ -56,7 +57,7 @@ function enginesNodeOf(value: unknown): string | undefined {
 
 // Throws a SyntaxError on text that is not JSON; the reader records it as damage.
 function parseManifest(text: string): PackageManifest {
-  const parsed: unknown = JSON.parse(text.replace(/^\uFEFF/u, ""));
+  const parsed: unknown = parsePackageManifestJson(text);
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return { kind: "damaged" };
   }

@@ -3,13 +3,16 @@ import { processServerLogSinkFor } from "./process-log-sink.js";
 import {
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   lstatSync,
   openSync,
   readSync,
+  renameSync,
   type BigIntStats,
   type Stats,
 } from "node:fs";
+import { randomBytes } from "node:crypto";
 import {
   inspectWindowsOwnerPrivateFiles,
   recordWindowsOwnerPrivateInspection,
@@ -87,6 +90,16 @@ export class ModelMemoryFileUnread extends Error {
   }
 }
 
+/** A failed owner check says nothing about the stored entries. Keep the original diagnostic. */
+export function isUnreadModelMemory(
+  error: unknown,
+): error is ModelMemoryFileUnread | OwnerPrivateFileRefused {
+  return (
+    error instanceof ModelMemoryFileUnread ||
+    (error instanceof OwnerPrivateFileRefused && error.reason === "not-owner-private")
+  );
+}
+
 /** Reads files named up front; on Windows all of them are inspected by one process. */
 export interface OwnerPrivateReader {
   readonly read: (path: string, maxBytes: number) => Buffer | undefined;
@@ -116,6 +129,38 @@ export interface ModelMemoryBytes {
   readonly ownerCheck?: OwnerCheckGap | undefined;
 }
 
+// Each request can create a fresh choice reader. After a refusal, require a positive check of this
+// name before accepting bytes again in this process, even if the next inspection cannot run.
+const refusedModelFiles = new Set<string>();
+
+/** Whether a model file of this process is refused for its permissions and still where it was. */
+export function hasRefusedModelFile(): boolean {
+  return [...refusedModelFiles].some((path) => existsSync(path));
+}
+
+/**
+ * Called before a model file is written or withdrawn: what Keiko refuses to read it also never
+ * overwrites or deletes. A refused file is moved aside under a new name, bytes and permissions
+ * unchanged. A rename that fails stops the write.
+ */
+export function setRefusedModelFileAside(
+  path: string,
+  maxBytes: number,
+  reportUnreadable: (error: unknown) => void,
+): boolean {
+  try {
+    readModelMemoryFile(path, maxBytes, "request");
+    return false;
+  } catch (error) {
+    reportUnreadable(error);
+    // Refused now or earlier in this process; a file merely held by another program is not.
+    if (!refusedModelFiles.has(path)) return false;
+  }
+  renameSync(path, `${path}.refused-${String(Date.now())}-${randomBytes(4).toString("hex")}`);
+  refusedModelFiles.delete(path);
+  return true;
+}
+
 /**
  * The files that remember a person's models, and no other file (ADR-0171 D2): the record of
  * activated models and the model chosen last on each surface. When the owner check has no answer, their content is
@@ -141,9 +186,11 @@ export function readModelMemoryFile(
   for (const wait of waits) {
     pauseFor(wait);
     try {
-      return readModelMemoryOnce(path, maxBytes);
+      const record = readModelMemoryOnce(path, maxBytes);
+      refusedModelFiles.delete(path);
+      return record;
     } catch (error) {
-      if (isFinalRefusal(error)) throw error;
+      if (isFinalRefusal(error)) throw rememberRefusal(path, error);
       last = error;
       // Every such try starts a new inspection, so a name that keeps changing gets one more, not all.
       if (error instanceof OwnerPrivateFileReplaced) {
@@ -152,7 +199,16 @@ export function readModelMemoryFile(
       }
     }
   }
+  rememberRefusal(path, last);
   throw new ModelMemoryFileUnread(last);
+}
+
+/** Notes a file refused by the owner check, or one this account may not open. */
+function rememberRefusal(path: string, error: unknown): unknown {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  const refused = isFinalRefusal(error) && isUnreadModelMemory(error);
+  if (refused || code === "EACCES" || code === "EPERM") refusedModelFiles.add(path);
+  return error;
 }
 
 /** A refusal that reading again cannot change; a file replaced meanwhile is worth another read. */
@@ -173,6 +229,7 @@ function readModelMemoryOnce(path: string, maxBytes: number): ModelMemoryBytes |
         check(named)(descriptor, stat);
       } catch (error) {
         if (!(error instanceof OwnerPrivateFileUnproven)) throw error;
+        if (refusedModelFiles.has(named)) throw new OwnerPrivateFileRefused("not-owner-private");
         assertNamedFile(named, descriptor);
         ownerCheck = error.gap;
       }

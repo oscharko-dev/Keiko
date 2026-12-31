@@ -17,11 +17,16 @@ The transcript study leaves frame, long-session navigation, disclosures, interru
   still runs in this checkout. The person can retry the same commit once the check finishes.
 - Thinking, agent and tool rows
 - Progress, retry and trust
-- Review. Selecting a changed line opens a comment field beside the diff. Keiko keeps the words
-  with that line in the open task's review. Add to draft inserts all the marked lines and comments
-  once. Cancel restores the previous comment or removes a new selection. Remove this line
-  drops just that selection. If the combined draft is too long, the reviewer can shorten the
-  comments or select fewer lines. The person checks the composer and chooses Send there.
+- Review. Selecting a changed line opens a comment field beside the diff. Keiko keeps the words with
+  that line in the task's private draft, saved like the composer's text: closing the review or the
+  Workbench, a reload, a restart, the task's next run or another task does not cost them. A draft
+  that cannot be saved is said in the review and, once it is closed, above the transcript. When
+  another run may have changed the marked lines, a calm note asks the person to check them; Lines
+  checked dismisses it. Closing the Workbench waits for the save, and leaving the page before it
+  asks first. Add to draft inserts all the marked lines and comments once. Cancel restores the
+  previous comment or removes a new selection. Remove this line drops just that selection. If the
+  combined draft is too long, the reviewer can shorten the comments or select fewer lines. The
+  person checks the composer and chooses Send there.
 - Completion and handover. After a cancelled edit or a blocked run, explain that cleanup
   removes only newly created folders that are still empty and identifiable. Anyone who saved a
   file there during the edit keeps that file. Ask the person to review the workspace before retrying.
@@ -56,9 +61,9 @@ The transcript study leaves frame, long-session navigation, disclosures, interru
 - [CodingWorkbenchTurnLines.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchTurnLines.tsx)
 - [CodingWorkbenchTurnSummary.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchTurnSummary.module.css)
 - [useWorkbenchStopShortcut.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/useWorkbenchStopShortcut.tsx)
-- [CodingWorkbenchJiraRead.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJiraRead.module.css)
 - [CodingWorkbenchJourneyOutcome.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJourneyOutcome.module.css)
 - [CodingWorkbenchJourneyOutcome.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJourneyOutcome.tsx)
+- [CodingWorkbenchDraftLine.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDraftLine.tsx)
 - [CodingWorkbenchJumpToLatest.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJumpToLatest.tsx)
 - [CodingWorkbenchNativeActionReview.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchNativeActionReview.tsx)
 - [CodingWorkbenchPanelTitle.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchPanelTitle.tsx)

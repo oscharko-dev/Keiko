@@ -2052,6 +2052,9 @@ it("offers Ask Human beside Jira and MCP in the bound turn without treating Yes 
     expect(catalog.projection.tools.map(({ alias }) => alias)).toEqual(
       expect.arrayContaining(["ask_human", "jira_comment"]),
     );
+    expect(f.calls[0]?.messages.filter(({ role }) => role === "system")).not.toContainEqual(
+      expect.objectContaining({ content: expect.stringContaining("ask_human") as unknown }),
+    );
     expect(catalog.projection.tools.some(({ alias }) => alias.includes("_get_status_"))).toBe(true);
     expect(
       await product.respond(

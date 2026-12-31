@@ -1018,6 +1018,12 @@
 .cmpFlow > button {
   flex: 1 1 140px;
 }
+.cmpFlowReason {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
 /* The connect dialog's two comparisons: side by side in its width, a row each in a narrow browser. */
 .cmpModes {
   display: flex;
@@ -1058,6 +1064,9 @@
   margin: 0;
   color: var(--text-primary);
   font: var(--weight-semibold) var(--text-body-sm) / 1.5 var(--font-ui);
+}
+.cmpOutcomeHeadline::first-letter {
+  text-transform: uppercase;
 }
 .cmpCard[data-outcome="success"] {
   border-color: color-mix(in oklch, var(--feedback-success) 42%, var(--border-default));

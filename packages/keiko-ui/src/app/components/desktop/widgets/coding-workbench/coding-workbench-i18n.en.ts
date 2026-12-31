@@ -28,7 +28,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.attach.rejected.no-text":
     "This file holds no readable text (a scan or a picture, for example). Attach the picture as an image to a model that takes images.",
   "codingWorkbench.attach.rejected.protected":
-    "This file is password-protected. Remove the protection and attach it again.",
+    "This file is protected (password or certificate) or stored in an old Office format. Save it without protection or in a current format and attach it again.",
   "codingWorkbench.attach.rejected.run-budget":
     "These files add up to more than 1 MiB for this task. Remove a file or attach a smaller one.",
   "codingWorkbench.attach.rejected.too-many":
@@ -51,15 +51,18 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.paused": "{label} · paused",
   "codingWorkbench.schedules.done": "{label} · done",
   "codingWorkbench.schedules.removed": "{label} · removed by the runtime update",
-  "codingWorkbench.schedules.hold.run-active": "Waiting for the task to become available.",
+  "codingWorkbench.schedules.hold.run-active": "Waiting until a start is possible.",
   "codingWorkbench.schedules.hold.workspace-inactive": "Waiting for this task’s workspace.",
   "codingWorkbench.schedules.hold.retrying": "Keiko will try again shortly.",
+  "codingWorkbench.schedules.hold.new-message": "Waiting for your next message in this task.",
   "codingWorkbench.schedules.hold.unprotected-choice":
     "Waiting for the sandbox. Start a run to decide whether to continue without it.",
-  "codingWorkbench.schedules.wait.run-active": "{label} · due, waits for the current run",
+  "codingWorkbench.schedules.wait.run-active": "{label} · due, waits until it can start",
   "codingWorkbench.schedules.wait.workspace-inactive":
     "{label} · due, waits for this task's workspace",
   "codingWorkbench.schedules.wait.retrying": "{label} · due, tries again shortly",
+  "codingWorkbench.schedules.wait.new-message":
+    "{label} · due, waits for your next message in this task",
   "codingWorkbench.schedules.wait.unprotected-choice":
     "{label} · due, waits for the sandbox. Start a run, and Keiko asks whether to go on without it.",
   "codingWorkbench.schedules.pause": "Pause",
@@ -69,7 +72,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.waitsFor.run": "Waits until the current run finishes.",
   "codingWorkbench.schedules.waitsFor.undo":
     "The change was held back while the last request could still be undone. Try again once Undo is no longer offered, for example when the next run starts.",
-  "codingWorkbench.schedules.error": "The schedules could not be read or changed. Try again.",
+  "codingWorkbench.schedules.error":
+    "The scheduled continuations could not be read or changed. Try again.",
   "codingWorkbench.history.scheduled": "Scheduled continuation",
   "codingWorkbench.history.runNote": "Note about a run",
   "codingWorkbench.history.title": "Coding History",
@@ -77,6 +81,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.taskMenu": "Task actions",
   "codingWorkbench.attention": "A Workbench needs your attention",
   "codingWorkbench.find.label": "Find in transcript",
+  "codingWorkbench.menuReason.schedules": "Available once a task and its history are loaded.",
+  "codingWorkbench.menuReason.inbox": "Only while a task is running and can take new messages.",
+  "codingWorkbench.menuReason.technical": "No technical events to show yet.",
+  "codingWorkbench.menuReason.find": "Choose a repository first.",
+  "codingWorkbench.menuReason.busy": "Available once the current run or action has finished.",
+  "codingWorkbench.menuReason.forkOpen": "Your next message already starts a fork.",
   "codingWorkbench.find.close": "Close transcript search",
   "codingWorkbench.find.scope":
     "Search loaded messages. Load earlier messages to search farther back.",
@@ -640,7 +650,15 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.task.starting": "Starting…",
   "codingWorkbench.task.deferred": "Starting when the checks finish",
   "codingWorkbench.task.cancelStart": "Cancel start",
-  "codingWorkbench.task.startCancelled": "Start cancelled",
+  "codingWorkbench.task.startCancelled.by-person": "Start cancelled",
+  "codingWorkbench.task.startCancelled.draft-changed":
+    "Start cancelled: the task text changed. Press Start again.",
+  "codingWorkbench.task.startCancelled.selection-changed":
+    "Start cancelled: the mode or another choice for this run changed. Check it, then press Start again.",
+  "codingWorkbench.task.startCancelled.workspace-changed":
+    "Start cancelled: the folder, branch, model or effort changed. Press Start again.",
+  "codingWorkbench.task.startCancelled.blocked": "Start cancelled: it cannot start yet.",
+  "codingWorkbench.task.startCancelled.window-closed": "Start cancelled",
   "codingWorkbench.task.start": "Start coding run",
   "codingWorkbench.composer.pause": "Pause run",
   "codingWorkbench.composer.taskBranchMoved":
@@ -651,7 +669,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.taskBranchConfirmFailed":
     "The branch could not be confirmed. Refresh the checkout and try again.",
   "codingWorkbench.composer.taskBranchActiveSchedules":
-    "Pause this task’s active schedules before continuing on another branch.",
+    "Pause this task’s active scheduled continuations before continuing on another branch.",
   "codingWorkbench.composer.resume": "Resume run",
   "codingWorkbench.composer.send": "Send follow-up",
   "codingWorkbench.composer.sendNow": "Send now",
@@ -741,6 +759,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "A primary agent this repository defines; it works within the selected mode.",
   "codingWorkbench.composer.enterIgnored":
     "The question you were answering is no longer open, so Enter did nothing here. To use Enter again, click into this field, or leave it and come back.",
+  "codingWorkbench.composer.draft": "Draft",
+  "codingWorkbench.composer.draftClear": "Clear",
+  "codingWorkbench.composer.draftCleared": "Draft cleared",
+  "codingWorkbench.composer.draftUndo": "Undo",
   "codingWorkbench.composer.help":
     "Pause the run to send this follow-up. Queuing is unavailable for this run.",
   "codingWorkbench.composer.taskSeedWaiting":
@@ -829,6 +851,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Rejecting the question was not accepted ({code}). The question is still open — try again.",
   "codingWorkbench.questions.retry": "Check again",
   "codingWorkbench.questions.requestTitle": "Runtime needs your input",
+  "codingWorkbench.changes.linesMayHaveChanged":
+    "These lines may have changed since you marked them. Check them before you add them to the draft.",
+  "codingWorkbench.changes.linesChecked": "Lines checked",
   "codingWorkbench.questions.closeUnsent": "Close this Workbench and discard your unsent answers?",
   "codingWorkbench.questions.required": "Answer every question before sending.",
   "codingWorkbench.questions.answer": "Send answer",
@@ -1645,6 +1670,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.commit.binding": "Exact commit binding",
   "codingWorkbench.approval.commit.proposal": "Proposal",
   "codingWorkbench.approval.commit.checks": "Checks that passed on this staged change",
+  "codingWorkbench.commitResult.checks": "Checks that passed on this commit's change",
   "codingWorkbench.approval.commit.verification": "Verification evidence",
   "codingWorkbench.approval.commit.base": "Base commit",
   "codingWorkbench.approval.commit.parent": "Parent commit",
@@ -1977,7 +2003,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.projectAgents.limit":
     "Not offered in this run: {names}. A run takes only a limited number and size of project agents. Remove ones you do not need.",
   "codingWorkbench.projectAgents.unreadable":
-    "Not offered in this run: {names}. Keiko could not read the agent's definition. Check its settings in the project, then start a new task.",
+    "Not offered in this run: {names}. Keiko could not read the agent's definition or the project's OpenCode configuration (opencode.json or opencode.jsonc). Check them in the project, then start a new task.",
   "codingWorkbench.agentModels.replaced":
     "These agents run on another model because Keiko has no active coding model of the name they ask for: {agents}. Activate the model in Settings, or give the agent one that Keiko has, then start a new task.",
   "codingWorkbench.agentModels.item": "{agent} (asks for {wanted}, runs on {used})",

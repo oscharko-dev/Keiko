@@ -670,6 +670,7 @@ describe("CodingWorkbenchChanges", () => {
     view.focus();
     fireEvent.click(view);
     const dialog = screen.getByRole("dialog", { name: "src/file-000.ts" });
+    expect(dialog.querySelector("header [data-file-type]")).not.toBeNull();
     expect(dialog).toHaveTextContent("export const value = 'old';");
     expect(dialog.querySelector("img")).toBeNull();
     expect(within(dialog).queryByRole("button", { name: /in the Editor/u })).toBeNull();

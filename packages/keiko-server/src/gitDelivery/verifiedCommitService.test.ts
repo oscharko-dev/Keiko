@@ -1688,6 +1688,81 @@ describe("verified Code-task commit service", () => {
       });
     });
 
+    it("keeps the covered checks on the receipt of the commit that was made", async () => {
+      await verify(lint(), { packageDir: "packages/web" });
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      const approval = await claim(proposalId);
+
+      await expect(service.execute(proposalId, approval)).resolves.toMatchObject({
+        status: "succeeded",
+        coveredChecks: [{ kind: "lint", packageDir: "packages/web" }],
+      });
+    });
+
+    it("keeps the covered checks when an interrupted commit is reconciled", async () => {
+      await verify(lint(), { packageDir: "packages/web" });
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      const written = vi.spyOn(options.snapshots, "recordVerifiedCommit");
+      await service.execute(proposalId, await claim(proposalId));
+      const [writeAhead] = written.mock.calls[0] ?? [];
+      if (writeAhead === undefined) throw new Error("write-ahead unavailable");
+      expect(writeAhead.status).toBe("recovery-required");
+
+      options.snapshots.recordVerifiedCommit(writeAhead);
+      service = createVerifiedCommitService(options);
+
+      await expect(service.reconcile()).resolves.toMatchObject({
+        status: "succeeded",
+        coveredChecks: [{ kind: "lint", packageDir: "packages/web" }],
+      });
+    });
+
+    it("keeps the covered checks when recording the made commit broke off", async () => {
+      await verify(lint(), { packageDir: "packages/web" });
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      const approval = await claim(proposalId);
+      const internals = service as unknown as { recordKernelResult: () => never };
+      const broken = vi.spyOn(internals, "recordKernelResult").mockImplementation(() => {
+        throw new Error("record broke off");
+      });
+
+      await expect(service.execute(proposalId, approval)).resolves.toMatchObject({
+        status: "recovery-required",
+      });
+      broken.mockRestore();
+
+      await expect(service.reconcile()).resolves.toMatchObject({
+        status: "succeeded",
+        coveredChecks: [{ kind: "lint", packageDir: "packages/web" }],
+      });
+    });
+
+    it("still records the commit when the list of checks is too long to store", async () => {
+      const green = report();
+      const kinds = ["test", "targeted-test", "typecheck", "lint", "build"] as const;
+      const everyKind: VerificationReport = {
+        ...green,
+        results: green.results.flatMap((r) => kinds.map((kind) => ({ ...r, kind }))),
+        counts: { ...green.counts, passed: kinds.length },
+      };
+      for (let index = 0; index < 7; index += 1)
+        await verify(everyKind, { packageDir: `packages/${"p".repeat(108)}${String(index)}` });
+      const proposal = await service.propose("feat: x");
+      expect(proposal).toMatchObject({ reason: "approval-required" });
+      expect(proposal).not.toHaveProperty("coveredChecks");
+      const proposalId = proposal?.proposalId ?? "";
+
+      const made = await service.execute(proposalId, await claim(proposalId));
+
+      expect(made).toMatchObject({ status: "succeeded" });
+      expect(made).not.toHaveProperty("coveredChecks");
+      expect(
+        events
+          .filter((event) => event.extra?.coveredChecksOmittedCount !== undefined)
+          .map((event) => event.extra?.coveredChecksOmittedCount),
+      ).toEqual([35, 35]);
+    });
+
     // A shell line names no folder and may run only a part of a check.
     it("lists no check without a folder, and takes a kind off that failed since", async () => {
       await verify(lint());

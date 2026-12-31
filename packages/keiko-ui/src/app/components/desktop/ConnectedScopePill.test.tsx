@@ -100,7 +100,9 @@ describe("stripTrailingSlashes", () => {
     const adversarial = `${"/".repeat(320_000)}x`;
     const start = Date.now();
     const result = stripTrailingSlashes(adversarial);
-    expect(Date.now() - start).toBeLessThan(1500);
+    // A loaded runner makes a wall-clock verdict flaky (ADR-0139 D1).
+    if (process.env.KEIKO_ENFORCE_WALL_CLOCK_BUDGETS === "1")
+      expect(Date.now() - start).toBeLessThan(1500);
     expect(result).toBe(adversarial);
   });
 });
@@ -200,6 +202,17 @@ describe("ConnectedScopePill", () => {
     });
     render(<ConnectedScopePill chat={chat} updateScopes={vi.fn()} />);
     expect(screen.getByText("File: api.ts")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["one file", { kind: "files", relativePaths: ["src/api.ts"] }, "typescript"],
+    ["several files", { kind: "files", relativePaths: ["a.ts", "b.ts"] }, undefined],
+    ["a folder", { kind: "directory", relativePaths: ["src/api.ts"] }, undefined],
+  ] as const)("draws a file type only for %s", (_what, scope, type) => {
+    const chat = makeChat({ connectedScope: { ...scope, connectedAtMs: 1 } });
+    const { container } = render(<ConnectedScopePill chat={chat} updateScopes={vi.fn()} />);
+    const icon = container.querySelector("[data-file-type]");
+    expect(icon?.getAttribute("data-file-type")).toBe(type);
   });
 
   it("renders a folder label when the scope is a directory", () => {

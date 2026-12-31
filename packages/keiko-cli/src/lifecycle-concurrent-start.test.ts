@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -154,4 +154,37 @@ describe("lifecycle commands during a cold start", () => {
       }
     },
   );
+
+  it("says that a stop waits for the upgrade of the saved data", async () => {
+    const { io, deps, out, alive, listen } = concurrentLaunch();
+    const entered = deferred();
+    const resume = deferred();
+    const paused = {
+      ...deps,
+      sleep: (): Promise<void> => {
+        entered.resolve();
+        return resume.promise;
+      },
+    };
+    const first = runLifecycleCli("start", ["--no-open"], io, {}, paused);
+    try {
+      await Promise.race([entered.promise, first]);
+      const state = join(deps.cwd ?? "", ".keiko");
+      const launchId = readPidRecord(join(state, "ui.pid"))?.launchId ?? "";
+      // The record of a UI process whose upgrade is at work.
+      writeFileSync(join(state, "ui.starting"), `${launchId} ${"1".padStart(16, "0")} 0120000u\n`);
+      const sleep = async (): Promise<void> => {
+        listen();
+        resume.resolve();
+        await first;
+      };
+      expect(await runLifecycleCli("stop", [], io, {}, { ...deps, sleep })).toBe(0);
+      expect(out.join("")).toContain("Your command continues when it is done.");
+      expect(alive()).toBe(false);
+    } finally {
+      listen();
+      resume.resolve();
+      await first;
+    }
+  });
 });

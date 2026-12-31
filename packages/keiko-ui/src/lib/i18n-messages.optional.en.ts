@@ -1123,6 +1123,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.certificate":
     "This computer does not trust the remote server's certificate. If the company inspects network traffic, this computer must trust its certificate (the system's certificate store or Git's own settings).",
   "chat.git.reason.remoteUnreachable": "The remote could not be reached.",
+  "chat.git.reason.noAnswer":
+    "The server's answer didn't arrive. The commits may already be there. Fetch before you push again.",
   "chat.git.reason.timedOut": "Git took too long, so Keiko stopped.",
   "chat.git.reason.checkoutTimedOut":
     "The checkout took too long, so Keiko stopped it. Some files of the pull request may already be written. Check the Git status before you try again.",
@@ -2524,7 +2526,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.folder.refusal.notText": "This file is not text, so Keiko cannot read it.",
   "chat.folder.refusal.noTextLayer":
     "This document holds only images or scanned pages, no readable text.",
-  "chat.folder.refusal.encrypted": "This document is protected with a password.",
+  "chat.folder.refusal.encrypted":
+    "This document is protected (password or certificate) or stored in an old Office format.",
   "chat.folder.refusal.damaged": "This document is broken and cannot be opened.",
   "chat.folder.refusal.tooLarge": "This document is too large to read.",
   "chat.folder.refusal.unreadable": "The file could not be read just now.",
@@ -2707,6 +2710,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.edit": "Edit GitHub Pod",
   "githubPods.namePlaceholder": "e.g. Team repositories",
   "githubPods.baseUrlPlaceholder": "https://github.com",
+  "githubPods.tokenAgain": "To check again, enter the access token again.",
   "githubPods.tokenHint":
     "Create a fine-grained personal access token in your GitHub settings. It is never shown again.",
   "githubPods.tokenGuide.summary": "Which token do I create?",
@@ -2916,6 +2920,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.retry": "Retry",
   "githubPods.save": "Save GitHub Pod",
   "githubPods.saveFailed": "The GitHub Pod could not be saved. Reopen it and try again.",
+  "githubPods.connectionSaveFailed":
+    "The connection could not be saved. Check the address and the token, and try again.",
+  "githubPods.connectionSaveUnanswered":
+    "Keiko got no answer, so the connection may or may not be saved. If it is, you can choose it above under “GitHub connection”. Otherwise try again.",
+  "githubPods.saveUnanswered":
+    "Keiko got no answer, so the GitHub Pod may or may not be saved. Close this form and look at the list before you try again.",
   "githubPods.drag": "Drag GitHub Pod {name}",
   "githubPods.workspaceHint":
     "Drag this GitHub Pod onto the workspace, or add it with this button. Connect its port to a Chat.",
@@ -3899,6 +3909,60 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Unsaved edits prevent restore. Save or discard the current buffer before restoring.",
   "editor.localHistoryProtection.savedBrief": "Saved. File history unavailable.",
   "editor.localHistoryProtection.suppressedBrief": "Saved without a history entry.",
+  "editor.outline.kind.file": "file",
+  "editor.outline.kind.module": "module",
+  "editor.outline.kind.namespace": "namespace",
+  "editor.outline.kind.class": "class",
+  "editor.outline.kind.method": "method",
+  "editor.outline.kind.property": "property",
+  "editor.outline.kind.field": "field",
+  "editor.outline.kind.constructor": "constructor",
+  "editor.outline.kind.enum": "enum",
+  "editor.outline.kind.interface": "interface",
+  "editor.outline.kind.function": "function",
+  "editor.outline.kind.variable": "variable",
+  "editor.outline.kind.constant": "constant",
+  "editor.outline.kind.struct": "struct",
+  "editor.outline.kind.enumMember": "enum member",
+  "editor.outline.kind.typeParameter": "type parameter",
+  "editor.notice.renameUnavailable": "Rename is unavailable for this file.",
+  "editor.notice.renamePlaceCursor": "Place the cursor on a symbol to rename.",
+  "editor.notice.renameFailed": "Rename failed.",
+  "editor.notice.formatUnavailable": "Formatting is unavailable for this file.",
+  "editor.notice.saveNoFile": "No file open to save.",
+  "editor.notice.saveRunning": "Already saving.",
+  "editor.notice.saveLoading": "The file is still loading.",
+  "editor.notice.saveNothing": "Nothing to save.",
+  "editor.notice.moreDocuments": "{count} more open documents",
+  "editor.notice.compareExternal": "Compare external changes for {file}",
+  "editor.notice.compareRecovered": "Compare recovered changes for {file}",
+  "editor.external.thisFile": "this file",
+  "editor.external.changed": "The file changed on disk: {file}.",
+  "editor.external.changedUnsaved":
+    "The file changed on disk while you have unsaved edits: {file}.",
+  "editor.external.deleted": "The file was deleted on disk: {file}.",
+  "editor.external.moved": "The file may have moved on disk: {file}.",
+  "editor.external.movedFrom": "The file may have moved on disk from {file}.",
+  "editor.external.behind":
+    "Keiko may have missed changes to files on disk. Refresh to see the current state.",
+  "editor.external.degraded":
+    "Keiko can currently not watch the files on disk reliably. Refresh to see the current state.",
+  "editor.rename.prompt": "Rename symbol",
+  "editor.rename.notLoaded": "{file} is part of the rename but not open in the editor.",
+  "editor.rename.unsaved": "{file} is part of the rename and has unsaved changes.",
+  "editor.rename.changed": "{file} changed after the rename was prepared.",
+  "editor.replace.changed":
+    "The open editor buffer no longer matches the reviewed replacement preview.",
+  "editor.replace.readOnly": "The open editor buffer is read-only for large-file protection.",
+  "editor.replace.failed":
+    "The reviewed replacement preview could not be applied to the open buffer.",
+  "editor.formatOnSave.capped":
+    "Format-on-save stopped because the formatter hit a result limit and returned only part of the reformat. Nothing was written. Turn format-on-save off to save this file unformatted.",
+  "editor.formatOnSave.changed":
+    "Format-on-save stopped because the file changed while formatting.",
+  "editor.formatOnSave.timeout":
+    "Format-on-save timed out. Save again after formatting is available.",
+  "editor.formatOnSave.failed": "Format-on-save failed: {reason}",
   "editor.outline.title": "Outline",
   "editor.outline.workspaceLabel": "Workspace outline",
   "editor.outline.hide": "Hide outline panel",
@@ -4423,8 +4487,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The model asked for an action that is not available in this chat. Ask again, or name the action you want.",
   "chat.turnEnd.reason.modelFailure": "The model request failed.",
   "chat.turnEnd.completed": "Completed in this turn:",
-  "chat.turnEnd.unconfirmed": "Sent but not confirmed — check these in Jira before retrying:",
-  "chat.turnEnd.unsettled": "Started but not settled — check these in Jira before retrying:",
+  "chat.turnEnd.unconfirmed": "Sent but not confirmed — check these before retrying:",
+  "chat.turnEnd.unsettled": "Started but not settled — check these before retrying:",
   "chat.turnEnd.notDone":
     "Not done — refused by Jira, blocked by an earlier item, or not started in time:",
   "chat.turnEnd.itemWithoutKey": "(item {item}, no key)",
@@ -6559,6 +6623,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "relationships.impact.failed": "The impact analysis could not be loaded.",
   "relationships.impact.retry": "Retry impact",
   "relationships.impact.cardAria": "Bounded impact analysis",
+  "relationships.list.typeExample": "e.g. reads-context",
+  "relationships.list.more": "+{count} more: {summary}",
+  "relationships.create.endpointExample": "ID of the element",
   "relationships.impact.loading": "Loading…",
   "relationships.impact.none": "No further objects are affected in this direction.",
   "relationships.impact.downstreamTitle": "Downstream impact",
@@ -6987,6 +7054,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "managedLanguage.valueDisabled": "disabled",
   "managedLanguage.valueDefault": "default",
   "managedLanguage.editTypeChecking": "Type-checking mode",
+  "managedLanguage.typeCheckingBasic": "Basic",
+  "managedLanguage.typeCheckingStandard": "Standard",
+  "managedLanguage.typeCheckingStrict": "Strict",
   "managedLanguage.editStaticcheck": "Enable static analysis",
   "managedLanguage.editDialect": "Shell dialect",
   "managedLanguage.editJavaSource": "Java source level",
@@ -7191,8 +7261,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.outcome.action.stage": "stage",
   "gitClientWindow.outcome.action.unstage": "unstage",
   "gitClientWindow.outcome.action.commit": "commit",
-  "gitClientWindow.outcome.action.branch-create": "branch-create",
-  "gitClientWindow.outcome.action.branch-switch": "branch-switch",
+  "gitClientWindow.outcome.action.branch-create": "create branch",
+  "gitClientWindow.outcome.action.branch-switch": "switch branch",
   "gitClientWindow.outcome.code.reason": "reason: {code}",
   "gitClientWindow.outcome.code.preflight": "preflight: {code}",
   "gitClientWindow.outcome.code.approver": "approver: {code}",
@@ -7261,6 +7331,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.rejection.protectedRef": "the target branch is protected",
   "gitClientWindow.sync.rejection.certificateNotTrusted": "the server's certificate is not trusted",
   "gitClientWindow.sync.rejection.remoteUnavailable": "the remote could not be reached",
+  "gitClientWindow.sync.rejection.noAnswer":
+    "the server's answer didn't arrive. Fetch before you push again",
   "gitClientWindow.sync.rejection.unknown": "the remote rejected the push",
   "gitClientWindow.sync.hint.retry": "Try again.",
   "gitClientWindow.sync.hint.stageChanges": "Stage the changes first.",

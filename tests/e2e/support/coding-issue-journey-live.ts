@@ -806,12 +806,10 @@ async function decideLiveWorkspaceTrust(
     await dialog.getByRole("button", { name: "Trust workspace", exact: true }).click();
     await expect(dialog).toBeHidden({ timeout: 60_000 });
   }
-  // `WorkspaceTrustBanner` renders as role="note" with the mode as its accessible name
-  // (WorkspaceTrustSurfaces.tsx), and only while the root is NOT trusted -- so its absence here is
-  // the interface's own confirmation that the decision took effect. The role and the exact label
-  // matter: a locator naming a role this banner does not use would find nothing and pass vacuously
-  // no matter what the product did.
-  const restricted = page.getByRole("note", { name: "Restricted Mode" });
+  // `WorkspaceTrustBanner` (WorkspaceTrustSurfaces.tsx) renders only while the root is NOT trusted,
+  // on every surface that shows it, under a test id of its own. The Editor window shows none today, so
+  // this count catches a banner that stays elsewhere; the prompt above is what proves the decision.
+  const restricted = page.locator('[data-testid^="workspace-trust-banner-"]');
   const outcome = { decided: true, offered, restricted: (await restricted.count()) > 0 };
   await closeEditorWindow(page);
   return outcome;

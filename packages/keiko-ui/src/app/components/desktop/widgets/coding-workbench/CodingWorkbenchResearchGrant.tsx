@@ -1,11 +1,14 @@
 import type { ReactNode } from "react";
 import type { CodingWorkbenchRuntimeResearchGrant } from "@oscharko-dev/keiko-contracts";
+import { Icons } from "../../Icons";
 import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import styles from "./CodingWorkbenchWindow.module.css";
+
+const BrowserIcon = Icons.browser;
 
 const RESEARCH_LABEL_ID = "coding-workbench-research-label";
 
@@ -32,7 +35,7 @@ export function ResearchGrantChip({
   return (
     <fieldset className={styles.researchGrant} aria-labelledby={labelId}>
       <p id={labelId} className={styles.statusBadge}>
-        <span aria-hidden="true">●</span>
+        <BrowserIcon size={14} />
         {t("codingWorkbench.research.chipLabel")}
       </p>
       <ResearchGrantFacts grant={grant} t={t} />

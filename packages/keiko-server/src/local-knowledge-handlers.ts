@@ -40,6 +40,8 @@ import {
   refreshRepositoryPod,
   removeSourceFromCapsule,
   resolveActiveCentralEmbedding,
+  rowToIndexingJobRecord,
+  type IndexingJobRow,
   runIndexingJob,
   storedEmbeddingProviderMatches,
   updateSourceScopeInCapsule,
@@ -1053,58 +1055,13 @@ function loadUnsupportedGuidanceCodes(
   return [...codes];
 }
 
-interface IndexingJobRow {
-  readonly id: string;
-  readonly capsule_id: string;
-  readonly source_ids_json: string;
-  readonly started_at: number;
-  readonly finished_at: number | null;
-  readonly status: string;
-  readonly total_documents: number;
-  readonly processed_documents: number;
-  readonly failed_documents: number;
-  readonly skipped_documents: number;
-  readonly last_error_code: string | null;
-  readonly last_error_message: string | null;
-}
-
 interface FailedSourceIdRow {
   readonly source_id: string;
 }
 
-function parseSourceIds(json: string): readonly KnowledgeSourceId[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch (cause) {
-    throw new KnowledgeStoreError(
-      `Corrupt indexing_jobs.source_ids_json: ${
-        cause instanceof Error ? cause.message : String(cause)
-      }`,
-    );
-  }
-  if (!Array.isArray(parsed)) return [];
-  return parsed
-    .filter((entry): entry is string => typeof entry === "string")
-    .map((entry) => entry as KnowledgeSourceId);
-}
-
-function rowToIndexingJobRecord(row: IndexingJobRow): IndexingJobRecord {
-  return {
-    id: row.id,
-    capsuleId: row.capsule_id as KnowledgeCapsule["id"],
-    sourceIds: parseSourceIds(row.source_ids_json),
-    startedAt: row.started_at,
-    ...(row.finished_at !== null ? { finishedAt: row.finished_at } : {}),
-    status: row.status as IndexingJobRecord["status"],
-    totalDocuments: row.total_documents,
-    processedDocuments: row.processed_documents,
-    failedDocuments: row.failed_documents,
-    skippedDocuments: row.skipped_documents,
-    ...(row.last_error_code !== null && row.last_error_message !== null
-      ? { lastError: { code: row.last_error_code, message: row.last_error_message } }
-      : {}),
-  };
+// An entry the one job reader had to repair: its source list or its status is not what was written.
+function isDamagedJobEntry(row: IndexingJobRow, job: IndexingJobRecord): boolean {
+  return job.status !== row.status || (job.sourceIds.length === 0 && row.source_ids_json !== "[]");
 }
 
 interface IndexingJobsPage {
@@ -1112,9 +1069,29 @@ interface IndexingJobsPage {
   readonly total: number;
 }
 
+// The Pod still opens; the repaired entries are named, never silently.
+function reportDamagedJobEntries(
+  deps: UiHandlerDeps,
+  damagedCount: number,
+  correlationId: string | undefined,
+): void {
+  emitServerDiagnostic(
+    deps.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(correlationId),
+      operation: "local-knowledge.job-history",
+      source: "local-knowledge.damaged-job-entry",
+      error: new KnowledgeStoreError(`${String(damagedCount)} damaged indexing job entries`),
+      redact: (message): string => String(deps.redactor(message)),
+    }),
+  );
+}
+
 function loadIndexingJobs(
+  deps: UiHandlerDeps,
   store: ReturnType<typeof openKnowledgeStore>,
-  capsuleId: string,
+  capsuleId: KnowledgeCapsuleId,
+  correlationId: string | undefined,
 ): IndexingJobsPage {
   const rows = store._internal.db
     .prepare(
@@ -1136,6 +1113,8 @@ function loadIndexingJobs(
     .prepare("SELECT COUNT(*) AS n FROM indexing_jobs WHERE capsule_id = :c")
     .get({ c: capsuleId }) as { readonly n: number };
   const items = rows.map((row) => rowToIndexingJobRecord(row));
+  const damaged = rows.filter((row) => isDamagedJobEntry(row, rowToIndexingJobRecord(row))).length;
+  if (damaged > 0) reportDamagedJobEntries(deps, damaged, correlationId);
   return { items, total: totalRow.n };
 }
 
@@ -1212,7 +1191,8 @@ function countPartialCoverageDocuments(
 ): number {
   const row = store._internal.db
     .prepare(
-      "SELECT COUNT(*) AS n FROM extraction_checkpoints WHERE capsule_id = :c AND coverage <> 'complete'",
+      // "text-only" has all the text; only a PDF's images were not looked at, which its warning says.
+      "SELECT COUNT(*) AS n FROM extraction_checkpoints WHERE capsule_id = :c AND coverage NOT IN ('complete', 'text-only')",
     )
     .get({ c: capsuleId }) as { readonly n: number };
   return row.n;
@@ -1570,7 +1550,7 @@ async function buildCapsuleResponseBody(
     const capsule = withRefusedSources(store, stored, correlationId);
     const connectorOnly = hasOnlyConnectorSources(store, stored);
     const diagnostics = loadParserDiagnostics(store, capsule.id);
-    const jobs = loadIndexingJobs(store, capsule.id);
+    const jobs = loadIndexingJobs(deps, store, capsule.id, correlationId);
     return {
       capsule,
       ...connectorPodSyncState(store, capsule, resolveAtlassianSyncJobRegistry(deps)),
@@ -4251,8 +4231,9 @@ function canonicalHomeDir(): string {
   return existsSync(home) ? realpathSync(home) : home;
 }
 
-// The one gate every folder passes on its way into a pod (connect and rebind): a broad folder is
-// added only once the person saw how many files it holds. Returns the answer to send instead of
+// The one gate every new folder passes on its way into a pod (connect and rebind): a broad folder is
+// added only once the person saw how many files it holds. A request that stores nothing, the
+// identical folder again or a duplicate, is answered without it. Returns the answer to send instead of
 // adding, or undefined when the folder may be added now.
 function requireSourceConfirmation(
   attempt: SourceConnectAttempt<"connect" | "rebind">,
@@ -4485,8 +4466,6 @@ export async function handleConnectLocalKnowledgeCapsule(
       attempt,
     );
     return withSourcePod(attempt, deps, async (env, capsule) => {
-      const confirmation = requireSourceConfirmation(attempt, guarded, confirmBroadFolder);
-      if (confirmation !== undefined) return confirmation;
       // Idempotent connect: re-connecting an identical scope (double-click, trailing-slash or
       // symlink-alias spelling of the same folder) must not create a second source row — a
       // duplicate would double-index every document and double every grounded citation.
@@ -4507,6 +4486,8 @@ export async function handleConnectLocalKnowledgeCapsule(
           ),
         };
       }
+      const confirmation = requireSourceConfirmation(attempt, guarded, confirmBroadFolder);
+      if (confirmation !== undefined) return confirmation;
       addSourceToCapsule(
         env.store,
         capsule.id,
@@ -4623,8 +4604,6 @@ export async function handleRebindLocalKnowledgeCapsuleSource(
         return refuseSourceConnect(attempt, "source-not-found", response);
       }
       const guarded = guardedRebindScope(source.scope, rootPath, attempt);
-      const confirmation = requireSourceConfirmation(attempt, guarded, confirmBroadFolder);
-      if (confirmation !== undefined) return confirmation;
       const targetIdentity = scopeIdentity(guarded);
       const duplicate = sources.some(
         (entry) => entry.id !== sourceId && scopeIdentity(entry.scope) === targetIdentity,
@@ -4636,7 +4615,11 @@ export async function handleRebindLocalKnowledgeCapsuleSource(
         return refuseSourceConnect(attempt, "duplicate-source", response);
       }
       const moved = scopeIdentity(source.scope) !== targetIdentity;
-      if (moved) persistSourceRootRebind(env.store, capsule, source, guarded);
+      if (moved) {
+        const confirmation = requireSourceConfirmation(attempt, guarded, confirmBroadFolder);
+        if (confirmation !== undefined) return confirmation;
+        persistSourceRootRebind(env.store, capsule, source, guarded);
+      }
       settleSourceConnect(attempt, { outcome: moved ? "connected" : "already-connected" });
       return await refreshedCapsuleResponse(deps, env, capsule, 200, ctx.correlationId);
     });

@@ -25,12 +25,13 @@ const failureNoteParser = readFileSync(
 );
 
 const FEEDBACK_EN =
-  "Keiko is being set up. The first start can take several minutes. " +
+  "Keiko is being set up or is bringing your saved data up to date. This can take several minutes. " +
   "Your browser opens when Keiko is ready.\r\n\r\n" +
   "You can close this message; Keiko keeps starting and your browser opens when it is ready.";
 
 const FEEDBACK_DE =
-  "Keiko wird eingerichtet. Der erste Start kann einige Minuten dauern. " +
+  "Keiko wird eingerichtet oder bringt deine gespeicherten Daten auf den neuen Stand. " +
+  "Das kann einige Minuten dauern. " +
   "Dein Browser öffnet sich, sobald Keiko bereit ist.\r\n\r\n" +
   "Du kannst diese Meldung schließen; Keiko startet weiter und dein Browser " +
   "öffnet sich, sobald Keiko bereit ist.";

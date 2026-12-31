@@ -193,7 +193,7 @@ function errorHeadline(reason: DictationErrorReason, t: I18nTranslate): string {
     case "draft-too-long":
       return t("voice.dictation.error.draftTooLong");
     case "transcribe-failed":
-      return t("voice.dictation.error.failed");
+      return t("voice.dictation.error.transcription");
     case "capture-failed":
       return t("voice.dictation.error.capture");
   }

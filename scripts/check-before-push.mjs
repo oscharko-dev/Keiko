@@ -448,6 +448,25 @@ async function runSuites(suites, context) {
   return [...failed, ...(await runSuites(rest, context))];
 }
 
+const EVALUATION = "node dist/cli/index.js evaluate";
+
+// The evaluation gets state and evidence folders of its own, as its CI step does: state folders an
+// earlier run left in the checkout are not trusted, and it would refuse to start beside them.
+async function executeWithOwnState(command, context) {
+  if (!command.startsWith(EVALUATION)) return execute(command, context);
+  const folder = mkdtempSync(join(tmpdir(), "keiko-before-push-"));
+  const environment = {
+    ...context.environment,
+    KEIKO_STATE_DIR: join(folder, "state"),
+    KEIKO_EVIDENCE_DIR: join(folder, "evidence"),
+  };
+  try {
+    return await execute(command, { ...context, environment });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 /** Runs the commands, `parallel` at once, prints each result and returns the failed ones. */
 async function runAll(commands, context, parallel) {
   const failed = [];
@@ -455,7 +474,7 @@ async function runAll(commands, context, parallel) {
   const worker = async () => {
     const command = queue.shift();
     if (command === undefined) return;
-    const result = await execute(command, context);
+    const result = await executeWithOwnState(command, context);
     report(result);
     if (result.code !== 0) failed.push(command);
     await worker();
@@ -655,25 +674,62 @@ function uncommitted(git) {
   return git("status", "--porcelain", "--untracked-files=normal") !== "";
 }
 
-/**
- * `dev` takes no pull request that holds a commit without a signature, however old the commit is and
- * whoever made it: a merge can bring one in (#4969). Only the signature itself is visible here.
- * Whether GitHub knows its key, GitHub says once the branch is pushed.
- */
-function unsignedCommits(git, base) {
+const COMMITTER = /^committer [^<\n]*<([^<>\n]*)> /mu;
+// The commits GitHub makes itself carry GitHub's own signature.
+const GITHUB_COMMITTER = "noreply@github.com";
+
+/** The commits this branch adds to `dev`, each with its header. */
+function addedCommits(git, base) {
   const commits = git("rev-list", "--header", `${base}..HEAD`);
+  return commits
+    ?.split("\0")
+    .filter((commit) => commit.trim() !== "")
+    .map((commit) => ({
+      sha: commit.trimStart().slice(0, 12),
+      header: commit.split("\n\n", 1)[0],
+    }));
+}
+
+function blocked(lines, what, repair) {
+  if (lines.length === 0) return undefined;
+  return [
+    `${String(lines.length)} of the commits this branch adds to dev ${what}, so GitHub blocks the merge:`,
+    ...lines,
+    `Put the same tree on a new branch from dev with ${repair}.`,
+  ].join("\n");
+}
+
+/**
+ * GitHub verifies a signature against the committer's address: one signed here under another
+ * address than this checkout's arrives as `unknown_key` (#5058).
+ */
+function foreignCommitters(git, commits) {
+  const own = git("config", "user.email");
+  if (own === undefined) return "git config user.email is not set, so no committer can be judged.";
+  const address = own.toLowerCase();
+  const foreign = commits.flatMap(({ sha, header }) => {
+    const email = COMMITTER.exec(header)?.[1];
+    return email?.toLowerCase() === address || email === GITHUB_COMMITTER
+      ? []
+      : [`  ${sha} ${String(email)}`];
+  });
+  return blocked(foreign, `were not committed as ${own}`, `commits committed as ${own} and signed`);
+}
+
+/**
+ * `dev` takes no pull request that holds a commit without a verified signature, however old the
+ * commit is and whoever made it: a merge can bring one in (#4969). The signature and the committer
+ * are visible here; whether GitHub knows the key, GitHub says once the branch is pushed.
+ */
+function unverifiableCommits(git, base) {
+  const commits = addedCommits(git, base);
   if (commits === undefined) return "The commits of this branch cannot be read.";
   const unsigned = commits
-    .split("\0")
-    .filter((commit) => commit.trim() !== "")
-    .map((commit) => ({ sha: commit.trimStart().slice(0, 12), header: commit.split("\n\n", 1)[0] }))
-    .filter(({ header }) => !/^gpgsig(?:-sha256)? /mu.test(header));
-  if (unsigned.length === 0) return undefined;
-  return [
-    `${String(unsigned.length)} of the commits this branch adds to dev have no signature, so GitHub blocks the merge:`,
-    ...unsigned.map(({ sha }) => `  ${sha}`),
-    "Put the same tree on a new branch from dev with signed commits.",
-  ].join("\n");
+    .filter(({ header }) => !/^gpgsig(?:-sha256)? /mu.test(header))
+    .map(({ sha }) => `  ${sha}`);
+  return (
+    blocked(unsigned, "have no signature", "signed commits") ?? foreignCommitters(git, commits)
+  );
 }
 
 /** The merge base with `dev`, or a refusal: a reason the result would say nothing about the push. */
@@ -697,7 +753,7 @@ function pushedRange(git, cwd) {
       "Warning: origin/dev has commits this branch lacks. GitHub checks the merge of both.",
     );
   }
-  return { base, head, refusal: unsignedCommits(git, base) ?? staleTags(git, cwd) };
+  return { base, head, refusal: unverifiableCommits(git, base) ?? staleTags(git, cwd) };
 }
 
 /** A run that would check nothing is never green. */

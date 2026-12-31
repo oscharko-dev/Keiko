@@ -1,3 +1,4 @@
+import { duringDataUpgrade } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import type { DatabaseSync } from "node:sqlite";
 import {
   activityLogEvent,
@@ -287,5 +288,6 @@ export function finishGroundedMemoryPurge(
 export function resumeGroundedMemoryScrub(db: DatabaseSync, activityLog?: ServerLogSink): void {
   const owed = readOwedScrub(db);
   if (owed === undefined) return;
-  emitPurgeLine(owed, scrubStoreFiles(db), "resumed", activityLog);
+  const scrubbed = duringDataUpgrade(() => scrubStoreFiles(db));
+  emitPurgeLine(owed, scrubbed, "resumed", activityLog);
 }

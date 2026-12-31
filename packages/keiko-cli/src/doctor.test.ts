@@ -75,6 +75,34 @@ describe("doctor", () => {
     expect(report.warning).toContain("local build");
   });
 
+  it("recognizes a checkout and its installed version with BOM-prefixed manifests", () => {
+    const root = makeRoot();
+    const installed = writeProjectInstall(root);
+    mkdirSync(join(root, "dist", "cli"), { recursive: true });
+    mkdirSync(join(root, "dist", "ui", "static"), { recursive: true });
+    writeFileSync(join(root, "dist", "cli", "index.js"), "");
+    writeFileSync(join(root, "dist", "ui", "static", "index.html"), "");
+    writeFileSync(join(root, "package.json"), '\uFEFF{"name":"@oscharko-dev/keiko"}');
+    writeFileSync(join(installed, "package.json"), '\uFEFF{"version":"1.0.0"}');
+    const report = collectDoctorReport({ cwd: root });
+    expect(report.localBuildBin).toBe(join(root, "dist", "cli", "index.js"));
+    expect(report.localPackageInstall?.version).toBe("1.0.0");
+  });
+
+  it.each([true, false])("launches a project directly with manifest present=%s", (present) => {
+    const root = makeRoot();
+    const installed = writeProjectInstall(root);
+    if (!present) rmSync(join(installed, "package.json"));
+    const report = collectDoctorReport({
+      cwd: root,
+      argv: [process.execPath, join(root, "other", "keiko")],
+    });
+    expect(report.warning).toContain(
+      "node ./node_modules/@oscharko-dev/keiko/dist/cli/index.js start",
+    );
+    expect(report.warning).not.toContain("npm run");
+  });
+
   // A project install (`npm install @oscharko-dev/keiko`) runs `node_modules/.bin/keiko`, which npm
   // links to the package's own `dist/cli/index.js`. That is the installed package, not a stale
   // binary, and 1.3.0 printed the stale-launch warning on every `keiko start` there (#3897).
@@ -193,6 +221,8 @@ describe("doctor", () => {
     expect(code).toBe(0);
     expect(c.err()).toBe("");
     const out = c.out();
+    expect(out).toContain("node ./node_modules/@oscharko-dev/keiko/dist/cli/index.js start");
+    expect(out).not.toContain("npm run keiko:start");
     expect(out).toContain("Installs on this computer:");
     expect(out).toContain("Keiko installed in this project");
     expect(out).toContain("status: current, the newest version found on this computer");

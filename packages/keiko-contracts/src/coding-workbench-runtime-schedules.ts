@@ -32,6 +32,8 @@ export const CODING_WORKBENCH_SCHEDULE_WAITS = [
   "workspace-inactive",
   "retrying",
   "unprotected-choice",
+  // The task's last run was interrupted: the wake waits for the person's next message.
+  "new-message",
 ] as const;
 export type CodingWorkbenchScheduleWait = (typeof CODING_WORKBENCH_SCHEDULE_WAITS)[number];
 

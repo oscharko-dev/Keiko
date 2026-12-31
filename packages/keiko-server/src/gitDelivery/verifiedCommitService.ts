@@ -212,6 +212,7 @@ const VERIFIED_COMMIT_OPERATION = defineActivityLogOperation({
     // and earlier ones it did not run again.
     openFailedCheckCount: { type: "integer", dataClass: "count", required: false },
     omittedCount: { type: "integer", dataClass: "count", required: false },
+    coveredChecksOmittedCount: { type: "integer", dataClass: "count", required: false },
     proposalId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
     stagedTreeDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     violations: {
@@ -330,6 +331,7 @@ interface VerifiedCommitActivityFields {
   readonly failedCheckCount?: number;
   readonly openFailedCheckCount?: number;
   readonly omittedCount?: number;
+  readonly coveredChecksOmittedCount?: number;
   readonly proposalId?: string;
   readonly stagedTreeDigest?: string;
   readonly violations?: NonNullable<VerifiedCommitResult["violations"]>;
@@ -567,6 +569,9 @@ function signingActivity(
   };
 }
 
+// Half of the 8192 characters a stored receipt may have; the rest holds the receipt itself.
+const MAX_COVERED_CHECKS_LENGTH = 4096;
+
 function kernelDetails(
   result: GitMutationLifecycleResult,
 ): Pick<VerifiedCommitResult, "blockReason" | "preflightFindings"> {
@@ -730,6 +735,7 @@ interface VerifiedCommitRecordExtras {
     | "reviewFileCount"
     | "reviewRenameCount"
     | "reviewPathsTruncated"
+    | "coveredChecksOmittedCount"
     | "messagePolicyMode"
     | "messagePolicySource"
     | "signing"
@@ -1442,10 +1448,10 @@ class VerifiedCommitController implements VerifiedCommitService {
     signal: AbortSignal | undefined,
   ): VerifiedCommitResult | undefined {
     const { context, binding, review } = proposal;
-    const covered = this.covered.list(context.runId, binding.stagedTreeDigest);
+    const covered = this.coveredEvidence(binding);
     const recorded = this.record(context, binding, "approval-required", "approval-required", {
-      activity: reviewActivity(review, renameCount),
-      ...(covered.length === 0 ? {} : { details: { coveredChecks: covered } }),
+      activity: { ...reviewActivity(review, renameCount), ...covered.activity },
+      details: covered.details,
     });
     if (signal?.aborted !== true) return recorded;
     this.proposals.delete(binding.proposalId);
@@ -1864,11 +1870,27 @@ class VerifiedCommitController implements VerifiedCommitService {
       result.outcome.status === "succeeded" ? result.outcome.executionResult.externalId : undefined;
     if (result.outcome.status === "succeeded" && headSha === undefined)
       return this.record(context, binding, "recovery-required", "execution-uncertain");
+    const covered = headSha === undefined ? undefined : this.coveredEvidence(binding);
     return this.record(context, binding, kernelStatus(result), kernelReason(result), {
       headSha,
-      details: kernelDetails(result),
-      activity: signingActivity(result),
+      details: covered?.details ?? kernelDetails(result),
+      activity: { ...signingActivity(result), ...covered?.activity },
     });
+  }
+
+  // The proposal and the receipt of the commit both carry the checks (FU-1221-37.1). A receipt is
+  // stored in a column of bounded size, so a list too long for it is left out whole: a cut list
+  // would claim less than passed, and an unstored receipt would report a made commit as uncertain.
+  // The Activity Log counts what was left out.
+  private coveredEvidence(binding: VerifiedCommitBinding): {
+    readonly details: Pick<VerifiedCommitResult, "coveredChecks">;
+    readonly activity: Pick<VerifiedCommitActivityFields, "coveredChecksOmittedCount">;
+  } {
+    const covered = this.covered.list(binding.runId, binding.stagedTreeDigest);
+    if (covered.length === 0) return { details: {}, activity: {} };
+    return JSON.stringify(covered).length <= MAX_COVERED_CHECKS_LENGTH
+      ? { details: { coveredChecks: covered }, activity: {} }
+      : { details: {}, activity: { coveredChecksOmittedCount: covered.length } };
   }
 
   private contextIsCurrent(context: VerifiedCommitRunContext): boolean {
@@ -1972,9 +1994,13 @@ class VerifiedCommitController implements VerifiedCommitService {
     headSha?: string,
     details: VerifiedCommitRecordExtras["details"] = {},
   ): VerifiedCommitResult {
+    // reconcile() makes the receipt of a made commit from an uncertain one, so every uncertain
+    // receipt carries the checks.
+    const held = status === "recovery-required" ? this.coveredEvidence(binding).details : {};
     return {
       schemaVersion: "1",
       ...binding,
+      ...held,
       ...details,
       status,
       reason,

@@ -613,7 +613,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.routeError.title":
     "Bei dieser Knowledge-Pod-Seite ist ein Fehler aufgetreten",
   "localKnowledge.detail.routeError.body":
-    "Die Seite konnte nicht dargestellt werden. Ihr Knowledge Pod und dessen Daten sind davon nicht betroffen.",
+    "Die Seite konnte nicht dargestellt werden. Dein Knowledge Pod und dessen Daten sind davon nicht betroffen.",
   "localKnowledge.detail.routeError.retry": "Erneut versuchen",
   "localKnowledge.detail.backToLocalKnowledge": "Zurück zu Knowledge Pods",
   "localKnowledge.detail.documentCounts": "Dokumentzählung",
@@ -766,7 +766,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.actions.reembed.confirm": "Vektoren neu erstellen",
   "localKnowledge.detail.actions.reembed.button": "Vektoren für aktuelles Modell neu erstellen",
   "localKnowledge.detail.actions.reembed.aria":
-    "Vektoren von Knowledge Pod {name} für das aktuelle Embedding-Modell neu erstellen",
+    "Vektoren für aktuelles Modell neu erstellen: Knowledge Pod {name}",
   "localKnowledge.detail.actions.rebuild.title": "Vollständig neu aufbauen",
   "localKnowledge.detail.actions.rebuild.description":
     "Verarbeitet alle Quellen erneut, baut Chunks und Retrieval-Texte neu auf und erstellt Embeddings mit dem aktuellen Modell. Nutze diese Aktion nach Änderungen an Tokenizer, Analyse oder kontextuellem Retrieval.",
@@ -785,7 +785,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.actions.repair.confirm": "Reparieren",
   "localKnowledge.detail.actions.repair.button": "Fehlgeschlagene Dateien reparieren",
   "localKnowledge.detail.actions.repair.aria":
-    "Fehlgeschlagene Dateien für Knowledge Pod {name} reparieren",
+    "Fehlgeschlagene Dateien reparieren: Knowledge Pod {name}",
   "localKnowledge.detail.deleteAffectedSets.title": "Mitgliedschaft in Knowledge Pod Sets geändert",
   "localKnowledge.detail.deleteAffectedSets.description.one":
     "Dieser Knowledge Pod wurde aus einem Knowledge Pod Set entfernt, zu dem er gehörte.",
@@ -941,6 +941,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.large.inProgress": "In Bearbeitung: {phases}",
   "localKnowledge.detail.large.idle": "Inaktiv",
   "localKnowledge.detail.large.coverage": "{coverage}-Abdeckung",
+  "localKnowledge.detail.large.coverage.textOnly": "Gesamter Text erfasst",
   "localKnowledge.detail.large.pages": "{count} Seiten",
   "localKnowledge.detail.large.chunksEmbedded": "{embedded}/{chunks} Chunks mit Embedding",
   "localKnowledge.detail.large.resumable": "fortsetzbar",
@@ -1056,6 +1057,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "die Einstellungen zum Suchmodell haben sich während des Einlesens geändert. Wähle erneut, um fortzufahren",
   "localKnowledge.migration.choose.localOnly":
     "Seine Einstellungen halten den Inhalt auf diesem Computer, deshalb kann er nicht mit diesem Suchmodell eingelesen werden.",
+  "localKnowledge.migration.targetChanged":
+    "Die Einstellungen zum Suchmodell haben sich geändert. Prüfe den Wechsel erneut.",
   "localKnowledge.migration.choose.listChanged":
     "Die Liste der Knowledge Pods hat sich geändert. Prüfe deine Auswahl.",
   "localKnowledge.migration.choose.deleteWarning.one":

@@ -97,15 +97,32 @@ export function splitWindowsPath(value: string): string[] {
   return entries;
 }
 
-function classifyEntry(raw: string, platform: NodeJS.Platform): EntryVerdict {
+function isUnexpandedVariable(
+  entry: string,
+  platform: NodeJS.Platform,
+  directoryExists?: (folder: string) => boolean,
+): boolean {
+  // Percent pairs can also be literal. Never expand them or probe a relative path.
+  return (
+    platform === "win32" &&
+    UNEXPANDED_WINDOWS_VARIABLE.test(entry) &&
+    !(pathApiFor(platform).isAbsolute(entry) && directoryExists?.(entry))
+  );
+}
+
+function classifyEntry(
+  raw: string,
+  platform: NodeJS.Platform,
+  directoryExists?: (folder: string) => boolean,
+): EntryVerdict {
   const entry = platform === "win32" ? unquoted(raw, platform).trim() : raw;
   // cmd.exe ignores an empty entry; a POSIX shell searches the current folder for it.
   if (entry.length === 0)
     return platform === "win32" ? undefined : pathSkip("path-entry-relative", ".");
-  if (platform === "win32" && UNEXPANDED_WINDOWS_VARIABLE.test(entry)) {
+  const api = pathApiFor(platform);
+  if (isUnexpandedVariable(entry, platform, directoryExists)) {
     return pathSkip("path-entry-unexpanded", entry);
   }
-  const api = pathApiFor(platform);
   if (!api.isAbsolute(entry)) return pathSkip("path-entry-relative", entry);
   // Only the filesystem can resolve `..` following a symbolic link on POSIX.
   const spelling =
@@ -118,10 +135,11 @@ function isSkip(verdict: PathFolder | InstallInventorySkip): verdict is InstallI
   return "reason" in verdict;
 }
 
-// Pure: the folders PATH lists, in order and without duplicates, plus what was not usable.
+// The folders PATH lists, in order and without duplicates, plus what was not usable.
 export function parsePathValue(
   value: string | undefined,
   platform: NodeJS.Platform,
+  directoryExists?: (folder: string) => boolean,
 ): ParsedPathValue {
   if (value === undefined || value.trim().length === 0) {
     return { folders: [], skipped: [pathSkip("path-unset", undefined)] };
@@ -131,7 +149,7 @@ export function parsePathValue(
   const skipped = new Map<string, InstallInventorySkip>();
   const seen = new Set<string>();
   for (const raw of entries.slice(0, MAX_PATH_ENTRIES)) {
-    const verdict = classifyEntry(raw, platform);
+    const verdict = classifyEntry(raw, platform, directoryExists);
     if (verdict === undefined) continue;
     if (isSkip(verdict)) {
       skipped.set(JSON.stringify([verdict.reason, verdict.location]), verdict);
@@ -493,6 +511,7 @@ export function collectPathCandidates(context: InstallInventoryScope): InstallSo
   const parsed = parsePathValue(
     environmentVariableValue(context.env, "PATH", context.platform),
     context.platform,
+    (folder) => isExistingDirectory(folder, context.readFailureLog),
   );
   const candidates: InstallCandidate[] = [];
   const skipped: InstallInventorySkip[] = [...parsed.skipped];

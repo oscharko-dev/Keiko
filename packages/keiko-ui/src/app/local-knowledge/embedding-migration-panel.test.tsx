@@ -220,6 +220,59 @@ describe("EmbeddingMigrationPanel", () => {
     expect(startMock).toHaveBeenCalledWith(TARGET, expect.any(Array));
   });
 
+  // FU-1219-22.5: without a refusal nothing else says why the dialog started over.
+  const NOTE = "The search model settings changed. Check the change again.";
+
+  async function chooseAndStart(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    await user.click(await screen.findByRole("button", { name: "Continue" }));
+    const all = screen.getByRole("group", { name: "For all pods" });
+    await user.click(within(all).getByRole("radio", { name: "Process again" }));
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
+  }
+
+  it("says why the dialog started over when the model settings changed while it was open", async () => {
+    fetchMock.mockResolvedValueOnce(NEEDED).mockResolvedValue({ ...NEEDED, target: OTHER });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    await openDialog();
+
+    const dialog = await screen.findByRole("dialog", { name: "Change the search model?" });
+    await waitFor(() => expect(dialog).toHaveTextContent(NOTE));
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(NOTE);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("still says why it started over after a refusal about something else, until the next start", async () => {
+    fetchMock.mockResolvedValue(NEEDED);
+    startMock
+      .mockRejectedValueOnce(new Error("A search model change is already running."))
+      .mockReturnValue(new Promise(() => undefined));
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const user = await openDialog();
+    fetchMock.mockResolvedValue({ ...NEEDED, target: OTHER });
+    await chooseAndStart(user);
+
+    expect(await screen.findByText(NOTE)).toBeVisible();
+    await chooseAndStart(user);
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("adds no second explanation when a refused start already says why", async () => {
+    fetchMock.mockResolvedValue(NEEDED);
+    startMock
+      .mockRejectedValueOnce(new ApiError("MIGRATION_TARGET_CHANGED", "changed", 409))
+      .mockReturnValue(new Promise(() => undefined));
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const user = await openDialog();
+    fetchMock.mockResolvedValue({ ...NEEDED, target: OTHER });
+    await chooseAndStart(user);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The search model changed");
+    await screen.findByRole("button", { name: "Continue" });
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await chooseAndStart(user);
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
   it("shows the server's refusal inside the dialog", async () => {
     fetchMock.mockResolvedValue(NEEDED);
     startMock.mockRejectedValue(new Error("A search model change is already running."));

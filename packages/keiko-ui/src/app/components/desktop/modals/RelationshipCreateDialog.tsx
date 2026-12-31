@@ -454,7 +454,7 @@ export function RelationshipCreateDialog({ onClose }: RelationshipCreateDialogPr
                 type="text"
                 value={form.sourceId}
                 onChange={(e) => setForm((f) => ({ ...f, sourceId: e.target.value }))}
-                placeholder="endpoint id"
+                placeholder={tUi("relationships.create.endpointExample")}
                 style={{
                   width: "100%",
                   background: "var(--inset)",
@@ -526,7 +526,7 @@ export function RelationshipCreateDialog({ onClose }: RelationshipCreateDialogPr
                 type="text"
                 value={form.targetId}
                 onChange={(e) => setForm((f) => ({ ...f, targetId: e.target.value }))}
-                placeholder="endpoint id"
+                placeholder={tUi("relationships.create.endpointExample")}
                 style={{
                   width: "100%",
                   background: "var(--inset)",

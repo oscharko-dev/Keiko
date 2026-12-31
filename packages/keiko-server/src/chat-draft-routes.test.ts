@@ -10,6 +10,7 @@ import { Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import {
   codingWorkbenchRequestDraftId,
+  codingWorkbenchReviewDraftId,
   type CodingWorkbenchHandoffSource,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -798,6 +799,44 @@ describe("private Coding Workbench draft routes", () => {
     expect(db.prepare("SELECT window_id FROM coding_workbench_drafts").all()).toEqual([
       { window_id: WINDOW_ID },
     ]);
+  });
+
+  it("keeps a task's review comments and removes them with the task", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const { deps, cookie, chatId, db } = fixture();
+    const read = (key: string): Promise<RouteResult> =>
+      handleReadCodingWorkbenchDraft(context(cookie, key), deps);
+    const save = (key: string): Promise<RouteResult> =>
+      handleSaveCodingWorkbenchDraft(
+        context(cookie, key, { text: TEXT, expectedRevision: 0 }),
+        deps,
+      );
+    const task = deps.store.codingHistory?.create({
+      projectPath: process.cwd(),
+      title: "Task",
+      modelId: "coding",
+      workspaceId: "ws_review",
+      taskId: "task_review",
+      branch: "keiko/task/review",
+      operatorDigest: "a".repeat(64),
+    });
+    if (task === undefined) throw new Error("Coding History fixture failed");
+    const review = codingWorkbenchReviewDraftId(task.id);
+    expect((await save(review)).body).toEqual({ text: TEXT, revision: 1 });
+    expect((await read(review)).body).toEqual({ text: TEXT, revision: 1 });
+    expect((await save(review)).status).toBe(409);
+    for (const foreign of [codingWorkbenchReviewDraftId(chatId), "coding-review-", `${review}\n`])
+      expect((await save(foreign)).status).toBe(404);
+    const events = sink.events.filter((entry) => entry.op === "chat.draft.operation");
+    for (const event of events)
+      expectActivityLogProof("chat.draft.operation.lifecycle", formatActivityLogProofLine(event));
+    expect(events[1]?.extra).toMatchObject({ phase: "completed", workbenchDraft: "review" });
+    for (const privateValue of [TEXT, task.id])
+      expect(JSON.stringify(events)).not.toContain(privateValue);
+    deps.store.deleteProject(process.cwd());
+    expect((await read(review)).status).toBe(404);
+    expect(db.prepare("SELECT window_id FROM coding_workbench_drafts").all()).toEqual([]);
   });
 
   it("mounts authenticated reads and writes and restores the composer text after a reload", async () => {

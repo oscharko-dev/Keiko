@@ -190,11 +190,11 @@ function guardRemoteDispatch(ctx: RunContext, current: (() => boolean) | undefin
 
 // A non-zero push exit means the remote (or a local precondition) rejected the push. The reason is
 // classified from the combined, already-redacted output; only the typed reason + content-free error
-// code are returned. A `timedOut` run is a transient network timeout, not a remote rejection.
+// code are returned. A push Keiko stopped for taking too long may have arrived: `no-answer`.
 function rejectionFromExit(result: CommandResult): GitPublishExecResult {
   return gitDeliveryExitFailure(
     result,
-    "remote-unavailable",
+    "no-answer",
     classifyGitPublishRejection,
     gitPublishRejectionToErrorCode,
   );
@@ -234,7 +234,7 @@ async function runPush(
   try {
     result = await runPublishGit(ctx, argv);
   } catch (error) {
-    return { exec: failureFromThrow(error, 0), stdout: "" };
+    return { exec: gitDeliveryInvocationFailure(error, 0, "no-answer"), stdout: "" };
   }
   if (result.exitCode === 0) {
     return { exec: executionResult("succeeded", result.durationMs), stdout: result.stdout };

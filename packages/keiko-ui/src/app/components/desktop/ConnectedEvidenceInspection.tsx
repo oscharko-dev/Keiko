@@ -1,4 +1,5 @@
 "use client";
+import { FileTypeIcon } from "./files/FileTypeIcon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { EvidenceConnectedContextAudit } from "@oscharko-dev/keiko-contracts/evidence";
 import type { ClientDiagnosticEvidenceInspection } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
@@ -137,6 +138,7 @@ function EvidencePath({ path }: { readonly path: string }): ReactNode {
   const [status, setStatus] = useState("");
   return (
     <>
+      <FileTypeIcon name={path} size={14} inline />
       <code>{path}</code>{" "}
       <button
         type="button"

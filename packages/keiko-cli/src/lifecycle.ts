@@ -65,6 +65,7 @@ import {
   emitLifecycleHealth,
   emitLifecycleStatus,
   type LifecycleHealthOutcome,
+  type StartSigns,
 } from "./lifecycle-health-activity.js";
 import { emitNativeUiOwnership } from "./lifecycle-native-activity.js";
 import { writeLauncherSecretFile, type LauncherSecretFile } from "./launcher-handoff-file.js";
@@ -1108,11 +1109,12 @@ interface StartWait {
    * How often the UI process's progress restarted the window, and how often
    * a record was there but could not be read as one (a link, not a regular file).
    */
-  readonly signs?: { readonly lifeSigns: number; readonly unreadableSigns: number };
+  readonly signs?: StartSigns;
 }
 
 // A detached launch remains bounded even if its progress record changes indefinitely.
-// A longer explicit window raises this ceiling. A native supervisor owns its own fixed grant.
+// A longer explicit window raises this ceiling. A native supervisor ends an unconfirmed UI process
+// at the same ceiling, whatever happens to this launcher.
 const DEFAULT_START_WINDOW_MS = 20_000;
 const START_CEILING_MS = 15 * 60_000;
 // Before its first record the UI process is still being loaded by Node.js, and on a
@@ -1120,6 +1122,12 @@ const START_CEILING_MS = 15 * 60_000;
 const SILENT_START_MS = 5 * 60_000;
 const STILL_STARTING_NOTICE =
   "Keiko is still starting. Run `keiko status` with the same state folder to check readiness.\n";
+const DATA_UPGRADE_NOTICE =
+  "Keiko is bringing your saved data up to date. With a long history this can take several minutes. " +
+  "Your data is safe, and Keiko is ready when it is done.\n";
+const DATA_UPGRADE_WAIT_NOTICE =
+  "Keiko is bringing your saved data up to date. With a long history this can take several minutes. " +
+  "Your command continues when it is done.\n";
 
 /**
  * Module loading and synchronous startup checks alternate. A cold machine that needed minutes
@@ -1132,6 +1140,7 @@ class StartWindow {
   private signs = 0;
   private unreadable = 0;
   private announced = false;
+  private upgradeAnnounced = false;
   private answered = false;
   private readonly ceiling: number;
   private readonly noticeAt: number;
@@ -1140,14 +1149,16 @@ class StartWindow {
   public constructor(
     private readonly windowMs: number,
     private deadline: number,
-    private readonly read: ((recordFailure: () => void) => UiStartupSign | undefined) | undefined,
+    private readonly read: (recordFailure: () => void) => UiStartupSign | undefined,
     private readonly onExtended: () => void,
-    /** How long a process without any record is waited for; 0 keeps the window for it. */
+    private readonly onUpgrade: () => void,
+    /** How long a process without any record is waited for. */
     silentMs: number,
+    ceiling: number,
   ) {
     const now = performance.now();
     this.noticeAt = deadline;
-    this.ceiling = now + Math.max(START_CEILING_MS, windowMs);
+    this.ceiling = ceiling;
     this.silentDeadline = now + Math.max(silentMs, windowMs);
   }
 
@@ -1159,16 +1170,19 @@ class StartWindow {
   public expired(): StartWait {
     // At the absolute ceiling the child may still be making progress. A late or
     // conflicting responder also prevents automatic cleanup.
-    const active = this.read !== undefined && performance.now() < this.deadline;
+    const active = performance.now() < this.deadline;
     return this.result(this.answered || active ? "still-starting" : "health-timeout");
   }
 
   public result(outcome: StartOutcome): StartWait {
-    if (this.read === undefined) return { outcome };
     return {
       outcome,
       lastToken: this.lastToken,
-      signs: { lifeSigns: this.signs, unreadableSigns: this.unreadable },
+      signs: {
+        lifeSigns: this.signs,
+        unreadableSigns: this.unreadable,
+        dataUpgrade: this.upgradeAnnounced,
+      },
     };
   }
 
@@ -1178,17 +1192,26 @@ class StartWindow {
     this.onExtended();
   }
 
+  private announceUpgrade(): void {
+    if (this.upgradeAnnounced) return;
+    this.upgradeAnnounced = true;
+    // This says why the start takes longer; the general notice would add nothing.
+    this.announced = true;
+    this.onUpgrade();
+  }
+
   /** The current deadline, after taking a new progress record into account. */
   public current(): number {
-    if (this.read === undefined) return this.deadline;
     const sign = this.read(() => {
       this.unreadable += 1;
     });
     if (performance.now() >= this.noticeAt) this.announce();
-    if (sign === undefined && this.lastToken === undefined) return this.silentDeadline;
+    if (sign === undefined && this.lastToken === undefined)
+      return Math.min(this.silentDeadline, this.ceiling);
     if (sign !== undefined && sign.token !== this.lastToken) {
       this.lastToken = sign.token;
       this.signs += 1;
+      if (sign.upgrading === true) this.announceUpgrade();
       const credit = Math.min(
         UI_STARTUP_MAX_HORIZON_MS,
         (this.signs - 1) * UI_STARTUP_PROGRESS_INTERVAL_MS,
@@ -1207,20 +1230,29 @@ function startWindow(
   io: CliIo,
   deadline: number,
   silentMs: number,
+  ceiling: number,
 ): StartWindow {
   const read = deps.readStartupSign ?? readUiStartupSign;
   return new StartWindow(
     options.startTimeoutMs,
     deadline,
-    silentMs > 0
-      ? (recordFailure): UiStartupSign | undefined =>
-          read(options.stateDir, launchId, recordFailure)
-      : undefined,
+    (recordFailure) => read(options.stateDir, launchId, recordFailure),
     () => {
       io.out(STILL_STARTING_NOTICE);
     },
+    () => {
+      io.out(DATA_UPGRADE_NOTICE);
+    },
     silentMs,
+    ceiling,
   );
+}
+
+/** A shorter explicit window bounds the whole start; otherwise progress may use the ceiling. */
+function startCeilingMs(options: LifecycleOptions): number {
+  return options.startTimeoutMs < DEFAULT_START_WINDOW_MS
+    ? options.startTimeoutMs
+    : Math.max(START_CEILING_MS, options.startTimeoutMs);
 }
 
 async function waitForHealth(
@@ -1229,10 +1261,11 @@ async function waitForHealth(
   launchId: string,
   deps: Pick<LifecycleRuntimeDeps, "healthProbe" | "sleep" | "isProcessAlive" | "readStartupSign">,
   io: CliIo,
-  ownedDeadline?: number,
+  /** An owned start must be confirmed inside its grant, or its process ends by itself. */
+  grantDeadline?: number,
 ): Promise<StartWait> {
-  // An owned start must be confirmed inside its own deadline, or its process ends by itself.
-  const deadline = ownedDeadline ?? performance.now() + options.startTimeoutMs;
+  const now = performance.now();
+  const deadline = now + options.startTimeoutMs;
   // A shorter explicit window bounds even the wait for the first sign.
   const silentMs =
     options.startTimeoutMs < DEFAULT_START_WINDOW_MS ? options.startTimeoutMs : SILENT_START_MS;
@@ -1242,7 +1275,8 @@ async function waitForHealth(
     deps,
     io,
     deadline,
-    ownedDeadline === undefined ? silentMs : 0,
+    silentMs,
+    grantDeadline ?? now + Math.max(START_CEILING_MS, options.startTimeoutMs),
   );
   return pollStartHealth(options, pid, launchId, deps, window);
 }
@@ -2051,7 +2085,9 @@ async function startOwnedUi(
   runtime: NativeUiRuntime,
 ): Promise<number> {
   const { options, deps, pairingSecret, launchId } = context;
-  const deadline = performance.now() + options.startTimeoutMs;
+  const grantMs = startCeilingMs(options);
+  const now = performance.now();
+  const bounds = { deadline: now + options.startTimeoutMs, grantMs, grantDeadline: now + grantMs };
   if (!prepareUiStateForSpawn(context)) return startFailed(deps, "state-dir");
   let secretFile: LauncherSecretFile;
   try {
@@ -2065,7 +2101,7 @@ async function startOwnedUi(
     return reportOwnedAdmissionFailure(context, error);
   }
   try {
-    return await launchOwnedUi(context, runtime, secretFile, deadline);
+    return await launchOwnedUi(context, runtime, secretFile, bounds);
   } finally {
     // Every outcome after the file exists ends here: a healthy UI already deleted it when it read
     // it, and any other end (refused admission, PID publication, health, an exception) leaves none.
@@ -2073,11 +2109,17 @@ async function startOwnedUi(
   }
 }
 
+interface OwnedStartBounds {
+  readonly deadline: number;
+  readonly grantMs: number;
+  readonly grantDeadline: number;
+}
+
 async function launchOwnedUi(
   context: OwnedUiStartContext,
   runtime: NativeUiRuntime,
   secretFile: LauncherSecretFile,
-  deadline: number,
+  bounds: OwnedStartBounds,
 ): Promise<number> {
   const { options, io, env, deps, cwd, launchId } = context;
   let launch: NativeUiLaunch;
@@ -2088,8 +2130,7 @@ async function launchOwnedUi(
       cwd,
       env: nativeUiProcessEnvironment(options, env, launchId, runtime, secretFile),
       launchId,
-      startTimeoutMs: options.startTimeoutMs,
-      deadline,
+      ...bounds,
       reserve: (): void => {
         if (!nativeUiLaunchIdUnused(options.stateDir, launchId))
           throw new Error("Native launch identity was already used");
@@ -2103,10 +2144,17 @@ async function launchOwnedUi(
   emitNativeUiOwnership(deps.securityLogSink, "admission", "acknowledged");
   if (!(await publishOwnedUiPid(context, launch))) return startFailed(deps, "pid-publication");
   io.out(`Starting Keiko UI on ${lifecycleBaseUrl(options)} ...\n`);
-  const started = await waitForHealth(options, launch.pid, launchId, deps, io, deadline);
+  const started = await waitForHealth(
+    options,
+    launch.pid,
+    launchId,
+    deps,
+    io,
+    bounds.grantDeadline,
+  );
   const outcome = started.outcome === "still-starting" ? "health-timeout" : started.outcome;
   emitLifecycleHealth(deps.securityLogSink, "start", outcome, outcome === "healthy", started.signs);
-  if (outcome === "healthy") return commitOwnedUi(context, launch, deadline);
+  if (outcome === "healthy") return commitOwnedUi(context, launch, bounds.grantDeadline);
   await launch.abort();
   return reportUnhealthyStart(options, io, deps, launch.pid, launchId, outcome);
 }
@@ -2697,7 +2745,15 @@ type ReservationDeps = Pick<
     readonly shortcutUiDataDir: string | null | undefined;
   };
 
-function reportPendingLaunch(io: CliIo, record: PidRecord): void {
+function reportPendingLaunch(io: CliIo, options: LifecycleOptions, record: PidRecord): void {
+  const sign =
+    record.launchId === undefined
+      ? undefined
+      : readUiStartupSign(options.stateDir, record.launchId);
+  if (sign?.upgrading === true) {
+    io.out(DATA_UPGRADE_WAIT_NOTICE);
+    return;
+  }
   io.out(
     `Waiting for the current Keiko command to finish (tracked process id ${String(record.pid)}). ` +
       "Run `keiko status` with the same state folder to check readiness.\n",
@@ -2775,7 +2831,7 @@ async function waitForLifecycleOwner(
   if (record?.launchId === undefined || !deps.isProcessAlive(record.pid)) return undefined;
   if (command === "status") return statusDuringLaunch(context, record);
   emitNativeUiOwnership(deps.securityLogSink, "reservation", "held");
-  reportPendingLaunch(io, record);
+  reportPendingLaunch(io, options, record);
   return pollLifecycleOwner(context, record, path);
 }
 

@@ -19,6 +19,7 @@
 // only rows that do not authenticate with the current key, and sets the marker only after plaintext
 // has been checkpointed and vacuumed away.
 
+import { duringDataUpgrade } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import type { DatabaseSync } from "node:sqlite";
 
 import {
@@ -630,7 +631,9 @@ export function applyStoreContentEncryption(
     verifyProbe(db, cipher);
     assertSupportedEncryptionScope(scope);
     if (scope !== ENCRYPTION_SCOPE_VALUE) {
-      upgradeEncryptedScope(db, cipher, scope ?? UNSCOPED_ENCRYPTED_SCOPE_LABEL, logSink);
+      duringDataUpgrade(() => {
+        upgradeEncryptedScope(db, cipher, scope ?? UNSCOPED_ENCRYPTED_SCOPE_LABEL, logSink);
+      });
     }
     return;
   }
@@ -642,14 +645,18 @@ export function applyStoreContentEncryption(
       );
     }
     verifyProbe(db, cipher);
-    migrateToEncrypted(db, cipher, logSink);
+    duringDataUpgrade(() => {
+      migrateToEncrypted(db, cipher, logSink);
+    });
     return;
   }
   if (!cipher.isEncrypted) {
     ensureSectionPathHashes(db, cipher);
     return;
   }
-  migrateToEncrypted(db, cipher, logSink);
+  duringDataUpgrade(() => {
+    migrateToEncrypted(db, cipher, logSink);
+  });
 }
 
 export const STORE_CONTENT_ENCRYPTION_TEST_CONSTANTS = {

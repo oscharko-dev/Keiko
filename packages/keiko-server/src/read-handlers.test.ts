@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import * as ownerPrivate from "./ownerPrivateStateFile.js";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -168,6 +169,18 @@ describe("GET /api/config", () => {
   it("returns null config when none resolved", () => {
     const result = handleConfig(ctx("/api/config"), depsWith({}));
     expect(result.body).toMatchObject({ config: null, configPresent: false });
+  });
+
+  it("says that a model record is refused for its permissions, and only then", () => {
+    const deps = depsWith({ config: SAMPLE_CONFIG, configPresent: true });
+    expect(JSON.stringify(handleConfig(ctx("/api/config"), deps).body)).not.toContain(
+      "modelMemoryRefused",
+    );
+    vi.spyOn(ownerPrivate, "hasRefusedModelFile").mockReturnValue(true);
+    expect(handleConfig(ctx("/api/config"), deps).body).toMatchObject({
+      config: { modelMemoryRefused: true },
+    });
+    vi.restoreAllMocks();
   });
 
   it("returns a safe config that never contains the apiKey or provider endpoint", () => {

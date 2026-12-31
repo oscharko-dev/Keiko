@@ -760,7 +760,7 @@ function endDeclinedStart(
   entry: PendingMutation,
 ): void {
   reportCodingWorkbenchInteraction(
-    { interaction: "start-cancelled" },
+    { interaction: "start-cancelled", startCancelReason: "by-person" },
     entry.requestId,
     entry.predecessorId,
   );
@@ -843,13 +843,16 @@ export const CANCELLED_START_REREAD_DELAYS_MS: readonly number[] = [1_000, 4_000
 
 type ScheduleReread = (reread: () => void, delayMs: number) => void;
 
-function abortPendingAdmissions(pending: ReadonlySet<PendingMutation>): boolean {
+function abortPendingAdmissions(
+  pending: ReadonlySet<PendingMutation>,
+  startCancelReason: "by-person" | "window-closed",
+): boolean {
   let cancelled = false;
   for (const entry of pending) {
     if (!isCodingWorkbenchRunAdmission(entry.kind) || entry.controller.signal.aborted) continue;
     entry.controller.abort(new CodingWorkbenchPreemptedError());
     reportCodingWorkbenchInteraction(
-      { interaction: "start-cancelled" },
+      { interaction: "start-cancelled", startCancelReason },
       entry.requestId,
       entry.predecessorId,
     );
@@ -866,7 +869,7 @@ function cancelPendingStart(
   schedule: ScheduleReread,
 ): void {
   const predecessorId = runBoundTarget(stateRef.current)?.runId;
-  if (!abortPendingAdmissions(pending)) return;
+  if (!abortPendingAdmissions(pending, "by-person")) return;
   dispatch({ kind: "mutation-cancelled" });
   void refreshRun(false, pendingCodingWorkbenchAdmission(stateRef.current.mutation));
   const reread = (): void => {
@@ -904,7 +907,7 @@ function useRuntimeMutationQueue(input: RuntimeMutationQueueInput): RuntimeMutat
   const schedule = useScheduledRereads();
   useEffect(
     () => (): void => {
-      abortPendingAdmissions(pending);
+      abortPendingAdmissions(pending, "window-closed");
     },
     [pending],
   );

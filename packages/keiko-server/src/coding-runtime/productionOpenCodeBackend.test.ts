@@ -622,6 +622,31 @@ describe("production OpenCode backend composition", () => {
     }
   });
 
+  itWithPosixNativeRoots("refuses a macOS gateway tree without an exit witness", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mac-gateway-")));
+    try {
+      const activityLog = createBufferedServerLogSink();
+      const request = runInput(root);
+      const backend = createProductionOpenCodeBackend({
+        ...backendInput(root, npmLaneMacRuntime(root)),
+        activityLog,
+      });
+      expect(() => backend.createRun(request)).toThrow("runtime-unqualified");
+      expect(activityLog.events).toContainEqual(
+        expect.objectContaining({
+          op: "runtime.confinement.unavailable",
+          correlationId: request.minted.authorityRef.runId,
+          extra: expect.objectContaining({
+            platform: "darwin",
+            backend: "macos-app-sandbox",
+          }) as unknown,
+        }),
+      );
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
   it("composes a Windows dev-lane run through the native Job Object supervisor", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-production-opencode-windows-backend-"));
     try {

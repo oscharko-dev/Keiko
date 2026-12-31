@@ -458,6 +458,42 @@ describe("repository pod prune", () => {
     expect(churn.run.counts.removedFiles).toBe(0);
   });
 
+  it("withholds a file denied after discovery and applies unrelated removals", async () => {
+    createShell();
+    const adapter = countingAdapter();
+    await refreshRepositoryPod(indexingDeps(adapter), { runId: "before-denial" });
+    unlinkSync(join(repositoryRoot, "src", "worker.go"));
+    const changed = join(repositoryRoot, "src", "app.ts");
+    writeFileSync(changed, "export const changed = true;\n");
+    let retargeted = false;
+    const workspaceFs: typeof nodeWorkspaceFs = {
+      ...nodeWorkspaceFs,
+      realPath: (path) =>
+        retargeted && path === changed
+          ? join(repositoryRoot, ".env")
+          : nodeWorkspaceFs.realPath(path),
+    };
+    const failures: string[] = [];
+    const result = await refreshRepositoryPod(
+      indexingDeps(adapter, {
+        workspaceFs,
+        onIndexEvent: (event) => {
+          if (event.kind === "document-discovered" && event.relativePath === "src/app.ts")
+            retargeted = true;
+          if (event.kind === "document-failed") failures.push(event.error.code);
+        },
+      }),
+      { runId: "denied-after-discovery" },
+    );
+    expect(failures).toContain("DISCOVERY_FAILED:POLICY_DENIED");
+    expect(result.run).toMatchObject({ applied: true, counts: { removedFiles: 1 } });
+    const fingerprints = readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID);
+    expect(fingerprints.has("src/app.ts")).toBe(false);
+    expect(vectorIds("src/app.ts")).toEqual([]);
+    expect(fingerprints.has("src/worker.go")).toBe(false);
+    expect(documentRows().map((row) => row.document_path)).not.toContain("src/worker.go");
+  });
+
   it("preserves the prior baseline and refuses prune when enumeration hits maxFiles", async () => {
     createShell();
     const adapter = countingAdapter();
@@ -676,6 +712,7 @@ describe("repository pod executable journey", () => {
       { runId: "repository-cancelled" },
     );
     expect(cancelled.run).toMatchObject({ outcome: "cancelled", applied: false });
+    expect(cancelled.run.counts).toMatchObject({ addedFiles: 0, changedFiles: 0, removedFiles: 0 });
     expect([...readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).entries()]).toEqual(
       baselineBeforeCancel,
     );

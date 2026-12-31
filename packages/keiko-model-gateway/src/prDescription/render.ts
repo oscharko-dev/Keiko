@@ -111,7 +111,7 @@ const LABELS = {
     noTests:
       "Der Git-Snapshot enthält keine Ergebnisse ausgeführter Tests. Es werden keine Testergebnisse behauptet.",
     risk: "Die Risikobewertung beschränkt sich auf die erfassten Änderungsnachweise.",
-    review: "Prüfen Sie den vollständigen Pull Request und ausgelassene Änderungen.",
+    review: "Prüfe den vollständigen Pull Request und ausgelassene Änderungen.",
     fallback:
       "Eine deterministische sachliche Zusammenfassung wird angezeigt, da keine validierte Modellbeschreibung vorliegt.",
     failed:

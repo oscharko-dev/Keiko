@@ -74,22 +74,35 @@ There is no force path in #476. A future ADR can introduce a governed force path
 ## Recovery and rejection taxonomy (AC3 / Deliverable 3)
 
 `GitPublishRejectionReason` is a closed union: `non-fast-forward`, `fetch-first`, `no-upstream`,
-`auth-failed`, `permission-denied`, `protected-ref`, `remote-unavailable`, `unknown`. The Node executor
+`auth-failed`, `permission-denied`, `protected-ref`, `github-connection-required`,
+`destination-changed`, `untrusted-host-key`, `certificate-not-trusted`, `repository-not-found`,
+`remote-unavailable`, `no-answer`, `unknown`. The Node executor
 classifies a non-zero `git push` exit by matching git's own English status phrases in the
 secret-redacted output, then maps the reason to a content-free `GitDeliveryExecutionErrorCode` (recorded
 in evidence) and a reused `GitDeliveryRecoveryHint` (disposition + action hint) surfaced live. Raw stderr
 never crosses the boundary — only the typed reason, error code, and recovery hint.
 
-| Reason               | Error code            | Disposition  | Action hint                               |
-| -------------------- | --------------------- | ------------ | ----------------------------------------- |
-| `non-fast-forward`   | `precondition-failed` | user-fixable | resolve-conflicts                         |
-| `fetch-first`        | `precondition-failed` | user-fixable | resolve-conflicts                         |
-| `no-upstream`        | `precondition-failed` | user-fixable | configure-upstream                        |
-| `auth-failed`        | `provider-rejected`   | user-fixable | (none — the precise reason is the signal) |
-| `permission-denied`  | `provider-rejected`   | user-fixable | (none)                                    |
-| `protected-ref`      | `provider-rejected`   | user-fixable | adjust-policy-target                      |
-| `remote-unavailable` | `network-failure`     | retryable    | retry                                     |
-| `unknown`            | `provider-rejected`   | user-fixable | (none)                                    |
+| Reason                       | Error code            | Disposition  | Action hint                               |
+| ---------------------------- | --------------------- | ------------ | ----------------------------------------- |
+| `non-fast-forward`           | `precondition-failed` | user-fixable | resolve-conflicts                         |
+| `fetch-first`                | `precondition-failed` | user-fixable | resolve-conflicts                         |
+| `no-upstream`                | `precondition-failed` | user-fixable | configure-upstream                        |
+| `auth-failed`                | `provider-rejected`   | user-fixable | (none — the precise reason is the signal) |
+| `permission-denied`          | `provider-rejected`   | user-fixable | (none)                                    |
+| `protected-ref`              | `provider-rejected`   | user-fixable | adjust-policy-target                      |
+| `github-connection-required` | `precondition-failed` | user-fixable | (none)                                    |
+| `destination-changed`        | `precondition-failed` | user-fixable | (none)                                    |
+| `untrusted-host-key`         | `provider-rejected`   | user-fixable | (none)                                    |
+| `certificate-not-trusted`    | `provider-rejected`   | user-fixable | (none)                                    |
+| `repository-not-found`       | `provider-rejected`   | user-fixable | (none)                                    |
+| `remote-unavailable`         | `network-failure`     | retryable    | retry                                     |
+| `no-answer`                  | `network-failure`     | user-fixable | (none)                                    |
+| `unknown`                    | `provider-rejected`   | user-fixable | (none)                                    |
+
+`no-answer` means that the connection was there and ended before the server's answer, or that Keiko
+stopped a push that took too long (error code `timeout`). The commits may have arrived, so it is never
+reported as a refusal or an outage, and the person fetches before pushing again. It is read only after
+every definite refusal.
 
 Non-fast-forward is detected **before** execution too: the push preflight emits a blocking
 `non-fast-forward` finding when the snapshot's tracking-ref distance shows the branch is behind (and the

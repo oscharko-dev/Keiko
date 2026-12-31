@@ -115,6 +115,27 @@ div:has(> .cmpComposerInputStack) {
   overflow-y: auto;
 }
 
+/* The draft line (design-system/components.html#composer-draft): a caption and one ghost button. */
+.cmpComposerDraft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding-inline: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+/* The Workbench dock stays at its end, so in a short window what stands under the input pushes the
+   input out of view. There the draft line goes above the input and scrolls away first. */
+@container (max-height: 30rem) {
+  .cmpComposerDraft {
+    order: -1;
+    margin: 0;
+  }
+}
+
 /* One quiet line under the input for anything the composer has to say: a model check, a refused
    send, a skill that needs a connection. It stays separate from the control bar. */
 .cmpComposerNotice {

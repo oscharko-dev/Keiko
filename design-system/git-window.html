@@ -519,6 +519,12 @@
         flex: 1;
         justify-content: center;
       }
+      .gw-flow-reason {
+        flex: 1 0 100%;
+        margin: 0;
+        font-size: var(--text-caption);
+        color: var(--text-secondary);
+      }
 
       /* History list */
       .gw-history {
@@ -2054,6 +2060,21 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
 
       <section class="sec" id="send">
         <h2>Sending commits</h2>
+        <p>
+          While the repository has no remote, Create pull request and Merge are disabled and one
+          line under them says why: "This repository has no server yet. Add a Git remote named
+          origin, then try again." ("Dieses Repository hat noch keinen Server. Füge ein Git-Remote
+          mit dem Namen origin hinzu und versuche es dann erneut."). Returning to the window reads
+          the repository again. The result line of a Git action starts with the action in words and
+          a capital, for example "Create branch: Succeeded".
+        </p>
+        <div class="gw-flow" style="flex-wrap: wrap">
+          <button class="gw-btn" disabled>Create pull request</button>
+          <button class="gw-btn" disabled>Merge…</button>
+          <p class="gw-flow-reason">
+            This repository has no server yet. Add a Git remote named origin, then try again.
+          </p>
+        </div>
         <p>
           Push, Publish upstream and Create pull request ask once before anything leaves the
           computer. Each dialog names the repository, server, branch and head commit. A push shows

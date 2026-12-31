@@ -1274,6 +1274,46 @@ describe("a broad folder is added only after the person confirmed its file count
     expect(result.body).toMatchObject({ sources: [{ scope: { kind: "folder" } }] });
   });
 
+  // FU-1219-27.7: the question ran before the idempotency check, so connecting the same broad
+  // folder a second time asked for a confirmation that changes nothing.
+  it("answers a broad folder that is already connected without asking again", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const root = broadFolder(tmp);
+    await connect(deps, capsuleId, root, true);
+    const sink = capture();
+
+    const result = await connect(deps, capsuleId, root);
+
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(result.body).toMatchObject({ sources: [{ scope: { kind: "folder" } }] });
+    expect(result.body).toHaveProperty("sources.length", 1);
+    expect(sink.events.some((event) => event.op === SOURCE_CONFIRMATION)).toBe(false);
+    expect(lineFor(sink, SOURCE_CONNECT)).toMatchObject({
+      extra: { outcome: "already-connected" },
+    });
+  });
+
+  // The already-connected answer rests on the whole scope: anything wider still asks.
+  it("asks again when the same folder comes with another scope", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const root = broadFolder(tmp);
+    await connect(deps, capsuleId, root, true);
+
+    const result = await handleConnectLocalKnowledgeCapsule(
+      {
+        ...ctx("POST", { scope: { kind: "folder", rootPath: root, recursive: false } }),
+        params: { capsuleId },
+      },
+      deps,
+    );
+
+    expect(result.body).toHaveProperty("confirmationRequired");
+  });
+
   it("adds an ordinary folder without asking", async () => {
     const tmp = tempWorkspace();
     const deps = scalarEmbeddingDeps(tmp);
@@ -1312,6 +1352,44 @@ describe("a broad folder is added only after the person confirmed its file count
     const moved = await rebind(true);
     expect(moved.status, JSON.stringify(moved.body)).toBe(200);
     expect(JSON.stringify(moved.body)).toContain("everything");
+  });
+
+  it("saves a source with its current broad folder without asking again", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const rootPath = broadFolder(tmp);
+    await connect(deps, capsuleId, rootPath, true);
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const [source] = listCapsuleSources(store, capsuleId);
+    store.close();
+    const sink = capture();
+
+    const result = await handleRebindLocalKnowledgeCapsuleSource(
+      { ...ctx("POST", { rootPath }), params: { capsuleId, sourceId: String(source?.id) } },
+      deps,
+    );
+
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(result.body).toHaveProperty("sources.length", 1);
+    expect(sink.events.some((event) => event.op === SOURCE_CONFIRMATION)).toBe(false);
+  });
+
+  it("refuses a duplicate broad folder without first asking for it", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createIndexableCapsule(deps, tmp);
+    const rootPath = broadFolder(tmp);
+    await connect(deps, capsuleId, rootPath, true);
+
+    const result = await handleRebindLocalKnowledgeCapsuleSource(
+      { ...ctx("POST", { rootPath }), params: { capsuleId, sourceId: "src-logged" } },
+      deps,
+    );
+
+    expect(result.status, JSON.stringify(result.body)).toBe(409);
   });
 });
 
@@ -1662,5 +1740,52 @@ describe("a repository pod refresh that waits for its turn", () => {
     release();
     await first;
     await awaitDetachedCapsuleIndexing(capsuleId);
+  });
+});
+
+describe("a damaged job history entry", () => {
+  it("is named once, under the request, without its content", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    store._internal.db
+      .prepare(
+        "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, status, total_documents, processed_documents, failed_documents, skipped_documents, cancellation_requested) VALUES ('job-damaged', :c, '{broken', 1, 'failed', 0, 0, 0, 0, 0)",
+      )
+      .run({ c: capsuleId });
+    store.close();
+    const record = vi.fn();
+
+    const result = await handleGetLocalKnowledgeCapsule(
+      { ...ctx("GET"), correlationId: "corr-detail", params: { capsuleId } },
+      { ...deps, diagnostics: { record } },
+    );
+
+    expect(result.status).toBe(200);
+    expect(record).toHaveBeenCalledOnce();
+    expect(record.mock.calls[0]?.[0]).toMatchObject({
+      correlationId: "corr-detail",
+      operation: "local-knowledge.job-history",
+      source: "local-knowledge.damaged-job-entry",
+    });
+    expect(JSON.stringify(record.mock.calls)).not.toContain("{broken");
+
+    // Healthy entries, also an empty source list, are not reported.
+    record.mockClear();
+    const reopened = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    reopened._internal.db
+      .prepare("UPDATE indexing_jobs SET source_ids_json = '[]', status = 'queued'")
+      .run();
+    reopened.close();
+    await handleGetLocalKnowledgeCapsule(
+      { ...ctx("GET"), params: { capsuleId } },
+      { ...deps, diagnostics: { record } },
+    );
+    expect(record).not.toHaveBeenCalled();
   });
 });

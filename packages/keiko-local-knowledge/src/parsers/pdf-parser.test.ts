@@ -9,10 +9,21 @@ import {
 } from "./parser-test-fixtures.js";
 import {
   extractPages,
+  isPdfProtectionFailure,
   pdfParser,
   type PdfDocumentLike,
   type PdfTextContentChunk,
 } from "./pdf-parser.js";
+
+it.each([
+  ["UnknownErrorException", "Unknown crypto method", true],
+  ["UnknownErrorException", "FormatError: Unknown crypto method", true],
+  ["UnknownErrorException", "Unknown crypto method in /tmp/input.pdf", false],
+  ["Error", "Unknown crypto method", false],
+  ["UnknownErrorException", "", false],
+] as const)("checks the PDF engine error %s with message %s", (name, message, protectedFile) => {
+  expect(isPdfProtectionFailure(Object.assign(new Error(message), { name }))).toBe(protectedFile);
+});
 
 const PDF_TEXT_LAYER_PARSE_TIMEOUT_MS = 15_000;
 
@@ -181,6 +192,20 @@ describe("pdfParser", () => {
         expect(result.pages).toEqual([]);
         expect(result.units).toEqual([]);
         expect("normalizedText" in result).toBe(false);
+        expect(JSON.stringify(result)).not.toContain("Secret clause");
+      },
+      PDF_TEXT_LAYER_PARSE_TIMEOUT_MS,
+    );
+
+    it.each([false, true])(
+      "refuses a protection the engine meets only at a page (dated pages: %s)",
+      async (datedPages) => {
+        const result = await parsePdf(
+          buildTextPdf(["Secret clause"], { encrypted: "unknown-crypt-filter", datedPages }),
+        );
+
+        expect(result.diagnostics.map((entry) => entry.code)).toEqual(["ENCRYPTED_PDF"]);
+        expect(result.pages).toEqual([]);
         expect(JSON.stringify(result)).not.toContain("Secret clause");
       },
       PDF_TEXT_LAYER_PARSE_TIMEOUT_MS,

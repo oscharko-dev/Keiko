@@ -366,6 +366,7 @@ export {
 } from "./jira-draft.js";
 export {
   descriptionWithFooter,
+  isGeneratedRequirementId,
   type JiraTraceOutcome,
   type JiraTraceRequest,
 } from "./jira-requirement-trace.js";

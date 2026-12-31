@@ -338,7 +338,7 @@ async function attemptUnavailableFormat(page: Page, workspace: Locator): Promise
 
 async function assertAvailableStatus(workspace: Locator): Promise<void> {
   const statusBar = workspace.locator(EDITOR_SELECTORS.statusBar).first();
-  await expect(statusBar).toHaveAttribute("role", "group");
+  await expect(statusBar).toHaveRole("group");
   await expect(statusBar).toHaveAttribute("aria-label", "Editor status");
   await expect(statusField(workspace, "language")).toHaveText("TypeScript");
   await expect(statusField(workspace, "language")).toHaveAttribute(
@@ -365,7 +365,7 @@ async function assertDiagnosticsAndHover(page: Page, workspace: Locator): Promis
       timeout: 60_000,
     })
     .toBeGreaterThan(0);
-  await expect(statusField(workspace, "problems")).toHaveText("1 ⚠ 511");
+  await expect(statusField(workspace, "problems")).toHaveText("1 error, 511 warnings");
   await expect(statusField(workspace, "problems")).toHaveAttribute(
     "aria-label",
     "Problems: 1 error, 511 warnings",

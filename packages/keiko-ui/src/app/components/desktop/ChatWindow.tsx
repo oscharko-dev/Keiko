@@ -2392,7 +2392,10 @@ function RepositoryFilePickerPanel({
                 }}
               >
                 <span className="repo-focus-result-main">
-                  <span className="repo-focus-result-name">{result.name}</span>
+                  <span className="repo-focus-result-name">
+                    <FileTypeIcon name={result.path} size={14} inline />
+                    {result.name}
+                  </span>
                   <span className="repo-focus-result-badges" aria-hidden="true">
                     <span className={fileRoleClassName(result.fileRole)}>
                       {fileRoleLabel(result.fileRole, t)}

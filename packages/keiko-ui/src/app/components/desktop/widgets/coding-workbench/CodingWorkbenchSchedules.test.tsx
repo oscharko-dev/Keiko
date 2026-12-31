@@ -146,7 +146,7 @@ describe("CodingWorkbenchSchedules", () => {
     ]);
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
     const items = await screen.findAllByRole("listitem");
-    expect(items[0]).toHaveTextContent("30 minutes · due, waits for the current run");
+    expect(items[0]).toHaveTextContent("30 minutes · due, waits until it can start");
     expect(items[1]).toHaveTextContent("B · due, waits for this task's workspace");
     expect(items[2]).toHaveTextContent("C · due, tries again shortly");
   });
@@ -232,7 +232,7 @@ describe("CodingWorkbenchSchedules", () => {
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
     fireEvent.click(await screen.findByRole("button", { name: /^Delete: /u }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The schedules could not be read or changed. Try again.",
+      "The scheduled continuations could not be read or changed. Try again.",
     );
     const [message, context] = vi.mocked(reportClientDiagnostic).mock.calls[0] ?? [];
     expect(message).toContain("delete failed");
@@ -316,16 +316,16 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
     const { rerender } = render(view(false));
     const status = await screen.findByRole("status");
     expect(status).toHaveTextContent("Scheduled continuations");
-    expect(status).toHaveTextContent("Waiting for the task to become available.");
+    expect(status).toHaveTextContent("Waiting until a start is possible.");
     expect(status).toHaveTextContent("Waiting for this task’s workspace.");
     expect(status).toHaveTextContent("Keiko will try again shortly.");
     expect(status).not.toHaveTextContent(/sandbox|First|Second/u);
-    expect(screen.getAllByText(/Waiting for the task to become available/u)).toHaveLength(1);
+    expect(screen.getAllByText(/Waiting until a start is possible/u)).toHaveLength(1);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button", { name: /Pause:/u })).toBeNull();
     rerender(view(true));
     expect(screen.queryByText(/Waiting for the current run to finish/u)).toBeNull();
-    expect(screen.getByText("First · due, waits for the current run")).toBeVisible();
+    expect(screen.getByText("First · due, waits until it can start")).toBeVisible();
   });
 
   it("removes the closed wait after a successful read and lets a failed read take priority", async () => {
@@ -571,7 +571,7 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
     vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />);
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The schedules could not be read");
+    expect(alert).toHaveTextContent("The scheduled continuations could not be read");
     listed([]);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => {

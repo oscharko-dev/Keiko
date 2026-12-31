@@ -130,6 +130,18 @@ describe("findResumableJob", () => {
     ]);
   });
 
+  it("shows the same tied run in the Pod overview", () => {
+    for (const id of ["job-z", "job-a"]) {
+      insertJobRow(fixture.store._internal.db, {
+        id,
+        capsuleId: fixture.capsuleId,
+        sourceIds: [fixture.sourceId],
+        startedAt: 1_700_000_000_000,
+      });
+    }
+    expect(latestIndexingJobPerPod(fixture.store).map((row) => row.id)).toEqual(["job-z"]);
+  });
+
   it("shows one latest run per Pod with what a resume needs, and only while it runs", () => {
     const db = fixture.store._internal.db;
     const run = { capsuleId: fixture.capsuleId, sourceIds: [fixture.sourceId] };

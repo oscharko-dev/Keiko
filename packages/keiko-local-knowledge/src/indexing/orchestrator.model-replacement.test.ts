@@ -316,6 +316,87 @@ describe("runIndexingJob — moving a pod onto another search model", () => {
     expect(podIndex(store)).toEqual(UNTOUCHED);
   });
 
+  it.each([
+    ["the same model", NEXT, 1],
+    ["another space of that model", { ...NEXT, embeddingSpaceFingerprint: "space-b" }, 2],
+    ["another input form of that model", { ...NEXT, instructionVersion: "input-v2" }, 2],
+    ["another model", { ...NEXT, modelId: "another-embedding" }, 2],
+  ])("sends after a pause only what %s has not embedded", async (_name, resumedWith, sentAgain) => {
+    const store = await indexedPod();
+    const controller = new AbortController();
+    const move = (identity: EmbeddingModelIdentity): Partial<IndexingOptions> => ({
+      force: true,
+      replacementIdentity: { identity, modelEpoch: 0, reembedOnly: true },
+    });
+    const first: string[] = [];
+    let calls = 0;
+    await drain(store, {
+      ...move(NEXT),
+      signal: controller.signal,
+      concurrency: 1,
+      batchSize: 1,
+      embeddingAdapter: adapterFor(NEXT, first, () => {
+        calls += 1;
+        if (calls === 2) controller.abort();
+        return Promise.resolve(undefined);
+      }),
+    });
+    // The old index still answers; the finished vector waits beside it.
+    expect(podIndex(store)).toEqual({ ...UNTOUCHED, shadow: 1 });
+
+    const second: string[] = [];
+    const log: KnowledgeLogEvent[] = [];
+    await drain(store, {
+      logSink: { write: (event): void => void log.push(event) },
+      ...move(resumedWith),
+      embeddingAdapter: adapterFor(resumedWith, second),
+    });
+
+    expect(second).toHaveLength(sentAgain);
+    expect(podIndex(store)).toEqual({
+      ...MOVED,
+      pod: resumedWith.modelId,
+      models: [resumedWith.modelId],
+    });
+    expect(log.find((event) => event.op === "indexing.pod.model-replaced")?.extra).toMatchObject({
+      reusedVectorCount: 2 - sentAgain,
+      discardedVectorCount: sentAgain - 1,
+    });
+  });
+
+  it("names what a move discarded even when that move is paused again", async () => {
+    const store = await indexedPod();
+    const pausedAfterOne = async (
+      identity: EmbeddingModelIdentity,
+    ): Promise<KnowledgeLogEvent[]> => {
+      const controller = new AbortController();
+      const log: KnowledgeLogEvent[] = [];
+      let calls = 0;
+      await drain(store, {
+        force: true,
+        replacementIdentity: { identity, modelEpoch: 0, reembedOnly: true },
+        signal: controller.signal,
+        concurrency: 1,
+        batchSize: 1,
+        embeddingAdapter: adapterFor(identity, [], () => {
+          calls += 1;
+          if (calls === 2) controller.abort();
+          return Promise.resolve(undefined);
+        }),
+        logSink: { write: (event): void => void log.push(event) },
+      });
+      return log;
+    };
+    await pausedAfterOne(NEXT);
+
+    const log = await pausedAfterOne({ ...NEXT, embeddingSpaceFingerprint: "space-b" });
+
+    expect(log.find((event) => event.op === "indexing.pod.model-replaced")?.extra).toMatchObject({
+      outcome: "not-published",
+      discardedVectorCount: 1,
+    });
+  });
+
   it("extracts again when the stored text cannot be read", async () => {
     const store = await indexedPod();
     forgetStoredText(store);

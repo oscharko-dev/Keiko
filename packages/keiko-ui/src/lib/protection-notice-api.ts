@@ -20,6 +20,7 @@ export async function closeProtectionNotice(): Promise<void> {
   await bffFetchJson<unknown>(PROTECTION_NOTICE_PATH, {
     method: "PUT",
     body: JSON.stringify({ closed: true }),
+    keepalive: true,
     signal: AbortSignal.timeout(15_000),
   });
 }

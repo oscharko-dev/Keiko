@@ -48,7 +48,11 @@ import { SkillMentionPopover, SlashCommandPopover } from "./CodingWorkbenchCompo
 import { useComposerMentions, type ComposerMentions } from "./useComposerMentions";
 import { useCodingWorkbenchCommands } from "@/lib/useCodingWorkbenchCommands";
 import type { PromptDeliveryNotice } from "./usePromptDeliveryNotice";
-import { useDeferredWorkbenchStart, type StartAdmission } from "./useDeferredWorkbenchStart";
+import {
+  useDeferredWorkbenchStart,
+  type StartAdmission,
+  type StartArrivals,
+} from "./useDeferredWorkbenchStart";
 import { ignoresHeldEnter } from "./codingWorkbenchEnterHold";
 import { activeRunState } from "./codingWorkbenchLabels";
 import type { SlashSubmission } from "./codingWorkbenchSlashCommands";
@@ -99,6 +103,7 @@ import { ConnectorsMenu } from "../../ConnectorsMenu";
 import { useConnectorWindows } from "../../connector-windows-context";
 import { WorkbenchPickers, useWorkbenchModelSetupStep } from "./workbenchSetupStep";
 import { useComposerMenuPress } from "./useComposerMenuPress";
+import { ComposerDraftNote, type ComposerDraftLine } from "./CodingWorkbenchDraftLine";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
 const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
@@ -245,7 +250,8 @@ interface TaskStartSectionProps {
   readonly startCancellable: boolean;
   readonly startBlockedReason: string | null;
   readonly startSelection?: string | undefined;
-  readonly startBinding?: string | undefined;
+  /** What Keiko supplies while it reads; a value that only arrives is no change. */
+  readonly startArrivals?: StartArrivals | undefined;
   readonly startSelectionPending?: boolean | undefined;
   readonly draftJoinHold?: DraftJoinHold;
   /** The person sent a task and Start was withheld; the window reports the condition (#4630). */
@@ -296,6 +302,8 @@ interface TaskStartSectionProps {
    * every one still being prepared, as the draft's text is reset.
    */
   readonly draftOwner?: number | undefined;
+  /** Says the text is a draft and offers "Clear" and "Undo"; absent where nothing is kept. */
+  readonly draftLine?: ComposerDraftLine | undefined;
   /** The answer to the last prompt-consuming request; an accepted one takes its files along. */
   readonly draftSettlement?: DraftSettlement | undefined;
   /** Filled by the composer: what the Issue Retry and the Recovery Retry send with the draft. */
@@ -314,6 +322,7 @@ interface TaskComposerController {
   readonly submitFeedbackId: string;
   readonly deferredStart: boolean;
   readonly cancelDeferredStart: () => void;
+  readonly composeOverDeferredStart: () => void;
   /** `mode` is set by Send now and Queue; a plain submit lets the run state decide. */
   readonly submit: (mode?: CodingWorkbenchPromptDelivery) => void;
   /** The `@` file picker; inert unless the runtime offers references and there is a root. */
@@ -505,6 +514,7 @@ interface ComposerSubmit {
   readonly submitFeedback: string | null;
   readonly deferredStart: boolean;
   readonly cancelDeferredStart: () => void;
+  readonly composeOverDeferredStart: () => void;
 }
 
 // The files go with the prompt they were sent with: the answer to that request decides, never the
@@ -628,7 +638,7 @@ function deferredStartKey(input: TaskStartSectionProps, files: WorkbenchAttachme
   const ids = [...files.attachments, ...files.reading]
     .map((item) => item.id)
     .sort((left, right) => left.localeCompare(right));
-  return JSON.stringify([input.startSelection, input.taskIntent, ids]);
+  return JSON.stringify([input.startSelection, ids]);
 }
 
 function acceptsStartIntent(input: TaskStartSectionProps): boolean {
@@ -663,11 +673,11 @@ function useStartSubmission(
 } {
   const { input, lists, setBlockedSubmitAttempted, textareaRef } = context;
   const admission = startAdmissionOf(input, blockedReason, preparing);
-  const selection = deferredStartKey(input, lists.attachments);
+  const choice = { selection: deferredStartKey(input, lists.attachments), text: input.taskIntent };
   const matchesDraft = (): boolean => textareaRef.current?.value === input.taskIntent;
   const start = useDeferredWorkbenchStart(
-    selection,
-    input.startBinding,
+    choice,
+    input.startArrivals ?? [],
     admission,
     matchesDraft,
     () => submitComposerDraft(context),
@@ -677,7 +687,7 @@ function useStartSubmission(
   const submit = (mode?: CodingWorkbenchPromptDelivery): void => {
     if (start.pending) return;
     if (mode === undefined && waiting && matchesDraft()) {
-      start.defer(selection, input.draftJoinHold);
+      start.defer(choice, input.draftJoinHold);
       return;
     }
     start.resetNotice();
@@ -725,6 +735,7 @@ function useComposerSubmit(
       deferredStartNotice(start, feedbackReason, t),
     deferredStart: start.pending,
     cancelDeferredStart: start.cancel,
+    composeOverDeferredStart: start.compose,
   };
 }
 
@@ -737,7 +748,9 @@ function deferredStartNotice(
     const waiting = t("codingWorkbench.task.deferred");
     return reason === null ? waiting : `${waiting}. ${reason}`;
   }
-  return start.cancelled ? t("codingWorkbench.task.startCancelled") : null;
+  return start.cancelled === undefined
+    ? null
+    : t(`codingWorkbench.task.startCancelled.${start.cancelled}`);
 }
 
 function isQueueChord(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
@@ -767,7 +780,8 @@ function useComposerPicker(
     agents: mentions.agents,
     root: files ? (input.referenceRoot ?? null) : null,
     draft: input.taskIntent,
-    draftSetAside: input.temporaryDraft,
+    // A cleared draft is only set aside: "Undo" brings its picked files back with the text.
+    draftSetAside: input.temporaryDraft === true || input.draftLine?.cleared !== undefined,
     onDraftChange: input.onTaskIntentChange,
     textareaRef,
   });
@@ -998,8 +1012,8 @@ function useTaskComposerController(
   const menu = useComposerMenu(input, t, textareaRef);
   const { model, attachments } = useComposerAttachments(input);
   const lists: ComposerLists = { picker, menu, mentions, attachments };
-  const { submit, submitBlocked, submitFeedback, deferredStart, cancelDeferredStart } =
-    useComposerSubmit(input, t, textareaRef, lists);
+  const submission = useComposerSubmit(input, t, textareaRef, lists);
+  const { submit, submitFeedback } = submission;
   const deliveryEnabled = canDeliver(input);
   const [enterIgnored, setEnterIgnored] = useState(false);
   const onKeyDown = useComposerKeys(lists, deliveryEnabled, submit, setEnterIgnored);
@@ -1009,12 +1023,9 @@ function useTaskComposerController(
     micButtonRef,
     dictation,
     dictationVisible,
-    submitBlocked,
+    ...submission,
     submitFeedback: enterIgnored ? t("codingWorkbench.composer.enterIgnored") : submitFeedback,
     submitFeedbackId,
-    deferredStart,
-    cancelDeferredStart,
-    submit,
     picker,
     menu,
     skillMenu: mentions.skillMenu,
@@ -1067,7 +1078,7 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
   return (
     <div
       className={`cmp-box ${COMPOSER_BOX_CLASS}`}
-      onCompositionStart={controller.cancelDeferredStart}
+      onCompositionStart={controller.composeOverDeferredStart}
     >
       <ComposerShell
         id={wid("coding-workbench-task-intent")}
@@ -1119,6 +1130,15 @@ function ComposerBelowInput({
   return (
     <>
       <FileReferenceChips picker={controller.picker} locked={input.draftHeld === true} t={t} />
+      {input.draftLine === undefined || draftLocked(input) ? null : (
+        <ComposerDraftNote
+          line={input.draftLine}
+          text={input.taskIntent}
+          onChange={input.onTaskIntentChange}
+          inputRef={controller.textareaRef}
+          t={t}
+        />
+      )}
       <WorkbenchAttachmentNotice attachments={controller.attachments} t={t} />
       {helpId === undefined ? null : (
         <ComposerNotice tone="hint" id={helpId}>

@@ -16,6 +16,7 @@ import type {
   GitDeliveryAbortableOperation,
   GitDeliveryActionEnvelope,
   GitDeliveryActionPreview,
+  GitDeliveryRecoveryMetadata,
   GitDeliveryApprovalRequirement,
   GitDeliveryBlockReason,
   GitDeliveryEffectivePolicy,
@@ -181,6 +182,8 @@ export interface GitMutationLifecycleResult {
   readonly outcome: GitMutationOutcome;
   readonly phaseReached: GitMutationLifecyclePhase;
   readonly preflight: GitPreflightReport;
+  // Set where the gateway knows a failed attempt's recovery better than its error code does.
+  readonly recovery?: Pick<GitDeliveryRecoveryMetadata, "disposition" | "actionHint"> | undefined;
 }
 
 // Convenience accessor: the failure category for any non-success outcome, or undefined for a

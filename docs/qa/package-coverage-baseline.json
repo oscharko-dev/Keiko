@@ -42,7 +42,7 @@
       }
     },
     "keiko-cli": {
-      "files": 103,
+      "files": 105,
       "uncoveredFiles": 0,
       "uncoveredLines": 621,
       "totalLines": 8089,
@@ -102,7 +102,7 @@
       }
     },
     "keiko-editor": {
-      "files": 82,
+      "files": 83,
       "uncoveredFiles": 0,
       "uncoveredLines": 167,
       "totalLines": 2877,
@@ -294,7 +294,7 @@
       }
     },
     "keiko-security": {
-      "files": 75,
+      "files": 76,
       "uncoveredFiles": 2,
       "uncoveredLines": 260,
       "totalLines": 4923,
@@ -306,7 +306,7 @@
       }
     },
     "keiko-server": {
-      "files": 1470,
+      "files": 1471,
       "uncoveredFiles": 1,
       "uncoveredLines": 6338,
       "totalLines": 113259,
@@ -342,7 +342,7 @@
       }
     },
     "keiko-ui": {
-      "files": 1066,
+      "files": 1083,
       "uncoveredFiles": 4,
       "uncoveredLines": 2939,
       "totalLines": 58777,

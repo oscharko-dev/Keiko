@@ -8,6 +8,8 @@ Tree studies need explicit multiple roots, selection, context menus and search r
 - Project tree and menus
 - Preview and search
 
+Search and replace shows validation feedback in the selected language.
+
 ## Migration package 4
 
 - [FilePreview.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/FilePreview.module.css)

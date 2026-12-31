@@ -7,6 +7,7 @@
 // Parser diagnostics NEVER render raw extracted text — only severity/code/message/page_number.
 // State is split into capsule-detail-state.ts to keep each file under 400 LOC.
 
+import { FileTypeIcon } from "../../components/desktop/files/FileTypeIcon";
 import { useLocale } from "@/lib/i18n";
 import {
   LOCAL_KNOWLEDGE_MAX_FILE_BYTES,
@@ -1174,7 +1175,7 @@ function ContextualRetrievalSection({
 
 const SOURCE_ICON = {
   folder: Icons.folder,
-  files: Icons.file,
+  files: Icons.files,
   repository: Icons.code,
 } as const;
 
@@ -1265,6 +1266,14 @@ function sourceMetaLine(src: SourceIndexStats, t: I18nTranslate): string {
   return `${where} · ${documents}`;
 }
 
+/** One added file is drawn by its type; a folder, a repository or several files by their kind. */
+function SourceIcon({ src }: { readonly src: SourceIndexStats }): ReactNode {
+  const file = singleFileOf(src);
+  if (file !== undefined) return <FileTypeIcon name={file} size={16} />;
+  const Icon = SOURCE_ICON[src.scope.kind];
+  return <Icon size={15} />;
+}
+
 /** The source's kind as an icon, its name, and where it lives with its count. */
 function SourceIdentity({
   src,
@@ -1273,7 +1282,6 @@ function SourceIdentity({
   readonly src: SourceIndexStats;
   readonly t: I18nTranslate;
 }): ReactNode {
-  const Icon = SOURCE_ICON[src.scope.kind];
   return (
     <>
       <span
@@ -1281,7 +1289,7 @@ function SourceIdentity({
         role="img"
         aria-label={t(SOURCE_KIND_LABEL[src.scope.kind])}
       >
-        <Icon size={15} />
+        <SourceIcon src={src} />
       </span>
       <div className={podRowStyles.cmpSourceText}>
         <span className={podRowStyles.cmpName} title={sourceTitle(src)}>
@@ -1757,7 +1765,8 @@ function phaseLabel(phase: ExtractionPhase, t: I18nTranslate): string {
 }
 
 function coverageTone(coverage: CoverageQuality): StatusTone {
-  if (coverage === "complete") return "ok";
+  // "text-only" has all the text; only a PDF's images were not looked at.
+  if (coverage === "complete" || coverage === "text-only") return "ok";
   if (coverage === "none") return "danger";
   return "warn";
 }
@@ -1829,13 +1838,16 @@ function LargeDocumentRow({
     <li className="lkd-source-card" title={t("localKnowledge.detail.help.largeDocumentRow")}>
       <div className="lkd-source-card-head">
         <div className="lkd-source-name" title={progress.safeDisplayName}>
+          <FileTypeIcon name={progress.safeDisplayName} size={14} inline />
           {progress.safeDisplayName}
         </div>
         <span className="lkd-source-scope">{phaseLabel(progress.phase, t)}</span>
       </div>
       <div className="lkd-metric-meta">
         <span data-tone={coverageTone(progress.coverage)}>
-          {t("localKnowledge.detail.large.coverage", { coverage: progress.coverage })}
+          {progress.coverage === "text-only"
+            ? t("localKnowledge.detail.large.coverage.textOnly")
+            : t("localKnowledge.detail.large.coverage", { coverage: progress.coverage })}
         </span>
         {" · "}
         {t("localKnowledge.detail.large.pages", { count: progress.processedPages })}

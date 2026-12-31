@@ -56,6 +56,8 @@ import {
   type SearchResultGroup,
 } from "./SearchResultList";
 import { WORKSPACE_SEARCH_FOCUS_EVENT } from "./searchPanelEvents";
+import { useLocale, type Locale } from "@/lib/i18n";
+import validation from "./search-validation-i18n.messages.json";
 import styles from "./SearchPanel.module.css";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import EditorDiffSurface, { buildWorkspaceReplacePatchModel } from "../cards/EditorDiffSurface";
@@ -455,6 +457,37 @@ function replaceSummary(
   });
 }
 
+// Routes join fixed contract reasons with "; ". Preserve paths and unexpected details verbatim.
+type Reason = keyof typeof validation;
+const invalidFields = new Set(
+  [
+    "request",
+    "mode",
+    "caseSensitive",
+    "wholeWord",
+    "file",
+    "file path",
+    "file baseContentHash",
+    "files",
+    "maxFiles",
+    "maxResults",
+  ].map((field) => `${field} invalid`),
+);
+
+function isReason(part: string): part is Reason {
+  return part !== "invalid" && Object.hasOwn(validation, part);
+}
+
+function searchValidationMessage(message: string, locale: Locale): string {
+  const translated = new Set<string>();
+  for (const part of message.split("; ")) {
+    if (invalidFields.has(part)) translated.add(validation.invalid[locale]);
+    else if (isReason(part)) translated.add(validation[part][locale]);
+    else return message;
+  }
+  return [...translated].join(" ");
+}
+
 function replaceErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
@@ -553,6 +586,7 @@ function RootErrors({
   readonly operation: "searched" | "previewed";
   readonly t: OptionalWidgetTranslate;
 }): ReactNode {
+  const locale = useLocale();
   if (errors.length === 0) return null;
   const operationLabel =
     operation === "searched"
@@ -568,7 +602,7 @@ function RootErrors({
       <ul className={styles.errorList}>
         {errors.map((error) => (
           <li key={error.id}>
-            {error.label}: {error.message}
+            {error.label}: {searchValidationMessage(error.message, locale)}
           </li>
         ))}
       </ul>
@@ -1020,6 +1054,7 @@ interface ReplaceActionArgs {
   readonly openBuffers: ReturnType<typeof useWorkspaceReplaceBuffers>;
   readonly inlineError: string | null;
   readonly t: OptionalWidgetTranslate;
+  readonly locale: Locale;
 }
 
 function replaceFormIsCurrent(args: ReplaceActionArgs): boolean {
@@ -1162,7 +1197,10 @@ async function runApplyReplacePreview(
     replaceCompletion(
       args,
       preview,
-      replaceErrorMessage(error, args.t("searchPanel.error.applyFailed")),
+      searchValidationMessage(
+        replaceErrorMessage(error, args.t("searchPanel.error.applyFailed")),
+        args.locale,
+      ),
     );
   } finally {
     if (args.refs.activeApply.current === operation) {
@@ -1260,7 +1298,9 @@ function useSearchPanelActions(
     runSearch,
     search,
   });
+  const locale = useLocale();
   const replaceActions = createReplaceActions({
+    locale,
     targets: scope.targets,
     targetsScopeKey: scope.targetsScopeKey,
     multiRoot: scope.multiRoot,
@@ -1500,6 +1540,7 @@ function SearchPanelOutput({
 }: {
   readonly controller: SearchPanelController;
 }): ReactNode {
+  const locale = useLocale();
   const { controlsId, inlineError, search, replace, t } = controller;
   return (
     <>
@@ -1510,12 +1551,12 @@ function SearchPanelOutput({
         className={`${styles.status} ${(inlineError ?? search.routeError) ? styles.error : ""}`}
         style={NATIVE_BLOCK_STYLE}
       >
-        {controller.message}
+        {searchValidationMessage(controller.message, locale)}
       </output>
       <RootErrors errors={search.rootErrors} operation="searched" t={t} />
       {replace.status !== null ? (
         <output className={styles.status} style={NATIVE_BLOCK_STYLE}>
-          {replace.status}
+          {searchValidationMessage(replace.status, locale)}
         </output>
       ) : null}
       <ReplaceRootIssues issues={replace.errors} t={t} />

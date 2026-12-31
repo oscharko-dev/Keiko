@@ -151,9 +151,13 @@ async function waitForShell(page: Page): Promise<void> {
 
 async function openSearchPanel(page: Page): Promise<Locator> {
   await waitForShell(page);
-  await page.keyboard.press(`${SHELL_CHORD_MODIFIER}+Shift+KeyF`);
   const searchbox = page.getByRole("searchbox", { name: "Search files and symbols" });
-  await expect(searchbox).toBeEnabled();
+  // The shell loads its key bindings after the workspace surface is on screen, so a chord pressed
+  // at once can be lost. Opening the search again only focuses it.
+  await expect(async () => {
+    await page.keyboard.press(`${SHELL_CHORD_MODIFIER}+Shift+KeyF`);
+    await expect(searchbox).toBeEnabled({ timeout: 1_000 });
+  }).toPass();
   return searchbox;
 }
 

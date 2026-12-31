@@ -1,5 +1,6 @@
 "use client";
 
+import { FileTypeIcon } from "../../../files/FileTypeIcon";
 import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
@@ -401,6 +402,7 @@ function DiffFilePath({
   if (openFile === undefined || file.status === "deleted") {
     return (
       <span className="rv-path" data-diff-part="path">
+        <FileTypeIcon name={file.path} size={14} inline />
         {file.path}
       </span>
     );
@@ -414,6 +416,7 @@ function DiffFilePath({
       title={openFile.label(file.path)}
       onClick={() => openFile.open(file.path, firstChangedLine(file))}
     >
+      <FileTypeIcon name={file.path} size={14} inline />
       {file.path}
     </button>
   );

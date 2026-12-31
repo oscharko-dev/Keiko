@@ -4,13 +4,11 @@ import {
   WORKBENCH_ASK_HUMAN_ACTION,
   completedNativeStatus,
   gatewayMatchesReceipt,
-  lastMatchingMessage,
+  gatewayMatchesWake,
   gatewayWake,
   pendingNativeReceipt,
   runningNativeStatus,
-  wakePresent,
   workbenchStatusCall,
-  workbenchWakePrompt,
   type NativeHistory,
   type WorkbenchGatewayMessage,
 } from "./workbench-native.js";
@@ -68,9 +66,7 @@ function resumeAfterReceipt(
   history: NativeHistory,
   delivery: WorkbenchReceiptDelivery,
 ): WorkbenchGatewayDisposition {
-  if (!wakePresent(history, checkpoint)) return { kind: "hold" };
-  const last = lastMatchingMessage(messages, (message) => message.role === "user");
-  if (last?.content !== workbenchWakePrompt(checkpoint)) return { kind: "hold" };
+  if (!gatewayMatchesWake(messages, history, checkpoint)) return { kind: "hold" };
   const call = workbenchStatusCall(checkpoint);
   const output = completedNativeStatus(history, checkpoint);
   if (output === undefined)

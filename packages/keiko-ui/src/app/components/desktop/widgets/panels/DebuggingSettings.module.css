@@ -41,7 +41,6 @@
 
 .cardHeader,
 .optIn,
-.alert,
 .dialogActions {
   display: flex;
   align-items: center;
@@ -52,7 +51,7 @@
 .state {
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
-  font-size: 10px;
+  font-size: var(--text-caption);
   padding: 3px 8px;
   white-space: nowrap;
 }
@@ -120,40 +119,14 @@
   background: var(--surface-primary);
 }
 
-.toggle:focus-visible,
-.button:focus-visible {
+.toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-.toggle:disabled,
-.button:disabled {
+.toggle:disabled {
   cursor: not-allowed;
   opacity: 0.55;
-}
-
-.alert {
-  border: 1px solid var(--danger);
-  border-radius: 8px;
-  color: var(--text-primary);
-  font-size: 11px;
-  padding: 9px;
-}
-
-.button {
-  min-height: 32px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 7px;
-  background: var(--surface-overlay);
-  color: var(--text-primary);
-  cursor: pointer;
-  font: inherit;
-  font-size: 10px;
-  padding: 5px 9px;
-}
-
-.danger {
-  border-color: var(--danger);
 }
 
 .dialogBackdrop {

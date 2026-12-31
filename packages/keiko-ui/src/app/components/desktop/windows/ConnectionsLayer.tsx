@@ -14,6 +14,8 @@ import { clearParticles, emitParticles, samplePath } from "./connectionParticles
 import { useConnectionDeliveries, type DeliveringEdge } from "./useConnectionDeliveries";
 import styles from "./ConnectionFlow.module.css";
 
+const FlowIcon = Icons.fwd;
+
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const GitIcon = Icons.git;
 
@@ -490,7 +492,8 @@ const ConnectionBadge = memo(function ConnectionBadge({
       <GitIcon size={11} /> <span>{armed ? t("connection.removeQuestion") : item.label}</span>
       {active && !armed ? (
         <span className="conn-flow-tag" aria-hidden="true">
-          {intensity === "heavy" ? "⇶" : "→"}
+          <FlowIcon size={11} />
+          {intensity === "heavy" ? <FlowIcon size={11} /> : null}
         </span>
       ) : null}
     </button>

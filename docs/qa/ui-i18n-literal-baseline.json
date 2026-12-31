@@ -20,10 +20,6 @@
       "Speech-to-text-only deployment (dictation, no spoken answer)"
     ],
     "packages/keiko-ui/src/app/components/desktop/modals/GatewaySetupDialog.tsx": ["Authorization"],
-    "packages/keiko-ui/src/app/components/desktop/modals/RelationshipCreateDialog.tsx": [
-      "endpoint id"
-    ],
-    "packages/keiko-ui/src/app/components/desktop/SafeMarkdown.tsx": ["(opens in new tab)"],
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/AgentGateCard.tsx": [
       "Approval required",
       "Keiko escalated to you"
@@ -49,11 +45,7 @@
       "Trust Workspace Scripts"
     ],
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorRuntimeWidget.tsx": [
-      "Compare external changes for",
-      "Compare recovered changes for",
-      "Editor",
-      "more open documents",
-      "this file"
+      "Editor"
     ],
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/GitClientWindow.tsx": [
       "Git"
@@ -103,8 +95,6 @@
       "Toggle the impact analysis card"
     ],
     "packages/keiko-ui/src/app/components/desktop/widgets/panels/RelationshipListPanel.tsx": [
-      "e.g. reads-context",
-      "Loading…",
       "No active relationships yet. Create one with \"+ New relationship\", or connect a source — connections appear here automatically.",
       "No relationships match the current filter."
     ],

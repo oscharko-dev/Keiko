@@ -10,6 +10,7 @@
 // Server-side enforcement is deferred to issue #149.
 // NEVER store or display File.path / webkitRelativePath (AC #4).
 
+import { FileTypeIcon } from "./files/FileTypeIcon";
 import {
   memo,
   useCallback,
@@ -374,6 +375,7 @@ function OmittedDocumentsNoteImpl({
       <ul className="sent-docs-note-list">
         {omitted.map((doc) => (
           <li key={doc.id} className="sent-docs-note-item">
+            <FileTypeIcon name={doc.displayName} size={14} inline />
             {doc.displayName}
           </li>
         ))}

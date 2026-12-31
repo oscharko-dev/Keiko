@@ -28,7 +28,8 @@ See [Knowledge Pods](local-knowledge/knowledge-pods.md) for the compatibility co
 Connecting or rebinding a broad folder, for example a drive or the home folder, saves nothing until
 the person confirms. The route answers HTTP 200 with `confirmationRequired` (`reason`, `fileCount`,
 `capped`), so a client must check for that field and not treat 200 as done. Sending the request again
-with `confirmBroadFolder: true` connects the folder.
+with `confirmBroadFolder: true` connects the folder. A request that stores nothing, the identical
+folder again or a duplicate, is answered without the question.
 
 ```bash
 npm install                # install all workspaces from the single root lockfile
@@ -219,7 +220,7 @@ Keiko lists every model a gateway offers through metadata requests, which cost n
 an inference request only to a model a person activated (#4351, owner decision 2026-11-13; manual
 activation, product decision 2026-11-16): a check loads the model, which on a shared gateway evicts
 a model somebody else is using. Startup checks no chat model and starts no tool-calling proof; every
-chat model is inactive until the person activates it in Settings > Models (per model or "Activate all"),
+chat model is inactive until the person activates it in Settings > Models (one model at a time),
 and that activation is its readiness check; it is then remembered across restarts and updates until a
 new installation, a changed connection, Deactivate or a proven failure discards it (owner decisions
 2026-11-28 and 2026-12-18). Saving the configuration again deactivates only the models whose connection or credential

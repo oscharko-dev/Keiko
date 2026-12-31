@@ -172,4 +172,24 @@ describe("useDialogTabTrap", () => {
 
     expect(document.activeElement).toBe(visibleLast);
   });
+
+  it("never counts an icon's sprite reference as a control", () => {
+    function IconDialog(): ReactElement {
+      const ref = useRef<HTMLDivElement>(null);
+      useDialogTabTrap(ref);
+      return (
+        <div ref={ref} role="dialog" tabIndex={-1}>
+          <svg aria-hidden="true">
+            <use href="/assets/file-types.svg#pdf" />
+          </svg>
+          <button type="button">First</button>
+          <button type="button">Last</button>
+        </div>
+      );
+    }
+    render(<IconDialog />);
+    screen.getByRole("button", { name: "Last" }).focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "First" }));
+  });
 });

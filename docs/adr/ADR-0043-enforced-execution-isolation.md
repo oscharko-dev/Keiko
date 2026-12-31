@@ -482,7 +482,11 @@ by its filesystem boundary. These fixture facts do not certify Seatbelt command 
 assured execution route, FIPS certification or support for external provider modules.
 
 On macOS, approved npm scripts can invoke the npm distributed with the running Node.js.
-For Homebrew Node installed in a versioned keg in `/opt/homebrew` or `/usr/local`,
+For Homebrew Node installed in a versioned keg, Keiko derives the prefix from the runtime's
+own Cellar path. The environment and the project cannot select another prefix. With a custom
+prefix each component must contain only ASCII letters, digits, spaces, dots, underscores or
+hyphens and must be a canonical path component. Library reads cover direct dylibs, the OpenSSL
+3 legacy provider and versioned ICU little-endian data under the corresponding formulae.
 `executionRootSystemReadRoots` includes the relocated `lib/node_modules/npm` package under
 that same prefix. Other global packages remain outside this grant. The step retains its
 execution-root write restriction and network policy.
@@ -2311,13 +2315,18 @@ supervisor cannot start, reports that the monitor was unavailable before creatin
 process, or cannot carry the validated Seatbelt profile within the native launch wire's size bound.
 The fallback launches through `/usr/bin/sandbox-exec` and retains the same run
 policy, authority and workspace checks. Seatbelt owns the fallback tree's shutdown and reap proof.
-The fallback also applies to gateway runs when the supervisor or the system extension does not
-start. It has **no Endpoint Security process-exit proof**: the Endpoint Security process guard is
-absent, so no native monitor attests that every descendant has exited, and the run's confinement
-rests on the Seatbelt profile alone. On the `keiko-native` profile the fallback keeps the native resource monitor's sampled bounds: resident memory at a quarter of host memory and 1,024 processes, sampled once per second, after which the member's processes are ended. The `keiko-gateway` profile has no such monitor on the fallback; the gap is tracked in #4947. The run records the missing process guard and the UI shows a
-calm hint (no red, no blocked colour), worded to be true during and after the run. The packaged runtime's
-signature, seal and qualification receipt still verify before any run is offered. A missing Seatbelt
-backend or an ambiguous supervisor outcome leaves the launch fail-closed. The gateway-only
-profile still requires proof that its entire tree ended. Where Seatbelt cannot provide that proof,
-the run moves to `recovery-required`.
+Only the `keiko-native` profile admits the sandbox member that samples resident memory and
+process counts once per second. It ends the member's processes above a quarter of host memory or
+1,024 processes. The run records the missing process guard and the UI shows a calm hint during
+and after the run. The packaged runtime's signature, seal and qualification receipt still verify
+before any run is offered. A missing Seatbelt backend or an ambiguous supervisor outcome leaves
+the launch fail-closed.
 
+The `keiko-gateway` profile requires the native guard. If the guard cannot start or cannot carry
+the profile, Keiko records a confinement failure and refuses the fallback before spawning the
+runtime. Allowing the member's shell and Perl interpreter would widen the executable policy.
+
+The same restriction applies to direct macOS development and evaluation starts. The gateway
+profile cannot run the member that proves an empty sandbox after the root exits. These lanes
+refuse that profile before creating a tree. A native run that loses its member still requires
+recovery until the entire tree is proven gone.

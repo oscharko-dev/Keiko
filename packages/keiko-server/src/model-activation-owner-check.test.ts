@@ -27,8 +27,12 @@ import {
   createModelActivationMemory,
   type ModelActivationMemory,
 } from "./model-activation-memory.js";
-import { MODEL_CHOICE_FILES } from "./model-choice.js";
-import { OwnerPrivateFileRefused, readOwnerPrivateFile } from "./ownerPrivateStateFile.js";
+import { createModelChoice, MODEL_CHOICE_FILES, MODEL_CHOICE_SURFACES } from "./model-choice.js";
+import {
+  hasRefusedModelFile,
+  OwnerPrivateFileRefused,
+  readOwnerPrivateFile,
+} from "./ownerPrivateStateFile.js";
 
 type Inspect = (paths: readonly string[]) => WindowsOwnerPrivateInspection;
 
@@ -36,6 +40,7 @@ const host = vi.hoisted(() => ({
   inspect: undefined as ((paths: readonly string[]) => unknown) | undefined,
   inspections: 0,
   opens: [] as ((open: () => number) => number)[],
+  renameFails: false,
 }));
 
 vi.mock("@oscharko-dev/keiko-security/windows-owner-private", async (importOriginal) => ({
@@ -55,6 +60,11 @@ vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
     ...actual,
+    renameSync: (...args: Parameters<typeof actual.renameSync>): void => {
+      if (host.renameFails && String(args[1]).includes(".refused-"))
+        throw Object.assign(new Error("rename refused"), { code: "EPERM" });
+      actual.renameSync(...args);
+    },
     openSync: (...args: Parameters<typeof actual.openSync>): number => {
       const open = (): number => actual.openSync(...args);
       const step = String(args[0]).endsWith("model-activations.json")
@@ -164,8 +174,10 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
     dir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-activation-check-")));
     file = join(dir, MODEL_ACTIVATION_FILE);
     events = [];
+    host.inspect = undefined;
     host.inspections = 0;
     host.opens = [];
+    host.renameFails = false;
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -206,19 +218,23 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
   }
 
   // A start waits longer for the file than a later request does, which a person waits for.
+  // The owner check is pinned: on a real Windows host this file's mocked check answered with what
+  // an earlier test left behind, or with nothing, and the test read no model for that reason.
   it("restores the model when another program holds the record for the first four tries", () => {
-    activate(memory(), provider());
-    const held = (): never => {
-      throw Object.assign(new Error("held"), { code: "EBUSY" });
-    };
-    host.opens = Array.from({ length: 4 }, () => held);
-    expect(restored(memory(), provider())).toEqual(["chat-a"]);
-    host.opens = Array.from({ length: 6 }, () => held);
-    const running = memory();
-    expect(restored(running, provider())).toEqual([]);
-    host.opens = Array.from({ length: 4 }, () => held);
-    expect(restored(running, provider())).toEqual([]);
-    expect(host.opens).toHaveLength(1);
+    onWindows(checkCannotRun, () => {
+      activate(memory(), provider());
+      const held = (): never => {
+        throw Object.assign(new Error("held"), { code: "EBUSY" });
+      };
+      host.opens = Array.from({ length: 4 }, () => held);
+      expect(restored(memory(), provider())).toEqual(["chat-a"]);
+      host.opens = Array.from({ length: 6 }, () => held);
+      const running = memory();
+      expect(restored(running, provider())).toEqual([]);
+      host.opens = Array.from({ length: 4 }, () => held);
+      expect(restored(running, provider())).toEqual([]);
+      expect(host.opens).toHaveLength(1);
+    });
   });
 
   const lines = (): unknown[] =>
@@ -255,6 +271,174 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
     expect(onWindows(checkCannotRun, () => restored(memory(own), changed))).toEqual([]);
   });
 
+  describe("a Windows restore into a shared folder", () => {
+    it("refuses a restored record with wider permissions and keeps it until proven private", () => {
+      activate(memory(), provider());
+      const before = readFileSync(file);
+      const own = fileWritableBy(PRINCIPAL.userSid);
+      events.length = 0;
+      const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+      const running = memory({ productVersion: "1.15.0" });
+      expect(onWindows(shared, () => restored(running, provider()))).toEqual([]);
+      expect(running.unread()).toBe(true);
+      expect(running.settle("invalidated", "corr-settle")).toBe(true);
+      expect(onWindows(checkCannotRun, () => restored(running, provider()))).toEqual([]);
+      expect(lines()).toEqual([
+        {
+          correlationId: "corr-restore",
+          change: "kept",
+          count: 0,
+          completeness: "unknown",
+          loss: "none",
+        },
+      ]);
+      expect(readFileSync(file).equals(before)).toBe(true);
+      expect(onWindows(own, () => restored(running, provider()))).toEqual(["chat-a"]);
+      expect(readFileSync(file, "utf8")).toContain("1.15.0");
+    });
+
+    it.each(MODEL_CHOICE_SURFACES)("keeps a refused %s choice unread until private", (surface) => {
+      const path = join(dir, MODEL_CHOICE_FILES[surface]);
+      const choice = createModelChoice({
+        path,
+        surface,
+        installationId: "installation-1",
+        log: { write: (event): void => void events.push(event) },
+      });
+      const models = ["chat-a", "chat-b"];
+      expect(choice.write("chat-b", models, "corr-pick")).toBe("saved");
+      const before = readFileSync(path);
+      const read = (): ReturnType<typeof choice.read> =>
+        choice.read(models, () => true, "corr-read");
+      const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+      expect(onWindows(shared, read)).toMatchObject({ modelId: null, unread: true });
+      expect(events.at(-1)).toMatchObject({
+        op: "gateway.model-choice.persistence",
+        correlationId: "corr-read",
+        extra: { action: "read", surface, outcome: "unread" },
+      });
+      expect(onWindows(fileCannotBeJudged, read)).toMatchObject({ modelId: null, unread: true });
+      expect(readFileSync(path).equals(before)).toBe(true);
+      const own = fileWritableBy(PRINCIPAL.userSid);
+      expect(onWindows(own, read)).toMatchObject({ modelId: "chat-b", unread: false });
+    });
+
+    const asideFiles = (name: string): Buffer[] =>
+      readdirSync(dir)
+        .filter((entry) => entry.startsWith(`${name}.refused-`))
+        .map((entry) => readFileSync(join(dir, entry)));
+
+    it.each(["a new activation", "a deactivation"])(
+      "moves a refused record aside, byte for byte, when %s must be written",
+      (change) => {
+        activate(memory(), provider());
+        const before = readFileSync(file);
+        const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+        const running = memory();
+        onWindows(shared, () => restored(running, provider()));
+        expect(hasRefusedModelFile()).toBe(true);
+        events.length = 0;
+        onWindows(shared, () => {
+          if (change === "a new activation") activate(running, provider({ modelId: "chat-b" }));
+          else {
+            running.forget("chat-a", "deactivated");
+            running.settle("deactivated", "corr-settle");
+          }
+        });
+        expect(asideFiles(MODEL_ACTIVATION_FILE)).toEqual([before]);
+        expect(readFileSync(file).equals(before)).toBe(false);
+        expect(lines()).toContainEqual(expect.objectContaining({ change: "set-aside" }));
+      },
+    );
+
+    const denied = (): never => {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    };
+    const alwaysDenied = (): (() => never)[] => Array.from({ length: 30 }, () => denied);
+
+    it("sets aside a record this account may not open, instead of replacing it", () => {
+      activate(memory(), provider());
+      const before = readFileSync(file);
+      host.opens = alwaysDenied();
+      const running = memory();
+      expect(restored(running, provider())).toEqual([]);
+      expect(hasRefusedModelFile()).toBe(true);
+      host.opens = alwaysDenied();
+      activate(running, provider({ modelId: "chat-b" }));
+      host.opens = [];
+      expect(asideFiles(MODEL_ACTIVATION_FILE)).toEqual([before]);
+    });
+
+    it("sets a refused record aside although it cannot be read again", () => {
+      activate(memory(), provider());
+      const before = readFileSync(file);
+      const running = memory();
+      const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+      onWindows(shared, () => restored(running, provider()));
+      const held = (): never => {
+        throw Object.assign(new Error("held"), { code: "EBUSY" });
+      };
+      host.opens = Array.from({ length: 30 }, () => held);
+      activate(running, provider({ modelId: "chat-b" }));
+      host.opens = [];
+      expect(asideFiles(MODEL_ACTIVATION_FILE)).toEqual([before]);
+    });
+
+    it("leaves a refused record byte for byte when it cannot be renamed", () => {
+      activate(memory(), provider());
+      const before = readFileSync(file);
+      const running = memory();
+      const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+      onWindows(shared, () => restored(running, provider()));
+      host.renameFails = true;
+      onWindows(shared, () => {
+        activate(running, provider({ modelId: "chat-b" }));
+      });
+      expect(running.recorded()).toBe(false);
+      expect(readFileSync(file).equals(before)).toBe(true);
+      expect(asideFiles(MODEL_ACTIVATION_FILE)).toEqual([]);
+    });
+
+    it("forgets the hint once the refused file is gone", () => {
+      activate(memory(), provider());
+      const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+      onWindows(shared, () => restored(memory(), provider()));
+      expect(hasRefusedModelFile()).toBe(true);
+      unlinkSync(file);
+      expect(hasRefusedModelFile()).toBe(false);
+    });
+
+    it.each(MODEL_CHOICE_SURFACES)("moves a refused %s choice aside before a pick", (surface) => {
+      const path = join(dir, MODEL_CHOICE_FILES[surface]);
+      const choice = createModelChoice({
+        path,
+        surface,
+        installationId: "installation-1",
+        log: { write: (event): void => void events.push(event) },
+      });
+      const models = ["chat-a", "chat-b"];
+      choice.write("chat-b", models, "corr-pick");
+      const before = readFileSync(path);
+      const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+      expect(onWindows(shared, () => choice.write("chat-a", models, "corr-pick-2"))).toBe("saved");
+      expect(asideFiles(MODEL_CHOICE_FILES[surface])).toEqual([before]);
+      expect(events.at(-1)).toMatchObject({ extra: { previousFile: "set-aside" } });
+    });
+
+    it("preserves but refuses the record when a folder above it is open to others", () => {
+      activate(memory(), provider());
+      const before = readFileSync(file);
+      const answer: Inspect = (paths) => ({
+        principal: PRINCIPAL,
+        files: paths.map(() => ({ kind: "untrusted-folder", facts: OBJECT_FACTS })),
+      });
+      expect(onWindows(answer, () => restored(memory(), provider()))).toEqual([]);
+      expect(readFileSync(file).equals(before)).toBe(true);
+      const own = fileWritableBy(PRINCIPAL.userSid);
+      expect(onWindows(own, () => restored(memory(), provider()))).toEqual(["chat-a"]);
+    });
+  });
+
   // A normal start runs the POSIX check of the host, so these cases need a POSIX host.
   describe.skipIf(process.platform === "win32")("with the platform replaced", () => {
     it.each([
@@ -286,19 +470,14 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
       ]);
     });
 
-    it("uses a file the check found private and discards one that everybody may change", () => {
+    it("checks a previously private record again when its permissions change", () => {
       activate(memory(), provider());
-      events.length = 0;
       const own = fileWritableBy(PRINCIPAL.userSid);
       expect(onWindows(own, () => restored(memory(), provider()))).toEqual(["chat-a"]);
-      const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
-      // A new security descriptor moves the file's change time, which drops the kept answer.
       moveChangeTime(file);
+      const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
       expect(onWindows(shared, () => restored(memory(), provider()))).toEqual([]);
-      expect(lines()).toContainEqual(
-        expect.objectContaining({ change: "discarded", reason: "unreadable" }),
-      );
-      expect(restored(memory(), provider())).toEqual([]);
+      expect(readFileSync(file, "utf8")).toContain(ACTIVATED_AT);
     });
 
     it.each([
@@ -315,16 +494,6 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
       });
       expect(running.recorded()).toBe(true);
       expect(restored(memory(), ...both)).toEqual(["chat-a"]);
-    });
-
-    it("discards the record when a folder above it is open to others", () => {
-      activate(memory(), provider());
-      const answer: Inspect = (paths) => ({
-        principal: PRINCIPAL,
-        files: paths.map(() => ({ kind: "untrusted-folder", facts: OBJECT_FACTS })),
-      });
-      expect(onWindows(answer, () => restored(memory(), provider()))).toEqual([]);
-      expect(restored(memory(), provider())).toEqual([]);
     });
 
     it("keeps, and does not use, a record that was replaced at every check", () => {

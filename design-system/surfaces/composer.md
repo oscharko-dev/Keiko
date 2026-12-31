@@ -15,6 +15,7 @@ ComposerShell exists. Slot wrapping, code editing, file rejection, speed reading
 - [ChatSentFiles.tsx](../../packages/keiko-ui/src/app/components/desktop/files/ChatSentFiles.tsx)
 - [FileCard.tsx](../../packages/keiko-ui/src/app/components/desktop/files/FileCard.tsx)
 - [fileCard.module.css](../../packages/keiko-ui/src/app/components/desktop/files/fileCard.module.css)
+- [fileTypeIcon.module.css](../../packages/keiko-ui/src/app/components/desktop/files/fileTypeIcon.module.css)
 - [fileTypeColours.module.css](../../packages/keiko-ui/src/app/components/desktop/files/fileTypeColours.module.css)
 - [CodingWorkbenchSentFiles.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchSentFiles.tsx)
 - [ChatDraftStatus.tsx](../../packages/keiko-ui/src/app/components/desktop/ChatDraftStatus.tsx)

@@ -1,21 +1,24 @@
-// source-routing-validation.ts — pure validators for Knowledge Capsule source-routing
+// source-routing-validation.ts — validators for Knowledge Capsule source-routing
 // controls (Epic #189, Issue #263). Foundry-IQ "no global pool" rule is enforced at the
 // type system by every record carrying capsuleId+sourceId; this module catches the
 // **semantic** misconfigurations the type system cannot see:
 //
-//   * alwaysQuery=true on an empty or non-ready capsule (would query nothing or stale
+//   * alwaysQuery=true on an empty or unavailable capsule (would query nothing or stale
 //     data on every conversation turn).
 //   * Routing instructions referencing source ids the capsule does not own.
 //   * Include/exclude globs that silently broaden retrieval (empty arrays, duplicates,
 //     `..` traversal, leading-slash absolute paths, or excludes that cancel includes).
 //
-// Pure module: no IO, no clock, no node:* imports. Safe to call from any layer.
+// Without a store, routing cannot establish that an index is still serving during a refresh.
 
 import type {
   KnowledgeCapsule,
   KnowledgeSource,
   KnowledgeSourceScope,
 } from "@oscharko-dev/keiko-contracts";
+
+import { capsuleAnswersWhileIndexing } from "./capsule-answerability.js";
+import type { KnowledgeStore } from "./store.js";
 
 export type SourceRoutingValidationCode =
   | "always-query-without-sources"
@@ -52,6 +55,7 @@ function fail(code: SourceRoutingValidationCode, message: string): never {
 export function validateAlwaysQuery(
   capsule: KnowledgeCapsule,
   sources: readonly KnowledgeSource[],
+  store?: KnowledgeStore,
 ): void {
   if (capsule.alwaysQuery !== true) return;
   if (capsule.sourceIds.length === 0) {
@@ -60,7 +64,10 @@ export function validateAlwaysQuery(
       `Capsule ${String(capsule.id)} has alwaysQuery=true but no sources.`,
     );
   }
-  if (capsule.lifecycleState !== "ready") {
+  if (
+    capsule.lifecycleState !== "ready" &&
+    !(store && capsuleAnswersWhileIndexing(store, capsule))
+  ) {
     fail(
       "always-query-capsule-not-ready",
       `Capsule ${String(capsule.id)} cannot be alwaysQuery while lifecycleState=${capsule.lifecycleState}.`,
@@ -202,8 +209,9 @@ function assertGlobShape(pattern: string): void {
 export function validateSourceRoutingForCapsule(
   capsule: KnowledgeCapsule,
   sources: readonly KnowledgeSource[],
+  store?: KnowledgeStore,
 ): void {
-  validateAlwaysQuery(capsule, sources);
+  validateAlwaysQuery(capsule, sources, store);
   validateRoutingInstructionsScope(capsule.sourceRoutingInstructions, sources);
   for (const src of sources) {
     validateGlobPatterns(src.scope);

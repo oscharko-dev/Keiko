@@ -91,6 +91,16 @@ describe("resolveTargetedTests", () => {
     expect(steps[0]?.args).toEqual(["vitest", "run", "src/math.test.ts"]);
   });
 
+  it.each(["src/math.test.ts", "src/widget.spec.tsx"])(
+    "runs a changed test file itself when only %s changed",
+    (file) => {
+      const ws = makeWorkspace({ testFramework: "vitest" });
+      ws.writeFile(file, "test('x', () => {});");
+      const steps = resolveTargetedTests(ws.info, [file]);
+      expect(steps[0]?.args).toEqual(["vitest", "run", file]);
+    },
+  );
+
   it("finds a mirrored test under a testDir", () => {
     const ws = makeWorkspace({ testFramework: "jest" });
     ws.writeFile("src/util.ts", "export const u = 1;");

@@ -92,6 +92,32 @@ describe("local knowledge translations", () => {
 // 0.3.0 release audit — the server may only send an unsupported-document REASON CODE; the operator
 // copy is owned here. The list is read from the contract, so a code added there without catalog
 // entries fails this suite instead of shipping an untranslated (or missing) next step.
+// WCAG 2.5.3 (label in name): a person who says the words on a button must reach it.
+describe.each([
+  ["en", EN_LOCAL_KNOWLEDGE_MESSAGES],
+  ["de", DE_LOCAL_KNOWLEDGE_MESSAGES],
+] as const)("button names (%s)", (_locale, catalog) => {
+  const messages: Readonly<Record<string, string>> = catalog;
+  const named = Object.keys(messages)
+    .filter((key) => key.endsWith(".aria"))
+    .map((key) => [key, `${key.slice(0, -".aria".length)}.button`] as const)
+    .filter(([, button]) => messages[button] !== undefined);
+
+  // A renamed key would otherwise drop out of the rule without a failure.
+  it("holds every pair of name and button", () => {
+    expect(named.map(([name]) => name.split(".").at(-2)).sort()).toEqual([
+      "index",
+      "rebuild",
+      "reembed",
+      "repair",
+    ]);
+  });
+
+  it.each(named)("%s contains the words on its button", (name, button) => {
+    expect(messages[name]?.toLowerCase()).toContain(messages[button]?.toLowerCase());
+  });
+});
+
 describe("unsupported-document remediation copy", () => {
   it("resolves every contract code to distinct English and German text", () => {
     const english = new Set<string>();

@@ -214,6 +214,7 @@ const LOG = defineActivityLogOperation({
         "non-fast-forward",
         "remote-alias-missing",
         "remote-unreachable",
+        "no-answer",
         "operation-in-progress",
         "no-operation-to-abort",
         "recovery-target-unset",
@@ -331,6 +332,7 @@ const SYNC_OUTCOME_ERROR_KIND: Partial<Readonly<Record<SyncOutcome, ActivityLogE
 // The Git Delivery kernel's reasons that name their own error class, read the same way.
 const KERNEL_REASON_ERROR_KIND: Partial<Readonly<Record<KernelReason, ActivityLogErrorKind>>> = {
   "remote-unreachable": "unavailable",
+  "no-answer": "unavailable",
   "network-failure": "unavailable",
   "approver-not-authorized": "authority-denied",
   "head-hash-mismatch": "target-mutated",
@@ -604,7 +606,7 @@ async function execute(
         redact: () => "server-operation-failed",
       }),
     );
-    return result(attempt, "failed", { reason: "internal" });
+    return result(attempt, progress.started ? "failed" : "refused", { reason: "internal" });
   }
 }
 

@@ -1,0 +1,12 @@
+/* The chosen file's icon beside the list, on one row inside the field's label. */
+.cmpChosen {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cmpChosen select {
+  flex: 1;
+  min-width: 0;
+}

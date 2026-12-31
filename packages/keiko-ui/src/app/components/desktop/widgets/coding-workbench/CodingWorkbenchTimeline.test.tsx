@@ -249,6 +249,31 @@ function feedWithPresentedTools(): AvailableCodingSafeActivityFeed {
   return { ...feed, turns: [{ turnId: "turn-tools", messages: [], tools, truncated: false }] };
 }
 
+describe("Timeline file type icons", () => {
+  it.each([
+    ["src/settings.json", "json"],
+    ["packages/ui", undefined],
+  ])("draws the type of %s only where it has a known one", (relativePath, type) => {
+    const tool = {
+      callId: "read-1",
+      tool: "keiko_workspace_read",
+      state: "succeeded" as const,
+      occurredAt: AT,
+      presentation: { relativePath },
+    };
+    const turns = [{ turnId: "turn-1", messages: [], tools: [tool], truncated: false }];
+    const { container } = render(
+      <Timeline
+        events={[]}
+        activity={activityLike({ ...bareFeed(), turns })}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    const icon = container.querySelector('[data-timeline-kind="tool"] [data-file-type]');
+    expect(icon?.getAttribute("data-file-type")).toBe(type);
+  });
+});
+
 // The two failed calls of a real run (#3897): a command that exited non-zero and a Code Mode
 // program that reported an error to the model. Neither carries any other presentation fact.
 function feedWithFailedNativeCalls(): AvailableCodingSafeActivityFeed {

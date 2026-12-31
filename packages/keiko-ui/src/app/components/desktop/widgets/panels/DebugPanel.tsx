@@ -21,6 +21,7 @@ import type {
   WatchExpression,
 } from "@oscharko-dev/keiko-contracts";
 import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
+import { Icons } from "../../Icons";
 import type { OpenEditorFileRequest, OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { resolveDebugLaunchTarget } from "../cards/debugLaunchTarget";
 import { debugStartFailure, type DebugStartFailure } from "../cards/debugRequestError";
@@ -31,6 +32,9 @@ import {
   useDebuggingTranslate as useTranslate,
   type DebuggingTranslate,
 } from "./debugging-i18n";
+
+const CollapseIcon = Icons.chevron;
+const ExpandIcon = Icons.chevronR;
 
 export interface DebugPanelProps {
   readonly root: string;
@@ -155,9 +159,9 @@ function nodeRows(
   });
 }
 
-function treeRowMarker(row: TreeRow): string {
-  if (!row.expandable) return "";
-  return row.expanded ? "▾ " : "▸ ";
+function treeRowMarker(row: TreeRow): ReactNode {
+  if (!row.expandable) return null;
+  return row.expanded ? <CollapseIcon size={12} /> : <ExpandIcon size={12} />;
 }
 
 function scopeRows(

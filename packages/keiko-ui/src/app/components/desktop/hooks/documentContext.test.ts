@@ -402,7 +402,7 @@ describe("extractDocumentContext — documents read by Keiko's attachment reader
   it.each([
     ["no-text-layer", "holds no readable text"],
     ["empty", "holds no readable text"],
-    ["encrypted", "password-protected"],
+    ["encrypted", "protected (password or certificate) or stored in an old Office format"],
     ["malformed", "without document text"],
     ["unsupported-format", "without document text"],
   ])("names why no text came from a %s document", async (outcome, notice) => {

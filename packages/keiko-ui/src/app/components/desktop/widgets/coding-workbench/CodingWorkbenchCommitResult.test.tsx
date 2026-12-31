@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VerifiedCommitResult } from "@oscharko-dev/keiko-contracts";
@@ -89,6 +89,34 @@ describe("verified commit outcome in the Code task", () => {
     expect(screen.queryByRole("button", { name: /approve/iu })).not.toBeInTheDocument();
     expect(shown).toEqual([step("succeeded")]);
     expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it("names which checks of which packages the commit's change passed", () => {
+    const coveredChecks = [
+      { kind: "test" as const, packageDir: "packages/web" },
+      { kind: "lint" as const, packageDir: "." },
+    ];
+    render(<CodingWorkbenchCommitResult result={receipt({ coveredChecks })} runId="run-1" />);
+    const list = screen.getByRole("region", { name: "Checks that passed on this commit's change" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Tests (packages/web)", "Lint (project root)"]);
+  });
+
+  it("claims no checks for a commit it cannot say was made", () => {
+    const { headSha, committedTreeDigest, ...made } = receipt({
+      coveredChecks: [{ kind: "lint", packageDir: "." }],
+    });
+    expect([headSha, committedTreeDigest]).not.toContain(undefined);
+    const uncertain: VerifiedCommitResult = {
+      ...made,
+      status: "recovery-required",
+      reason: "execution-uncertain",
+    };
+    render(<CodingWorkbenchCommitResult result={uncertain} runId="run-1" />);
+    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
   });
 
   it("shows the closed kernel policy reason as a finding, never as an approval", () => {

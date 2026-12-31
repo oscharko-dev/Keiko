@@ -119,7 +119,7 @@ describe("WorkspaceSnippetsPanel", () => {
 
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "React Hook" } });
     fireEvent.change(screen.getByLabelText("Prefix"), { target: { value: "hook" } });
-    fireEvent.change(screen.getByLabelText("Include glob"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("For files matching"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     fireEvent.click(screen.getByRole("button", { name: "Save snippet" }));
 
@@ -152,7 +152,7 @@ describe("WorkspaceSnippetsPanel", () => {
 
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Unsafe" } });
     fireEvent.change(screen.getByLabelText("Prefix"), { target: { value: "unsafe" } });
-    fireEvent.change(screen.getByLabelText("Body"), {
+    fireEvent.change(screen.getByLabelText("Text"), {
       target: { value: "javascript:alert(1)" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
@@ -171,7 +171,7 @@ describe("WorkspaceSnippetsPanel", () => {
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Huge" } });
     fireEvent.change(screen.getByLabelText("Prefix"), { target: { value: "huge" } });
     const oversized = "x".repeat(EDITOR_M7_SNIPPET_BODY_MAX_UTF8_BYTES + 1);
-    fireEvent.change(screen.getByLabelText("Body"), { target: { value: oversized } });
+    fireEvent.change(screen.getByLabelText("Text"), { target: { value: oversized } });
 
     // Same rejection contract as a body the full compiler rejects (UNSAFE_SNIPPET), reached
     // WITHOUT ever calling split() + full snippet validation/UTF-8 accounting on the oversized
@@ -191,14 +191,14 @@ describe("WorkspaceSnippetsPanel", () => {
 
   it("does not recompile the body when an unrelated field changes (memoized by draft.body, #2906 round 3)", () => {
     renderPanel("/repo");
-    fireEvent.change(screen.getByLabelText("Body"), {
+    fireEvent.change(screen.getByLabelText("Text"), {
       target: { value: "const safe = 1;\n$0" },
     });
     contractsSpies.compileEditorM7SnippetBody.mockClear();
 
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Renamed" } });
     fireEvent.change(screen.getByLabelText("Prefix"), { target: { value: "renamed" } });
-    fireEvent.change(screen.getByLabelText("Include glob"), { target: { value: "src/**" } });
+    fireEvent.change(screen.getByLabelText("For files matching"), { target: { value: "src/**" } });
 
     expect(contractsSpies.compileEditorM7SnippetBody).not.toHaveBeenCalled();
   });
@@ -208,13 +208,13 @@ describe("WorkspaceSnippetsPanel", () => {
 
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Unsafe" } });
     fireEvent.change(screen.getByLabelText("Prefix"), { target: { value: "unsafe" } });
-    fireEvent.change(screen.getByLabelText("Body"), {
+    fireEvent.change(screen.getByLabelText("Text"), {
       target: { value: "javascript:alert(1)" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(screen.getByRole("alert")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Body"), {
+    fireEvent.change(screen.getByLabelText("Text"), {
       target: { value: "const safe = 1;\n$0" },
     });
 
@@ -250,7 +250,7 @@ describe("WorkspaceSnippetsPanel", () => {
     renderPanel(undefined);
 
     expect(screen.getByText("Open a workspace to manage workspace snippets.")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("mutation");
+    expect(screen.getByRole("alert")).toHaveTextContent("The snippets could not be saved.");
     expect(screen.getByText("No workspace snippets are defined.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reset snippets" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Save snippet" })).toBeDisabled();

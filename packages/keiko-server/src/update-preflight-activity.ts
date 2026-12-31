@@ -434,6 +434,8 @@ const UPDATE_REGISTRY_CHECKED_OPERATION = defineActivityLogOperation({
       ],
     },
     updateAvailable: { type: "boolean", dataClass: "closed-enum", required: true },
+    proxyConfigured: { type: "boolean", dataClass: "closed-enum", required: false },
+    customCaConfigured: { type: "boolean", dataClass: "closed-enum", required: false },
     durationMs: { type: "integer", dataClass: "count", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
@@ -489,6 +491,12 @@ export function recordRegistryCheck(
         ...(registry.source === undefined ? {} : { registrySource: registry.source }),
         ...(registry.httpStatus === undefined ? {} : { httpStatus: registry.httpStatus }),
         ...(registry.sourceCause === undefined ? {} : { sourceCause: registry.sourceCause }),
+        ...(registry.proxyConfigured === undefined
+          ? {}
+          : { proxyConfigured: registry.proxyConfigured }),
+        ...(registry.customCaConfigured === undefined
+          ? {}
+          : { customCaConfigured: registry.customCaConfigured }),
         updateAvailable,
         durationMs,
         completeness: "complete",

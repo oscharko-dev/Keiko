@@ -474,6 +474,9 @@ export const CLIENT_COMPOSER_ACTIVITIES = [
   "coding-task-reset",
   "coding-task-reset-deferred",
   "coding-task-reset-superseded",
+  // "Clear" took the unsent task text out of the composer, and "Undo" brought it back.
+  "coding-task-draft-cleared",
+  "coding-task-draft-restored",
   "markdown-view-changed",
   "markdown-rich-unavailable",
 ] as const;
@@ -2923,6 +2926,18 @@ export type ClientCodingWorkbenchReadinessRetryOutcome =
 export const CLIENT_CODING_WORKBENCH_READINESS_RETRY_ATTEMPT_MAX = 16;
 
 /** The conditions that withhold Start, each with a sentence of its own in the composer (#4630). */
+/** Why a Start that was waiting for Keiko's checks was given up. */
+export const CLIENT_CODING_WORKBENCH_START_CANCEL_REASONS = [
+  "by-person",
+  "draft-changed",
+  "selection-changed",
+  "workspace-changed",
+  "blocked",
+  "window-closed",
+] as const;
+export type ClientCodingWorkbenchStartCancelReason =
+  (typeof CLIENT_CODING_WORKBENCH_START_CANCEL_REASONS)[number];
+
 export const CLIENT_CODING_WORKBENCH_START_BLOCKERS = [
   "action-pending",
   "pairing-checking",
@@ -2980,7 +2995,11 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
       readonly workspaceId: string;
     }
   | { readonly interaction: "changeset-review-prepared"; readonly fileCount: number }
-  | { readonly interaction: "start-cancelled" | "start-deferred" | "start-deferred-ready" }
+  | { readonly interaction: "start-deferred" | "start-deferred-ready" }
+  | {
+      readonly interaction: "start-cancelled";
+      readonly startCancelReason: ClientCodingWorkbenchStartCancelReason;
+    }
   | { readonly interaction: "run-read-superseded" }
   | { readonly interaction: "tool-check-requested" | "model-menu-unavailable" }
   | { readonly interaction: "composer-menu-press-kept" }
@@ -3121,7 +3140,9 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   "pending-decision-focused": {},
   "question-focus-kept": {},
   "question-enter-ignored": {},
-  "start-cancelled": {},
+  "start-cancelled": {
+    startCancelReason: (value) => isSetMember(value, CODING_WORKBENCH_START_CANCEL_REASON_SET),
+  },
   "start-deferred": {},
   "start-deferred-ready": {},
   "run-read-superseded": {},
@@ -3203,6 +3224,9 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   },
 };
 
+const CODING_WORKBENCH_START_CANCEL_REASON_SET: ReadonlySet<string> = new Set(
+  CLIENT_CODING_WORKBENCH_START_CANCEL_REASONS,
+);
 const CODING_WORKBENCH_DELIVERY_STATE_SET: ReadonlySet<string> = new Set(
   CLIENT_CODING_WORKBENCH_DELIVERY_STATES,
 );

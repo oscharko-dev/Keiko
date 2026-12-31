@@ -18,6 +18,7 @@ import {
   openTreeFile,
   revokeEditorWorkspaceTrust,
 } from "./support/editorWorkspace.js";
+import { chooseKeikoOption } from "./support/keiko-select.js";
 import { replaceEditorBuffer } from "./support/editor-chord.js";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "./support/file-history-2531.js";
 import { clickWindowChromeButton } from "./support/window-chrome.js";
@@ -368,11 +369,7 @@ async function restrictBetaAndExpectAlphaTrusted(
   await expectRootTrust(page.request, harness.alpha.root, "trusted");
 }
 
-async function switchProfile(
-  page: Page,
-  root: string,
-  profileRef: string,
-): Promise<ProfileSwitchResult> {
+async function switchProfile(page: Page, root: string): Promise<ProfileSwitchResult> {
   await rootTab(page, "M11 Root Alpha").click();
   const settingsWindow = seededWindows(root).filter((window) => window.type === "settings");
   const settingsPage = await replacePage(page, settingsWindow);
@@ -381,7 +378,7 @@ async function switchProfile(
   await expect(settings.getByText("Current profile: Default")).toBeVisible();
   const profile = settings.getByRole("combobox", { name: "Profile" });
   await expect(profile).toBeEnabled();
-  await profile.selectOption(profileRef);
+  await chooseKeikoOption(profile, "Focused M11");
   const startedAt = Date.now();
   const switched = settingsPage.waitForResponse(
     (response) =>
@@ -540,13 +537,13 @@ async function prepareCloseoutJourney(
   await registerProject(page.request, harness.beta.root, "M11 Root Beta");
   await addSecondRoot(page.request, harness);
   await revokeEditorWorkspaceTrust(page.request, harness.beta.root);
-  const profileRef = await createFocusedProfile(page.request, harness.alpha.root);
+  await createFocusedProfile(page.request, harness.alpha.root);
   await seedWindows(page, harness.alpha.root);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await openEditorWorkspace(page, { dismissTrustPrompt: false });
   await restrictBetaAndExpectAlphaTrusted(page, harness);
-  return { harness, switched: await switchProfile(page, harness.alpha.root, profileRef) };
+  return { harness, switched: await switchProfile(page, harness.alpha.root) };
 }
 
 async function reopenTrustedAlphaAfterProfileSwitch(

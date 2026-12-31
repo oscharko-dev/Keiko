@@ -81,6 +81,8 @@ interface CommitComposerProps {
   readonly operationInProgress?: GitOperationInProgress | undefined;
   readonly onCreatePullRequest?: (() => void) | undefined;
   readonly onMerge?: (() => void) | undefined;
+  /** The repository was read and has no remote, so no pull request or merge can start. */
+  readonly remoteMissing?: boolean | undefined;
 }
 
 /** Compose the git commit message from the subject line and the optional body. */
@@ -140,6 +142,8 @@ function commitHint(
   return t("commitComposer.hint.commitsStaged");
 }
 
+const RemoteMissingContext = createContext(false);
+
 interface CommitFlowActionsProps {
   readonly hasRepository: boolean;
   readonly onCreatePullRequest: (() => void) | undefined;
@@ -153,20 +157,29 @@ function CommitFlowActions({
   onMerge,
   t,
 }: CommitFlowActionsProps): ReactNode {
+  const remoteMissing = useContext(RemoteMissingContext);
+  const reasonId = useId();
   if (onCreatePullRequest === undefined && onMerge === undefined) return null;
+  const disabled = !hasRepository || remoteMissing;
+  const describedBy = remoteMissing ? reasonId : undefined;
   return (
     <div className={styles.cmpFlow}>
       {onCreatePullRequest !== undefined ? (
-        <Button disabled={!hasRepository} onClick={onCreatePullRequest}>
+        <Button disabled={disabled} aria-describedby={describedBy} onClick={onCreatePullRequest}>
           <PullRequestIcon size={16} />
           {t("commitComposer.action.createPullRequest")}
         </Button>
       ) : null}
       {onMerge !== undefined ? (
-        <Button disabled={!hasRepository} onClick={onMerge}>
+        <Button disabled={disabled} aria-describedby={describedBy} onClick={onMerge}>
           <MergeIcon size={16} />
           {t("commitComposer.action.merge")}
         </Button>
+      ) : null}
+      {remoteMissing ? (
+        <p id={reasonId} className={styles.cmpFlowReason}>
+          {`${t("gitClientWindow.send.no-remote.title")}. ${t("gitClientWindow.send.no-remote.body")}`}
+        </p>
       ) : null}
     </div>
   );
@@ -1472,22 +1485,24 @@ export function CommitComposer(props: CommitComposerProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   const controller = useCommitComposerController(props, props.draftController, t);
   return (
-    <OperationInProgressContext.Provider value={props.operationInProgress}>
-      <section
-        className={
-          props.layout === "workspace"
-            ? `${styles.cmpComposer} ${styles.cmpComposerWorkspace}`
-            : styles.cmpComposer
-        }
-        aria-label={t("commitComposer.action.commit")}
-      >
-        <header>
-          <h3 className={styles.cmpComposerTitle}>{t("commitComposer.action.commit")}</h3>
-        </header>
-        {props.draftNotice}
-        <CommitComposerContents props={props} controller={controller} t={t} />
-      </section>
-    </OperationInProgressContext.Provider>
+    <RemoteMissingContext.Provider value={props.remoteMissing === true}>
+      <OperationInProgressContext.Provider value={props.operationInProgress}>
+        <section
+          className={
+            props.layout === "workspace"
+              ? `${styles.cmpComposer} ${styles.cmpComposerWorkspace}`
+              : styles.cmpComposer
+          }
+          aria-label={t("commitComposer.action.commit")}
+        >
+          <header>
+            <h3 className={styles.cmpComposerTitle}>{t("commitComposer.action.commit")}</h3>
+          </header>
+          {props.draftNotice}
+          <CommitComposerContents props={props} controller={controller} t={t} />
+        </section>
+      </OperationInProgressContext.Provider>
+    </RemoteMissingContext.Provider>
   );
 }
 

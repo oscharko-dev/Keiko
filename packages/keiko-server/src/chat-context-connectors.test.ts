@@ -11,6 +11,11 @@ import type { ChatContextStatusWire } from "@oscharko-dev/keiko-contracts/bff-wi
 import { deriveContextProfile } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import type { ExternalMcpConnection } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import {
+  createDefaultChatCapability,
+  parseGatewayConfig,
+  toolCallingConfigurationFingerprint,
+} from "@oscharko-dev/keiko-model-gateway";
 import { countGatewayPromptTokens } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import { gatewayToolDefinitions } from "@oscharko-dev/keiko-tool-catalog";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
@@ -22,6 +27,7 @@ import {
 import { jiraChatActorDigest } from "./atlassian/jiraPodAccess.js";
 import { createJiraChatCatalogRuntime } from "./atlassian/jiraChatCatalogRuntime.js";
 import { chatConnectorTools } from "./chat-context-connectors.js";
+import { createKnowledgeChatCatalogRuntime } from "./knowledge-chat-catalog.js";
 import { logChatContextManagement } from "./chat-context-log.js";
 import { readChatContextStatus } from "./chat-context-status.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
@@ -292,6 +298,56 @@ const BINDING = {
   authenticationGeneration: 1,
   connectedAtMs: 1,
 };
+
+it("meters Knowledge tools for the requested model even before the saved selection changes", () => {
+  const f = fixture([]);
+  const { deps } = f;
+  const provider = {
+    modelId: MODEL,
+    baseUrl: "https://gateway.example.test/v1",
+    apiKey: "redacted",
+    timeoutMs: 5000,
+    maxRetries: 0,
+    retryBaseDelayMs: 100,
+  };
+  deps.gatewayConfig?.set(
+    parseGatewayConfig({
+      providers: [provider],
+      capabilities: [
+        {
+          ...createDefaultChatCapability(MODEL),
+          toolCalling: true,
+          toolCallingVerification: {
+            status: "verified",
+            checkedAt: new Date().toISOString(),
+            probe: "gateway-tool-calling-v1",
+            configurationFingerprint: toolCallingConfigurationFingerprint(provider),
+          },
+        },
+      ],
+    }),
+    true,
+  );
+  const runtime = createKnowledgeChatCatalogRuntime(deps, {
+    primary: createBufferedServerLogSink(),
+    diagnostics: { record: () => undefined },
+  });
+  cleanups.push(() => runtime.close());
+  const scope = {
+    kind: "capsule" as const,
+    capsuleId: "pod" as KnowledgeCapsuleId,
+    connectedAtMs: 1,
+  };
+  const catalogDeps = { ...deps, knowledgeChatCatalog: runtime };
+  const chatId = seededChat(f);
+  deps.store.updateChat(chatId, { localKnowledgeScopes: [scope] });
+  const forModel = (model: string): ChatContextStatusWire =>
+    readChatContextStatus(withProfile(catalogDeps, PROFILE), chatId, model, "corr-knowledge");
+  expect(forModel(MODEL).connectors?.[0]?.tokens).toBeGreaterThan(0);
+  expect(forModel("unverified").connectors).toEqual([
+    { kind: "knowledge", toolCount: 0, tokens: 0 },
+  ]);
+});
 
 describe("chatConnectorTools for the Jira Pod", () => {
   it("counts the static Jira definitions exactly as the production catalog advertises them", async () => {

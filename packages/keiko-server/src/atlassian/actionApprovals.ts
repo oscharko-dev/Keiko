@@ -281,19 +281,23 @@ export class AtlassianActionApprovalRegistry {
   }
 
   // The bound holds what can still grant something. A decided entry is only kept to report its
-  // outcome until it expires, and takes no place from a new one.
+  // outcome until it expires. Refuse admission if every remaining position is reserved.
   private atCapacity(): boolean {
     this.dropOldestDecided();
+    if (this.entries.size >= ATLASSIAN_ACTION_APPROVAL_MAX_RETAINED) return true;
     let open = 0;
     for (const record of this.entries.values()) if (isOpen(record)) open++;
     return open >= ATLASSIAN_ACTION_APPROVAL_MAX_PENDING;
   }
 
   // Decided entries stay readable until they expire, but never without a bound: past it the oldest
-  // decided one goes first. An entry that can still grant something is never dropped here.
+  // eligible decision goes first. An entry that can still grant something is never dropped here.
   private dropOldestDecided(): void {
     for (const [id, record] of this.entries) {
       if (this.entries.size < ATLASSIAN_ACTION_APPROVAL_MAX_RETAINED) return;
+      // The store bounds its own history. Dropping its mirror would undo this eviction on
+      // the next refresh, and deleting the stored decision would discard it for every registry.
+      if (record.kind === "chat-read" && this.readGrants !== undefined) continue;
       // A claimed write is running: its entry is what the running call checks itself against.
       if (!isOpen(record) && !isRunningWrite(record)) this.entries.delete(id);
     }

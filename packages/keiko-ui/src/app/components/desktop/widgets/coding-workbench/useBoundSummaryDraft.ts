@@ -124,7 +124,14 @@ export function useBoundSummaryDraft(
   // text they did not see coming. One that was shown, or that they asked for, stays shown, but only
   // until it is empty: the next one is new to the person again.
   const seen = useRef<ReadonlySet<string>>(new Set());
-  const stillSeen = [...seen.current].filter((key) => controller.entry(key).text !== "");
+  // A new task or history selection can change the window draft while a request is away.
+  // Keep the request private to its checkout, but let the newer draft keep the field on return.
+  const previousText = useRef(text);
+  const unchanged = previousText.current === text;
+  previousText.current = text;
+  const stillSeen = [...seen.current].filter(
+    (key) => unchanged && controller.entry(key).text !== "",
+  );
   const offered = target !== undefined && request.text !== "";
   const active = offered && (stillSeen.includes(target) || (!held && text.trim() === ""));
   seen.current = new Set(active ? [...stillSeen, target] : stillSeen);

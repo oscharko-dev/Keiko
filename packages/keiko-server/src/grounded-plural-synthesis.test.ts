@@ -18,6 +18,7 @@ import {
   callGroundedSynthesisModel,
   callPluralGroundedSynthesis,
 } from "./grounded-plural-synthesis.js";
+import { KNOWLEDGE_DOCUMENTS_TOOL } from "./requirementsToolName.js";
 import type { ChatToolTurnPort } from "./chat-tool-turn.js";
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import { createRunRegistry } from "./runs.js";
@@ -223,6 +224,8 @@ describe("grounded synthesis with offered tools (#4179)", () => {
     expect(GROUNDED_TOOL_TURN_GUIDANCE).toContain("read all with an offered tool");
     // #4799: a pod answer is not one-shot; the model searches again in its own words first.
     expect(GROUNDED_TOOL_TURN_GUIDANCE).toContain("search again with view retrieve");
+    // FU-1218-10.13: the sentence names the tool as it is registered.
+    expect(GROUNDED_TOOL_TURN_GUIDANCE).toContain(`${KNOWLEDGE_DOCUMENTS_TOOL} is offered`);
   });
 
   it("points progress, compliance and coverage questions at one jira.report call (#4181)", () => {

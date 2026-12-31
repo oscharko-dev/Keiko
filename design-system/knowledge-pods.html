@@ -1680,26 +1680,37 @@
                 <ul class="kp-doclist">
                   <li>
                     <span class="ico is-ok" data-licon="check" data-size="13"></span
-                    ><span data-copy="lr.d1">Annual report 2023.pdf</span
+                    ><span
+                      ><span data-file="Annual report 2023.pdf" data-size="14"></span>
+                      <span data-copy="lr.d1">Annual report 2023.pdf</span></span
                     ><span class="kp-help" data-copy="lr.done">Done</span>
                   </li>
                   <li>
                     <span class="ico is-ok" data-licon="check" data-size="13"></span
-                    ><span data-copy="lr.d2">Annual report 2024.pdf</span
+                    ><span
+                      ><span data-file="Annual report 2024.pdf" data-size="14"></span>
+                      <span data-copy="lr.d2">Annual report 2024.pdf</span></span
                     ><span class="kp-help" data-copy="lr.done">Done</span>
                   </li>
                   <li class="is-now">
                     <span class="ico" data-licon="clock" data-size="13"></span
-                    ><span data-copy="lr.doc">Annual report 2025.pdf</span
+                    ><span
+                      ><span data-file="Annual report 2025.pdf" data-size="14"></span>
+                      <span data-copy="lr.doc">Annual report 2025.pdf</span></span
                     ><span class="kp-help" data-copy="lr.now">Now</span>
                   </li>
                   <li>
                     <span class="kp-dot"></span
-                    ><span data-copy="lr.d4">Sustainability report 2025.pdf</span
+                    ><span
+                      ><span data-file="Sustainability report 2025.pdf" data-size="14"></span>
+                      <span data-copy="lr.d4">Sustainability report 2025.pdf</span></span
                     ><span class="kp-help" data-copy="lr.next">Next</span>
                   </li>
                   <li>
-                    <span class="kp-dot"></span><span data-copy="lr.d5">Risk report Q4.pdf</span
+                    <span class="kp-dot"></span
+                    ><span
+                      ><span data-file="Risk report Q4.pdf" data-size="14"></span>
+                      <span data-copy="lr.d5">Risk report Q4.pdf</span></span
                     ><span class="kp-help" data-copy="lr.next">Next</span>
                   </li>
                 </ul>
@@ -2273,6 +2284,13 @@
                     “Apply choices”.
                   </td>
                   <td>Leave or delete</td>
+                </tr>
+                <tr>
+                  <td>The search model settings changed while the dialog was open</td>
+                  <td data-copy="migration.targetChanged">
+                    The search model settings changed. Check the change again.
+                  </td>
+                  <td>The dialog starts over; earlier choices are not kept</td>
                 </tr>
                 <tr>
                   <td>Choosing: the list of pods changed while the dialog was open</td>
@@ -2905,6 +2923,12 @@
             </dialog>
           </div>
         </div>
+        <p>
+          When the GitHub check fails, the token field is empty again and Verify connection stays
+          disabled. Where the failure does not already ask for something else, the message ends with
+          "To check again, enter the access token again." ("Gib zum erneuten Prüfen das
+          Zugriffstoken noch einmal ein.").
+        </p>
       </section>
 
       <!-- 10 MARKS -->
@@ -3223,6 +3247,8 @@
               "Fenster geschlossen: Ein kleiner Ring an „Knowledge Pods“ in der linken Leiste zeigt, dass noch eingelesen wird. Er verschwindet, wenn alle Pods bereit sind.",
             "act.continue": "Einlesen fortsetzen",
             "act.show": "Ansehen",
+            "migration.targetChanged":
+              "Die Einstellungen zum Suchmodell haben sich geändert. Prüfe den Wechsel erneut.",
             "migration.refused.missingPod":
               "Einen ausgewählten Knowledge Pod gibt es nicht mehr. Prüfe deine Auswahl und starte erneut.",
             "migration.refused.upToDatePod":

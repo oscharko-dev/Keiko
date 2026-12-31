@@ -60,7 +60,7 @@ describe("UI startup progress", () => {
   it("records a first step at once, as one fixed-width line without a path or account", () => {
     begin();
     const text = readFileSync(uiStartupProgressPath(stateDir), "utf8");
-    expect(text).toBe(`${LAUNCH_ID} ${"1".padStart(16, "0")} 0000000\n`);
+    expect(text).toBe(`${LAUNCH_ID} ${"1".padStart(16, "0")} 0000000s\n`);
     expect(readUiStartupSign(stateDir, LAUNCH_ID)).toEqual({
       token: "1".padStart(16, "0"),
       horizonMs: 0,
@@ -101,6 +101,42 @@ describe("UI startup progress", () => {
     expect(readUiStartupSign(stateDir, LAUNCH_ID)?.horizonMs).toBe(0);
   });
 
+  it("records an upgrade of stored data while the blocked process works", () => {
+    const progress = begin();
+    const ended = progress.watch("upgrade");
+    const first = token();
+    const until = performance.now() + 10_000;
+    while (token() === first && performance.now() < until) Math.sqrt(performance.now());
+    expect(readUiStartupSign(stateDir, LAUNCH_ID)).toMatchObject({
+      horizonMs: UI_STARTUP_MAX_HORIZON_MS,
+      upgrading: true,
+    });
+    ended();
+    const last = token();
+    clock += UI_STARTUP_PROGRESS_INTERVAL_MS;
+    progress.advance();
+    expect(Number(token())).toBe(Number(last) + 1);
+    expect(readUiStartupSign(stateDir, LAUNCH_ID)?.upgrading).toBeUndefined();
+  });
+
+  it("records the check of a large store as an ordinary step", () => {
+    const progress = begin();
+    const ended = progress.watch("check");
+    const first = token();
+    const until = performance.now() + 10_000;
+    while (token() === first && performance.now() < until) Math.sqrt(performance.now());
+    ended();
+    expect(token()).not.toBe(first);
+    expect(readUiStartupSign(stateDir, LAUNCH_ID)?.upgrading).toBeUndefined();
+  });
+
+  it("reports nothing about an upgrade once the start is over", () => {
+    const progress = begin();
+    progress.stop();
+    progress.watch("upgrade")();
+    expect(existsSync(uiStartupProgressPath(stateDir))).toBe(false);
+  });
+
   it("removes the record and the load hook when the start is over, and stays stopped", () => {
     const progress = begin();
     progress.stop();
@@ -120,7 +156,7 @@ describe("UI startup progress", () => {
   it("replaces the record of an earlier launch by name", () => {
     writeFileSync(
       uiStartupProgressPath(stateDir),
-      `${OTHER_LAUNCH_ID} ${"1".repeat(16)} 0000000\n`,
+      `${OTHER_LAUNCH_ID} ${"1".repeat(16)} 0000000s\n`,
     );
     begin();
     expect(readUiStartupSign(stateDir, OTHER_LAUNCH_ID)).toBeUndefined();
@@ -130,9 +166,9 @@ describe("UI startup progress", () => {
   it.each([
     ["no record", undefined],
     ["an empty record", ""],
-    ["a short record", `${LAUNCH_ID} 1 0\n`],
-    ["trailing bytes", `${LAUNCH_ID} ${"1".repeat(16)} 0000000\nX`],
-    ["a non-numeric bound", `${LAUNCH_ID} ${"1".repeat(16)} 00000x0\n`],
+    ["a short record", `${LAUNCH_ID} 1 0s\n`],
+    ["trailing bytes", `${LAUNCH_ID} ${"1".repeat(16)} 0000000s\nX`],
+    ["a non-numeric bound", `${LAUNCH_ID} ${"1".repeat(16)} 00000x0s\n`],
     ["free text", "still starting, please wait\n"],
   ])("reads %s as no progress, and not as a failure", (_label, content) => {
     if (content !== undefined) writeFileSync(uiStartupProgressPath(stateDir), content);

@@ -771,7 +771,7 @@ export interface ChatToolTurnEnd {
    * (a failed clearing write) can never replace a real model answer.
    */
   readonly answer: string;
-  /** Writes Jira acknowledged. */
+  /** Writes Jira acknowledged, and completed Git or GitHub writes. */
   readonly completed: readonly ChatTurnEndReceipt[];
   /** Writes sent whose outcome is not confirmed. */
   readonly unconfirmed: readonly ChatTurnEndReceipt[];
@@ -2171,6 +2171,21 @@ export function codingWorkbenchRequestDraftId(taskId: string, checkoutDigest: st
 export function codingWorkbenchRequestDraftTask(draftId: string): string | undefined {
   return WORKBENCH_REQUEST_DRAFT.exec(draftId)?.[1];
 }
+
+const WORKBENCH_REVIEW_DRAFT = /^coding-review-([0-9a-z][0-9a-z-]{0,35})$/u;
+
+/**
+ * The private draft of the comments a person wrote on a saved task's changed lines. It leaves with
+ * its task.
+ */
+export function codingWorkbenchReviewDraftId(taskId: string): string {
+  return `coding-review-${taskId}`;
+}
+
+/** The saved task that owns a review draft, or undefined for any other draft. */
+export function codingWorkbenchReviewDraftTask(draftId: string): string | undefined {
+  return WORKBENCH_REVIEW_DRAFT.exec(draftId)?.[1];
+}
 export const MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS = 256;
 export const GROUNDING_SCOPE_IDENTITY_PATTERN = /^gsi-v1:[0-9a-f]{64}$/u;
 
@@ -2276,6 +2291,8 @@ export type CodingModelChoiceWire = { readonly choiceId?: string | undefined } &
 );
 
 export interface SafeGatewayConfig {
+  /** A stored model record was refused for its permissions and left as it is. */
+  readonly modelMemoryRefused?: true;
   /** Model ids withheld at startup until the operator restores their credentials. */
   readonly modelsMissingCredentials?: readonly string[];
   readonly providers: readonly SafeProviderConfig[];

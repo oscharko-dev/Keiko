@@ -38,6 +38,7 @@ import { seedCapsuleWithVectors } from "@oscharko-dev/keiko-local-knowledge/test
 import type {
   CapsuleHealth,
   CapsuleLargeDocumentHealth,
+  CoverageQuality,
   DocumentId,
   CapsuleSetId,
   KnowledgeCapsuleId,
@@ -2998,6 +2999,75 @@ describe("local-knowledge handlers", () => {
       parserDiagnostics: [{ code: "PARSE_ERR", message: "Parser failed", pageNumber: 1 }],
       indexingJobs: [{ id: "job-1", status: "failed", failedDocuments: 1 }],
     });
+  });
+
+  it.each([
+    ["unreadable JSON", "{broken"],
+    ["a list that is no list of ids", "[1,2]"],
+  ])("opens the pod beside a job entry with %s", async (_name, sourceIdsJson) => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId } = seedStore(tmp);
+    store._internal.db
+      .prepare(
+        "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, finished_at, status, total_documents, processed_documents, failed_documents, skipped_documents, last_error_code, last_error_message, resume_token, cancellation_requested) VALUES ('job-damaged', :c, :sources, 12, 13, 'who-knows', 1, 1, 0, 0, NULL, NULL, NULL, 0)",
+      )
+      .run({ c: capId, sources: sourceIdsJson });
+    store.close();
+
+    const result = await handleGetLocalKnowledgeCapsule(
+      { ...baseCtx(tmp, "GET"), params: { capsuleId: "cap-1" } },
+      depsFor(tmp),
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      indexingJobs: [{ id: "job-damaged", sourceIds: [], status: "failed" }],
+    });
+  });
+
+  it("answers one Pod detail from one state while another process writes", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId, dbPath } = seedStore(tmp);
+    addSourceToCapsule(store, capId, {
+      id: "src-1" as never,
+      displayName: "Policies",
+      tags: [],
+      scope: { kind: "folder", rootPath: join(tmp, "docs"), recursive: true },
+    });
+    // A damaged entry makes the route report between reading the history and reading the health.
+    store._internal.db
+      .prepare(
+        "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, finished_at, status, total_documents, processed_documents, failed_documents, skipped_documents, last_error_code, last_error_message, resume_token, cancellation_requested) VALUES ('job-damaged', :c, '[]', 12, 13, 'who-knows', 1, 1, 0, 0, NULL, NULL, NULL, 0)",
+      )
+      .run({ c: capId });
+    store.close();
+    let written = 0;
+    const deps: UiHandlerDeps = {
+      ...depsFor(tmp),
+      diagnostics: {
+        record: () => {
+          const other = openKnowledgeStore({ dbPath });
+          written += Number(
+            other._internal.db
+              .prepare(
+                "INSERT INTO documents (id, capsule_id, source_id, document_path, size_bytes, media_type, content_hash, parser_id, parser_version, last_extracted_at, status, safe_display_name) VALUES ('doc-new', :c, 'src-1', 'new.txt', 10, 'text/plain', 'bb', 'text', '1', 10, 'extracted', 'new.txt')",
+              )
+              .run({ c: capId }).changes,
+          );
+          other.close();
+        },
+      },
+    };
+
+    const result = await handleGetLocalKnowledgeCapsule(
+      { ...baseCtx(tmp, "GET"), params: { capsuleId: "cap-1" } },
+      deps,
+    );
+
+    expect(written).toBe(1);
+    expect(result.body).toMatchObject({ health: { documentCount: 0 } });
   });
 
   it("counts unsupported documents in skipped health totals", async () => {
@@ -6287,6 +6357,7 @@ describe("local-knowledge large-document health (Issue #1286)", () => {
   function seedLargeDocumentCheckpoint(
     store: ReturnType<typeof openKnowledgeStore>,
     capId: KnowledgeCapsuleId,
+    coverage: CoverageQuality = "partial",
   ): void {
     upsertExtractionCheckpoint(store._internal.db, {
       capsuleId: capId,
@@ -6301,7 +6372,7 @@ describe("local-knowledge large-document health (Issue #1286)", () => {
       chunkCursor: 20,
       embeddedChunkCursor: 8,
       retryCount: 0,
-      coverage: "partial",
+      coverage,
       fingerprint: {
         sourceContentHash: "abcd",
         parserVersion: "progressive-pdf@1",
@@ -6328,6 +6399,32 @@ describe("local-knowledge large-document health (Issue #1286)", () => {
         m: "page has no extractable text layer; indexed with partial coverage",
       });
   }
+
+  it.each([
+    ["text-only", 0],
+    ["partial", 1],
+    ["none", 1],
+  ] as const)(
+    "counts a stored %s document of an existing Pod as partly covered %i times",
+    async (coverage, counted) => {
+      const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+      tempDirs.push(tmp);
+      const seeded = seedStore(tmp);
+      seedLargeDocumentCheckpoint(seeded.store, seeded.capId, coverage);
+      seeded.store.close();
+
+      const result = await handleGetLocalKnowledgeCapsule(
+        { ...baseCtx(tmp, "GET"), params: { capsuleId: "cap-1" } },
+        depsFor(tmp),
+      );
+
+      // A PDF read without a multimodal model has all of its text; only a real gap is counted.
+      expect(result.body).toMatchObject({
+        largeDocumentHealth: { partialCoverageDocuments: counted },
+        health: { partialCoverageDocuments: counted },
+      });
+    },
+  );
 
   it("surfaces resource policy, progress, partial coverage, quality warnings, and resumable docs", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));

@@ -313,7 +313,7 @@ describe("CommitComposer — preview and outcomes", () => {
       expect(screen.getByTestId("git-commit-message-preview")).toHaveTextContent("Commit draft");
       await user.click(screen.getByRole("button", { name: "Copy commit draft" }));
       await waitFor(() => expect(writeText).toHaveBeenCalledWith(suggestedMessage));
-      expect(screen.getByText("Copied")).toBeInTheDocument();
+      expect(await screen.findByText("Copied")).toBeInTheDocument();
 
       await waitFor(() => expect(onPreview).toHaveBeenCalledWith(suggestedMessage));
     } finally {
@@ -1011,6 +1011,20 @@ describe("CommitComposer — commit action", () => {
     await user.click(screen.getByRole("button", { name: "Merge…" }));
     expect(onCreatePullRequest).toHaveBeenCalledTimes(1);
     expect(onMerge).toHaveBeenCalledTimes(1);
+  });
+
+  // FU-1220-11.14: without a remote neither action can lead anywhere.
+  it("disables delivery actions and says why when the repository has no remote", () => {
+    renderComposer({ remoteMissing: true, onCreatePullRequest: vi.fn(), onMerge: vi.fn() });
+
+    const reason =
+      "This repository has no server yet. Add a Git remote named origin, then try again.";
+    for (const name of ["Create pull request", "Merge…"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(reason);
+    }
+    expect(screen.getByText(reason)).toBeVisible();
   });
 
   it("disables delivery actions when no repository is selected", () => {

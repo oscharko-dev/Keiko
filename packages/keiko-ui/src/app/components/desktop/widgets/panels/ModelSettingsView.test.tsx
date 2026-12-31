@@ -16,12 +16,15 @@ vi.mock("@/lib/gateway-retrieval-settings-api", () => ({
   getGatewayRerankerChoices: vi.fn().mockResolvedValue([]),
 }));
 
-function renderModels(chat: ModelCapability, config: SafeGatewayConfig | null): void {
+function renderModels(
+  chat: ModelCapability | readonly ModelCapability[],
+  config: SafeGatewayConfig | null,
+): void {
   render(
     <I18nProvider>
       <ModelsTabContent
         gatewayConfigured
-        models={[chat]}
+        models={Array.isArray(chat) ? [...chat] : [chat as ModelCapability]}
         embeddingModelId={undefined}
         newChatModelId={undefined}
         modelError={undefined}
@@ -91,4 +94,34 @@ it("asks to check tools again when a previous proof no longer grants tool access
   expect(screen.queryByTestId("models-credential-hint")).toBeNull();
   expect(await screen.findByText(/tool check needed again/u)).toBeInTheDocument();
   expect(screen.queryByText(/tools not checked yet|chat only, no tools/u)).toBeNull();
+});
+
+// FU-1218-07.10: one announcement region serves the whole list, not one per chat row.
+it("keeps one live region for the whole model list", () => {
+  renderModels([model({ id: "first-chat" }), model({ id: "second-chat" })], null);
+  expect(screen.getByTestId("model-status-second-chat")).toBeInTheDocument();
+  expect(document.querySelectorAll("output.visually-hidden[aria-live]")).toHaveLength(1);
+});
+
+it.each([
+  ["en", /left it unchanged/u],
+  ["de", /nicht verändert/u],
+] as const)("says calmly what to do about a refused model record in %s", async (locale, text) => {
+  await loadLocaleMessages(locale);
+  window.localStorage.setItem("keiko.locale", locale);
+  try {
+    renderModels(model({ id: "chat" }), {
+      providers: [],
+      circuitBreaker: { failureThreshold: 5, cooldownMs: 1000, halfOpenProbes: 1 },
+      modelMemoryRefused: true,
+    });
+    const hint = await screen.findByTestId("models-memory-hint");
+    await waitFor(() => {
+      expect(hint).toHaveTextContent(text);
+    });
+    expect(hint.closest('[role="alert"]')).toBeNull();
+    expect(within(hint).queryByRole("button")).toBeNull();
+  } finally {
+    window.localStorage.removeItem("keiko.locale");
+  }
 });

@@ -1488,7 +1488,7 @@ read ends the attachment with its existing cancellation evidence, including
 `coding-context.linked-issue-skipped` for the affected reference.
 
 An interrupted run never refuses a start by a person. Its queued messages, its open approvals and
-its last action are not sent again. A scheduled continuation of that task waits with `run-active`
+its last action are not sent again. A scheduled continuation of that task waits with `new-message`
 until the person's next message has started a run, so nothing goes on by itself. `coding-runtime.history` with
 `noteClosed` and the `runId` records that a person closed the note of that run.
 
@@ -1605,7 +1605,7 @@ due and is tried again. Neither is `unprotected-choice-required` without a run i
 wait with `unprotected-choice` until the person allows runs without the sandbox, and look again
 after an hour. With a run id it counts as a missed start.
 The wake line records `started`, `waiting` (closed `wait`:
-`run-active`, `workspace-inactive`, `retrying`, `unprotected-choice`; never for the task whose own
+`run-active`, `workspace-inactive`, `retrying`, `unprotected-choice`, `new-message`; never for the task whose own
 wake run holds the slot, since that run fires its due schedules), `refused`, `fired`, `missed`,
 `auto-paused`, `removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake
 run's id and mode, counts and the due lag; the control line records a human's pause, resume, delete
@@ -1618,7 +1618,8 @@ counts as a missed `start-failed` instead; either way the run's retention record
 the task's run held its session and the rows came from that run's database, `retained` otherwise.
 Controls for retained schedules remain available while all open Workbenches are admitting or running
 other tasks. A due schedule waits with `run-active` when execution capacity is unavailable or its
-own task is held by admission, an unresolved retention, or a recovery that requires acknowledgement.
+own task is held by admission or an unresolved retention, and with `new-message` after its last run
+was interrupted, until your next message has started a run.
 The lease line records Keiko's hold on the runtime's scheduler, its release in the wake run and the
 re-hold once the schedule fired. When a wake stops before handoff or a zero-row write confirms Keiko
 still holds the lease, the retention line records `skipped` with `wake-blocked` and keeps the
@@ -1643,7 +1644,7 @@ agent's name), a Start waiting on readiness reads (`start-deferred`) and their c
 (`start-deferred-ready`), carrying the same client correlation ID as a cancellation of that press.
 Refresh status samples the same closed progress state again on activation, even at the same
 revision. The status and question readers report their own failures.
-A pending Start or Retry cancelled explicitly or by closing its Workbench (`start-cancelled`, with the prepared request ID and a Retry's predecessor as its parent correlation), a jump to a pending decision, the unfinished answer and focus handed to the composer when a question closed during typing (`question-focus-kept`, without the question or the text; FU-1222-04.14), an Enter that composer then ignored because the person had neither clicked into it nor left it (`question-enter-ignored`, once for each time the composer took over), a repository bound for trust (its two body-free ids)
+A pending Start or Retry cancelled explicitly or by closing its Workbench (`start-cancelled`, with the prepared request ID and a Retry's predecessor as its parent correlation, and a closed `startCancelReason`: `by-person`, `draft-changed`, `selection-changed`, `workspace-changed`, `blocked` or `window-closed`), a jump to a pending decision, the unfinished answer and focus handed to the composer when a question closed during typing (`question-focus-kept`, without the question or the text; FU-1222-04.14), an Enter that composer then ignored because the person had neither clicked into it nor left it (`question-enter-ignored`, once for each time the composer took over), a repository bound for trust (its two body-free ids)
 and a changeset received for review (`fileCount`). It also records a history task of another
 repository or workspace that was not activated (`history-repository-switched`,
 `history-workspace-switched`; #4118), a window that kept the task picked from Coding History or
@@ -2475,14 +2476,17 @@ Keiko lists every model a gateway offers through metadata requests, which cost n
 an inference request only to a model a person activated (#4351, owner decision 2026-11-13; manual
 activation, product decision 2026-11-16): a check loads the model, which on a shared gateway evicts
 a model somebody else is using. Startup checks no chat model and starts no tool-calling proof; every
-chat model is inactive until the person activates it from its row in Settings > Models, one model at a time, and then stays activated across restarts and updates until a changed connection, Deactivate or a proven failure (owner decisions 2026-11-28 and 2026-12-18; `gateway.activation.persistence` records the restored count and the count discarded per closed reason, body-free), and that activation is its readiness check. Saving the configuration again deactivates only the models whose connection or credential
+chat model is inactive until the person activates it from its row in Settings > Models, one model at a time, and then stays activated across restarts and updates until a changed connection, Deactivate or a proven failure (owner decisions 2026-11-28 and 2026-12-18; `gateway.activation.persistence` records the restored count and the count discarded per closed reason, body-free, and `set-aside` when a record refused for its permissions was renamed before a change was written), and that activation is its readiness check. Saving the configuration again deactivates only the models whose connection or credential
 changed or that were removed (`gateway.activation.persistence`, reason `configuration-changed`, with a count), and the person can deactivate an activated model there again (Deactivate,
 `POST /api/gateway/readiness/deactivation`): that sends nothing to the provider, the model leaves the
 Chat picker and is refused until it is activated anew, and a deactivation while that model's check
 still runs is refused (`gateway.readiness.deactivation` records the closed outcome: `deactivated`, `not-activated`, `check-running`,
 `unknown-model`, `bad-request`, or `record-failed`). `record-failed` means the process deactivated the model but the activation record could not be rewritten; the route answers
-500 `RECORD_FAILED`, the record is withdrawn whole so the model cannot come back at a restart, and a repeated Deactivate retries it. The discard reasons of `gateway.activation.persistence` are `first-start`, `unreadable`,
-`format-changed` (a record of an older file format, never migrated), `foreign-installation`, `configuration-changed`, `credential-changed`, `deactivated`, `invalidated` and `capacity`. The record holds at most 512 activations, exactly what a restart reads back; any activation beyond that is not stored and is counted under `capacity` at the write, and entries past that bound in a record found at start are counted under `capacity` too, once, when the record is rewritten without them. `unreadable` also counts entries inside an otherwise accepted record that failed to parse; they are dropped by the rewrite, and a failed rewrite of such a record never withdraws its valid entries. An update keeps the record and only restamps its product version (owner decision 2026-12-18); a failed restamp is reported on `gateway.activation.persist` and keeps the record. The `unreadable`, `format-changed` and `foreign-installation` lines carry the number of entries the discarded record held (0 only when the file could not be parsed at all). `ownerCheck` appears on the `restored` and `discarded` lines of a start only when the record was read although the owner check of Windows had no answer: `not-run` (the check did not start, was too slow or broke off; `security.windows-owner-private.refused` names why) or `inconclusive` (it answered but could not inspect this file). `change: kept` means that the record could not be read just now (`count` 0, `completeness: unknown`): it stays as it is, and the next change of the activated set reads it again. If it is still unreadable and the change must be stored, it is replaced, with `discarded`, reason `unreadable` and `completeness: unknown`. Only activated models are offered by the Chat picker and elected as an automatic
+500 `RECORD_FAILED`, the record is withdrawn whole so the model cannot come back at a restart (a refused record that could not be renamed stays untouched and is not used), and a repeated Deactivate retries it. The discard reasons of `gateway.activation.persistence` are `first-start`, `unreadable`,
+`format-changed` (a record of an older file format, never migrated), `foreign-installation`, `configuration-changed`, `credential-changed`, `deactivated`, `invalidated` and `capacity`. The record holds at most 512 activations, exactly what a restart reads back; any activation beyond that is not stored and is counted under `capacity` at the write, and entries past that bound in a record found at start are counted under `capacity` too, once, when the record is rewritten without them. `unreadable` also counts entries inside an otherwise accepted record that failed to parse; they are dropped by the rewrite, and a failed rewrite of such a record never withdraws its valid entries. An update keeps the record and only restamps its product version (owner decision 2026-12-18); a failed restamp is reported on `gateway.activation.persist` and keeps the record. The `unreadable`, `format-changed` and `foreign-installation` lines carry the number of entries the discarded record held (0 only when the file could not be parsed at all). `ownerCheck` appears on the `restored` and `discarded` lines of a start only when the record was read although the owner check of Windows had no answer: `not-run` (the check did not start, was too slow or broke off; `security.windows-owner-private.refused` names why) or `inconclusive` (it answered but could not inspect this file). `change: kept` means that the record could not be read just now (`count` 0, `completeness: unknown`): it stays as it is, and the next change of the activated set reads it again. If another program still holds it and the change must be stored, it is replaced, with `discarded`, reason `unreadable` and `completeness: unknown`. A record refused for its permissions (the owner check says no, or this account may not open it) is never replaced or withdrawn: a write renames it first (`set-aside`, `completeness: unknown`), and a rename that fails stops the write. An owner-private refusal on restore also emits `kept` and a
+`server.diagnostic.failure` for `gateway.activation.restore` with `OwnerPrivateFileRefused`.
+The zero count means the number of stored entries is unknown. A later successful private read
+checks all bindings again. Only activated models are offered by the Chat picker and elected as an automatic
 default (Chat create and the Workbench prefer activated models over a better-ranked inactive one);
 a pick or a Send in Chat and a pick or Start in the Coding Workbench never start a basic-chat check.
 The Workbench proves tool calling and context only for an activated model. Startup still probes the
@@ -2592,7 +2596,8 @@ installation; when the UI database was created again beside it, the outcome is `
 `not-configured`, `not-activated`, `unreadable`, `unread`, `failed`), body-free. `ownerCheck`
 appears when the file was read although the owner check of Windows had no answer (as for
 `gateway.activation.persistence`); only then must the model be activated, else the outcome is
-`not-activated`. `unread` means that another program held the file: it stays as it is, and until it is read again
+`not-activated`. `unread` covers a file held by another program and an owner-private refusal
+(`gateway.model-choice.read`, `OwnerPrivateFileRefused`): it stays as it is, and until it is read again
 the model list names no model for a new Chat. After either of the two the Workbench route answers
 503 instead of "no choice" (also while the installation identity cannot be read). While the choice does not
 count for one of these reasons, or its model is not configured or not conversation-ready, a completed Chat
@@ -3028,6 +3033,10 @@ It records `draft-size-refused` when the edit itself exceeds the save limit and 
 in the composer.
 `submission: accepted-turn` records that the private response retained only the unsent part of a
 composer edit already held by the canonical conversation.
+"Clear" under the Workbench input records `coding-task-draft-cleared` as a
+`client.composer.activity`, and "Undo" records `coding-task-draft-restored` with the same
+correlation id. Neither carries the task text.
+
 When text was typed before the saved draft was first read, `client.composer.activity` records
 `saved-draft-joined` once both texts were joined in the composer, in Chat and in the Coding
 Workbench. A send that took the typed text first leaves only the older draft and records no join.

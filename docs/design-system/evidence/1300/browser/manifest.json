@@ -69,7 +69,7 @@
     },
     {
       "path": "packages/keiko-contracts/src/bff-wire.ts",
-      "sha256": "a42b84b28746758c0f0e3a420e608fbfef8ef30c9b6f0a52006a9b1de6efbb31"
+      "sha256": "16f3d1d0adffe083454328cece78458939e10b55f9c404968a21b3977592705b"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -141,7 +141,7 @@
     }
   ],
   "postCssSha256": "6ab677aa3a8a43318a2acddbcbc574c6759a4117a5c066db8b5c21fb4e0af7c1",
-  "renderedCssBundleSha256": "42153c286ea96fb19827cff2f2ae15d269ffd193ddd35b771a2ddd76c50d3fa4",
+  "renderedCssBundleSha256": "e33a5183ab57ecc91cb98e28ac344a344beea5e38fb499ccd0150faab4d5f6f2",
   "appPath": "packages/keiko-ui/out",
   "route": "/",
   "shotCount": 108,

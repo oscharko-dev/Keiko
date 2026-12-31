@@ -1604,13 +1604,16 @@ describe("loss of the Windows supervisor after launch", () => {
 
   const otherProcess = { pid: 500, parentPid: 1, createdAt: "300" };
 
-  async function interruptedLaunch(launched: boolean): Promise<{
+  async function interruptedLaunch(
+    launched: boolean,
+    firstListAvailable = true,
+  ): Promise<{
     setup: WindowsSetup;
     os: FakeOs;
     tree: RuntimeProcessTree;
   }> {
     const os = fakeHost([otherProcess]);
-    const initial = deferred<UnguardedProcessEntry[]>();
+    const initial = deferred<UnguardedProcessEntry[] | undefined>();
     const listProcesses = vi
       .fn(os.host.listProcesses.bind(os.host))
       .mockReturnValueOnce(initial.promise);
@@ -1624,7 +1627,7 @@ describe("loss of the Windows supervisor after launch", () => {
     child.emit("exit", null);
     child.controlOutput.end();
     await drained;
-    initial.resolve([otherProcess]);
+    initial.resolve(firstListAvailable ? [otherProcess] : undefined);
     return { setup, os, tree: runtime.tree };
   }
 
@@ -1667,6 +1670,34 @@ describe("loss of the Windows supervisor after launch", () => {
     expect(os.killed).toEqual([]);
     expect(proofOf(setup, "runtime.confinement.job-reconciled").line).toContain("process-table");
   });
+
+  it.each([false, true])(
+    "checks a fresh final list after a missing first sample at exit, launch %s",
+    async (launched) => {
+      const { setup, os, tree } = await interruptedLaunch(launched, false);
+      verifierWithoutReceipt(setup, "exited");
+      const result = await setup.supervisor.waitForCompleteTreeExit(tree, 1_000);
+      expect(result.status).toBe("root-exited");
+      expect(proofOf(setup, "runtime.confinement.job-reconciled").line).toContain("root-only");
+      expect(os.listings()).toBe(1);
+      expect(os.killed).toEqual([]);
+    },
+  );
+
+  it.each(["unavailable", "root", "child"] as const)(
+    "holds the slot after a missing first sample when the final list is %s",
+    async (scenario) => {
+      const { setup, os, tree } = await interruptedLaunch(false, false);
+      const entry = scenario === "root" ? { pid: 80, parentPid: 1 } : { pid: 81, parentPid: 80 };
+      os.setListing(() =>
+        scenario === "unavailable" ? undefined : [{ ...entry, createdAt: "90" }],
+      );
+      const result = await setup.supervisor.waitForCompleteTreeExit(tree, 1_000);
+      expect(result.status).toBe("recovery-required");
+      expect(os.listings()).toBe(1);
+      expect(os.killed).toEqual([]);
+    },
+  );
 
   it.each([false, true])(
     "keeps the slot for an ambiguous early family and rechecks without signals, launch %s",

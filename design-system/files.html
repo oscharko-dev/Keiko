@@ -50,7 +50,8 @@
         font-weight: 600;
       }
       #family td > .ft,
-      #family td > [data-file] {
+      #family td > [data-file],
+      #named td > [data-file] {
         display: inline-block;
         vertical-align: -3px;
         margin-inline-end: 4px;
@@ -1577,6 +1578,62 @@
             <tr>
               <td>Not copied. Select the text and copy it.</td>
               <td>Nicht kopiert. Markiere den Text und kopiere ihn.</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="sec" id="named">
+        <div class="sec-head">
+          <div class="num">08 — NAMED</div>
+          <h2 data-de="Wo eine Datei genannt wird">Where a file is named</h2>
+          <p
+            data-de="Jede Zeile, Karte, Überschrift, jeder Reiter, Verweis und Schritt, der eine Datei nennt, zeigt das Icon ihres Typs vor dem Namen: 14 Pixel in Zeilen, 16 in Listen und Dialogen. Das Icon folgt der Endung. Kein Icon steht bei einem Ordner oder Projekt, in einem Satz oder einer Meldung, in der Ausgabe eines Befehls, im Inhalt einer Datei und in einer Auswahlliste des Systems, die keine Zeichnung aufnimmt; dort steht es neben der Liste. Wo ein Verweis keine Datei sein muss (Arbeitsschritt, Quelle aus einem Pod), erscheint es nur bei einer bekannten Endung."
+          >
+            Every row, card, header, tab, reference and step that names a file shows the icon of its
+            type before the name: 14 pixels in rows, 16 in lists and dialogs. The icon follows the
+            ending. No icon stands by a folder or a project, inside a sentence or a notice, in a
+            command&rsquo;s output, in a file&rsquo;s content, or in a native select, which holds no
+            drawing; there it stands beside the list. Where a reference need not be a file (a step
+            of a run, a source from a Pod), the icon appears only for a known ending.
+          </p>
+        </div>
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th data-de="Ort">Place</th>
+              <th data-de="Beispiel">Example</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-de="Dateikarte, Pod-Quelle, Dokumentliste">
+                File card, Pod source, document list
+              </td>
+              <td><span data-file="report.pdf" data-size="16"></span> report.pdf</td>
+            </tr>
+            <tr>
+              <td data-de="Quelle einer Antwort">Source of an answer</td>
+              <td><span data-file="report.pdf" data-size="14"></span> report.pdf · page 3</td>
+            </tr>
+            <tr>
+              <td data-de="Änderungsliste, Diff-Kopf, Git-Fenster">
+                Change list, diff header, Git window
+              </td>
+              <td><span data-file="duration.ts" data-size="14"></span> src/format/duration.ts</td>
+            </tr>
+            <tr>
+              <td data-de="Suchtreffer, Problem, Brotkrume, Verlauf">
+                Search result, problem, breadcrumb, history
+              </td>
+              <td><span data-file="client.ts" data-size="14"></span> src/runtime/client.ts:41</td>
+            </tr>
+            <tr>
+              <td data-de="Arbeitsschritt, Freigabe">Step of a run, approval</td>
+              <td><span data-file="settings.json" data-size="14"></span> Read src/settings.json</td>
+            </tr>
+            <tr>
+              <td data-de="Dialog zu einer Datei">Dialog about one file</td>
+              <td><span data-file="release.zip" data-size="14"></span> release.zip</td>
             </tr>
           </tbody>
         </table>

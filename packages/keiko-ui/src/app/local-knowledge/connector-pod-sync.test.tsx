@@ -118,14 +118,18 @@ describe("the overview row of a connector pod", () => {
 
     expect(startSync).toHaveBeenCalledWith(AUTH_REF, { capsuleId: ID });
     const working = await screen.findByRole("button", { name: "Syncing…: Team Wiki" });
-    expect(working).toHaveFocus();
+    await waitFor(() => {
+      expect(working).toHaveFocus();
+    });
     await user.click(working);
     expect(startSync).toHaveBeenCalledTimes(1);
     // A sync can take minutes: the pod can still be opened or deleted.
     expect(screen.getByRole("button", { name: "Delete Team Wiki" })).toBeEnabled();
 
     finish(ended({ status: "succeeded" }));
-    expect(await screen.findByRole("button", { name: "Use in chat: Team Wiki" })).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Use in chat: Team Wiki" })).toHaveFocus();
+    });
   });
 
   it("says why a sync failed, offers it again and hands the focus on when the notice closes", async () => {
@@ -382,7 +386,7 @@ describe("the page of a connector pod", () => {
     const user = userEvent.setup();
     const { container } = renderPage(detail("stale"));
     const start = await screen.findByRole("button", { name: "Start sync: Team Wiki" });
-    expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Process now: this Knowledge Pod" })).toBeNull();
     expect(screen.queryByText("Maintenance")).toBeNull();
     expect(await axe(container)).toHaveNoViolations();
 

@@ -179,6 +179,7 @@ describe("PersonSendNotice", () => {
     expect(pushRejectionReason("protected-ref")).toBe("push-refused");
     expect(pushRejectionReason("fetch-first")).toBe("server-ahead");
     expect(pushRejectionReason("destination-changed")).toBe("changed");
+    expect(pushRejectionReason("no-answer")).toBe("no-answer");
     expect(pushRejectionReason("auth-failed")).toBeUndefined();
     expect(pushRejectionReason(undefined)).toBeUndefined();
     expect(knownRefusal("checkout-busy")).toBe("checkout-busy");

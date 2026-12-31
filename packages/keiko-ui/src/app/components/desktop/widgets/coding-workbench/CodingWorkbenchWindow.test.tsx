@@ -2243,7 +2243,10 @@ describe("CodingWorkbenchWindow", () => {
           }
           expect(screen.getByText("Start cancelled")).toBeVisible();
         }
-        if (location === "edited") await user.type(taskInput, " tomorrow");
+        if (location === "edited") {
+          await user.type(taskInput, " tomorrow");
+          expect(screen.getByText(/the task text changed/u)).toBeVisible();
+        }
         await settleLocationRead(() => view.rerender(window()));
       }
       if (cancelled || location === "edited") {
@@ -2260,6 +2263,64 @@ describe("CodingWorkbenchWindow", () => {
       });
     },
   );
+
+  it("keeps a deferred Start when the effort only arrives after the press", async () => {
+    const user = userEvent.setup();
+    const liveActions = actions();
+    const state = (reasoningEffort: "medium" | null): CodingWorkbenchRuntimeState =>
+      liveState({ reasoningEffort });
+    runtimeHookMock.mockReturnValue({ state: state(null), actions: liveActions });
+    readingLocation.current = true;
+    const window = (): ReactElement => (
+      <CodingWorkbenchWindow selectedRoot="/repo" selectedLocation="local" />
+    );
+    const view = render(window());
+    await user.type(screen.getByRole("textbox", { name: "Task instructions" }), "Fix it");
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+    runtimeHookMock.mockReturnValue({ state: state("medium"), actions: liveActions });
+    await settleLocationRead(() => view.rerender(window()));
+
+    expect(screen.queryByText(/Start cancelled/u)).not.toBeInTheDocument();
+    expect(liveActions.start).toHaveBeenCalledOnce();
+  });
+
+  it("cancels a deferred Start when the stored mode arrives and differs from the shown one", async () => {
+    const user = userEvent.setup();
+    const liveActions = actions();
+    const policy = (requestedMode: string, pending: boolean): void => {
+      autonomyHookMock.mockReturnValue({
+        requestedMode,
+        effectiveMode: requestedMode,
+        deploymentCeiling: "autonomous-delivery",
+        pending,
+        error: null,
+        change: vi.fn(),
+      });
+    };
+    policy("supervised-coding", true);
+    // As the runtime does: the stored mode is on screen in the render after it was applied.
+    vi.mocked(liveActions.setRequestedMode).mockImplementation((requestedMode) => {
+      runtimeHookMock.mockReturnValue({
+        state: liveState({ requestedMode }),
+        actions: liveActions,
+      });
+    });
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+    const window = (): ReactElement => (
+      <CodingWorkbenchWindow selectedRoot="/repo" selectedLocation="local" />
+    );
+    const view = render(window());
+    await user.type(screen.getByRole("textbox", { name: "Task instructions" }), "Fix it");
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(screen.getByText(/Starting when the checks finish/u)).toBeVisible();
+
+    policy("autonomous-delivery", false);
+    view.rerender(window());
+
+    expect(liveActions.setRequestedMode).toHaveBeenCalledWith("autonomous-delivery");
+    expect(liveActions.start).not.toHaveBeenCalled();
+    expect(screen.getByText(/the mode or another choice for this run changed/u)).toBeVisible();
+  });
 
   it("cancels a deferred Start when its already bound worktree changes", async () => {
     const user = userEvent.setup();
@@ -2287,7 +2348,7 @@ describe("CodingWorkbenchWindow", () => {
     view.rerender(window("worktree-b"));
 
     expect(liveActions.start).not.toHaveBeenCalled();
-    expect(screen.getByText("Start cancelled")).toBeVisible();
+    expect(screen.getByText(/the folder, branch, model or effort changed/u)).toBeVisible();
     expect(input).toHaveValue("Keep this task in its worktree");
   });
 
@@ -3349,6 +3410,93 @@ describe("CodingWorkbenchWindow", () => {
     await user.click(screen.getByRole("button", { name: "New task" }));
     expect(newTask).toHaveBeenCalledOnce();
     expect(callbacks.start).not.toHaveBeenCalled();
+  });
+
+  describe("the draft line (FU-1220-11.12)", () => {
+    async function typedDraft(text: string): Promise<HTMLElement> {
+      vi.mocked(readCodingWorkbenchDraft).mockReset().mockResolvedValue({ text: "", revision: 0 });
+      vi.mocked(writeCodingWorkbenchDraft)
+        .mockReset()
+        .mockImplementation(async (_id, update) => ({
+          text: update.text,
+          revision: update.expectedRevision + 1,
+        }));
+      runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+      render(
+        <I18nProvider>
+          <CodingWorkbenchWindow draftKey="coding" selectedRoot="/repo" />
+        </I18nProvider>,
+      );
+      await waitFor(() => expect(readCodingWorkbenchDraft).toHaveBeenCalled());
+      const input = screen.getByRole("textbox");
+      await userEvent.setup().type(input, text);
+      return input;
+    }
+
+    it("says the text is a draft, clears it and brings it back", async () => {
+      const user = userEvent.setup();
+      const report = vi.fn();
+      setClientDiagnosticWriter(report);
+      onTestFinished(resetClientDiagnosticWriter);
+      const input = await typedDraft("Investigate the failing test");
+      expect(screen.getByText("Draft")).toBeVisible();
+
+      await user.click(screen.getByRole("button", { name: "Clear" }));
+
+      expect(input).toHaveValue("");
+      expect(input).toHaveFocus();
+      expect(screen.getByText("Draft cleared")).toBeVisible();
+
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+
+      expect(input).toHaveValue("Investigate the failing test");
+      expect(JSON.stringify(report.mock.calls)).toContain("coding-task-draft-cleared");
+      expect(JSON.stringify(report.mock.calls)).toContain("coding-task-draft-restored");
+      const ids = report.mock.calls
+        .map(([, meta]) => meta as { composerActivity?: string; correlationId?: string })
+        .filter((meta) => meta.composerActivity?.startsWith("coding-task-draft-") === true)
+        .map((meta) => meta.correlationId);
+      expect(ids).toEqual([ids[0], ids[0]]);
+      expect(ids[0]).toEqual(expect.any(String));
+      expect(JSON.stringify(report.mock.calls)).not.toContain("failing test");
+      await waitFor(() =>
+        expect(writeCodingWorkbenchDraft).toHaveBeenLastCalledWith("coding", {
+          text: "Investigate the failing test",
+          expectedRevision: expect.any(Number) as unknown as number,
+        }),
+      );
+    });
+
+    it("shows the line in German", async () => {
+      window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+      await loadLocaleMessages("de");
+      onTestFinished(() => {
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      });
+      const user = userEvent.setup();
+      const input = await typedDraft("Erste Idee");
+
+      await user.click(screen.getByRole("button", { name: "Leeren" }));
+      expect(screen.getByText("Entwurf geleert")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Rückgängig" }));
+
+      expect(input).toHaveValue("Erste Idee");
+      expect(screen.getByText("Entwurf")).toBeVisible();
+    });
+
+    it("ends the offer once the person types something new", async () => {
+      const user = userEvent.setup();
+      const input = await typedDraft("First idea");
+      await user.click(screen.getByRole("button", { name: "Clear" }));
+      await user.type(input, "Second");
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+
+      await user.clear(input);
+
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+      expect(screen.queryByText("Draft")).toBeNull();
+    });
   });
 
   it("restores the unsent task text after a reload while Start was pending (#4271)", async () => {
@@ -9103,7 +9251,7 @@ describe("CodingWorkbenchWindow", () => {
       });
       render(<CodingWorkbenchWindow {...(root === null ? {} : { selectedRoot: root })} />);
       fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
-      const item = screen.getByRole("menuitem", { name: "Technical events" });
+      const item = screen.getByRole("menuitem", { name: /^Technical events/u });
       if (disabled) expect(item).toHaveAttribute("aria-disabled", "true");
       else expect(item).not.toHaveAttribute("aria-disabled", "true");
     },
@@ -10818,7 +10966,7 @@ describe("CodingWorkbenchWindow planned continuations (#4947)", () => {
     );
 
     const failed = await screen.findByText(
-      "The schedules could not be read or changed. Try again.",
+      "The scheduled continuations could not be read or changed. Try again.",
     );
     const place = screen.getByTestId("coding-head-notices");
     expect(failed.closest("section")?.parentElement).toBe(place);
@@ -10987,6 +11135,26 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     id: "model-b",
     reasoningEfforts: ["medium", "high"],
   };
+
+  it("cancels a deferred Start when the person picks another model while it waits", async () => {
+    const user = userEvent.setup();
+    chatCatalogMock.models = [MODEL_A, MODEL_B];
+    const liveActions = actions();
+    runtimeHookMock.mockReturnValue({
+      state: liveState({ selectedModelId: "model-a" }),
+      actions: liveActions,
+    });
+    readingLocation.current = true;
+    render(<CodingWorkbenchWindow selectedRoot="/repo" selectedLocation="local" />);
+    await user.type(screen.getByRole("textbox", { name: "Task instructions" }), "Fix it");
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+
+    await user.click(screen.getByRole("combobox", { name: "Coding model: model-a" }));
+    await user.click(screen.getByRole("option", { name: "model-b" }));
+
+    expect(liveActions.start).not.toHaveBeenCalled();
+    expect(screen.getByText(/the mode or another choice for this run changed/u)).toBeVisible();
+  });
   // A choice the Workbench holds pending: its forced tool-call proof lapsed and the server renews it
   // (#3905). An unknown chat answer no longer holds a choice; its start checks it (customer 1.3.4).
   const HELD_B: ModelCapability = {
@@ -15268,6 +15436,189 @@ describe("the result card of the window", () => {
     );
   });
 
+  function serveDiff(): void {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({
+        schemaVersion: "1",
+        root: "/worktrees/task-1",
+        state: "available",
+        available: true,
+        path: "src/parser.ts",
+        scope: "all",
+        diff: "--- a/src/parser.ts\n+++ b/src/parser.ts\n@@ -1 +1 @@\n-old\n+new\n",
+        truncated: false,
+        maxBytes: 131_072,
+      }),
+    );
+  }
+
+  async function openTheReview(): Promise<void> {
+    fireEvent.click(await within(card()).findByRole("button", { name: /parser\.ts/u }));
+    await screen.findAllByRole("button", { name: /^Comment on line 1 of/u });
+  }
+
+  async function commentOnTheFirstLine(text: string): Promise<void> {
+    await openTheReview();
+    const [line] = screen.getAllByRole("button", { name: /^Comment on line 1 of/u });
+    if (line === undefined) throw new Error("expected a line to comment on");
+    fireEvent.click(line);
+    fireEvent.change(screen.getByRole("textbox", { name: /^Comment on/u }), {
+      target: { value: text },
+    });
+  }
+
+  // A scheduled continuation or a short follow-up starts the next run while the person still writes.
+  it("keeps the review's comments when the same task starts its next run", async () => {
+    serveDiff();
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    const view = show();
+    await commentOnTheFirstLine("This loses the last row.");
+
+    view.rerender(settled("running", { runId: "run-8", revision: 5 }));
+
+    expect(screen.getByRole("textbox", { name: /^Comment on/u })).toHaveValue(
+      "This loses the last row.",
+    );
+    // The new run may have moved the line: the comment says so until the person confirms it.
+    const outdated = /^These lines may have changed since you marked them/u;
+    expect(screen.getByText(outdated)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+    expect(screen.queryByText(outdated)).toBeNull();
+    expect(screen.getByRole("button", { name: "Add to draft (1)" })).toBeEnabled();
+    // Another task ran here, so the slot holds no run of this one: its own record names the latest.
+    const back = (latestRunId: string): void => {
+      const session = boundSession();
+      if (session.detail === null) throw new Error("expected a task");
+      const task = { ...session.detail.task, latestRunId };
+      taskSessionHookMock.mockReturnValue({ ...session, detail: { ...session.detail, task } });
+      view.rerender(
+        liveState({ canStart: true, run: { status: "empty", error: null, value: null } }),
+      );
+    };
+    back("run-8");
+    expect(screen.queryByText(outdated)).toBeNull();
+    back("run-9");
+    expect(screen.getByText(outdated)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Lines checked" }));
+    expect(screen.queryByText(outdated)).toBeNull();
+    // The confirmation covers the run it was given for, not the next one.
+    back("run-10");
+    expect(screen.getByText(outdated)).toBeVisible();
+  });
+
+  const unload = (): boolean => fireEvent(window, new Event("beforeunload", { cancelable: true }));
+
+  it("brings the review's comments back after a reload, once they are saved", async () => {
+    serveDiff();
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    const rows = keptDrafts();
+    const view = show({ draftKey: "coding" });
+    await commentOnTheFirstLine("Survives a crash.");
+    // Not saved yet: leaving the page now asks.
+    expect(unload()).toBe(false);
+    const saved = (): string | undefined => rows.get("coding-review-task-7")?.text;
+    await waitFor(() => expect(saved()).toContain("Survives a crash."));
+    await waitFor(() => expect(unload()).toBe(true));
+    view.unmount();
+
+    show({ draftKey: "coding" });
+    await openTheReview();
+    const add = await screen.findByRole("button", { name: "Add to draft (1)" });
+    fireEvent.click(add);
+    const field = screen.getByRole("textbox", { name: "Task instructions" });
+    await waitFor(() => expect(field).toHaveTextContent(/Survives a crash\./u));
+    await waitFor(() => expect(saved()).toBe(""));
+  });
+
+  it("leaves a saved comment to Cancel when it is read after the line was opened", async () => {
+    serveDiff();
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    const rows = keptDrafts();
+    const view = show({ draftKey: "coding" });
+    await commentOnTheFirstLine("Earlier words.");
+    const saved = (): string | undefined => rows.get("coding-review-task-7")?.text;
+    await waitFor(() => expect(saved()).toContain("Earlier words."));
+    view.unmount();
+
+    const read = vi.mocked(readCodingWorkbenchDraft).getMockImplementation();
+    let arrive = (): void => undefined;
+    const gate = new Promise<void>((resolve) => (arrive = resolve));
+    vi.mocked(readCodingWorkbenchDraft).mockImplementation(async (...args) => {
+      if (args[0].startsWith("coding-review-")) await gate;
+      if (read === undefined) throw new Error("no draft store");
+      return read(...args);
+    });
+    show({ draftKey: "coding" });
+    await openTheReview();
+    const [line] = screen.getAllByRole("button", { name: /^Comment on line 1 of/u });
+    if (line === undefined) throw new Error("no line to comment on");
+    fireEvent.click(line);
+    await act(async () => arrive());
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Comment on `/u)).toHaveValue("Earlier words."),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Add to draft (1)" })).toBeVisible();
+    await waitFor(() => expect(unload()).toBe(true));
+    expect(saved()).toContain("Earlier words.");
+  });
+
+  it("says in the review that saved comments could not be read, and reads them again", async () => {
+    serveDiff();
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    const rows = keptDrafts();
+    const view = show({ draftKey: "coding" });
+    await commentOnTheFirstLine("Still there.");
+    await waitFor(() => expect(rows.get("coding-review-task-7")?.text).toContain("Still there."));
+    view.unmount();
+    const read = vi.mocked(readCodingWorkbenchDraft).getMockImplementation();
+    let offline = true;
+    vi.mocked(readCodingWorkbenchDraft).mockImplementation((...args) => {
+      if (offline && args[0].startsWith("coding-review-"))
+        return Promise.reject(new TypeError("offline"));
+      if (read === undefined) throw new Error("no draft store");
+      return read(...args);
+    });
+    show({ draftKey: "coding" });
+    await openTheReview();
+    const again = await screen.findByRole("button", { name: "Retry loading draft" });
+    offline = false;
+    fireEvent.click(again);
+    expect(await screen.findByRole("button", { name: "Add to draft (1)" })).toBeVisible();
+  });
+
+  it("says that the comments were not saved, also once the review is closed", async () => {
+    serveDiff();
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    keptDrafts();
+    vi.mocked(writeCodingWorkbenchDraft).mockRejectedValue(new TypeError("offline"));
+    const view = show({ draftKey: "coding" });
+    await commentOnTheFirstLine("Not on the server.");
+    expect(await screen.findByText(/could not be saved/u)).toBeVisible();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Changes" })).toBeNull());
+    // Closing the review tries again; the save still fails, and the window says so.
+    expect(await screen.findByText(/could not be saved/u)).toBeVisible();
+    expect(unload()).toBe(false);
+    // A task preview hides the Workbench; Close still waits, so it says why.
+    const session = boundSession();
+    if (session.detail === null) throw new Error("Missing test task.");
+    const { detail } = session;
+    taskSessionHookMock.mockReturnValue({ ...session, preview: { detail, close: vi.fn() } });
+    view.rerender(settled("succeeded", { conversationId: "task-7" }));
+    const preview = screen.getByRole("region", { name: detail.task.title }).parentElement;
+    if (preview === null) throw new Error("Missing test preview panel.");
+    expect(within(preview).getByText(/could not be saved/u)).toBeVisible();
+    taskSessionHookMock.mockReturnValue(session);
+    view.rerender(settled("succeeded", { conversationId: "task-7" }));
+    const rows = keptDrafts();
+    fireEvent.click(screen.getByRole("button", { name: "Retry draft save" }));
+    await waitFor(() =>
+      expect(rows.get("coding-review-task-7")?.text).toContain("Not on the server."),
+    );
+    await waitFor(() => expect(screen.queryByText(/could not be saved/u)).toBeNull());
+  });
+
   it("drafts the commit into the message field, and says while text of the person is in it", async () => {
     const user = userEvent.setup();
     show();
@@ -15341,6 +15692,27 @@ describe("the result card of the window", () => {
   const messageField = (): HTMLElement =>
     screen.getByRole("textbox", { name: "Task instructions" });
   const REQUEST_NOTICE = /^This request belongs to this repository and branch/u;
+
+  it("keeps a waiting request out of a cleared field, also after the person leaves it", async () => {
+    await waitingRequest("My own task");
+    show({ draftKey: "coding" });
+    await waitFor(() => expect(messageField()).toHaveValue("My own task"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    act(() => messageField().blur());
+
+    expect(messageField()).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(messageField()).toHaveValue("My own task");
+  });
+
+  it("shows no draft line over a request the result card offered", async () => {
+    await waitingRequest("");
+    show({ draftKey: "coding" });
+    await waitFor(() => expect(screen.getByText(REQUEST_NOTICE)).toBeVisible());
+
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+  });
 
   it("holds the window open when the summary request cannot be saved", async () => {
     await waitingRequest("");

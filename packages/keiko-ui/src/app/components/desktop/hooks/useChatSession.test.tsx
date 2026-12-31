@@ -729,6 +729,12 @@ describe("useChatSession bootstrap", () => {
         });
         expect(result.current.error).toBeUndefined();
         expect(sendDesktopChatStream).not.toHaveBeenCalled();
+        // "New chat" waits for the list too: an unread list is no proof that no model is configured.
+        await act(async () => {
+          expect(await result.current.openNewChat()).toBeUndefined();
+        });
+        expect(result.current.error).toBeUndefined();
+        expect(createDesktopChat).not.toHaveBeenCalled();
         // The last list that was read did not offer the model, so a new chat may not ask for it.
         expect(result.current.creationModelChoice).toEqual({ kind: "automatic" });
         await act(() => result.current.openChat({ ...stored, id: "chat-kept" }));

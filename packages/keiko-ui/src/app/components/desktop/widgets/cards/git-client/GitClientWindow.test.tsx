@@ -1203,7 +1203,7 @@ describe("GitClientWindow — repository list", () => {
     await waitFor(() => expect(screen.getByLabelText("Summary")).toHaveValue("fix: newer work"));
   });
 
-  it("clears a repository-scoped commit draft when the selected repository changes", async () => {
+  it("keeps a commit draft for its repository while another one is selected", async () => {
     const diagnostics: string[] = [];
     setClientDiagnosticWriter((message) => diagnostics.push(message));
     const client = makeClient({
@@ -1224,9 +1224,7 @@ describe("GitClientWindow — repository list", () => {
     await user.click(await screen.findByRole("option", { name: /^beta/ }));
 
     await waitFor(() => expect(screen.getByLabelText("Summary")).toHaveValue(""));
-    expect(diagnostics).toContain(
-      "git-client: commit draft cleared (repository-selection-changed)",
-    );
+    expect(diagnostics).toContain("git-client: commit draft kept (repository-selection-changed)");
     await user.click(screen.getByRole("combobox", { name: "Repository" }));
     await user.click(await screen.findByRole("option", { name: /alpha/ }));
     await waitFor(() =>
@@ -5609,6 +5607,19 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     });
     await confirmPush(await pressPush(client));
     await findResultText("git-send-notice", "The server refused this push");
+  });
+
+  it("does not call a push refused whose answer never arrived", async () => {
+    const client = pushClient({
+      pushPropose: vi.fn<GitClientSeam["pushPropose"]>(async () => ({
+        schemaVersion: "1",
+        status: "failed",
+        actionKind: "push",
+        publishRejectionReason: "no-answer",
+      })),
+    });
+    await confirmPush(await pressPush(client));
+    await findResultText("git-send-notice", "Your commits may already be there.");
   });
 
   it("gives the focus back after a push that takes longer than the dialog waits", async () => {

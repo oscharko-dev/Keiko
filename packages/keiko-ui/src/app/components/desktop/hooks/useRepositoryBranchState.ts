@@ -10,6 +10,8 @@ import {
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind, isDeniedError } from "@/lib/http";
+import { wentUnanswered } from "@/lib/browser-session-wait";
+import { useAskAgainOnSessionReturn } from "./useAskAgainOnSessionReturn";
 
 interface BranchReadState {
   readonly root: string | null;
@@ -105,6 +107,17 @@ function rejectedBranchRead(root: string, error: unknown): BranchReadState {
   };
 }
 
+// A read Keiko did not answer says nothing about the repository, so the last answer stands.
+function failedBranchRead(
+  previous: BranchReadState,
+  root: string,
+  error: unknown,
+): BranchReadState {
+  return wentUnanswered(error) && previous.root === root && previous.response !== null
+    ? { ...previous, loading: false }
+    : rejectedBranchRead(root, error);
+}
+
 // The closed error kind rides with the failure, so the log tells an access refusal (403 `DENIED`,
 // `authority-denied`) from a failed read without naming the path (F1).
 function reportBranchReadFailure(error: unknown): void {
@@ -123,6 +136,7 @@ export function useRepositoryBranchState(root: string | null): RepositoryBranchS
     denied: false,
   });
   const sequenceRef = useRef(0);
+  const noteFailure = useAskAgainOnSessionReturn(() => void refresh());
   const refresh = useCallback(async (): Promise<void> => {
     const sequence = (sequenceRef.current += 1);
     if (root === null) {
@@ -142,11 +156,12 @@ export function useRepositoryBranchState(root: string | null): RepositoryBranchS
       }
     } catch (error) {
       if (sequenceRef.current === sequence) {
-        setState(rejectedBranchRead(root, error));
+        setState((previous) => failedBranchRead(previous, root, error));
         reportBranchReadFailure(error);
+        noteFailure(error);
       }
     }
-  }, [root]);
+  }, [noteFailure, root]);
 
   useEffect(() => {
     void refresh();

@@ -96,6 +96,29 @@ describe("CodingWorkbenchQuestions", () => {
     resetLoadedMessageCatalogs();
   });
 
+  it("names the digit that answers each direct choice, not only shows it", () => {
+    renderQuestions(
+      hookResult({ questions: [{ id: "que_1", questions: [requests[0].questions[0]] }] }),
+    );
+
+    expect(screen.getByRole("button", { name: /Proceed/u })).toHaveAttribute(
+      "aria-keyshortcuts",
+      "1",
+    );
+    expect(screen.getByRole("button", { name: /Stop/u })).toHaveAttribute("aria-keyshortcuts", "2");
+  });
+
+  it("names no digit for a fifth choice, which no number key answers", () => {
+    const options = ["One", "Two", "Three", "Four", "Five"].map((label) => ({
+      label,
+      description: label,
+    }));
+    const question = { header: "Pick", question: "Which one?", options };
+    renderQuestions(hookResult({ questions: [{ id: "que_1", questions: [question] }] }));
+
+    expect(screen.getByRole("button", { name: /Five/u })).not.toHaveAttribute("aria-keyshortcuts");
+  });
+
   // A failed read says nothing about the run: with no question known it is a calm fact with a way to
   // read again, never an alert (FU-1220-11.8).
   it.each([

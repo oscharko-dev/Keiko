@@ -8150,7 +8150,7 @@ describe("The answer of a turn that ended early, worded in the person's language
     expect(text).toContain("In diesem Durchgang erledigt:");
     expect(text).toContain("Jira-Vorgang erstellen REQ-1");
     expect(text).toContain(
-      "Gesendet, aber nicht bestätigt — prüfe das in Jira, bevor du es erneut versuchst:",
+      "Gesendet, aber nicht bestätigt — prüfe das, bevor du es erneut versuchst:",
     );
     expect(text).toContain("Jira-Vorgänge anlegen (Eintrag 2, ohne Schlüssel) (unsicher)");
     expect(text).toContain("Gestartet, aber nicht abgeschlossen");

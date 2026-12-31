@@ -1288,7 +1288,8 @@ describe("parallel Coding Workbench slots", () => {
       );
       const root = join(directory, "removed");
       const id = await seedManagedRemovalSelection(deps, root);
-      const secondary = deps.workbenchSelection?.(1);
+      // A Workbench that has not selected it yet: repeating an active selection starts no activation.
+      const secondary = deps.workbenchSelection?.(2);
       if (secondary === undefined) throw new Error("Missing fixture");
       const provisioning = deps.workspaceProvisioning;
       if (provisioning === undefined) throw new Error("Missing fixture");

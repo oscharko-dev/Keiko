@@ -6,6 +6,23 @@ export const ERROR_TEXT_EN_MESSAGES = {
   "chat.error.title.tooBroad": "Narrow the connected-source question",
   "chat.error.title.tooBroad.remediation":
     "Ask about a specific file, folder, symbol, identifier, or exact phrase. For broad questions over large project folders, narrow the Files scope first.",
+  "chat.error.modelChecking.title": "The model is still being checked",
+  "chat.error.attachmentsUnsaved.title": "Your attachments are not saved yet",
+  "chat.error.attachmentCleanup.title": "The image copy is removed later",
+  "chat.error.skillSelection.title": "The skill selection could not be updated",
+  "chat.error.clarification.message": "Keiko needs more context to search the connected sources.",
+  "chat.error.clarification.empty": "The connected source contains nothing that can be searched.",
+  "chat.error.clarification.unsearchable": "The connected source could not be searched.",
+  "chat.error.clarification.examples": "For example:",
+  "chat.error.clarification.title": "Keiko needs more context",
+  "chat.error.clarification.remediation":
+    "Name a specific file, an identifier, an error message, or an exact phrase.",
+  "chat.error.modelHeld.title": "Choose another model",
+  "chat.error.modelHeld.message": "The selected model can't answer right now.",
+  "chat.error.modelHeld.remediation": "Choose another model, or try this one again later.",
+  "chat.error.modelRemoved.title": "Choose another model",
+  "chat.error.modelRemoved.message": "The model chosen for this chat is no longer available.",
+  "chat.error.modelRemoved.remediation": "Choose another model to continue.",
   "chat.error.modelNotReady.title": "Model verification needed",
   "chat.error.modelNotReady.message":
     "A readiness check is missing, no longer valid, or failed for the selected model.",

@@ -36,6 +36,7 @@ import { SetupHint } from "../../SetupHint";
 import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
 import { ActionsMenu, type ActionsMenuItem } from "../shared/ActionsMenu";
 import { Button } from "../shared/Button";
+import { StatusLabel, type StatusTone } from "../shared/StatusLabel";
 import { requestGatewaySetup } from "../shared/gatewaySetupBus";
 import editorStyles from "./EditorSettingsPanel.module.css";
 import styles from "./ModelSettings.module.css";
@@ -422,21 +423,12 @@ function computeGatewayStatusDetail(
 
 // ─── Status: one glyph and one word per row, from the one severity mapping ───────────────────────
 
-type StatusTone = "ok" | "neutral" | "info" | "danger";
-
 interface RowStatus {
   readonly tone: StatusTone;
   readonly label: string;
 }
 
-const STATUS_GLYPH: Readonly<Record<StatusTone, (typeof Icons)[keyof typeof Icons]>> = {
-  ok: Icons.success,
-  neutral: Icons.info,
-  info: Icons.regenerate,
-  danger: Icons.error,
-};
-
-function StatusLabel({
+function RowStatusLabel({
   status,
   testId,
   innerTestId,
@@ -445,12 +437,15 @@ function StatusLabel({
   readonly testId?: string | undefined;
   readonly innerTestId?: string | undefined;
 }): ReactNode {
-  const Glyph = STATUS_GLYPH[status.tone];
   return (
-    <span className={styles.cmpModelStatus} data-tone={status.tone} data-testid={testId}>
-      <Glyph size={15} />
-      <span data-testid={innerTestId}>{status.label}</span>
-    </span>
+    <StatusLabel
+      tone={status.tone}
+      className={styles.cmpModelStatus}
+      testId={testId}
+      innerTestId={innerTestId}
+    >
+      {status.label}
+    </StatusLabel>
   );
 }
 
@@ -489,7 +484,7 @@ function chatModelStatus(
     return { tone: "ok", label: t("settings.models.statusActive") };
   }
   if (readiness?.status === "running") {
-    return { tone: "info", label: t("settings.models.statusChecking") };
+    return { tone: "busy", label: t("settings.models.statusChecking") };
   }
   return { tone: "neutral", label: t("settings.models.statusInactive") };
 }
@@ -667,7 +662,7 @@ function CheckDetails({
       <ul className={styles.cmpModelChecks} aria-label={t("settings.models.verifiedCapabilities")}>
         {report.probes.map((probe) => (
           <li key={probe.name}>
-            <StatusLabel status={probeOutcome(probe, t)} />
+            <RowStatusLabel status={probeOutcome(probe, t)} />
           </li>
         ))}
       </ul>
@@ -897,7 +892,7 @@ function RowFrame({
           </div>
           <div className={styles.cmpModelMeta}>{meta}</div>
         </div>
-        <StatusLabel status={status} testId={testId} innerTestId={innerTestId} />
+        <RowStatusLabel status={status} testId={testId} innerTestId={innerTestId} />
         {actions == null ? null : <div className={styles.cmpModelActions}>{actions}</div>}
       </div>
       {children}
@@ -1299,8 +1294,13 @@ function useRetryFocus(
   const sectionRef = useRef<HTMLElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
   const retried = useRef(false);
+  const started = useRef(false);
   useEffect(() => {
-    if (checking || !retried.current) return;
+    // Only the end of the retried check counts. A press can land before the effect of the failed
+    // read has run, and that late run must not use up the press.
+    if (checking) started.current = retried.current;
+    if (checking || !started.current) return;
+    started.current = false;
     retried.current = false;
     const { activeElement, body } = document;
     if (activeElement !== body && sectionRef.current?.contains(activeElement) !== true) return;
@@ -1456,6 +1456,22 @@ function ModelsSection(props: Omit<ModelsTabContentProps, "onRetry">): ReactNode
   );
 }
 
+// The server read no model record: its permissions let other accounts change it.
+function ModelMemoryHint({ config }: Pick<ModelsTabContentProps, "config">): ReactNode {
+  const t = useTranslate();
+  if (config?.modelMemoryRefused !== true) return null;
+  return (
+    <SetupHint
+      mark="model"
+      flush
+      title={t("settings.models.memoryRefused")}
+      body={t("settings.models.memoryRefusedBody")}
+      testId="models-memory-hint"
+      actions={[]}
+    />
+  );
+}
+
 function CredentialHint({ config }: Pick<ModelsTabContentProps, "config">): ReactNode {
   const t = useTranslate();
   const missing = config?.modelsMissingCredentials;
@@ -1512,6 +1528,7 @@ export function ModelsTabContent(props: ModelsTabContentProps): ReactNode {
     <div className={styles.cmpModelSettings}>
       {error}
       <CredentialHint config={props.config} />
+      <ModelMemoryHint config={props.config} />
       <ConnectionSection
         models={props.models}
         readiness={props.readiness}

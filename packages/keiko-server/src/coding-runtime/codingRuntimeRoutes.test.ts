@@ -75,6 +75,7 @@ import {
   handleGetCodingRuntimeRun,
   openCodingRuntimeSse,
 } from "./codingRuntimeRoutes.js";
+import { CodingRuntimeEventHub } from "./codingRuntimeEventHub.js";
 import { codingUndoUnavailable } from "./codingRuntimeRevert.js";
 import { productionOpenCodeToolProfile } from "../deps.js";
 
@@ -3236,6 +3237,30 @@ describe("coding runtime routes", () => {
         { extra: { surface: "coding-run-admission", phase: "released", releaseReason: "aborted" } },
       ]);
     });
+  });
+
+  it("resumes a live run after the tab closes and delivers its terminal state", async () => {
+    const hub = new CodingRuntimeEventHub({ maxSubscribers: 1 });
+    const runId = "run-1";
+    const status = { schemaVersion: "1", kind: "status", runId, state: "running" } as const;
+    const first = context("", { runId });
+    await openCodingRuntimeSse(first.res, first.req, hub, runId, undefined);
+    const started = hub.publish({ ...status, revision: 1 });
+    if (!started.ok) throw new Error(started.reason);
+    const closed = first.res as unknown as FakeResponse;
+    expect(closed.chunks.join("")).toContain(`id: ${started.event.cursor}`);
+    closed.destroy();
+
+    expect(hub.publish({ ...status, revision: 2 }).ok).toBe(true);
+    const next = context("", { runId });
+    await openCodingRuntimeSse(next.res, next.req, hub, runId, started.event.cursor);
+    const reopened = next.res as unknown as FakeResponse;
+    expect(reopened.chunks.join("")).toContain('"revision":2');
+    expect(reopened.chunks.join("")).not.toContain(`id: ${started.event.cursor}`);
+    expect(hub.publish({ ...status, state: "succeeded", revision: 3 }).ok).toBe(true);
+    expect(reopened.chunks.join("")).toContain('"state":"succeeded"');
+    expect(reopened.writableEnded).toBe(true);
+    expect(closed.chunks.join("")).not.toContain('"revision":2');
   });
 
   it("detaches the SSE subscriber exactly once when the response closes", () => {

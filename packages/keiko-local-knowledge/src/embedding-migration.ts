@@ -709,6 +709,53 @@ function rejectMismatchedShadow(
   return result.changes !== 0;
 }
 
+// What an earlier, paused move of this pod left behind is kept only where it belongs to the space the
+// pod moves onto now. Everything else would be published as a vector of a model that never made it.
+function dropForeignShadow(
+  db: Db,
+  capsuleId: KnowledgeCapsuleId,
+  identity: EmbeddingModelIdentity,
+): number {
+  const result = db
+    .prepare(
+      `DELETE FROM vectors_shadow WHERE capsule_id = :c AND (
+      embedding_model_provider <> :provider OR embedding_model_id <> :model
+      OR vector_dimensions <> :dimensions OR embedding_space_fingerprint IS NOT :space
+      OR vector_metric IS NOT :metric OR embedding_normalization IS NOT :normalization
+      OR embedding_instruction_version IS NOT :instruction
+      OR embedding_dimensions_param IS NOT :param
+      OR (:revision IS NOT NULL AND embedding_model_revision IS NOT :revision)
+    )`,
+    )
+    .run({
+      c: String(capsuleId),
+      provider: identity.provider,
+      model: identity.modelId,
+      dimensions: identity.vectorDimensions,
+      space: identity.embeddingSpaceFingerprint ?? null,
+      metric: identity.vectorMetric,
+      normalization: identity.normalization ?? null,
+      instruction: identity.instructionVersion ?? null,
+      param: identity.dimensionsParam ?? null,
+      revision: identity.modelRevision ?? null,
+    });
+  return Number(result.changes);
+}
+
+// Drops what belongs elsewhere and counts both sides for the run's evidence line.
+function takeOverShadow(
+  db: Db,
+  capsuleId: KnowledgeCapsuleId,
+  identity: EmbeddingModelIdentity,
+): CarriedShadow {
+  const discardedVectorCount = dropForeignShadow(db, capsuleId, identity);
+  const reusedVectorCount = countRows(db, COUNT_SHADOW_SQL, capsuleId);
+  return {
+    ...(reusedVectorCount === 0 ? {} : { reusedVectorCount }),
+    ...(discardedVectorCount === 0 ? {} : { discardedVectorCount }),
+  };
+}
+
 // Equal row counts can hide one missing chunk behind two vectors for a neighbour.
 // Remove all ambiguous copies so a retry embeds just the affected chunks. The
 // shadow's foreign keys check the source, document and chunk independently.
@@ -797,9 +844,17 @@ export function cutOverEmbeddingMigration(store: KnowledgeStore): EmbeddingMigra
   });
 }
 
-export type PodIndexReplacement =
-  | { readonly ok: true; readonly movedVectorCount: number }
-  | { readonly ok: false; readonly code: string };
+// What a paused earlier move left behind: taken over as it is, or dropped as another space's.
+interface CarriedShadow {
+  readonly reusedVectorCount?: number;
+  readonly discardedVectorCount?: number;
+}
+
+export type PodIndexReplacement = CarriedShadow &
+  (
+    | { readonly ok: true; readonly movedVectorCount: number }
+    | { readonly ok: false; readonly code: string }
+  );
 
 /** The search model of all pods is being changed: the pod moves with that change, not on its own. */
 export const SEARCH_MODEL_CHANGE_RUNNING_CODE = "SEARCH_MODEL_CHANGE_RUNNING";
@@ -897,14 +952,30 @@ function publishReplacement(
 // Moves ONE pod onto another search model outside a migration (a full re-index of a pod an earlier
 // change left behind). The replacement is built in the shadow table first and published with the new
 // identity in one transaction, so an interrupted run leaves the pod exactly as it was: old identity,
-// old index. The caller holds the pod for indexing meanwhile.
+// old index. A paused run keeps its finished shadow rows, so continuing sends only the passages that
+// are still missing. The caller holds the pod for indexing meanwhile.
 export async function replacePodIndexModel(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   replacement: PodModelReplacement,
-  options: Omit<ReembedPodIntoShadowOptions, "ownsShadow"> & {
-    readonly requireAllDocuments?: boolean;
-  },
+  options: ReplacePodIndexOptions,
+): Promise<PodIndexReplacement> {
+  const blocked = replacementBlocked(store, replacement.modelEpoch);
+  if (blocked !== undefined) return { ok: false, code: blocked };
+  const carried = takeOverShadow(store._internal.db, capsuleId, replacement.identity);
+  // Every ending states what was carried over: the discarded rows are gone for the next run.
+  return { ...(await replaceFromShadow(store, capsuleId, replacement, options)), ...carried };
+}
+
+type ReplacePodIndexOptions = Omit<ReembedPodIntoShadowOptions, "ownsShadow"> & {
+  readonly requireAllDocuments?: boolean;
+};
+
+async function replaceFromShadow(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  replacement: PodModelReplacement,
+  options: ReplacePodIndexOptions,
 ): Promise<PodIndexReplacement> {
   const ownsShadow = (): boolean => readEmbeddingMigrationTarget(store) === undefined;
   const dropShadow = (): void => {
@@ -913,9 +984,6 @@ export async function replacePodIndexModel(
       .prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c")
       .run({ c: String(capsuleId) });
   };
-  const blocked = replacementBlocked(store, replacement.modelEpoch);
-  if (blocked !== undefined) return { ok: false, code: blocked };
-  dropShadow();
   try {
     const refused: RefusedTexts = { documents: new Set(), inARow: 0 };
     const round = await embedAllStoredChunks(
@@ -935,7 +1003,7 @@ export async function replacePodIndexModel(
     }
     return publishReplacement(store, capsuleId, replacement, refused);
   } finally {
-    dropShadow();
+    if (options.signal?.aborted !== true) dropShadow();
   }
 }
 

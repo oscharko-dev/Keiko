@@ -256,14 +256,19 @@ function sanitizeCodingRoot(value: unknown): AppWindow["cfg"][string] {
   return isLocalAbsolutePath(text) ? text : undefined;
 }
 
-function sanitizeCodingRoots(value: unknown): AppWindow["cfg"][string] {
+function sanitizeCodingRoots(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const roots = value
     .slice(0, 16)
     .map(sanitizeCodingRoot)
     .filter((root): root is string => typeof root === "string");
-  // An empty list says that there is none; a list that lost an entry says nothing for certain.
-  return roots.length < value.length ? undefined : roots;
+  return roots.length === 0 && value.length > 0 ? undefined : roots;
+}
+
+// An alias binding is one identity. Its components must survive together.
+function sanitizeAliasBinding(value: unknown): string[] | undefined {
+  const roots = sanitizeCodingRoots(value);
+  return Array.isArray(value) && roots?.length === value.length ? roots : undefined;
 }
 
 // A restored branch keeps a git ref-name shape: no control character, space, `..`, leading `-`,
@@ -407,7 +412,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "governedGit:rootBinding": sanitizeCodingRepositoryBinding,
   "governedGit:repositoryClosed": sanitizeSetMarker,
   "coding:repositoryPath": sanitizeCodingRoot,
-  "coding:repositoryAliasBinding": sanitizeCodingRoots,
+  "coding:repositoryAliasBinding": sanitizeAliasBinding,
   "coding:repositoryPinned": sanitizeSetMarker,
   "coding:targetBranch": sanitizeCodingBranch,
   "coding:targetBranchRoot": sanitizeCodingRoot,
@@ -1049,6 +1054,21 @@ function persistableConfigKeys(type: WindowType): ReadonlySet<string> {
   ]);
 }
 
+// A missing root cannot establish that the window never left the person's own checkout.
+function dropUnprovenWorkPlaces(
+  type: WindowType,
+  cfg: Record<string, unknown>,
+  saved: AppWindow["cfg"],
+): void {
+  if (type !== "coding") return;
+  const lost = ["followedWorktreeRoots", "openWorkRoots", "localWorkRoots"].some((key) => {
+    const original = cfg[key];
+    const roots = saved[key];
+    return Array.isArray(original) && (!Array.isArray(roots) || roots.length !== original.length);
+  });
+  if (lost) delete saved["workPlacesRecorded"];
+}
+
 function sanitizeCfgForPersistence(type: WindowType, cfg: unknown): AppWindow["cfg"] {
   if (!isRecord(cfg)) return {};
   const persistence = WIN_META[type].persistence;
@@ -1065,6 +1085,7 @@ function sanitizeCfgForPersistence(type: WindowType, cfg: unknown): AppWindow["c
     if (out["projectPathPrivacy"] === "omit") delete out["projectPath"];
     dropPlaceholderProjectPath(cfg, out);
   }
+  dropUnprovenWorkPlaces(type, cfg, out);
   blockInvalidChatCreationModel(type, cfg, out);
   return out;
 }

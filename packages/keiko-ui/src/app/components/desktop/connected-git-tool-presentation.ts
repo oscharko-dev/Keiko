@@ -194,6 +194,7 @@ const REASON_GROUPS = {
     "remote-unreachable",
     "network-failure",
   ],
+  "chat.git.reason.noAnswer": ["no-answer"],
   "chat.git.reason.timedOut": ["timeout", "timed-out"],
   "chat.git.reason.checkoutTimedOut": ["checkout-timed-out"],
   "chat.git.reason.changedSinceReview": [

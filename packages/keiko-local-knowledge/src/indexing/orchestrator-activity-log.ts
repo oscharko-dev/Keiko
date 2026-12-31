@@ -263,7 +263,7 @@ const DOCUMENT_RESUME_DECIDED_OPERATION = defineActivityLogOperation({
 });
 
 // A full re-index moved the pod onto another search model. "reembedded": the new index was complete
-// before the old one went; "index-dropped": the stored text was unreadable, so the pod has no index
+// before the old one went; "not-published": the previous index stayed; "index-dropped": the stored text was unreadable, so the pod has no index
 // until this run has extracted its documents again.
 const POD_MODEL_REPLACED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -278,9 +278,11 @@ const POD_MODEL_REPLACED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["reembedded", "index-dropped"],
+      values: ["reembedded", "index-dropped", "not-published"],
     },
     movedVectorCount: { type: "integer", dataClass: "count", required: true },
+    reusedVectorCount: { type: "integer", dataClass: "count", required: true },
+    discardedVectorCount: { type: "integer", dataClass: "count", required: true },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -899,8 +901,10 @@ export type IndexingActivity =
   | {
       readonly op: "indexing.pod.model-replaced";
       readonly context: IndexingLogContext;
-      readonly outcome: "reembedded" | "index-dropped";
+      readonly outcome: "reembedded" | "index-dropped" | "not-published";
       readonly movedVectorCount: number;
+      readonly reusedVectorCount: number;
+      readonly discardedVectorCount: number;
     }
   | {
       readonly op: "indexing.pod.state-settled";
@@ -1333,6 +1337,8 @@ function emitPodActivity(sink: KnowledgeLogSink | undefined, event: IndexingActi
       ...contextFields(event.context),
       outcome: event.outcome,
       movedVectorCount: event.movedVectorCount,
+      reusedVectorCount: event.reusedVectorCount,
+      discardedVectorCount: event.discardedVectorCount,
     }),
   );
   return true;

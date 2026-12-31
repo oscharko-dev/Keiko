@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { axe } from "jest-axe";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import {
   VoiceDictationButton,
   VoiceDictationPreview,
@@ -338,10 +339,10 @@ describe("VoiceDictationPreview", () => {
     ["permission-denied", /Microphone access was denied/u],
     ["no-microphone", /No microphone was found/u],
     ["unsupported", /does not support microphone dictation/u],
-    ["unavailable", /not available right now/u],
+    ["unavailable", /Speech recognition is unavailable.*Type your message/u],
     ["negotiation-failed", /could not connect/u],
     ["connection-failed", /connection was interrupted/u],
-    ["transcribe-failed", /could not be completed.*type your message/u],
+    ["transcribe-failed", /Transcription failed.*type it/u],
     ["capture-failed", /Check your microphone.*access/u],
   ] as const)("renders a scoped headline for the %s error reason", (reason, pattern) => {
     render(
@@ -512,6 +513,27 @@ describe("VoiceDictationPreviewFromController", () => {
     );
     expect(screen.getByRole("alert")).toHaveTextContent(/Check your microphone.*access/u);
     expect(screen.getByRole("alert")).not.toHaveTextContent("private");
+  });
+
+  it.each([
+    ["capture-failed", "Recording failed. Check", "Aufnahme ist fehlgeschlagen. Prüfe"],
+    ["unavailable", "Speech recognition is unavailable.", "Spracherkennung ist nicht verfügbar."],
+    ["transcribe-failed", "Transcription failed.", "Transkription ist fehlgeschlagen."],
+  ] as const)("names %s in both composer languages", async (reason, en, de) => {
+    const status = <VoiceDictationComposerStatus error={{ reason, message: "private detail" }} />;
+    const view = render(status);
+    expect(screen.getByRole("alert")).toHaveTextContent(en);
+    await loadLocaleMessages("de");
+    const previous = localStorage.getItem(I18N_STORAGE_KEY);
+    localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      view.rerender(<I18nProvider>{status}</I18nProvider>);
+      expect(screen.getByRole("alert")).toHaveTextContent(de);
+      expect(screen.getByRole("alert")).not.toHaveTextContent("private detail");
+    } finally {
+      if (previous === null) localStorage.removeItem(I18N_STORAGE_KEY);
+      else localStorage.setItem(I18N_STORAGE_KEY, previous);
+    }
   });
 
   it("keeps failure recovery on the microphone without additional actions", async () => {

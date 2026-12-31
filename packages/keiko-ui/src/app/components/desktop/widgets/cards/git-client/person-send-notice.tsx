@@ -94,6 +94,7 @@ const PUSH_REJECTIONS: Readonly<Record<string, PersonSendReason>> = {
   "non-fast-forward": "server-ahead",
   "fetch-first": "server-ahead",
   "remote-unavailable": "server-unreachable",
+  "no-answer": "no-answer",
   "destination-changed": "changed",
 };
 

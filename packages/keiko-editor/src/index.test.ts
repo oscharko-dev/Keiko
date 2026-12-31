@@ -57,6 +57,7 @@ describe("@oscharko-dev/keiko-editor public API", () => {
       // commands (#1191 + #1192).
       "EDITOR_COMMANDS",
       "KEIKO_EDITOR_PACKAGE",
+      "EDITOR_STATUS_TEXT",
       "SUPPORTED_EDITOR_LANGUAGES",
       "availableCommands",
       "comparePositions",

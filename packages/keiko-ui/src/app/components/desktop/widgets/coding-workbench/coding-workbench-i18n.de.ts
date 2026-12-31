@@ -29,7 +29,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.attach.rejected.no-text":
     "Diese Datei enthält keinen lesbaren Text (etwa ein Scan oder ein Bild). Hänge das Bild als Bild an ein Modell an, das Bilder annimmt.",
   "codingWorkbench.attach.rejected.protected":
-    "Diese Datei ist passwortgeschützt. Entferne den Schutz und hänge sie erneut an.",
+    "Diese Datei ist geschützt (Passwort oder Zertifikat) oder in einem alten Office-Format gespeichert. Speichere sie ohne Schutz oder in einem aktuellen Format und hänge sie erneut an.",
   "codingWorkbench.attach.rejected.run-budget":
     "Die Dateien ergeben zusammen mehr als 1 MiB für diese Aufgabe. Entferne eine Datei oder hänge eine kleinere an.",
   "codingWorkbench.attach.rejected.too-many":
@@ -53,15 +53,20 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.paused": "{label} · pausiert",
   "codingWorkbench.schedules.done": "{label} · erledigt",
   "codingWorkbench.schedules.removed": "{label} · durch das Laufzeit-Update entfernt",
-  "codingWorkbench.schedules.hold.run-active": "Wartet, bis die Aufgabe wieder frei ist.",
+  "codingWorkbench.schedules.hold.run-active": "Wartet, bis ein Start möglich ist.",
   "codingWorkbench.schedules.hold.workspace-inactive": "Wartet auf den Workspace dieser Aufgabe.",
   "codingWorkbench.schedules.hold.retrying": "Keiko versucht es gleich erneut.",
+  "codingWorkbench.schedules.hold.new-message":
+    "Wartet auf deine nächste Nachricht in dieser Aufgabe.",
   "codingWorkbench.schedules.hold.unprotected-choice":
     "Wartet auf die Sandbox. Starte einen Lauf und entscheide, ob Keiko ohne sie fortfahren darf.",
-  "codingWorkbench.schedules.wait.run-active": "{label} · fällig, wartet auf den laufenden Lauf",
+  "codingWorkbench.schedules.wait.run-active":
+    "{label} · fällig, wartet, bis ein Start möglich ist",
   "codingWorkbench.schedules.wait.workspace-inactive":
     "{label} · fällig, wartet auf den Workspace dieser Aufgabe",
   "codingWorkbench.schedules.wait.retrying": "{label} · fällig, versucht es gleich erneut",
+  "codingWorkbench.schedules.wait.new-message":
+    "{label} · fällig, wartet auf deine nächste Nachricht in dieser Aufgabe",
   "codingWorkbench.schedules.wait.unprotected-choice":
     "{label} · fällig, wartet auf die Sandbox. Starte einen Lauf, dann fragt Keiko, ob es ohne sie weitergehen soll.",
   "codingWorkbench.schedules.pause": "Pausieren",
@@ -80,6 +85,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.taskMenu": "Aufgabenaktionen",
   "codingWorkbench.attention": "Eine Workbench braucht deine Aufmerksamkeit",
   "codingWorkbench.find.label": "Im Gespräch suchen",
+  "codingWorkbench.menuReason.schedules":
+    "Verfügbar, sobald eine Aufgabe mit ihrem Verlauf geladen ist.",
+  "codingWorkbench.menuReason.inbox":
+    "Nur während eine Aufgabe läuft und neue Nachrichten annimmt.",
+  "codingWorkbench.menuReason.technical": "Noch keine technischen Ereignisse.",
+  "codingWorkbench.menuReason.find": "Wähle zuerst ein Repository.",
+  "codingWorkbench.menuReason.busy":
+    "Verfügbar, sobald der aktuelle Lauf oder die Aktion beendet ist.",
+  "codingWorkbench.menuReason.forkOpen": "Deine nächste Nachricht startet bereits eine Abzweigung.",
   "codingWorkbench.find.close": "Gesprächssuche schließen",
   "codingWorkbench.find.scope":
     "Durchsucht geladene Nachrichten. Lade frühere Nachrichten, um weiter zurück zu suchen.",
@@ -373,20 +387,20 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.importedNotice":
     "„{title}“ wurde aus einer Datei importiert. Deine nächste Nachricht setzt sie als neue Aufgabe fort, die diesen Verlauf behält und „{title}“ nicht verändert.",
   "codingWorkbench.history.finish": "Aufgabe abschließen",
-  "codingWorkbench.history.fork": "Aufgabe verzweigen",
+  "codingWorkbench.history.fork": "Aufgabe abzweigen",
   "codingWorkbench.history.showEarlier": "Frühere Nachrichten anzeigen ({count} ausgeblendet)",
   "codingWorkbench.history.loadEarlier": "Frühere Nachrichten laden",
   "codingWorkbench.history.earlierFailed":
     "Frühere Nachrichten konnten nicht geladen werden. Erneut versuchen.",
-  "codingWorkbench.history.forkFrom": "Ab hier verzweigen",
+  "codingWorkbench.history.forkFrom": "Ab hier abzweigen",
   "codingWorkbench.history.forkNotice":
-    "Deine nächste Nachricht startet eine neue Aufgabe, die von „{title}“ abzweigt. Die neue Aufgabe behält diesen Verlauf bis zum Verzweigungspunkt und verändert „{title}“ nicht.",
+    "Deine nächste Nachricht startet eine neue Aufgabe, die von „{title}“ abzweigt. Die neue Aufgabe behält diesen Verlauf bis zum Abzweigungspunkt und verändert „{title}“ nicht.",
   "codingWorkbench.history.forkNoticeBefore":
     "Deine nächste Nachricht startet eine neue Aufgabe, die von „{title}“ abzweigt, direkt vor der gewählten Nachricht. Die neue Aufgabe behält den Verlauf bis dahin und verändert „{title}“ nicht.",
   "codingWorkbench.history.forkNoticeWorkspace":
     "Deine nächste Nachricht startet eine neue Aufgabe im Arbeitsbereich „{workspace}“, fortgesetzt aus „{title}“. Die neue Aufgabe behält diesen Verlauf und verändert „{title}“ nicht.",
   "codingWorkbench.history.continueIn": "In „{workspace}“ fortsetzen",
-  "codingWorkbench.history.forkCancel": "Verzweigung abbrechen",
+  "codingWorkbench.history.forkCancel": "Abzweigung abbrechen",
   "codingWorkbench.history.location": "Speicherort des Aufgaben-Arbeitsbereichs",
   "codingWorkbench.history.transcript": "Bisheriger Verlauf",
   "codingWorkbench.history.truncated":
@@ -688,7 +702,16 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.task.starting": "Wird gestartet…",
   "codingWorkbench.task.deferred": "Startet, sobald die Prüfungen abgeschlossen sind",
   "codingWorkbench.task.cancelStart": "Start abbrechen",
-  "codingWorkbench.task.startCancelled": "Start abgebrochen",
+  "codingWorkbench.task.startCancelled.by-person": "Start abgebrochen",
+  "codingWorkbench.task.startCancelled.draft-changed":
+    "Start abgebrochen: Der Aufgabentext hat sich geändert. Starte noch einmal.",
+  "codingWorkbench.task.startCancelled.selection-changed":
+    "Start abgebrochen: Der Modus oder eine andere Auswahl für diesen Lauf hat sich geändert. Prüfe das und starte noch einmal.",
+  "codingWorkbench.task.startCancelled.workspace-changed":
+    "Start abgebrochen: Ordner, Zweig, Modell oder Denkstufe haben sich geändert. Starte noch einmal.",
+  "codingWorkbench.task.startCancelled.blocked":
+    "Start abgebrochen: Ein Start ist noch nicht möglich.",
+  "codingWorkbench.task.startCancelled.window-closed": "Start abgebrochen",
   "codingWorkbench.task.start": "Coding-Lauf starten",
   "codingWorkbench.composer.pause": "Lauf pausieren",
   "codingWorkbench.composer.taskBranchMoved":
@@ -699,7 +722,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.taskBranchConfirmFailed":
     "Der Branch konnte nicht bestätigt werden. Aktualisiere den Checkout und versuche es erneut.",
   "codingWorkbench.composer.taskBranchActiveSchedules":
-    "Pausiere die aktiven Zeitpläne dieser Aufgabe, bevor du auf einem anderen Branch fortfährst.",
+    "Pausiere die aktiven geplanten Fortsetzungen dieser Aufgabe, bevor du auf einem anderen Branch fortfährst.",
   "codingWorkbench.composer.resume": "Lauf fortsetzen",
   "codingWorkbench.composer.send": "Rückfrage senden",
   "codingWorkbench.composer.sendNow": "Jetzt senden",
@@ -790,6 +813,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Ein Primär-Agent, den dieses Repository definiert; er arbeitet im gewählten Modus.",
   "codingWorkbench.composer.enterIgnored":
     "Die Frage, die du gerade beantwortet hast, ist nicht mehr offen. Enter hat hier deshalb nichts ausgelöst. Klicke in dieses Feld oder verlasse es und komm zurück, dann wirkt Enter wieder.",
+  "codingWorkbench.composer.draft": "Entwurf",
+  "codingWorkbench.composer.draftClear": "Leeren",
+  "codingWorkbench.composer.draftCleared": "Entwurf geleert",
+  "codingWorkbench.composer.draftUndo": "Rückgängig",
   "codingWorkbench.composer.help":
     "Pausiere den Lauf, um die Rückfrage zu senden. Für diesen Lauf ist keine Warteschlange verfügbar.",
   "codingWorkbench.composer.taskSeedWaiting":
@@ -879,6 +906,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Das Ablehnen der Frage wurde nicht angenommen ({code}). Die Frage ist weiterhin offen — versuche es erneut.",
   "codingWorkbench.questions.retry": "Erneut prüfen",
   "codingWorkbench.questions.requestTitle": "Die Laufzeit benötigt deine Eingabe",
+  "codingWorkbench.changes.linesMayHaveChanged":
+    "Diese Zeilen können sich geändert haben, seit du sie ausgewählt hast. Prüfe sie, bevor du sie zum Entwurf hinzufügst.",
+  "codingWorkbench.changes.linesChecked": "Zeilen geprüft",
   "codingWorkbench.questions.closeUnsent":
     "Diese Workbench schließen und deine noch nicht gesendeten Antworten verwerfen?",
   "codingWorkbench.questions.required": "Beantworte jede Frage vor dem Senden.",
@@ -1493,7 +1523,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.policyReason.approval-proof-stale": "Freigabenachweis veraltet",
   "codingWorkbench.approval.policyReason.approval-proof-accepted": "Freigabenachweis akzeptiert",
   "codingWorkbench.approval.policyReason.operator-denied": "Vom Operator abgelehnt",
-  "codingWorkbench.approval.policyReason.operator-stopped": "Vom Operator gestoppt",
+  "codingWorkbench.approval.policyReason.operator-stopped": "Vom Operator angehalten",
   "codingWorkbench.approval.policyReason.redacted-failure": "Fehler (Details redigiert)",
   "codingWorkbench.approval.connectorScope.source-control.read": "Quellcodeverwaltung (lesen)",
   "codingWorkbench.approval.connectorScope.source-control.write": "Quellcodeverwaltung (schreiben)",
@@ -1713,6 +1743,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.commit.binding": "Exakte Commit-Bindung",
   "codingWorkbench.approval.commit.proposal": "Vorschlag",
   "codingWorkbench.approval.commit.checks": "Bestandene Prüfungen für diesen vorgemerkten Stand",
+  "codingWorkbench.commitResult.checks": "Bestandene Prüfungen für den Stand dieses Commits",
   "codingWorkbench.approval.commit.verification": "Verifizierungsnachweis",
   "codingWorkbench.approval.commit.base": "Basis-Commit",
   "codingWorkbench.approval.commit.parent": "Übergeordneter Commit",
@@ -1951,7 +1982,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Deine Antwort kam nicht bei Keiko an. Bitte antworte noch einmal.",
   "codingWorkbench.unprotectedChoice.late.title": "Eine Projektprüfung war schon gestartet",
   "codingWorkbench.unprotectedChoice.late.body":
-    "Ein anderes Fenster hat sie vor deiner Antwort erlaubt, dein Nein hat sie nicht gestoppt. Sie startete mit den Datei- und Netzwerkrechten deines Kontos. Weitere Projektprüfungen dieses Laufs starten nicht ohne Windows-Sandbox.",
+    "Ein anderes Fenster hat sie vor deiner Antwort erlaubt, dein Nein hat sie nicht aufgehalten. Sie startete mit den Datei- und Netzwerkrechten deines Kontos. Weitere Projektprüfungen dieses Laufs starten nicht ohne Windows-Sandbox.",
   "codingWorkbench.unprotectedChoice.lostNo.title": "Dein Nein kam nicht bei Keiko an",
   "codingWorkbench.unprotectedChoice.lostNo.body":
     "Hat ein anderes Fenster es erlaubt, laufen Projektprüfungen dieses Laufs ohne Windows-Sandbox und mit den Datei- und Netzwerkrechten deines Kontos. Sende dein Nein noch einmal, damit keine weitere startet.",
@@ -2057,7 +2088,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.projectAgents.limit":
     "In diesem Lauf nicht angeboten: {names}. Ein Lauf übernimmt nur eine begrenzte Anzahl und Größe von Projekt-Agenten. Entferne die, die du nicht brauchst.",
   "codingWorkbench.projectAgents.unreadable":
-    "In diesem Lauf nicht angeboten: {names}. Keiko konnte die Definition des Agenten nicht lesen. Prüfe seine Einstellungen im Projekt und starte dann eine neue Aufgabe.",
+    "In diesem Lauf nicht angeboten: {names}. Keiko konnte die Definition des Agenten oder die OpenCode-Konfiguration des Projekts (opencode.json oder opencode.jsonc) nicht lesen. Prüfe sie im Projekt und starte dann eine neue Aufgabe.",
   "codingWorkbench.agentModels.replaced":
     "Diese Agenten laufen mit einem anderen Modell, weil Keiko kein aktives Coding-Modell mit dem gewünschten Namen hat: {agents}. Aktiviere das Modell in den Einstellungen oder gib dem Agenten eines, das Keiko hat, und starte dann eine neue Aufgabe.",
   "codingWorkbench.agentModels.item": "{agent} (gewünscht: {wanted}, benutzt: {used})",
@@ -2126,7 +2157,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.output-exhausted-repeated":
     "Der Lauf wurde beendet, weil das Modell sein gesamtes Ausgabebudget erneut verbraucht hat, ohne ein Werkzeug aufzurufen oder zu antworten – auch nach einem Reparaturversuch. Meist verbraucht das Modell dieses Budget mit Reasoning. Lass das Gateway ein größeres max_output_tokens für dieses Modell melden oder wähle ein Modell mit geringerem Reasoning-Anteil, und starte die Aufgabe dann erneut; deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich.",
   "codingWorkbench.event.stopped":
-    "Dieser Lauf wurde gestoppt. Nichts ist fehlgeschlagen, und deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich.",
+    "Dieser Lauf wurde angehalten. Nichts ist fehlgeschlagen, und deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich.",
   "codingWorkbench.event.failure.provider-unavailable":
     "Das Modell war nicht erreichbar, auch nach mehreren Versuchen. Prüfe, ob das Modell-Gateway läuft, und starte die Aufgabe dann erneut. Deine Änderungen bleiben erhalten. Deine Administration kann die Wartezeit mit der Gateway-Einstellung codingOutageWindowMs verlängern.",
   "codingWorkbench.event.failure.model-turn-failed":
@@ -2459,7 +2490,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.outcomeLabel.denied": "Abgelehnt",
   "codingWorkbench.outcomeLabel.unavailable": "Nicht verfügbar",
   "codingWorkbench.outcomeLabel.limit-reached": "Limit erreicht",
-  "codingWorkbench.outcomeLabel.stopped": "Gestoppt",
+  "codingWorkbench.outcomeLabel.stopped": "Angehalten",
   "codingWorkbench.research.chipLabel": "Internet · Nur Recherche",
   "codingWorkbench.research.facts": "Fakten zur Recherche-Berechtigung",
   "codingWorkbench.research.scope": "Geltungsbereich",
@@ -2584,7 +2615,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.hold.action-finishing":
     "Die vorige Aufgabe ist beendet, aber eine ihrer Aktionen läuft in diesem Ordner noch aus. Der Ordner wird von selbst frei. Versuche es gleich noch einmal oder wähle einen anderen Branch oder Worktree ({code}).",
   "codingWorkbench.hold.run-executing":
-    "Ein Coding-Lauf ist noch aktiv. Warte, bis er endet, oder stoppe ihn ({code}).",
+    "Ein Coding-Lauf ist noch aktiv. Warte, bis er endet, oder halte ihn an ({code}).",
   "codingWorkbench.hold.run-starting": "Ein Coding-Lauf startet. Warte auf seinen Status ({code}).",
   "codingWorkbench.hold.task-held-elsewhere":
     "Diese Aufgabe wird anderweitig verwendet. Versuche es später erneut ({code}).",

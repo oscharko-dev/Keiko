@@ -3510,7 +3510,23 @@ async function repositoryItemsOfRun(
   readonly leftOut: readonly CodingWorkbenchRefusedProjectAgent[];
 }> {
   const items = await admitRepositoryItems(input, request, runRoot);
-  if (items !== undefined) return { items, leftOut: noticeableAgents(items.refusedAgents) };
+  if (items !== undefined) {
+    const commands = (items.unsupportedCommands ?? []).slice(
+      0,
+      CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS,
+    );
+    return {
+      items,
+      leftOut: [
+        ...noticeableAgents(items.refusedAgents),
+        ...commands.map((name) => ({
+          name,
+          kind: "command" as const,
+          reason: "unsupported" as const,
+        })),
+      ],
+    };
+  }
   return { items, leftOut: await unsupportedItems(input, request) };
 }
 
@@ -4342,6 +4358,7 @@ function announceRefusedAgentModels(
 const NOTICE_REASONS: Readonly<
   Partial<Record<RepositoryItemRefusalReason, CodingWorkbenchRefusedProjectAgent["reason"]>>
 > = {
+  "items-unsupported": "unsupported",
   "restriction-unrepresentable": "restriction",
   "reserved-name": "reserved-name",
   "invalid-name": "invalid-name",
