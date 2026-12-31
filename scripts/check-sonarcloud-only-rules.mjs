@@ -32,7 +32,17 @@ export function changedLines(diff) {
 }
 
 export function judge(base, head, git) {
-  const diff = git("-c", "core.quotePath=false", "diff", "-U0", "-M", `${base}..${head}`, "--");
+  const diff = git(
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "-U0",
+    "-M",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    `${base}..${head}`,
+    "--",
+  );
   return [...changedLines(diff)]
     .filter(([path]) => /\.(?:ps1|psm1|[cm]?[jt]sx?)$/iu.test(path) && !TESTS.test(path))
     .flatMap(([path, changed]) =>
