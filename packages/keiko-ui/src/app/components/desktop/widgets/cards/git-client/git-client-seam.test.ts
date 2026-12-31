@@ -243,6 +243,10 @@ describe("formatGitError", () => {
 // ─── useGitActions — seqRef stale-guard ───────────────────────────────────────
 
 describe("useGitActions", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   it("ends a retried preview once: failed, or replaced by a newer preview or a reset", async () => {
     const commitPreview = vi
       .fn<GitClientSeam["commitPreview"]>()
@@ -268,10 +272,6 @@ describe("useGitActions", () => {
     expect(replaced.superseded).toHaveBeenCalledOnce();
     expect(dropped.superseded).toHaveBeenCalledOnce();
     for (const each of [failed, replaced, dropped]) expect(each.recovered).not.toHaveBeenCalled();
-  });
-
-  beforeEach(() => {
-    vi.clearAllMocks();
   });
 
   function makeSeamClient(overrides: Partial<GitClientSeam> = {}): GitClientSeam {

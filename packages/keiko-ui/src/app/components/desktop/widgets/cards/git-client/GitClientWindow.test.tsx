@@ -4875,7 +4875,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       });
       render(<GitClientWindow projectId={REPO_A.path} client={client} />);
       await waitFor(() => expect(client[read]).toHaveBeenCalled());
-      const signal = vi.mocked(client[read]).mock.calls[0]?.[1]?.signal;
+      const signal = vi.mocked(client[read]).mock.calls.at(-1)?.[1]?.signal;
 
       projects = [];
       act(() => {
