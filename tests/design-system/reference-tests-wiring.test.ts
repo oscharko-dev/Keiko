@@ -78,3 +78,24 @@ describe("design reference tests run in CI", () => {
     },
   );
 });
+
+// The site proofs (contrast, reflow, keyboard, publication) are node:test files that launch
+// Chromium, so vitest never collects them either. The Chromium smoke lane is their command.
+describe("public site tests run in CI", () => {
+  const scripts = manifest.scripts;
+
+  it("hands every site test file to node:test", () => {
+    const present = readdirSync(resolve(root, "site"), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(entry.name))
+      .map((entry) => relative(root, resolve(entry.parentPath, entry.name)).replaceAll("\\", "/"));
+    expect(present.length).toBeGreaterThan(0);
+    expect(scripts["test:site"]).toBe('node --test --test-concurrency=1 "site/**/*.test.ts"');
+    expect(present.every((path) => path.endsWith(".test.ts"))).toBe(true);
+  });
+
+  it("runs them in the Chromium smoke lane before Playwright", () => {
+    const commands = scripts["test:e2e:smoke"]?.split(" && ") ?? [];
+    expect(commands).toContain("npm run test:site");
+    expect(commands.at(-1)).toMatch(/^playwright test /u);
+  });
+});
