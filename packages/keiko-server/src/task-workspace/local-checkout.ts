@@ -19,6 +19,8 @@ import {
   readProductionWorkspaceHead,
   type ProductionWorkspaceGitState,
 } from "../coding-runtime/productionWorkspaceHeadReader.js";
+import { releaseAbandonedLocksBefore } from "../gitDelivery/abandonedGitLocks.js";
+import { processServerLogSink } from "../process-log-sink.js";
 import type { ActiveWorkspacePointerStore } from "./active-store.js";
 import { buildBinding } from "./binding.js";
 import {
@@ -184,6 +186,7 @@ function gitSwitch(
     target,
   ]);
   options.beforeSpawn?.();
+  releaseAbandonedLocksBefore("branch-selection", root, processServerLogSink(), undefined);
   execFileSync(executable, args, { env, timeout: 0, stdio: "ignore", windowsHide: true });
 }
 

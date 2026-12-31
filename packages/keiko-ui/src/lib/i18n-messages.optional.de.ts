@@ -8072,6 +8072,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Commit wurde aufgezeichnet, obwohl Git einen späten Fehler gemeldet hat. Prüfe den Repository-Zustand, bevor du erneut committest.",
   "gitClientWindow.ui.repositoryBusy":
     "Ein anderer Git-Vorgang hat dieses Repository gerade gesperrt oder verändert, zum Beispiel in einer anderen Workbench. Es wurde nichts geändert. Warte, bis er fertig ist, und versuche es dann erneut.",
+  "gitClientWindow.ui.leftoverLock":
+    "Wenn die Meldung bleibt und kein Git mehr läuft, hat ein abgestürztes Git seine Sperre liegen lassen. Lösche dann die Datei index.lock im Ordner .git des Repositorys und versuche es erneut.",
   "gitClientWindow.ui.commitSigningRecovery":
     "Git konnte diesen Commit nicht signieren. Prüfe den Signaturschlüssel (user.signingKey) und das Signaturformat (gpg.format) des Repositorys. Stelle sicher, dass Keiko das Signaturprogramm ausführen kann (gpg für OpenPGP oder ssh-keygen für SSH). Klicke danach erneut auf Commit.",
   "figmaJson.ui.qiSource": "QI-Quelle",

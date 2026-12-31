@@ -231,15 +231,22 @@ function localRepositoryAction(
 // #4444: the existing closed failure code identifies the recovery; never infer it from stderr. A
 // local `conflict` is another Git operation on this repository (a held lock, a moved head or index),
 // said in words because with parallel Workbenches it is an ordinary moment (owner decision
-// 2026-12-12).
-function failureRecovery(outcome: GitMutationOutcome): "signing" | "busy" | null {
+// 2026-12-12). A crash can leave such a lock behind for good, and Keiko releases only its own, so
+// `locked` also says how the person ends it.
+function failureRecovery(outcome: GitMutationOutcome): "signing" | "busy" | "locked" | null {
   if (outcome.status === "blocked" && outcome.blockReason === "checkout-busy") return "busy";
   if (outcome.status !== "recovery-required" && outcome.status !== "failed") return null;
   if (outcome.actionKind === "commit" && outcome.executionErrorCode === "signature-failed")
     return "signing";
   const local = localRepositoryAction(outcome.actionKind) !== undefined;
-  return local && outcome.executionErrorCode === "conflict" ? "busy" : null;
+  return local && outcome.executionErrorCode === "conflict" ? "locked" : null;
 }
+
+const RECOVERY_TEXTS = {
+  signing: ["gitClientWindow.ui.commitSigningRecovery"],
+  busy: ["gitClientWindow.ui.repositoryBusy"],
+  locked: ["gitClientWindow.ui.repositoryBusy", "gitClientWindow.ui.leftoverLock"],
+} as const;
 
 /** Every typed reason, finding, approver and violation behind an outcome, each as one line. */
 function outcomeCodes(
@@ -313,8 +320,7 @@ export function MutationOutcome({
           ? outcome.actionKind
           : tUi(`gitClientWindow.outcome.action.${action}`)}
         : {status}
-        {recovery === "signing" ? ` ${tUi("gitClientWindow.ui.commitSigningRecovery")}` : null}
-        {recovery === "busy" ? ` ${tUi("gitClientWindow.ui.repositoryBusy")}` : null}
+        {recovery === null ? null : RECOVERY_TEXTS[recovery].map((key) => ` ${tUi(key)}`)}
         {outcome.executionNote === "recorded-despite-late-error"
           ? ` ${tUi("gitClientWindow.ui.commitLateError")}`
           : null}

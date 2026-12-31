@@ -63,6 +63,7 @@ vi.mock("@oscharko-dev/keiko-workspace/internal/git-index", async (importOrigina
   };
 });
 
+import { leaveAbandonedGitLock } from "@oscharko-dev/keiko-workspace/testing";
 import {
   AT_HEAD,
   type GovernedIndexRecord,
@@ -194,6 +195,18 @@ describe("turn index restore", () => {
     expect(git(root, "ls-files", "new.txt")).toBe("");
   });
 
+  it("unstages although a crashed Keiko left its lock on the index", async () => {
+    const root = repository();
+    const record = await turn(root, () => {
+      writeFileSync(join(root, "a.txt"), "a changed\n");
+      git(root, "add", "a.txt");
+    });
+    leaveAbandonedGitLock(join(root, ".git", "index.lock"));
+    await expect(restoreTurnIndex(root, record, governedOf(record))).resolves.toMatchObject({
+      outcome: "restored",
+    });
+  });
+
   it("keeps the staging a person made before the turn and restores a path the turn re-staged", async () => {
     const root = repository();
     writeFileSync(join(root, "p.txt"), "person staged\n");
@@ -319,7 +332,10 @@ describe("turn index restore", () => {
 
   it("reports a person's commit after the turn only when the turn staged something", async () => {
     const root = repository();
-    const quiet = await turn(root, () => writeFileSync(join(root, "a.txt"), "a changed\n"), []);
+    const change = (): void => {
+      writeFileSync(join(root, "a.txt"), "a changed\n");
+    };
+    const quiet = await turn(root, change, []);
     const staging = await turn(root, () => git(root, "add", "a.txt"), ["a.txt"]);
     git(root, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "person's commit");
 

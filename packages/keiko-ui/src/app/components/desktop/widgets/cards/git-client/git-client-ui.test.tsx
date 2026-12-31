@@ -47,6 +47,22 @@ describe("Git mutation outcome", () => {
     expect(screen.getByTestId("git-outcome-headline")).toHaveRole("alert");
   });
 
+  it("says how to end a lock a crashed Git left, only where a lock can be the reason", async () => {
+    const locked = outcome({ status: "recovery-required", executionErrorCode: "conflict" });
+    show(locked);
+    expect(screen.getByTestId("git-outcome-headline")).toHaveTextContent(
+      /Wait until it has finished.*no Git is running any more.*delete the file index\.lock/u,
+    );
+    cleanup();
+    show(outcome({ status: "blocked", blockReason: "checkout-busy" }));
+    expect(screen.getByTestId("git-outcome-headline")).not.toHaveTextContent("index.lock");
+
+    cleanup();
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    show(locked);
+    expect(await screen.findByText(/Lösche dann die Datei index\.lock/u)).toBeInTheDocument();
+  });
+
   it("announces an approval requirement politely", () => {
     show(outcome({ status: "approval-required" }));
     expect(screen.getByTestId("git-outcome-headline")).toHaveRole("status");

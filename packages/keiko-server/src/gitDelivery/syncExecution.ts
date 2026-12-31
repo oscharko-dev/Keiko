@@ -60,6 +60,7 @@ import { settleCapCutStatus, type BoundedStatusLog } from "../gitStatusBounded.j
 import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
+import { releaseAbandonedLocksBefore } from "./abandonedGitLocks.js";
 import { logGitDeliveryNoSpawnRefusal } from "./execution.js";
 import {
   configuredSyncRemote,
@@ -737,6 +738,13 @@ async function runSyncNetworkGit(
   const run = async (): Promise<NetworkRun | "cancelled"> => {
     if (report.abortSignal?.aborted === true) return "cancelled";
     if (report.beforeRemoteDispatch?.() === false) return { result: "authority-denied" };
+    if (operation === "pull")
+      releaseAbandonedLocksBefore(
+        "pull",
+        repoRoot,
+        report.activityLog ?? processServerLogSink(),
+        report.correlationId,
+      );
     const result = await runNetworkGit(repoRoot, seams, syncArgs(operation, remote), operation);
     const stopped = typeof result === "object" && !isSettledOk(classifyOutcome(operation, result));
     return { result, conflict: stopped ? await recovery?.() : undefined };

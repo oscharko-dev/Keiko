@@ -8,6 +8,7 @@ import {
 } from "./governedIndexPaths.js";
 import { observedGitRunner } from "../gitProcessActivity.js";
 import { processServerLogSink } from "../process-log-sink.js";
+import { releaseAbandonedLocksBefore } from "../gitDelivery/abandonedGitLocks.js";
 import { logGitIndexCleanupIncomplete } from "../gitDelivery/indexCleanupLog.js";
 import {
   type GitIndexTransactionObserver,
@@ -668,6 +669,7 @@ async function moveInTransaction(
     expected.set(path, direction === "undo" ? from : to);
     target.set(path, direction === "undo" ? to : from);
   }
+  releaseAbandonedLocksBefore("turn-index", root, processServerLogSink(), correlationId);
   return await withGitIndexTransaction(
     root,
     (transaction) =>

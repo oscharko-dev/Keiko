@@ -42094,10 +42094,10 @@
       "failureClass": "git-delivery-precondition",
       "requirementContract": "git-delivery-precondition",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["failure"],
+      "lifecycleTransitions": ["failure", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": [],
+        "state": ["git.abandoned-lock.released"],
         "end": [],
         "failure": [
           "git.delivery.commit-refused",
@@ -42108,6 +42108,10 @@
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "git.abandoned-lock.released",
+          "mode": "correlation"
+        },
         {
           "op": "git.delivery.commit-refused",
           "mode": "correlation"
@@ -42126,9 +42130,39 @@
         }
       ],
       "lossSignals": [],
-      "resourceSignals": [],
+      "resourceSignals": ["git.abandoned-lock.released"],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "git.abandoned-lock.released",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "caller",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "lockCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["git.abandoned-lock.released.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "git.delivery.commit-refused",
           "owner": "keiko-server",

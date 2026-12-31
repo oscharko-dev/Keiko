@@ -34705,6 +34705,43 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "git.abandoned-lock.released",
+    category: "diagnostic",
+    owner: "keiko-server",
+    emitter: "gitDelivery/abandonedGitLocks.logAbandonedGitLocksReleased",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      caller: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["git-mutation", "pull", "pull-request-switch", "branch-selection", "turn-index"],
+      },
+      lockCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["git-delivery-precondition"],
+    proofIds: ["git.abandoned-lock.released.emitted-line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "git.ci-observation",
     category: "process",
     owner: "keiko-server",

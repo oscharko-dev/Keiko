@@ -6,6 +6,7 @@
 // identity lane on purpose, against a DISPOSABLE HOME it creates itself — never the developer's.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { leaveAbandonedGitLock } from "@oscharko-dev/keiko-workspace/testing";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import {
   appendFileSync,
@@ -992,6 +993,32 @@ describe("node git mutation adapter — the bound commit leaves the repository a
       expect(causes).toEqual(["index-locked"]);
       expect(gitIn(repo, ["rev-parse", "HEAD"]).trim()).toBe(before);
       expect(readFileSync(lock, "utf8")).toBe("other");
+    });
+
+    it("commits after a crash left Keiko's own locks, and says how many it released", async () => {
+      const repo = newRepo();
+      seedBase(repo);
+      writeFileSync(join(repo, "a.txt"), "changed\n", "utf8");
+      const released: number[] = [];
+      const ad = adapterFor(repo, true, {
+        onAbandonedLocksReleased: (count) => released.push(count),
+      });
+      const lock = join(repo, ".git", "index.lock");
+
+      // Each operation runs in its own lane: Git's own process, or Keiko's index transaction.
+      leaveAbandonedGitLock(lock);
+      expect((await ad.stage({ pathspecs: ["a.txt"] })).outcome).toBe("succeeded");
+      leaveAbandonedGitLock(lock);
+      expect((await ad.unstage({ pathspecs: ["a.txt"] })).outcome).toBe("succeeded");
+      gitIn(repo, ["add", "a.txt"]);
+      leaveAbandonedGitLock(lock);
+      leaveAbandonedGitLock(join(repo, ".git", "HEAD.lock"));
+      expect((await ad.commit({ message: "after the crash", allowEmpty: false })).outcome).toBe(
+        "succeeded",
+      );
+
+      expect(released).toEqual([1, 1, 2]);
+      expect(gitIn(repo, ["log", "-1", "--format=%s"]).trim()).toBe("after the crash");
     });
 
     it("keeps commit state that changed after the final proof and reports it", async () => {

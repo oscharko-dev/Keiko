@@ -3,6 +3,7 @@ import {
   closeSync,
   type Stats,
   fstatSync,
+  ftruncateSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -17,7 +18,7 @@ import {
 } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import {
   nodeWorkspaceFs,
   WorkspaceDescriptorReadError,
@@ -25,9 +26,12 @@ import {
   type WorkspaceFs,
 } from "./fs.js";
 import { resolveGitdir, resolveGitStateDirectory } from "./gitHistory.js";
+import { branchRefsBase, openSignedGitLock } from "./gitAbandonedLock.js";
 import { assertContainedRealPath, resolveExistingAllowedWorkspaceRealRoot } from "./realpath.js";
 import { isDenied } from "./ignore.js";
 import { resolveWithinWorkspace } from "./paths.js";
+
+export { releaseAbandonedGitLocks } from "./gitAbandonedLock.js";
 
 const MAX_INDEX_BYTES = 16_777_216;
 /**
@@ -419,21 +423,11 @@ export function isGitIndexLockHeld(error: unknown): boolean {
 
 function openIndexLock(lock: string): number {
   try {
-    return openSync(
-      lock,
-      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
-      0o600,
-    );
+    return openSignedGitLock(lock);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     throw Object.assign(new Error(GIT_INDEX_LOCK_HELD, { cause: error }), { code: "EEXIST" });
   }
-}
-
-// The directory that holds `refs/heads`: the repository's own gitdir, or the common directory a
-// linked worktree's gitdir (`<repo>/.git/worktrees/<name>`) shares.
-function branchRefsBase(gitdir: string): string {
-  return basename(dirname(gitdir)) === "worktrees" ? dirname(dirname(gitdir)) : gitdir;
 }
 
 /** The message of the failure thrown when the sequencer state of a repository cannot be read. */
@@ -590,7 +584,9 @@ export async function repointSymbolicHead(
     if (readFileSync(head, "utf8") !== `ref: refs/heads/${expectedBranch}\n`)
       throw new Error(GIT_HEAD_CHANGED);
     proveAuthority(options);
-    writeSync(held.descriptor, `ref: refs/heads/${targetBranch}\n`);
+    // The new value replaces the signature the lock was created with.
+    ftruncateSync(held.descriptor, 0);
+    writeSync(held.descriptor, `ref: refs/heads/${targetBranch}\n`, 0);
     held.closeAttempted = true;
     held.closeFailed = stepFailed(() => {
       close(held.descriptor);
@@ -767,11 +763,7 @@ function removeEmptyDirectory(directory: string, remove: RemovePath): void {
 
 function openRefLock(path: string): number {
   try {
-    return openSync(
-      path,
-      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
-      0o600,
-    );
+    return openSignedGitLock(path);
   } catch (error) {
     // Only an existing lock file is a lock another process holds; a permission, space or
     // read-only failure says nothing about a competing writer.

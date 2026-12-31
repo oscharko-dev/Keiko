@@ -61,6 +61,7 @@ import { invalidateGitSummaryCache } from "../gitRepositoryReads.js";
 import { withWorkbenchCheckoutClaim } from "../workbench-checkout.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { logGitCommitRefused } from "./commitRefusalLog.js";
+import { logAbandonedGitLocksReleased } from "./abandonedGitLocks.js";
 import { logGitIndexCleanupIncomplete } from "./indexCleanupLog.js";
 import { logWorkspaceLifecycleFailure } from "../task-workspace/activity-log.js";
 import { asRepositoryUnreachable, TaskWorkspaceError } from "../task-workspace/errors.js";
@@ -1120,6 +1121,26 @@ async function signatureRequirementOfVerifiedBranch(
   return signatureAnswerAt(workspace, branchName, aliases, seams, correlationId);
 }
 
+function gitLockLogPorts(
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+): Pick<
+  Parameters<typeof createNodeGitMutationAdapter>[0],
+  "onAbandonedLocksReleased" | "onCleanupIncomplete"
+> {
+  const log = seams.activityLog ?? processServerLogSink();
+  return {
+    onAbandonedLocksReleased: (lockCount): void => {
+      logAbandonedGitLocksReleased(log, { caller: "git-mutation", lockCount }, correlationId);
+    },
+    // A transaction whose cleanup left a quarantine, private index or lock behind: the settled
+    // result stands, and this line makes the leftover visible (counts and flags only).
+    onCleanupIncomplete: (report): void => {
+      logGitIndexCleanupIncomplete(log, report, correlationId);
+    },
+  };
+}
+
 function adapterFor(
   workspace: WorkspaceInfo,
   seams: GitDeliveryExecutionSeams,
@@ -1161,15 +1182,7 @@ function adapterFor(
         correlationId,
       );
     },
-    // A transaction whose cleanup left a quarantine, private index or lock behind: the settled
-    // result stands, and this line makes the leftover visible (counts and flags only).
-    onCleanupIncomplete: (report): void => {
-      logGitIndexCleanupIncomplete(
-        seams.activityLog ?? processServerLogSink(),
-        report,
-        correlationId,
-      );
-    },
+    ...gitLockLogPorts(seams, correlationId),
     // A refused or failed interactive commit: one closed cause per refusal (body-free).
     onCommitRefused: (report): void => {
       logGitCommitRefused(seams.activityLog ?? processServerLogSink(), report, correlationId);

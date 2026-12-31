@@ -20,6 +20,7 @@ import { join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { leaveAbandonedGitLock } from "@oscharko-dev/keiko-workspace/testing";
 import { runNativeWorkspaceWrite } from "../coding-runtime/nativeWriteGate.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { readProductionWorkspaceHead } from "../coding-runtime/productionWorkspaceHeadReader.js";
@@ -189,6 +190,12 @@ describe("local checkout selection", () => {
     });
     expectActivityLogProof("task-workspace.lifecycle.line", formatActivityLogProofLine(line ?? {}));
     expect(JSON.stringify(line)).not.toContain(root);
+  });
+
+  it("switches the branch although a crashed Keiko left its lock on the index", () => {
+    leaveAbandonedGitLock(join(root, ".git", "index.lock"));
+    fixture().selectLocal({ root, branch: "feature", requestedBy: "test" });
+    expect(git("branch", "--show-current")).toBe("feature");
   });
 
   it("still rejects a registered subdirectory rather than binding its parent repository", () => {

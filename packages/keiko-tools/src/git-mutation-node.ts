@@ -122,6 +122,7 @@ import {
   withGitBranchRefLocks,
   withGitIndexTransaction,
   isGitIndexLockHeld,
+  releaseAbandonedGitLocks,
   withGitConversionSandbox,
   GIT_CONVERSION_EMPTY_CONFIG,
 } from "@oscharko-dev/keiko-workspace/internal/git-index";
@@ -198,6 +199,8 @@ export interface NodeGitMutationAdapterDeps {
   readonly onSigningReadFailure?: ((report: GitCommitSigningReadFailureReport) => void) | undefined;
   /** Injected log port for a cleanup the index transaction or the ref locks could not finish. */
   readonly onCleanupIncomplete?: ((report: GitCleanupIncompleteReport) => void) | undefined;
+  /** Injected log port for locks of a dead Keiko process that were released before the operation. */
+  readonly onAbandonedLocksReleased?: ((lockCount: number) => void) | undefined;
   /** Injected log port for an interactive commit that was refused or failed, with its closed cause. */
   readonly onCommitRefused?: ((report: GitCommitRefusedReport) => void) | undefined;
   /** A test seam: removes one path of a cleanup (default: the workspace owner's own removal). */
@@ -2034,10 +2037,16 @@ export function createGitStagedObjectIdPort(
 export function createNodeGitMutationAdapter(
   deps: NodeGitMutationAdapterDeps,
 ): GitLocalMutationAdapter {
-  const scoped = (): RunContext =>
-    buildRunContext({ ...deps, readSession: deps.readSession ?? createGitReadSession() });
+  // Every operation starts here, whichever lane runs it: Git's own process and Keiko's index
+  // transaction both refuse a checkout whose lock a crashed Keiko left.
+  const scoped = (branches: readonly string[] = []): RunContext => {
+    const fs = deps.metadataFs ?? workspaceFsOf(deps);
+    const lockCount = releaseAbandonedGitLocks(deps.workspace.root, { fs, branches });
+    if (lockCount > 0) deps.onAbandonedLocksReleased?.(lockCount);
+    return buildRunContext({ ...deps, readSession: deps.readSession ?? createGitReadSession() });
+  };
   return {
-    createBranch: (req) => execBranchCreate(scoped(), req),
+    createBranch: (req) => execBranchCreate(scoped([req.branchName]), req),
     switchBranch: (req) => execPlan(scoped(), () => buildBranchSwitchArgv(req)),
     stage: (req) => execStage(scoped(), req),
     unstage: (req) => execUnstage(scoped(), req),

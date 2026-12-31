@@ -486,6 +486,7 @@
   "git-change.chat.description-target.denied": "bff",
   "git-change.chat.refreshed": "editor-delivery",
   "git-change.chat.stale": "editor-delivery",
+  "git.abandoned-lock.released": "editor-delivery",
   "git.ci-observation": "editor-delivery",
   "git.ci-repair.budget": "tools-workflows",
   "git.clone.outcome": "editor-delivery",

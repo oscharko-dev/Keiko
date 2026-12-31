@@ -898,5 +898,30 @@
     "path": "packages/keiko-cli/src/undo-maintenance.ts",
     "owner": "cleaned",
     "reason": "The server records its refusal with the reason under the command's correlation id. When the server package itself cannot be loaded, nothing was touched and no log port exists yet. In both cases the command tells the person that data stays and where."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "currentBranch",
+    "reason": "An unreadable or detached HEAD names no branch, so no branch lock is looked at."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "processExists",
+    "reason": "The catch maps the closed ESRCH result and treats every other failure as a living process, so the lock stays."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "processNamespace",
+    "reason": "Without a readable process namespace the signature matches no other process, so the lock stays."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "releaseAbandonedGitLocks",
+    "reason": "A checkout whose Git directory cannot be resolved has no lock to release; the write that follows reports it."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "releaseAbandonedLock",
+    "reason": "A lock that cannot be read or removed stays, and the write that follows reports it as held."
   }
 ]
