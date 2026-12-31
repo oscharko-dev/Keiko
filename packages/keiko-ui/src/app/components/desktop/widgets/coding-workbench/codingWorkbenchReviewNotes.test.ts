@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  currentEdit,
   hasWords,
   mayHaveChanged,
   reviewDraftKey,
@@ -19,7 +20,7 @@ const line = (comment: string): MarkedLines => ({ items: [mark(comment)] });
 
 describe("the review comments of a task", () => {
   it("counts the saved words beneath a blank edit", () => {
-    const edit = { reference: "`a.ts:1`", previous: "Saved" };
+    const edit = { reference: "`a.ts:1`", previous: "Saved", typed: "" };
     expect(hasWords({ ...line(""), edit })).toBe(true);
     expect(hasWords({ ...line(""), edit: { ...edit, previous: undefined } })).toBe(false);
   });
@@ -57,6 +58,26 @@ describe("the review comments of a task", () => {
       mark("Same", "`b.ts:2`"),
       mark("Only saved", "`c.ts:3`"),
     ]);
+  });
+
+  it("keeps the earlier run of a joined line, and a short earlier word inside a later one", () => {
+    const saved = reviewDraftText([mark("no")]);
+    const later = reviewDraftText([{ ...mark("Do not"), runId: "run-2" }]);
+    expect(reviewDraftLines(`${saved}\n\n${later}`)).toEqual([mark("no\nDo not")]);
+  });
+
+  it("lets Cancel bring back words that arrived while the field was open", () => {
+    const edit = { reference: "`a.ts:1`", previous: undefined, typed: "" };
+    expect(currentEdit([mark("")], edit)).toEqual(edit);
+    expect(currentEdit([mark("Earlier")], edit)?.previous).toBe("Earlier");
+    expect(currentEdit([mark("Earlier\nMine")], { ...edit, typed: "Mine" })?.previous).toBe(
+      "Earlier",
+    );
+    expect(currentEdit([mark("Other window")], { ...edit, typed: "Mine" })?.previous).toBe(
+      "Other window",
+    );
+    expect(currentEdit([], edit)).toBeUndefined();
+    expect(currentEdit([mark("x")], undefined)).toBeUndefined();
   });
 
   it("shows nothing for a draft it did not write", () => {

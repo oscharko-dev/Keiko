@@ -13,6 +13,7 @@ import { InlineMessage } from "../shared/InlineMessage";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { AddLineReference } from "./codingWorkbenchLineComment";
 import {
+  currentEdit,
   hasWords,
   mayHaveChanged,
   reviewDraftKey,
@@ -30,8 +31,8 @@ export interface ReviewReferences extends MarkedLines {
   readonly finish: (action: "save" | "cancel" | "remove") => void;
   readonly region: React.RefObject<HTMLElement | null>;
   readonly clear: () => void;
-  /** A later run may have changed the commented lines. */
   readonly persistence: ChatDraftPersistence | undefined;
+  /** A later run may have changed the commented lines. */
   readonly outdated: boolean;
   /** The person looked at the marked lines again and they still fit. */
   readonly confirmLines: () => void;
@@ -46,7 +47,7 @@ function startComment(
   const present = items.find((item) => item.reference === reference);
   return {
     items: present === undefined ? [...items, { reference, comment: "", runId }] : items,
-    edit: { reference, previous: present?.comment },
+    edit: { reference, previous: present?.comment, typed: present?.comment ?? "" },
   };
 }
 
@@ -105,14 +106,21 @@ function useKeptLines({ task, drafts, used }: ReviewCustody): {
   return { items, keep, persistence: key === undefined ? undefined : draft.persistence };
 }
 
+function handedOver(items: readonly ReviewLine[]): string {
+  return items
+    .map(({ reference, comment }) =>
+      comment.trim() === "" ? reference : `${reference} ${comment}`,
+    )
+    .join("\n");
+}
+
 // The existing review basket owns the words as well as their line numbers. Escape hides the
 // viewer. Neither a close, a file jump nor the next run may discard a note or queue a send.
 export function useReviewReferences(custody: ReviewCustody): ReviewReferences {
   const { runId } = custody;
   const { items, keep, persistence } = useKeptLines(custody);
   const [open, setOpen] = useState<MarkedLines["edit"]>();
-  // Another window, or a saved draft read late, may no longer hold the line that was being edited.
-  const edit = items.some(({ reference }) => reference === open?.reference) ? open : undefined;
+  const edit = currentEdit(items, open);
   const current: MarkedLines = { items, edit };
   const region = useRef<HTMLElement>(null);
   const trigger = useRef<Element | null>(null);
@@ -128,7 +136,11 @@ export function useReviewReferences(custody: ReviewCustody): ReviewReferences {
       trigger.current = document.activeElement;
       if (edit?.reference !== reference) store(startComment(items, reference, runId));
     },
-    update: (comment) => store({ ...current, items: withComment(current, comment) }),
+    update: (comment): void =>
+      store({
+        items: withComment(current, comment),
+        edit: edit === undefined ? undefined : { ...edit, typed: comment },
+      }),
     finish: (action): void => {
       store(finishEdit(current, action, runId));
       if (
@@ -149,11 +161,7 @@ export function useReviewReferences(custody: ReviewCustody): ReviewReferences {
       region.current?.focus();
       store({ ...current, items: current.items.map((line) => ({ ...line, runId })) });
     },
-    text: current.items
-      .map(({ reference, comment }) =>
-        comment.trim() === "" ? reference : `${reference} ${comment}`,
-      )
-      .join("\n"),
+    text: handedOver(items),
   };
 }
 
@@ -340,6 +348,17 @@ export function ReviewDraftActions({
       <Button onClick={submit} disabled={tooLong}>
         {t("codingWorkbench.changes.addReferences", { count: references.items.length })}
       </Button>
+    </div>
+  );
+}
+
+/** Without a marked line the review has no actions, but a draft that was not read or saved shows. */
+export function ReviewDraftAlert({
+  persistence,
+}: Pick<ReviewReferences, "persistence">): ReactNode {
+  return (
+    <div className={`${styles.cmpReviewFooter} ${notes.cmpControls}`}>
+      <ChatDraftStatus persistence={persistence} composer />
     </div>
   );
 }

@@ -15362,12 +15362,69 @@ describe("the result card of the window", () => {
     await waitFor(() => expect(saved()).toBe(""));
   });
 
+  it("leaves a saved comment to Cancel when it is read after the line was opened", async () => {
+    serveDiff();
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    const rows = keptDrafts();
+    const view = show({ draftKey: "coding" });
+    await commentOnTheFirstLine("Earlier words.");
+    const saved = (): string | undefined => rows.get("coding-review-task-7")?.text;
+    await waitFor(() => expect(saved()).toContain("Earlier words."));
+    view.unmount();
+
+    const read = vi.mocked(readCodingWorkbenchDraft).getMockImplementation();
+    let arrive = (): void => undefined;
+    const gate = new Promise<void>((resolve) => (arrive = resolve));
+    vi.mocked(readCodingWorkbenchDraft).mockImplementation(async (...args) => {
+      if (args[0].startsWith("coding-review-")) await gate;
+      if (read === undefined) throw new Error("no draft store");
+      return read(...args);
+    });
+    show({ draftKey: "coding" });
+    await openTheReview();
+    const [line] = screen.getAllByRole("button", { name: /^Comment on line 1 of/u });
+    if (line === undefined) throw new Error("no line to comment on");
+    fireEvent.click(line);
+    await act(async () => arrive());
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Comment on `/u)).toHaveValue("Earlier words."),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Add to draft (1)" })).toBeVisible();
+    await waitFor(() => expect(unload()).toBe(true));
+    expect(saved()).toContain("Earlier words.");
+  });
+
+  it("says in the review that saved comments could not be read, and reads them again", async () => {
+    serveDiff();
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    const rows = keptDrafts();
+    const view = show({ draftKey: "coding" });
+    await commentOnTheFirstLine("Still there.");
+    await waitFor(() => expect(rows.get("coding-review-task-7")?.text).toContain("Still there."));
+    view.unmount();
+    const read = vi.mocked(readCodingWorkbenchDraft).getMockImplementation();
+    let offline = true;
+    vi.mocked(readCodingWorkbenchDraft).mockImplementation((...args) => {
+      if (offline && args[0].startsWith("coding-review-"))
+        return Promise.reject(new TypeError("offline"));
+      if (read === undefined) throw new Error("no draft store");
+      return read(...args);
+    });
+    show({ draftKey: "coding" });
+    await openTheReview();
+    const again = await screen.findByRole("button", { name: "Retry loading draft" });
+    offline = false;
+    fireEvent.click(again);
+    expect(await screen.findByRole("button", { name: "Add to draft (1)" })).toBeVisible();
+  });
+
   it("says that the comments were not saved, also once the review is closed", async () => {
     serveDiff();
     revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
     keptDrafts();
     vi.mocked(writeCodingWorkbenchDraft).mockRejectedValue(new TypeError("offline"));
-    show({ draftKey: "coding" });
+    const view = show({ draftKey: "coding" });
     await commentOnTheFirstLine("Not on the server.");
     expect(await screen.findByText(/could not be saved/u)).toBeVisible();
     fireEvent.keyDown(document, { key: "Escape" });
@@ -15375,6 +15432,17 @@ describe("the result card of the window", () => {
     // Closing the review tries again; the save still fails, and the window says so.
     expect(await screen.findByText(/could not be saved/u)).toBeVisible();
     expect(unload()).toBe(false);
+    // A task preview hides the Workbench; Close still waits, so it says why.
+    const session = boundSession();
+    if (session.detail === null) throw new Error("Missing test task.");
+    const { detail } = session;
+    taskSessionHookMock.mockReturnValue({ ...session, preview: { detail, close: vi.fn() } });
+    view.rerender(settled("succeeded", { conversationId: "task-7" }));
+    const preview = screen.getByRole("region", { name: detail.task.title }).parentElement;
+    if (preview === null) throw new Error("Missing test preview panel.");
+    expect(within(preview).getByText(/could not be saved/u)).toBeVisible();
+    taskSessionHookMock.mockReturnValue(session);
+    view.rerender(settled("succeeded", { conversationId: "task-7" }));
     const rows = keptDrafts();
     fireEvent.click(screen.getByRole("button", { name: "Retry draft save" }));
     await waitFor(() =>

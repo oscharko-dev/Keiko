@@ -85,6 +85,7 @@ import {
   useWorkbenchReviewHandoff,
   type AcceptLineReference,
 } from "./codingWorkbenchReviewHandoff";
+import { ReviewDraftNotice } from "./CodingWorkbenchReviewComments";
 import { reviewTask } from "./codingWorkbenchReviewNotes";
 import type { ActionsMenuCount } from "../shared/ActionsMenu";
 import { WorkbenchHeadNoticePlace, WorkbenchHeadNotices } from "./codingWorkbenchHeadNotices";
@@ -2202,7 +2203,10 @@ export function CodingWorkbenchWindow({
     activeWorkspace,
     onSelectRepository,
     onOpenHistory,
-    earlierDraftRecovery,
+    <>
+      {earlierDraftRecovery}
+      <ReviewDraftNotice drafts={draftController} />
+    </>,
     <AskHumanWindow {...askHuman} suspended={false} noticeOnly />,
   );
 }
@@ -3450,6 +3454,28 @@ type WorkbenchColumnsInput = Omit<
   "alert" | "workbenchLabel" | "earlierDraftRecovery"
 >;
 
+/**
+ * Drafts beside the composer's own that wait for the person. An open review says its own itself, and
+ * a task preview, which hides this surface, says them all.
+ */
+function OwnDraftNotices({
+  columns,
+  reviewOpen,
+  children,
+}: {
+  readonly columns: WorkbenchColumnsInput;
+  readonly reviewOpen: boolean;
+  readonly children: ReactNode;
+}): ReactNode {
+  if (columns.history.preview !== undefined) return null;
+  return (
+    <>
+      {children}
+      {reviewOpen ? null : <ReviewDraftNotice drafts={columns.draftController} />}
+    </>
+  );
+}
+
 function WorkbenchContent(props: WorkbenchContentProps): ReactNode {
   const { alert, workbenchLabel, earlierDraftRecovery, ...columns } = props;
   const { shell, state, repositoryRoot, selectedBranch, history } = columns;
@@ -3486,7 +3512,9 @@ function WorkbenchContent(props: WorkbenchContentProps): ReactNode {
                 columns={columns}
                 alert={alert}
                 earlierDraftRecovery={
-                  history.preview === undefined ? earlierDraftRecovery : undefined
+                  <OwnDraftNotices columns={columns} reviewOpen={frame.panel === "review"}>
+                    {earlierDraftRecovery}
+                  </OwnDraftNotices>
                 }
                 notices={<WorkbenchNotices columns={columns} />}
                 onReviewChanges={reviewChanges}

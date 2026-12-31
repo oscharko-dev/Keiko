@@ -10,9 +10,34 @@ export interface ReviewLine {
   readonly runId?: string | undefined;
 }
 
+export interface LineEdit {
+  readonly reference: string;
+  /** The words Cancel brings back; without any, Cancel removes the line. */
+  readonly previous: string | undefined;
+  /** What the open field last held. */
+  readonly typed: string;
+}
+
 export interface MarkedLines {
   readonly items: readonly ReviewLine[];
-  readonly edit?: { readonly reference: string; readonly previous: string | undefined } | undefined;
+  readonly edit?: LineEdit | undefined;
+}
+
+/**
+ * The open edit against the lines as they are now. A saved draft may be read, or another window's
+ * version taken, while the field is open: the words it brought are the ones Cancel must leave. An
+ * edit whose line is gone has ended.
+ */
+export function currentEdit(
+  items: readonly ReviewLine[],
+  edit: LineEdit | undefined,
+): LineEdit | undefined {
+  const comment = items.find(({ reference }) => reference === edit?.reference)?.comment;
+  if (edit === undefined || comment === undefined) return undefined;
+  if (comment === edit.typed) return edit;
+  const own = `\n${edit.typed}`;
+  const joins = edit.typed !== "" && comment.endsWith(own);
+  return { ...edit, previous: joins ? comment.slice(0, -own.length) : comment, typed: comment };
 }
 
 export function hasWords({ items, edit }: MarkedLines): boolean {
@@ -68,20 +93,23 @@ function savedLines(text: string): readonly ReviewLine[] {
 }
 
 function joined(earlier: string, later: string): string {
-  if (earlier.trim() === "" || later.includes(earlier)) return later;
+  if (earlier.trim() === "" || later === earlier) return later;
   return later.trim() === "" ? earlier : `${earlier}\n${later}`;
 }
 
 /**
  * Reads the draft back. A draft saved earlier and one written before it was read are joined with a
  * blank line (`durableText`), which JSON text never holds, so both parts are read and no comment of
- * either is dropped.
+ * either is dropped. A joined line keeps the run of its earlier comment, so a doubt is never lost.
  */
 export function reviewDraftLines(text: string): readonly ReviewLine[] {
   const lines = new Map<string, ReviewLine>();
   for (const line of text.split("\n\n").flatMap(savedLines)) {
-    const earlier = lines.get(line.reference)?.comment ?? "";
-    lines.set(line.reference, { ...line, comment: joined(earlier, line.comment) });
+    const earlier = lines.get(line.reference);
+    lines.set(
+      line.reference,
+      earlier === undefined ? line : { ...earlier, comment: joined(earlier.comment, line.comment) },
+    );
   }
   return [...lines.values()];
 }

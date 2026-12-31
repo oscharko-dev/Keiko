@@ -36,9 +36,10 @@ import {
   type AcceptLineReference,
   type useWorkbenchReviewHandoff,
 } from "./codingWorkbenchReviewHandoff";
+import { draftNeedsAttention } from "../../ChatDraftStatus";
 import {
   ReviewDraftActions,
-  ReviewDraftNotice,
+  ReviewDraftAlert,
   type ReviewDraftController,
   useReviewReferences,
   type ReviewReferences,
@@ -188,6 +189,8 @@ function CodingWorkbenchReview({
   const footer =
     references.items.length > 0 && addReferences ? (
       <ReviewDraftActions references={references} addReferences={addReferences} />
+    ) : draftNeedsAttention(references.persistence) ? (
+      <ReviewDraftAlert persistence={references.persistence} />
     ) : null;
   return (
     <ViewerDialog
@@ -264,7 +267,7 @@ function ScopedReviewLayer({
       if (addLineReference(references.text, "review")) references.clear();
     };
   });
-  if (!open) return <ReviewDraftNotice drafts={drafts} />;
+  if (!open) return null;
   return (
     <WorkbenchReviewHandoff.Provider value={handoff}>
       <CodingWorkbenchReview
