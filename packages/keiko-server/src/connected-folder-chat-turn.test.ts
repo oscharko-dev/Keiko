@@ -18,6 +18,7 @@ import { gitEnv } from "@oscharko-dev/keiko-git";
 import { PULL_CONFLICT_FILES_MAX } from "./gitDelivery/syncPullRecovery.js";
 import { CHAT_GIT_DESTINATION_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import { CODING_RUNTIME_GIT_MAX_STAGE_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-git";
+import * as chatGitWritePlans from "./gitDelivery/chatGitWritePlans.js";
 import * as gitDeliveryExecution from "./gitDelivery/execution.js";
 import type {
   ChatToolWriteApprovalView,
@@ -770,6 +771,15 @@ describe("turn selection for a Chat with a connected folder", () => {
     expectIndexLog("failed");
     expect(f.diagnostics).toHaveLength(1);
     expect(JSON.stringify(f.diagnostics)).not.toContain(hidden);
+  });
+
+  it("reads a failure before the approved change starts as refused, not as failed", async () => {
+    const message = "Stage docs/budget.txt";
+    const f = nativeIndexFixture(message, "autonomous-delivery", false);
+    vi.spyOn(chatGitWritePlans, "planChatGitWrite").mockRejectedValueOnce(new Error("no plan"));
+    await callIndex(f, message, "git.stage");
+    expect(indexPaths(f.root)).toBe("");
+    expect(lastWrite()).toMatchObject({ outcome: "refused", reason: "internal" });
   });
 
   // Git may already have made the change when the answer is stopped during the approved run, so the

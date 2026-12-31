@@ -604,7 +604,7 @@ async function execute(
         redact: () => "server-operation-failed",
       }),
     );
-    return result(attempt, "failed", { reason: "internal" });
+    return result(attempt, progress.started ? "failed" : "refused", { reason: "internal" });
   }
 }
 
