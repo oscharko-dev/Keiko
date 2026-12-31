@@ -513,12 +513,7 @@ export async function fetchGitDeliveryPrDescriptionStatus(
 function gitDeliveryPost<I, R>(
   path: string,
   toBody: (input: I) => string,
-): (
-  fetchJson: ApiFetchJson,
-  input: I,
-  signal?: AbortSignal,
-  correlationId?: string,
-) => Promise<R> {
+): (fetchJson: ApiFetchJson, input: I, signal?: AbortSignal, correlationId?: string) => Promise<R> {
   return (fetchJson, input, signal, correlationId) =>
     fetchJson<R>(
       path,

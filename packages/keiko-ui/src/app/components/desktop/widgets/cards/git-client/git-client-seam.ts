@@ -285,6 +285,17 @@ function usePreviewRetryReport(): PreviewRetryReport {
   }, []);
 }
 
+// A repeated preview is sent under the identity its report names.
+function requestPreview(
+  client: GitClientSeam,
+  request: Parameters<GitClientSeam["commitPreview"]>[0],
+  retried: GitReadRetryReport | undefined,
+): ReturnType<GitClientSeam["commitPreview"]> {
+  return retried === undefined
+    ? client.commitPreview(request)
+    : client.commitPreview(request, undefined, retried.correlationId);
+}
+
 // The commit-preview half of useGitActions: tracks the last previewed draft/result and guards
 // against a late (stale) preview response overwriting a newer one via previewSeqRef.
 function useCommitPreviewFlow(client: GitClientSeam, projectId: string): CommitPreviewController {
@@ -306,12 +317,7 @@ function useCommitPreviewFlow(client: GitClientSeam, projectId: string): CommitP
           : {}),
         previewBusy: true,
       }));
-      const request = { projectId, messageDraft };
-      const answer =
-        retried === undefined
-          ? client.commitPreview(request)
-          : client.commitPreview(request, undefined, retried.correlationId);
-      void answer.then(
+      void requestPreview(client, { projectId, messageDraft }, retried).then(
         (preview) => {
           if (previewSeqRef.current !== seq) return;
           retry.end((report) => report.recovered());
