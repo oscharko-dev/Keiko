@@ -12996,10 +12996,18 @@ describe("review model selection admission", () => {
     expect(createDesktopChat).not.toHaveBeenCalled();
   });
 
-  // Nothing has failed for a model that waits for activation: the chat opens and names the step.
+  // Nothing has failed for a model that waits for activation, so its chat opens.
   it("opens a chat with a carried choice whose model waits for activation", async () => {
     const { result } = await mountSelectionReview([model()], [chat()]);
     await adoptReviewCatalog([model({ conversationReady: undefined })]);
+    const opened = chat({ id: "chat-new", selectedModel: "chat-a" });
+    vi.mocked(createDesktopChat).mockResolvedValueOnce({
+      chat: opened,
+      project: project(),
+      projects: [project()],
+      chats: [opened],
+      messages: [],
+    });
     await act(async () => {
       await result.current.openNewChat(undefined, "New chat", "request-carried", {
         kind: "explicit",
@@ -13007,7 +13015,7 @@ describe("review model selection admission", () => {
         carried: true,
       });
     });
-    expect(createDesktopChat).toHaveBeenCalledOnce();
+    expect(result.current.activeChat?.id).toBe("chat-new");
     expect(result.current.error).toBeUndefined();
   });
 
