@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, existsSync, realpathSync, type BigIntStats } from "node:fs";
+import { constants, existsSync, type BigIntStats } from "node:fs";
 import {
   chmod,
   lstat,
@@ -13,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import type {
   GitChangedFile,
   GitOperationInProgress,
@@ -89,7 +89,7 @@ import { parseGitEditorUnifiedDiff } from "./gitDiffParser.js";
 import { redactedDiffViewBody, type DiffViewLog } from "./gitDiffView.js";
 import { isWriterStagingName } from "./gitPorcelainStatus.js";
 import { keikoDataFolders } from "./keiko-data-folders.js";
-import { namesInstallationPayload } from "./launch-directory.js";
+import { keikoDataFolderNames, namesInstallationPayload } from "./launch-directory.js";
 import { logHiddenKeikoFiles, settleCapCutStatus } from "./gitStatusBounded.js";
 
 // The git core moved to @oscharko-dev/keiko-git (shared with keiko-tools). Route modules and
@@ -773,11 +773,12 @@ function hiddenWriterRecord(record: string): boolean {
 
 // The reviewed root is a real path, while a data folder may be configured through a link (macOS
 // temporary and home folders). Git can report a folder's rows before this process sees it, so a
-// missing folder is resolved through its nearest existing ancestor.
-function linkFreeFolder(folder: string): string {
-  if (existsSync(folder)) return realpathSync.native(folder);
-  const parent = dirname(folder);
-  return parent === folder ? folder : join(linkFreeFolder(parent), basename(folder));
+// missing folder is named through its nearest existing ancestor.
+function folderSpellings(folder: string): string[] {
+  let existing = folder;
+  while (!existsSync(existing) && dirname(existing) !== existing) existing = dirname(existing);
+  const rest = relative(existing, folder);
+  return keikoDataFolderNames([existing]).map((name) => join(name, rest));
 }
 
 // Only descendants of the running server's data folders and installation payloads
@@ -788,7 +789,8 @@ export function keikoFileFilter(
 ): (path: string) => boolean {
   const spell = (value: string): string =>
     process.platform === "win32" ? value.toLowerCase() : value;
-  const prefixes = [...folders, ...folders.map(linkFreeFolder)]
+  const prefixes = folders
+    .flatMap(folderSpellings)
     .filter((folder) => containsPath(root, folder))
     .map((folder) => relative(root, folder).split(sep).join("/"))
     .filter((name) => name !== "")
