@@ -117,6 +117,52 @@ describe("ActionsMenu", () => {
     }
   });
 
+  // The window's border is not room for the list, and a zoomed workspace scales what is measured.
+  it.each([
+    ["at the workspace's own size", 1],
+    ["in a zoomed-out workspace", 0.5],
+  ])("keeps a wide task menu inside the window's border %s", (_case, zoom) => {
+    const inWindow = function (this: Element): boolean {
+      return this.classList.contains("window");
+    };
+    const measured = [
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        if (inWindow.call(this)) return new DOMRect(100, 0, 282 * zoom, 450);
+        if (this.getAttribute("role") === "menu") return new DOMRect(0, 40, 280 * zoom, 120);
+        return new DOMRect(100 + 95 * zoom, 0, 28 * zoom, 28 * zoom);
+      }),
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return inWindow.call(this) ? 282 : 0;
+      }),
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (
+        this: Element,
+      ) {
+        return inWindow.call(this) ? 280 : 0;
+      }),
+      vi.spyOn(Element.prototype, "clientLeft", "get").mockImplementation(function (this: Element) {
+        return inWindow.call(this) ? 1 : 0;
+      }),
+    ];
+    try {
+      render(
+        <div className="window">
+          <ActionsMenu label="Task actions" items={items(vi.fn())} disabled={false} />
+        </div>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+      const menu = screen.getByRole("menu");
+      expect(menu.style.getPropertyValue("--actions-frame")).toBe("280px");
+      // Hung from the trigger's end it would start 157px before the inner edge (1px into the window).
+      expect(menu).toHaveStyle({ translate: "158px" });
+    } finally {
+      for (const spy of measured) spy.mockRestore();
+    }
+  });
+
   it("uses a shared Button for an opted-in visible trigger and restores keyboard focus", async () => {
     const { container } = render(
       <ActionsMenu
