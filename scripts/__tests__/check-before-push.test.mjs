@@ -36,7 +36,12 @@ import {
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
 import { judgeReview } from "../lib/review-record/check.mjs";
-import { lintHeadroomGate, sonarGate } from "../lib/push-gates.mjs";
+import {
+  dataFlowUnchecked,
+  lintHeadroomGate,
+  shellRuleGate,
+  sonarGate,
+} from "../lib/push-gates.mjs";
 import { secretScan } from "../lib/secret-scan.mjs";
 import { workflowScan } from "../lib/workflow-scan.mjs";
 import { checkProperty } from "../../tests/support/property-testing.ts";
@@ -75,11 +80,13 @@ vi.mock("../lib/secret-scan.mjs", () => ({ secretScan: vi.fn(() => undefined) })
 // The same for the workflow scan, which workflow-scan.test.mjs covers.
 vi.mock("../lib/workflow-scan.mjs", () => ({ workflowScan: vi.fn(() => undefined) }));
 
-// Both start programs of their own; push-gates.test.mjs covers them. Nothing to judge by default.
+// push-gates.test.mjs covers what they judge. Nothing to judge by default.
 vi.mock("../lib/push-gates.mjs", () => ({
   LINT_BUDGET_PERCENT: 95,
   sonarGate: vi.fn(() => undefined),
   lintHeadroomGate: vi.fn(() => undefined),
+  shellRuleGate: vi.fn(() => undefined),
+  dataFlowUnchecked: vi.fn(() => undefined),
 }));
 
 // These synthetic workflows have no hygiene or CodeQL jobs. push-analysis.test.mjs exercises both.
@@ -1045,6 +1052,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   it.each([
     ["SonarSource's analyzer on every changed file", sonarGate, "css:S4666 on an old line"],
     ["the repository lint below 95 % of its memory budget", lintHeadroomGate, "above 95 %"],
+    ["shell rules SonarCloud applies", shellRuleGate, "shelldre:S7688 a.sh:2"],
   ])(
     "is red when %s is, and not green when it cannot run",
     async (name, gate, output) => {
@@ -1061,6 +1069,14 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     },
     60_000,
   );
+
+  it("is not green while a changed script's taint rules are unmeasured", async () => {
+    checkout();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    dataFlowUnchecked.mockReturnValueOnce("data-flow rules: unchecked for scripts/a.mjs");
+    expect(await main([], root)).toBe(3);
+    expect(printed).toContain("unchecked for scripts/a.mjs");
+  }, 60_000);
 
   it("says on a red run too that no reading test was found", async () => {
     checkout({ "check:a": 'node -e "process.exit(1)"' });

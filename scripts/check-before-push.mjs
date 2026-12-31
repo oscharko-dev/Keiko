@@ -36,7 +36,13 @@ import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
 import { releaseRepository, releaseTagProblem } from "./lib/release-tags.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
-import { LINT_BUDGET_PERCENT, lintHeadroomGate, sonarGate } from "./lib/push-gates.mjs";
+import {
+  LINT_BUDGET_PERCENT,
+  dataFlowUnchecked,
+  lintHeadroomGate,
+  shellRuleGate,
+  sonarGate,
+} from "./lib/push-gates.mjs";
 import { secretScan } from "./lib/secret-scan.mjs";
 import { codeqlChecks, workflowChecks } from "./lib/push-analysis.mjs";
 import { workflowScan } from "./lib/workflow-scan.mjs";
@@ -121,6 +127,12 @@ export const OTHER_STEPS = Object.freeze({
   ],
   "GitHub only: it judges results of other jobs or GitHub's own event": [
     "release-files/Refuse an unreviewed replacement for the release pull request root",
+    "attest-release-files/Refuse a partial release PR attempt",
+    "stage/Refuse a partial release PR attempt",
+    "stage-npm-root/Refuse a partial release PR attempt",
+    "attest-npm-root/Refuse a partial release PR attempt",
+    "release-packages/Refuse a partial release PR attempt",
+    "release-packages/Read the jobs of this attempt",
     "stage/Validate stable tag and governed release authority",
     "protected-branch-gate/Confirm dev branch gate",
     "coverage-sonar/Require every coverage suite to have executed",
@@ -477,6 +489,7 @@ function runWorkflowScan(workflows, { cwd }) {
 
 const ANALYZER_GATE = "SonarSource's analyzer on every changed file (npm run gates:sonar)";
 const LINT_GATE = `the repository lint below ${String(LINT_BUDGET_PERCENT)} % of its memory budget`;
+const SHELL_GATE = "shell rules SonarCloud applies";
 
 /** The paths the branch adds or changes; deleted ones have nothing left to judge. */
 function changedFiles(git, base) {
@@ -485,13 +498,14 @@ function changedFiles(git, base) {
   return names.split("\0").filter(Boolean);
 }
 
-/** Runs both, alone: each needs most of the machine. A red one is added to `failed`. */
+/** Runs them one by one: the first two need most of the machine. A red one is added to `failed`. */
 function runPushGates(base, git, { cwd }, failed) {
   const files = changedFiles(git, base);
   const unavailable = [];
   for (const [command, gate] of [
     [ANALYZER_GATE, () => sonarGate({ cwd, base, files })],
     [LINT_GATE, () => lintHeadroomGate({ cwd, files })],
+    [SHELL_GATE, () => shellRuleGate({ cwd, files })],
   ]) {
     const result = gate();
     if (result === undefined) continue;
@@ -501,6 +515,8 @@ function runPushGates(base, git, { cwd }, failed) {
       if (result.code !== 0) failed.push(command);
     }
   }
+  const dataFlow = dataFlowUnchecked({ cwd, files });
+  if (dataFlow !== undefined) unavailable.push(dataFlow);
   return { unavailable };
 }
 
