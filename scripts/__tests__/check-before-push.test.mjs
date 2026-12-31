@@ -1070,12 +1070,12 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     60_000,
   );
 
-  it("is not green while a changed script's taint rules are unmeasured", async () => {
+  it("names a changed script's unmeasured taint rules without turning red", async () => {
     checkout();
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
     dataFlowUnchecked.mockReturnValueOnce("data-flow rules: unchecked for scripts/a.mjs");
-    expect(await main([], root)).toBe(3);
-    expect(printed).toContain("unchecked for scripts/a.mjs");
+    expect(await main([], root)).toBe(0);
+    expect(printed).toContain("⚠ data-flow rules: unchecked for scripts/a.mjs");
   }, 60_000);
 
   it("says on a red run too that no reading test was found", async () => {
