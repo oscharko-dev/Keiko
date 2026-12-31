@@ -822,12 +822,24 @@ describe("update remediation manager", () => {
   it("shows a connector sync instruction when the stored index cannot be renewed", async () => {
     const dir = makeStateDir();
     const fake = fakeLocalKnowledge("failed");
-    const subject = manager(dir, {
-      inspect: fake.inspect,
-      reindexAll: async () => ({
-        ...(await fake.reindexAll()),
-        needsConnectorSync: 1,
-      }),
+    const localState = createUpdateLocalStateManager({ stateDir: dir, now: () => NOW });
+    const audited: unknown[] = [];
+    const subject = createUpdateRemediationManager({
+      localState: {
+        ...localState,
+        recordAuditEvent: (eventType, payload) => {
+          audited.push([eventType, payload?.status]);
+          return localState.recordAuditEvent(eventType, payload);
+        },
+      },
+      localKnowledge: {
+        inspect: fake.inspect,
+        reindexAll: async () => ({
+          ...(await fake.reindexAll()),
+          needsConnectorSync: 1,
+        }),
+      },
+      now: () => NOW,
     });
     const request = {
       actionId: "local-knowledge-reindex:local-knowledge",
@@ -837,6 +849,8 @@ describe("update remediation manager", () => {
     const report = await subject.runAction(request);
     expect(report.overallStatus).toBe("pending");
     expect(report.actions[0]?.failure).toBe("connector-sync-required");
+    // The audit says that the update waits, not that a retry failed.
+    expect(audited).toEqual([["remediation-blocked", "pending"]]);
     expect(manager(dir, fake).getStatus(request).actions[0]?.failure).toBe(
       "connector-sync-required",
     );

@@ -66780,6 +66780,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "remediation-completed",
           "remediation-failed",
           "remediation-deferred",
+          "remediation-blocked",
         ],
       },
       occurredAt: {

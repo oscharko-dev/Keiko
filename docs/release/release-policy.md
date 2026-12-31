@@ -64,6 +64,11 @@ the preceding minor on latest through the protected dev procedure in the
 [runbook](release-publish-workflow.md#a-patch-during-the-test). Every normal gate applies.
 The version and the contents of that tree must describe just that patch.
 
+Reverting a merge is no rollback for an installation that already ran the newer version. The local UI
+database only migrates forward, and an older build refuses a newer schema (`UI_STORE_SCHEMA_NEWER`).
+A release that changes the schema is therefore repaired by a new version, never by asking people to
+install the previous one over the same data.
+
 ## Release criteria
 
 A release is cut only when all of these hold:
