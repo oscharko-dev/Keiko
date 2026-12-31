@@ -10,5 +10,6 @@ import { keepGitLockRecordsIn, openSignedGitLock } from "./gitAbandonedLock.js";
 export function leaveAbandonedGitLock(path: string): void {
   keepGitLockRecordsIn(join(dirname(path), "keiko-lock-records"));
   closeSync(openSignedGitLock(path));
-  writeFileSync(path, readFileSync(path, "utf8").replace(/\d+\n$/u, "999999999999\n"));
+  const signed = readFileSync(path, "utf8");
+  writeFileSync(path, `${signed.slice(0, signed.lastIndexOf(" "))} 999999999999\n`);
 }
