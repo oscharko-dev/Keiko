@@ -371,6 +371,31 @@ function mayLend(jobs) {
 }
 
 /**
+ * Every job of a run's latest attempt, read page by page. `null` means the list is unreadable or
+ * longer than this resolver reads, so it proves nothing.
+ * @param {string} repo
+ * @param {number} runId
+ * @param {string} token
+ * @returns {Promise<unknown[] | null>}
+ */
+async function latestAttemptJobs(repo, runId, token) {
+  const collected = [];
+  for (let page = 1; page <= MAX_JOB_PAGES; page += 1) {
+    const payload = await api(
+      `/repos/${repo}/actions/runs/${runId}/jobs?per_page=${JOBS_PER_PAGE}&page=${page}`,
+      token,
+    );
+    const { jobs, total_count: total } = /** @type {{ jobs?: unknown, total_count?: unknown }} */ (
+      payload
+    );
+    if (!Array.isArray(jobs)) return null;
+    collected.push(...jobs);
+    if (jobs.length < JOBS_PER_PAGE || collected.length >= Number(total)) return collected;
+  }
+  return null;
+}
+
+/**
  * A run only counts as evidence when every job this integration run is about to skip actually
  * EXECUTED there and concluded `success`. A skipped job in the candidate would otherwise let an
  * unmeasured gate pass itself off as proven.
@@ -386,8 +411,7 @@ export async function candidateProvedEveryReusedJob(
   token,
   separateDevCoverage = false,
 ) {
-  const payload = await api(`/repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, token);
-  const jobs = /** @type {{ jobs?: unknown }} */ (payload).jobs;
+  const jobs = await latestAttemptJobs(repo, runId, token);
   if (!mayLend(jobs)) return false;
   const passed = jobs.filter(
     (job) => /** @type {{ conclusion?: unknown }} */ (job).conclusion === "success",
@@ -422,10 +446,9 @@ export async function candidateProvedEveryReusedJob(
  * @returns {Promise<boolean>}
  */
 export async function runProvedHotfixLane(repo, runId, token) {
-  const payload = await api(`/repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, token);
-  const jobs = /** @type {{ jobs?: unknown }} */ (payload).jobs;
+  const jobs = await latestAttemptJobs(repo, runId, token);
   return (
-    Array.isArray(jobs) &&
+    jobs !== null &&
     jobs.some(
       (job) =>
         /** @type {{ name?: unknown }} */ (job).name === HOTFIX_LANE_JOB_NAME &&
