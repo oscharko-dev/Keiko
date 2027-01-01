@@ -65,7 +65,10 @@ function diagPatchInstalled(project) {
       if (match === null) throw new Error("probe not found: " + probe);
       text = text.replace(head, "async function " + probe + "(" + match[1] + ") { return diagProbe('" + probe + "', ctx, () => " + probe + "Inner(" + match[1] + ")); }\\nasync function " + probe + "Inner(" + match[1] + ") {");
     }
-    diagWrite(path, text + diagProbeSource());
+    const baked = JSON.stringify(process.env.KEIKO_DIAG_DIR);
+    const trace = readFileSync(".diagnosis/scripts/diagnose/trace-git-spawns.mjs", "utf8").replace("process.env.KEIKO_DIAG_DIR", () => baked);
+    diagWrite(diagJoin(diagDir(path), "diag-trace.mjs"), trace);
+    diagWrite(path, 'import "./diag-trace.mjs";' + String.fromCharCode(10) + text + diagProbeSource().replaceAll("process.env.KEIKO_DIAG_DIR", () => baked));
   }
 }
 function diagProbeSource() {
