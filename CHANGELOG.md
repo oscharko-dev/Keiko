@@ -32,6 +32,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Fixed
 
+- Coding Workbench: A scheduled continuation that did its work is no longer reported as failed, also after Keiko restarted. #5012
 - Chat: When Keiko stops unexpectedly in the middle of a reply, the part you already saw is kept and marked as unfinished. #5012
 - Chat: A reply without tool steps that is being written when your browser session ends, after twelve hours or a long sleep of the computer, is now finished and saved in the chat. You see it after reconnecting. #5012
 - Chat: When the clock of your computer is set back during a reply, the text you already saw is kept while you reconnect. #5012
