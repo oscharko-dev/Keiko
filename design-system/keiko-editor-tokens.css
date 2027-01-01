@@ -208,8 +208,6 @@
     --ed-line-active: color-mix(in oklch, var(--fg) 10%, transparent);
     --ed-indent-guide: var(--line);
     --ed-whitespace: color-mix(in oklch, var(--fg) 34%, transparent);
-    --ed-find-match-border: var(--ed-focus);
-    --ed-line-active-border: var(--line-strong);
     --ed-ghost: oklch(0.74 0.004 160);
   }
   [data-theme="light"] {
@@ -250,8 +248,6 @@
   --ed-line-active: color-mix(in oklch, var(--fg) 10%, transparent);
   --ed-indent-guide: var(--line);
   --ed-whitespace: color-mix(in oklch, var(--fg) 34%, transparent);
-  --ed-find-match-border: var(--ed-focus);
-  --ed-line-active-border: var(--line-strong);
   --ed-ghost: oklch(0.74 0.004 160);
 }
 [data-hc="more"][data-theme="light"] {
@@ -272,6 +268,17 @@
   --ed-syn-regexp: #8a2020;
   --ed-ghost: oklch(0.42 0.01 160);
 }
+/* Marks get a visible edge here, in both themes. */
+@media (prefers-contrast: more) {
+  :root {
+    --ed-find-match-border: var(--ed-focus);
+    --ed-line-active-border: var(--line-strong);
+  }
+}
+[data-hc="more"] {
+  --ed-find-match-border: var(--ed-focus);
+  --ed-line-active-border: var(--line-strong);
+}
 
 /* ===== WINDOWS CONTRAST THEMES (forced colors). The editor switches forced
    recolouring off, so Keiko's editor colours are system colours of the person's
@@ -281,18 +288,18 @@
 @media (forced-colors: active) {
   :root,
   :root[data-theme] {
-    --ed-syn-comment: CanvasText;
-    --ed-syn-string: CanvasText;
-    --ed-syn-number: CanvasText;
-    --ed-syn-constant: CanvasText;
-    --ed-syn-keyword: CanvasText;
-    --ed-syn-type: CanvasText;
-    --ed-syn-function: CanvasText;
-    --ed-syn-property: CanvasText;
-    --ed-syn-variable: CanvasText;
-    --ed-syn-operator: CanvasText;
-    --ed-syn-punct: CanvasText;
-    --ed-syn-regexp: CanvasText;
+    --ed-syn-comment: var(--ed-fg);
+    --ed-syn-string: var(--ed-fg);
+    --ed-syn-number: var(--ed-fg);
+    --ed-syn-constant: var(--ed-fg);
+    --ed-syn-keyword: var(--ed-fg);
+    --ed-syn-type: var(--ed-fg);
+    --ed-syn-function: var(--ed-fg);
+    --ed-syn-property: var(--ed-fg);
+    --ed-syn-variable: var(--ed-fg);
+    --ed-syn-operator: var(--ed-fg);
+    --ed-syn-punct: var(--ed-fg);
+    --ed-syn-regexp: var(--ed-fg);
     --ed-bg: Canvas;
     --ed-bg-gutter: Canvas;
     --ed-fg: CanvasText;

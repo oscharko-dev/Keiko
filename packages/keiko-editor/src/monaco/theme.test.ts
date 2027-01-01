@@ -445,7 +445,10 @@ describe("editor tokens under forced colours", () => {
   );
 
   it.each(EDITOR_THEME_TOKEN_NAMES)("gives %s a system colour", (token) => {
-    expect(forced.get(token)).toMatch(
+    const value = forced.get(token);
+    // A reference counts only when this same block gives its target a system colour.
+    const target = /^var\((--ed-[\w-]+)\)$/u.exec(value ?? "")?.[1];
+    expect(target === undefined ? value : forced.get(target)).toMatch(
       /^(?:Canvas|CanvasText|Highlight|HighlightText|GrayText|transparent)$/u,
     );
   });
