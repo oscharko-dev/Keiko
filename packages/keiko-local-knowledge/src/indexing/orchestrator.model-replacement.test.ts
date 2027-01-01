@@ -249,6 +249,24 @@ const UNTOUCHED = {
 const MOVED = { pod: NEXT.modelId, models: [NEXT.modelId], vectors: 2, shadow: 0 };
 
 describe("runIndexingJob — moving a pod onto another search model", () => {
+  it("owns the single-pod passage counts only during the shadow phase", async () => {
+    const store = await indexedPod();
+    const counts: number[] = [];
+    await drain(store, {
+      force: true,
+      replacementIdentity: { identity: NEXT, modelEpoch: 0, reembedOnly: true },
+      concurrency: 1,
+      batchSize: 1,
+      embeddingAdapter: adapterFor(NEXT, [], () => {
+        expect(isPodBeingIndexed(POD, "replacement")).toBe(true);
+        counts.push(podIndex(store).shadow);
+        return Promise.resolve(undefined);
+      }),
+    });
+    expect(counts).toEqual([0, 1]);
+    expect(isPodBeingIndexed(POD, "replacement")).toBe(false);
+  });
+
   it("embeds every stored text once and publishes the new model with the complete index", async () => {
     const store = await indexedPod();
     const seen: string[] = [];

@@ -86,6 +86,17 @@ describe("PodRunCard (knowledge-pods.html#mock-long)", () => {
     expect(screen.getByTestId("pod-run-document")).toHaveTextContent("Read text320 pages");
   });
 
+  it("shows staged passages instead of a stalled document counter during a model move", () => {
+    const run = detail([]);
+    const view = render(
+      <PodRunCard detail={{ ...run, replacementProgress: { embedded: 2, total: 7 } }} now={NOW} />,
+    );
+    expect(screen.getByText("Processing: 2 of 7 passages")).toBeVisible();
+    expect(screen.queryByText("Document 3 of 5")).toBeNull();
+    view.rerender(<PodRunCard detail={run} now={NOW} />);
+    expect(screen.getByText("Document 3 of 5")).toBeVisible();
+  });
+
   it("keeps the document position visible without a large-file checkpoint", () => {
     const view = render(<PodRunCard detail={detail([])} now={NOW} />);
     expect(screen.getByText("Document 3 of 5")).toBeInTheDocument();

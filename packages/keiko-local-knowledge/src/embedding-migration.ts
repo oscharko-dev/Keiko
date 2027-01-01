@@ -18,7 +18,10 @@ import type {
   KnowledgeCapsuleId,
   KnowledgeSourceId,
 } from "@oscharko-dev/keiko-contracts";
-import type { OpenAIEmbeddingAdapter } from "@oscharko-dev/keiko-model-gateway";
+import {
+  EMBEDDING_NORMALIZATION,
+  type OpenAIEmbeddingAdapter,
+} from "@oscharko-dev/keiko-model-gateway";
 
 import { getCapsule, writeCapsuleEmbeddingIdentity } from "./capsule-lifecycle.js";
 import { readDocumentTextSpan } from "./discovery/persist.js";
@@ -686,27 +689,13 @@ function movePodOntoTarget(
   db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c });
 }
 
-// Match the three fields enforced by vectors_identity_bi before the first live row moves.
-// Only the rejected rows need another embedding. The others still belong to this target.
+// Both cutover paths use the same null-safe comparison as a resumed model change.
 function rejectMismatchedShadow(
   db: Db,
   capsuleId: KnowledgeCapsuleId,
   identity: EmbeddingModelIdentity,
 ): boolean {
-  const result = db
-    .prepare(
-      `DELETE FROM vectors_shadow WHERE capsule_id = :c AND (
-        embedding_model_provider <> :provider OR embedding_model_id <> :model
-        OR vector_dimensions <> :dimensions
-      )`,
-    )
-    .run({
-      c: String(capsuleId),
-      provider: identity.provider,
-      model: identity.modelId,
-      dimensions: identity.vectorDimensions,
-    });
-  return result.changes !== 0;
+  return dropForeignShadow(db, capsuleId, identity) > 0;
 }
 
 // What an earlier, paused move of this pod left behind is kept only where it belongs to the space the
@@ -724,7 +713,7 @@ function dropForeignShadow(
       OR vector_metric IS NOT :metric OR embedding_normalization IS NOT :normalization
       OR embedding_instruction_version IS NOT :instruction
       OR embedding_dimensions_param IS NOT :param
-      OR (:revision IS NOT NULL AND embedding_model_revision IS NOT :revision)
+      OR embedding_model_revision IS NOT :revision
     )`,
     )
     .run({
@@ -734,7 +723,7 @@ function dropForeignShadow(
       dimensions: identity.vectorDimensions,
       space: identity.embeddingSpaceFingerprint ?? null,
       metric: identity.vectorMetric,
-      normalization: identity.normalization ?? null,
+      normalization: identity.normalization ?? EMBEDDING_NORMALIZATION,
       instruction: identity.instructionVersion ?? null,
       param: identity.dimensionsParam ?? null,
       revision: identity.modelRevision ?? null,

@@ -351,6 +351,13 @@ change in progress. A changed configuration names only the target. The pods are 
 into a shadow table while the old index answers. One transaction moves all chosen pods and
 makes the target active, so no question ever combines the two spaces (`embedding-migration.ts`, `local-knowledge-embedding-migration.ts`).
 
+Schema v38 checks the complete embedding identity on live vector inserts and updates. The
+provider, model, revision, dimensions, metric, instruction, endpoint fingerprint and dimensions
+parameter must match, including missing values. A legacy pod without a normalization setting uses
+the writer's L2 default. A staged change checks the target before publishing and discards foreign
+rows so that retry can replace them. Upgrading replaces the guards in place and preserves existing
+rows. Back up the data folder before upgrading. An older binary requires the pre-upgrade copy.
+
 Every indexing run holds its pod from start to end (`indexing/active-runs.ts`), and a cutover never
 touches a held pod. Every change of the central model has its own identity, which a stop must name. The
 recorded model of a pod that has an index moves to another vector space only in the transaction that puts its complete replacement index in

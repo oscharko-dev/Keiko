@@ -379,6 +379,8 @@ interface RunState {
   // document found unchanged afterwards was processed by this run, not skipped, and a passage that
   // comes out the same when a document is cut again keeps its vector (`storedVectorReader`).
   vectorsRenewed: boolean;
+  // Only the interval in which the current job owns the replacement rows.
+  replacingModel?: boolean;
   totalDocuments: number;
   processedDocuments: number;
   failedDocuments: number;
@@ -5246,6 +5248,7 @@ export async function* runIndexingJob(options: IndexingOptions): AsyncIterable<I
         ? recordedIndexIsComplete(options.store._internal.db, options.capsuleId)
         : podIndexIsComplete(running),
     options.searchModel,
+    () => running?.replacingModel === true,
   );
   let thrown = false;
   try {
@@ -5384,13 +5387,20 @@ async function moveOntoReplacementModel(state: RunState): Promise<IndexingJobErr
     state.capsule = updateCapsuleEmbeddingModelIdentity(store, capsuleId, identity);
     return undefined;
   }
-  const outcome = await replacePodIndexModel(
-    store,
-    capsuleId,
-    replacement,
-    replacementEmbedding(state),
-  );
-  return settleModelReplacement(state, replacement, outcome);
+  // Shadow takeover is synchronous before the first await. The detail poll can now
+  // count even a first batch still in flight, without showing an earlier run's rows.
+  state.replacingModel = true;
+  try {
+    const outcome = await replacePodIndexModel(
+      store,
+      capsuleId,
+      replacement,
+      replacementEmbedding(state),
+    );
+    return settleModelReplacement(state, replacement, outcome);
+  } finally {
+    state.replacingModel = false;
+  }
 }
 
 function settleModelReplacement(

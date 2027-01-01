@@ -783,6 +783,10 @@ describe("a pod that is moved to another search model while a run writes it", ()
     const { db } = store._internal;
     const renewPod = once(() => {
       movePod(store);
+      updateCapsuleEmbeddingModelIdentity(store, POD, {
+        ...MOVED,
+        embeddingSpaceFingerprint: "earlier-space",
+      });
       db.prepare("UPDATE vectors SET embedding_space_fingerprint = 'earlier-space'").run();
       const renewed = { ...MOVED, embeddingSpaceFingerprint: "renewed-space" };
       updateCapsuleEmbeddingModelIdentity(store, POD, renewed);

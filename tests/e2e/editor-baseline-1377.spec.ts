@@ -825,7 +825,8 @@ async function scenarioQuickFix(page: Page, testInfo: TestInfo): Promise<void> {
 
   const response = languageResponse(page, "codeActions");
   await placeCursorOnSymbol(workspace, "return missingHelperValue;", "missingHelperValue");
-  await page.keyboard.press("Control+Period");
+  // Monaco binds Quick Fix to Cmd on the WebKit Mac profile, Ctrl on Windows profiles.
+  await page.keyboard.press(`${await editorModifier(page)}+Period`);
   const body = (await response) as {
     readonly result?: { readonly actions?: readonly { readonly title: string }[] };
   };
@@ -834,7 +835,7 @@ async function scenarioQuickFix(page: Page, testInfo: TestInfo): Promise<void> {
     hasText: /update import from "\.\/helper\.js"/iu,
   });
   await expect(action.first()).toBeVisible();
-  await page.keyboard.press("Control+Period");
+  await action.first().click();
 
   await expect(workspace.getByLabel(/error diagnostic .*missingHelperValue/iu)).toHaveCount(0);
   await attachShot(page, testInfo, "quick-fix-resolved.png");

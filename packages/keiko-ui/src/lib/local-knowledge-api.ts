@@ -709,6 +709,8 @@ export interface SourceIndexStats {
 }
 
 export interface CapsuleDetail {
+  /** Passages already staged for this pod's new search model, separate from the live index. */
+  readonly replacementProgress?: { readonly embedded: number; readonly total: number };
   readonly capsule: KnowledgeCapsule;
   /** The connection of a pod that only a sync fills, as in the pod list. */
   readonly connectorAuthRef?: string;

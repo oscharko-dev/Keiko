@@ -1,6 +1,6 @@
 /** Normal Editor keeps manual editing and split panes without agent control or subscriptions. */
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { editorModifier } from "./support/editor-chord.js";
+import { editorModifier, focusMonacoInput } from "./support/editor-chord.js";
 import {
   EDITOR_SELECTORS,
   cleanupEditorWorkspaces,
@@ -76,8 +76,7 @@ test("normal Editor keeps manual undo and redo without an agent channel", async 
   const workspace = await openManualEditor(page, request);
   await expect.poll(() => readEditorBuffer(workspace)).toBe(INITIAL_CONTENT.trimEnd());
   const modifier = await editorModifier(page);
-  const input = workspace.locator(".monaco-editor .native-edit-context").first();
-  await input.focus();
+  await focusMonacoInput(workspace);
   await page.keyboard.press(`${modifier}+Home`);
   await page.keyboard.press("End");
   await page.keyboard.press("ArrowLeft");

@@ -1122,9 +1122,21 @@ function loadIndexingJobs(
   return { items, total: totalRow.n };
 }
 
+// A paused replacement leaves its staged passages in place. Only the running pod owns
+// them for display. A central change reports its counts in the migration panel instead.
+function replacementProgress(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+): { readonly replacementProgress?: { readonly embedded: number; readonly total: number } } {
+  if (!isPodBeingIndexed(capsuleId, "replacement")) return {};
+  const embedded = countForTable(store, "vectors_shadow", capsuleId);
+  const total = countForTable(store, "chunks", capsuleId);
+  return total === 0 ? {} : { replacementProgress: { embedded, total } };
+}
+
 function countForTable(
   store: ReturnType<typeof openKnowledgeStore>,
-  table: "documents" | "chunks" | "vectors",
+  table: "documents" | "chunks" | "vectors" | "vectors_shadow",
   capsuleId: string,
 ): number {
   const row = store._internal.db
@@ -1570,6 +1582,7 @@ async function buildCapsuleResponseBody(
       parserDiagnostics: diagnostics.items,
       parserDiagnosticsTotal: diagnostics.total,
       parserDiagnosticsTruncated: diagnostics.total > diagnostics.items.length,
+      ...replacementProgress(store, capsule.id),
       indexingJobs: jobs.items,
       indexingJobsTotal: jobs.total,
       indexingJobsTruncated: jobs.total > jobs.items.length,

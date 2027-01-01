@@ -902,13 +902,15 @@ describe("embedChunkBatch — array-batch port (#189 GRD-004)", () => {
   });
 
   it("passes optional batch transport fields and supports non-l2 persisted vectors", async () => {
-    const { store, cleanup, seeded, chunks } = buildFixture();
+    const batch = buildFixture();
+    const { store, cleanup, seeded, chunks } = batch;
     const controller = new AbortController();
     const pinnedIdentity: EmbeddingModelIdentity = {
       ...DEFAULT_EMBEDDING,
       dimensionsParam: DEFAULT_EMBEDDING.vectorDimensions,
       normalization: "none",
     };
+    usePodIdentity(batch, pinnedIdentity);
     const requests: Parameters<NonNullable<OpenAIEmbeddingAdapter["requestBatch"]>>[0][] = [];
     const adapter: OpenAIEmbeddingAdapter = {
       endpoint: "https://example.test/v1",

@@ -34,6 +34,9 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Desktop: In Safari, a newly opened window no longer stays empty at times. #5012
 - Coding Workbench: In Safari, the input and its buttons stay in view when the window gets larger while a long text is being written. #5012
+- Knowledge Pods: Keiko no longer accepts search data of another search model into a pod, even when both models have the same name. #4887
+- Knowledge Pods: While a pod moves to another search model, its card counts the finished passages, including those saved before a pause. #4963
+- Knowledge Pods: When an answer needs several facts and the link between them is missing in the documents, Keiko asks the model to say so instead of guessing. #4931
 - Coding Workbench: An unfinished Undo or Restore now holds new requests in every window using that folder. If its record is damaged, Keiko asks you to check your files. #3012
 - Coding Workbench: After a restart of Keiko, it now says why the Undo of an earlier run is no longer offered. #3012
 - Coding Workbench: The approval for staging shows the line counts Git records, also for files with masked values or other encodings, and shows no numbers when it cannot count exactly. #3012

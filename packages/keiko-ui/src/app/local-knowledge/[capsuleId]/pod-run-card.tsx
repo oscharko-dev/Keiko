@@ -235,8 +235,10 @@ function RunProgressLine({
 
 export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
   const t = useTranslate();
+  const locale = useLocale();
   const health = detail?.largeDocumentHealth;
-  const doc = currentLargeDocument(health?.progress ?? []);
+  const staged = detail?.replacementProgress;
+  const doc = staged === undefined ? currentLargeDocument(health?.progress ?? []) : undefined;
   const estimates = useRunEstimates(measuredSteps(doc), detail);
   const { startedAt, finished, total } = runDocuments(detail);
   // Only real numbers: how long it runs shows once the run's own start is read, never a guess.
@@ -248,7 +250,18 @@ export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
       aria-label={t("localKnowledge.run.region")}
       data-testid="pod-run"
     >
-      {doc === undefined && finished < total ? (
+      {staged === undefined ? null : (
+        <div>
+          <output className={styles.cmpName}>
+            {t("localKnowledge.migration.state.reindexing", {
+              embedded: formatCount(staged.embedded, locale),
+              total: formatCount(staged.total, locale),
+            })}
+          </output>
+          <Bar value={share(staged.embedded, staged.total) ?? 0} />
+        </div>
+      )}
+      {staged === undefined && doc === undefined && finished < total ? (
         <div className={styles.cmpRunDoc}>
           <FilesIcon size={15} />
           <span className={styles.cmpName}>
@@ -260,7 +273,7 @@ export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
         </div>
       ) : null}
       {/* One document has no documents bar: it would stand at 0 % while its steps advance. */}
-      {total > 1 ? (
+      {staged === undefined && total > 1 ? (
         <div
           role="img"
           aria-label={t("localKnowledge.pod.state.processingCount", { done: finished, total })}

@@ -3667,6 +3667,50 @@ describe("local-knowledge handlers", () => {
     inspect.close();
   });
 
+  it("shows the single pod move only while its run owns the staged vectors", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const { capsuleId: capId, chunkIds } = await seedCapsuleWithVectors(store, {
+      text: "One passage",
+    });
+    const db = store._internal.db;
+    const columns = db
+      .prepare("PRAGMA table_info(vectors_shadow)")
+      .all()
+      .map((row) => String(row.name))
+      .join(", ");
+    db.exec(`INSERT INTO vectors_shadow (${columns}) SELECT ${columns} FROM vectors LIMIT 1`);
+    store.close();
+    const read = async (): Promise<unknown> =>
+      (
+        await handleGetLocalKnowledgeCapsule(
+          { ...baseCtx(tmp, "GET"), params: { capsuleId: String(capId) } },
+          depsFor(tmp),
+        )
+      ).body;
+    let replacing = false;
+    const release = holdPodForIndexing(
+      capId,
+      () => true,
+      undefined,
+      () => replacing,
+    );
+    try {
+      expect(await read()).not.toHaveProperty("replacementProgress");
+      replacing = true;
+      expect(await read()).toMatchObject({
+        replacementProgress: { embedded: 1, total: chunkIds.length },
+        health: { vectorCount: chunkIds.length },
+      });
+    } finally {
+      release();
+    }
+    expect(await read()).not.toHaveProperty("replacementProgress");
+  });
+
   it("tells the pod page whether a pod that is being processed still answers", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);
