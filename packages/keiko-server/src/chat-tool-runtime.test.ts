@@ -1005,7 +1005,9 @@ it("tells the owner of a live request that the entry needs correcting, an unknow
   });
   expect(privateProfileExchange(f)?.humanInput?.state).toBe("awaiting-input");
   await handleCancelJiraHumanInput(context({}, { requestId: input.requestId }), f.deps);
-  await expect(pending).rejects.toMatchObject({ code: "cancelled" });
+  // An explicit cancel settles the call as refused and lets the reply finish (JIRA-09).
+  await expect(pending).resolves.toMatchObject({ status: 200 });
+  expect(f.requests.every((request) => request.method === "GET")).toBe(true);
 });
 
 it("refuses a stale protected revision without replacing the held input", async () => {
