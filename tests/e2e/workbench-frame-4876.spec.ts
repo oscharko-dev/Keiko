@@ -140,21 +140,26 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await expect(review).toBeHidden();
   await expect(changes).toBeFocused();
   // The fixture model may add its tool-calling notice above the transcript.
-  // The header and the dock leave three quarters of the frame to both together. The line with
+  // The header and the dock leave three quarters of the frame to both together, with the gap
+  // above the notice, so the measure starts where the header ends. The line with
   // project, location and branch belongs to a new task only and leaves with the first message
   // (composer-one-row.spec.ts proves that it is gone while a task runs).
   const notice = window.getByRole("alert");
   await expect(notice.filter({ hasNotText: MODEL_CHECK_NOTICE })).toHaveCount(0);
-  const [frame, transcript, place, noticeBox] = await Promise.all([
+  const header = window
+    .locator("header")
+    .filter({ has: page.getByRole("button", { name: "New task", exact: true }) });
+  const [frame, headerBox, transcript, place, noticeBox] = await Promise.all([
     window.boundingBox(),
+    header.boundingBox(),
     window.getByRole("log", { name: "Event stream" }).boundingBox(),
     repo.boundingBox(),
     notice.count().then((count) => (count === 0 ? null : notice.first().boundingBox())),
   ]);
-  if (frame === null || transcript === null || place === null)
+  if (frame === null || headerBox === null || transcript === null || place === null)
     throw new Error("Missing Workbench frame geometry.");
   expect(noticeBox?.height ?? 0).toBeLessThanOrEqual(48);
-  const top = noticeBox?.y ?? transcript.y;
+  const top = headerBox.y + headerBox.height;
   expect(transcript.y + transcript.height - top + place.height).toBeGreaterThanOrEqual(
     frame.height * 0.75 - 2,
   );
