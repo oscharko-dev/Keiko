@@ -82,12 +82,36 @@ export function stagedVendorDirectory(workspaceName) {
 const ABSOLUTE_README_TARGET = /^(?:https:\/\/|mailto:|#)/u;
 const MARKDOWN_TARGET = /\]\(\s*<?([^)\s>]+)/gu;
 const REFERENCE_TARGET = /^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)/gmu;
-const HTML_TARGET = /\b(?:src|srcset|href)\s*=\s*["']?([^"'\s>]+)/giu;
+const HTML_TARGET = /\b(?:src|href)\s*=\s*["']?([^"'\s>]+)/giu;
+
+const SRCSET = /\bsrcset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/giu;
+
+// A URL can contain commas. A trailing comma ends a descriptorless candidate,
+// otherwise the descriptors extend to the next comma.
+function srcsetTargets(value) {
+  const targets = [];
+  let rest = value;
+  while (rest.length > 0) {
+    const url = /^[,\s]*([^\s,]\S*)/u.exec(rest);
+    if (!url) break;
+    targets.push(url[1].replace(/,+$/u, ""));
+    rest = rest.slice(url[0].length);
+    if (!url[1].endsWith(",")) {
+      const comma = rest.indexOf(",");
+      if (comma < 0) break;
+      rest = rest.slice(comma + 1);
+    }
+  }
+  return targets;
+}
 
 export function findRelativeReadmeTargets(markdown) {
   const targets = [MARKDOWN_TARGET, REFERENCE_TARGET, HTML_TARGET]
     .flatMap((pattern) => [...markdown.matchAll(pattern)])
     .map((match) => match[1] ?? "");
+  for (const [, double, single, bare] of markdown.matchAll(SRCSET)) {
+    targets.push(...srcsetTargets(double ?? single ?? bare));
+  }
   return [...new Set(targets.filter((target) => !ABSOLUTE_README_TARGET.test(target)))];
 }
 
