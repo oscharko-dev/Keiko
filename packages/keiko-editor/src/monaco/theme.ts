@@ -19,8 +19,15 @@
 
 import type * as monaco from "monaco-editor";
 
-/** The three editor theme variants, all derived from the same #1212 token source. */
-export const EDITOR_THEME_VARIANTS = ["dark", "light", "high-contrast"] as const;
+/** The editor theme variants, all derived from the same #1212 token source. */
+export const EDITOR_THEME_VARIANTS = [
+  "dark",
+  "light",
+  "high-contrast",
+  // A distinct name makes live editors re-read the system colours even on the same hc-black base.
+  "high-contrast-dark",
+  "high-contrast-light",
+] as const;
 
 /** A Keiko Editor theme variant. */
 export type EditorThemeVariant = (typeof EDITOR_THEME_VARIANTS)[number];
@@ -30,6 +37,8 @@ export const EDITOR_THEME_NAME: Readonly<Record<EditorThemeVariant, string>> = {
   dark: "keiko-editor-dark",
   light: "keiko-editor-light",
   "high-contrast": "keiko-editor-high-contrast",
+  "high-contrast-dark": "keiko-editor-high-contrast-dark",
+  "high-contrast-light": "keiko-editor-high-contrast-light",
 };
 
 /**
@@ -41,6 +50,8 @@ export const MONACO_BASE_THEME: Readonly<Record<EditorThemeVariant, monaco.edito
   dark: "vs-dark",
   light: "vs",
   "high-contrast": "hc-black",
+  "high-contrast-dark": "hc-black",
+  "high-contrast-light": "hc-light",
 };
 
 /**
@@ -172,13 +183,18 @@ export const CHROME_TOKEN_COLOR_IDS: Readonly<Record<string, readonly string[]>>
   "--ed-gutter-fg": ["editorLineNumber.foreground"],
   "--ed-gutter-fg-active": ["editorLineNumber.activeForeground"],
   "--ed-line-active": ["editor.lineHighlightBackground"],
+  "--ed-line-active-border": ["editor.lineHighlightBorder"],
   "--ed-cursor": ["editorCursor.foreground"],
   "--ed-selection": ["editor.selectionBackground"],
   "--ed-selection-blur": ["editor.inactiveSelectionBackground"],
+  // A high-contrast base paints the selected text black or white unless the theme says otherwise.
+  "--ed-selection-fg": ["editor.selectionForeground"],
   "--ed-find-match": ["editor.findMatchHighlightBackground"],
   "--ed-find-match-active": ["editor.findMatchBackground"],
+  "--ed-find-match-border": ["editor.findMatchHighlightBorder"],
   "--ed-focus": ["focusBorder", "editorWidget.border", "editor.findMatchBorder"],
   "--ed-bracket-match": ["editorBracketMatch.border"],
+  "--ed-bracket-match-bg": ["editorBracketMatch.background"],
   "--ed-indent-guide": ["editorIndentGuide.background1"],
   "--ed-indent-guide-active": ["editorIndentGuide.activeBackground1"],
   "--ed-whitespace": ["editorWhitespace.foreground"],
@@ -203,6 +219,8 @@ export const CHROME_TOKEN_COLOR_IDS: Readonly<Record<string, readonly string[]>>
   "--ed-suggest-bg": ["editorSuggestWidget.background"],
   "--ed-suggest-sel": ["editorSuggestWidget.selectedBackground"],
   "--ed-suggest-match": ["editorSuggestWidget.highlightForeground"],
+  "--ed-suggest-sel-fg": ["editorSuggestWidget.selectedForeground"],
+  "--ed-suggest-sel-match": ["editorSuggestWidget.focusHighlightForeground"],
   "--ed-minimap-bg": ["minimap.background"],
   "--ed-minimap-slider": ["minimapSlider.background"],
 };

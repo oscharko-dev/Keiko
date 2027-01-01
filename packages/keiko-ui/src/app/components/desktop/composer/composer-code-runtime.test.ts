@@ -181,6 +181,27 @@ describe("Composer shared Monaco runtime", () => {
     expect(fake.model.dispose).toHaveBeenCalledOnce();
   });
 
+  it("re-applies the theme when the system's contrast settings change", async () => {
+    const listeners = new Map<string, () => void>();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      addEventListener: (_type: string, listener: () => void): void => {
+        listeners.set(query, listener);
+      },
+      removeEventListener: (): void => {
+        listeners.delete(query);
+      },
+    }));
+    runtime.create.mockReturnValue(editorDouble().instance);
+    const adapter = await mountComposerCode(hostElement(), testPort());
+    const applied = runtime.theme.mock.calls.length;
+    listeners.get("(forced-colors: active)")?.();
+    expect(runtime.theme).toHaveBeenCalledTimes(applied + 1);
+    adapter.dispose();
+    expect(listeners.size).toBe(0);
+    vi.unstubAllGlobals();
+  });
+
   it("keeps edits, selection and empty-block state synchronized without resetting an unchanged model", async () => {
     const fake = editorDouble();
     runtime.create.mockReturnValue(fake.instance);

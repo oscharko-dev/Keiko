@@ -2570,6 +2570,42 @@
         {
           "property": "--ed-scrollbar-thumb-hover",
           "value": "color-mix(in oklch, var(--ed-fg) 44%, transparent)"
+        },
+        {
+          "property": "--ed-selection-fg",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root",
+          "conditions": []
+        },
+        {
+          "property": "--ed-suggest-sel-fg",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root",
+          "conditions": []
+        },
+        {
+          "property": "--ed-suggest-sel-match",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root",
+          "conditions": []
+        },
+        {
+          "property": "--ed-line-active-border",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root",
+          "conditions": []
+        },
+        {
+          "property": "--ed-find-match-border",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root",
+          "conditions": []
+        },
+        {
+          "property": "--ed-bracket-match-bg",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root",
+          "conditions": []
         }
       ]
     },
@@ -3527,6 +3563,28 @@
         {
           "property": "--ed-scrollbar-thumb-hover",
           "value": "color-mix(in oklch, var(--ed-fg) 68%, transparent)"
+        },
+        {
+          "property": "--ed-find-match-border",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(prefers-contrast: more)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-line-active-border",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(prefers-contrast: more)"
+            }
+          ]
         }
       ]
     },
@@ -4297,6 +4355,18 @@
         {
           "property": "--ed-scrollbar-thumb-hover",
           "value": "color-mix(in oklch, var(--ed-fg) 68%, transparent)"
+        },
+        {
+          "property": "--ed-find-match-border",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": "[data-hc=\"more\"]",
+          "conditions": []
+        },
+        {
+          "property": "--ed-line-active-border",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": "[data-hc=\"more\"]",
+          "conditions": []
         }
       ]
     },
@@ -4602,6 +4672,600 @@
         {
           "property": "--shell-right-rail-reserve",
           "value": "0px"
+        }
+      ]
+    },
+    {
+      "selector": ":root, :root[data-theme]",
+      "conditions": [
+        {
+          "name": "media",
+          "params": "(forced-colors: active)"
+        }
+      ],
+      "declarations": [
+        {
+          "property": "--ed-syn-comment",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-syn-string",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-syn-number",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-syn-constant",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-syn-keyword",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-syn-type",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-syn-function",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-syn-property",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-syn-variable",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-syn-operator",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-syn-punct",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-syn-regexp",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-bg",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-bg-gutter",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-fg",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-gutter-fg",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-gutter-fg-active",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-cursor",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-selection",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-selection-blur",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-selection-fg",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-line-active",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-line-active-border",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-find-match",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-find-match-active",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-find-match-border",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-focus",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-focus-inner",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-bracket-match",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-bracket-match-bg",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-indent-guide",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-indent-guide-active",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-whitespace",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-diff-ins-line",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-diff-ins-text",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-diff-rem-line",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-diff-rem-text",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-diff-ins-gutter",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-diff-rem-gutter",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-diff-chg-gutter",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-error",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-warn",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-info",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-hint",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-agent-ghost",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-ghost",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-suggest-bg",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-suggest-sel",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-suggest-sel-fg",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-suggest-match",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-suggest-sel-match",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-minimap-bg",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
+        },
+        {
+          "property": "--ed-minimap-slider",
+          "source": "design-system/keiko-editor-tokens.css",
+          "selector": ":root,\n  :root[data-theme]",
+          "conditions": [
+            {
+              "name": "media",
+              "params": "(forced-colors: active)"
+            }
+          ]
         }
       ]
     }

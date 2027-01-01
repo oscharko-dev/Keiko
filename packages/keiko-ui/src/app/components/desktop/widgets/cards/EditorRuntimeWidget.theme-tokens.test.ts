@@ -17,4 +17,17 @@ describe("EditorRuntimeWidget governed inlay tokens", () => {
     );
     expect(runtimeSource).toContain("runtimeStyles.themeTokens");
   });
+
+  it("lets Windows recolour the whole hover, including code and actions", () => {
+    const css = readFileSync(join(runtimeDirectory, "../../../../globals.css"), "utf8");
+    expect(css).toMatch(
+      /@media \(forced-colors: active\)\s*\{[^}]*\.monaco-hover[^}]*forced-color-adjust: auto;/u,
+    );
+  });
+
+  it("gives the hints system colours under a Windows contrast theme", () => {
+    const forced = runtimeCss.slice(runtimeCss.indexOf("@media (forced-colors: active)"));
+    expect(forced).toContain("--ed-inlay-fg: GrayText");
+    expect(forced).toContain("--ed-inlay-bg: transparent");
+  });
 });

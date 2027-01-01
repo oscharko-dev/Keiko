@@ -3,6 +3,15 @@
   --ed-inlay-bg: color-mix(in oklch, var(--fg) 8%, transparent);
   --ed-inlay-value-fg: var(--info);
   --ed-inlay-value-bg: color-mix(in oklch, var(--info) 14%, transparent);
+
+  /* These hints are declared here, below the root, so their Windows contrast values are too
+     (design-system/keiko-editor-tokens.css). Nested, so the composer's composed copy gets them. */
+  @media (forced-colors: active) {
+    --ed-inlay-fg: GrayText;
+    --ed-inlay-bg: transparent;
+    --ed-inlay-value-fg: CanvasText;
+    --ed-inlay-value-bg: transparent;
+  }
 }
 
 /* Keep editor scrollbar and diagnostic targets clear of the window's inner resize edge. */
