@@ -1,5 +1,5 @@
 // Signs a statement about a run on our own Mac and publishes it for the tree it ran on
-// (docs/qa/local-ci.md). Used on the Mac host by run-mac-proof.mjs and run-mac-coverage-proof.mjs; the
+// (docs/qa/local-ci.md). Used on the Mac host by run-mac-proof.mjs; the
 // key enters neither the VM nor a container.
 
 import { execFileSync } from "node:child_process";

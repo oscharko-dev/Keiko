@@ -50,7 +50,6 @@ describe("fresh comparison checks", () => {
     expect(upload.with["include-hidden-files"]).toBe(true);
     expect(upload.with["if-no-files-found"]).toBe("error");
     expect(commands(jobs["coverage-sonar"])).toContain("--mergeReports=.vitest-reports-ui");
-    expect(JSON.stringify(jobs.coverage)).not.toContain("restore-mac-coverage");
   });
 
   it("takes the hosted Mac measurements nightly and off dev, and requires them there", () => {

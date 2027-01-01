@@ -172,7 +172,6 @@
   "scripts/testing/upgrade-lab/run.mjs\tisMainModule(import.meta.url, process.argv[1])",
   "scripts/update-portable-runtime-approvals.mjs\tprocess.argv[1] === fileURLToPath(import.meta.url)",
   "scripts/update-readme-next-link.mjs\tresolve(process.argv[1]) === fileURLToPath(import.meta.url)",
-  "scripts/verify-mac-coverage.mjs\timport.meta.url === pathToFileURL(realpathSync(started)).href",
   "scripts/verify-mac-proof.mjs\timport.meta.url === pathToFileURL(realpathSync(started)).href",
   "scripts/verify-portable-runtime-signing.mjs\tresolve(process.argv[1]) === fileURLToPath(import.meta.url)",
   "scripts/verify-release-required-checks.mjs\timport.meta.url === pathToFileURL(process.argv[1]).href",
