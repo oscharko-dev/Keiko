@@ -2,6 +2,7 @@
 
 ## Pending release review
 
+- Register paths can include local names beginning with two dots. #4842
 - The instrument register requires known-good references for released entries and reports invalid fields before dependent checks. #4887
 - The register checks that released instruments cite studies in the MSA folder. #4887
 - Stability power studies accept comma-separated probabilities with `--rates`. #4887

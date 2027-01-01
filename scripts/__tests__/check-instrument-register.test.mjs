@@ -423,3 +423,26 @@ describe("instrument prerequisites", () => {
     ]);
   });
 });
+
+it("recognises parent components without rejecting two-dot filenames", () => {
+  writeFileSync(join(root, "..local"), "entry");
+  expect(registerProblems(register(released({ entryPoints: ["..local"] })), root)).toEqual([]);
+  for (const path of ["..", "../outside", "nested/../../outside", join(root, "lab.mjs")]) {
+    expect(registerProblems(register(released({ entryPoints: [path] })), root)).toEqual([
+      expect.stringContaining("outside the repository"),
+    ]);
+  }
+});
+
+it("rejects a two-dot child that resolves outside the repository", () => {
+  const outside = mkdtempSync(join(tmpdir(), "instrument-sibling-"));
+  try {
+    writeFileSync(join(outside, "proof.md"), "");
+    symlinkSync(outside, join(root, "..local"), "junction");
+    expect(
+      registerProblems(register(released({ entryPoints: ["..local/proof.md"] })), root),
+    ).toEqual([expect.stringContaining("outside the repository")]);
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+});

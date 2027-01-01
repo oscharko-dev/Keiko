@@ -22,8 +22,8 @@
 //
 // Exit 0 when the contract holds, 1 with a report otherwise, 2 when the register cannot be read.
 
-import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { compareStrings } from "./lib/compare-strings.mjs";
@@ -198,6 +198,11 @@ function studyProblems(entry, label, root) {
   return issue;
 }
 
+function outside(root, target) {
+  const local = relative(root, target);
+  return isAbsolute(local) || local === ".." || local.startsWith(`..${sep}`);
+}
+
 /** Rule 4: repository-relative paths of this repository must exist. */
 function pathProblems(entry, label, root) {
   if (entry.repository !== THIS_REPOSITORY) return [];
@@ -206,10 +211,13 @@ function pathProblems(entry, label, root) {
     .filter((path) => text(path) && !/^https?:\/\//u.test(path))
     .flatMap((path) => {
       const target = resolve(root, path);
-      if (relative(resolve(root), target).startsWith("..") || isAbsolute(path)) {
+      if (isAbsolute(path) || outside(root, target)) {
         return [`${label} names a path outside the repository: ${path}`];
       }
-      return existsSync(target) ? [] : [`${label} names a missing path: ${path}`];
+      if (!existsSync(target)) return [`${label} names a missing path: ${path}`];
+      return outside(realpathSync(root), realpathSync(target))
+        ? [`${label} names a path outside the repository: ${path}`]
+        : [];
     });
 }
 
