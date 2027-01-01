@@ -142,10 +142,8 @@ ones into the plan and set `flowLimitsSettled` to `true`. From then on the plan 
 
 ## When it alarms
 
-1. **Stop.** While an alarm marked "no local proof replaces a check on GitHub" is open, the workflow
-   skips its job `Local proofs may count`, which keeps local proofs from counting (below). The run
-   itself stays green and carries a warning, because the alarm says nothing about the commit it stands
-   on. Start no further gate change.
+1. **Stop.** While a stopping alarm is open, start no further gate change. The run itself stays green
+   and carries a warning, because the alarm says nothing about the commit it stands on.
 2. **Contain.** If a gate change let the defects through, take its way back. The alarm names the newest
    one that is older than the newest defect: the time a finding was reported, not the merge it is
    counted at, and for a red full control the start of its first red run.
@@ -211,16 +209,9 @@ A control that stops working must not look like a calm process:
   window of sixty. The table of the automated reviewer adds two for each merge it reads, about 40 as a
   rule and 120 at most, once the alarms are out. The board shows the number of the last one. A merge
   therefore starts only one measurement. Two merges within the same hour can still exceed the limit once
-  the window is full. That run ends red, so it permits nothing; if GitHub refuses the alarm as well, the
+  the window is full. That run ends red; if GitHub refuses the alarm as well, the
   board is simply not updated. The next measurement judges both merges.
-- **The workflow does not run at all.** The board says when it was last measured, and a local proof may
-  count only after a recent permission (below).
-
-### The lock on proof reuse
-
-No local proof replaces a pull-request check. The job `Local proofs may count` still records whether one
-could: it ends `success` only without an open stopping alarm, a failed measurement or a silent control.
-A change that lets a local result replace a check must read that verdict from the base revision.
+- **The workflow does not run at all.** The board says when it was last measured.
 
 ## Start times
 
