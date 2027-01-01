@@ -40,11 +40,10 @@ function policyCeilingFor(
 export function createNodeEditorSettingsControl(
   options: NodeEditorSettingsControlOptions,
 ): EditorSettingsControlService {
-  recoverTruncatedEditorSettings(options.stateDir);
   const processEnv = options.processEnv ?? {};
   const gatewayStatus =
     options.gatewayStatus ?? ((): EditorAiGatewayStatus => UNVERIFIED_EDITOR_AI_GATEWAY);
-  return createEditorSettingsControlService({
+  const control = createEditorSettingsControlService({
     store: createEditorSettingsStore({ stateDir: options.stateDir }),
     mutex: createWorkspaceMutexRegistry(),
     managedLspControl: options.managedLspControl,
@@ -58,4 +57,17 @@ export function createNodeEditorSettingsControl(
         settings,
       }),
   });
+  let firstRead = true;
+  return {
+    ...control,
+    // An automatic installation-notice write must still refuse damaged settings.
+    // Only the settings reader starts recovery, before taking its first snapshot.
+    read: (root): ReturnType<typeof control.read> => {
+      if (firstRead) {
+        firstRead = false;
+        recoverTruncatedEditorSettings(options.stateDir);
+      }
+      return control.read(root);
+    },
+  };
 }

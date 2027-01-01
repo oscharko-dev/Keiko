@@ -78,13 +78,14 @@ describe("the message about data Keiko could not read", () => {
     expect(unreadDamagedData(deps())).toEqual([]);
   });
 
-  it("leaves an unsafe editor settings link and its target alone", () => {
+  it("leaves an unsafe editor settings link and its target alone", async () => {
     const stateDir = dirname(uiDbPath);
     const target = join(root, "outside-user.json");
     const path = editorSettingsUserRecordPath(stateDir);
     writeFileSync(target, "{");
     symlinkSync(target, path);
-    createNodeEditorSettingsControl({ stateDir });
+    const control = createNodeEditorSettingsControl({ stateDir });
+    await control.read();
     expect(readFileSync(path, "utf8")).toBe("{");
     expect(readFileSync(target, "utf8")).toBe("{");
     expect(unreadDamagedData(deps())).toEqual([]);
@@ -110,6 +111,7 @@ describe("the message about data Keiko could not read", () => {
       const path = editorSettingsUserRecordPath(stateDir);
       writeFileSync(path, broken);
       const settings = createNodeEditorSettingsControl({ stateDir });
+      expect((await settings.read()).storeState).toBe("absent");
       const [notice] = unreadDamagedData(deps());
       expect(notice?.store).toBe("editor");
       expect(readFileSync(notice?.path ?? "", "utf8")).toBe(broken);

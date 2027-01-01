@@ -222,9 +222,10 @@ future ownership areas.
 
 ### A truncated user record
 
-At startup the Node settings control preserves syntactically broken user JSON in a
-private file beside the record. The damaged-data notice shows its location and
-explains that new preferences can be saved. Oversized files, unsafe paths,
-unreadable files and syntactically valid records with an unknown schema remain
-unavailable. The workspace and root binding checks still apply to every read and
-write.
+Before the first editor settings snapshot the Node settings control preserves
+syntactically broken user JSON in a private file beside the record. The damaged-data
+notice shows its location and offers to open Editor settings. Recording an
+installation notice cannot by itself reset damaged preferences. Oversized files,
+unsafe paths, unreadable files and syntactically valid records with an unknown
+schema remain unavailable. Workspace and root binding checks apply to every read
+and write.

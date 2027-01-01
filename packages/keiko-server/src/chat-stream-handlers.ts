@@ -353,16 +353,16 @@ function settlementAuthority(
   signal: AbortSignal,
 ): { expired: () => boolean; refused: () => boolean } {
   const expired = (): boolean => answering.has(ctx.res) && requestAuthorityRanOut(ctx.req);
-  const refused = (): boolean =>
-    requestIsAborted(signal) ||
-    (isDetachedRequestResponse(ctx.res) &&
-      deps.chatTurnBrowserSessionEnded?.() === true &&
-      !expired());
+  const refused = (): boolean => {
+    // A cookie can be withdrawn during a memory read, before the next heartbeat.
+    if (!isDetachedRequestResponse(ctx.res)) endSseStreamIfAuthorityEnded(ctx.res);
+    return requestIsAborted(signal) || (deps.chatTurnBrowserSessionEnded?.() === true && !expired());
+  };
   return { expired, refused };
 }
 
-// Persists the streamed turn EXACTLY like persistModelChatTurn: redact content, create the
-// assistant message, collect memory actions, patch the chat. Returns the `done` event payload.
+// A live turn follows the buffered path. After expiry only the redacted answer
+// already dispatched can settle, without fresh calls or memory side effects.
 // The user message is created BEFORE the prompt is built (mirroring the buffered path), so it is
 // threaded in here rather than created again — creating it twice would duplicate the turn.
 async function persistStreamedTurn(

@@ -502,7 +502,7 @@ function loadJson(path: string, options: EditorSettingsStoreOptions): JsonLoadRe
   };
 }
 
-// Only proven syntax damage at startup. A newer schema, an oversized record,
+// Only proven syntax damage on the first read. A newer schema, an oversized record,
 // or a refused read must continue to prevent writes.
 function putTruncatedSettingsAside(path: string): void {
   if (!safeUserRecordPath(path) || !existsSync(path)) return;
