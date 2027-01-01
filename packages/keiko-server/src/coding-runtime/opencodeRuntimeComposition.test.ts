@@ -8385,6 +8385,13 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       verificationAdmitted.mockReturnValueOnce("busy");
       const busy = await handleAsk(fixture, shellAsk("call_busy", ["npm test"]));
       expect(JSON.parse(busy.body)).toMatchObject({ effect: "deny" });
+      expect(busy.body).toContain("RUN_ACTIVE");
+      // Nobody else holds the folder: the refusal must not send the model looking for a run.
+      verificationAdmitted.mockReturnValueOnce("check-unconfirmed");
+      const unconfirmed = await handleAsk(fixture, shellAsk("call_unconfirmed", ["npm test"]));
+      expect(JSON.parse(unconfirmed.body)).toMatchObject({ effect: "deny" });
+      expect(unconfirmed.body).toContain("CHECK_NOT_STARTED");
+      expect(unconfirmed.body).not.toContain("RUN_ACTIVE");
       const retry = await handleAsk(fixture, shellAsk("call_retry", ["npm test"]));
       expect(JSON.parse(retry.body)).toMatchObject({ effect: "allow" });
     } finally {

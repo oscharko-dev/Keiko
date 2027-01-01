@@ -1337,6 +1337,12 @@ a file before it fills it, so a full disk would cut the file off; the edit was r
 and nothing was written. A deletion is never refused for this reason. A failed look at the
 volume is recorded as `native-edit-room-unknown`, and the edit goes on, as it does on a volume that
 reports no size.
+`check-unconfirmed` means that no other run was involved: the host could not name the run's own
+runtime process, so the project check was not reserved and did not run. The model is told to run the
+same command again. `server.diagnostic.failure` with the source `coding-runtime.check-owner` and the
+run's correlation precedes it: its error class is `TimeoutError` when the reader of the process list
+stalled, and `Error` when it did not start, ended with an error, gave an unusable answer, or gave one
+that does not name the run's process. A run without a tracked process leaves no such line.
 `file-changed` means that a file named by an edit was not the one the change was computed from, or
 could no longer be read: found before the question (then nobody was asked, and no
 `coding-runtime.approval.decided` line follows for its `requestId`) or after the approval. The edit
@@ -1516,7 +1522,8 @@ until the person's next message has started a run, so nothing goes on by itself.
 
 At startup and on a retry, `coding-runtime.reap.stage` with `verification-recovery` records
 `running` for the same verification process, `reaped` after the owner and possible descendants
-have gone, or `unproven` when the reservation must stay. Only the run correlation and elapsed
+have gone, or `unproven` when the reservation must stay. On macOS a reading during which a program
+started or ended is taken again, three times at most, before it counts as `unproven`. Only the run correlation and elapsed
 probe duration accompany the decision. Process identities stay in the private SQLite ledger.
 
 `coding-runtime.reap.stage` records each step by which the runtime manager ends a run's process

@@ -1,6 +1,10 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { processServerLogSink } from "../process-log-sink.js";
-import { recordReapStage, type RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
+import {
+  recordReapStage,
+  reportRuntimeCleanupFailure,
+  type RuntimeCleanupContext,
+} from "./codingRuntimeReapEvidence.js";
 import {
   verificationProcesses,
   type VerificationOwner,
@@ -38,7 +42,7 @@ function sample(
   context?: RuntimeCleanupContext,
 ): (owner: VerificationOwner | undefined) => OwnerState {
   const host = rows.some((row) => row.owner_pid !== null)
-    ? verificationProcesses(context)
+    ? verificationProcesses(context, "whole-host")
     : undefined;
   let second: ReturnType<typeof verificationProcesses>;
   let sampled = false;
@@ -46,7 +50,7 @@ function sample(
     if (!owner || !host) return "uncertain";
     const state = host.inspect(owner);
     if (state !== "absent") return state;
-    if (!sampled) second = verificationProcesses(context);
+    if (!sampled) second = verificationProcesses(context, "whole-host");
     sampled = true;
     return second?.inspect(owner) ?? "uncertain";
   };
@@ -97,9 +101,29 @@ export function recoverCheckOwners(
   };
 }
 
-export function verificationRoots(context?: RuntimeCleanupContext): {
+/** The identity the run's own process tracking has already recorded for its root, if it has one. */
+export type RecordedRoot = (runId: string) => VerificationOwner | undefined;
+
+function ownChild(
+  runId: string,
+  pid: number,
+  context?: RuntimeCleanupContext,
+): VerificationOwner | undefined {
+  // The failure belongs to the run whose check is refused, not to the server's start.
+  const own = context === undefined ? undefined : { ...context, runId };
+  const host = verificationProcesses(own, "one-process");
+  const owner = host?.child(pid);
+  if (host !== undefined && owner === undefined)
+    reportRuntimeCleanupFailure(own, "check-owner", new Error("verification-owner-unnamed"));
+  return owner;
+}
+
+export function verificationRoots(
+  recorded: RecordedRoot,
+  context?: RuntimeCleanupContext,
+): {
   track: (runId: string, pid: number) => () => void;
-  lookup: (runId: string) => VerificationOwner | "busy" | undefined;
+  lookup: (runId: string) => VerificationOwner | "check-unconfirmed" | undefined;
 } {
   const owners = new Map<string, () => VerificationOwner | undefined>();
   return {
@@ -107,19 +131,27 @@ export function verificationRoots(context?: RuntimeCleanupContext): {
       // Only a native admission needs the host reader. Forget the direct-child binding on
       // exit, but keep the persisted tokens until the supervisor proves tree completion.
       let owner: VerificationOwner | undefined;
+      // On Windows the run's tracking names its root soon after the start, with the time a slow
+      // PowerShell needs. Until then, or if that could not be stored, one short reading has to do; it
+      // holds up the whole server, and without an answer the check is refused.
+      const known = (): VerificationOwner | undefined => {
+        const root = recorded(runId);
+        return root?.pid === pid ? root : undefined;
+      };
       const identify = (): VerificationOwner | undefined =>
-        (owner ??= verificationProcesses(context)?.child(pid));
+        (owner ??= known() ?? ownChild(runId, pid, context));
       owners.set(runId, identify);
       return (): void => {
         if (owners.get(runId) === identify) owners.delete(runId);
       };
     },
-    lookup(runId): VerificationOwner | "busy" | undefined {
+    lookup(runId): VerificationOwner | "check-unconfirmed" | undefined {
       const identify = owners.get(runId);
       const owner = identify?.();
       // A refused OS observation can be retried before dispatch. It must not turn a tracked
       // run into a new ownerless reservation that only a reboot could recover.
-      if (!owner && (process.platform === "win32" || process.platform === "darwin")) return "busy";
+      if (!owner && (process.platform === "win32" || process.platform === "darwin"))
+        return "check-unconfirmed";
       return owner;
     },
   };

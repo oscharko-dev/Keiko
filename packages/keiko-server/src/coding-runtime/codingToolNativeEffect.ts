@@ -1,3 +1,4 @@
+import type { VerificationReserveRefusal } from "../gitDelivery/verifiedCommitTypes.js";
 import { createHash, randomBytes } from "node:crypto";
 
 import { checkOrderNowMs } from "../gitDelivery/checkOrder.js";
@@ -251,7 +252,7 @@ export function createCodingToolNativeSettlementFacet(
         observers.observeEditOutcome?.({ kind: "applied", changedPaths: input.changedPaths });
       return "counted";
     },
-    verificationAdmitted: (call, kind, resources): "busy" | undefined => {
+    verificationAdmitted: (call, kind, resources): VerificationReserveRefusal | undefined => {
       const key = nativeCallKey(call);
       if (settled.has(key) || refused.has(key)) return "busy";
       return verification.admitted(key, kind, resources);
@@ -291,7 +292,7 @@ interface NativeVerificationTracker {
     key: string,
     kind: VerificationKind,
     resources?: readonly string[],
-  ) => "busy" | undefined;
+  ) => VerificationReserveRefusal | undefined;
   readonly shell: NonNullable<CodingToolNativeSettlementFacet["verificationShell"]>;
   readonly stopped: () => void;
   readonly settled: (
@@ -380,12 +381,12 @@ function nativeVerificationTracker(
   return {
     shell: jobs.observe,
     owns: (key): boolean => pending.has(key),
-    admitted: (key, kind, resources = []): "busy" | undefined => {
+    admitted: (key, kind, resources = []): VerificationReserveRefusal | undefined => {
       if (hooks === undefined) return undefined;
       // Never evict an active command to make room for a new check.
       if (pending.size >= NATIVE_SETTLEMENT_MEMORY_MAX || pending.has(key)) return "busy";
       const proof = hooks.commitProof?.();
-      if (proof === "busy") return "busy";
+      if (typeof proof === "string") return proof;
       try {
         pending.set(key, pendingVerification(hooks, kind, resources, proof));
       } catch (error) {

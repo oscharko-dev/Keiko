@@ -7287,12 +7287,15 @@ describe("a native check line proves the staged commit candidate (#3907 AC3)", (
     });
   });
 
-  it("refuses native verification synchronously while a peer moves HEAD", () => {
-    const { service, begin } = proofService();
-    const { settlement } = nativeProofFacade({ ...service, reserveVerification: () => "busy" });
-    expect(settlement.verificationAdmitted?.(call, "test")).toBe("busy");
-    expect(begin).not.toHaveBeenCalled();
-  });
+  it.each(["busy", "check-unconfirmed"] as const)(
+    "refuses native verification synchronously and keeps the reason %s",
+    (reason) => {
+      const { service, begin } = proofService();
+      const { settlement } = nativeProofFacade({ ...service, reserveVerification: () => reason });
+      expect(settlement.verificationAdmitted?.(call, "test")).toBe(reason);
+      expect(begin).not.toHaveBeenCalled();
+    },
+  );
 
   it("opens the ticket at admission and completes it with the line's passing report", async () => {
     const { service, begin, complete } = proofService();

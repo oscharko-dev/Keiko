@@ -2988,10 +2988,15 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   Release requires its own reservation, a qualified process-end receipt for that run, or evidence
   of a kernel restart. Schema 120 also binds a new reservation to the server's direct runtime
   child or supervisor before dispatch. Store its PID and exact kernel start time plus the Darwin
-  fork identity. If the OS cannot identify this direct child, admission returns busy before the
-  shell can start. At startup and on a blocked retry, a matching live owner explains the wait. Two
+  fork identity. On Windows this is the
+  identity that the run's own process tracking has recorded, when it has one; it is not read again at
+  admission. Otherwise the host is read once, and the child's own row is enough for that: a program that starts or ends during
+  the reading leaves a gap, which is ordinary on a busy host and never another run. If the OS
+  cannot identify this direct child, admission answers `check-unconfirmed` before the shell can
+  start and the model is told to run the command again, never that another run is active. At startup and on a blocked retry, a matching live owner explains the wait. Two
   complete host observations must exclude the original instance and any possible surviving branch
-  before the reservation alone is removed. PID reuse grants no right to signal the new holder.
+  before the reservation alone is removed. A reading with a gap proves no end; it is repeated, three
+  times at most. PID reuse grants no right to signal the new holder.
   A timeout or a durable supervisor receipt alone cannot cover a crash before the receipt is
   written. Legacy rows and inconclusive observations retain the prior recovery rules. Releasing
   this reader produces no passing evidence. An uncertain tree keeps verified commits busy on that checkout. Other

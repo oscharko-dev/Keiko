@@ -1,5 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { darwinVerificationProcesses, type ProcessRecord } from "@oscharko-dev/keiko-sandbox";
+import {
+  darwinVerificationProcesses,
+  type DarwinVerificationReading,
+  type ProcessRecord,
+} from "@oscharko-dev/keiko-sandbox";
 import {
   resolveWindowsPowerShellExecutable,
   resolveWindowsSystemDirectory,
@@ -56,6 +60,7 @@ function conflictingIdentity(
 export function darwinOwners(
   rows: readonly ProcessRecord[],
   starts: ReadonlyMap<number, string>,
+  complete: boolean,
 ): VerificationProcesses {
   const server = rows.find((row) => row.pid === process.pid);
   if (server === undefined) throw new Error("owner-table-incomplete");
@@ -80,7 +85,8 @@ export function darwinOwners(
         return starts.get(pid) === started ? "live" : "uncertain";
       if (conflictingIdentity(current, starts, started)) return "uncertain";
       if (possibleMember(rows, unique)) return "uncertain";
-      return "absent";
+      // A process the reading could not identify may be the one asked for, or its child.
+      return complete ? "absent" : "uncertain";
     },
   };
 }
@@ -128,29 +134,54 @@ function windowsTable(): VerificationProcesses {
   );
   const rows =
     result.status === 0 && !result.error ? decodeFrame(result.stdout, 1, result.pid) : undefined;
-  if (!rows) throw new Error("verification-table-unavailable");
+  if (!rows) throw result.error ?? new Error("verification-table-unavailable");
   return windowsOwners(rows);
 }
 
+// Each reading takes some 30 ms. A program that starts or ends meanwhile leaves a gap in it, which
+// the next reading rarely has.
+const COMPLETE_READING_ATTEMPTS = 3;
+
+function darwinTable(scope: VerificationScope): VerificationProcesses {
+  const read = (): DarwinVerificationReading =>
+    darwinVerificationProcesses((file, args, options) =>
+      execFileSync(file, args, {
+        ...options,
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      }),
+    );
+  let reading = read();
+  for (let i = 1; scope === "whole-host" && !reading.complete && i < COMPLETE_READING_ATTEMPTS; i++)
+    reading = read();
+  return darwinOwners(reading.table.records, reading.starts, reading.complete);
+}
+
+// The class alone tells a reader that stalled from one whose answer was unusable.
+function probeFailure(error: unknown): Error {
+  const failure = new Error("verification-probe-failed");
+  if (error instanceof Error && "code" in error && error.code === "ETIMEDOUT")
+    failure.name = "TimeoutError";
+  return failure;
+}
+
+/**
+ * What the answer rests on. Identifying a process that runs needs only its own row; proving that
+ * one is gone needs a reading without gaps.
+ */
+export type VerificationScope = "one-process" | "whole-host";
+
 export function verificationProcesses(
-  context?: RuntimeCleanupContext,
+  context: RuntimeCleanupContext | undefined,
+  scope: VerificationScope,
 ): VerificationProcesses | undefined {
   try {
     if (process.platform === "win32") return windowsTable();
-    if (process.platform === "darwin") {
-      const { table, starts } = darwinVerificationProcesses((file, args, options) =>
-        execFileSync(file, args, {
-          ...options,
-          stdio: ["ignore", "pipe", "ignore"],
-          windowsHide: true,
-        }),
-      );
-      return darwinOwners(table.records, starts);
-    }
+    if (process.platform === "darwin") return darwinTable(scope);
     return undefined;
-  } catch {
+  } catch (error) {
     // OS exception messages, including subprocess command lines, stay outside diagnostics.
-    reportRuntimeCleanupFailure(context, "check-owner", new Error("verification-probe-failed"));
+    reportRuntimeCleanupFailure(context, "check-owner", probeFailure(error));
     return undefined;
   }
 }

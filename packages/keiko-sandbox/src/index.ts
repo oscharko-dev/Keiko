@@ -137,6 +137,7 @@ export {
   darwinProcessIdsReader,
   darwinProcessTableReader,
   darwinVerificationProcesses,
+  type DarwinVerificationReading,
   parseProcessTable,
   type DarwinProcessIdsReader,
   type ProcessRecord,

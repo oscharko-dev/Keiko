@@ -6372,6 +6372,13 @@ function nativeWriteRefusal(admission: NativeWriteAdmission): NativePolicySettle
       outcome: admission,
       refusal: "RUN_ACTIVE: another Coding run holds a conflicting workspace write.",
     };
+  if (admission === "check-unconfirmed")
+    return {
+      outcome: admission,
+      refusal:
+        "CHECK_NOT_STARTED: Keiko could not prepare this check just now, so it did not run. " +
+        "No other run is in the way. Run the same command again.",
+    };
   return { outcome: admission };
 }
 
@@ -6867,7 +6874,7 @@ function noteAdmittedVerification(
     kind,
     request.resources,
   );
-  if (check === "busy") return "workspace-busy";
+  if (check !== undefined) return check === "busy" ? "workspace-busy" : check;
   run.verificationCalls ??= new Set();
   rememberKey(
     run.verificationCalls,

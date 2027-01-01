@@ -12,19 +12,27 @@ import {
 const readDarwinProcessTable = darwinProcessTableReader(promisify(execFile));
 
 describe("the host's process table with kernel identities (#3899 AC2, #3901 AC3)", () => {
-  it("keeps microsecond precision and rejects partial owner tables", () => {
+  it("keeps microsecond precision and rejects damaged owner tables", () => {
     const first = "mark 120\n1712345678 9 10 3 100 1\n";
     expect(darwinVerificationProcesses(() => first).starts.get(10)).toBe("1712345678000009");
     for (const damaged of [
       "mark 10\n",
-      first + "12 gone\n",
-      first + "12 unidentified\n",
       first + "1712345678 1000000 12 3 101 1\n",
-      first + "1712345678 90 12 3 121 1\n",
       first + "1712345678 90 10 3 101 1\n",
       first + "12 3 102 1\n",
     ]) {
       expect(() => darwinVerificationProcesses(() => damaged)).toThrow();
+    }
+  });
+
+  it("keeps what a reading with a gap identifies and says that it proves no end", () => {
+    const first = "mark 120\n1712345678 9 10 3 100 1\n";
+    expect(darwinVerificationProcesses(() => first + "11 foreign\n").complete).toBe(true);
+    for (const gap of ["12 gone\n", "12 unidentified\n", "1712345678 90 12 3 121 1\n"]) {
+      const reading = darwinVerificationProcesses(() => first + gap);
+      expect(reading.complete).toBe(false);
+      // Only the first process is proven: a later one may hold the number of one that ended.
+      expect([...reading.starts.keys()]).toEqual([10]);
     }
   });
 

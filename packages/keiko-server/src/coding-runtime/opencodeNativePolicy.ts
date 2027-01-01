@@ -3337,6 +3337,7 @@ export const CODING_RUNTIME_NATIVE_POLICY_DECIDED_OPERATION = defineActivityLogO
         "authority-refused",
         "template-refused",
         "workspace-busy",
+        "check-unconfirmed",
         "file-changed",
         "disk-full",
       ],
@@ -3447,6 +3448,7 @@ export type OpenCodeNativePolicyOutcome =
   | "authority-refused"
   | "template-refused"
   | "workspace-busy"
+  | "check-unconfirmed"
   | "file-changed"
   | "disk-full";
 

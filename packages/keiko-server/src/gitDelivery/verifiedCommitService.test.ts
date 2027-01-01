@@ -1369,7 +1369,8 @@ describe("verified Code-task commit service", () => {
       const approval = await claim(id);
       bindVerificationFixture(options.snapshots.nativeVerification, "run-1");
       const hold = reader.reserveVerification?.(root, "native");
-      if (hold === undefined || hold === "busy") throw new Error("Missing check reservation");
+      if (hold === undefined || typeof hold === "string")
+        throw new Error("Missing check reservation");
       try {
         expect(restored.consumeApproval(id, approval)).toBeUndefined();
         expect(await restored.execute(id, approval)).toMatchObject({ reason: "checkout-busy" });
@@ -1392,7 +1393,8 @@ describe("verified Code-task commit service", () => {
       if (ticket === undefined) throw new Error("missing peer check");
       peer.recordRefusedRun?.(ticket, report());
       const check = peer.reserveVerification?.(root);
-      if (check === undefined || check === "busy") throw new Error("reservation unavailable");
+      if (check === undefined || typeof check === "string")
+        throw new Error("reservation unavailable");
       try {
         expect(await service.execute(id, approval)).toMatchObject({ reason: "checkout-busy" });
       } finally {

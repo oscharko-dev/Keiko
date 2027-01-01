@@ -1577,6 +1577,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "check-runs",
   "check-summary",
   "check-unavailable",
+  "check-unconfirmed",
   "check-unfinished",
   "checkout",
   "checkout-busy",

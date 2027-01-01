@@ -2,6 +2,7 @@ import type { RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
 import {
   recoverCheckOwners,
   verificationRoots,
+  type RecordedRoot,
   type RecoveryReason,
 } from "./nativeCheckRecovery.js";
 import { nativeCheckBootDigest } from "./nativeCheckBoot.js";
@@ -307,7 +308,8 @@ export interface ClosedInterruptedRun {
 export interface NativeVerificationStore {
   readonly track?: (runId: string, pid: number) => () => void;
   readonly blockReason?: (checkout: string) => RecoveryReason | "checkout-busy" | undefined;
-  readonly acquire: (checkout: string, runId: string) => (() => void) | "busy";
+  /** `check-unconfirmed`: the host could not name the run's own process; no other run holds it. */
+  readonly acquire: (checkout: string, runId: string) => (() => void) | "check-unconfirmed";
   /** Only a supervisor or trusted restart reconciliation with complete end evidence. */
   readonly reaped: (runId: string) => void;
   readonly busy: (checkout: string) => boolean;
@@ -717,11 +719,24 @@ function recoverNativeChecks(db: DatabaseSync, context?: RuntimeCleanupContext):
   });
 }
 
+function windowsRootOwner(db: DatabaseSync): RecordedRoot {
+  const root = db.prepare(
+    `SELECT pid, created_at FROM coding_windows_runtime_recovery
+     WHERE run_id = ? AND pid IS NOT NULL AND created_at IS NOT NULL AND cleanup IS NULL`,
+  );
+  return (runId) => {
+    const row = root.get(runId);
+    if (row === undefined) return undefined;
+    const { pid, createdAt } = checkedWindowsRoot(row.pid, row.created_at, undefined);
+    return createdAt === undefined ? undefined : { pid, started: createdAt, unique: null };
+  };
+}
+
 function nativeVerificationStore(
   db: DatabaseSync,
   context?: RuntimeCleanupContext,
 ): NativeVerificationStore {
-  const owners = verificationRoots(context);
+  const owners = verificationRoots(windowsRootOwner(db), context);
   const marker = db.prepare(
     `INSERT INTO coding_native_checks (checkout_digest, reservation, run_id, host_uptime, boot_digest,
       owner_pid, owner_started, owner_unique) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -744,11 +759,11 @@ function nativeVerificationStore(
     reaped: (runId): void => {
       clear.run(runId);
     },
-    acquire: (checkout, runId): (() => void) | "busy" => {
+    acquire: (checkout, runId): (() => void) | "check-unconfirmed" => {
       const digest = sha256Hex(checkout);
       const token = randomUUID();
       const owner = owners.lookup(runId);
-      if (owner === "busy") return "busy";
+      if (owner === "check-unconfirmed") return owner;
       marker.run(
         digest,
         token,

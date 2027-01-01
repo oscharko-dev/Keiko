@@ -1,3 +1,4 @@
+import type { VerificationReserveRefusal } from "../gitDelivery/verifiedCommitTypes.js";
 import type { CodingSafeActivityToolPresentation } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import type { ProjectedWorkspace } from "./runtimeIdentifiers.js";
 import {
@@ -540,7 +541,8 @@ export interface CodingToolNativeVerificationHooks {
    * Opens the staged candidate's commit proof when a check line is admitted, as the governed
    * verifier opens it before its run (#3907 AC3); absent when the run has no verified commit.
    */
-  readonly commitProof?: (() => CodingToolNativeCommitProof | "busy" | undefined) | undefined;
+  readonly commitProof?:
+    (() => CodingToolNativeCommitProof | VerificationReserveRefusal | undefined) | undefined;
 }
 
 /** A commit proof a native check line opened at admission, settled once by its outcome. */
@@ -592,7 +594,7 @@ export interface CodingToolNativeSettlementFacet {
         call: CodingToolNativeCall,
         kind: VerificationKind,
         resources?: readonly string[],
-      ) => "busy" | undefined)
+      ) => VerificationReserveRefusal | undefined)
     | undefined;
   /** Retire calls left without a terminal event only after the runtime has been reaped. */
   readonly verificationStopped?: () => void;
