@@ -512,17 +512,6 @@ function parseFile(
   const processTail = isFinal && options.processTruncated;
   const truncated = parsed.malformed || processTail;
   const content = editorFileContent(parsed.hunks, header.binary, processTail);
-  const totals = processTail
-    ? options.lineTotals
-    : truncated
-      ? completeSectionTotals(lines)
-      : undefined;
-  const exact =
-    truncated &&
-    !header.binary &&
-    totals &&
-    totals.addedLines >= content.addedLines &&
-    totals.removedLines >= content.removedLines;
   return {
     path: identity.path,
     ...(identity.oldPath === undefined ? {} : { oldPath: identity.oldPath }),
@@ -530,9 +519,37 @@ function parseFile(
     status: identity.status,
     binary: header.binary,
     ...content,
-    ...(exact ? { lineTotals: totals } : {}),
+    ...verifiedTotals(
+      lines,
+      content,
+      truncated,
+      header.binary,
+      processTail ? options.lineTotals : null,
+    ),
     truncated,
   };
+}
+
+function verifiedTotals(
+  lines: readonly string[],
+  content: Pick<GitEditorDiffFile, "addedLines" | "removedLines">,
+  truncated: boolean,
+  binary: boolean,
+  source: GitEditorDiffFile["lineTotals"] | null,
+): Pick<GitEditorDiffFile, "lineTotals"> {
+  if (!truncated || binary) return {};
+  const totals = source === null ? completeSectionTotals(lines) : source;
+  if (
+    !totals ||
+    totals.addedLines < content.addedLines ||
+    totals.removedLines < content.removedLines
+  )
+    return {};
+  return { lineTotals: totals };
+}
+
+function sectionFinished(remaining: { old: number; next: number }): boolean {
+  return remaining.old === 0 && remaining.next === 0;
 }
 
 // Count a complete Git section before presentation limits discard lines or hunks.
@@ -542,7 +559,7 @@ export function completeSectionTotals(lines: readonly string[]): GitEditorDiffFi
   let remaining: { old: number; next: number } | undefined;
   for (const line of lines) {
     if (line.startsWith("@@ ")) {
-      if (remaining && (remaining.old !== 0 || remaining.next !== 0)) return undefined;
+      if (remaining && !sectionFinished(remaining)) return undefined;
       const coords = parseHunkHeader(line, GIT_EDITOR_DIFF_MAX_HEADER_CHARS);
       if (!coords) return undefined;
       remaining = { old: coords.oldCount, next: coords.newCount };
@@ -550,7 +567,7 @@ export function completeSectionTotals(lines: readonly string[]): GitEditorDiffFi
       return undefined;
     }
   }
-  return remaining?.old === 0 && remaining.next === 0 ? totals : undefined;
+  return remaining && sectionFinished(remaining) ? totals : undefined;
 }
 
 function countSectionLine(

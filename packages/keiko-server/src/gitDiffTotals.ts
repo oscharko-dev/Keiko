@@ -74,11 +74,15 @@ export function mergedTailTotals(
   const offset = first.stdout.length === 0 ? 0 : first.stdout.length + 1;
   const shown = prefix.slice(offset);
   if (shown === last.stdout) return last.lineTotals;
+  return countsAtJoin(last, shown);
+}
+
+function countsAtJoin(last: DiffRun, shown: string): GitDiffLineTotals | undefined {
   const index = shown.lastIndexOf("\ndiff --git ") + 1;
   if (!shown.startsWith("diff --git ", index)) return undefined;
   const section = last.stdout.slice(index).split("\ndiff --git ", 1)[0];
   if (!section || !shown.slice(index).includes("\n")) return undefined;
-  if (last.truncated && last.stdout.indexOf("\ndiff --git ", index) === -1) return last.lineTotals;
+  if (last.truncated && !last.stdout.includes("\ndiff --git ", index)) return last.lineTotals;
   return completeSectionTotals(section.split("\n"));
 }
 

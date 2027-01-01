@@ -2932,7 +2932,8 @@ describe("GET /api/git/diff/structured", () => {
       .mockResolvedValueOnce({
         ...ok("diff --git a/src/app.ts b/src/app.ts\n@@ -1,2 +1,2 @@\n line\n-old\n+new"),
         truncated: true,
-      });
+      })
+      .mockResolvedValueOnce(ok("1\t1\tsrc/app.ts\0"));
 
     const result = await handleGitStructuredDiff(
       ctx(`/api/git/diff/structured?root=${encodeURIComponent(root)}&scope=unstaged`),
@@ -2942,7 +2943,14 @@ describe("GET /api/git/diff/structured", () => {
     expect(parseGitEditorDiffResponse(result.body)).toMatchObject({ ok: true });
     expect(result.body).toMatchObject({
       truncated: true,
-      files: [{ path: "src/app.ts", hunks: [], truncated: true }],
+      files: [
+        {
+          path: "src/app.ts",
+          hunks: [],
+          truncated: true,
+          lineTotals: { addedLines: 1, removedLines: 1 },
+        },
+      ],
     });
   });
 
