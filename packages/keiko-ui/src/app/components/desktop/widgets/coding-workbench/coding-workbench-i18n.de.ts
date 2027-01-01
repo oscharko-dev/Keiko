@@ -848,6 +848,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Dieser Lauf behält die Autorität des Arbeitsbereichs, in dem er gestartet wurde; dieser ist nicht mehr der aktive. Das Informationspanel und der Laufstatus beschreiben weiterhin diesen Lauf. Wechsle über die Workspace-Auswahl oben zurück, um seine Dateien zu prüfen oder zu bearbeiten.",
   "codingWorkbench.composer.blocked.busy": "Keiko verarbeitet gerade eine Runtime-Aktion.",
   "codingWorkbench.composer.blocked.emptyStart": "Beschreibe zuerst, was Keiko tun soll.",
+  "codingWorkbench.composer.blocked.undoOpen":
+    "Ein Rückgängig oder Wiederherstellen ist nicht abgeschlossen. Schließe es ab oder schließe den Hinweis dazu.",
   "codingWorkbench.composer.blocked.emptyFollowUp": "Schreibe zuerst eine Rückfrage.",
   "codingWorkbench.composer.blocked.commandsLoading":
     "Keiko lädt noch die Befehle dieser Aufgabe. Sende gleich noch einmal.",
@@ -2812,19 +2814,30 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.interrupted.undo.title": "Rückgängig nicht abgeschlossen",
   "codingWorkbench.revert.interrupted.restore.title": "Wiederherstellen nicht abgeschlossen",
   "codingWorkbench.revert.interrupted.undo.text":
-    "Keiko wurde beendet, während es deine Dateien zurückschrieb. Dateien mit dem Stand vor deiner letzten Anfrage: {written} von {total}.",
+    "Dieses Rückgängig blieb auf halbem Weg stehen. Dateien mit dem Stand vor deiner letzten Anfrage: {written} von {total}.",
   "codingWorkbench.revert.interrupted.restore.text":
-    "Keiko wurde beendet, während es die Änderungen wiederherstellte. Dateien, die sie wieder haben: {written} von {total}.",
+    "Das Wiederherstellen blieb auf halbem Weg stehen. Dateien, die die Änderungen wieder haben: {written} von {total}.",
   "codingWorkbench.revert.interrupted.unclear":
     "Dateien mit keinem der beiden Stände: {count}. Sie können halb geschrieben oder seitdem geändert worden sein. Keiko lässt sie, wie sie sind; sieh sie dir in Git oder im Editor an.",
-  "codingWorkbench.revert.interrupted.manual":
-    "Den Rest kann Keiko nicht selbst schreiben. Hole ihn mit Git oder im Editor zurück.",
-  "codingWorkbench.revert.interrupted.staged":
-    "Was die Anfrage in Git vorgemerkt hat, bleibt vorgemerkt.",
+  "codingWorkbench.revert.interrupted.byHand":
+    "Dateien, die Keiko nicht selbst schreiben kann: {count}. Hole sie mit Git oder im Editor zurück.",
+  "codingWorkbench.revert.interrupted.close": "Schließen und nicht mehr zeigen",
+  "codingWorkbench.revert.interrupted.undo.staged":
+    "Was die Anfrage in Git vorgemerkt hat, ist vielleicht noch vorgemerkt. Sieh im Git-Fenster nach.",
+  "codingWorkbench.revert.interrupted.restore.staged":
+    "Was die Anfrage in Git vorgemerkt hatte, ist vielleicht nicht mehr vorgemerkt. Sieh im Git-Fenster nach.",
+  "codingWorkbench.revert.interrupted.undo.filesDone.title": "Rückgängig fertig, Git prüfen",
+  "codingWorkbench.revert.interrupted.restore.filesDone.title":
+    "Wiederherstellen fertig, Git prüfen",
+  "codingWorkbench.revert.interrupted.undo.filesDone.text":
+    "Alle Dateien haben den Stand vor deiner letzten Anfrage.",
+  "codingWorkbench.revert.interrupted.restore.filesDone.text":
+    "Alle Dateien haben die Änderungen wieder.",
   "codingWorkbench.revert.interrupted.undo.finish": "Rückgängig abschließen",
   "codingWorkbench.revert.interrupted.restore.finish": "Wiederherstellen abschließen",
   "codingWorkbench.revert.interrupted.files": "Dateien zeigen",
   "codingWorkbench.revert.interrupted.files.outstanding": "Noch zu schreiben: {count}",
+  "codingWorkbench.revert.interrupted.files.byHand": "Selbst zurückholen: {count}",
   "codingWorkbench.revert.interrupted.files.unclear": "Selbst prüfen: {count}",
   "codingWorkbench.revert.interrupted.files.written": "Schon geschrieben: {count}",
   "codingWorkbench.revert.index.restored":

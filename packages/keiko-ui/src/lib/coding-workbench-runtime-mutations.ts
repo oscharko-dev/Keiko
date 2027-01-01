@@ -21,7 +21,7 @@ import {
   type CodingWorkbenchPromptMentions,
   type CodingWorkbenchRuntimeForkRequest,
   type CodingWorkbenchRuntimeInboxAction,
-  type CodingWorkbenchRuntimeRevertAction,
+  type CodingWorkbenchRuntimeInterruptedRevertAction,
   CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES,
   CODING_WORKBENCH_RUNTIME_REVERT_INTERRUPTED_STATES,
   CODING_WORKBENCH_RUNTIME_REVERT_LIVE_STATES,
@@ -501,7 +501,7 @@ function admitsRevertOf(target: CodingWorkbenchRevertTarget, state: string): boo
 }
 
 export interface CodingWorkbenchRevertTarget {
-  /** Finishes the cut-off undo or restore of an ended run instead of making a new one. */
+  /** Answers the cut-off undo or restore of an ended run instead of making a new one. */
   readonly finishes?: true | undefined;
   readonly includePaths?: readonly string[] | undefined;
   readonly runId: string;
@@ -515,7 +515,7 @@ export interface CodingWorkbenchRevertTarget {
  * admitted.
  */
 export function createRevertMutation(
-  action: CodingWorkbenchRuntimeRevertAction,
+  action: CodingWorkbenchRuntimeInterruptedRevertAction,
   current: CodingWorkbenchRuntimeState,
   target: CodingWorkbenchRevertTarget,
 ): CodingWorkbenchMutationCommand {

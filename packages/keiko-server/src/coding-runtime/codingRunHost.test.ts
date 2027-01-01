@@ -21,6 +21,7 @@ function retained(
     read: () => record,
     records: {} as CodingRetainedRunRecords,
     retry: () => Promise.resolve({ ok: false, failureCode: "invalid-intent" }),
+    interruptedRevert: undefined,
     ...(memoriesUsed === undefined ? {} : { memoriesUsed }),
   });
 }
@@ -64,8 +65,8 @@ describe("retainedCodingRunOperations after a cut-off undo", () => {
     action: "undo",
     written: { count: 1, paths: ["a.txt"] },
     outstanding: { count: 1, paths: ["b.txt"] },
+    byHand: { count: 0, paths: [] },
     unclear: { count: 0, paths: [] },
-    canFinish: true,
   } as const;
   const ASK = { requestId: "request-1", expectedRevision: 7, action: "undo" };
   const REASON = {
@@ -99,6 +100,7 @@ describe("retainedCodingRunOperations after a cut-off undo", () => {
     return {
       state: vi.fn<InterruptedRevertPort["state"]>(() => Promise.resolve(LEFT)),
       finish: vi.fn<InterruptedRevertPort["finish"]>(() => Promise.resolve(finish)),
+      dismiss: vi.fn<InterruptedRevertPort["dismiss"]>(() => finish),
     };
   }
 
@@ -124,6 +126,15 @@ describe("retainedCodingRunOperations after a cut-off undo", () => {
       snapshot: { runId: RUN_ID },
     });
     expect(left.finish).toHaveBeenCalledExactlyOnceWith(RUN_ID, "undo", "corr-1");
+  });
+
+  it("drops the notice when the person closes it, without a write", async () => {
+    const left = port({ ok: true, fileCount: 0, additions: 0, deletions: 0 });
+    await expect(
+      host(left).submitRevert(RUN_ID, { ...ASK, action: "dismiss" }, "corr-2"),
+    ).resolves.toMatchObject({ ok: true });
+    expect(left.dismiss).toHaveBeenCalledExactlyOnceWith(RUN_ID, "corr-2");
+    expect(left.finish).not.toHaveBeenCalled();
   });
 
   it.each([

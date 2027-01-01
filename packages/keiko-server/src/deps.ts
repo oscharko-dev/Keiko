@@ -7774,6 +7774,7 @@ function buildRunResolver(
   const interruptedRevert = createOpenRevertRecords(
     dirname(args.resolvedUiDbPath),
     processServerLogSink(),
+    (runId) => readRunWorkspace(args.bundle, runId)?.binding.activeRoot,
   );
   interruptedRevert.reconcile((runId) => ledger.get(runId) !== undefined);
   return (runId) => {

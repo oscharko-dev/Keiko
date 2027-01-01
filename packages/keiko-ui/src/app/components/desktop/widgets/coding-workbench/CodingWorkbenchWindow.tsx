@@ -320,6 +320,7 @@ import {
   CodingWorkbenchRevertBar,
   type CodingWorkbenchRevertBarProps,
 } from "./CodingWorkbenchRevert";
+import { interruptedFilesOpen } from "./CodingWorkbenchInterruptedRevert";
 import { CodingWorkbenchTurnSummary } from "./CodingWorkbenchTurnSummary";
 import { turnGitLineShown } from "./CodingWorkbenchTurnGit";
 import {
@@ -4919,6 +4920,9 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     revision: state.run.value?.revision,
     changeSignal: changesSignal,
   });
+  // A new request would work on half-written files and take the notice about them away.
+  const interruptedRevert = revert.revert?.interrupted;
+  const undoOpen = interruptedRevert !== undefined && interruptedFilesOpen(interruptedRevert);
   // ONE read of the run's changes serves the journey summary and the Changes list below, and it
   // refreshes when a status event, a diff summary or a settled workspace-changing tool says the
   // worktree may have moved (native edits emit no runtime event of their own, #3897), and when an undo or
@@ -5017,7 +5021,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       draftOwner={draftOwner}
       draftSettlement={draftSettlement}
       composerHandle={composerHandle}
-      canStart={canStartAtLocation(state, locationState, taskBranchMove)}
+      canStart={!undoOpen && canStartAtLocation(state, locationState, taskBranchMove)}
       startSelection={JSON.stringify([
         props.location,
         props.draftOwner,
@@ -5054,7 +5058,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
       startAwaitsAnswer={state.mutation.unprotectedReason !== undefined}
       startCancellable={pendingMutation === "start"}
-      startBlockedReason={startBlocker}
+      startBlockedReason={undoOpen ? t("codingWorkbench.composer.blocked.undoOpen") : startBlocker}
       onStartBlocked={(): void =>
         reportCodingWorkbenchInteraction({
           interaction: "start-blocked",
@@ -5274,7 +5278,8 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                 />
                 <CodingShownRunNote
                   run={{
-                    state: taskBranchMove === null ? state : { ...state, canRetry: false },
+                    state:
+                      taskBranchMove === null && !undoOpen ? state : { ...state, canRetry: false },
                     taskIntent,
                     savedAnswer: savedAnswerOf(props.askHuman),
                     restartChoice: restartChoiceOf(props.askHuman),

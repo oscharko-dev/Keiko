@@ -83,8 +83,8 @@ describe("useCodingWorkbenchRevert", () => {
       action: "undo",
       written: { count: 1, paths: ["a.txt"] },
       outstanding: { count: 1, paths: ["b.txt"] },
+      byHand: { count: 0, paths: [] },
       unclear: { count: 0, paths: [] },
-      canFinish: true,
     } as const;
     const ended = { ...LIVE, live: false, settled: true };
     getRevertStateMock.mockResolvedValue(active({ ...STATE, interrupted }));

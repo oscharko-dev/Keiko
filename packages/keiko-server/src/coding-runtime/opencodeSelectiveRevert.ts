@@ -53,6 +53,33 @@ export interface FileRevertPlan {
   readonly restore: string;
   /** What the undo leaves in the file. */
   readonly expected: string;
+  /** The turn saw the file's start itself; otherwise only the patch claims what the start was. */
+  readonly startProven: boolean;
+  /** What the patch says of the file's kind. A link or an executable is `special`. */
+  readonly kind: "regular" | "special" | "unstated";
+}
+
+const PATCH_MODE = /^(?:old mode|new mode|new file mode|deleted file mode) (\d+)$/gmu;
+
+function patchKind(patch: string): FileRevertPlan["kind"] {
+  const modes = [...(patch.split(/^@@ /mu)[0] ?? "").matchAll(PATCH_MODE)].map(([, mode]) => mode);
+  if (modes.length === 0) return "unstated";
+  return modes.every((mode) => mode === "100644") ? "regular" : "special";
+}
+
+/**
+ * The patch that may finish a cut-off write of this file, if one may. The patch carries text only:
+ * content whose start nobody saw, a link and the executable bit would come back wrong, and a file it
+ * has to create has no mode of its own to keep.
+ */
+export function finishingPatch(
+  plan: FileRevertPlan | undefined,
+  action: "undo" | "restore",
+  before: string,
+): string | undefined {
+  if (plan === undefined || !plan.startProven || plan.kind === "special") return undefined;
+  if (before === "absent" && plan.kind !== "regular") return undefined;
+  return action === "undo" ? plan.undo : plan.restore;
 }
 
 function fileRevertPlan(
@@ -65,7 +92,13 @@ function fileRevertPlan(
   const undo = invertPatch(diff.patch);
   const file = inspectedFile(workspace, undo, diff.file, proven.get(diff.file));
   if (file === undefined || !matchesStart(file, start)) return undefined;
-  return { undo, restore: invertPatch(undo), expected: signature(file.outcome.content) };
+  return {
+    undo,
+    restore: invertPatch(undo),
+    expected: signature(file.outcome.content),
+    startProven: start !== undefined && start !== "unverifiable",
+    kind: patchKind(diff.patch),
+  };
 }
 
 /**
@@ -111,11 +144,13 @@ export function selectiveRevert(
 }
 
 /** Run synchronously inside the native write gate after the history-only request.
- * The patch writer rechecks workspace containment and rolls a failed batch back. */
+ * The patch writer rechecks workspace containment and rolls a failed batch back. `after` refuses a
+ * patch that would leave anything but the named content, before anything is written. */
 export function writeSelection(
   root: string,
   diff: string,
   before: ReadonlyMap<string, string>,
+  after?: ReadonlyMap<string, string>,
 ): void {
   const workspace = detectWorkspaceAt(root, undefined, { scanSourceFilesForLanguages: false });
   const { validation, files } = inspectPatch(workspace, diff);
@@ -123,8 +158,9 @@ export function writeSelection(
     !validation.ok ||
     files?.length !== before.size ||
     !files.every(
-      ({ change, original }) =>
+      ({ change, original, outcome }) =>
         before.get(change.path) === signature(original) &&
+        (after === undefined || after.get(change.path) === signature(outcome.content)) &&
         fileSignatureSync(root, change.path) === before.get(change.path),
     )
   ) {

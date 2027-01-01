@@ -318,6 +318,7 @@ async function retainedHost(
       read: () => ledger.get(RUN_ID),
       records: orchestrator.retainedRunRecords(),
       retry: vi.fn(),
+      interruptedRevert: undefined,
     }),
   };
 }

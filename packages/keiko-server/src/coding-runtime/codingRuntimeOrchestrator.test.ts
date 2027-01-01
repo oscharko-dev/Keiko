@@ -16315,6 +16315,7 @@ describe("post-completion undo window", () => {
           read,
           records: run.f.orchestrator.retainedRunRecords(),
           retry: vi.fn(),
+          interruptedRevert: undefined,
         });
       const settledRun = retained(() => run.f.rows.get("run-1"));
       await expect(settledRun.revertState("run-1")).resolves.toEqual(withheld);

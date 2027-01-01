@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -32,6 +33,7 @@ import {
   settleUncertainRevertOnTurn,
   type OpenCodeRevertRun,
 } from "./opencodeRevert.js";
+import { fileRevertPlans, finishingPatch } from "./opencodeSelectiveRevert.js";
 import type { OpenCodeV2FileDiff } from "./opencodeV2HttpClient.js";
 
 const RUN_ID = "run-340282366920938463463374607431768211455";
@@ -62,6 +64,8 @@ function diffOf(file: string, patch = true): OpenCodeV2FileDiff {
     ...(patch ? { patch: text } : {}),
   };
 }
+
+const START = `sha256:${createHash("sha256").update(BEFORE).digest("hex")}`;
 
 const never = (): Promise<never> => new Promise<never>(() => undefined);
 
@@ -132,18 +136,22 @@ async function project(patches = true): Promise<Project> {
       readyRun: () => run,
       abortTask: () => Promise.resolve(true),
       activityLog: log,
-      openRecords: createOpenRevertRecords(state, log),
+      openRecords: createOpenRevertRecords(state, log, noRoot),
     }),
-    restarted: () => createOpenRevertRecords(state, log),
+    restarted: () => createOpenRevertRecords(state, log, () => root),
     read: () => FILES.map((file) => readFileSync(join(root, file), "utf8")),
   };
 }
+
+/** A side that knows no folder of a run: it may note a write, never finish one. */
+const noRoot = (): undefined => undefined;
 
 /** Keiko dies inside the runtime's write: some files are back, and no answer ever comes. */
 async function crash(
   made: Project,
   action: "undo" | "restore",
   written: readonly string[],
+  include?: readonly string[],
 ): Promise<void> {
   const request = action === "undo" ? made.client.stageRevert : made.client.clearRevert;
   request.mockImplementation(() => {
@@ -151,11 +159,14 @@ async function crash(
     return never();
   });
   const calls = request.mock.calls.length;
-  void made.port.revertTurn(RUN_ID, action);
+  void made.port.revertTurn(RUN_ID, action, undefined, include);
   await vi.waitFor(() => {
     expect(request.mock.calls.length).toBe(calls + 1);
   });
 }
+
+const recordFile = (state: string): string =>
+  join(state, "coding-runtime", "open-reverts", `${RUN_ID}.json`);
 
 const recordsOf = (state: string): readonly string[] => {
   const directory = join(state, "coding-runtime", "open-reverts");
@@ -165,7 +176,7 @@ const recordsOf = (state: string): readonly string[] => {
 /** The crashed process held the gate; a new process starts with a free one. */
 async function withFreshGate<Result>(
   use: (records: OpenRevertRecords) => Promise<Result>,
-  state: string,
+  made: Pick<Project, "state" | "root">,
 ): Promise<{
   readonly result: Result;
   readonly log: ReturnType<typeof createBufferedServerLogSink>;
@@ -173,7 +184,10 @@ async function withFreshGate<Result>(
   vi.resetModules();
   const fresh = await import("./interruptedRevert.js");
   const log = createBufferedServerLogSink();
-  return { result: await use(fresh.createOpenRevertRecords(state, log)), log };
+  return {
+    result: await use(fresh.createOpenRevertRecords(made.state, log, () => made.root)),
+    log,
+  };
 }
 
 describe("an undo Keiko's end cut off", () => {
@@ -185,13 +199,13 @@ describe("an undo Keiko's end cut off", () => {
       action: "undo",
       written: { count: 1, paths: ["a.txt"] },
       outstanding: { count: 2, paths: ["b.txt", "c.txt"] },
+      byHand: { count: 0, paths: [] },
       unclear: { count: 0, paths: [] },
-      canFinish: true,
     });
 
     const { result, log } = await withFreshGate(
       (records) => records.finish(RUN_ID, "undo", "corr-finish-0001"),
-      made.state,
+      made,
     );
 
     expect(result).toEqual({ ok: true, fileCount: 2, additions: 0, deletions: 0 });
@@ -218,12 +232,8 @@ describe("an undo Keiko's end cut off", () => {
       action: "restore",
       written: { paths: ["c.txt"] },
       outstanding: { paths: ["a.txt", "b.txt"] },
-      canFinish: true,
     });
-    const { result } = await withFreshGate(
-      (records) => records.finish(RUN_ID, "restore"),
-      made.state,
-    );
+    const { result } = await withFreshGate((records) => records.finish(RUN_ID, "restore"), made);
     expect(result).toMatchObject({ ok: true, fileCount: 2 });
     expect(made.read()).toEqual([AFTER, AFTER, AFTER]);
   });
@@ -233,7 +243,7 @@ describe("an undo Keiko's end cut off", () => {
     await crash(made, "undo", ["a.txt"]);
     made.write("bef", "b.txt");
 
-    const { result } = await withFreshGate((records) => records.finish(RUN_ID, "undo"), made.state);
+    const { result } = await withFreshGate((records) => records.finish(RUN_ID, "undo"), made);
 
     expect(result).toMatchObject({ ok: true, fileCount: 1 });
     expect(made.read()).toEqual([BEFORE, "bef", BEFORE]);
@@ -241,8 +251,8 @@ describe("an undo Keiko's end cut off", () => {
       action: "undo",
       written: { count: 2, paths: ["a.txt", "c.txt"] },
       outstanding: { count: 0, paths: [] },
+      byHand: { count: 0, paths: [] },
       unclear: { count: 1, paths: ["b.txt"] },
-      canFinish: false,
     });
   });
 
@@ -252,10 +262,10 @@ describe("an undo Keiko's end cut off", () => {
 
     await expect(made.restarted().state(RUN_ID)).resolves.toMatchObject({
       written: { paths: ["a.txt"] },
-      outstanding: { paths: ["b.txt", "c.txt"] },
-      canFinish: false,
+      outstanding: { count: 0 },
+      byHand: { paths: ["b.txt", "c.txt"] },
     });
-    const { result } = await withFreshGate((records) => records.finish(RUN_ID, "undo"), made.state);
+    const { result } = await withFreshGate((records) => records.finish(RUN_ID, "undo"), made);
     expect(result).toEqual({ ok: false, reason: "workspace-changed" });
     expect(made.read()).toEqual([BEFORE, AFTER, AFTER]);
   });
@@ -282,7 +292,7 @@ describe("an undo Keiko's end cut off", () => {
 
   it("says that Git's staged paths stay as they are", async () => {
     const made = await project();
-    createOpenRevertRecords(made.state).open({
+    createOpenRevertRecords(made.state, undefined, noRoot).open({
       runId: RUN_ID,
       workspaceRoot: made.root,
       action: "undo",
@@ -293,6 +303,88 @@ describe("an undo Keiko's end cut off", () => {
       unclear: { paths: ["a.txt"] },
       staged: true,
     });
+  });
+});
+
+describe("what Keiko leaves to the person", () => {
+  /** One file, still as it was before the write, with the patch the runtime named for it. */
+  async function leftOver(patch: string, before: string): Promise<unknown> {
+    const made = await project();
+    if (before === "absent") rmSync(join(made.root, "a.txt"));
+    const diff = { file: "a.txt", status: "modified" as const, additions: 1, deletions: 1, patch };
+    const proven = new Map([["a.txt", before]]);
+    const plan = fileRevertPlans(made.root, [diff], proven, new Map([["a.txt", START]])).get(
+      "a.txt",
+    );
+    return finishingPatch(plan, "undo", before);
+  }
+
+  const DELETED = "--- a/a.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-before\n";
+
+  it("finishes a deletion only when the patch says the file was a regular one", async () => {
+    await expect(leftOver(DELETED, "absent")).resolves.toBeUndefined();
+    await expect(
+      leftOver(`diff --git a/a.txt b/a.txt\ndeleted file mode 100644\n${DELETED}`, "absent"),
+    ).resolves.toContain("+before");
+  });
+
+  it.each(["100755", "120000"])("never finishes a file of mode %s", async (mode) => {
+    await expect(
+      leftOver(`diff --git a/a.txt b/a.txt\ndeleted file mode ${mode}\n${DELETED}`, "absent"),
+    ).resolves.toBeUndefined();
+  });
+
+  it("names a file whose start nobody saw instead of finishing it", async () => {
+    const made = await project();
+    made.run.agentImages?.turnStart.set("b.txt", "unverifiable");
+    await crash(made, "undo", ["a.txt"], ["b.txt"]);
+    await expect(made.restarted().state(RUN_ID)).resolves.toMatchObject({
+      outstanding: { paths: ["c.txt"] },
+      byHand: { paths: ["b.txt"] },
+    });
+  });
+
+  it("writes nothing when the patch would leave anything but the recorded content", async () => {
+    const made = await project();
+    await crash(made, "undo", ["a.txt", "b.txt"]);
+    const path = recordFile(made.state);
+    const other = `sha256:${"0".repeat(64)}`;
+    writeFileSync(path, readFileSync(path, "utf8").replaceAll(START, other));
+    const { result } = await withFreshGate((records) => records.finish(RUN_ID, "undo"), made);
+    expect(result).toEqual({ ok: false, reason: "revert-failed" });
+    expect(made.read()).toEqual([BEFORE, BEFORE, AFTER]);
+  });
+
+  it("only ever writes in the folder Keiko itself knows for the run", async () => {
+    const made = await project();
+    await crash(made, "undo", ["a.txt"]);
+    const elsewhere = { state: made.state, root: folder("elsewhere") };
+    const { result } = await withFreshGate((records) => records.finish(RUN_ID, "undo"), elsewhere);
+    expect(result).toEqual({ ok: false, reason: "workspace-changed" });
+    expect(made.read()).toEqual([BEFORE, AFTER, AFTER]);
+    await expect(
+      createOpenRevertRecords(made.state, undefined, noRoot).state(RUN_ID),
+    ).resolves.toMatchObject({
+      outstanding: { count: 0 },
+      byHand: { paths: ["b.txt", "c.txt"] },
+    });
+  });
+
+  it("goes on naming staged Git paths when every file is written, until it is dismissed", async () => {
+    const made = await project();
+    createOpenRevertRecords(made.state, undefined, noRoot).open({
+      runId: RUN_ID,
+      workspaceRoot: made.root,
+      action: "undo",
+      files: [],
+      staged: true,
+    });
+    const records = made.restarted();
+    await expect(records.state(RUN_ID)).resolves.toMatchObject({ staged: true });
+    expect(records.dismiss(RUN_ID)).toMatchObject({ ok: true });
+    expect(made.log.events.at(-1)).toMatchObject({ extra: { stage: "dismissed" } });
+    await expect(records.state(RUN_ID)).resolves.toBeUndefined();
+    expect(records.dismiss(RUN_ID)).toEqual({ ok: false, reason: "nothing-to-undo" });
   });
 });
 
@@ -313,6 +405,67 @@ describe("the record of a write", () => {
     await made.port.revertTurn(RUN_ID, "restore");
     expect(made.read()).toEqual([AFTER, AFTER, AFTER]);
     expect(recordsOf(made.state)).toEqual([]);
+  });
+
+  it("is written before the last proof, so an edit made meanwhile is never overwritten", async () => {
+    const made = await project();
+    const open = vi.fn((): (() => boolean) => {
+      made.write("a person's edit\n", "a.txt");
+      return () => true;
+    });
+    const port = createOpenCodeRevertRunPort({
+      readyRun: () => made.run,
+      abortTask: () => Promise.resolve(true),
+      activityLog: made.log,
+      openRecords: { open },
+    });
+    await expect(port.revertTurn(RUN_ID, "undo")).resolves.toEqual({
+      ok: false,
+      reason: "workspace-changed",
+    });
+    expect(open).toHaveBeenCalledOnce();
+    expect(made.client.stageRevert).not.toHaveBeenCalled();
+    expect(made.read()).toEqual(["a person's edit\n", AFTER, AFTER]);
+  });
+
+  it("notes before a restore that Git's index still has to be put back", async () => {
+    const made = await project();
+    const open = vi.fn((): (() => boolean) => () => true);
+    const port = createOpenCodeRevertRunPort({
+      readyRun: () => made.run,
+      abortTask: () => Promise.resolve(true),
+      activityLog: made.log,
+      openRecords: { open },
+    });
+    await port.revertTurn(RUN_ID, "undo");
+    const staged = made.run.revert;
+    if (staged === undefined) throw new Error("expected a staged undo");
+    made.run.revert = {
+      ...staged,
+      indexMoves: {
+        headSha: "none",
+        entries: [{ path: "a.txt", from: "none", to: "none" }],
+      },
+    };
+    await port.revertTurn(RUN_ID, "restore");
+    expect(open).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "restore", staged: true }),
+    );
+  });
+
+  it("tries again to end a settled record that could not be taken away", async () => {
+    const made = await project();
+    const close = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const port = createOpenCodeRevertRunPort({
+      readyRun: () => made.run,
+      abortTask: () => Promise.resolve(true),
+      activityLog: made.log,
+      openRecords: { open: () => close },
+    });
+    await port.revertTurn(RUN_ID, "undo");
+    await settleUncertainRevertOnTurn(made.log, made.run, RUN_ID);
+    await settleUncertainRevertOnTurn(made.log, made.run, RUN_ID);
+    expect(close).toHaveBeenCalledTimes(2);
   });
 
   it("refuses the undo with every file untouched when it cannot be written", async () => {
@@ -366,7 +519,9 @@ describe("the record of a write", () => {
     renameSync(made.root, away);
     await expect(made.restarted().state(RUN_ID)).resolves.toBeUndefined();
     renameSync(away, made.root);
-    await expect(made.restarted().state(RUN_ID)).resolves.toMatchObject({ canFinish: true });
+    await expect(made.restarted().state(RUN_ID)).resolves.toMatchObject({
+      outstanding: { count: 2 },
+    });
   });
 });
 
@@ -385,7 +540,7 @@ describe("finishing", () => {
   it("waits for no other revert of the folder", async () => {
     const made = await project();
     const release = beginNativeRunRevert({ workspaceRoot: made.root });
-    createOpenRevertRecords(made.state).open({
+    createOpenRevertRecords(made.state, undefined, noRoot).open({
       runId: RUN_ID,
       workspaceRoot: made.root,
       action: "undo",
@@ -399,16 +554,30 @@ describe("finishing", () => {
     release?.();
   });
 
+  it("leaves a file alone while another run writes it", async () => {
+    const made = await project();
+    await crash(made, "undo", ["a.txt"]);
+    vi.resetModules();
+    const fresh = await import("./interruptedRevert.js");
+    const gate = await import("./nativeWriteGate.js");
+    const peer = { workspaceRoot: made.root };
+    expect(gate.reserveNativeToolWrite(peer, ["b.txt"], () => true)).toBe("admitted");
+    const records = fresh.createOpenRevertRecords(made.state, made.log, () => made.root);
+    await expect(records.finish(RUN_ID, "undo")).resolves.toEqual({
+      ok: false,
+      reason: "workspace-changed",
+    });
+    expect(made.read()).toEqual([BEFORE, AFTER, AFTER]);
+    gate.releaseNativeToolWrites(peer);
+  });
+
   it("keeps the record and the other files when a patch does not fit", async () => {
     const made = await project();
     await crash(made, "undo", ["a.txt"]);
-    const path = join(made.state, "coding-runtime", "open-reverts", `${RUN_ID}.json`);
+    const path = recordFile(made.state);
     writeFileSync(path, readFileSync(path, "utf8").replaceAll("-the turn's edit", "-another line"));
 
-    const { result, log } = await withFreshGate(
-      (records) => records.finish(RUN_ID, "undo"),
-      made.state,
-    );
+    const { result, log } = await withFreshGate((records) => records.finish(RUN_ID, "undo"), made);
     expect(result).toEqual({ ok: false, reason: "revert-failed" });
     expect(made.read()).toEqual([BEFORE, AFTER, AFTER]);
     expect(recordsOf(made.state)).toHaveLength(1);
@@ -429,9 +598,21 @@ describe("the look at a start", () => {
     expect(recordsOf(made.state)).toEqual([]);
   });
 
+  it("keeps a record whose run cannot be looked up, and clears what never became one", async () => {
+    const made = await project();
+    await crash(made, "undo", ["a.txt"]);
+    const staging = join(made.state, "coding-runtime", "open-reverts", ".open-revert.1.a.b.tmp");
+    writeFileSync(staging, "half");
+    made.restarted().reconcile(() => {
+      throw new Error("row corrupt");
+    });
+    expect(recordsOf(made.state)).toEqual([`${RUN_ID}.json`]);
+    expect(made.log.events.at(-1)).toMatchObject({ extra: { stage: "found" } });
+  });
+
   it("finds nothing in a new state folder", () => {
     const log = createBufferedServerLogSink();
-    createOpenRevertRecords(join(folder("new"), "state"), log).reconcile(() => true);
+    createOpenRevertRecords(join(folder("new"), "state"), log, noRoot).reconcile(() => true);
     expect(log.events).toEqual([]);
   });
 
@@ -456,7 +637,13 @@ describe("the look at a start", () => {
     mkdirSync(directory, { recursive: true });
     writeFileSync(join(directory, `${RUN_ID}.json`), content);
     const log = createBufferedServerLogSink();
-    await expect(createOpenRevertRecords(state, log).state(RUN_ID)).resolves.toBeUndefined();
+    await expect(
+      createOpenRevertRecords(state, log, noRoot).state(RUN_ID),
+    ).resolves.toBeUndefined();
     expect(log.events.at(-1)).toMatchObject({ extra: { step: "read" } });
+    // Kept aside and reported once, not at every look.
+    await createOpenRevertRecords(state, log, noRoot).state(RUN_ID);
+    expect(log.events).toHaveLength(1);
+    expect(readdirSync(directory)).toEqual([`${RUN_ID}.json.corrupt`]);
   });
 });

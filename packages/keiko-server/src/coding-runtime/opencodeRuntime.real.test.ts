@@ -1237,6 +1237,7 @@ async function createNativeCompactionHarness(
   const backend = new DirectChildRuntimeBackend(functionalPlatform().qualification);
   const runtime = createOpenCodeRuntimeComposition({
     portable,
+    openRevertRecords: undefined,
     stateBaseRoot,
     contextGeometry,
     capabilities: {
@@ -1722,6 +1723,7 @@ describe("[functional-only] real staged OpenCode runtime", () => {
       const diagnostic = vi.spyOn(console, "error").mockImplementation((): void => undefined);
       const runtime = createOpenCodeRuntimeComposition({
         portable,
+        openRevertRecords: undefined,
         stateBaseRoot,
         contextGeometry: {
           contextWindowTokens: 65_536,

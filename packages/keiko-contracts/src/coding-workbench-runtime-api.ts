@@ -1197,11 +1197,26 @@ export function isCodingWorkbenchRuntimeRevertAction(
   return isOneOf(value, CODING_WORKBENCH_RUNTIME_REVERT_ACTIONS);
 }
 
+/** The answers to a cut-off Undo or Restore: finish it, or hear no more of it. */
+export const CODING_WORKBENCH_RUNTIME_INTERRUPTED_REVERT_ACTIONS = [
+  ...CODING_WORKBENCH_RUNTIME_REVERT_ACTIONS,
+  "dismiss",
+] as const;
+export type CodingWorkbenchRuntimeInterruptedRevertAction =
+  (typeof CODING_WORKBENCH_RUNTIME_INTERRUPTED_REVERT_ACTIONS)[number];
+
+export function isCodingWorkbenchRuntimeInterruptedRevertAction(
+  value: unknown,
+): value is CodingWorkbenchRuntimeInterruptedRevertAction {
+  return isOneOf(value, CODING_WORKBENCH_RUNTIME_INTERRUPTED_REVERT_ACTIONS);
+}
+
 /** Body of `POST /runs/:runId/revert`: the usual revision-bound envelope plus the closed action. */
 export interface CodingWorkbenchRuntimeRevertRequest {
   readonly requestId: string;
   readonly expectedRevision: number;
-  readonly action: CodingWorkbenchRuntimeRevertAction;
+  /** `dismiss` only answers a cut-off write of an ended run. */
+  readonly action: CodingWorkbenchRuntimeInterruptedRevertAction;
   readonly includePaths?: readonly string[] | undefined;
 }
 
@@ -1291,11 +1306,13 @@ export interface CodingWorkbenchRuntimeInterruptedFiles {
 export interface CodingWorkbenchRuntimeInterruptedRevert {
   readonly action: CodingWorkbenchRuntimeRevertAction;
   readonly written: CodingWorkbenchRuntimeInterruptedFiles;
+  /** Asking for `action` again finishes every one of these. */
   readonly outstanding: CodingWorkbenchRuntimeInterruptedFiles;
+  /** Still in the old state, but nothing proves that Keiko would write them right. */
+  readonly byHand: CodingWorkbenchRuntimeInterruptedFiles;
+  /** In neither state: half written, or changed since. */
   readonly unclear: CodingWorkbenchRuntimeInterruptedFiles;
-  /** Asking for `action` again finishes every outstanding file; the unclear ones stay untouched. */
-  readonly canFinish: boolean;
-  /** The Git index of the turn's staged paths was not put back, and finishing does not either. */
+  /** The turn staged Git paths; whether they were put back is not known, and finishing does not. */
   readonly staged?: true | undefined;
 }
 
@@ -1442,12 +1459,11 @@ function interruptedRevertValid(value: unknown): boolean {
     isRecord(value) &&
     exactKeys(
       value,
-      ["action", "written", "outstanding", "unclear", "canFinish", "staged"],
+      ["action", "written", "outstanding", "byHand", "unclear", "staged"],
       "interrupted",
     ).length === 0 &&
     isCodingWorkbenchRuntimeRevertAction(value.action) &&
-    [value.written, value.outstanding, value.unclear].every(interruptedFilesValid) &&
-    typeof value.canFinish === "boolean" &&
+    [value.written, value.outstanding, value.byHand, value.unclear].every(interruptedFilesValid) &&
     (value.staged === undefined || value.staged === true)
   );
 }

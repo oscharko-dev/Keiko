@@ -1600,10 +1600,13 @@
                 confirmation explains that closing Keiko ends Undo and Restore. A state backup
                 cannot reopen those actions. When Keiko itself ends while it writes an undo or a
                 restore, the next start says so in the same place, as a warning that names the files
-                back, outstanding and in neither state (<a href="messages.html#undo-interrupted"
+                back, outstanding, to bring back by hand and in neither state (<a
+                  href="messages.html#undo-interrupted"
                   >message</a
                 >). "Finish undo" writes the outstanding ones without a second question; a file in
-                neither state stays untouched.
+                neither state stays untouched. Until then, or until the person closes the notice,
+                the composer and Continue wait and say why. When only Git's staging is left to
+                check, the notice says so and nothing waits.
               </td>
               <td>
                 Undo / Rückgängig machen; full name: Undo last request / Letzte Anfrage rückgängig

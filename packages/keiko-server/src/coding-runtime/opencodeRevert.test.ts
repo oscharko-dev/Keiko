@@ -269,6 +269,7 @@ function subject(
     readyRun: (runId) => (runId === RUN_ID && available ? run : undefined),
     abortTask,
     activityLog: log,
+    openRecords: undefined,
     ...(input.sandboxed === true ? { undoUnavailable: "windows" as const } : {}),
   });
   // The turn settled before the test begins: the composition records its image at that moment.

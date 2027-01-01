@@ -10,9 +10,9 @@ import type {
   SkillDiscoveryResultV1,
 } from "@oscharko-dev/keiko-contracts";
 import {
-  isCodingWorkbenchRuntimeRevertAction,
+  isCodingWorkbenchRuntimeInterruptedRevertAction,
   type CodingWorkbenchCommand,
-  type CodingWorkbenchRuntimeRevertAction,
+  type CodingWorkbenchRuntimeInterruptedRevertAction,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CodingAppSessionChannel } from "../coding-app-session/sessionChannel.js";
 import type { PrDescriptionDraftPreview } from "../gitDelivery/prDescriptionTypes.js";
@@ -163,7 +163,7 @@ interface RetainedCodingRunOperationsInput {
   readonly retry: CodingRunOperations["retry"];
   readonly purge?: ((runId: string) => void) | undefined;
   /** What a crash left of the run's last Undo or Restore, and the way to finish it. */
-  readonly interruptedRevert?: InterruptedRevertPort | undefined;
+  readonly interruptedRevert: InterruptedRevertPort | undefined;
   /** The shared run-memory ledger outlives the actor, so a retained run still lists its memories. */
   readonly memoriesUsed?: ((runId: string) => CodingWorkbenchRunMemoriesUsed) | undefined;
 }
@@ -230,7 +230,7 @@ async function retainedRevertState(
 }
 
 /**
- * Finishes what the crash cut off, and nothing else: a run without its control takes no new Undo.
+ * Finishes what the crash cut off, or puts its notice away; a run without its control takes no new Undo.
  * Asking twice is harmless, since every file is proven to be in the old state before it is written.
  */
 async function finishRetainedRevert(
@@ -242,7 +242,10 @@ async function finishRetainedRevert(
 ): Promise<CodingRuntimeOrchestratorResult> {
   const action = retainedRevertAction(input, record.revision);
   if (action === undefined || port === undefined) return ACTOR_REQUIRED;
-  const result = await port.finish(record.runId, action, correlationId);
+  const result =
+    action === "dismiss"
+      ? port.dismiss(record.runId, correlationId)
+      : await port.finish(record.runId, action, correlationId);
   if (result.ok) return { ok: true, snapshot: records.snapshot(record) };
   const revertRefusal = revertRefusalReason(result.reason);
   return {
@@ -257,7 +260,7 @@ const RETAINED_REVERT_KEYS = ["action", "expectedRevision", "requestId"];
 function retainedRevertAction(
   input: unknown,
   revision: number,
-): CodingWorkbenchRuntimeRevertAction | undefined {
+): CodingWorkbenchRuntimeInterruptedRevertAction | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const body = input as Readonly<Record<string, unknown>>;
   const exact =
@@ -265,7 +268,7 @@ function retainedRevertAction(
     JSON.stringify(RETAINED_REVERT_KEYS);
   if (!exact || typeof body.requestId !== "string" || body.expectedRevision !== revision)
     return undefined;
-  return isCodingWorkbenchRuntimeRevertAction(body.action) ? body.action : undefined;
+  return isCodingWorkbenchRuntimeInterruptedRevertAction(body.action) ? body.action : undefined;
 }
 
 function retainedRevertOperations(

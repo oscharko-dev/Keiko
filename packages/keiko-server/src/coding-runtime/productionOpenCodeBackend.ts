@@ -1916,7 +1916,8 @@ function openCodeStateBase(
   const { diagnostics, activityLog } = input;
   const root = runtimeStateRootOf(input.runtimeStateRoot);
   const stateBaseRoot = join(root, runStateDirectory(run));
-  const openRevertRecords = createOpenRevertRecords(root, activityLog);
+  // This side only notes its own writes. What a crash left is finished from the folders in `deps.ts`.
+  const openRevertRecords = createOpenRevertRecords(root, activityLog, () => undefined);
   if (process.platform !== "win32" || run.toolIsolation !== "standalone")
     return { stateBaseRoot, openRevertRecords };
   return {

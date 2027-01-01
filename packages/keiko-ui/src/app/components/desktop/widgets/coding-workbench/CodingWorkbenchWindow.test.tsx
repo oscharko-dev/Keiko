@@ -14281,8 +14281,8 @@ describe("turn revert (B3, S04)", () => {
             action: "undo",
             written: { count: 1, paths: ["a.txt"] },
             outstanding: { count: 2, paths: ["b.txt", "c.txt"] },
+            byHand: { count: 0, paths: [] },
             unclear: { count: 0, paths: [] },
-            canFinish: true,
           },
         },
       });
@@ -14293,6 +14293,8 @@ describe("turn revert (B3, S04)", () => {
             value: snapshot({ state: "recovery-required", runId: "run-1" }),
             error: null,
           },
+          canStart: true,
+          canRetry: true,
         }),
         actions(),
         undefined,
@@ -14300,6 +14302,14 @@ describe("turn revert (B3, S04)", () => {
       );
 
       expect(screen.getAllByText("Undo not finished")).toHaveLength(1);
+      // A new request would work on half-written files and take this notice away.
+      await userEvent.type(screen.getByRole("textbox", { name: /task|message|follow/iu }), "Go on");
+      expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeDisabled();
+      await userEvent.keyboard("{Enter}");
+      expect(liveActions.start).not.toHaveBeenCalled();
+      expect(
+        screen.getByText("An undo or restore is not finished. Finish it, or close its notice."),
+      ).toBeVisible();
       await userEvent.click(screen.getByRole("button", { name: "Finish undo" }));
 
       expect(liveActions.revert).toHaveBeenCalledExactlyOnceWith(
@@ -14312,6 +14322,46 @@ describe("turn revert (B3, S04)", () => {
     } finally {
       window.removeEventListener("keiko:git-repository-state-invalidated", invalidated);
     }
+  });
+
+  it("lets a new request start when only Git's staging is left to check", async () => {
+    const none = { count: 0, paths: [] };
+    revertHookMock.mockReturnValue({
+      revert: {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        interrupted: {
+          action: "undo",
+          written: { count: 1, paths: ["a.txt"] },
+          outstanding: none,
+          byHand: none,
+          unclear: none,
+          staged: true,
+        },
+      },
+    });
+    const liveActions = renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          value: snapshot({ state: "recovery-required", runId: "run-1" }),
+          error: null,
+        },
+        canStart: true,
+        canRetry: true,
+      }),
+      actions(),
+      undefined,
+      activeWorkspaceWithBinding("/repo", "/repo-task"),
+    );
+
+    expect(screen.getByText("Undo done, check Git")).toBeVisible();
+    await userEvent.type(screen.getByLabelText("Task instructions"), "Go on");
+    expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(liveActions.start).toHaveBeenCalledOnce();
   });
 
   it("offers Restore while an undo is staged and restores through the same action", async () => {

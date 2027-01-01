@@ -796,6 +796,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This run keeps the authority of the workspace it started in, which is no longer the active one. The information panel and run status keep describing that run; switch back through the header workspace selector to review or edit its files.",
   "codingWorkbench.composer.blocked.busy": "Keiko is already processing a runtime action.",
   "codingWorkbench.composer.blocked.emptyStart": "Describe what Keiko should do first.",
+  "codingWorkbench.composer.blocked.undoOpen":
+    "An undo or restore is not finished. Finish it, or close its notice.",
   "codingWorkbench.composer.blocked.emptyFollowUp": "Write a follow-up first.",
   "codingWorkbench.composer.blocked.commandsLoading":
     "Keiko is still loading this task's commands. Send again in a moment.",
@@ -2709,18 +2711,28 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.interrupted.undo.title": "Undo not finished",
   "codingWorkbench.revert.interrupted.restore.title": "Restore not finished",
   "codingWorkbench.revert.interrupted.undo.text":
-    "Keiko ended while it wrote your files back. Files with the state before your last request: {written} of {total}.",
+    "This undo stopped halfway. Files with the state before your last request: {written} of {total}.",
   "codingWorkbench.revert.interrupted.restore.text":
-    "Keiko ended while it restored the changes. Files that have them again: {written} of {total}.",
+    "Restoring the changes stopped halfway. Files that have them again: {written} of {total}.",
   "codingWorkbench.revert.interrupted.unclear":
     "Files in neither state: {count}. They may be half written or changed since. Keiko leaves them as they are; check them in Git or in the Editor.",
-  "codingWorkbench.revert.interrupted.manual":
-    "Keiko can't write the rest itself. Bring it back with Git or in the Editor.",
-  "codingWorkbench.revert.interrupted.staged": "What the request staged in Git stays staged.",
+  "codingWorkbench.revert.interrupted.byHand":
+    "Files Keiko can't write itself: {count}. Bring them back with Git or in the Editor.",
+  "codingWorkbench.revert.interrupted.close": "Close and don't show again",
+  "codingWorkbench.revert.interrupted.undo.staged":
+    "What the request staged in Git may still be staged. Check it in the Git window.",
+  "codingWorkbench.revert.interrupted.restore.staged":
+    "What the request had staged in Git may no longer be staged. Check it in the Git window.",
+  "codingWorkbench.revert.interrupted.undo.filesDone.title": "Undo done, check Git",
+  "codingWorkbench.revert.interrupted.restore.filesDone.title": "Restore done, check Git",
+  "codingWorkbench.revert.interrupted.undo.filesDone.text":
+    "All files have the state before your last request.",
+  "codingWorkbench.revert.interrupted.restore.filesDone.text": "All files have the changes again.",
   "codingWorkbench.revert.interrupted.undo.finish": "Finish undo",
   "codingWorkbench.revert.interrupted.restore.finish": "Finish restoring",
   "codingWorkbench.revert.interrupted.files": "Show files",
   "codingWorkbench.revert.interrupted.files.outstanding": "Still to write: {count}",
+  "codingWorkbench.revert.interrupted.files.byHand": "Bring back yourself: {count}",
   "codingWorkbench.revert.interrupted.files.unclear": "Check yourself: {count}",
   "codingWorkbench.revert.interrupted.files.written": "Already written: {count}",
   "codingWorkbench.revert.index.restored": "What it staged is unstaged again, as before.",

@@ -1035,14 +1035,16 @@ with `operation: state` and `reason: revert-failed`.
 
 An Undo or a Restore that writes files first puts an open record on the disk
 (`coding-runtime/open-reverts` in Keiko's own state folder, synced before the first write) and
-removes it once the outcome is settled. A record that is still there at a start means Keiko ended in
-between. `coding-runtime.revert.interrupted` says what became of it in `stage`: `found` with the
-counts of files written, outstanding and unclear, `complete` (every file was already written, the
-record is removed), `finished` after the person had the rest written, and `dropped` when its run no
-longer exists. `coding-runtime.revert.interrupted-failed` names the failed `step`: `plan` (the
+removes it once the outcome is settled; one that cannot be removed is overwritten as settled. A record that is still there at a start means Keiko ended in
+between. `coding-runtime.revert.interrupted` says what became of it in `stage`: `found`, `complete`
+(every file was already written, the record is removed), `finished` after the person had the rest
+written, `dismissed` when they closed the notice, and `dropped` when its run no longer exists, each
+with `fileCount`, the files the line is about. `coding-runtime.revert.interrupted-failed` names the failed `step`: `plan` (the
 runtime named no content, so the rest can only be reported), `read`, `remove` or `finish`. A record
-that cannot be written refuses the Undo with the files untouched. An unclear file is one that shows
-neither state; it is never written. Lines carry counts, never a path.
+that cannot be written refuses the Undo with the files untouched. A damaged record is kept as `<run>.json.corrupt` and reported
+once. An unclear file is one that shows
+neither state; it is never written. Only a file whose start the turn saw itself, of a regular kind, in the folder
+Keiko knows for the run is offered for finishing. Lines carry counts, never a path.
 
 `coding-runtime.undo-record.unavailable` reports a Windows Undo path over budget after Keiko selects the run directory (`reason: state-path-too-long`, `dataPathLength`, never the path). A shorter state directory cures it. For a new deep standalone run Keiko first tries an installation-specific private directory in verified Local AppData. `coding-runtime.run-state-base` says what became of it: `allocated`, `reused` or `longer` (Local AppData would not be shorter) at a launch, `kept` or `removed` at a sweep, and `passedOverCount`, the names that belong to someone else. A refusal records `coding-runtime.run-state` with `stage=launch`, `startup` or `offline` and `reason=run-state-base-` followed by `access-unproven` (a check failed or ran out of time), `ambiguous-marker`, `in-use` (another program held the folder), `leftover-files`, `names-taken` or `not-a-folder`; after it a launch uses its original state location. A start the person stopped records none. At settlement the Workbench uses this path check when the turn's own edits remain outside an empty diff, the snapshot scan says `absent` or `initialising` and the index offers no Undo. A command or a subagent changes files without an edit of the turn; the window then gets the reason only once Git says that the turn changed files. Other confirmed edits with no target carry `turn-not-recorded`. Both reasons stay with the settled run after its runtime and control have ended, until Keiko itself restarts, and carry no path.
 

@@ -1,4 +1,13 @@
-import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import { errorKindOf, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -18,7 +27,11 @@ import { processServerLogSink } from "../process-log-sink.js";
 import { savePrivateJson } from "../private-json.js";
 
 import { listedPaths, type CodingRuntimeRevertResult } from "./codingRuntimeRevert.js";
-import { beginNativeRunRevert, runNativeWorkspaceWrite } from "./nativeWriteGate.js";
+import {
+  beginNativeRunRevert,
+  nativePeerOwnsFiles,
+  runNativeWorkspaceWrite,
+} from "./nativeWriteGate.js";
 import { signatures } from "./opencodeRevertGuard.js";
 import { writeSelection } from "./opencodeSelectiveRevert.js";
 
@@ -35,9 +48,17 @@ import { writeSelection } from "./opencodeSelectiveRevert.js";
 const DIRECTORY = "open-reverts";
 const RECORD_VERSION = 1;
 const RECORD_NAME = /^([A-Za-z0-9_-]{1,128})\.json$/u;
+const STAGING_NAME = /^\.open-revert\..+\.tmp$/u;
+const SETTLED_RECORD = JSON.stringify({ version: RECORD_VERSION, settled: true });
 const FINGERPRINT = /^(?:absent|sha256:[0-9a-f]{64})$/u;
 
-const INTERRUPTED_REVERT_STAGES = ["found", "complete", "finished", "dropped"] as const;
+const INTERRUPTED_REVERT_STAGES = [
+  "found",
+  "complete",
+  "finished",
+  "dismissed",
+  "dropped",
+] as const;
 const INTERRUPTED_REVERT_STEPS = ["plan", "read", "remove", "finish"] as const;
 type InterruptedRevertStep = (typeof INTERRUPTED_REVERT_STEPS)[number];
 
@@ -56,8 +77,8 @@ const INTERRUPTED_REVERT_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["undo", "restore"],
     },
-    // `found` at a start, `complete` when the files show a whole write, `finished` by the person,
-    // `dropped` with a run that is no longer known.
+    // `found` at a start, `complete` when the files show a whole write, `finished` or
+    // `dismissed` by the person, `dropped` with a run that is no longer known.
     stage: {
       type: "string",
       dataClass: "closed-enum",
@@ -139,25 +160,36 @@ export interface InterruptedRevertPort {
     action: CodingWorkbenchRuntimeRevertAction,
     correlationId?: string,
   ) => Promise<CodingRuntimeRevertResult>;
+  /** The person looked at what is left and wants to hear no more of it. */
+  readonly dismiss: (runId: string, correlationId?: string) => CodingRuntimeRevertResult;
 }
 
 export interface OpenRevertRecords extends InterruptedRevertPort {
-  /** Durable once it returns. The write must not begin when it throws. */
-  readonly open: (record: OpenRevertRecord) => () => void;
+  /**
+   * Durable once it returns. The write must not begin when it throws. The returned end of the record
+   * says whether it is really gone.
+   */
+  readonly open: (record: OpenRevertRecord) => () => boolean;
   /** At a start: names what an earlier process left and drops what no known run owns. */
   readonly reconcile: (known: (runId: string) => boolean) => void;
 }
 
+/** The folder a run works in, from Keiko's own records. */
+type WorkspaceRootOf = (runId: string) => string | undefined;
+
 interface RecordContext {
+  readonly workspaceRootOf: WorkspaceRootOf;
   readonly directory: () => string;
   readonly activityLog: ServerLogSink | undefined;
 }
 
 export function createOpenRevertRecords(
   stateRoot: string,
-  activityLog?: ServerLogSink,
+  activityLog: ServerLogSink | undefined,
+  workspaceRootOf: WorkspaceRootOf,
 ): OpenRevertRecords {
   const context: RecordContext = {
+    workspaceRootOf,
     directory: (): string => {
       mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
       return join(realpathSync(stateRoot), "coding-runtime", DIRECTORY);
@@ -169,6 +201,7 @@ export function createOpenRevertRecords(
     state: (runId) => interruptedState(context, runId),
     finish: (runId, action, correlationId) =>
       finishInterrupted(context, runId, action, correlationId),
+    dismiss: (runId, correlationId) => dismissInterrupted(context, runId, correlationId),
     reconcile: (known): void => {
       reconcileRecords(context, known);
     },
@@ -181,23 +214,33 @@ function recordPath(context: RecordContext, runId: string): string {
   return join(context.directory(), name);
 }
 
-function openRecord(context: RecordContext, record: OpenRevertRecord): () => void {
+function openRecord(context: RecordContext, record: OpenRevertRecord): () => boolean {
   savePrivateJson(
     recordPath(context, record.runId),
     { version: RECORD_VERSION, ...record },
     (unique) => `.open-revert.${unique}.tmp`,
   );
-  return () => {
-    removeRecord(context, record.runId);
-  };
+  return () => removeRecord(context, record.runId);
 }
 
-/** A record that cannot be removed only costs one more comparison: it then reads as complete. */
-function removeRecord(context: RecordContext, runId: string): void {
+/**
+ * True once the record can no longer be taken for an open one. A file another program holds open may
+ * refuse its removal (Windows) but still take a new content: then it says itself that it is settled.
+ * Left as it was, it would call work the person kept an unfinished undo as soon as the files move on.
+ */
+function removeRecord(context: RecordContext, runId: string): boolean {
   try {
     rmSync(recordPath(context, runId), { force: true });
+    return true;
   } catch (error) {
     recordInterruptedRevertFailure(context.activityLog, runId, "remove", error);
+  }
+  try {
+    writeFileSync(recordPath(context, runId), SETTLED_RECORD);
+    return true;
+  } catch (error) {
+    recordInterruptedRevertFailure(context.activityLog, runId, "remove", error);
+    return false;
   }
 }
 
@@ -209,14 +252,32 @@ function readRecord(
   try {
     const path = recordPath(context, runId);
     if (statSync(path, { throwIfNoEntry: false }) === undefined) return undefined;
-    const value: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (!isOpenRevertRecord(value) || value.runId !== runId)
-      throw new TypeError("open-revert-record-invalid");
-    return value;
+    const text = readFileSync(path, "utf8");
+    if (text === SETTLED_RECORD) {
+      removeRecord(context, runId);
+      return undefined;
+    }
+    return parsedRecord(text, runId) ?? setAside(path);
   } catch (error) {
     recordInterruptedRevertFailure(context.activityLog, runId, "read", error, correlationId);
     return undefined;
   }
+}
+
+function parsedRecord(text: string, runId: string): OpenRevertRecord | undefined {
+  try {
+    const value: unknown = JSON.parse(text);
+    return isOpenRevertRecord(value) && value.runId === runId ? value : undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+/** A damaged record is kept under another name, so it is reported once and nothing is lost. */
+function setAside(path: string): never {
+  renameSync(path, `${path}.corrupt`);
+  throw new TypeError("open-revert-record-invalid");
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -250,38 +311,56 @@ function isFingerprint(value: unknown): boolean {
   return typeof value === "string" && FINGERPRINT.test(value);
 }
 
+type FinishableFile = OpenRevertFile & { readonly after: string; readonly patch: string };
+
+function isFinishable(file: OpenRevertFile): file is FinishableFile {
+  return file.after !== undefined && file.patch !== undefined;
+}
+
 interface ComparedFiles {
   /** The write reached these. */
   readonly written: readonly OpenRevertFile[];
-  /** These still show the state before the write. */
-  readonly outstanding: readonly OpenRevertFile[];
+  /** These still show the state before the write, and Keiko can write them. */
+  readonly outstanding: readonly FinishableFile[];
+  /** These do too, but nothing proves that Keiko would write them right. */
+  readonly byHand: readonly OpenRevertFile[];
   /** These show neither: half written, or changed since by somebody. */
   readonly unclear: readonly OpenRevertFile[];
 }
 
-async function compareFiles(record: OpenRevertRecord): Promise<ComparedFiles> {
+/** A record is read from disk: only the folder Keiko itself knows for the run is ever written. */
+function isOwnRoot(context: RecordContext, { runId, workspaceRoot }: OpenRevertRecord): boolean {
+  const own = context.workspaceRootOf(runId);
+  return own !== undefined && realpathSync(own) === realpathSync(workspaceRoot);
+}
+
+async function compareFiles(
+  context: RecordContext,
+  record: OpenRevertRecord,
+): Promise<ComparedFiles> {
+  const own = isOwnRoot(context, record);
   const now = await signatures(
     record.workspaceRoot,
     record.files.map(({ path }) => path),
   );
   const written: OpenRevertFile[] = [];
-  const outstanding: OpenRevertFile[] = [];
+  const outstanding: FinishableFile[] = [];
+  const byHand: OpenRevertFile[] = [];
   const unclear: OpenRevertFile[] = [];
   record.files.forEach((file, index) => {
     const signature = now[index];
     if (signature !== undefined && signature === file.after) written.push(file);
-    else if (signature === file.before) outstanding.push(file);
-    else unclear.push(file);
+    else if (signature !== file.before) unclear.push(file);
+    else if (own && isFinishable(file)) outstanding.push(file);
+    else byHand.push(file);
   });
-  return { written, outstanding, unclear };
+  return { written, outstanding, byHand, unclear };
 }
 
-/** Every outstanding file has a proven patch, so finishing leaves none of them behind. */
-function canFinish({ outstanding }: ComparedFiles): boolean {
-  return (
-    outstanding.length > 0 &&
-    outstanding.every(({ after, patch }) => after !== undefined && patch !== undefined)
-  );
+/** Nothing for the person to do or to look at. What was staged in Git is not read, only named. */
+function isSettled({ staged }: OpenRevertRecord, compared: ComparedFiles): boolean {
+  const { outstanding, byHand, unclear } = compared;
+  return !staged && outstanding.length + byHand.length + unclear.length === 0;
 }
 
 function named(files: readonly OpenRevertFile[]): {
@@ -301,8 +380,8 @@ async function interruptedState(
     // A project folder that is away now (an external drive) says nothing about its files.
     if (statSync(record.workspaceRoot, { throwIfNoEntry: false })?.isDirectory() !== true)
       return undefined;
-    const compared = await compareFiles(record);
-    if (compared.outstanding.length === 0 && compared.unclear.length === 0) {
+    const compared = await compareFiles(context, record);
+    if (isSettled(record, compared)) {
       removeRecord(context, runId);
       recordInterrupted(context.activityLog, record, "complete");
       return undefined;
@@ -311,8 +390,8 @@ async function interruptedState(
       action: record.action,
       written: named(compared.written),
       outstanding: named(compared.outstanding),
+      byHand: named(compared.byHand),
       unclear: named(compared.unclear),
-      canFinish: canFinish(compared),
       ...(record.staged ? { staged: true as const } : {}),
     };
   } catch (error) {
@@ -352,38 +431,89 @@ async function writeOutstanding(
   record: OpenRevertRecord,
   correlationId: string | undefined,
 ): Promise<CodingRuntimeRevertResult> {
-  const compared = await compareFiles(record);
-  if (!canFinish(compared)) return { ok: false, reason: "workspace-changed" };
-  for (const { path, before, patch } of compared.outstanding)
-    writeSelection(record.workspaceRoot, patch ?? "", new Map([[path, before]]));
-  const after = await compareFiles(record);
-  if (after.outstanding.length > 0 || after.unclear.length > compared.unclear.length)
+  const { outstanding, unclear } = await compareFiles(context, record);
+  const paths = outstanding.map(({ path }) => path);
+  // Another run may be writing one of these files in the same folder.
+  if (paths.length === 0 || nativePeerOwnsFiles(record, paths))
+    return { ok: false, reason: "workspace-changed" };
+  for (const { path, before, after, patch } of outstanding) {
+    writeSelection(
+      record.workspaceRoot,
+      patch,
+      new Map([[path, before]]),
+      new Map([[path, after]]),
+    );
+    // Every write is synchronous: let the rest of Keiko answer between two files.
+    await new Promise((resolve) => setImmediate(resolve)); // NOSONAR typescript:S9382 -- one file at a time
+  }
+  const left = await compareFiles(context, record);
+  if (left.outstanding.length > 0 || left.unclear.length > unclear.length)
     throw new Error("open-revert-outcome-unproven");
-  // A file in neither state may be half written, so the record goes on naming it.
-  if (after.unclear.length === 0) removeRecord(context, record.runId);
+  // What the person still has to look at, the record goes on naming.
+  if (isSettled(record, left)) removeRecord(context, record.runId);
   recordInterrupted(
     context.activityLog,
-    { ...record, files: compared.outstanding },
+    { ...record, files: outstanding },
     "finished",
     correlationId,
   );
-  return { ok: true, fileCount: compared.outstanding.length, additions: 0, deletions: 0 };
+  return { ok: true, fileCount: outstanding.length, additions: 0, deletions: 0 };
+}
+
+function dismissInterrupted(
+  context: RecordContext,
+  runId: string,
+  correlationId: string | undefined,
+): CodingRuntimeRevertResult {
+  const record = readRecord(context, runId, correlationId);
+  if (record === undefined) return { ok: false, reason: "nothing-to-undo" };
+  if (!removeRecord(context, runId)) return { ok: false, reason: "revert-failed" };
+  recordInterrupted(context.activityLog, record, "dismissed", correlationId);
+  return { ok: true, fileCount: 0, additions: 0, deletions: 0 };
 }
 
 function reconcileRecords(context: RecordContext, known: (runId: string) => boolean): void {
-  for (const runId of recordedRuns(context)) {
+  const names = directoryEntries(context);
+  for (const runId of names.flatMap((name) => RECORD_NAME.exec(name)?.[1] ?? [])) {
     const record = readRecord(context, runId);
-    if (!known(runId)) removeRecord(context, runId);
-    if (record !== undefined)
-      recordInterrupted(context.activityLog, record, known(runId) ? "found" : "dropped");
+    if (record === undefined) continue;
+    const owned = isKnown(context, runId, known);
+    if (!owned) removeRecord(context, runId);
+    recordInterrupted(context.activityLog, record, owned ? "found" : "dropped");
+  }
+  // A crash while a record was being written: its write never began, so it tells nothing.
+  for (const name of names.filter((entry) => STAGING_NAME.test(entry)))
+    removeStaging(context, name);
+}
+
+/** A run whose own record cannot be read is no unknown run: its open write stays told. */
+function isKnown(
+  context: RecordContext,
+  runId: string,
+  known: (runId: string) => boolean,
+): boolean {
+  try {
+    return known(runId);
+  } catch (error) {
+    recordInterruptedRevertFailure(context.activityLog, runId, "read", error);
+    return true;
   }
 }
 
-function recordedRuns(context: RecordContext): readonly string[] {
+function removeStaging(context: RecordContext, name: string): void {
+  try {
+    rmSync(join(context.directory(), name), { force: true });
+  } catch (error) {
+    recordInterruptedRevertFailure(context.activityLog, "startup", "remove", error);
+  }
+}
+
+function directoryEntries(context: RecordContext): readonly string[] {
   try {
     const directory = context.directory();
-    if (statSync(directory, { throwIfNoEntry: false }) === undefined) return [];
-    return readdirSync(directory).flatMap((name) => RECORD_NAME.exec(name)?.[1] ?? []);
+    return statSync(directory, { throwIfNoEntry: false }) === undefined
+      ? []
+      : readdirSync(directory);
   } catch (error) {
     recordInterruptedRevertFailure(context.activityLog, "startup", "read", error);
     return [];

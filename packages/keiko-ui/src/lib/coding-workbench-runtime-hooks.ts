@@ -16,7 +16,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import type {
   CodingWorkbenchRuntimeInboxAction,
-  CodingWorkbenchRuntimeRevertAction,
+  CodingWorkbenchRuntimeInterruptedRevertAction,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   fetchCodingWorkbenchCodexSubscriptionProfile,
@@ -110,7 +110,7 @@ export interface RuntimeMutationActions {
   ) => Promise<void>;
   /** Undo the run's newest turn or restore an undo (B3, S04). */
   readonly revert: (
-    action: CodingWorkbenchRuntimeRevertAction,
+    action: CodingWorkbenchRuntimeInterruptedRevertAction,
     target: CodingWorkbenchRevertTarget,
   ) => Promise<void>;
   /** Withdraw a message waiting for the running turn, or change a queued one to Send now (S07). */
@@ -1001,7 +1001,7 @@ export function useCodingWorkbenchRuntimeMutations(
   );
   const revert = useCallback(
     (
-      action: CodingWorkbenchRuntimeRevertAction,
+      action: CodingWorkbenchRuntimeInterruptedRevertAction,
       target: CodingWorkbenchRevertTarget,
     ): Promise<void> =>
       enqueueMutation("revert", (current) => createRevertMutation(action, current, target)),

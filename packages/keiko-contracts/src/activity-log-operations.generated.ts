@@ -19119,7 +19119,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["found", "complete", "finished", "dropped"],
+        values: ["found", "complete", "finished", "dismissed", "dropped"],
       },
       fileCount: {
         type: "integer",

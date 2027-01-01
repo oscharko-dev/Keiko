@@ -5,6 +5,7 @@ import {
   CODING_WORKBENCH_RUNTIME_REVERT_MAX_COUNT,
   CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES,
   CODING_WORKBENCH_RUNTIME_REVERT_MAX_PATH_CHARS,
+  isCodingWorkbenchRuntimeInterruptedRevertAction,
   isCodingWorkbenchRuntimeRevertAction,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
   validateCodingWorkbenchRuntimeRevertChannelPayload,
@@ -245,12 +246,19 @@ describe("revert channel payload where the system has no Undo", () => {
 });
 
 describe("a cut-off undo on the revert channel", () => {
+  it("knows one more answer than an undo does", () => {
+    expect(
+      ["undo", "restore", "dismiss"].every(isCodingWorkbenchRuntimeInterruptedRevertAction),
+    ).toBe(true);
+    expect(isCodingWorkbenchRuntimeRevertAction("dismiss")).toBe(false);
+  });
+
   const LEFT = {
     action: "undo",
     written: { count: 30, paths: ["a.txt"] },
     outstanding: { count: 60, paths: [] },
+    byHand: { count: 2, paths: ["b.txt"] },
     unclear: { count: 0, paths: [] },
-    canFinish: true,
   };
   const valid = (interrupted: unknown): boolean =>
     validateCodingWorkbenchRuntimeRevertChannelPayload({
@@ -260,7 +268,7 @@ describe("a cut-off undo on the revert channel", () => {
 
   it("carries what is left, by what each file shows", () => {
     expect(valid(LEFT)).toBe(true);
-    expect(valid({ ...LEFT, action: "restore", canFinish: false, staged: true })).toBe(true);
+    expect(valid({ ...LEFT, action: "restore", staged: true })).toBe(true);
   });
 
   it.each([
@@ -272,7 +280,7 @@ describe("a cut-off undo on the revert channel", () => {
     ["a path that hides something", { ...LEFT, written: { count: 1, paths: ["a\u202e.txt"] } }],
     ["an unknown field in a list", { ...LEFT, written: { count: 1, paths: [], patch: "" } }],
     ["no list of names", { ...LEFT, written: { count: 1, paths: "a.txt" } }],
-    ["no word on finishing", { ...LEFT, canFinish: undefined }],
+    ["no list for the person", { ...LEFT, byHand: undefined }],
     ["a staged flag that says no", { ...LEFT, staged: false }],
   ])("refuses %s", (_name, interrupted) => {
     expect(valid(interrupted)).toBe(false);

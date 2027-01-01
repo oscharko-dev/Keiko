@@ -900,7 +900,7 @@ export interface OpenCodeRuntimeCompositionInput {
   readonly portable: VerifiedPortableInput;
   readonly stateBaseRoot: string;
   /** Where an Undo or Restore is noted before it writes; absent, a crash in one goes untold. */
-  readonly openRevertRecords?: Pick<OpenRevertRecords, "open"> | undefined;
+  readonly openRevertRecords: Pick<OpenRevertRecords, "open"> | undefined;
   /** Picks another folder for a run's state before it is made; it answers with one in every case. */
   readonly chooseStateBase?: ((runId: string, signal: AbortSignal) => Promise<string>) | undefined;
   /**
@@ -1562,7 +1562,7 @@ function undoProfile(
 // Only a runtime that records snapshots offers a turn revert.
 function revertPorts(
   profile: RunPortProfile,
-  ports: Parameters<typeof createOpenCodeRevertRunPort>[0],
+  ports: Omit<Parameters<typeof createOpenCodeRevertRunPort>[0], "openRecords">,
 ): Partial<OpenCodeRevertRunPort> {
   return profile.snapshots
     ? createOpenCodeRevertRunPort({
@@ -1575,7 +1575,7 @@ function revertPorts(
 
 /** What the tool profile decides about a run's port. */
 interface RunPortProfile {
-  readonly openRevertRecords?: Pick<OpenRevertRecords, "open"> | undefined;
+  readonly openRevertRecords: Pick<OpenRevertRecords, "open"> | undefined;
   readonly askHuman?: WorkbenchAskHumanRun | undefined;
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
   readonly mcpRecovery: (runId: string) => Promise<void>;

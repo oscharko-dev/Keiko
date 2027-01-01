@@ -609,7 +609,10 @@
                   Keiko was closed or crashed; the run goes on with Continue. Also when the file it
                   was writing may be incomplete, and when an undo stopped halfway: that notice says
                   how many files are back and offers
-                  <a href="#undo-interrupted">Finish undo</a>.
+                  <a href="#undo-interrupted">Finish undo</a>. It stays until every file is settled
+                  or the person closes it, and until then no new request starts in that task. When
+                  only Git's staging is left to check, it says <b>Undo done, check Git</b>
+                  <span lang="de">„Rückgängig fertig, Git prüfen“</span> and holds nothing back.
                 </td>
               </tr>
               <tr>
@@ -908,8 +911,8 @@
               <div class="c-msg-bd">
                 <div class="c-msg-tt">Undo not finished</div>
                 <div class="c-msg-tx">
-                  Keiko ended while it wrote your files back. Files with the state before your last
-                  request: 30 of 90.
+                  This undo stopped halfway. Files with the state before your last request: 30 of
+                  90.
                 </div>
                 <div class="c-msg-act">
                   <button class="c-btn c-btn--sm c-btn--primary">Finish undo</button>
@@ -919,6 +922,9 @@
                   <p>Still to write: 60 · Already written: 30</p>
                 </details>
               </div>
+              <button class="c-msg-close" aria-label="Close and don't show again">
+                <span class="ico" data-licon="close" data-size="16"></span>
+              </button>
             </div>
             <div class="c-msg c-msg--warn c-msg--compact" lang="de">
               <span class="c-msg-ico"
@@ -927,8 +933,9 @@
               <div class="c-msg-bd">
                 <div class="c-msg-tt">Rückgängig nicht abgeschlossen</div>
                 <div class="c-msg-tx">
-                  Keiko wurde beendet, während es deine Dateien zurückschrieb. Dateien mit dem Stand
-                  vor deiner letzten Anfrage: 29 von 90. Dateien mit keinem der beiden Stände: 1.
+                  Dieses Rückgängig blieb auf halbem Weg stehen. Dateien mit dem Stand vor deiner
+                  letzten Anfrage: 29 von 90. Dateien, die Keiko nicht selbst schreiben kann: 2.
+                  Hole sie mit Git oder im Editor zurück. Dateien mit keinem der beiden Stände: 1.
                   Sie können halb geschrieben oder seitdem geändert worden sein. Keiko lässt sie,
                   wie sie sind; sieh sie dir in Git oder im Editor an.
                 </div>
@@ -937,9 +944,15 @@
                 </div>
                 <details>
                   <summary class="c-disclosure">Dateien zeigen</summary>
-                  <p>Noch zu schreiben: 60 · Selbst prüfen: 1 · Schon geschrieben: 29</p>
+                  <p>
+                    Noch zu schreiben: 58 · Selbst zurückholen: 2 · Selbst prüfen: 1 · Schon
+                    geschrieben: 29
+                  </p>
                 </details>
               </div>
+              <button class="c-msg-close" aria-label="Schließen und nicht mehr zeigen">
+                <span class="ico" data-licon="close" data-size="16"></span>
+              </button>
             </div>
             <div id="narrow-hint" style="max-width: 300px">
               <div class="c-msg c-msg--hint c-msg--compact">

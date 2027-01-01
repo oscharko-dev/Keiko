@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react";
 import type {
+  CodingWorkbenchRuntimeInterruptedRevertAction,
   CodingWorkbenchRuntimeRevertAction,
   CodingWorkbenchRuntimeRevertState,
   CodingWorkbenchRuntimeRevertUnavailable,
@@ -49,7 +50,7 @@ export interface CodingWorkbenchRevertBarProps {
    */
   readonly applying?: boolean;
   readonly onRevert: (
-    action: CodingWorkbenchRuntimeRevertAction,
+    action: CodingWorkbenchRuntimeInterruptedRevertAction,
     includePaths?: readonly string[],
   ) => void;
   /** The last send was refused as an invalid intent; while a revert is unsettled this is why. */
@@ -294,7 +295,7 @@ export function CodingWorkbenchRevertBar({
       <InterruptedRevertNotice
         interrupted={row.revert.interrupted}
         busy={row.busy}
-        onFinish={row.onRevert}
+        onAnswer={row.onRevert}
       />
     );
   // Nothing is offered while the files settle neither state: the notice names the two ways out.

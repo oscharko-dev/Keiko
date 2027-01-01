@@ -282,14 +282,6 @@ const REFUSED_STATUSES: ReadonlySet<number> = new Set([
   400, 401, 403, 404, 409, 410, 412, 415, 422,
 ]);
 
-/** The write was not noted on disk, so the request was never sent. */
-export class RevertRecordUnwrittenError extends Error {
-  constructor(cause: unknown) {
-    super("revert-record-unwritten", { cause });
-    this.name = "RevertRecordUnwrittenError";
-  }
-}
-
 /**
  * Whether a failed request is known not to have been applied: the runtime refused it with one of the
  * listed client errors, or the connection was refused before anything was sent. Every other failure (a
@@ -297,7 +289,6 @@ export class RevertRecordUnwrittenError extends Error {
  * the files, not the error, decide, and an unchanged file is still not proof.
  */
 export function provenNotApplied(error: unknown): boolean {
-  if (error instanceof RevertRecordUnwrittenError) return true;
   if (error instanceof OpenCodeV2HttpStatusError) return REFUSED_STATUSES.has(error.status);
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   const cause = (error as { cause?: NodeJS.ErrnoException } | undefined)?.cause?.code;

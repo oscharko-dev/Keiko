@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as runtimeControl from "./coding-runtime/codingRuntimeControlPlane.js";
 import { CodingRunAdmissionWindow } from "./coding-runtime/codingRunAdmissionWindow.js";
+import { createOpenRevertRecords } from "./coding-runtime/interruptedRevert.js";
 import { CodingRuntimeOrchestrator } from "./coding-runtime/codingRuntimeOrchestrator.js";
 import type { CodingRuntimeManager } from "./coding-runtime/codingRuntimeManager.js";
 import type { CodingRuntimeTaskOutcome } from "./coding-runtime/productionCodingRuntimeHost.js";
@@ -141,9 +142,12 @@ function completeHistoryTask(
   );
 }
 
-async function seedInterruptedWorkbench(uiDbPath: string, runId: string): Promise<string> {
+async function seedInterruptedWorkbench(
+  uiDbPath: string,
+  runId: string,
+  root = tmp("recovery-workspace-"),
+): Promise<string> {
   const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "5" }, false, uiDbPath);
-  const root = tmp("recovery-workspace-");
   deps.store.createProject(root);
   const view = deps.workbenchSelection?.(4);
   const bound = view?.workspaceLifecycle?.selectFolder?.({ root, requestedBy: "test-operator" });
@@ -1481,6 +1485,53 @@ describe("parallel Coding Workbench slots", () => {
     await verifyClosedActivitySlotKeepsRunOwnership(
       join(tmp("ui-workbench-slots-lowered-"), "keiko-ui.db"),
     );
+  });
+
+  it("tells what a crash left of an undo of a detached run, and drops it when dismissed", async () => {
+    const directory = tmp("keiko-interrupted-undo-");
+    const uiDbPath = join(directory, "keiko-ui.db");
+    const runId = "run-interrupted-undo";
+    const project = tmp("keiko-interrupted-undo-project-");
+    await seedInterruptedWorkbench(uiDbPath, runId, project);
+    const content = "back\n";
+    createOpenRevertRecords(directory, undefined, () => undefined).open({
+      runId,
+      workspaceRoot: project,
+      action: "undo",
+      files: [
+        {
+          path: "gone.txt",
+          before: "absent",
+          after: `sha256:${createHash("sha256").update(content).digest("hex")}`,
+          patch: `--- /dev/null\n+++ b/gone.txt\n@@ -0,0 +1 @@\n+${content}`,
+        },
+        { path: "by-hand.txt", before: "absent" },
+      ],
+      staged: false,
+    });
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "1" }, false, uiDbPath);
+    try {
+      const operations = requireRunOperations(deps, runId);
+      await expect(operations.revertState(runId)).resolves.toMatchObject({
+        interrupted: {
+          action: "undo",
+          outstanding: { paths: ["gone.txt"] },
+          byHand: { paths: ["by-hand.txt"] },
+        },
+      });
+      const revision = (await operations.getSnapshot(runId))?.revision ?? -1;
+      await expect(
+        operations.submitRevert(runId, {
+          requestId: "request-dismiss",
+          expectedRevision: revision,
+          action: "dismiss",
+        }),
+      ).resolves.toMatchObject({ ok: true });
+      expect((await operations.revertState(runId))?.interrupted).toBeUndefined();
+    } finally {
+      await disposeComposedWorkbenches();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("answers a detached run without calling the primary controller", async () => {
