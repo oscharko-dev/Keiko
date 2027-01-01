@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "143f8f87d49259ee540c8a46b0c390e950475ea9a9d98d7e31c720a6cedba6bc",
+    "catalogDigest": "17a73bcb4f908fb328a927cc7d6003e36381a3453d71885dbf0754aaf7bf2223",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -19808,7 +19808,7 @@
         "proofIds": ["coding-runtime.revert.applied.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRevert.ts:126",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRevert.ts:2202"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRevert.ts:2212"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -20087,7 +20087,7 @@
         "proofIds": ["coding-runtime.revert.refused.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRevert.ts:175",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRevert.ts:2241"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRevert.ts:2251"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -59205,7 +59205,7 @@
         "proofIds": ["runtime.process-guard.unavailable.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:698",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:141"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:142"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -59267,7 +59267,7 @@
         "proofIds": ["runtime.process-guard.unguarded-reap.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:733",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:462"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:463"]
       },
       {
         "contractKind": "activity-log-operation",
