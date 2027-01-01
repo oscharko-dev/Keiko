@@ -29,7 +29,7 @@ function DesktopStartup(): ReactNode {
       reportDesktopLoadFailure(new Error("Desktop module stalled."), "timeout");
       setStalled(true);
     }, WINDOW_STAGE_STALL_MS);
-    return () => clearTimeout(timer);
+    return (): void => clearTimeout(timer);
   }, []);
   return stalled ? (
     <I18nProvider>

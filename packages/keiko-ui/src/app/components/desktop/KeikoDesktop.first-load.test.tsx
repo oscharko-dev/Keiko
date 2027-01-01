@@ -22,7 +22,7 @@ vi.mock("@/lib/client-diagnostics", async (original) => ({
 }));
 
 vi.mock("./PairedBrowserBoundary", () => ({
-  PairedBrowserBoundary: ({ children }: { readonly children: ReactNode }) => children,
+  PairedBrowserBoundary: ({ children }: { readonly children: ReactNode }): ReactNode => children,
 }));
 
 afterEach(() => {
