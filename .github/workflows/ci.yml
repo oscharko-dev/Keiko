@@ -1174,9 +1174,9 @@ jobs:
       - name: Governed Jira Chat browser E2E (#4081)
         timeout-minutes: 10
         run: npm run test:e2e:jira-chat
-      - name: Governed updater real-BFF outage E2E (#3405)
+      - name: Governed updater window E2E with the real-BFF outage (#3405)
         timeout-minutes: 10
-        run: npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage
+        run: npm run test:e2e:update-ui-1696
       - name: Editor run, verify, problems E2E (#2215)
         run: npm run test:e2e:editor-run-verification-2215
       - name: Governed editor debugging E2E (#2348)
@@ -1225,29 +1225,9 @@ jobs:
           npm run prepare:bin
           npm run build:ui
       - name: Check Editor release evidence
-        id: editor-release-evidence
         run: npm run check:editor-release-evidence
       - name: Keiko Editor static-export bundle gate
         run: npm run check:editor-bundle-size -- --require-static-export
-      - name: Record the current Editor bundle inventory after an evidence failure
-        id: editor-release-evidence-artifact
-        if: ${{ failure() && steps.editor-release-evidence.outcome == 'failure' }}
-        run: |
-          node --input-type=module <<'JS'
-          import { writeFileSync } from "node:fs";
-          import { join } from "node:path";
-          import { measureReleaseEvidence } from "./scripts/editor-release-evidence.mjs";
-          const inventory = measureReleaseEvidence(process.cwd());
-          const target = join(process.env.RUNNER_TEMP, "1209-bundle-evidence.json");
-          writeFileSync(target, JSON.stringify(inventory, null, 2) + "\n", { flag: "wx" });
-          JS
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ failure() && steps.editor-release-evidence-artifact.outcome == 'success' }}
-        with:
-          name: editor-bundle-evidence-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/1209-bundle-evidence.json
-          if-no-files-found: error
-          retention-days: 7
       - name: Prepare trusted Corepack from the locked dependency tree
         shell: bash
         run: node scripts/prepare-trusted-corepack.mjs >> "$GITHUB_PATH"
@@ -1321,35 +1301,6 @@ jobs:
           name: workspace-sboms-cyclonedx
           path: sbom/
           retention-days: 90
-      - name: Check tracked updater UI evidence for candidate capture
-        id: updater-ui-evidence-drift
-        shell: bash
-        run: |
-          if npm run check:update-ui-evidence; then
-            echo 'capture=false' >> "$GITHUB_OUTPUT"
-          else
-            echo 'capture=true' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Generate the updater UI evidence from the PR candidate
-        id: updater-ui-evidence-capture
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
-        timeout-minutes: 25
-        run: |
-          npm ci --ignore-scripts
-          node scripts/install-playwright.mjs chromium
-          npm run test:e2e:update-ui-1696
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && steps.updater-ui-evidence-capture.outcome == 'success' }}
-        with:
-          name: updater-ui-evidence-${{ github.run_attempt }}
-          path: test-results/e2e-evidence/design-system/evidence/3405
-          if-no-files-found: error
-          retention-days: 7
-      - name: Fail on drifted updater UI evidence
-        if: ${{ !cancelled() && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
-        run: |
-          echo "The tracked updater UI evidence does not match this tree; commit the captured records (docs/design-system/evidence/3405/README.md)."
-          exit 1
 
   ui:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'ui' || 'inactive PR - ui' }}

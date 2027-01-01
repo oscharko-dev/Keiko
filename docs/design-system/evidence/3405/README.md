@@ -1,5 +1,8 @@
 # Updater reliability evidence — #3405 / #3403
 
+> Since 2027-01-01 these records are history. No check compares them with the sources; the update
+> window is judged by `npm run test:e2e:update-ui-1696` on every pull request.
+
 The browser evidence proves that the startup notice yields only while a visible, foreground
 **ready** Update window owns the same critical context and actions. The notice returns when that
 window is backgrounded or minimized and remains available while the foreground updater is loading

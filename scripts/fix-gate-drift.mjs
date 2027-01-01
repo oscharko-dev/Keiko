@@ -144,11 +144,6 @@ export const FRESHNESS_CHECKS = Object.freeze([
   },
   { label: "one file icon family", script: "scripts/check-file-type-icons.mjs", args: [] },
   { label: "Lift icon parity", script: "scripts/check-lift-icon-parity.mjs", args: [] },
-  {
-    label: "updater UI evidence source digests",
-    script: "scripts/check-update-ui-evidence.mjs",
-    args: [],
-  },
   { label: "performance evidence digests", script: "scripts/perf-evidence-gate.mjs", args: [] },
 ]);
 
