@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +41,7 @@ function released(overrides = {}) {
       minimalDetectableEffect: "one case",
       stability: null,
       agreement: null,
-      evidence: "proof.md",
+      evidence: "docs/qa/instruments/msa/proof.md",
     },
     verification: { lastVerified: "2026-12-01", intervalDays: 30 },
     ...overrides,
@@ -56,6 +56,8 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "instrument-register-"));
   writeFileSync(join(root, "lab.mjs"), "");
   writeFileSync(join(root, "proof.md"), "");
+  mkdirSync(join(root, "docs/qa/instruments/msa"), { recursive: true });
+  writeFileSync(join(root, "docs/qa/instruments/msa/proof.md"), "");
 });
 
 afterEach(() => {
@@ -352,5 +354,40 @@ describe("the real register", () => {
 
   it("lists one row per instrument", () => {
     expect(formatRegister(real).split("\n")).toHaveLength(real.instruments.length + 2);
+  });
+});
+
+describe("released measurement studies", () => {
+  it.each([
+    "proof.md",
+    "docs/qa/instruments/msa/../../../../proof.md",
+    "https://example.org/study",
+    "docs/qa/instruments/msa/",
+    "docs/qa/instruments/msa-copy/report.md",
+  ])("requires a study file under the MSA directory: %s", (evidence) => {
+    const entry = released();
+    entry.msa.evidence = evidence;
+    expect(registerProblems(register(entry), root)).toContain(
+      'instrument "probe-lab" needs an MSA study under docs/qa/instruments/msa/',
+    );
+  });
+
+  it("requires a real local study and reports missing files once", () => {
+    const entry = released();
+    entry.msa.evidence = "docs/qa/instruments/msa/missing.md";
+    expect(registerProblems(register(entry), root)).toEqual([
+      expect.stringContaining("missing path"),
+    ]);
+    entry.msa.evidence = "docs/qa/instruments/msa";
+    expect(registerProblems(register(entry), root)).toEqual([expect.stringContaining("MSA study")]);
+    entry.msa.evidence = "docs/qa/instruments/msa/link/proof.md";
+    symlinkSync(root, join(root, "docs/qa/instruments/msa/link"), "junction");
+    expect(registerProblems(register(entry), root)).toEqual([expect.stringContaining("MSA study")]);
+  });
+
+  it("allows provisional study records elsewhere", () => {
+    const entry = released({ status: "provisional", statusReason: "pending", trackingIssue: 1 });
+    entry.msa.evidence = "proof.md";
+    expect(registerProblems(register(entry), root)).toEqual([]);
   });
 });

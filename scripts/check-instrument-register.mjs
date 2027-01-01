@@ -22,7 +22,7 @@
 //
 // Exit 0 when the contract holds, 1 with a report otherwise, 2 when the register cannot be read.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -31,6 +31,7 @@ import { isMainModule } from "./lib/is-main-module.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const REGISTER_PATH = "docs/qa/instruments/register.json";
+const MSA_DIRECTORY = "docs/qa/instruments/msa/";
 const LAB_REGISTER_PATH = "docs/qa/instruments/release-lab/entries.json";
 export const THIS_REPOSITORY = "oscharko-dev/Keiko";
 export const INSTRUMENT_KINDS = Object.freeze([
@@ -170,6 +171,29 @@ function statusProblems(entry, label) {
     .map(([, what]) => `${label} is released without ${what}`);
 }
 
+function studyFile(root, components) {
+  let current = root;
+  for (const [index, component] of components.entries()) {
+    current = join(current, component);
+    const stat = lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) return true; // pathProblems reports the missing file.
+    if (index === components.length - 1) return stat.isFile();
+    if (!stat.isDirectory()) return false;
+  }
+  return false;
+}
+
+function studyProblems(entry, label, root) {
+  const path = entry.msa.evidence;
+  if (entry.status !== "released" || !text(path)) return [];
+  const issue = [`${label} needs an MSA study under ${MSA_DIRECTORY}`];
+  if (!path.startsWith(MSA_DIRECTORY) || path.includes("\\") || path.includes("\0")) return issue;
+  const components = path.split("/");
+  if (components.some((part) => !part || part === "." || part === "..")) return issue;
+  if (entry.repository !== THIS_REPOSITORY || studyFile(root, components)) return [];
+  return issue;
+}
+
 /** Rule 4: repository-relative paths of this repository must exist. */
 function pathProblems(entry, label, root) {
   if (entry.repository !== THIS_REPOSITORY) return [];
@@ -195,6 +219,7 @@ function entryProblems(entry, index, root) {
   return [
     ...shapeProblems(entry, label),
     ...statusProblems(entry, label),
+    ...studyProblems(entry, label, root),
     ...pathProblems(entry, label, root),
   ];
 }
