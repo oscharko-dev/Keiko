@@ -79,6 +79,16 @@ function readChunkRowByStoredSpan(
   return row === undefined ? undefined : (row as unknown as ChunkRow);
 }
 
+function officeLocation(
+  citation: ReturnType<typeof mapChunkToCitation>,
+): Pick<CurrentPdfCitationPreviewSnapshot, "sectionPath" | "tableName" | "rowIndex"> {
+  return {
+    ...(citation?.sectionPath !== undefined ? { sectionPath: citation.sectionPath } : {}),
+    ...(citation?.tableName !== undefined ? { tableName: citation.tableName } : {}),
+    ...(citation?.rowIndex !== undefined ? { rowIndex: citation.rowIndex } : {}),
+  };
+}
+
 function buildSnapshot(
   capsuleId: KnowledgeCapsuleId,
   chunkId: ChunkId,
@@ -98,6 +108,7 @@ function buildSnapshot(
     documentMediaType: document.media_type,
     documentContentHash: document.content_hash,
     documentStatus: document.status as CurrentPdfCitationPreviewSnapshot["documentStatus"],
+    ...officeLocation(citation),
     ...(citation?.pageNumber !== undefined ? { pageNumber: citation.pageNumber } : {}),
     ...(citation?.pageLabel !== undefined ? { pageLabel: citation.pageLabel } : {}),
     ...(citation?.characterStart !== undefined ? { characterStart: citation.characterStart } : {}),

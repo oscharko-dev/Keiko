@@ -1869,3 +1869,12 @@ Validated inherited budget omissions retain a `budget-clipped` uncertainty marke
 context-pack assembly boundary, including when ranking already removed the unread file. Existing
 markers are retained without another marker; non-budget omissions do not acquire a budget claim.
 The stable pack identity includes this uncertainty before publication and caching.
+
+### Opening an indexed Office citation from Chat
+
+An explicit click reuses the saved citation selection and the live source checks. The local
+viewer receives the bounded, content-policy-projected passage and recorded location. Passive
+status carries only availability. An explicit download repeats authorization and verifies
+the exact original bytes before returning a bounded copy (16 MiB). A files-only source permits
+only that selected Office document. Filtered and shallow folders stay refused. The existing
+citation-target activity records action and outcome without document text, name, path or location.

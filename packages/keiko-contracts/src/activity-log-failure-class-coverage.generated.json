@@ -50916,6 +50916,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "action",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",

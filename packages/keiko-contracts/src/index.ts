@@ -3488,6 +3488,7 @@ export type {
   KnowledgeCitationEditorTargetRequest,
   KnowledgeCitationEditorTargetReason,
   KnowledgeCitationEditorTargetResponse,
+  KnowledgeDocumentPassage,
   PdfCitationPreviewAnchorQuality,
   PdfCitationPreviewAuthorizationResponse,
   PdfCitationPreviewAuthorized,

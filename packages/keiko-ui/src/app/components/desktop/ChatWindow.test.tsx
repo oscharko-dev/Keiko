@@ -6326,7 +6326,7 @@ describe("ChatWindow message copy", () => {
     );
     expect(
       await screen.findByText(
-        "The cited source could not be opened. Check the source in its Knowledge Pod and try again.",
+        "The file has changed since this answer. Keiko cannot mark this passage.",
       ),
     ).toBeVisible();
     expect(openEditorFile).not.toHaveBeenCalled();

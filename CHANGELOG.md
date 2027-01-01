@@ -15,7 +15,6 @@ described in the [release policy](docs/release/release-policy.md).
 ### Fixed
 
 - Chat: Connecting many Knowledge Pods no longer pushes the conversation out of view.
-- Editor: Text citations now mark their indexed lines. Keiko explains when the source has changed.
 
 ## 1.17.0
 

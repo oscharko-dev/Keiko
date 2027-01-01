@@ -20,6 +20,12 @@ const OPERATION = defineActivityLogOperation({
       required: true,
       values: ["authorized", "rejected"],
     },
+    action: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["passage", "original"],
+    },
     reason: {
       type: "string",
       dataClass: "closed-enum",
@@ -48,6 +54,8 @@ export function logKnowledgeCitationEditorTarget(
       { correlationId },
       {
         outcome: result.outcome,
+        ...("preview" in result ? { action: "passage" as const } : {}),
+        ...("original" in result ? { action: "original" as const } : {}),
         ...(result.outcome === "rejected" ? { reason: result.reason } : {}),
         completeness: "complete",
         loss: "none",

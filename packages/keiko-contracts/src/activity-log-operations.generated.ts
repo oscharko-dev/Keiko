@@ -51235,6 +51235,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: ["authorized", "rejected"],
       },
+      action: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["passage", "original"],
+      },
       reason: {
         type: "string",
         dataClass: "closed-enum",
