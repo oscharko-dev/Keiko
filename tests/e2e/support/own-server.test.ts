@@ -11,7 +11,8 @@ afterEach(() => {
 
 describe("choosePortForServer", () => {
   it.each([0, 0.5, 0.999_999])("stays below the automatic ports (%s)", async (value) => {
-    const port = await choosePortForServer(() => value);
+    const draws = [value];
+    const port = await choosePortForServer(() => draws.shift() ?? Math.random());
     expect(port).toBeGreaterThanOrEqual(24_000);
     expect(port).toBeLessThan(32_768);
   });
