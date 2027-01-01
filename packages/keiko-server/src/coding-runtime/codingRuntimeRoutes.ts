@@ -1199,16 +1199,16 @@ export const handleCodingRuntimeRevertState = runChannelProjection(
   async ({ operations, runId }, _ctx, deps) => {
     const state = await operations.revertState(runId);
     const git = await settledTurnGit(operations, deps, runId);
+    const reason = state?.unavailable;
+    const unavailable =
+      reason === "keiko-restarted" || reason === "run-stopped"
+        ? reason
+        : codingUndoUnavailable(process.platform, productionOpenCodeToolProfile());
     return {
       revert: publicRevertState(state, git),
       git,
       // A pending write always takes precedence over a run-wide reason.
-      unavailable:
-        state?.interrupted !== undefined
-          ? undefined
-          : state?.unavailable === "keiko-restarted" || state?.unavailable === "run-stopped"
-            ? state.unavailable
-            : codingUndoUnavailable(process.platform, productionOpenCodeToolProfile()),
+      unavailable: state?.interrupted === undefined ? unavailable : undefined,
     };
   },
 );

@@ -2785,7 +2785,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.unavailable.keiko-restarted":
     "Nach dem Neustart von Keiko kannst du die letzte Anfrage nicht mehr rückgängig machen.",
   "codingWorkbench.revert.unavailable.run-stopped":
-    "Der Lauf wurde gestoppt. Du kannst die letzte Anfrage nicht mehr rückgängig machen.",
+    "Der Lauf wurde angehalten. Du kannst die letzte Anfrage nicht mehr rückgängig machen.",
   "codingWorkbench.revert.undo": "Letzte Anfrage rückgängig machen",
   "codingWorkbench.revert.undo.short": "Rückgängig machen",
   "codingWorkbench.revert.undo.confirm":

@@ -7177,6 +7177,20 @@ interface ControlPlaneSlot {
   readonly actor?: boolean;
 }
 
+function checkoutUndoAdmission(
+  bundle: PersistenceBundle,
+  records: ControlPlaneSlot["interruptedRevert"],
+): (root: string) => Promise<boolean> {
+  return (root) => {
+    const digest = createHash("sha256").update(root, "utf8").digest("hex");
+    return records.blocksStart((runId) => {
+      if (bundle.codingRuntimeSnapshotStore?.get(runId)?.workspaceDigest === digest) return true;
+      const known = readRunWorkspace(bundle, runId)?.binding.activeRoot;
+      return known !== undefined && sameCheckout(known, root);
+    });
+  };
+}
+
 function buildUiCodingRuntimeControlPlane(
   args: UiHandlerRuntimeAssemblyArgs,
   codingRuntimeEvidenceAggregator: ReturnType<typeof createCodingRuntimeEvidenceAggregator>,
@@ -7186,10 +7200,6 @@ function buildUiCodingRuntimeControlPlane(
   slot: ControlPlaneSlot,
 ): ReturnType<typeof createCodingRuntimeControlPlane> | undefined {
   if (!args.bundle.codingRuntimeSnapshotStore || !args.bundle.workspaceLifecycle) return undefined;
-  const repositoryInstructions = createUiCodingRuntimeRepositoryInstructions(
-    args,
-    codingRuntimeHost,
-  );
   return createCodingRuntimeControlPlane({
     historyStore: args.bundle.uiStore,
     sessionContinuity: args.codingSessionContinuity,
@@ -7204,21 +7214,13 @@ function buildUiCodingRuntimeControlPlane(
     ...(runtimeVersion === undefined ? {} : { runtimeVersion }),
     snapshots: args.bundle.codingRuntimeSnapshotStore,
     turnGit: slot.turnGit,
-    undoBlocksStart: (root) => {
-      const digest = createHash("sha256").update(root, "utf8").digest("hex");
-      return slot.interruptedRevert.blocksStart((runId) => {
-        if (args.bundle.codingRuntimeSnapshotStore?.get(runId)?.workspaceDigest === digest)
-          return true;
-        const known = readRunWorkspace(args.bundle, runId)?.binding.activeRoot;
-        return known !== undefined && sameCheckout(known, root);
-      });
-    },
+    undoBlocksStart: checkoutUndoAdmission(args.bundle, slot.interruptedRevert),
     evidence: codingRuntimeEvidenceAggregator,
     workspaceLifecycle: args.bundle.workspaceLifecycle,
     serverPrincipal: args.github.serverPrincipal,
     ...(codingRuntimeHost ? { runtimeHost: codingRuntimeHost } : {}),
     ...(projectMemory === undefined ? {} : { projectMemory }),
-    repositoryInstructions,
+    repositoryInstructions: createUiCodingRuntimeRepositoryInstructions(args, codingRuntimeHost),
     // KEIKO-0225: forward the operator diagnostic sink so mid-stream SSE fan-out write failures
     // surface as one redacted record per subscriber instead of being silently swallowed.
     // #3099 P2 (KEIKO-0225 follow-up): default to the stderr sink when no custom sink is

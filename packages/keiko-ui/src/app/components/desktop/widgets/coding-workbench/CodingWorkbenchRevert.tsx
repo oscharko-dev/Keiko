@@ -256,6 +256,9 @@ function UndoUnavailableNotice({
   const NoticeIcon = damaged ? Icons.alert : Icons.info;
   const singleLine =
     reason === "windows" || reason === "keiko-restarted" || reason === "run-stopped";
+  const title = damaged
+    ? t("codingWorkbench.revert.damaged.title")
+    : t("codingWorkbench.revert.unavailable.title");
   return (
     <section
       className={styles.cmpRevert}
@@ -275,13 +278,7 @@ function UndoUnavailableNotice({
             }
           : {})}
         icon={<NoticeIcon size={18} />}
-        title={
-          damaged
-            ? t("codingWorkbench.revert.damaged.title")
-            : singleLine
-              ? t(`codingWorkbench.revert.unavailable.${reason}`)
-              : t("codingWorkbench.revert.unavailable.title")
-        }
+        title={singleLine ? t(`codingWorkbench.revert.unavailable.${reason}`) : title}
         body={singleLine ? undefined : t(`codingWorkbench.revert.unavailable.${reason}`)}
       />
     </section>

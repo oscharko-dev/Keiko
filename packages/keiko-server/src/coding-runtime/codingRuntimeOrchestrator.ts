@@ -2911,10 +2911,9 @@ export class CodingRuntimeOrchestrator {
     // This process is still settling it: its facts follow.
     if (facts === undefined && this.activeRunId === record.runId) return undefined;
     if (facts === undefined) this.undoWindow.noteEndedWithKeiko(record.runId);
+    const stopped = record.state === "cancelled" ? "run-stopped" : undefined;
     const unavailable =
-      facts === undefined
-        ? "keiko-restarted"
-        : (facts.undoUnavailable ?? (record.state === "cancelled" ? "run-stopped" : undefined));
+      facts === undefined ? "keiko-restarted" : (facts.undoUnavailable ?? stopped);
     if (unavailable === undefined) return undefined;
     return { staged: false, fileCount: 0, additions: 0, deletions: 0, unavailable };
   }

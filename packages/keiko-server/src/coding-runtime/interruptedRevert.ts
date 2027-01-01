@@ -412,6 +412,25 @@ function holdsCheckout(state: Awaited<ReturnType<InterruptedRevertPort["state"]>
   return state.outstanding.count + state.byHand.count + state.unclear.count > 0;
 }
 
+function canInspectRecord(
+  context: RecordContext,
+  record: OpenRevertRecord,
+  admittedRoot: boolean,
+): boolean {
+  const { runId } = record;
+  // A project folder that is away now (an external drive) says nothing about its files.
+  if (statSync(record.workspaceRoot, { throwIfNoEntry: false })?.isDirectory() !== true) {
+    const own = context.workspaceRootOf(runId);
+    if (
+      !admittedRoot &&
+      (own === undefined || statSync(own, { throwIfNoEntry: false })?.isDirectory() !== true)
+    )
+      return false;
+    setAside(recordPath(context, runId));
+  }
+  return true;
+}
+
 async function interruptedState(
   context: RecordContext,
   runId: string,
@@ -422,16 +441,7 @@ async function interruptedState(
     if (record === "damaged") return record;
     if (record === undefined)
       return RECORD_NAME.test(`${runId}.json`) && damaged(context, runId) ? "damaged" : undefined;
-    // A project folder that is away now (an external drive) says nothing about its files.
-    if (statSync(record.workspaceRoot, { throwIfNoEntry: false })?.isDirectory() !== true) {
-      const own = context.workspaceRootOf(runId);
-      if (
-        !admittedRoot &&
-        (own === undefined || statSync(own, { throwIfNoEntry: false })?.isDirectory() !== true)
-      )
-        return undefined;
-      setAside(recordPath(context, runId));
-    }
+    if (!canInspectRecord(context, record, admittedRoot)) return undefined;
     const compared = await compareFiles(context, record);
     if (isSettled(record, compared)) {
       removeRecord(context, runId);
