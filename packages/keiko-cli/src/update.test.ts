@@ -663,7 +663,7 @@ describe("keiko update CLI", () => {
       ...(result === "could-not-check"
         ? {
             source: "nexus.example.test:8443",
-            nextStep: expect.stringContaining("keiko update check"),
+            nextStep: "Check access to the source, then run `keiko update check`.",
           }
         : {}),
     });
