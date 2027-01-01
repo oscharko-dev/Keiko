@@ -48,6 +48,29 @@ Connected folders do not need Git metadata or a `package.json`. Run `npx keiko i
 Run `keiko update check`. If the check offers an in-app installation, run `keiko update apply`,
 then `keiko restart`.
 
+### Reading the update result
+
+`keiko update status` reads the startup report. `keiko update check` checks the source again.
+`keiko update apply` checks again before starting an installation. Append `--json` to any of
+these commands for a single object on stdout when the command returns a report.
+Read `result` for the preflight decision and `exitCode` for the command outcome. In text mode,
+look for the `Result` line.
+
+| Result | Meaning | status / check | apply |
+| --- | --- | --- | --- |
+| `current` | Keiko verified that the installed version is current. | 0 | 0 |
+| `update-available` | A newer version exists. Run a manual check for any pending review. | 0 | 0 on success or restart required, 1 on failure |
+| `blocked` | Installation requires another step, permission or a different installation method. | 0 | 1 for a refused update, 0 for an externally managed or ineligible installation without a version lookup |
+| `could-not-check` | Keiko could not verify the latest version. | 3 | 3 |
+
+Unexpected command failures return 1 and invalid arguments return 2. In these cases read stderr
+for the diagnostic, as stdout may be empty. Use `result` to distinguish successful inspections.
+On exit 3, read `source` and `nextStep`. For example, check your connection to your company's
+registry and run `keiko update check` again. The registry name includes only its host and optional
+port. If configuration prevents a request, Keiko identifies the configured registry by role.
+
+### Updating older Windows installations
+
 Global npm installs of 1.7.1 and 1.7.2 on Windows need a manual update to a newer release.
 Those clients check the target against the release list shipped with the installed version.
 If your organization manages updates, ask your administrator to deploy it.
