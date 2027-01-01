@@ -198,7 +198,7 @@ const DOCUMENT_RESTORED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["restored", "skipped-model-moved", "kept-in-place"],
+      values: ["restored", "skipped-model-moved", "kept-in-place", "no-snapshot"],
     },
     documentStatus: {
       type: "string",
@@ -772,7 +772,7 @@ export type IndexingActivity =
       readonly context: DocumentContext;
       readonly reason: "failed" | "cancelled" | "stopped";
       readonly restoredVectorCount: number;
-      readonly outcome: "restored" | "skipped-model-moved" | "kept-in-place";
+      readonly outcome: "restored" | "skipped-model-moved" | "kept-in-place" | "no-snapshot";
       readonly documentStatus?:
         "pending" | "extracted" | "extracted-image" | "skipped" | "failed" | "unsupported";
     }

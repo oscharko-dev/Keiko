@@ -517,6 +517,17 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
         if (chunked === 3) controller.abort();
       },
     });
+    const abandoned = run.logs.filter((line) => line.op === "indexing.document.restored");
+    expect(abandoned.map((line) => line.extra)).toEqual(
+      Array.from({ length: 3 }, () =>
+        expect.objectContaining({
+          reason: "cancelled",
+          outcome: "no-snapshot",
+          restoredVectorCount: 0,
+        }),
+      ),
+    );
+    expect(run.statuses).toEqual(["pending", "pending", "pending"]);
     expect(recorded.calls).toEqual([]);
     expect(run.vectorCount).toBe(0);
     expect(run.events.some((event) => event.kind === "document-embedded")).toBe(false);

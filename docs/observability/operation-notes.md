@@ -1908,6 +1908,9 @@ replacement was written.
 for the document at `batchSize`, written before the first one is sent; it is not the number of
 requests that were made. A document in a shared request reads 1.
 
+On a stopped or cancelled first reading, `indexing.document.restored` with `no-snapshot` and
+zero restored vectors records that no earlier version existed. A model change still takes precedence.
+
 When an outage breaker stops an isolated embedding retry, `indexing.document.failed` carries
 `retryWithheld: true`. The unanswered call was counted earlier. The skipped retry adds no call.
 

@@ -145,6 +145,21 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
     expect(persisted).not.toHaveProperty("documentStatus");
   });
 
+  it("records a cancelled first reading with no snapshot", () => {
+    const events = emitAndCapture({
+      op: "indexing.document.restored",
+      context: DOCUMENT_CONTEXT,
+      reason: "cancelled",
+      restoredVectorCount: 0,
+      outcome: "no-snapshot",
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.document.restored.reason",
+      persistedLineFor("indexing.document.restored", events),
+    );
+    expect(persisted).toMatchObject({ outcome: "no-snapshot", restoredVectorCount: 0 });
+  });
+
   it("resolves indexing.pod.model-replaced.outcome", () => {
     const events = emitAndCapture({
       op: "indexing.pod.model-replaced",

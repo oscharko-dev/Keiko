@@ -1049,6 +1049,15 @@ function returnToPreviousVersion(
   const key = String(documentId);
   const previous = state.restoreSnapshots.get(key);
   if (previous === undefined) {
+    if (reason !== "failed") {
+      emitIndexingActivity(state.options.logSink, {
+        op: "indexing.document.restored",
+        context: documentLogContext(state, documentId),
+        reason,
+        restoredVectorCount: 0,
+        outcome: "no-snapshot",
+      });
+    }
     takeRestoreSnapshot(state, documentId);
     return;
   }
