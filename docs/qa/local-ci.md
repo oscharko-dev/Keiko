@@ -264,29 +264,14 @@ node <this checkout>/scripts/ci-local.mjs --base <base commit of that run>
 
 The red one must fail in the same job for the same reason.
 
-## Signed proofs from the project's Mac
+## Signed release measurements from the project's Mac
 
-Two checks behind the required `ci` check are answered by the project's own Mac:
-`Portable secure-read smoke (macos-arm64)` and `Cross-platform smoke (macos-latest)`. A pull request into `dev` and an integration push there allocate Linux for these
-two Apple Silicon decisions. The verifier of dev still checks the registered
-identity, signing key, tree, workflow, runtime and every required step. An
-accepted proof is required a second time in the leg. A refusal, fork, disabled
-verification (`KEIKO_MAC_PROOF=off`), or missing proof produces a summary
-saying the head was not measured on macOS. A new measurement needs its own
-decision on a new run. Linux and Windows keep their native work. Scheduled full
-control runs the Apple Silicon and Intel measurements on GitHub every night.
-The register and calibrations are in [mac-proof.json](mac-proof.json).
-
-```bash
-node scripts/run-mac-proof.mjs --head <commit> --vm <base VM folder> --vmtool <program> \
-  --ssh-key <key of the VM> --key <signing key> --check all
-```
-
-`--check` names a registered check, a comma-separated list, or `all`; without it the secure-read check
-runs. Each check runs in its own clone of the base VM, and with several checks each has a folder of its
-own below `--out`. A check that cannot be made leaves the others their turn, and the command then
-exits 2. A run that signs several checks refuses an `--out` inside the checkout, where the files of the
-first check would deny the next one its signature.
+A pull request needs no proof from the project's Mac: the Mac checks run locally with `npm run ci:local`
+and every night on GitHub. A release is different. Its macOS measurements of the staged npm package are
+run in a disposable VM on the release owner's Mac and signed there; `release.yml` publishes only what
+carries them. The registered checks and the release keys are in [mac-proof.json](mac-proof.json). The
+[release operator procedure](../release/release-publish-workflow.md#mac-operator-procedure-for-a-stable-npm-root)
+has the commands, the staging digest and the signature transport.
 
 The command needs a macOS VM it can clone:
 
@@ -295,89 +280,29 @@ The command needs a macOS VM it can clone:
   long as the VM does, and ends the VM on `SIGTERM`. The DHCP server of the Mac then lists the
   address in `/var/db/dhcpd_leases`.
 - The guest runs the macOS the register names, has the Command Line Tools and has a user `ci` who
-  accepts `--ssh-key` over SSH.
+  accepts `--ssh-key` over SSH. For the release boundary that account can run noninteractive `sudo -n`,
+  and the guest starts without the `keikoqa` user or home. The host checks both before installing
+  tools; only the guest creates that standard account.
 
-Without these the command answers `NOT CHECKED` and publishes nothing.
+Every path the command takes (`--vm`, `--vmtool`, `--ssh-key`, `--key`, `--out`, `--archive`) must lie
+inside the working directory, the home folder or the temporary folder, after links are followed. The
+signing key stays on the host.
 
-For the release boundary, the isolated guest must also allow the SSH account to
-run noninteractive `sudo -n` and start without the `keikoqa` user or home. The host checks both before
-installing tools. Only the guest creates that standard account. Keep the signing key on the host.
-
-See [the release operator procedure](../release/release-publish-workflow.md#mac-operator-procedure-for-a-stable-npm-root) for the staging digest, separate purposes and signature transport.
-
-Every path the command takes (`--vm`, `--vmtool`, `--ssh-key`, `--key`, `--out`) must lie inside
-the working directory, the home folder or the temporary folder, after links are followed.
-
-Sign from a clean checkout of the current `dev`, best a clone used for nothing else: the command
-refuses any other. It takes nothing from the checkout's installed packages: the one parser it needs is
-downloaded as `dev`'s lockfile pins it and checked against that digest. It starts no VM while one of
-an earlier run is still running, and none for a `dependabot/` head. To attach the measurement to a pull request's current head, publish its proof
-before the verifier decides. If it arrives later, use “Re-run all jobs” so both
-decision jobs and both summaries see it. Once `dev` has moved, update the branch
-and sign its current candidate.
-
-For the push run of `dev` give the commit of that run as `--head`. A commit `dev` holds is proven as
-its own change on the commit before it, also after `dev` has moved on, as long as `ci.yml` is still
-the one that commit has. Once `ci.yml` on `dev` differs,
-the deferred result identifies the missing measurement. Nightly full control
-uses the current workflow.
-
-The command clones the base VM, fetches `dev` and the head from the public repository inside it, and
-runs the job's steps one after another over SSH, with the pinned Node.js and only the variables of the
-job. The host reads every exit status itself; no file the VM writes says what was checked. A green run
-in which every step the register names ran is signed for the tree of head merged onto `dev` and for the digest of the job's definition, and
-published as a ref of its own (`refs/mac-proofs/<tree>/<check>`). The clone is removed. With
-`--no-sign` instead of `--key` the check only runs and reports, also against an older `dev` commit
-named with `--base`; that compares it with a run GitHub has already judged. Such a run takes the
-register from the checkout, so a new check can be tried before `dev` has it.
-
-No run is added on GitHub to compare: the green run and the red control below are what the proof
-rests on. The nightly full run of `ci.yml` uses no proof, so it runs both legs on a hosted Mac for the
-`dev` of that night. When it contradicts a proof, set `KEIKO_MAC_PROOF` to `off`.
-
-A check is calibrated only when it can also go red. `--red-control`, only with `--no-sign`, applies the
-check's registered damage (`docs/qa/mac-proof-controls/<check>.patch`) in the guest, right before the step
-the register names for it. Exit 0 means that exactly this step failed and printed the registered reason.
-A step that stays green or fails otherwise is a failed control (exit 1); a patch that no longer applies or
-changes nothing, and a run that fails earlier, check nothing (exit 2). The result reads `control-red` or
-`control-failed`, never `success`. A control counts only together with a green run of the same tree:
-without that run, the step could have failed for this reason before the damage.
-
-The jobs `mac-proof` and `mac-smoke-proof` of `ci.yml` decide who answers a leg, and the leg then asks
-for the proof:
-
-- Both run the verifier and read the register and the workflow as `dev` has them at that moment, so a
-  pull request cannot bring its own, and taking a key or a check off `dev` counts at once.
-- Nothing of the pull request runs for this: no setup action that starts tools inside the checkout and
-  no script of its tree. The verifier runs on the Node.js of the runner image.
-- A pull request into `dev` from this repository may present a signed proof where
-  the decision permits it. The summary distinguishes an absent measurement from
-  a valid proof. A fork or a Dependabot branch never runs on the project's Mac.
-- A push run of `dev` judges what `dev` already holds, so there a change to the verification is
-  answered under its own rules, and only for one commit on the previous `dev`. The same tree as a
-  proven merge needs no new proof. The tag and publish workflows run their own jobs and read no proof,
-  but they rely on the `dev` run of the tagged commit.
-- A proof counts only for the same tree, when `ci.yml` of the checked-out commit equals `dev`'s byte
-  for byte, for 24 hours, and, for a pull request, when no file of the verification itself changed.
-  What the job runs from the tree is the code under test, as on a hosted runner.
-- Anything missing, different, old or unreadable covers nothing.
+The host measures from a clean checkout of the current `dev`. It takes nothing from the checkout's
+installed packages: the one parser it needs is downloaded as `dev`'s lockfile pins it and checked
+against that digest. It starts no VM while one of an earlier run is still running, and none for a
+`dependabot/` head. The guest fetches `dev` and the head from the public repository and runs the steps
+one after another over SSH, with the pinned Node.js and only the variables of the step. The host reads
+every exit status itself; no file the VM writes says what was checked. The clone is removed afterwards.
 
 What stays open:
 
-- The Mac signs what it observed. Whoever controls that account can sign anything a pull request is
-  judged by, so only a head that the coordinator or the pull request's thread named is proven there. A
-  release has a key of its own, which the release owner must create so that each use asks for
-  their confirmation
-  ([operator procedure](../release/release-publish-workflow.md#mac-operator-procedure-for-a-stable-npm-root)).
+- The Mac signs what it observed. Whoever controls that account can sign, so only a head that the
+  release owner named is measured, and the release key asks for their confirmation at each use.
 - The VM has the network access of the Mac's NAT: code in it can reach services the Mac or the local
   network offers.
-- The workflow is the pull request's own, as for every check of `ci.yml`: a change that removes a job
-  or forges its answer is not stopped by the proof, only by the review of `ci.yml`.
-- The guest runs macOS 27 with the Command Line Tools, GitHub's runners macOS 26 with Xcode. Each
-  proof states the guest's versions; the nightly run keeps the hosted side in view.
-- The `dev` run after the merge reuses, for the identical tree, the successful jobs and matrix legs
-  that ADR-0178 lists, also from a pull request run that failed elsewhere. A leg answered by a proof
-  is not among them: it is checked against the key and the signer of that moment, and disabling local proof defers measurement to nightly full control.
+- The guest runs macOS 27 with the Command Line Tools, GitHub's runners macOS 26 with Xcode. Each proof
+  states the guest's versions; the nightly run keeps the hosted side in view.
 
 ## Pull-request step parity and first failures
 

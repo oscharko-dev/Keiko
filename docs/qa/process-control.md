@@ -218,32 +218,9 @@ A control that stops working must not look like a calm process:
 
 ### The lock on proof reuse
 
-Two legs stand outside this lock, because the owner decided that the arm64 Mac jobs run on the
-project's own Mac: a signed proof from that Mac answers `Portable secure-read smoke (macos-arm64)`
-and `Cross-platform smoke (macos-latest)` ([local-ci.md](local-ci.md)). Nothing compares the two automatically yet, so the operator does: if a
-Mac proof and a GitHub run of the same tree ever disagree, the operator sets `KEIKO_MAC_PROOF=off`
-and uses "Re-run all jobs", and the Mac proof stops counting. A result already given does not change by
-itself: the operator does the same for every open pull request where one of these two legs ran the
-step `Require the signed proof of our Mac`, and for every run still going in which the job
-`Mac smoke proof` or `Mac proof` chose our Mac, whether its leg has run that step yet or not,
-cancelling the run first.
-
-No other local proof replaces a GitHub check yet. The proof of the coverage jobs
-([local-ci.md](local-ci.md)) is built and switched off. This is the contract for switching such a proof on:
-a proof from a developer machine counts only while the job `Local proofs may count` ended `success`
-in the newest `process-control.yml` run on `dev` that finished without being skipped, and the job
-`Measure the delivery process` of that run finished at most 36 hours ago. Its verifier reads that
-rule from the base revision, not from the pull request. The conclusion of the run is never the
-permission: a run with an open alarm is also green, and only its job is skipped. An open stopping
-alarm, a failed measurement and a silent control then all lead to the same safe state: every check
-runs on GitHub. After a merge the previous verdict stands until CodeQL has finished, usually within
-40 minutes. It was the last check of 15 of the 20 merges before 2026-12-22. A check that ends later
-is judged by the next measurement, at the latest after the next six-hourly one.
-
-While local proofs are only compared with GitHub and replace nothing yet, `--proofs <file.jsonl>`
-adds those comparisons to a run by hand: one local green that GitHub calls red ends it with exit 3.
-The workflow does not see that file. The change that lets a proof replace a check must therefore
-also bring the comparisons to a place the workflow reads.
+No local proof replaces a pull-request check. The job `Local proofs may count` still records whether one
+could: it ends `success` only without an open stopping alarm, a failed measurement or a silent control.
+A change that lets a local result replace a check must read that verdict from the base revision.
 
 ## Start times
 

@@ -812,46 +812,6 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  mac:
-    name: Local Mac (${{ matrix.check }})
-    permissions:
-      contents: read
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        check: [mac-arm64-smoke, mac-arm64-secure-read]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-      - id: decide
-        name: Ask the verifier of dev whether a proof can count
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
-        run: |
-          git show refs/remotes/origin/dev:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"
-          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA"
-      - name: Confirm accepted measurements with the trusted verifier
-        if: contains(fromJSON(steps.decide.outputs.covered || '[]'), matrix.check)
-        env:
-          CHECK: ${{ matrix.check }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
-          WAIT_MINUTES: ${{ github.event_name == 'pull_request' && (matrix.check == 'mac-arm64-smoke' && '30' || '20') || '0' }}
-        run: |
-          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --require "$CHECK" --await "$CHECK" --wait-minutes "$WAIT_MINUTES"
-          grep -q "^covered=.*\"$CHECK\"" "$GITHUB_OUTPUT"
-      - name: Report a missing local measurement
-        env:
-          CHECK: ${{ matrix.check }}
-        if: ${{ !contains(fromJSON(steps.decide.outputs.covered || '[]'), matrix.check) }}
-        run: |
-          echo "Mac measurement deferred for $CHECK. Require the local run before merge." >> "$GITHUB_STEP_SUMMARY"
-          echo "::warning::Mac measurement deferred. Merge only after the local Mac run."
-
   portable-secure-read:
     name: Secure read (${{ matrix.platform_target }})
     permissions:
@@ -1545,7 +1505,6 @@ jobs:
       - quality
       - coverage
       - coverage-sonar
-      - mac
       - portable-secure-read
       - cross-platform-smoke
       - browsers
@@ -1567,7 +1526,7 @@ jobs:
           HOSTED_MAC: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && github.base_ref != 'dev' || github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || github.ref == 'refs/heads/epic/updater-reliability') }}
         run: |
           jq -e --arg event "$EVENT_NAME" '
-            length == 15 and
+            length == 14 and
             ([.["mac-hosted-secure-read", "mac-hosted-smoke"].result] | all(. == (if env.HOSTED_MAC == "true" then "success" else "skipped" end))) and
             (.["sbom-provenance"].result == (if $event == "push" then "success" else "skipped" end)) and
             (del(.["sbom-provenance"], .["mac-hosted-secure-read"], .["mac-hosted-smoke"]) | all(.[]; .result == "success"))

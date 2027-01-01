@@ -26,9 +26,7 @@ export const X64_ONLY_LEGS = Object.freeze([
  * Steps whose answer is known without running them. `mac` asks whether the signed proof of a Mac
  * may answer a check; a local run has none to offer.
  */
-export const DECLARED_STEPS = Object.freeze([
-  { workflow: "ci.yml", job: "mac", step: "decide", outputs: { covered: "[]", open: "[]" } },
-]);
+export const DECLARED_STEPS = Object.freeze([]);
 
 /** Repository commands that answer part of what a step only GitHub can run would have answered. */
 export const STAND_INS = Object.freeze([
