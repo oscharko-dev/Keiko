@@ -9,6 +9,12 @@ The generic settings study lacks model role, verification, import and authorizat
 - MCP setup, import and authorization
 - Autonomy, editor profiles and languages
 
+## Model list contrast
+
+Use the inset surface and strong separators between rows. Give a check detail card and
+the role selector the same edge as the rows. Keep model notes in secondary text.
+Measure the text against its own surface in both themes.
+
 ## Migration package 4
 
 - [AskHumanMcpSettings.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/AskHumanMcpSettings.tsx)
