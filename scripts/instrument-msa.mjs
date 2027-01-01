@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Measurement system analysis (MSA) for Keiko's quality instruments (#4858).
 //
-//   node scripts/instrument-msa.mjs stability-power [--repeats 3] [--nights 7]
+//   node scripts/instrument-msa.mjs stability-power [--repeats 3] [--nights 7] [--rates 0.01,0.2]
 //   node scripts/instrument-msa.mjs perf-coding-runtime [--draws 5000] [--seed 4858]
 //   node scripts/instrument-msa.mjs process-control
 //
@@ -160,14 +160,21 @@ function number(value) {
   return Number(value.toPrecision(4)).toString();
 }
 
-export function formatStabilityPower(repeats, nights) {
+function rateLabel(rate) {
+  if (Number.isInteger(rate * 1000)) return percent(rate);
+  return rate
+    .toLocaleString("en-US", { style: "percent", maximumSignificantDigits: 17 })
+    .replace("%", " %");
+}
+
+export function formatStabilityPower(repeats, nights, rates = STABILITY_FAILURE_RATES) {
   const lines = [
     `| Failure rate per run | Named in one night (${repeats} runs) | Named within ${nights} nights |`,
     "| --- | --- | --- |",
   ];
-  for (const rate of STABILITY_FAILURE_RATES) {
+  for (const rate of rates) {
     lines.push(
-      `| ${percent(rate)} | ${percent(stabilityDetectionProbability(rate, repeats))} | ${percent(cumulativeDetectionProbability(rate, repeats, nights))} |`,
+      `| ${rateLabel(rate)} | ${percent(stabilityDetectionProbability(rate, repeats))} | ${percent(cumulativeDetectionProbability(rate, repeats, nights))} |`,
     );
   }
   return lines.join("\n");
@@ -254,11 +261,27 @@ export function formatProcessControl(power, replay) {
   ].join("\n");
 }
 
+function parseRates(value) {
+  return (value ?? "").split(",").map((part) => {
+    const decimal = part.trim();
+    if (!/^(?:\d+|\d*\.\d+)$/u.test(decimal)) {
+      throw new TypeError("--rates needs comma-separated probabilities");
+    }
+    const rate = Number(decimal);
+    probability(rate, "--rates");
+    return rate;
+  });
+}
+
 function options(argv, defaults) {
   const values = { ...defaults };
   for (let index = 0; index < argv.length; index += 2) {
     const name = argv[index];
     if (!Object.hasOwn(defaults, name)) throw new TypeError(`unknown argument ${String(name)}`);
+    if (name === "--rates") {
+      values[name] = parseRates(argv[index + 1]);
+      continue;
+    }
     const value = Number(argv[index + 1]);
     positiveInteger(value, name);
     values[name] = value;
@@ -274,8 +297,12 @@ function readJson(root, path) {
 export function runStudy(argv, root = ROOT) {
   const [study, ...rest] = argv;
   if (study === "stability-power") {
-    const chosen = options(rest, { "--repeats": 3, "--nights": 7 });
-    return formatStabilityPower(chosen["--repeats"], chosen["--nights"]);
+    const chosen = options(rest, {
+      "--repeats": 3,
+      "--nights": 7,
+      "--rates": STABILITY_FAILURE_RATES,
+    });
+    return formatStabilityPower(chosen["--repeats"], chosen["--nights"], chosen["--rates"]);
   }
   if (study === "perf-coding-runtime") {
     const chosen = options(rest, { "--draws": 5000, "--seed": 4858 });

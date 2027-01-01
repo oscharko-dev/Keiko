@@ -246,3 +246,27 @@ describe("cli", () => {
     expect(written.join("")).toContain("| 5.0 % | 14.2 %");
   });
 });
+
+describe("custom stability failure rates", () => {
+  it("uses only the requested probabilities in input order and preserves defaults", () => {
+    const table = runStudy(["stability-power", "--rates", "1, 0.125,0", "--nights", "4"]);
+    expect(table).toBe(formatStabilityPower(3, 4, [1, 0.125, 0]));
+    expect(table.split("\n")).toHaveLength(5);
+    expect(runStudy(["stability-power"])).toBe(formatStabilityPower(3, 7));
+  });
+  it.each([undefined, "", ",", "0.5,", "1,,0", "0x1", "NaN", "-1", "1.01"])(
+    "refuses an invalid probability list %s",
+    (value) => {
+      expect(() => runStudy(["stability-power", "--rates", value])).toThrow(/rates/u);
+    },
+  );
+  it("keeps the option local to the stability study", () => {
+    expect(() => runStudy(["process-control", "--rates", "0.25"])).toThrow(/unknown argument/u);
+  });
+});
+
+it("keeps small and near-certain rates distinct from the endpoints", () => {
+  const table = runStudy(["stability-power", "--rates", "0.0001,0,1,0.99999"]);
+  expect(table).toContain("| 0.01 % |");
+  expect(table).toContain("| 99.999 % |");
+});

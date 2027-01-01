@@ -2,6 +2,7 @@
 
 ## Pending release review
 
+- Stability power studies accept comma-separated probabilities with `--rates`. #4887
 - The release lab names the build commands needed for a missing CLI or UI export. #4842
 - Release lab reports show journey totals, run versions, failures and which results can be trusted. #4842
 - The release lab version now reflects local additions and deletions. #4842
