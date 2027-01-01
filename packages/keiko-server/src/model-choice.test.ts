@@ -70,11 +70,14 @@ function context(method: string, body?: unknown): RouteContext {
 }
 
 describe("the coding model choice across restarts and browsers (#4849)", () => {
+  let root: string;
   let dir: string;
   const compositions: UiHandlerDeps[] = [];
 
   beforeEach(() => {
-    dir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-model-choice-")));
+    root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-model-choice-")));
+    dir = join(root, "data");
+    mkdirSync(dir);
     vi.stubGlobal(
       "fetch",
       vi.fn(() => Promise.reject(new Error("no request expected"))),
@@ -84,7 +87,7 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
     for (const deps of compositions.splice(0)) await deps.dispose?.();
     vi.unstubAllGlobals();
     resetServerLogger();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   });
 
   function start(environment: Record<string, string> = env): UiHandlerDeps {
@@ -262,7 +265,7 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
   }
 
   async function newChat(deps: UiHandlerDeps, body: object): Promise<Chat> {
-    const project = join(dir, "project");
+    const project = join(root, "project");
     mkdirSync(project, { recursive: true });
     const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
     try {

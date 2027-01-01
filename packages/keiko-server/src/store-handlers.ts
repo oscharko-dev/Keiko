@@ -86,6 +86,7 @@ import {
 import { gitChangeObjectId } from "./gitChangeRoutes.js";
 import type { StoredRelationship } from "./store/relationships.js";
 import {
+  assertChatPathAllowed,
   projectsWithWorkspaceAvailability,
   projectWithWorkspaceAvailability,
   userFacingProjects,
@@ -1294,6 +1295,7 @@ export async function handleCreateChat(
     const title = requireString(body, "title");
     const selectedModel = requireChatModelId(deps, body, "selectedModel");
     const branchLabel = optionalString(body, "branchLabel");
+    await assertChatPathAllowed(projectPath, deps, ctx);
     const chat = deps.store.createChat(projectPath, title, selectedModel, {
       ...(branchLabel === undefined ? {} : { branchLabel }),
       correlationId: ctx.correlationId,

@@ -303,6 +303,7 @@ import {
   RequestBodyTooLargeError,
 } from "./bounded-request-body.js";
 import {
+  assertChatPathAllowed,
   projectReadable,
   userFacingProjects,
   type ReadabilityScope,
@@ -459,13 +460,13 @@ async function pickRegisteredProjectPath(
 ): Promise<string> {
   const correlationId = scope.correlationId;
   try {
-    return resolveRegisteredWorkspaceProjectPath(
-      deps.store,
-      await pickProjectPath(body, deps, scope),
-      {
-        preserveLegacyProjectIdentity: true,
-      },
-    );
+    const candidate = await pickProjectPath(body, deps, scope);
+    await assertChatPathAllowed(candidate, deps, scope);
+    const registered = resolveRegisteredWorkspaceProjectPath(deps.store, candidate, {
+      preserveLegacyProjectIdentity: true,
+    });
+    if (registered !== candidate) await assertChatPathAllowed(registered, deps, scope);
+    return registered;
   } catch (error) {
     if (error instanceof UiStoreError && error.code === "PROJECT_IDENTITY_CHANGED")
       logChatCreationIntent("refused", correlationId, "project-identity-changed");

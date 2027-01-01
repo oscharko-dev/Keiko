@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
@@ -133,10 +133,11 @@ function config(
 function composition(): UiHandlerDeps {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-models-in-use-"));
   directories.push(dir);
+  mkdirSync(join(dir, "project"));
   const deps = buildUiHandlerDeps({
     configPath: undefined,
     env: { KEIKO_MEMORY_DIR: join(dir, "memory") },
-    uiDbPath: join(dir, "ui.db"),
+    uiDbPath: join(dir, "data", "ui.db"),
     evidenceDir: join(dir, "evidence"),
   });
   compositions.push(deps);
@@ -225,7 +226,10 @@ async function conversationElections(deps: UiHandlerDeps): Promise<{
 }> {
   if (deps.uiDbPath === undefined) throw new TypeError("Missing fixture database path");
   const created = await handleCreateDesktopChat(
-    selectionRequest({ projectPath: dirname(deps.uiDbPath), title: "Synthetic default election" }),
+    selectionRequest({
+      projectPath: join(dirname(deps.uiDbPath), "..", "project"),
+      title: "Synthetic default election",
+    }),
     deps,
   );
   expect(created.status).toBe(201);

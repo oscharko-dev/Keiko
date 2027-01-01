@@ -3165,6 +3165,22 @@ describe("GET /api/chats", () => {
 
 // ─── Route 18: POST /api/chats ───────────────────────────────────────────────
 describe("POST /api/chats", () => {
+  it("refuses a registered project that now holds Keiko's data", async () => {
+    store.createProject(projDir);
+    vi.stubEnv("KEIKO_MEMORY_DIR", projDir);
+    try {
+      const res = await browser.fetch(url("/api/chats"), {
+        method: "POST",
+        headers: POST_HEADERS,
+        body: JSON.stringify({ projectPath: projDir, title: "Hi", selectedModel: CHAT_MODEL }),
+      });
+      expect(res.status).toBe(403);
+      expect(store.listChats(projDir)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("creates a chat, returns 201", async () => {
     store.createProject(projDir);
     const res = await browser.fetch(url("/api/chats"), {

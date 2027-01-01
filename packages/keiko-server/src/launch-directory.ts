@@ -257,6 +257,14 @@ export async function installationDenialCauseAsync(
   return judge(() => resolved) ?? (await dataFolderDenialAsync(path, resolved));
 }
 
+/** Chat metadata may live under the program folder (ADR-0121 D9), even on a first launch.
+ * Check data independently so that a program-folder match cannot mask a data-folder overlap. */
+export async function chatDataFolderDenial(
+  path: string,
+): Promise<InstallationDenialCause | undefined> {
+  return dataFolderDenialAsync(path, await resolveSystemNameAsync(path));
+}
+
 // The data-folder rule once the path's own system name is known: an unresolvable name is refused.
 async function dataFolderDenialAsync(
   path: string,
