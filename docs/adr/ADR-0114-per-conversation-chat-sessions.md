@@ -363,7 +363,9 @@ the checkpoint for recovery.
 
 A timed-out browser stops receiving frames at once. A plain answer already
 streaming for an admitted canonical turn may finish directly into the private
-history. A fresh authorized history read is required to see it. No attempt,
+history. The page reads history with fresh authority and follows
+the exact pending turn through completion. Restoring a session resumes a refused
+read in the focused window. It never resends the question. No attempt,
 tool use or memory action acquires authority this way. An incomplete stream
 keeps only the published text. A clock rollback ends a bound session and retains
 the evidence of its reader. Signing out or withdrawing approval extinguishes
