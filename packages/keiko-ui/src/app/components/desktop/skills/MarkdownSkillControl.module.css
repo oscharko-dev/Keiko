@@ -55,11 +55,12 @@
   display: inline-flex;
   align-items: center;
   flex: 1 1 auto;
-  /* The Remove icon brings its own space; a full row has only a few pixels for the name. */
-  padding-right: 2px;
 }
+/* A width, not only a flex basis: Firefox and WebKit size the chip from the content of each
+   button, and the 24px of the icon and its padding took the missing 4px from the name. */
 .cmpChip button:last-child {
-  flex: 0 0 28px;
+  flex: 0 0 auto;
+  width: 28px;
   padding: 5px;
 }
 .cmpChipName {
