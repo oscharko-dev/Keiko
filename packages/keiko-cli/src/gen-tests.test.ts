@@ -117,6 +117,28 @@ describe("runGenTestsCli (AC #1)", () => {
     expect(await runGenTestsCli(["--file"], c.io, {}, { model: modelReturning(FENCED) })).toBe(2);
   });
 
+  it("rejects a missing file before asking the model", async () => {
+    const c = makeIo();
+    let calls = 0;
+    const model = modelReturning(FENCED);
+    const code = await runGenTestsCli(
+      ["--file", "src/missing.ts", "--dir-root", dir],
+      c.io,
+      {},
+      {
+        model: {
+          call: (request, signal) => {
+            calls += 1;
+            return model.call(request, signal);
+          },
+        },
+      },
+    );
+    expect(calls).toBe(0);
+    expect(code).toBe(1);
+    expect(c.out()).toContain("src/missing.ts");
+  });
+
   it("dry-runs and prints the proposed diff and validation summary on stdout (exit 0)", async () => {
     const c = makeIo();
     const code = await runGenTestsCli(
@@ -160,6 +182,8 @@ describe("runGenTestsCli (AC #1)", () => {
   });
 
   it("drops empty entries from --changed (C2: trailing/consecutive commas)", async () => {
+    writeFileSync(join(dir, "a.ts"), "export const a = 1;");
+    writeFileSync(join(dir, "b.ts"), "export const b = 2;");
     const c = makeIo();
     const code = await runGenTestsCli(
       ["--file", "src/add.ts", "--dir-root", dir, "--changed", "a.ts,,b.ts,"],

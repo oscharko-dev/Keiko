@@ -1088,7 +1088,11 @@ starts before admission waiting and settles with a zero-chunk failure if admissi
 The `models` sub-command is dispatched from `runCli` in `src/cli/runner.ts` when `args[0] === 'models'`.
 The implementation lives in `src/cli/models.ts` as `runModelsCli(args: readonly string[], io: CliIo, gateway: Gateway): number`.
 
-**`keiko models list`**
+**`keiko models list [--config PATH]`**
+
+List the providers in the same configuration as `models validate` (explicit path first, then
+`KEIKO_CONFIG_FILE`). Only capability columns are shown. With no configuration source the
+built-in registry supplies the rows, which can be empty.
 
 ```
 stdout (tab-separated columns, one row per registered model):

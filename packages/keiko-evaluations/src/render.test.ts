@@ -136,6 +136,7 @@ describe("fully-passing scorecard", () => {
     const output = renderEvalSummary(allPassScorecard());
     expect(output).toMatch(/GO/);
     expect(output).toMatch(/pilot ready/i);
+    expect(output).toContain("scripted command results");
   });
 
   it("surface parity shows PASS", () => {
@@ -150,6 +151,23 @@ describe("fully-passing scorecard", () => {
 });
 
 // ─── Failing dimension ─────────────────────────────────────────────────────────
+
+it("reports a failed evaluation even when the pilot thresholds pass", () => {
+  const scorecard = oneFailScorecard("test-pass-rate");
+  const output = renderEvalSummary({
+    ...scorecard,
+    fixtureResults: [
+      makeFixtureResult("denied", [
+        makeDimensionResult("test-pass-rate", "fail", 'verification overallStatus is "denied"'),
+      ]),
+    ],
+    summary: { ...scorecard.summary, pilotReadyIndicator: true },
+  });
+  expect(output).toContain("Evaluation: FAIL");
+  expect(output).toContain('verification overallStatus is "denied"');
+  expect(output).toContain("test-pass-rate");
+  expect(output).not.toContain("Verdict: GO");
+});
 
 describe("scorecard with a failing dimension", () => {
   it("task-completion failure: output shows FAIL for that dimension", () => {

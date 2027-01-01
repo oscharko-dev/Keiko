@@ -31,6 +31,7 @@ import { cliActivityLogSink } from "./cli-activity-log.js";
 import { loadGatewayConfigFromFile } from "./gateway-config.js";
 import { loadEvidence, loadHarness, loadModelGateway, loadServer } from "./lazy-modules.js";
 import type { CliIo } from "./runner.js";
+import { safeForTerminal } from "./terminal-text.js";
 import { createHarnessToolShaper } from "./tool-shaper.js";
 
 type GatewayModule = typeof import("@oscharko-dev/keiko-model-gateway");
@@ -422,6 +423,10 @@ async function dispatchHarnessSession(
 // Extracted from runAgentCli (with dispatchHarnessSession) to keep it under the repo's
 // complexity/length bar. Returns the exit code directly (2) on either usage error.
 function parseCliTask(args: readonly string[], io: CliIo): TaskInput | number {
+  if (args[0] === "--help" || args[0] === "-h") {
+    io.out(USAGE);
+    return 0;
+  }
   const taskType = args[0];
   if (taskType === undefined || !TASK_TYPES.has(taskType)) {
     io.err(taskType === undefined ? USAGE : `keiko run: unknown task type: ${taskType}\n${USAGE}`);
@@ -433,6 +438,17 @@ function parseCliTask(args: readonly string[], io: CliIo): TaskInput | number {
     return 2;
   }
   return task;
+}
+
+function printExplanation(result: RunResult, io: CliIo, redact: RedactFn): void {
+  if (
+    result.outcome === "completed" &&
+    result.taskType === "explain-plan" &&
+    result.report !== undefined
+  ) {
+    const lines = redact(result.report).split(/\r?\n/u);
+    io.out("Explanation:\n  " + lines.map(safeForTerminal).join("\n  ") + "\n");
+  }
 }
 
 export async function runAgentCli(
@@ -478,5 +494,6 @@ export async function runAgentCli(
       return evidenceFailure;
     }
   }
+  printExplanation(result, io, gateway.redact);
   return outcomeToExitCode(result, io, gateway.redact);
 }

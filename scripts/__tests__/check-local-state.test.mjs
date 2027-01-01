@@ -1032,6 +1032,28 @@ describe("auditLocalState — per-class failure detection", () => {
 });
 
 describe("observability-stores: closed grammar and bounded size (#3533 audit)", () => {
+  it.each(["slot-64526.claim", "slot-9007199254740991.claim", "slot-00.claim", "slot-01.claim"])(
+    "accepts a runtime quota claim %s",
+    (name) => {
+      const stateDir = freshStateDir("quota");
+      const dir = join(stateDir, "support-incidents");
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(dir, name), "0".repeat(32), { mode: 0o600 });
+      expect(classById(auditLocalState(stateDir), "observability-stores").status).toBe("pass");
+    },
+  );
+
+  it.each(["slot-1.claim", "slot-001.claim", "slot-9007199254740992.claim", "slot-02.claim.bak"])(
+    "rejects a malformed quota claim %s",
+    (name) => {
+      const stateDir = freshStateDir("bad-quota");
+      const dir = join(stateDir, "support-incidents");
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(dir, name), "0".repeat(32), { mode: 0o600 });
+      expect(classById(auditLocalState(stateDir), "observability-stores").status).toBe("fail");
+    },
+  );
+
   it("passes a well-formed incident record, its dedup/quota claims, and a manifest", () => {
     const stateDir = freshStateDir("observability-healthy");
     const incidentsDir = join(stateDir, "support-incidents");

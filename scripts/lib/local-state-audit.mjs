@@ -78,7 +78,14 @@ const MAX_SUPPORT_REPORT_BYTES = 10 * 1024 * 1024;
 const ACTIVITY_LOG_SUBDIR = "logs";
 const SUPPORT_INCIDENT_FILE_PATTERN = /^incident-[a-f0-9]{32}\.json$/u;
 const SUPPORT_INCIDENT_FINGERPRINT_CLAIM_PATTERN = /^fingerprint-[a-f0-9]{64}\.claim$/u;
-const SUPPORT_INCIDENT_SLOT_CLAIM_PATTERN = /^slot-\d{2}\.claim$/u;
+// Standalone mirror of parseSupportIncidentSlotClaimFileName. Two digits minimum,
+// canonical padding and a non-negative safe integer even for byte-policy quotas.
+function isSlotClaim(name) {
+  const match = /^slot-(\d{2,16})\.claim$/u.exec(name);
+  if (match === null) return false;
+  const index = Number(match[1]);
+  return Number.isSafeInteger(index) && String(index).padStart(2, "0") === match[1];
+}
 const MAX_SUPPORT_INCIDENT_RECORD_BYTES = 4096;
 // Source of truth: packages/keiko-activity-log/src/reader/support-segment-manifest-names.ts
 // (grammar, #3531) and packages/keiko-activity-log/src/reader/support-segment-manifest.ts's
@@ -1597,7 +1604,7 @@ function auditRuntimeIntegrity(stateDir) {
 const SUPPORT_INCIDENT_RULES = [
   { pattern: SUPPORT_INCIDENT_FILE_PATTERN, maxBytes: MAX_SUPPORT_INCIDENT_RECORD_BYTES },
   { pattern: SUPPORT_INCIDENT_FINGERPRINT_CLAIM_PATTERN, maxBytes: undefined },
-  { pattern: SUPPORT_INCIDENT_SLOT_CLAIM_PATTERN, maxBytes: undefined },
+  { pattern: { test: isSlotClaim }, maxBytes: undefined },
 ];
 const SUPPORT_REPORT_RULES = [
   { pattern: SUPPORT_REPORT_FILE_PATTERN, maxBytes: MAX_SUPPORT_REPORT_BYTES },

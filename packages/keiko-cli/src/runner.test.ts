@@ -86,6 +86,7 @@ describe("runCli", () => {
     expect(code).toBe(0);
     expect(c.out().toLowerCase()).toContain("usage");
     expect(c.out()).toContain("Exit codes");
+    expect(c.out()).not.toMatch(/keiko (?:memory|prompt-enhancer)\b/u);
     expect(c.out()).toContain(".keiko folder that Keiko does not recognise yet");
     expect(c.out()).toContain("--trust-folder");
     expect(c.out()).toContain("0");
@@ -165,6 +166,15 @@ describe("runCli", () => {
     expect(code).toBe(0);
     expect(c.out()).toContain("keiko launcher install");
     expect(c.err()).toBe("");
+  });
+
+  it.each(["models", "run", "evidence"])("prints %s usage successfully", async (command) => {
+    for (const flag of ["-h", "--help"]) {
+      const c = makeIo();
+      expect(await runCli([command, flag], c.io, {})).toBe(0);
+      expect(c.out()).toContain("keiko " + command);
+      expect(c.err()).toBe("");
+    }
   });
 
   it("dispatches the evidence subcommand (usage error 2 with no subcommand, no disk touched)", async () => {
