@@ -82,6 +82,27 @@ describe("useWorkspace cross-tab storage sync (STEP 07 cluster B)", () => {
     setWebdriver(true);
   });
 
+  it("adopts a peer open, move and close and retains the final layout on remount", () => {
+    const settings = win({ id: "settings", type: "settings", cfg: {} });
+    const history = win({ id: "history", type: "codingHistory", cfg: {}, x: 650, z: 2 });
+    const moved = { ...history, x: 420, y: 180 };
+    window.localStorage.setItem(WS_LS, JSON.stringify([settings]));
+    const view = render(<Harness />);
+    for (const layout of [[settings, history], [settings, moved], [moved]]) {
+      const encoded = JSON.stringify(layout);
+      act(() => {
+        window.localStorage.setItem(WS_LS, encoded);
+        dispatchStorage(WS_LS, encoded);
+      });
+      expect(latest?.wins?.map(({ id, x, y }) => ({ id, x, y }))).toEqual(
+        layout.map(({ id, x, y }) => ({ id, x, y })),
+      );
+    }
+    view.unmount();
+    render(<Harness />);
+    expect(latest?.wins).toMatchObject([{ id: "history", type: "codingHistory", x: 420, y: 180 }]);
+  });
+
   it("keeps window object identity for windows unchanged by a storage event (PERSISTENCE-001)", () => {
     const seeded = [win({ id: "agents-1" }), win({ id: "agents-2", x: 600 })];
     window.localStorage.setItem(WS_LS, JSON.stringify(seeded));
