@@ -478,18 +478,27 @@ function endSettledRecord(context: RecordContext, record: OpenRevertRecord): voi
   recordInterrupted(context.activityLog, record, "complete");
 }
 
+type InterruptedState = CodingWorkbenchRuntimeInterruptedRevert | "damaged" | undefined;
+
 /**
  * A start that finds every file written ends what a crash left, or the next edit would turn it into
  * an unfinished undo. While an undo of the folder runs, its owner holds the gate and ends its record.
+ * What the record says behind the gate is the answer: another, unfinished one still holds the start.
  */
-async function endLeftoverRecord(context: RecordContext, seen: OpenRevertRecord): Promise<void> {
+async function endLeftoverRecord(
+  context: RecordContext,
+  seen: OpenRevertRecord,
+): Promise<InterruptedState> {
   const release = beginNativeRunRevert(seen);
-  if (release === undefined) return;
+  if (release === undefined) return undefined;
   try {
     // Read again behind the gate: an undo that just ended took its record along or left another.
     const record = readRecord(context, seen.runId);
-    if (record === undefined || record === "damaged") return;
-    if (isSettled(record, await compareFiles(context, record))) endSettledRecord(context, record);
+    if (record === undefined || record === "damaged") return record;
+    const compared = await compareFiles(context, record);
+    if (!isSettled(record, compared)) return describedState(record, compared);
+    endSettledRecord(context, record);
+    return undefined;
   } finally {
     release();
   }
@@ -513,7 +522,7 @@ async function interruptedState(
   context: RecordContext,
   runId: string,
   look: "person" | "admission" = "person",
-): Promise<CodingWorkbenchRuntimeInterruptedRevert | "damaged" | undefined> {
+): Promise<InterruptedState> {
   try {
     const record = await settledRecord(context, runId);
     if (record === "damaged") return record;
@@ -522,8 +531,8 @@ async function interruptedState(
     if (!canInspectRecord(context, record, look === "admission")) return undefined;
     const compared = await compareFiles(context, record);
     if (isSettled(record, compared)) {
-      if (look === "admission") await endLeftoverRecord(context, record);
-      else endSettledRecord(context, record);
+      if (look === "admission") return await endLeftoverRecord(context, record);
+      endSettledRecord(context, record);
       return undefined;
     }
     return describedState(record, compared);

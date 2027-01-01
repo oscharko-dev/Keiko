@@ -566,6 +566,26 @@ describe("the record of a write", () => {
     expect(log.events).toMatchObject([{ extra: { stage: "complete" } }]);
   });
 
+  it.each([
+    [
+      "another, unfinished write",
+      (text: string): string =>
+        text.replaceAll(/"before": (".*"),(\s*)"after": (".*")/gu, '"before": $3,$2"after": $1'),
+    ],
+    ["a damaged record", (): string => "{"],
+  ])("holds a start that finds %s behind the gate", async (_case, next) => {
+    const made = await project();
+    await crash(made, "undo", FILES);
+    const record = recordFile(made.state);
+    const { result } = await withFreshGate((records) => {
+      const start = records.blocksStart(() => true);
+      writeFileSync(record, next(readFileSync(record, "utf8")));
+      return start;
+    }, made);
+    expect(result).toBe(true);
+    expect(recordsOf(made.state)).toHaveLength(1);
+  });
+
   it("leaves the record of a running undo to its owner when another start looks", async () => {
     const made = await project();
     // The crashed write never answered, so it still holds the folder in this process.
