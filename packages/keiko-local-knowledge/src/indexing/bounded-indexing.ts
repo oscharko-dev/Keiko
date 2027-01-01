@@ -78,6 +78,7 @@ export class BoundedIndexingCancelledError extends Error {
 }
 
 export class BoundedIndexingPolicyError extends Error {
+  public readonly policyReason = "chunk-count";
   public readonly code = "RESOURCE_POLICY_EXCEEDED";
   public constructor(message: string) {
     super(message);

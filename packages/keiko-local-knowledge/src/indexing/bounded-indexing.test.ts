@@ -1050,10 +1050,22 @@ describe("bounded large-document indexing", () => {
 
   it("fails with a controlled checkpoint when the chunk count policy is exceeded", async () => {
     const content = syntheticDoc(6, 12);
+    const logs: KnowledgeLogEvent[] = [];
+    const logSink = {
+      write: (event: KnowledgeLogEvent): void => {
+        logs.push(event);
+      },
+    };
     const events = await drain(
-      runIndexingJob(options(content, { largeDocumentPolicy: { ...policy(), maxChunkCount: 1 } })),
+      runIndexingJob(
+        options(content, { logSink, largeDocumentPolicy: { ...policy(), maxChunkCount: 1 } }),
+      ),
     );
 
+    expect(logs.find((line) => line.op === "indexing.chunking.failed")?.extra).toMatchObject({
+      policyRejection: true,
+      policyReason: "chunk-count",
+    });
     const failure = events.find((event) => event.kind === "document-failed");
     expect(failure).toMatchObject({
       kind: "document-failed",

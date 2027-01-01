@@ -3277,6 +3277,7 @@ function logBoundedChunkFailure(state: RunState, documentId: DocumentId, cause: 
     lane: "bounded",
     cancelled: cause instanceof BoundedIndexingCancelledError || cancellationRequested(state),
     policyRejection: cause instanceof BoundedIndexingPolicyError,
+    ...(cause instanceof BoundedIndexingPolicyError ? { policyReason: cause.policyReason } : {}),
   });
 }
 

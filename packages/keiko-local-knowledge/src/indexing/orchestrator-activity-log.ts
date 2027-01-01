@@ -90,6 +90,12 @@ const CHUNKING_FAILED_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: false,
     },
+    policyReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["chunk-count"],
+    },
     policyRejection: {
       type: "boolean",
       dataClass: "closed-enum",
@@ -808,6 +814,7 @@ export type IndexingActivity =
       readonly failureKind: string;
       readonly sourceTextLength?: number;
       readonly cancelled?: boolean;
+      readonly policyReason?: "chunk-count";
       readonly policyRejection?: boolean;
       readonly cause?: unknown;
     }
@@ -1166,6 +1173,7 @@ function emitDocumentFailure(sink: KnowledgeLogSink | undefined, event: Indexing
             ? {}
             : { sourceTextLength: event.sourceTextLength }),
           ...(event.cancelled === undefined ? {} : { cancelled: event.cancelled }),
+          ...(event.policyReason === undefined ? {} : { policyReason: event.policyReason }),
           ...(event.policyRejection === undefined
             ? {}
             : { policyRejection: event.policyRejection }),
