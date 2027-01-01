@@ -35,6 +35,7 @@ Measure the text against its own surface in both themes.
 - [McpSettingsPanel.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/McpSettingsPanel.module.css)
 - [McpSettingsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/McpSettingsPanel.tsx)
 - [ModelSettings.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ModelSettings.module.css)
+- [CapabilityDisagreementActions.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/CapabilityDisagreementActions.tsx)
 - [ModelSettingsView.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ModelSettingsView.tsx)
 - [SettingsIssue.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsIssue.tsx)
 - [SettingsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsPanel.tsx)
