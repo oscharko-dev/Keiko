@@ -16140,6 +16140,16 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      relayPythonConfigCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      relayPythonIndexEnvironment: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       relayPythonIndexOwner: {
         type: "string",
         dataClass: "closed-enum",

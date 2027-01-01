@@ -1138,12 +1138,36 @@ extra-index-url = https://nexus.corp.example/repository/pypi-ml/simple/
     expect(everyFileText(run.stateRoot)).not.toContain("pypi.org");
   });
 
+  it("reports Python configuration inputs without the file name or index address", () => {
+    const run = prepare(pythonHome(PIP_CONF), {
+      env: { PIP_INDEX_URL: "https://private-index.example/simple/" },
+    });
+    const line = run.lines.find(
+      (event) => event.op === "coding-runtime.native-build-settings.admitted",
+    );
+    const formatted = formatActivityLogProofLine(line ?? {});
+    const evidence = expectActivityLogProof(
+      "coding-runtime.native-build-settings.admitted.emitted-line",
+      formatted,
+    );
+    expect(evidence).toMatchObject({
+      relayPythonConfigCount: 1,
+      relayPythonIndexEnvironment: true,
+    });
+    expect(formatted).not.toMatch(/private-index|pip\.conf|simple\//u);
+  });
+
   it("records the bound Python index count on the activity line", () => {
     const run = prepare(pythonHome(PIP_CONF));
     const line = run.lines.find(
       (event) => event.op === "coding-runtime.native-build-settings.admitted",
     );
-    expect(line?.extra).toMatchObject({ relayPypiBoundCount: 2, relayPythonIndexOwner: "pip" });
+    expect(line?.extra).toMatchObject({
+      relayPypiBoundCount: 2,
+      relayPythonIndexOwner: "pip",
+      relayPythonConfigCount: 1,
+      relayPythonIndexEnvironment: false,
+    });
     formatActivityLogProofLine(line ?? {});
   });
 });

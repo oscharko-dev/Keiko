@@ -75,6 +75,8 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Fixed
 
+- Activity Log: Build details now show how many Python configuration files Keiko read and whether the environment supplied index settings. #4885
+- Chat: Keiko now checks the selected folder and the launch folder for overlap with its data before registering a project. #4842
 - Coding Workbench: In Safari, the input and its buttons stay in view when the window gets larger while a long text is being written. #5012
 - Coding Workbench: An unfinished Undo or Restore now holds new requests in every window using that folder. If its record is damaged, Keiko asks you to check your files. #3012
 - Coding Workbench: After a restart of Keiko, it now says why the Undo of an earlier run is no longer offered. #3012
