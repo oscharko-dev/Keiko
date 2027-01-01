@@ -3413,8 +3413,7 @@ export function useWorkspace(
         // A limited type (Chat, Workbench) keeps its own session lifecycle: Undo could only open a blank one.
         const isPanel =
           kind.tool === true && kind.singleton === true && kind.parallelLimited !== true;
-        if (isPanel && !panel.minimized)
-          panelClosedRef.current?.(panel);
+        if (isPanel && !panel.minimized) panelClosedRef.current?.(panel);
       });
     },
     [closeWindowsWithTeardown, winsRef],

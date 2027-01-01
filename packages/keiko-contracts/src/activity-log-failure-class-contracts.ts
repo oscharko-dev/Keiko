@@ -6903,10 +6903,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "http.gateway.proxy-tunnel.resent",
     ],
     requiredReplayProofIds: [],
-    requiredResourceOperations: [
-      "http.gateway.egress.planned",
-      "http.gateway.proxy-tunnel.resent",
-    ],
+    requiredResourceOperations: ["http.gateway.egress.planned", "http.gateway.proxy-tunnel.resent"],
     requiredEvidenceClasses: ["closed-enum", "completeness-state", "loss-state"],
     requiredFrameOperations: [],
     requiredCauseOperations: [],
