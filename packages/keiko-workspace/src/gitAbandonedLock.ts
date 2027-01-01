@@ -141,8 +141,9 @@ function signLock(descriptor: number, records: string, system: GitLockSystem): v
 
 /**
  * Ends the record of a lock its holder released; called in the same synchronous step as the close,
- * before the descriptor's number can name another lock. A record that stays is an empty private file that names no lock any more. A lock its holder could not
- * remove (`lockStayed`) keeps its record, so the next start of Keiko releases it.
+ * before the descriptor's number can name another lock. A record that stays is an empty private
+ * file that names no lock any more. A lock its holder could not remove (`lockStayed`) keeps its
+ * record, so the next start of Keiko releases it.
  */
 export function forgetGitLock(descriptor: number, lockStayed = false): void {
   const record = heldRecords.get(descriptor);

@@ -44,7 +44,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Knowledge Pods: Counts now read “1 page”, “1 passage”, “1 Pod” and “1 more job” when there is only one. #5012
 - GitHub Pods: A screen reader names the Pod when it announces that a connection check succeeded. #5036
 - Knowledge Pods: A GitHub Pod whose access GitHub refused no longer says Connected. #3012
-- Editor: Text you typed right before you closed the window, switched files or reloaded is offered again. #3012
+- Editor: Text you typed right before you closed the window, switched files or reloaded is offered again. Very long text may still be lost on a reload, and text that looks like a key is never kept. #3012
 - Editor: The first workspace search takes your typing, not the open file. #3012
 - Editor: A file keeps its byte order mark when you save it. #3012
 - Coding Workbench: An answer you are typing to a question stays protected while you look at another task, and closing the window or reloading asks first. #3012
