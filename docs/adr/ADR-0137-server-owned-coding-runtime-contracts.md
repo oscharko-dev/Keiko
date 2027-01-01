@@ -1700,7 +1700,7 @@ the reasoning that providers return beside the answer (LiteLLM's `reasoning_cont
   projection only the messages from it on. The runtime completes a streamed part in place, so every
   message from the anchor on is read and projected again, while the older messages, their candidates
   and the conversation Coding History captured from them are carried over. The projection resumes
-  with the anchor's own scan state (the user message answered and the background children launched
+  with the anchor's own scan state (the prompt answered and the background children launched
   and reported so far), so the output equals a full projection of the same session. A complete read
   takes over, and the line says so with `readMode`, when the anchor is no longer in the session
   (`anchor-lost`: a revert or compaction), every 256 tail reads (`verify`, which catches an edit to
@@ -3922,6 +3922,14 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
       (reason `undo-window`), apart from `CODING_SCHEDULE_RUN_ACTIVE`, and the Workbench keeps saying
       that the change waits until the undo is no longer offered. Each action button names its
       schedule. Coding History marks the wake run's message as a scheduled continuation.
+    - *History after a wake (WB-30).* OpenCode 2.6.7 appends the scheduled prompt to the retained
+      session as a `synthetic` message with `metadata.source = automation` and an automation id.
+      The reply names no parent in V2. The projection and the bounded history reader use that
+      prompt's own message id as the start of the turn, including after a restart or reconnect.
+      The previous run's messages stay outside the run. The live feed receives a body-free anchor
+      for the scheduled intent already in Coding History. Shell and subagent reports belong to
+      the existing prompt. A missing parent fails reconciliation with its recorded cause. Only
+      the runtime's settlement decides success or failure.
     - *Evidence.* `coding-runtime.schedule.wake`, `coding-runtime.schedule.control` and
       `coding-runtime.schedule.lease` record closed outcomes, counts, durations and digests of the
       task and the schedule; never an id, a name, a cadence or a prompt.
