@@ -184,7 +184,7 @@ export interface GitStagedConversionEvidence {
  */
 export interface GitReadSession {
   spawnCount: number;
-  promisorAtRisk?: Promise<boolean> | undefined;
+  promisorAtRisk?: Promise<PromisorVerdict> | undefined;
 }
 
 export function createGitReadSession(): GitReadSession {
@@ -311,13 +311,36 @@ export class GitStagedDraftScopeError extends GitWorktreeReadError {
 // read here is refused ONLY when BOTH hold: this repository has a promisor remote configured, AND
 // the installed git is too old to enforce the pinned env vars — reviewer 3941836280.
 export class GitLazyFetchGuardUnsupportedError extends GitWorktreeReadError {
-  public constructor(gitVersion: string | undefined) {
+  public constructor(gitVersion: string | undefined, message?: string, options?: ErrorOptions) {
     super(
-      gitVersion === undefined
-        ? "git lazy-fetch guard support could not be determined for a promisor repository; refusing read to fail closed"
-        : `git ${gitVersion} does not enforce GIT_NO_LAZY_FETCH on this promisor repository; refusing read to fail closed`,
+      message ??
+        `git ${gitVersion ?? "of unknown version"} does not enforce GIT_NO_LAZY_FETCH on this promisor repository; refusing read to fail closed`,
+      undefined,
+      options,
     );
     this.name = "GitLazyFetchGuardUnsupportedError";
+  }
+}
+
+/** One of the guard's own two Git calls gave no answer, and how it failed. Body-free. */
+export interface GitProbeFailure {
+  readonly probe: "config" | "version";
+  readonly kind: "not-started" | "exit-nonzero" | "unreadable";
+  /** The operating system's error code of a call that never started, such as `ENOENT`. */
+  readonly systemErrorCode?: string | undefined;
+  readonly exitCode?: number | undefined;
+  readonly cause?: unknown;
+}
+
+// Still a refusal of the guard (fail closed), but never the finding that Git is too old.
+export class GitProbeFailedError extends GitLazyFetchGuardUnsupportedError {
+  public constructor(public readonly failure: GitProbeFailure) {
+    super(
+      undefined,
+      `git ${failure.probe} probe gave no answer (${failure.kind}); refusing read to fail closed`,
+      failure.cause === undefined ? undefined : { cause: failure.cause },
+    );
+    this.name = "GitProbeFailedError";
   }
 }
 
@@ -351,6 +374,23 @@ export function gitLazyFetchGuardSupportedForVersion(output: string): boolean {
 interface GitLazyFetchGuardSupport {
   readonly supported: boolean;
   readonly gitVersion: string | undefined;
+  readonly failure?: GitProbeFailure | undefined;
+}
+
+// `true` or `false` is what the configuration says. A failure means it could not be asked, which
+// counts as at risk.
+type PromisorVerdict = boolean | GitProbeFailure;
+
+function spawnFailure(probe: GitProbeFailure["probe"], error: unknown): GitProbeFailure {
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  return {
+    probe,
+    kind: "not-started",
+    ...(typeof code === "string" && /^[A-Z][A-Z0-9_]{1,40}$/u.test(code)
+      ? { systemErrorCode: code }
+      : {}),
+    cause: error,
+  };
 }
 
 // A dedicated, narrow rule set for the guard's own two probes (git's version banner and a read-only
@@ -420,7 +460,7 @@ function countProcess(ctx: ReadContext): void {
   if (ctx.session !== undefined) ctx.session.spawnCount += 1;
 }
 
-async function repositoryHasPromisorRemote(ctx: ReadContext): Promise<boolean> {
+async function repositoryHasPromisorRemote(ctx: ReadContext): Promise<PromisorVerdict> {
   const session = ctx.session;
   if (session === undefined) return probePromisorRemote(ctx);
   const held = session.promisorAtRisk;
@@ -430,7 +470,7 @@ async function repositoryHasPromisorRemote(ctx: ReadContext): Promise<boolean> {
     // effect. A negative verdict is only as durable as Git's own enforcement of the guard: on a Git
     // that ignores GIT_NO_LAZY_FETCH the repository configuration is the sole guard, and it can
     // change between two effects of one operation, so the next effect probes it again.
-    if (atRisk || (await cachedVersionGuardSupport(ctx)).supported) return atRisk;
+    if (atRisk !== false || (await cachedVersionGuardSupport(ctx)).supported) return atRisk;
   }
   // One verdict per logical operation while it stays trustworthy. A failed probe (a cancelled
   // caller) is evicted so the next read of the session probes again instead of replaying the
@@ -444,7 +484,7 @@ async function repositoryHasPromisorRemote(ctx: ReadContext): Promise<boolean> {
   return stored;
 }
 
-async function probePromisorRemote(ctx: ReadContext): Promise<boolean> {
+async function probePromisorRemote(ctx: ReadContext): Promise<PromisorVerdict> {
   let result: CommandResult;
   try {
     result = await runGuardProbe(ctx, [
@@ -461,10 +501,12 @@ async function probePromisorRemote(ctx: ReadContext): Promise<boolean> {
     // probe — refused the same way — into a `GitLazyFetchGuardUnsupportedError` that named a
     // guard which was never the problem (2026-09-10, a managed task worktree below `.keiko`).
     if (isCallerBoundaryFailure(error)) throw error;
-    return true;
+    return spawnFailure("config", error);
   }
   if (result.exitCode === 1 && result.stdout.trim().length === 0) return false;
-  if (result.exitCode !== 0 || result.truncated) return true;
+  if (result.exitCode !== 0)
+    return { probe: "config", kind: "exit-nonzero", exitCode: result.exitCode ?? undefined };
+  if (result.truncated) return { probe: "config", kind: "unreadable" };
   return gitConfigIndicatesPromisorRemote(result.stdout);
 }
 
@@ -537,17 +579,24 @@ function isCallerBoundaryFailure(error: unknown): boolean {
   );
 }
 
+function unanswered(failure: GitProbeFailure): GitLazyFetchGuardSupport {
+  return { supported: false, gitVersion: undefined, failure };
+}
+
 async function probeGitVersionGuardSupport(ctx: ReadContext): Promise<GitLazyFetchGuardSupport> {
   let result: CommandResult;
   try {
     result = await runVersionProbe(ctx);
   } catch (error) {
     if (isCallerBoundaryFailure(error)) throw error;
-    return { supported: false, gitVersion: undefined };
+    return unanswered(spawnFailure("version", error));
   }
-  if (result.exitCode !== 0) return { supported: false, gitVersion: undefined };
+  if (result.exitCode !== 0) {
+    const exitCode = result.exitCode ?? undefined;
+    return unanswered({ probe: "version", kind: "exit-nonzero", exitCode });
+  }
   const version = parseGitVersionOutput(result.stdout);
-  if (version === undefined) return { supported: false, gitVersion: undefined };
+  if (version === undefined) return unanswered({ probe: "version", kind: "unreadable" });
   return {
     supported: versionAtLeast(version, GIT_LAZY_FETCH_GUARD_MIN_VERSION),
     gitVersion: `${String(version.major)}.${String(version.minor)}`,
@@ -586,9 +635,18 @@ function cachedVersionGuardSupport(ctx: ReadContext): Promise<GitLazyFetchGuardS
 }
 
 async function detectGitLazyFetchGuardSupport(ctx: ReadContext): Promise<GitLazyFetchGuardSupport> {
-  const atRisk = await repositoryHasPromisorRemote(ctx);
-  if (!atRisk) return { supported: true, gitVersion: undefined };
-  return cachedVersionGuardSupport(ctx);
+  const verdict = await repositoryHasPromisorRemote(ctx);
+  if (verdict === false) return { supported: true, gitVersion: undefined };
+  const support = await cachedVersionGuardSupport(ctx);
+  // An old Git is no finding while nobody could read whether this repository needs a newer one.
+  if (support.supported || verdict === true) return support;
+  return { ...support, failure: support.failure ?? verdict };
+}
+
+function guardRefusal(guard: GitLazyFetchGuardSupport): GitLazyFetchGuardUnsupportedError {
+  return guard.failure === undefined
+    ? new GitLazyFetchGuardUnsupportedError(guard.gitVersion)
+    : new GitProbeFailedError(guard.failure);
 }
 
 // Reused by git-mutation-node.ts (a structurally separate command-rule lane) so the SAME
@@ -603,7 +661,7 @@ export async function ensureGitLazyFetchGuardSupported(
   // either way.
   if (deps.signal?.aborted === true) return;
   const guard = await detectGitLazyFetchGuardSupport(buildReadContext(deps));
-  if (!guard.supported) throw new GitLazyFetchGuardUnsupportedError(guard.gitVersion);
+  if (!guard.supported) throw guardRefusal(guard);
 }
 
 async function runRead(
@@ -626,7 +684,7 @@ async function runReadResult(
 ): Promise<CommandResult> {
   if (!ctx.signal.aborted) {
     const guard = await detectGitLazyFetchGuardSupport(ctx);
-    if (!guard.supported) throw new GitLazyFetchGuardUnsupportedError(guard.gitVersion);
+    if (!guard.supported) throw guardRefusal(guard);
   }
   const runDeps: RunCommandDeps = { ...ctx.runDeps, onTerminated: ctx.runDeps.onTerminated };
   let result: CommandResult;

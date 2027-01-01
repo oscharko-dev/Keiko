@@ -216,6 +216,7 @@ const LAUNCH_FAILURE_CODES: ReadonlyMap<
   ["workspace-location-unsupported", "workspace-location-unsupported"],
   ["workspace-volume-unsupported", "workspace-volume-unsupported"],
   ["unprotected-choice-required", "unprotected-choice-required"],
+  ["git-unavailable", "git-unavailable"],
 ]);
 
 /**

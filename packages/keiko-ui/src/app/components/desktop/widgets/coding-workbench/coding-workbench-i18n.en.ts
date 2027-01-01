@@ -2545,6 +2545,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Keiko could not read the issue this task is bound to ({code}). Check that you are still signed in to the issue tracker and that the issue still exists, then start again.",
   "codingWorkbench.alert.startRefusedDrift":
     "What you approved no longer matches the task, folder, branch or limits as they are now ({code}). Check the task and press Start again, so that it is approved afresh.",
+  "codingWorkbench.alert.startRefusedGitUnavailable":
+    "Keiko could not run Git to check this repository, so no task was started ({code}). Check that Git starts in a terminal on this computer, then start again. If it does, create an error report and pass it to your support.",
   "codingWorkbench.alert.startRefusedAuthorityExpired":
     "Your approval for this task has expired ({code}). Press Start again to approve it afresh.",
   "codingWorkbench.alert.startRefusedAuthorityReplayed":

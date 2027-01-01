@@ -11371,6 +11371,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "version-consistency",
   "version-mismatch",
   "version-unreadable",
+  "version-unsupported",
   "versionId",
   "versions",
   "vetted-command",

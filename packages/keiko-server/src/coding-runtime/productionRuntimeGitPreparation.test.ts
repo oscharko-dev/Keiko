@@ -27,6 +27,7 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+import { CodingRuntimeLaunchRejectedError, refusedLaunch } from "./launchFailure.js";
 
 let root: string;
 let now: number;
@@ -270,6 +271,32 @@ describe("repository identity before runtime confirmation", () => {
     const frames = events.at(-1)?.extra?.frames;
     expect(Array.isArray(frames) && frames.length > 0).toBe(true);
     expect(() => bounded.consume(input)).toThrow("preparation-unavailable");
+  });
+
+  it("names a Git that does not start instead of a generic authority refusal", async () => {
+    const bounded = createRuntimeGitPreparation({
+      deps: {
+        resolveWorkspace: () => workspace,
+        execution: { activityLog: { write: (event): void => void events.push(event) } },
+      },
+      context: () => context,
+      now: () => now,
+      spawn: () => {
+        throw Object.assign(new Error("spawn refused"), { code: "EPERM" });
+      },
+    });
+    const refusal = await bounded.prepare(request()).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(CodingRuntimeLaunchRejectedError);
+    expect(refusedLaunch(refusal).failureCode).toBe("git-unavailable");
+    expect(events.at(-1)).toMatchObject({
+      op: "git.runtime-identity",
+      extra: {
+        state: "failed",
+        gitProbe: "version",
+        gitFailure: "not-started",
+        systemErrorCode: "EPERM",
+      },
+    });
   });
 
   // #3565 Observation 18: the customer's repository lives on their own Git server. Its origin used

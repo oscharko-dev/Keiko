@@ -2062,6 +2062,8 @@ export function createNodeGitMutationAdapter(
 export {
   GIT_WORKTREE_READ_COMMAND_RULES,
   GitWorktreeReadError,
+  GitLazyFetchGuardUnsupportedError,
+  GitProbeFailedError,
   readGitRemoteUrl,
   readGitPushRemoteUrls,
   readGitFetchRemoteUrl,

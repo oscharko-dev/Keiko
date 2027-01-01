@@ -29,6 +29,7 @@ import {
   GIT_INDEX_UNMERGED,
   GIT_WORKTREE_READ_COMMAND_RULES,
   GitLazyFetchGuardUnsupportedError,
+  GitProbeFailedError,
   GitWorktreeReadError,
   createGitReadSession,
   ensureGitLazyFetchGuardSupported,
@@ -212,6 +213,37 @@ describe("lazy-fetch guard: version-gated, fail-closed for an at-risk (promisor)
     spawn.child.emit("close", 0, null);
     await expect(pending).rejects.toBeInstanceOf(GitLazyFetchGuardUnsupportedError);
     // The real `remote` read must never have been reached — refused, not read unprotected.
+    expect(spawn.calls()).toHaveLength(2);
+  });
+
+  it("never calls Git too old when Git could not be started at all", async () => {
+    const refusal = await readGitRemoteAliases({
+      workspace: info,
+      now: () => Date.now(),
+      spawn: () => {
+        throw Object.assign(new Error("spawn refused"), { code: "EPERM" });
+      },
+    }).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(GitProbeFailedError);
+    expect(refusal).toMatchObject({
+      failure: { probe: "version", kind: "not-started", systemErrorCode: "EPERM" },
+    });
+  });
+
+  it("does not call an old Git the finding when the configuration could not be read", async () => {
+    const spawn = recordingSpawn();
+    const pending = readGitRemoteAliases({
+      workspace: info,
+      spawn: spawn.fn,
+      now: () => Date.now(),
+    }).catch((error: unknown) => error);
+    spawn.child.emit("close", 128, null);
+    await expect.poll(() => spawn.calls()).toHaveLength(2);
+    spawn.child.stdout.emit("data", Buffer.from("git version 2.43.0\n", "utf8"));
+    spawn.child.emit("close", 0, null);
+    expect(await pending).toMatchObject({
+      failure: { probe: "config", kind: "exit-nonzero", exitCode: 128 },
+    });
     expect(spawn.calls()).toHaveLength(2);
   });
 

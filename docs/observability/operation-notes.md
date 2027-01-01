@@ -3783,3 +3783,10 @@ damaged file; `byteCount` is its size. Neither line carries a path or a setting.
 A refused write of a published chunk does not fail the answer. The turn reports it once as a server
 diagnostic for `chat.answer.checkpoint` and writes no further chunks, so a recovered answer never
 has a hole.
+
+### A start refused because Git did not answer
+
+`git.runtime-identity` with state `failed` names the Git call that gave no answer: `gitProbe`
+(`config`, `version` or `read`), `gitFailure` (`not-started`, `exit-nonzero`, `unreadable`, or
+`version-unsupported` for a Git too old for a partial clone) and, when the operating system or Git
+gave one, `systemErrorCode` or `exitCode`. No path, output or URL is recorded.

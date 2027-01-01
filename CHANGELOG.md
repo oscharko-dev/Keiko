@@ -39,6 +39,8 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: A file that could not be uploaded is now reported as an error with the step to retry, apart from hints about files that cannot be used. #5012
 - Coding Workbench: A scheduled continuation that did its work is no longer reported as failed, also after Keiko restarted. #5012
 - Coding Workbench: On Windows, project checks now read the approved scripts from the same private copy in which they run. #4842
+- Coding Workbench: On Windows, starting a task is no longer refused when the temporary folder's path is written in its short form, which can happen with long user names. #5012
+- Coding Workbench: When Git cannot be started, Keiko now says so instead of calling Git too old or refusing the task without a reason. #5012
 - Editor: When your editor preferences file is cut short, Keiko keeps the damaged file, tells you where, and opens the Editor settings from the notice so you can save again. #5012
 - Jira: A requirement label that applies to a whole document is kept when another part of it carries a numbered label. #5012
 - Knowledge Pods: A first reading that was interrupted stays pending, so the next refresh processes the document again. #4842

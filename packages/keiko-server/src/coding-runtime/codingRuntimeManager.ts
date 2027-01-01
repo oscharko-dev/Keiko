@@ -168,6 +168,7 @@ export type CodingRuntimeFailureCode =
   | "model-unavailable"
   | "mcp-server-unavailable"
   | "repository-unavailable"
+  | "git-unavailable"
   | "workspace-unqualified"
   // #4068: a confined Windows run outside a Keiko-managed worktree, or one on another volume.
   | "workspace-location-unsupported"
