@@ -23,24 +23,11 @@ export const X64_ONLY_LEGS = Object.freeze([
 ]);
 
 /**
- * Steps whose answer is known without running them. `verified-tree` asks GitHub whether an earlier
- * run already proved this tree; a local run always measures, so the answer is no.
+ * Steps whose answer is known without running them. `mac` asks whether the signed proof of a Mac
+ * may answer a check; a local run has none to offer.
  */
 export const DECLARED_STEPS = Object.freeze([
-  {
-    workflow: "ci.yml",
-    job: "verified-tree",
-    step: "resolve",
-    outputs: { "tree-verified": "false" },
-  },
-  // `mac-proof` and `mac-smoke-proof` ask whether the signed proof of a Mac may answer a leg; a
-  // local run runs the leg.
-  ...["mac-proof", "mac-smoke-proof"].map((job) => ({
-    workflow: "ci.yml",
-    job,
-    step: "decide",
-    outputs: { covered: "[]", open: "[]" },
-  })),
+  { workflow: "ci.yml", job: "mac", step: "decide", outputs: { covered: "[]", open: "[]" } },
 ]);
 
 /** Repository commands that answer part of what a step only GitHub can run would have answered. */
