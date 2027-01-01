@@ -636,6 +636,8 @@
   "indexing.document.resume-decided": "memory-knowledge",
   "indexing.document.skipped": "memory-knowledge",
   "indexing.document.withdrawn": "memory-knowledge",
+  "indexing.embedding.abandoned": "memory-knowledge",
+  "indexing.embedding.flush": "memory-knowledge",
   "indexing.job.finished": "memory-knowledge",
   "indexing.job.received": "memory-knowledge",
   "indexing.job.started": "memory-knowledge",

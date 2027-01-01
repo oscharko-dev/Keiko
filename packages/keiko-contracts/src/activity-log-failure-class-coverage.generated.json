@@ -29124,6 +29124,12 @@
               "required": true
             },
             {
+              "name": "policyReason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "policyRejection",
               "type": "boolean",
               "dataClass": "closed-enum",
@@ -29705,6 +29711,12 @@
               "name": "keptVectorCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "retryWithheld",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             }
           ],
@@ -31067,6 +31079,12 @@
               "required": true
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "itemCount",
               "type": "integer",
               "dataClass": "count",
@@ -31232,6 +31250,12 @@
               "required": false
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "uniqueChunkCount",
               "type": "integer",
               "dataClass": "count",
@@ -31304,6 +31328,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "frames",
@@ -31397,6 +31427,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "vectorCount",
@@ -31786,6 +31822,12 @@
               "required": true
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "observedDimensions",
               "type": "integer",
               "dataClass": "count",
@@ -32030,6 +32072,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "vectorCount",
@@ -32468,10 +32516,10 @@
       "failureClass": "embedding-not-started",
       "requirementContract": "embedding-not-started",
       "productSurfaces": ["keiko-local-knowledge"],
-      "lifecycleTransitions": ["start"],
+      "lifecycleTransitions": ["start", "state"],
       "lifecycleOperations": {
         "start": ["indexing.document.embedding-started"],
-        "state": [],
+        "state": ["indexing.embedding.abandoned", "indexing.embedding.flush"],
         "end": [],
         "failure": [],
         "loss": []
@@ -32480,10 +32528,22 @@
         {
           "op": "indexing.document.embedding-started",
           "mode": "correlation"
+        },
+        {
+          "op": "indexing.embedding.abandoned",
+          "mode": "correlation"
+        },
+        {
+          "op": "indexing.embedding.flush",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["indexing.document.embedding-started"],
+      "resourceSignals": [
+        "indexing.document.embedding-started",
+        "indexing.embedding.abandoned",
+        "indexing.embedding.flush"
+      ],
       "replayReferences": [],
       "operations": [
         {
@@ -32537,6 +32597,12 @@
               "required": false
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "isolationRetry",
               "type": "boolean",
               "dataClass": "closed-enum",
@@ -32549,6 +32615,90 @@
             "causeChain": false
           },
           "proofIds": ["indexing.document.embedding-started.counts"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "indexing.embedding.abandoned",
+          "owner": "keiko-local-knowledge",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "abandonedDocumentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "capsuleIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["indexing.embedding.abandoned.counts"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "indexing.embedding.flush",
+          "owner": "keiko-local-knowledge",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "capsuleIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "flushChunkCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "flushDocumentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "retryCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["indexing.embedding.flush.counts"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -32609,6 +32759,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "vectorCount",
@@ -32701,6 +32857,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "maxRetries",
@@ -32813,6 +32975,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "frames",
@@ -33478,6 +33646,12 @@
               "required": true
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "maxRetries",
               "type": "integer",
               "dataClass": "count",
@@ -33562,6 +33736,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "maxRetries",
@@ -33656,6 +33836,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "maxRetries",
@@ -33963,6 +34149,12 @@
               "required": false
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "transport",
               "type": "string",
               "dataClass": "closed-enum",
@@ -34028,6 +34220,12 @@
               "name": "documentIdDigest",
               "type": "string",
               "dataClass": "digest",
+              "required": false
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {

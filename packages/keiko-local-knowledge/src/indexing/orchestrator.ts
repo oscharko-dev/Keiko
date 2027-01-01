@@ -1,3 +1,4 @@
+// @activity-log-sites symbols
 // Indexing orchestrator (Epic #189, Issue #196). Composes #194 discovery, #195 chunking,
 // and #192 embedding into a single streaming pipeline that produces `vectors` rows for a
 // capsule. Every state change emits one `IndexingEvent`; consumers drive the AsyncIterable
