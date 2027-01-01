@@ -96,8 +96,9 @@ beforeEach(async () => {
   server = createServer((req, res) => {
     const correlationId = req.headers["x-turn"];
     const session = req.headers["x-session"];
-    if (typeof session === "string")
-      bindRequestStreamAuthority(req, () => !endedSessions.has(session), session);
+    const proof = req.headers["x-proof"] ?? session;
+    if (typeof session === "string" && typeof proof === "string")
+      bindRequestStreamAuthority(req, () => !endedSessions.has(proof), session);
     void answer({
       req,
       res,
@@ -292,7 +293,7 @@ describe("what a carried turn's own line says", () => {
     });
   });
 
-  it("lets a turn that has not begun its answer finish when the browser session ends", async () => {
+  async function bufferedAfterSessionEnd(): Promise<{ page: Asked; working: RunningTurn }> {
     const page = ask("GET", CHAT_TURN_PAGE_PATH, { [CHAT_TURN_PAGE_HEADER]: PAGE, ...session });
     expect(await page.status).toBe(200);
     for (const turn of ["working-turn", "streaming-turn"])
@@ -314,6 +315,11 @@ describe("what a carried turn's own line says", () => {
     expect(streaming.cancellation.signal.aborted).toBe(true);
     expect(page.text()).not.toContain("never sent");
     expect(working.cancellation.signal.aborted).toBe(false);
+    return { page, working };
+  }
+
+  it("lets a turn that has not begun its answer finish when the browser session ends", async () => {
+    const { page, working } = await bufferedAfterSessionEnd();
     working.ctx.res.statusCode = 201;
     working.ctx.res.end("saved");
     expect(await carried("working-turn")).toMatchObject({
@@ -321,6 +327,41 @@ describe("what a carried turn's own line says", () => {
       extra: { ending: "page-closed" },
     });
     expect(page.text()).not.toContain("saved");
+  });
+
+  it("lets the same renewed browser stop a buffered turn after its page closed", async () => {
+    const { working } = await bufferedAfterSessionEnd();
+    const renewed = { ...session, "x-proof": "renewed", [CHAT_TURN_PAGE_HEADER]: PAGE };
+    const leave = async (
+      headers: Record<string, string>,
+      turn = "working-turn",
+    ): Promise<string> => {
+      const stop = ask("POST", CHAT_TURN_PAGE_LEAVE_PATH, headers, JSON.stringify({ turn }));
+      expect(await stop.status).toBe(200);
+      await vi.waitFor(() => {
+        expect(stop.text()).toContain('"left":');
+      });
+      return stop.text();
+    };
+    expect(await leave({ ...renewed, "x-session": "browser-2" })).toContain('"left":false');
+    expect(await leave({ [CHAT_TURN_PAGE_HEADER]: PAGE })).toContain('"left":false');
+    expect(await leave({ ...renewed, "x-proof": "browser-1" })).toContain('"left":false');
+    expect(await leave(renewed, "another-turn")).toContain('"left":false');
+    expect(await leave({ ...renewed, [CHAT_TURN_PAGE_HEADER]: PAGE + "-other" })).toContain(
+      '"left":false',
+    );
+    expect(working.cancellation.signal.aborted).toBe(false);
+
+    const late = ask("POST", TURN_PATH, { ...renewed, "x-turn": "late" }, "{}");
+    expect(await late.status).toBe(409);
+    expect(await ask("GET", CHAT_TURN_PAGE_PATH, renewed).status).toBe(400);
+    expect(await leave(renewed)).toContain('"left":true');
+    expect(working.cancellation.signal.aborted).toBe(true);
+    expect(await carried("working-turn")).toMatchObject({
+      extra: { ending: "reader-left", openTurns: 0 },
+    });
+    expect(await leave(renewed)).toContain('"left":false');
+    expect(await ask("GET", CHAT_TURN_PAGE_PATH, renewed).status).toBe(200);
   });
 
   it("cuts the streamed answer of an ended browser session itself, frame by frame", async () => {

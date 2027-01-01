@@ -173,6 +173,8 @@ interface CarriedTurn {
 }
 
 interface TurnPage {
+  readonly key: string;
+  closed: boolean;
   readonly outer: ServerResponse;
   readonly owner: string | undefined;
   readonly turns: Map<string, CarriedTurn>;
@@ -243,14 +245,23 @@ function handleChatTurnPage(ctx: RouteContext): HandlerOutcome {
   }
   // Its close event is already over: nothing would ever take the page out again.
   if (requestAlreadyClosed(ctx)) return STREAMING;
-  const page: TurnPage = { outer: ctx.res, owner: requestStreamOwner(ctx.req), turns: new Map() };
+  const page: TurnPage = {
+    key,
+    closed: false,
+    outer: ctx.res,
+    owner: requestStreamOwner(ctx.req),
+    turns: new Map(),
+  };
   // Registered before the stream opens: its headers tell the page that turns may be sent.
   pages.set(key, page);
   ctx.res.on("drain", () => {
     for (const { res } of page.turns.values()) res.outerDrained();
   });
   ctx.res.once("close", () => {
-    pages.delete(key);
+    // A buffered turn may outlive this stream. Keep its page reserved for an explicit
+    // Stop from the same renewed owner until the last route settles.
+    page.closed = true;
+    if (page.turns.size === 0) pages.delete(key);
     // A tab that closed ends its turns as a dropped connection does. A browser session that ended
     // only cuts what already streams: a turn whose model call is under way and needs no further one
     // finishes and saves it.
@@ -276,7 +287,8 @@ async function handleLeaveChatTurn(ctx: RouteContext): Promise<RouteResult> {
   if (key === undefined)
     return refusal(400, "BAD_REQUEST", "The Chat turn is not named.", ctx.correlationId);
   const page = ownPage(ctx.req);
-  const turn = typeof page === "string" ? undefined : page.turns.get(key);
+  const turn =
+    typeof page === "string" || isRequestAuthorityEnded(ctx.req) ? undefined : page.turns.get(key);
   turn?.end("reader-left");
   return { status: 200, body: { left: turn !== undefined } };
 }
@@ -343,6 +355,7 @@ export type ChatTurnCarriage =
   | { readonly kind: "carried"; readonly ctx: RouteContext };
 
 function turnRefusal(page: TurnPage, key: string): PageRefusal | undefined {
+  if (page.closed) return "unknown-page";
   if (page.turns.has(key)) return "turn-running";
   return page.turns.size >= CHAT_TURN_PAGE_MAX_TURNS ? "page-full" : undefined;
 }
@@ -398,6 +411,7 @@ function startCarriedTurn(ctx: RouteContext, page: TurnPage, key: string): Route
   page.turns.set(key, { res, end });
   res.once("close", () => {
     page.turns.delete(key);
+    if (page.closed && page.turns.size === 0) pages.delete(page.key);
     // A route may answer before it read the whole body; the short request must still end.
     ctx.req.unpipe(req);
     ctx.req.resume();

@@ -308,6 +308,9 @@ windows.
    has to ask the model is refused, except a grounded one and the description of a Git change. A turn
    answered in one piece whose model call is under way and needs no further call finishes and is
    stored. A reader that leaves one turn says so (`POST /api/desktop/chat/turns/leave`) without touching the others.
+   When a session ends, its closed page accepts only an explicit leave for a surviving buffered
+   turn from the same renewed session identity. It takes no new turns. Its key stays reserved
+   against the existing page limit until the final turn settles (#4947).
    The page closes with its last turn. `CHAT_TURN_PAGE_MAX_TURNS` bounds one page; the stream limits
    of D8 are unchanged.
 

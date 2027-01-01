@@ -2054,9 +2054,10 @@ The line's `status` is the turn's own; the `request` line shows the 202 of the s
 `page-closed` for several turns at the same moment is one lost connection or one ended browser
 session, not several failed turns. A lost connection stops the running turns; an ended browser
 session cuts what already streams, while a turn answered in one piece whose model call was under way
-and needs no further call is still stored. A `status` of 0 means that the turn had no answer head
-yet. A turn that waits for an approval ends its line with its reader and goes on, except a streamed one
-whose browser session ended. A finished turn without this line used a connection of its own.
+and needs no further call is still stored. An explicit Stop that reaches this turn through the
+same renewed browser session ends it as `reader-left`, even after the page closed. A `status` of 0
+means that the turn had no answer head yet. A turn that waits for an approval ends its line with
+its reader and goes on, except a streamed one whose browser session ended. A finished turn without this line used a connection of its own.
 
 `chat.attachments.removed` counts the sealed Chat images (`deletedCount`) the store gave up on its
 own. `reason` is `expired` (their 30 minutes ended, or the record was malformed; found by a timer, by
