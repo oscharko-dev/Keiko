@@ -106,9 +106,9 @@ describe("external quality integration configuration", () => {
       "required ci must run diff-scoped semantic duplication",
     ],
     ["- secret-scan", "required ci must aggregate the secret scan"],
-    ["- semantic-duplication", "required ci must aggregate semantic duplication"],
+    ["- quality", "required ci must aggregate semantic duplication"],
     [
-      "- run: npm run check:external-quality-config",
+      "npm run check:external-quality-config",
       "required ci must execute check:external-quality-config",
     ],
     [
@@ -135,7 +135,7 @@ describe("external quality integration configuration", () => {
     const weakened = sources.ciWorkflow
       .replace("npm run check:external-quality-config", "node --version")
       .replace("      - secret-scan", "")
-      .replace("      - semantic-duplication", "");
+      .replace("      - quality\n", "");
     expect(findings({ ciWorkflow: weakened })).toEqual(
       expect.arrayContaining([
         "required ci must aggregate the secret scan",

@@ -212,7 +212,7 @@ const REQUIRED_CI_COMMANDS = [
   "npm run test:coverage:ui",
   // Browser release proof.
   "npm run test:e2e:smoke",
-  "npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage",
+  "npm run test:e2e:update-ui-1696",
   "npm run test:e2e:editor-debugging-2348",
   // Performance e2e evidence + freshness/budget gate (Step 07, GEN-TEST-E2E-001).
   // #4808: the editor D12 evidence is judged by `check:perf-evidence` (target `all`) after
@@ -236,7 +236,6 @@ const REQUIRED_CI_COMMANDS = [
   "npm run check:activity-log",
   // Editor bundle release evidence (Step 06, RB-3).
   "npm run check:editor-release-evidence",
-  "npm run check:update-ui-evidence",
   // Version-drift governance (Step 06, RB-15).
   "npm run check:version-consistency",
   // Every value derived from the tree is regenerated and must be current (docs/qa/generated-values.md).
@@ -346,7 +345,7 @@ describe("CI test/gate wiring guard", () => {
     );
     const performanceStep = ci.slice(
       ci.indexOf("      - name: Refresh workspace performance evidence"),
-      ci.indexOf("      - name: Build package and UI assets"),
+      ci.indexOf("\n  ui-smoke:\n"),
     );
     expect(performanceStep).toContain("npm run test:e2e:workspace-perf");
     expect(performanceStep).not.toContain("npm run test:e2e:editor-perf");
@@ -677,70 +676,86 @@ describe("CI test/gate wiring guard", () => {
     });
   }
 
-  it("publishes the canonical Editor bundle inventory after the required freshness step fails", () => {
+  it("judges the Editor release evidence and bundle size on every run", () => {
     const job = parse(ci).jobs["build-scan-sbom-smoke"];
-    const gate = job.steps.find((step) => step.id === "editor-release-evidence");
-    const report = job.steps.find((step) => step.id === "editor-release-evidence-artifact");
-    const upload = job.steps.find((step) => step.with?.name?.startsWith("editor-bundle-evidence-"));
-
-    expect(gate).toMatchObject({ run: "npm run check:editor-release-evidence" });
-    expect(gate).not.toHaveProperty("if");
-    expect(gate).not.toHaveProperty("continue-on-error");
     expect(job).not.toHaveProperty("continue-on-error");
-    expect(report?.if).toBe(
-      "${{ failure() && steps.editor-release-evidence.outcome == 'failure' }}",
-    );
-    expect(report?.run).toContain("measureReleaseEvidence(process.cwd())");
-    expect(upload).toMatchObject({
-      if: "${{ failure() && steps.editor-release-evidence-artifact.outcome == 'success' }}",
-      with: { path: "${{ runner.temp }}/1209-bundle-evidence.json" },
-    });
+    for (const command of [
+      "npm run check:editor-release-evidence",
+      "npm run check:editor-bundle-size -- --require-static-export",
+    ]) {
+      const gate = job.steps.find((step) => step.run === command);
+      expect(gate, command).toBeDefined();
+      expect(gate, command).not.toHaveProperty("if");
+    }
   });
 
-  it("retains updater UI evidence after the packaged checks and keeps freshness required", () => {
+  it("runs the browser suites on every engine, without a condition that could drop one", () => {
     const { jobs } = parse(ci);
-    const steps = jobs["build-scan-sbom-smoke"].steps;
-    const packaged = steps.findIndex((step) => step.with?.name === "workspace-sboms-cyclonedx");
-    const verification = steps.findIndex((step) => step.id === "updater-ui-evidence-drift");
-    const capture = steps.findIndex((step) => step.id === "updater-ui-evidence-capture");
-    const upload = steps.findIndex((step) => step.with?.name?.startsWith("updater-ui-evidence-"));
+    for (const engine of ["firefox", "webkit"]) {
+      const job = jobs[`browser-${engine}`];
+      expect(job.if, engine).toBeUndefined();
+      expect(job.strategy.matrix).toEqual({ shard: [1, 2] });
+      const smoke = job.steps.find((step) => step.name === "Browser smoke");
+      expect(smoke.if, engine).toBeUndefined();
+      expect(smoke.run).toBe(`npm run test:e2e:smoke:${engine} -- --shard=\${{ matrix.shard }}/2`);
+    }
+    const chromium = jobs["browser-chromium"];
+    expect(chromium.if).toBeUndefined();
+    for (const suite of [
+      "jira-chat",
+      "update-ui-1696",
+      "editor-run-verification-2215",
+      "editor-debugging-2348",
+      "editor-m11-closeout-2533",
+    ]) {
+      const step = chromium.steps.find((entry) => entry.run === `npm run test:e2e:${suite}`);
+      expect(step, suite).toBeDefined();
+      expect(step.if, suite).toBeUndefined();
+    }
+  });
 
-    expect(packaged).toBeGreaterThan(-1);
-    expect(verification).toBeGreaterThan(packaged);
-    expect(capture).toBeGreaterThan(verification);
-    expect(upload).toBeGreaterThan(capture);
-    // #4810: this is the single freshness gate, on every event; only the capture is PR-only.
-    expect(steps[verification]).not.toHaveProperty("if");
-    expect(steps[verification]).not.toHaveProperty("continue-on-error");
-    expect(steps[capture].if).toContain("github.event_name == 'pull_request'");
-    expect(steps[capture].if).toContain(
-      "steps.updater-ui-evidence-drift.outputs.capture == 'true'",
+  // A step or job that may fail quietly turns its gate into a notice. Only the Sonar early signal,
+  // which SonarCloud judges again, is one.
+  it("lets no job and no gate step fail without failing the run", () => {
+    const soft = Object.entries(parse(ci).jobs).flatMap(([id, job]) => [
+      ...(job["continue-on-error"] === undefined ? [] : [id]),
+      ...(job.steps ?? [])
+        .filter((step) => step["continue-on-error"] !== undefined)
+        .map((step) => `${id} › ${step.name ?? step.uses}`),
+    ]);
+    // The first checkout of the secret scan is retried by the step after it.
+    expect(soft).toEqual([
+      "secret-scan › actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "quality › Build the packages for the local analyzer",
+      "quality › Report Sonar findings on new lines",
+    ]);
+  });
+
+  it("keeps the record and coverage gates as real commands", () => {
+    const { jobs } = parse(ci);
+    const records = (command) =>
+      jobs.quality.steps.find((step) => step.run === command && step.if?.includes("'records'"));
+    expect(records("npm run check:release-impact").if).toBe("matrix.check == 'records'");
+    for (const command of [
+      "npm run check:perf-evidence",
+      "npm run check:perf-evidence:coding-runtime",
+      "npm run check:tool-catalog-performance",
+    ]) {
+      expect(records(command), command).toBeDefined();
+    }
+    const judged = jobs["coverage-sonar"].steps.map((step) => step.run ?? "");
+    expect(judged).toContain('npm run check:coverage:new-code -- --base="$BASE_SHA"');
+    expect(judged).toContain(
+      'node scripts/check-lcov-source-mapping.mjs --base "$BASE_SHA" --head "$HEAD_SHA"',
     );
-    expect(steps[capture].run).toMatch(/^npm run test:e2e:update-ui-1696$/mu);
-    expect(steps[upload]).toMatchObject({
-      if: "${{ !cancelled() && steps.updater-ui-evidence-capture.outcome == 'success' }}",
-      with: {
-        path: "test-results/e2e-evidence/design-system/evidence/3405",
-        "if-no-files-found": "error",
-      },
-    });
-    const fail = steps.findIndex((step) => step.name === "Fail on drifted updater UI evidence");
-    expect(fail).toBeGreaterThan(upload);
-    expect(steps[fail].if).toBe(
-      "${{ !cancelled() && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}",
-    );
-    expect(steps[fail].run).toMatch(/^\s*exit 1$/mu);
-    const freshnessRuns = Object.values(jobs).flatMap((job) =>
-      (job.steps ?? []).filter((step) => step.run?.includes("npm run check:update-ui-evidence")),
-    );
-    expect(freshnessRuns).toEqual([steps[verification]]);
+    expect(judged.some((run) => run.includes("--mergeReports=.vitest-reports-ui"))).toBe(true);
   });
 
   it("keeps the replacement quality gates in required ci", () => {
     const { jobs } = parse(ci);
     expect(jobs.ci.needs).toContain("quality");
     expect(jobs.quality.strategy.matrix.check).toContain("duplication");
-    expect(jobs.quality["continue-on-error"]).toBe("${{ matrix.check == 'advice' }}");
+    expect(jobs.quality["continue-on-error"]).toBeUndefined();
     const gate = jobs.quality.steps.find((step) =>
       step.run?.startsWith("npm run check:semantic-duplication"),
     );
