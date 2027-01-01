@@ -2825,7 +2825,9 @@ describe("ConnectorGraph — drag handle keyboard semantics (GEN-UI-KEYBOARD-004
     await user.tab();
     expect(screen.getByRole("button", { name: "Delete Set Handle" })).toHaveFocus();
     await user.tab();
-    expect(screen.getByRole("button", { name: "More for Set Handle" })).toHaveFocus();
+    const menu = screen.getByRole("button", { name: "More for Set Handle" });
+    expect(menu).toHaveFocus();
+    expect(menu).toHaveAttribute("data-variant", "ghost");
   });
 });
 

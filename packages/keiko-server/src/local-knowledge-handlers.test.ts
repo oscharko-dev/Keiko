@@ -6544,6 +6544,29 @@ describe("local-knowledge large-document health (Issue #1286)", () => {
     },
   );
 
+  it("omits standard-buffer checkpoints from progress and resumable documents", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const seeded = seedStore(tmp);
+    seedLargeDocumentCheckpoint(seeded.store, seeded.capId);
+    const result = seeded.store._internal.db
+      .prepare(
+        "UPDATE extraction_checkpoints SET strategy = 'standard-buffer', phase = 'extracted' WHERE document_id = 'doc-1'",
+      )
+      .run();
+    expect(result.changes).toBe(1);
+    seeded.store.close();
+
+    const response = await handleGetLocalKnowledgeCapsule(
+      { ...baseCtx(tmp, "GET"), params: { capsuleId: "cap-1" } },
+      depsFor(tmp),
+    );
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({
+      largeDocumentHealth: { progress: [], resumableDocuments: [] },
+    });
+  });
+
   it("surfaces resource policy, progress, partial coverage, quality warnings, and resumable docs", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);

@@ -73,6 +73,19 @@ test("primary buttons retain label contrast through light and dark hover transit
   }
 });
 
+test("the row menu trigger stays legible at rest in both themes", () => {
+  const button = read(
+    "../packages/keiko-ui/src/app/components/desktop/widgets/shared/Button.module.css",
+  );
+  assert.match(button, /\.cmpButton_ghost\s*\{[^}]*color: var\(--action-tertiary-text\)/u);
+  assert.match(read("keiko-semantic-tokens.css"), /--action-tertiary-text: var\(--fg-muted\)/u);
+  for (const light of [false, true]) {
+    for (const surface of ["card", "card-2"]) {
+      assert.ok(tokenContrast("fg-muted", surface, light) >= 4.5);
+    }
+  }
+});
+
 test("model cards separate rows while preserving readable notes", () => {
   const css = read(
     "../packages/keiko-ui/src/app/components/desktop/widgets/panels/ModelSettings.module.css",

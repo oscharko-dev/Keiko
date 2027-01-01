@@ -71,11 +71,47 @@ function observeCatalogSync(capsules: Catalog["capsules"]): void {
   for (const pod of capsules) void observePodSync(pod.id, pod.activeSyncJobId);
 }
 
+function stillListed(
+  removed: ReadonlySet<KnowledgeCapsuleId>,
+  capsules: Catalog["capsules"],
+): ReadonlySet<KnowledgeCapsuleId> {
+  if (removed.size === 0) return removed;
+  const present = new Set(capsules.map((pod) => pod.id));
+  return new Set([...removed].filter((id) => present.has(id)));
+}
+
+interface PodCatalog extends Catalog {
+  readonly hideDeleted: (id: KnowledgeCapsuleId) => void;
+  readonly accept: (next: Catalog) => void;
+}
+
+function usePodCatalog(): PodCatalog {
+  // A stale or failed read must not undo a confirmed deletion. Retire the id when a
+  // successful snapshot omits the pod so a later catalog restore can show it again.
+  const [removedIds, setRemovedIds] = useState<ReadonlySet<KnowledgeCapsuleId>>(() => new Set());
+  const [catalog, setCatalog] = useState<Catalog>({ capsules: [], capsuleSets: [] });
+  function hideDeleted(id: KnowledgeCapsuleId): void {
+    setRemovedIds((previous) => new Set(previous).add(id));
+  }
+  const accept = useCallback((next: Catalog): void => {
+    setCatalog(next);
+    setRemovedIds((removed) => stillListed(removed, next.capsules));
+  }, []);
+  const capsules =
+    removedIds.size === 0
+      ? catalog.capsules
+      : catalog.capsules.filter((pod) => !removedIds.has(pod.id));
+  return { ...catalog, capsules, hideDeleted, accept };
+}
+
 function useCapsuleLoader(
   fetchCapsulesImpl: typeof fetchCapsules,
   fetchCapsuleSetsImpl: typeof fetchCapsuleSets,
-): Catalog & Pick<ConnectorGraphState, "loadStatus" | "loadError" | "reload"> {
-  const [catalog, setCatalog] = useState<Catalog>({ capsules: [], capsuleSets: [] });
+): Catalog &
+  Pick<ConnectorGraphState, "loadStatus" | "loadError" | "reload"> & {
+    hideDeleted: (id: KnowledgeCapsuleId) => void;
+  } {
+  const { capsules, capsuleSets, hideDeleted, accept } = usePodCatalog();
   const [loadStatus, setLoadStatus] = useState<LoadStatus>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const active = useRef<AbortController | null>(null);
@@ -93,7 +129,7 @@ function useCapsuleLoader(
         const next = await readCatalog(fetchCapsulesImpl, fetchCapsuleSetsImpl, controller.signal);
         if (controller.signal.aborted) return;
         observeCatalogSync(next.capsules);
-        setCatalog(next);
+        accept(next);
         setLoadStatus("ready");
         // Only a list that was read ends the failure: its notice holds Retry and maybe the focus.
         setLoadError(null);
@@ -106,7 +142,7 @@ function useCapsuleLoader(
         if (active.current === controller) active.current = null;
       }
     },
-    [fetchCapsulesImpl, fetchCapsuleSetsImpl],
+    [fetchCapsulesImpl, fetchCapsuleSetsImpl, accept],
   );
 
   const triggerReload = useCallback((): void => {
@@ -118,11 +154,11 @@ function useCapsuleLoader(
   }, [triggerReload]);
   // Interrupted pods also read "indexing". Keep polling so a Continue action can appear.
   useIndexingRefresh(
-    catalog.capsules.some((capsule) => capsule.lifecycleState === "indexing"),
+    capsules.some((capsule) => capsule.lifecycleState === "indexing"),
     reload,
   );
   useConnectorSyncFocusRefresh(triggerReload);
-  return { ...catalog, loadStatus, loadError, reload: triggerReload };
+  return { capsuleSets, capsules, hideDeleted, loadStatus, loadError, reload: triggerReload };
 }
 
 // The page displays the failure and records it body-free under its correlation id.
@@ -172,6 +208,7 @@ interface CapsuleActionImpls {
 
 function useCapsuleActions(
   reload: () => void,
+  hideDeleted: (id: KnowledgeCapsuleId) => void,
   impls: CapsuleActionImpls,
   onOpenCapsule: ((id: KnowledgeCapsuleId) => void) | undefined,
 ): {
@@ -184,13 +221,9 @@ function useCapsuleActions(
   handleDisconnect: (id: KnowledgeCapsuleId) => void;
   handleDeleteCapsule: (id: KnowledgeCapsuleId) => void;
   handleOpenHealth: (id: KnowledgeCapsuleId) => void;
-  removedIds: ReadonlySet<KnowledgeCapsuleId>;
   continued: ContinuedRuns;
 } {
   const { startIndexingImpl, cancelIndexingImpl, disconnectCapsuleImpl, deleteCapsuleImpl } = impls;
-  // Pods the server confirmed deleted. They leave the list at once instead of standing there,
-  // back at "Ready", until the reload after the delete answers (ids are never reused).
-  const [removedIds, setRemovedIds] = useState<ReadonlySet<KnowledgeCapsuleId>>(() => new Set());
   const [continued, setContinued] = useState<ContinuedRuns>(() => new Map());
   const router = useRouter();
   // The action last asked for on each Pod. A Continue answers only when its run ends.
@@ -276,7 +309,7 @@ function useCapsuleActions(
   function handleDeleteCapsule(id: KnowledgeCapsuleId): void {
     void runAction(id, "delete", async () => {
       const response = await deleteCapsuleImpl(id);
-      setRemovedIds((previous) => new Set(previous).add(id));
+      hideDeleted(id);
       return response;
     });
   }
@@ -298,7 +331,6 @@ function useCapsuleActions(
     handleDisconnect,
     handleDeleteCapsule,
     handleOpenHealth,
-    removedIds,
     continued,
   };
 }
@@ -406,7 +438,7 @@ export function useConnectorGraph(props: ConnectorGraphProps): ConnectorGraphSta
     onOpenCapsule,
   } = props;
 
-  const { capsules, capsuleSets, loadStatus, loadError, reload } = useCapsuleLoader(
+  const { capsules, capsuleSets, loadStatus, loadError, reload, hideDeleted } = useCapsuleLoader(
     fetchCapsulesImpl,
     fetchCapsuleSetsImpl,
   );
@@ -421,9 +453,8 @@ export function useConnectorGraph(props: ConnectorGraphProps): ConnectorGraphSta
     handleDisconnect,
     handleDeleteCapsule,
     handleOpenHealth,
-    removedIds,
     continued,
-  } = useCapsuleActions(reload, capsuleActionImpls(props), onOpenCapsule);
+  } = useCapsuleActions(reload, hideDeleted, capsuleActionImpls(props), onOpenCapsule);
   const { creating, createError, clearCreateError, handleCreateCapsule } = useCapsuleCreate(
     createCapsuleImpl,
     reload,
@@ -436,7 +467,7 @@ export function useConnectorGraph(props: ConnectorGraphProps): ConnectorGraphSta
   } = useCapsuleSetActions(reload, deleteCapsuleSetImpl);
 
   return {
-    capsules: removedIds.size === 0 ? capsules : capsules.filter((c) => !removedIds.has(c.id)),
+    capsules,
     capsuleSets,
     loadStatus,
     loadError,
