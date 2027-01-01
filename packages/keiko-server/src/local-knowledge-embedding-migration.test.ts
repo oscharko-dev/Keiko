@@ -2043,6 +2043,30 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(denied(open)).toBeUndefined();
   });
 
+  it.each([{ vectorDimensions: 7 }, { vectorMetric: "dot" as const }])(
+    "flags a Pod whose published model differs only by %j",
+    async (change) => {
+      const tmp = tempWorkspace();
+      const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
+      const deps = depsFor(tmp, NEW_MODEL);
+      const pods = [{ capsuleId, choice: "reindex" }];
+      await handleStartEmbeddingMigration(
+        ctx("POST", { ...(await confirmedTarget(tmp)), pods }),
+        deps,
+      );
+      await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+      inStore(tmp, (store) => {
+        const id = capsuleId as KnowledgeCapsuleId;
+        const identity = getCapsule(store, id)?.embeddingModelIdentity;
+        if (identity === undefined) throw new TypeError("expected an indexed pod");
+        updateCapsuleEmbeddingModelIdentity(store, id, { ...identity, ...change });
+      });
+      const status = statusOf(await handleGetEmbeddingMigration(ctx("GET"), deps));
+      expect(status.pods[0]?.reindexRequired).toBe(true);
+      expect(status.pods[0]?.onTargetModel).toBeUndefined();
+    },
+  );
+
   it("cancels a migration and drops its shadow work", async () => {
     const tmp = tempWorkspace();
     const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
@@ -2756,7 +2780,7 @@ describe("central embedding-model migration routes (#4821)", () => {
       );
 
       expect(linesFor(sink, "embedding-migration.pod-settled")).toEqual([]);
-      // The confirmed endpoint is no longer configured. Startup must settle with the original parent.
+      // The confirmed model is no longer configured. Startup must settle with the original parent.
       recoverEmbeddingMigrationAtStartup(depsFor(tmp, OLD_MODEL), "corr-boot-lost");
       expect(linesFor(sink, "embedding-migration.pod-settled")).toEqual([
         expect.objectContaining({
@@ -2772,7 +2796,7 @@ describe("central embedding-model migration routes (#4821)", () => {
       const elsewhere = await confirmedTarget(tempWorkspace());
       const sink = capture();
 
-      // The confirmed endpoint is no longer configured. Startup must settle with the original parent.
+      // The confirmed model is no longer configured. Startup must settle with the original parent.
       recoverEmbeddingMigrationAtStartup(depsFor(tmp, OLD_MODEL), "corr-boot-again");
       await handleStartEmbeddingMigration(
         ctx("POST", { ...elsewhere, pods: pods.map(reindex) }, "corr-start-again"),

@@ -90,7 +90,11 @@ describe("repair of the search-model records at store open", () => {
 
     const { store, repairs } = reopen(damaged);
 
-    expect(readActiveCentralEmbedding(store)).toEqual(OTHER_MODEL);
+    expect(readActiveCentralEmbedding(store)).toEqual({
+      ...OTHER_MODEL,
+      vectorDimensions: TARGET.vectorDimensions,
+      vectorMetric: TARGET.vectorMetric,
+    });
     expect(readActiveCentralEmbeddingEpoch(store)).toBeGreaterThan(previousEpoch);
     expect(repairs[0]?.extra).toMatchObject({ outcome: "model-kept" });
   });

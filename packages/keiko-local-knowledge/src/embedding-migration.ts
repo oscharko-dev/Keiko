@@ -33,6 +33,7 @@ import {
   discardMigrationRecord,
   inTransaction,
   mostCommonPodModel,
+  parseModelRef,
   readActiveRecord,
   readMigrationTarget,
   upsertPod,
@@ -96,12 +97,18 @@ export function readActiveCentralEmbedding(
   store: KnowledgeStore,
 ): CentralEmbeddingModelRef | undefined {
   const active = readActiveRecord(store._internal.db);
-  return active === undefined ? undefined : { modelId: active.modelId, provider: active.provider };
+  return active === undefined ? undefined : modelReference(active);
 }
 
 // Advances on publication, even if a later cutover returns to the same model and endpoint.
 export function readActiveCentralEmbeddingEpoch(store: KnowledgeStore): number {
   return readActiveRecord(store._internal.db)?.epoch ?? 0;
+}
+
+function modelReference(model: CentralEmbeddingModelRef): CentralEmbeddingModelRef {
+  const { modelId, provider, vectorDimensions, vectorMetric } = model;
+  if (vectorDimensions === undefined || vectorMetric === undefined) return { modelId, provider };
+  return { modelId, provider, vectorDimensions, vectorMetric };
 }
 
 // A legacy store starts on the model most of its Pods already use. An empty store follows
@@ -114,7 +121,22 @@ function selectActiveModel(
   const podModel = mostCommonPodModel(db);
   const followsConfig = podModel === undefined && readMigrationTarget(db) === undefined;
   const model = followsConfig ? configured : (existing ?? podModel ?? configured);
-  return { modelId: model.modelId, provider: model.provider };
+  if (model.vectorDimensions !== undefined || followsConfig) return modelReference(model);
+  // Before the first verified cutover the configuration can supply only an id and endpoint.
+  // Empty draft Pods have estimated dimensions. Only an indexed Pod can witness the space.
+  return indexedModelReference(db, model);
+}
+
+function indexedModelReference(db: Db, model: CentralEmbeddingModelRef): CentralEmbeddingModelRef {
+  const shape = db
+    .prepare(
+      "SELECT vector_dimensions AS vectorDimensions, vector_metric AS vectorMetric FROM capsules " +
+        "WHERE embedding_model_id = :model AND embedding_model_provider = :provider " +
+        "AND EXISTS (SELECT 1 FROM vectors WHERE capsule_id = capsules.id) " +
+        "GROUP BY vector_dimensions, vector_metric ORDER BY COUNT(*) DESC, MIN(created_at), MIN(id) LIMIT 1",
+    )
+    .get({ model: model.modelId, provider: model.provider });
+  return parseModelRef({ ...modelReference(model), ...shape }) ?? modelReference(model);
 }
 
 /** A question must work even while another connection has the write lock. */
@@ -134,7 +156,14 @@ export function adoptActiveCentralEmbedding(
   const db = store._internal.db;
   const existing = readActiveRecord(db);
   const active = selectActiveModel(db, existing, configured);
-  if (existing === undefined || !sameModelRef(existing, active)) {
+  // A store that has lost its last Pod follows the configured route again. The same
+  // endpoint can now serve a different space. Retire the earlier binding with its epoch.
+  if (
+    existing === undefined ||
+    !sameModelRef(existing, active) ||
+    (existing.vectorDimensions !== undefined && active.vectorDimensions === undefined) ||
+    (existing.vectorMetric !== undefined && active.vectorMetric === undefined)
+  ) {
     const epoch = existing === undefined ? 0 : existing.epoch + 1;
     writeMeta(db, ACTIVE_KEY, { ...active, epoch });
   }
@@ -851,7 +880,10 @@ export function cutOverEmbeddingMigration(store: KnowledgeStore): EmbeddingMigra
       modelId: checked.target.identity.modelId,
       provider: checked.target.identity.provider,
     };
-    writeMeta(db, ACTIVE_KEY, { ...active, epoch: readActiveCentralEmbeddingEpoch(store) + 1 });
+    writeMeta(db, ACTIVE_KEY, {
+      ...modelReference(checked.target.identity),
+      epoch: readActiveCentralEmbeddingEpoch(store) + 1,
+    });
     db.prepare("DELETE FROM schema_meta WHERE key = :k").run({ k: TARGET_KEY });
     db.exec("DELETE FROM embedding_migration_pods");
     db.exec("DELETE FROM vectors_shadow");

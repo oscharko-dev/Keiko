@@ -21,6 +21,8 @@ export type EmbeddingMigrationChoice = "reindex" | "leave";
 export type EmbeddingMigrationPodState = "pending" | "reindexing" | "ready" | "failed";
 
 export interface CentralEmbeddingModelRef {
+  readonly vectorDimensions?: EmbeddingModelIdentity["vectorDimensions"];
+  readonly vectorMetric?: EmbeddingModelIdentity["vectorMetric"];
   readonly modelId: string;
   readonly provider: string;
 }
@@ -92,7 +94,13 @@ export function parseModelRef(
   record: MetaRecord | undefined,
 ): CentralEmbeddingModelRef | undefined {
   if (record === undefined || !isName(record.modelId) || !isName(record.provider)) return undefined;
-  return { modelId: record.modelId, provider: record.provider };
+  if (record.vectorDimensions === undefined && record.vectorMetric === undefined) {
+    return { modelId: record.modelId, provider: record.provider };
+  }
+  const parsed = validateEmbeddingModelIdentity(record);
+  if (!parsed.ok) return undefined;
+  const { modelId, provider, vectorDimensions, vectorMetric } = parsed.value;
+  return { modelId, provider, vectorDimensions, vectorMetric };
 }
 
 // The two parsers decide what a readable record is, for the readers and for the repair alike.

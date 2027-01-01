@@ -4477,6 +4477,18 @@ describe("searchVectorsForScope — one central embedding model (#4821)", () => 
     expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
   });
 
+  it("checks a known embedding space even when a generic provider cannot pin the endpoint", () => {
+    const indexed = { ...CENTRAL, vectorDimensions: 8, vectorMetric: "cosine" as const };
+    const legacy = { ...indexed, provider: "openai" };
+    expect(embeddingIdentityMatchesCentralModel(legacy, indexed)).toBe(true);
+    expect(embeddingIdentityMatchesCentralModel({ ...legacy, vectorDimensions: 9 }, indexed)).toBe(
+      false,
+    );
+    expect(embeddingIdentityMatchesCentralModel({ ...indexed, vectorMetric: "dot" }, indexed)).toBe(
+      false,
+    );
+  });
+
   it("keeps answering from a pod of the central model, and from legacy-labelled pods", async () => {
     const { store } = getFixture();
     await seedPair(store);

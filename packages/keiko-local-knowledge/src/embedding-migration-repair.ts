@@ -93,8 +93,7 @@ function repairActive(db: DatabaseSync, record: MetaRecord | undefined, now: num
   const knownEpochs = [record?.epoch, backup?.epoch].filter(isEpoch);
   const successor = Math.max(...knownEpochs) + 1;
   writeMeta(db, ACTIVE_KEY, {
-    modelId: model.modelId,
-    provider: model.provider,
+    ...model,
     epoch: isEpoch(successor) ? successor : now,
   });
   return { outcome: "model-kept", droppedShadowRowCount: 0 };

@@ -1029,6 +1029,17 @@ function isStarting(dbPath: string): boolean {
   return STARTING.has(dbPath) && !RUNS.has(dbPath);
 }
 
+// Configuration names an endpoint. Only a verified target or a published index knows its space.
+function resolvedTarget(
+  target: CentralEmbeddingModel | undefined,
+  recorded: CentralEmbeddingModel | undefined,
+  active: CentralEmbeddingModel | undefined,
+): CentralEmbeddingModel | undefined {
+  if (target === undefined) return recorded;
+  if (isSameCentralModel(target, recorded)) return recorded;
+  return isSameCentralModel(target, active) ? active : target;
+}
+
 function startingField(starting: boolean): Pick<EmbeddingMigrationStatusResponse, "starting"> {
   return starting ? { starting: true } : {};
 }
@@ -1065,7 +1076,9 @@ export function embeddingMigrationStatus(
     // the active model may lack.
     pods: podStatuses(store, {
       active: activeConfigured ? guard : active,
-      target: running ? (recorded ?? target) : (target ?? recorded),
+      target: running
+        ? (recorded ?? target)
+        : resolvedTarget(target, recorded, activeConfigured ? guard : active),
       running,
       starting,
     }),

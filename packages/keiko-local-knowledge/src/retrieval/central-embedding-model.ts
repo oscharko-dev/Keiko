@@ -19,6 +19,8 @@ import {
 } from "../knowledge-log.js";
 
 export interface CentralEmbeddingModel {
+  readonly vectorDimensions?: EmbeddingModelIdentity["vectorDimensions"];
+  readonly vectorMetric?: EmbeddingModelIdentity["vectorMetric"];
   readonly modelId: string;
   // The non-secret endpoint identity, `openai-compatible:<fingerprint>`, that new indexes store.
   readonly provider: string;
@@ -37,11 +39,17 @@ export function storedEmbeddingProviderMatches(
 }
 
 export function embeddingIdentityMatchesCentralModel(
-  identity: Pick<EmbeddingModelIdentity, "modelId" | "provider">,
+  identity: CentralEmbeddingModel,
   central: CentralEmbeddingModel,
 ): boolean {
   return (
     identity.modelId === central.modelId &&
+    (identity.vectorDimensions === undefined ||
+      central.vectorDimensions === undefined ||
+      identity.vectorDimensions === central.vectorDimensions) &&
+    (identity.vectorMetric === undefined ||
+      central.vectorMetric === undefined ||
+      identity.vectorMetric === central.vectorMetric) &&
     storedEmbeddingProviderMatches(identity.provider, central.provider)
   );
 }

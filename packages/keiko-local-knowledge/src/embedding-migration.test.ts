@@ -266,6 +266,8 @@ describe("central embedding-model migration (#4821)", () => {
       expect(selected).toEqual({
         modelId: DEFAULT_EMBEDDING.modelId,
         provider: DEFAULT_EMBEDDING.provider,
+        vectorDimensions: DEFAULT_EMBEDDING.vectorDimensions,
+        vectorMetric: DEFAULT_EMBEDDING.vectorMetric,
       });
       expect(readActiveCentralEmbedding(store)).toBeUndefined();
       writer._internal.db.exec("ROLLBACK");
@@ -276,6 +278,32 @@ describe("central embedding-model migration (#4821)", () => {
     } finally {
       writer.close();
     }
+  });
+
+  it("uses only indexed Pods to recover a legacy vector space", async () => {
+    const store = await twoPodStore();
+    const db = store._internal.db;
+    const configured = { modelId: DEFAULT_EMBEDDING.modelId, provider: DEFAULT_EMBEDDING.provider };
+    adoptActiveCentralEmbedding(store, configured);
+    db.prepare(
+      "UPDATE schema_meta SET value = json_remove(value, '$.vectorDimensions', '$.vectorMetric') WHERE key = ?",
+    ).run("central_embedding:active");
+    db.prepare("UPDATE capsules SET created_at = 1, vector_dimensions = 8 WHERE id = ?").run(POD_A);
+    db.prepare("UPDATE capsules SET created_at = 2, vector_dimensions = 5 WHERE id = ?").run(POD_B);
+    createCapsule(
+      store,
+      sampleCapsuleInput({
+        id: "draft-shape" as KnowledgeCapsuleId,
+        embeddingModelIdentity: { ...DEFAULT_EMBEDDING, vectorDimensions: 11 },
+        modelUsePolicy: standardPodModelUsePolicy(),
+      }),
+    );
+    expect(resolveActiveCentralEmbedding(store, configured)).toMatchObject({
+      vectorDimensions: 8,
+      vectorMetric: DEFAULT_EMBEDDING.vectorMetric,
+    });
+    db.exec("DELETE FROM vectors");
+    expect(resolveActiveCentralEmbedding(store, configured)).toEqual(configured);
   });
 
   it("breaks a model popularity tie with the earliest pod", async () => {
@@ -289,18 +317,27 @@ describe("central embedding-model migration (#4821)", () => {
     expect(resolveActiveCentralEmbedding(store, configured)).toEqual({
       modelId: "z-earlier",
       provider: DEFAULT_EMBEDDING.provider,
+      vectorDimensions: DEFAULT_EMBEDDING.vectorDimensions,
+      vectorMetric: DEFAULT_EMBEDDING.vectorMetric,
     });
     db.prepare("UPDATE capsules SET created_at = 30 WHERE id = ?").run(POD_B);
     expect(adoptActiveCentralEmbedding(store, configured)).toEqual({
       modelId: DEFAULT_EMBEDDING.modelId,
       provider: DEFAULT_EMBEDDING.provider,
+      vectorDimensions: DEFAULT_EMBEDDING.vectorDimensions,
+      vectorMetric: DEFAULT_EMBEDDING.vectorMetric,
     });
   });
 
   it("adopts the model the existing pods use, never a newly configured one, and keeps it", async () => {
     const store = await twoPodStore();
     expect(readActiveCentralEmbedding(store)).toBeUndefined();
-    const podModel = { modelId: DEFAULT_EMBEDDING.modelId, provider: DEFAULT_EMBEDDING.provider };
+    const podModel = {
+      modelId: DEFAULT_EMBEDDING.modelId,
+      provider: DEFAULT_EMBEDDING.provider,
+      vectorDimensions: DEFAULT_EMBEDDING.vectorDimensions,
+      vectorMetric: DEFAULT_EMBEDDING.vectorMetric,
+    };
     expect(adoptActiveCentralEmbedding(store, { modelId: "m-new", provider: "p-new" })).toEqual(
       podModel,
     );
@@ -1041,6 +1078,24 @@ describe("central embedding-model migration (#4821)", () => {
 
   // CodeRabbit on #4888: a change whose pods were all deleted and whose run was interrupted before
   // its cutover kept its target with nothing left to start or stop.
+  it("clears the old shape on empty-store adoption at the same endpoint", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "leave" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+    expect(cutOverEmbeddingMigration(store).ok).toBe(true);
+    deleteCapsule(store, POD_A);
+    deleteCapsule(store, POD_B);
+    const route = { modelId: TARGET.modelId, provider: TARGET.provider };
+    const published = readActiveCentralEmbeddingEpoch(store);
+    expect(adoptActiveCentralEmbedding(store, route)).toEqual(route);
+    expect(readActiveCentralEmbedding(store)).toEqual(route);
+    expect(readActiveCentralEmbeddingEpoch(store)).toBe(published + 1);
+    expect(adoptActiveCentralEmbedding(store, route)).toEqual(route);
+    expect(readActiveCentralEmbeddingEpoch(store)).toBe(published + 1);
+  });
+
   it("detects an interrupted change that has no pod left, which a cutover completes", async () => {
     const store = await twoPodStore();
     startEmbeddingMigration(store, TARGET, []);
@@ -1054,6 +1109,8 @@ describe("central embedding-model migration (#4821)", () => {
     expect(readActiveCentralEmbedding(store)).toEqual({
       modelId: TARGET.modelId,
       provider: TARGET.provider,
+      vectorDimensions: TARGET.vectorDimensions,
+      vectorMetric: TARGET.vectorMetric,
     });
   });
 

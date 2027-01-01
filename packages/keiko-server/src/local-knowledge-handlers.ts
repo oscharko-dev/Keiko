@@ -1789,7 +1789,12 @@ export function activeCentralEmbeddingModel(
 ): CentralEmbeddingModel | undefined {
   const provider = activeCentralEmbeddingProvider(config, store, management);
   if (provider === undefined) return undefined;
-  return { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
+  const configured = { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
+  const recorded = resolveActiveCentralEmbedding(store, configured);
+  if (recorded.modelId !== provider.modelId) return configured;
+  return storedProviderMatchesConfiguredProvider(recorded.provider, provider)
+    ? { ...recorded, ...configured }
+    : configured;
 }
 
 /** For a run that writes a pod: which model the pod is asked with at the moment of a question. */
