@@ -9,42 +9,42 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### New
 
-- Portable updates: Administrators can now point update checks and downloads to an HTTPS release mirror. #4880
+- Updates and installation: Administrators can now point update checks and downloads to an HTTPS release mirror. #4880
 
 ### Improved
 
-- Updates and installation: Keiko now checks for updates once a day while it stays open and shows a new version without a reload. A notice you dismissed for a version stays dismissed in your other windows. #5012
-- Desktop: Symbols in icon-only buttons, such as the X that removes a selected skill, are now centred. #5012
-- Desktop: Large dialogs keep a wider margin to the edges of the screen. #5012
-- Coding Workbench: While no task runs, the line saying that no run is active is no longer shown above the input. Screen readers still announce it. #5012
-- Coding Workbench: Permission notes and instructions now call Keiko by its name instead of “the agent”, in English and German. #5012
-- Coding Workbench: The dependency message now explains that on macOS, outside Docker or Podman, existing dependencies are kept and some projects are skipped. #4885
 - Chat: A selected skill uses the free space under the input for its name and shows the full name when you point at it. #5012
 - Chat: The Skills window offers one New skill action, with drafting beside it. #5012
 - Chat: A question you stopped can be put back into the empty input with Retry in composer, so you can review it before sending. #5012
 - Chat: Before you regenerate an answer to a question with images, Keiko says that it needs the original images. #5012
 - Chat: While a message still waits for a connection to Keiko, a short notice says so. #5012
-- Knowledge Pods: With a model that takes little text at once, more of your documents fit into a question again. #4931
 - Chat: The notice that asks you to activate a model is shorter. #5012
-- Knowledge Pods: The dialog for a new Pod has a shorter title, field label and button. #5012
-- Desktop: The connector menu follows your text size setting. #5012
+- Coding Workbench: While no task runs, the line saying that no run is active is no longer shown above the input. Screen readers still announce it. #5012
+- Coding Workbench: Permission notes and instructions now call Keiko by its name instead of “the agent”, in English and German. #5012
+- Coding Workbench: The dependency message now explains that on macOS, outside Docker or Podman, existing dependencies are kept and some projects are skipped. #4885
 - Jira: The dialog that connects Jira now has a button named Connect. #5012
+- Knowledge Pods: With a model that takes little text at once, more of your documents fit into a question again. #4931
+- Knowledge Pods: The dialog for a new Pod has a shorter title, field label and button. #5012
+- Updates and installation: Keiko now checks for updates once a day while it stays open and shows a new version without a reload. A notice you dismissed for a version stays dismissed in your other windows. #5012
+- Desktop: Symbols in icon-only buttons, such as the X that removes a selected skill, are now centred. #5012
+- Desktop: Large dialogs keep a wider margin to the edges of the screen. #5012
+- Desktop: The connector menu follows your text size setting. #5012
 
 ### Fixed
 
-- Coding Workbench: A scheduled continuation that did its work is no longer reported as failed, also after Keiko restarted. #5012
 - Chat: When Keiko stops unexpectedly in the middle of a reply, the part you already saw is kept and marked as unfinished. #5012
 - Chat: A reply without tool steps that is being written when your browser session ends, after twelve hours or a long sleep of the computer, is now finished and saved in the chat. You see it after reconnecting. #5012
 - Chat: When the clock of your computer is set back during a reply, the text you already saw is kept while you reconnect. #5012
-- Editor: When your editor preferences file is cut short, Keiko keeps the damaged file, tells you where, and opens the Editor settings from the notice so you can save again. #5012
 - Chat: A spoken message is no longer lost when its model is no longer set up; Keiko keeps it until a model is available. #5012
 - Chat: A file that could not be uploaded is now reported as an error with the step to retry, apart from hints about files that cannot be used. #5012
-- Coding Workbench on Windows: Project checks now read the approved scripts from the same private copy in which they run. #4842
+- Coding Workbench: A scheduled continuation that did its work is no longer reported as failed, also after Keiko restarted. #5012
+- Coding Workbench: On Windows, project checks now read the approved scripts from the same private copy in which they run. #4842
+- Editor: When your editor preferences file is cut short, Keiko keeps the damaged file, tells you where, and opens the Editor settings from the notice so you can save again. #5012
+- Jira: A requirement label that applies to a whole document is kept when another part of it carries a numbered label. #5012
 - Knowledge Pods: A first reading that was interrupted stays pending, so the next refresh processes the document again. #4842
 - Knowledge Pods: After an interrupted long reading, Keiko continues from the position that matches the work it had saved. #4885
 - Knowledge Pods: A reading whose stored table text is missing now fails visibly instead of looking like a document without passages. #5036
-- Jira: A requirement label that applies to a whole document is kept when another part of it carries a numbered label. #5012
-- Linux: Stopping a project check while its protected environment is still starting also ends the waiting helper process. #4947
+- Project checks: On Linux, stopping a check while its protected environment is still starting also ends the waiting helper process. #4947
 
 ## 1.16.0
 
