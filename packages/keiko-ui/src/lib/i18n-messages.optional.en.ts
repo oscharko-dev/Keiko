@@ -5887,7 +5887,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.setupHint.choose-model.bodyWithPath":
     "Keiko needs a model from your gateway before you can chat. Add one in Settings > Models.",
   "chat.setupHint.activate-model.title": "Activate a model to start chatting",
-  "chat.setupHint.activate-model.body": "Your models are set up. Activate one, then you can chat.",
+  "chat.setupHint.activate-model.body": "Your models are set up.",
   "chat.setupHint.action.choose-model": "Set up a model",
   "chat.setupHint.action.activate-model": "Activate a model",
   "chat.loadingGateway": "Connecting to your gateway...",
