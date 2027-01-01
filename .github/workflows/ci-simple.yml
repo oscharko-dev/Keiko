@@ -4,7 +4,7 @@ name: CI comparison
 on:
   # Comparison run on one branch only. Remove before this workflow goes anywhere else.
   push:
-    branches: [claude/project-thread-b2dcan]
+    branches: [claude/none]
   workflow_dispatch:
   workflow_call:
     inputs:

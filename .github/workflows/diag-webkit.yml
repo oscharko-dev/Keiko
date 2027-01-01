@@ -1,0 +1,27 @@
+name: Diagnosis WebKit palette
+on:
+  push:
+    branches: [claude/project-thread-b2dcan]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/setup-sandbox-isolation
+      - run: npm run build:packages && npm run build:ui
+      - run: node scripts/install-playwright.mjs webkit
+      - run: npx playwright test --config tests/e2e/config/playwright.config.ts --project=webkit diag-4876 --repeat-each=150 --trace off
