@@ -56,6 +56,9 @@ export class CommandDeniedError extends ToolError {
   }
 }
 
+// The executable is on no search path: refused like any command, and told apart from a policy denial.
+export class ExecutableNotFoundError extends CommandDeniedError {}
+
 // The command exceeded its wall-time budget and was terminated.
 export class CommandTimeoutError extends ToolError {
   readonly code = TOOL_CODES.COMMAND_TIMEOUT;

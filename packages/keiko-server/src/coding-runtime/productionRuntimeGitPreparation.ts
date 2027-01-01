@@ -9,6 +9,7 @@ import {
 } from "../gitDelivery/verifiedRepositoryIdentity.js";
 import {
   GitLazyFetchGuardUnsupportedError,
+  ExecutableNotFoundError,
   GitProbeFailedError,
   GitWorktreeReadError,
   type NodeGitWorktreeReaderDeps,
@@ -241,6 +242,8 @@ function gitCallFailure(error: unknown): GitCallFailure | undefined {
   }
   if (error instanceof GitLazyFetchGuardUnsupportedError)
     return { gitProbe: "version", gitFailure: "version-unsupported" };
+  if (error instanceof ExecutableNotFoundError)
+    return { gitProbe: "read", gitFailure: "not-started", systemErrorCode: "ENOENT" };
   return unstartedRead(error);
 }
 

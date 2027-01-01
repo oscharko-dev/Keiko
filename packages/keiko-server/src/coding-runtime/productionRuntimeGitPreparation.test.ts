@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
@@ -296,6 +296,18 @@ describe("repository identity before runtime confirmation", () => {
         gitFailure: "not-started",
         systemErrorCode: "EPERM",
       },
+    });
+  });
+
+  it("names a Git that is not installed the same way", async () => {
+    const input = request();
+    vi.stubEnv("PATH", join(tmpdir(), "no-programs-here"));
+    const refusal = await preparation.prepare(input).catch((error: unknown) => error);
+    vi.unstubAllEnvs();
+    expect(refusedLaunch(refusal).failureCode).toBe("git-unavailable");
+    expect(events.at(-1)).toMatchObject({
+      op: "git.runtime-identity",
+      extra: { gitProbe: "read", gitFailure: "not-started", systemErrorCode: "ENOENT" },
     });
   });
 

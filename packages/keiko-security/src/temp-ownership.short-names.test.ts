@@ -16,13 +16,20 @@ vi.mock("./windows-owner-private.js", () => ({
 
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof import("node:fs")>();
+  // Both names reach the same folder: the short one, and the mounted volume's own path.
   const long = (value: unknown): unknown =>
-    typeof value === "string" ? value.replaceAll(SHORT, LONG) : value;
+    typeof value === "string"
+      ? value.replaceAll(SHORT, LONG).replace("elsewhere-volume", `${LONG}/mounted-volume`)
+      : value;
   const spelled =
     <T>(call: (...args: never[]) => T) =>
     (...args: unknown[]): T =>
       call(...(args.map(long) as never[]));
-  const native = (path: string): string => real.realpathSync.native(long(path) as string);
+  // A volume mounted into a folder looks like a plain folder to lstat; only its real path shows it.
+  const native = (path: string): string =>
+    real.realpathSync
+      .native(long(path) as string)
+      .replace(`${LONG}/mounted-volume`, "elsewhere-volume");
   return {
     ...real,
     lstatSync: spelled(real.lstatSync),
@@ -86,4 +93,12 @@ it("still refuses a scratch folder that leads somewhere else", () => {
   expect(() => {
     temp.makeGitSocketDirectory(join(shortTemp, "keiko-git-linked"));
   }).toThrow();
+});
+
+it("still refuses a temporary folder below a volume mounted into a folder", () => {
+  fs.mkdirSync(join(root, LONG, "mounted-volume", "Temp"), { recursive: true });
+  vi.stubEnv("TMPDIR", join(root, LONG, "mounted-volume", "Temp"));
+  vi.stubEnv("TEMP", join(root, LONG, "mounted-volume", "Temp"));
+  temp.startTempRecovery(profile);
+  expect(() => temp.makeTempDirectory("keiko-git-", tmpdir())).toThrow();
 });

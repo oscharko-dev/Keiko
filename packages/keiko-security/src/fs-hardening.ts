@@ -187,12 +187,21 @@ export function assertSafeArtifactAncestors(path: string, artifactClass: SafeArt
 }
 
 /**
- * Whether the last step of a path leads somewhere else than its name says. Windows writes one
- * folder in more than one way (8.3 names such as RUNNER~1, letter case), and another spelling is
- * no redirection, so the parent is resolved first. This judges the last step only: the caller
- * refuses linked ancestors with `assertSafeArtifactAncestors`.
+ * Whether a path leads somewhere else than it says. Windows writes one folder in more than one way
+ * (8.3 names such as RUNNER~1, letter case), and another spelling is no redirection. So every folder
+ * has to stay inside the real path of its parent, which also shows a volume mounted into a folder,
+ * and the last step has to keep its name. Linked ancestors are refused with
+ * `assertSafeArtifactAncestors`.
  */
 export function isRedirectedEntry(path: string): boolean {
+  const [top, ...steps] = directoryChain(resolve(path));
+  if (top === undefined) return false;
+  let parent = realpathSync.native(top);
+  for (const step of steps) {
+    const real = realpathSync.native(step);
+    if (relative(dirname(real), parent) !== "") return true;
+    parent = real;
+  }
   const named = join(realpathSync.native(dirname(path)), basename(path));
   return relative(realpathSync.native(path), named) !== "";
 }
