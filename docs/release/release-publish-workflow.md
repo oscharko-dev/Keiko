@@ -1428,6 +1428,8 @@ receipt, immutable registry integrity, exact tag, commit, deployment, active pub
 attempt and private draft. The standing observer reads Actions evidence. A separate job
 uses `contents: write` to read draft coordinates because drafts require push access. It
 runs one fixed metadata query without checkout, downloaded code or a write request.
+Only the final publishing step may observe assets arriving in that same draft. The observer
+receives their count, and the publisher still verifies every asset before publication.
 The publisher already holds the portable signing key. No extra secret is needed.
 
 The waiting period ends one hour after signing. The two build observers read

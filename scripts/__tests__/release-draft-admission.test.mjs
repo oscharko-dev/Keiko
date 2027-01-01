@@ -135,6 +135,8 @@ describe("one signed waiting period", () => {
       ).toBe(3);
     }
     expect(guard.steps[0].run).toContain("target_commitish");
+    expect(guard.steps[0].run).toContain("assetCount:(.assets | length)");
+    expect(guard.steps[0].run).not.toContain(".assets == []");
     expect(observer.jobs.alignment.permissions.contents).toBe("read");
   });
   it("only observes the same draft from the isolated job", () => {
@@ -144,13 +146,28 @@ describe("one signed waiting period", () => {
       target_commitish: commit,
       draft: true,
       prerelease: false,
-      assets: [],
+      assetCount: 0,
     };
     expect(releaseAlignmentExitCode(observe({ snapshot: JSON.stringify([draft]) }))).toBe(3);
     expect(releaseAlignmentExitCode(observe({ snapshot: "[]" }))).toBe(1);
     expect(
       releaseAlignmentExitCode(observe({ snapshot: JSON.stringify([{ ...draft, id: 401 }]) })),
     ).toBe(1);
+  });
+  it("observes an upload only in the final publishing step, with the original deadline", () => {
+    const uploading = { ...stage, name: "Publish only the verified complete portable release" };
+    const publishing = { steps: [job.steps[0], uploading] };
+    const draft = { assets: [{ name: "partial" }] };
+    const result = observe({ job: publishing, draft });
+    expect(releaseAlignmentExitCode(result)).toBe(3);
+    expect(result.pendingUntil).toBe(observe().pendingUntil);
+    const snapshot = JSON.stringify([
+      { id: 204, tag_name: tag, target_commitish: commit, draft: true, prerelease: false, assetCount: 1 },
+    ]);
+    expect(releaseAlignmentExitCode(observe({ job: publishing, snapshot }))).toBe(3);
+    expect(releaseAlignmentExitCode(observe({ snapshot }))).toBe(1);
+    expect(releaseAlignmentExitCode(observe({ job: publishing, draft: { assets: null } }))).toBe(1);
+    expect(releaseAlignmentExitCode(observe({ job: publishing, draft, now: new Date(now.valueOf() + PORTABLE_WAIT_MS) }))).toBe(1);
   });
   it("reserves recovery for the protected run and refuses that purpose in the monitor", () => {
     const recovery = signedHandoff(claim, pem, trust, now, true);
