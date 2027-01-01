@@ -50,6 +50,7 @@ import {
   type EmbeddingMigrationPodRequest,
   type EmbeddingMigrationPodStatus,
   type EmbeddingMigrationRun,
+  type EmbeddingMigrationModel,
   type EmbeddingMigrationStartRequest,
   type EmbeddingMigrationStatusResponse,
   type KnowledgeCapsuleId,
@@ -426,13 +427,31 @@ function embeddingMigrationRunning(dbPath: string): boolean {
 }
 
 // The change the person sees: the one starting or running here, else the one whose record is open.
+function describeModel(model: CentralEmbeddingModel): EmbeddingMigrationModel {
+  const { modelId, vectorDimensions, vectorMetric } = model;
+  return {
+    modelId,
+    ...(model.provider.startsWith("openai-compatible:") ? { provider: "openai-compatible" } : {}),
+    ...(vectorDimensions === undefined ? {} : { vectorDimensions }),
+    ...(vectorMetric === undefined ? {} : { vectorMetric }),
+  };
+}
+
 function currentRun(store: KnowledgeStore, dbPath: string): EmbeddingMigrationRun | undefined {
   const live = STARTING.get(dbPath) ?? RUNS.get(dbPath);
-  if (live !== undefined) return { id: live.id, target: live.target };
   const record = readEmbeddingMigrationTarget(store);
-  return record === undefined
-    ? undefined
-    : { id: record.runId, target: { modelId: record.identity.modelId } };
+  if (live !== undefined && live.id !== record?.runId) {
+    return { id: live.id, target: live.target, state: "starting" };
+  }
+  if (record === undefined) return undefined;
+  return {
+    id: record.runId,
+    target: describeModel(record.identity),
+    startedAt: record.startedAt,
+    state:
+      live === undefined ? (record.runState === "failed" ? "failed" : "interrupted") : "running",
+    ...(record.lastError === undefined ? {} : { lastError: podErrorKind(record.lastError) }),
+  };
 }
 
 // Whether a new start can continue the open change: the configured model is still the recorded one on
@@ -904,7 +923,9 @@ function migrationFields(
 ): Partial<EmbeddingMigrationPodStatus> {
   if (pod === undefined) return {};
   const embeddedCount =
-    pod.state === "reindexing" ? (shadow.get(String(pod.capsuleId)) ?? 0) : pod.embeddedCount;
+    pod.choice === "reindex" && (pod.state === "reindexing" || pod.state === "ready")
+      ? (shadow.get(String(pod.capsuleId)) ?? 0)
+      : pod.embeddedCount;
   const waiting = running && pod.choice === "reindex" && isPodBeingIndexed(pod.capsuleId);
   return {
     choice: pod.choice,
@@ -928,7 +949,7 @@ function podStatuses(
   const migration = new Map(recorded.map((pod) => [String(pod.capsuleId), pod]));
   const chunks = countsByPod(store, "chunks");
   const documents = countsByPod(store, "documents");
-  const shadow = recorded.some((pod) => pod.state === "reindexing")
+  const shadow = recorded.some((pod) => pod.choice === "reindex")
     ? countsByPod(store, "vectors_shadow")
     : new Map<string, number>();
   return listCapsules(store).map((capsule) => {
@@ -1007,9 +1028,15 @@ function settleRunlessMigration(
 
 function targetField(
   target: CentralEmbeddingModel | undefined,
+  verified: CentralEmbeddingModel | undefined,
 ): Pick<EmbeddingMigrationStatusResponse, "target"> {
   if (target === undefined) return {};
-  return { target: { modelId: target.modelId, revision: targetRevision(target) } };
+  // The confirmation belongs to the configured endpoint even when a legacy model ref matches by id.
+  const source =
+    verified?.modelId === target.modelId && verified.provider === target.provider
+      ? verified
+      : target;
+  return { target: { ...describeModel(source), revision: targetRevision(target) } };
 }
 
 function changeNeeded(
@@ -1046,6 +1073,30 @@ function startingField(starting: boolean): Pick<EmbeddingMigrationStatusResponse
 
 // The active model is reported as the store recorded it, even when it is no longer configured: a
 // replaced model must still show as active, so the migration away from it is offered (#4821).
+function migrationTotals(
+  pods: readonly EmbeddingMigrationPodStatus[],
+): NonNullable<EmbeddingMigrationStatusResponse["totals"]> {
+  const chosen = pods.filter((pod) => pod.choice === "reindex");
+  return {
+    podCount: pods.length,
+    readyPodCount: chosen.filter((pod) => pod.state === "ready").length,
+    failedPodCount: chosen.filter((pod) => pod.state === "failed").length,
+    documentCount: chosen.reduce((total, pod) => total + pod.documentCount, 0),
+    chunkCount: chosen.reduce((total, pod) => total + pod.chunkCount, 0),
+    embeddedCount: chosen.reduce((total, pod) => total + (pod.embeddedCount ?? 0), 0),
+  };
+}
+
+function readyForCutover(pod: EmbeddingMigrationPodStatus): boolean {
+  if (pod.choice === "leave") return true;
+  return (
+    pod.choice === "reindex" &&
+    pod.state === "ready" &&
+    pod.embeddedCount === pod.chunkCount &&
+    pod.waitingForProcessing !== true
+  );
+}
+
 export function embeddingMigrationStatus(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
@@ -1063,25 +1114,33 @@ export function embeddingMigrationStatus(
   const run = currentRun(store, dbPath);
   const recorded = recordedTarget(store, dbPath);
   const starting = isStarting(dbPath);
+  // Pods are compared with the model that answers, which also names the endpoint an old record of
+  // the active model may lack.
+  const pods = podStatuses(store, {
+    active: activeConfigured ? guard : active,
+    target: running
+      ? (recorded ?? target)
+      : resolvedTarget(target, recorded, activeConfigured ? guard : active),
+    running,
+    starting,
+  });
   return {
-    ...(active === undefined ? {} : { active: { modelId: active.modelId } }),
+    ...(active === undefined ? {} : { active: describeModel(active) }),
     activeConfigured,
-    ...targetField(target),
+    ...targetField(target, recorded ?? guard),
     needed: changeNeeded(target, active),
     running,
     ...startingField(starting),
     ...(run === undefined ? {} : { run }),
     ...keepsWorkField(target, recorded),
-    // Pods are compared with the model that answers, which also names the endpoint an old record of
-    // the active model may lack.
-    pods: podStatuses(store, {
-      active: activeConfigured ? guard : active,
-      target: running
-        ? (recorded ?? target)
-        : resolvedTarget(target, recorded, activeConfigured ? guard : active),
-      running,
-      starting,
-    }),
+    pods,
+    totals: migrationTotals(pods),
+    canCutOver:
+      run !== undefined &&
+      !starting &&
+      run.state !== "failed" &&
+      isSameCentralModel(recorded, target) &&
+      pods.every(readyForCutover),
   };
 }
 

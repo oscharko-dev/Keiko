@@ -595,6 +595,12 @@ An ended run, missing choices, an older record without a confirmed start
 or a changed embedding space requires a new confirmation. If every Pod was deleted before the
 interruption, startup completes the switch once. Reading the panel leaves the record alone.
 
+The status reports the recorded start time in Unix milliseconds, the run state and the last closed
+error category while the change remains open. Model details include the adapter family and known
+dimensions and metric. The run names its own verified target. Counts cover all Pods, with work and
+document totals restricted to the Pods chosen for processing. The cutover flag previews readiness
+at the time of the read. The publication transaction checks each Pod and the shadow vectors again.
+
 The start is bound to the model the dialog showed: the status names the target with a revision over
 the model and its connection, and a start whose revision no longer matches is refused, so the dialog
 asks again. Stored text goes only to the endpoint
