@@ -2261,6 +2261,7 @@
     "keiko-server/coding-runtime/supervisorRefusal",
     "keiko-server/coding-runtime/unguardedRunChoice",
     "keiko-server/coding-runtime/verificationApprovalPreview",
+    "keiko-server/coding-runtime/windowsBootEvent",
     "keiko-server/coding-runtime/windowsForeignProcessEvidence",
     "keiko-server/coding-runtime/windowsHelperAvailability",
     "keiko-server/coding-runtime/windowsHelperCopyCustody",
