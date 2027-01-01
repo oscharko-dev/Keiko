@@ -1,6 +1,5 @@
 // The job classification and the actions form one decision table. The workflow
 // still owns event eligibility, runner labels and its executable matrix.
-import { knownCorrectionInputs } from "./ci-correction.mjs";
 const columns = "A Q S P U C B W M T N".split(" ");
 const labels = [
   "Change",
@@ -81,12 +80,6 @@ function productKind(active) {
   if (active.every((path) => /^packages\/keiko-[a-z0-9-]+\/src\//u.test(path)))
     return "One product package";
   return "Full";
-}
-
-// Keep the measurement owners defined by the signed correction proposal.
-// They decide which earlier results still apply, including on an opted-in suite.
-export function reviewedCorrection(paths) {
-  return !paths.some((path) => SELECTOR.test(path)) && knownCorrectionInputs(paths);
 }
 
 export function changeKind(paths) {
@@ -346,6 +339,64 @@ const workflows = {
     ui: "U",
     "ui-journeys": "U",
     "sbom-provenance": "T",
+  },
+  "ci-simple": {
+    "secret-scan": "A",
+    quality: {
+      core: "Q",
+      "lint-1": "Q",
+      "lint-2": "Q",
+      duplication: "Q",
+      rules: "Q",
+      advice: "Q",
+      records: "Q",
+    },
+    coverage: {
+      "packages-1": "P",
+      "packages-2": "P",
+      "packages-3": "P",
+      "packages-4": "P",
+      "packages-5": "P",
+      "packages-6": "P",
+      "packages-7": "P",
+      "packages-8": "P",
+      "packages-9": "P",
+      "packages-10": "P",
+      "packages-11": "P",
+      "packages-12": "P",
+      "packages-13": "P",
+      "packages-14": "P",
+      "scripts-1": "S",
+      "scripts-2": "S",
+      "scripts-3": "S",
+      "ui-1": "U",
+      "ui-2": "U",
+    },
+    "coverage-sonar": "C",
+    mac: {
+      "mac-arm64-smoke": "M",
+      "mac-arm64-secure-read": "M",
+    },
+    "portable-secure-read": {
+      "linux-x64": "W",
+      "windows-x64": "W",
+    },
+    "cross-platform-smoke": {
+      full: "W",
+      install: "W",
+      "install-optional": "W",
+    },
+    browsers: {
+      "firefox-1": "U",
+      "firefox-2": "U",
+      "webkit-1": "U",
+      "webkit-2": "U",
+      "chromium-1": "U",
+    },
+    "build-scan-sbom-smoke": "B",
+    ui: "U",
+    "sbom-provenance": "T",
+    ci: "A",
   },
   "code-task-real-binary": { "milestone-1-real-binary": "N" },
   codeql: { Analyze: { actions: "H", "javascript-typescript": "H" } },

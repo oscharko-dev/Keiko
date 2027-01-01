@@ -18,7 +18,6 @@ export function requireObservation(
   counts: { tags: number; versions: number; writes: number },
   attempts: number,
 ): void;
-export function requireLegs(jobs: readonly object[], runId: number, skipped: boolean): void;
 export function assertDesktopPlatformEvidence(capture: object): string;
 export function rejectDesktopPlatformMutations(capture: object): Promise<void>;
 export function desktopPlatformEvidence(options: { evidence?: string }): Promise<{

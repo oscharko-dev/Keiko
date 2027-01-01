@@ -6,20 +6,17 @@ import { digest, directory, json, requireProof, single } from "../workbench/evid
 import { advance } from "./advance.mjs";
 import { partial } from "./archives.mjs";
 import { coordinates } from "./capture.mjs";
-import { integration } from "./integration.mjs";
 import { registry } from "./registry.mjs";
 import { releaseTree } from "./release-tree.mjs";
 
 export { requireActionCounts, requireActionTiming, requireAdvanceConcurrency } from "./advance.mjs";
 export { requireAttemptMix } from "./archives.mjs";
-export { requireLegs } from "./integration.mjs";
 export { requireObservation } from "./registry.mjs";
 
 const CASES = new Map([
   ["LAB-0128", advance],
   ["LAB-0129", partial],
   ["LAB-0130", registry],
-  ["LAB-0131", integration],
   ["LAB-0132", releaseTree],
 ]);
 
