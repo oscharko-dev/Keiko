@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "842f3181d68066a037d47bdbf4cc2dc30871afeb1e1c35162759dd91056bad1c"
+    "catalogDigest": "a83e0ad003b6e800010ba50ba615c98fce98aa6154f3d29f836d1379339c2fe5"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 936,
-    "proofCount": 970,
-    "resolvedProofCount": 970,
+    "operationCount": 937,
+    "proofCount": 971,
+    "resolvedProofCount": 971,
     "failureClassCount": 471,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -428,6 +428,7 @@
         "http.gateway.fetch.completed",
         "http.gateway.fetch.failed",
         "http.gateway.fetch.started",
+        "http.gateway.proxy-tunnel.resent",
         "http.gateway.tls.ca-bundle-fallback",
         "http.gateway.tls.trust-failed",
         "speech.stt.language.normalized",
@@ -3469,6 +3470,9 @@
     ],
     "http.gateway.fetch.started.emitted-line": [
       "packages/keiko-model-gateway/src/http.logging.test.ts"
+    ],
+    "http.gateway.proxy-tunnel.resent.emitted-line": [
+      "packages/keiko-model-gateway/src/http.test.ts"
     ],
     "http.gateway.tls.ca-bundle-fallback.emitted-line": [
       "packages/keiko-model-gateway/src/http.test.ts"

@@ -107,6 +107,24 @@ const HTTP_GATEWAY_TLS_CA_FALLBACK_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const HTTP_GATEWAY_PROXY_TUNNEL_RESENT_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "http.gateway.proxy-tunnel.resent",
+  category: "http",
+  owner: "keiko-model-gateway",
+  emitter: "http.logProxyTunnelResent",
+  fields: {
+    endpointClass: HTTP_ENDPOINT_CLASS_FIELD,
+  },
+  causal: "none",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["gateway-egress"],
+  proofIds: ["http.gateway.proxy-tunnel.resent.emitted-line"],
+  releaseImpact: "patch",
+});
+
 const HTTP_GATEWAY_EGRESS_PLANNED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -1667,6 +1685,39 @@ async function fetchHttpViaProxy(
   });
 }
 
+// A reused tunnel the other side has closed fails like this before any answer arrives. The close
+// can be on its way while the tunnel still looks usable, so no check beforehand excludes it.
+const CLOSED_TUNNEL_CODES: ReadonlySet<unknown> = new Set(["ECONNRESET", "EPIPE", "ECONNABORTED"]);
+const closedBeforeAnswer = new WeakSet<Error>();
+
+function rejectTunnelFailure(error: unknown, reject: (failure: Error) => void): void {
+  const failure = mapProxyError(error);
+  if (isRecord(error) && CLOSED_TUNNEL_CODES.has(error.code)) {
+    closedBeforeAnswer.add(failure);
+  }
+  reject(failure);
+}
+
+// Only a read may be sent again: the other side may already have acted on anything else.
+function mayResendRead(init: PreparedRequestInit, error: unknown): boolean {
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") return false;
+  if (init.signal?.aborted === true) return false;
+  return error instanceof Error && closedBeforeAnswer.has(error);
+}
+
+function logProxyTunnelResent(log: ModelGatewayLogSink, target: URL): void {
+  const endpointClass = logEndpointClass(target.href);
+  const correlationId = logCorrelationId(log);
+  log.write(
+    activityLogEvent(
+      HTTP_GATEWAY_PROXY_TUNNEL_RESENT_OPERATION,
+      { level: "warn", ...(correlationId === undefined ? {} : { correlationId }) },
+      endpointClass === undefined ? {} : { endpointClass },
+    ),
+  );
+}
+
 function httpsTunnelResponse(
   target: URL,
   init: PreparedRequestInit,
@@ -1706,7 +1757,7 @@ function httpsTunnelResponse(
     );
     req.on("error", (error) => {
       socket.destroy();
-      reject(mapProxyError(error));
+      rejectTunnelFailure(error, reject);
     });
     endNodeRequest(req, init, wire, reject, (headers) => {
       prepareTunnelHeaders(headers, target);
@@ -1738,29 +1789,42 @@ async function fetchHttpsViaProxy(
   ca: TunnelCa,
   responseLimit: ResponseByteLimit,
   pinnedAddress: LookupAddress | undefined,
+  log: ModelGatewayLogSink,
+  singleAttempt: boolean,
 ): Promise<Response> {
   const staticBody = init.prepareBody === undefined ? await bodyToWire(init.body) : undefined;
   const originalHeaders =
     init.prepareHeaders === undefined ? dispatchHeaderRecord(init) : undefined;
   const tunnelKey = httpsProxyTunnelKey(target, proxy, ca.target, pinnedAddress);
+  const freshTunnel = (): Promise<tls.TLSSocket> =>
+    createTlsTunnel(target, proxy, ca, init.signal ?? undefined, pinnedAddress);
+  const send = async (socket: tls.TLSSocket): Promise<Response> => {
+    try {
+      init.signal?.throwIfAborted();
+      const wire =
+        init.prepareBody === undefined
+          ? staticTunnelWire(init, target, originalHeaders, staticBody)
+          : { headers: {}, body: undefined };
+      socket.setKeepAlive(true);
+      return await httpsTunnelResponse(target, init, socket, wire, tunnelKey, responseLimit);
+    } catch (error) {
+      socket.destroy();
+      throw error;
+    }
+  };
   // The key now carries this call's pinning posture (see httpsProxyTunnelKey above), so an idle
   // pooled entry is only ever a cache hit here when it was established under the IDENTICAL
   // posture -- unpinned reusing unpinned, or pinned reusing the same vetted address -- never a
   // pinned call silently inheriting an unpinned tunnel's unvetted peer, or the reverse (#3156).
-  const socket =
-    takeIdleHttpsProxyTunnel(tunnelKey) ??
-    (await createTlsTunnel(target, proxy, ca, init.signal ?? undefined, pinnedAddress));
+  // A single attempt has no second one to fall back on, so it never meets a tunnel that has aged.
+  const pooled = singleAttempt ? undefined : takeIdleHttpsProxyTunnel(tunnelKey);
+  if (pooled === undefined) return send(await freshTunnel());
   try {
-    init.signal?.throwIfAborted();
-    const wire =
-      init.prepareBody === undefined
-        ? staticTunnelWire(init, target, originalHeaders, staticBody)
-        : { headers: {}, body: undefined };
-    socket.setKeepAlive(true);
-    return await httpsTunnelResponse(target, init, socket, wire, tunnelKey, responseLimit);
+    return await send(pooled);
   } catch (error) {
-    socket.destroy();
-    throw error;
+    if (!mayResendRead(init, error)) throw error;
+    logProxyTunnelResent(log, target);
+    return send(await freshTunnel());
   }
 }
 
@@ -1771,11 +1835,13 @@ function fetchViaProxy(
   egress: OutboundHttpEgressConfig | undefined,
   responseLimit: ResponseByteLimit,
   pinnedAddress: LookupAddress | undefined,
+  log: ModelGatewayLogSink,
+  singleAttempt: boolean,
 ): Promise<Response> {
   const proxyCa = gatewayTrustedCaCertificates(egress?.caBundlePath);
   const ca = { proxy: proxyCa, target: targetCaCertificates(target, egress) };
   return target.protocol === "https:"
-    ? fetchHttpsViaProxy(target, init, proxy, ca, responseLimit, pinnedAddress)
+    ? fetchHttpsViaProxy(target, init, proxy, ca, responseLimit, pinnedAddress, log, singleAttempt)
     : fetchHttpViaProxy(target, init, proxy, proxyCa, responseLimit, pinnedAddress);
 }
 
@@ -2213,6 +2279,8 @@ async function performGatewayFetch(
       egress,
       responseLimit,
       dns.proxyPinnedAddress,
+      log,
+      singleAttempt,
     );
   }
   return fetchDirectWithCaFallback(url, init, {

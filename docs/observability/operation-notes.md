@@ -3801,3 +3801,10 @@ has a hole.
 (`config`, `version` or `read`), `gitFailure` (`not-started`, `exit-nonzero`, `unreadable`, or
 `version-unsupported` for a Git too old for a partial clone) and, when the operating system or Git
 gave one, `systemErrorCode` or `exitCode`. No path, output or URL is recorded.
+
+### A read sent again after a closed proxy tunnel
+
+Keiko keeps a proxy tunnel for the next request. A proxy may close it while that request is being
+written. `http.gateway.proxy-tunnel.resent` says that a read (`GET` or `HEAD`) met such a tunnel
+before any answer and was sent once more on a new one; `endpointClass` names the kind of target. A
+request that may change something is never sent again: it fails and the person decides.
