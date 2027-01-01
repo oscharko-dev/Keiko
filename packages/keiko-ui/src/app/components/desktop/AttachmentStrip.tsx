@@ -42,6 +42,7 @@ import type {
   SentDocumentDisclosure,
 } from "./hooks/useChatSession";
 import type { ModelCapability } from "@/lib/types";
+import { COMPOSER_ICON_CLASS } from "./composer/composerClasses";
 
 // PascalCase alias so the JSX tag itself signals "component", not member access (S6770).
 const PlusIcon = Icons.plus;
@@ -295,7 +296,7 @@ export function AttachButton({ model, onFiles }: AttachButtonProps): ReactNode {
       {plus === undefined ? (
         <button
           type="button"
-          className="cmp-icon cmp-tip-start"
+          className={`${COMPOSER_ICON_CLASS} cmp-tip-start`}
           aria-label={t("attachment.attachFile")}
           data-tip={t("attachment.attachFile")}
           onClick={picker.open}

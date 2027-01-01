@@ -29,6 +29,7 @@ import type {
   DictationErrorReason,
   DictationPhase,
 } from "./hooks/useDictation";
+import { COMPOSER_ICON_CLASS } from "./composer/composerClasses";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const MicIcon = Icons.mic;
@@ -118,7 +119,7 @@ export function VoiceDictationButton({
     <button
       type="button"
       ref={buttonRef}
-      className="cmp-icon cmp-voice ui-tip"
+      className={`${COMPOSER_ICON_CLASS} cmp-voice ui-tip`}
       data-recording={live ? "true" : "false"}
       data-tip={label}
       aria-label={label}

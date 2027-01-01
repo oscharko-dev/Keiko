@@ -51,6 +51,12 @@ import {
 } from "../../composer/ComposerBar";
 import { COMPOSER_ICON_WIDTH } from "../../composer/composerBarPlan";
 import { FileReferenceChips, FileReferencePopover } from "./CodingWorkbenchFileReferences";
+import {
+  COMPOSER_ACTIONS_CLASS,
+  COMPOSER_ICON_CLASS,
+  COMPOSER_MODEL_GROUP_CLASS,
+  COMPOSER_SELECT_CLASS,
+} from "../../composer/composerClasses";
 import composerParts from "../../composer/composerParts.module.css";
 import { SkillMentionPopover, SlashCommandPopover } from "./CodingWorkbenchComposerMenu";
 import { useComposerMentions, type ComposerMentions } from "./useComposerMentions";
@@ -113,7 +119,8 @@ import { useComposerMenuPress } from "./useComposerMenuPress";
 import { ComposerDraftNote, type ComposerDraftLine } from "./CodingWorkbenchDraftLine";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
-const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
+const MODE_CHIP_SELECT_CLASS = `${COMPOSER_SELECT_CLASS} ${composerParts.cmpModeChipSelect ?? ""}`;
+const MODEL_CHIP_SELECT_CLASS = `${COMPOSER_SELECT_CLASS} ${composerParts.cmpModelChipSelect ?? ""}`;
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const AUTHORITY_MARKS = {
@@ -1296,7 +1303,7 @@ function ComposerFooter({
         controller={controller.dictation}
         visible={controller.dictationVisible}
       />
-      <div className="cmp-bar-main">
+      <div className={COMPOSER_ACTIONS_CLASS}>
         <DictationControl controller={controller} />
         <ComposerControls input={input} controller={controller} t={t} />
       </div>
@@ -1385,7 +1392,7 @@ function ComposerConfigurationControls({
   // `SourceControl` component below stays defined so re-enabling it is a one-line change once
   // that decision lands (add `<SourceControl input={input} t={t} />` back into this row).
   return (
-    <div className="cmp-bar-model" {...menuPress}>
+    <div className={COMPOSER_MODEL_GROUP_CLASS} {...menuPress}>
       {leading}
       <CodingModelControl input={input} t={t} />
       <ModelSpeedGauge />
@@ -1680,7 +1687,8 @@ function ModeControl({ input, t }: ControlProps): ReactNode {
       data-testid="coding-workbench-mode"
     >
       <KeikoSelect
-        triggerClassName="cmp-model-select"
+        triggerClassName={MODE_CHIP_SELECT_CLASS}
+        showChevron={!chip.stacked}
         value={input.agent}
         triggerLabel={chip.text}
         ariaLabel={name}
@@ -1719,7 +1727,7 @@ function ComposerControls({ input, controller, t }: ComposerViewProps): ReactNod
     input.runState === "stopping"
   ) {
     return (
-      <div className="cmp-bar-main">
+      <div className={COMPOSER_ACTIONS_CLASS}>
         <StopControl input={input} t={t} />
       </div>
     );
@@ -1730,7 +1738,7 @@ function ComposerControls({ input, controller, t }: ComposerViewProps): ReactNod
 function StopControl({ input, t }: Pick<ComposerViewProps, "input" | "t">): ReactNode {
   return (
     <button
-      className={`cmp-icon ui-tip ${composerParts.cmpComposerStop ?? ""} ${styles.cmpRunStop}`}
+      className={`${COMPOSER_ICON_CLASS} ui-tip ${composerParts.cmpComposerStop ?? ""} ${styles.cmpRunStop}`}
       type="button"
       data-tip={t("codingWorkbench.controls.stop")}
       aria-label={t("codingWorkbench.controls.stop")}
@@ -1764,7 +1772,7 @@ function QueueControl({ input, controller, t }: ComposerViewProps): ReactNode {
   if (reduced) return null;
   return (
     <button
-      className="cmp-icon ui-tip"
+      className={`${COMPOSER_ICON_CLASS} ui-tip`}
       type="button"
       data-tip={t("codingWorkbench.composer.queue.help")}
       aria-label={label}
@@ -1831,7 +1839,7 @@ function PauseControl({
   if (reduced) return null;
   return (
     <button
-      className="cmp-icon ui-tip"
+      className={`${COMPOSER_ICON_CLASS} ui-tip`}
       type="button"
       data-tip={label}
       aria-label={label}
@@ -1858,7 +1866,7 @@ function RunningControl({ input, controller, t }: ComposerViewProps): ReactNode 
     </button>
   );
   return (
-    <div className="cmp-bar-main">
+    <div className={COMPOSER_ACTIONS_CLASS}>
       <PauseControl
         label={t("codingWorkbench.composer.pause")}
         icon={<PauseIcon size={16} />}
@@ -1880,7 +1888,7 @@ function PausedControls({ input, controller, t }: ComposerViewProps): ReactNode 
   // exit (run 16, 2026-09-10: a follow-up sent into such a pause was refused by the runtime).
   const sendBlocked = controller.submitBlocked || !input.canResume;
   return (
-    <div className="cmp-bar-main">
+    <div className={COMPOSER_ACTIONS_CLASS}>
       <PauseControl
         label={t("codingWorkbench.composer.resume")}
         icon={<FwdIcon size={16} />}

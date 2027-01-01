@@ -221,6 +221,7 @@ function chipTrigger(
   name: string,
 ): {
   readonly triggerClassName: string | undefined;
+  readonly triggerPartClassNames: KeikoSelectProps["triggerPartClassNames"];
   readonly triggerTitle: string;
   readonly menuPlacement: "up";
   readonly showMenuHeader: false;
@@ -229,6 +230,10 @@ function chipTrigger(
     menuPlacement: "up",
     showMenuHeader: false,
     triggerClassName: placement === "setup" ? styles.cmpSetupSelectorTrigger : "cmp-model-select",
+    triggerPartClassNames: {
+      copy: styles.cmpPlaceChipCopy ?? "",
+      caret: styles.cmpPlaceChipCaret ?? "",
+    },
     triggerTitle: name,
   };
 }

@@ -3036,8 +3036,8 @@ fieldset.questionOptions {
 /* Narrow: the location says itself with its icon, and the names get the room of the carets. Both
    keep their whole text in the tooltip and the accessible name. */
 @container (max-width: 520px) {
-  [data-place-open] .cmpRepositorySelectorChip :global(.ksel-trigger-caret),
-  [data-place-open] .cmpRepositorySelectorChip[data-chip="location"] :global(.ksel-trigger-copy) {
+  [data-place-open] .cmpRepositorySelectorChip .cmpPlaceChipCaret,
+  [data-place-open] .cmpRepositorySelectorChip[data-chip="location"] .cmpPlaceChipCopy {
     display: none;
   }
 

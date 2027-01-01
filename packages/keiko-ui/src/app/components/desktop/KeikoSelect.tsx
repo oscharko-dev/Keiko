@@ -83,6 +83,8 @@ export interface KeikoSelectProps {
   /** A polite line in the open menu that says what is being awaited. */
   readonly menuStatus?: string | undefined;
   readonly placeholder?: string | undefined;
+  /** A surface's own classes on the trigger's words and its caret, for its rules in a tight row. */
+  readonly triggerPartClassNames?: { readonly copy: string; readonly caret: string } | undefined;
   /** What the trigger reads in place of the chosen option's label. */
   readonly triggerLabel?: ReactNode;
   readonly ariaLabel?: string | undefined;
@@ -375,6 +377,11 @@ function optionAvailability(
   };
 }
 
+function optionClass(active: boolean, marked: boolean): string {
+  const own = active ? "ksel-option ksel-option-active" : "ksel-option";
+  return marked ? `${own} ${styles.cmpPairedOption ?? ""}` : own;
+}
+
 function OverflowOptionButton({
   active,
   held,
@@ -451,7 +458,7 @@ function OverflowOptionButton({
       aria-label={optionAccessibleName(option)}
       aria-selected={selected}
       aria-keyshortcuts={removable ? "Delete" : undefined}
-      className={`ksel-option${active ? " ksel-option-active" : ""}`}
+      className={optionClass(active, marked)}
       {...optionAvailability(held, removable, option.disabled)}
       onBlur={clearTooltip}
       onClick={() => onCommit(option)}
@@ -534,7 +541,10 @@ function KeikoSelectMenuSection({
       aria-labelledby={sectionLabelId}
     >
       {section.label !== undefined ? (
-        <div className="ksel-section-label" id={sectionLabelId}>
+        <div
+          className={`ksel-section-label${marked ? ` ${styles.cmpPairedLabel ?? ""}` : ""}`}
+          id={sectionLabelId}
+        >
           {section.label}
         </div>
       ) : null}
@@ -759,12 +769,18 @@ function KeikoSelectMenu(props: KeikoSelectMenuProps): ReactNode {
   );
 }
 
+function partClass(own: string, added: string | undefined): string {
+  return added === undefined ? own : `${own} ${added}`;
+}
+
 function SelectTriggerCopy({
+  parts,
   label,
   selected,
   placeholder,
   showDescription,
 }: {
+  readonly parts: KeikoSelectProps["triggerPartClassNames"];
   readonly label: ReactNode;
   readonly selected: KeikoSelectOption | undefined;
   readonly placeholder: string;
@@ -773,7 +789,7 @@ function SelectTriggerCopy({
   const visibleLabel = label ?? selected?.label ?? placeholder;
   const visibleDescription = showDescription ? (selected?.description ?? null) : null;
   return (
-    <span className="ksel-trigger-copy">
+    <span className={partClass("ksel-trigger-copy", parts?.copy)}>
       <span className="ksel-trigger-label">{visibleLabel}</span>
       {visibleDescription !== null ? (
         <span className="ksel-trigger-desc">{visibleDescription}</span>
@@ -782,11 +798,20 @@ function SelectTriggerCopy({
   );
 }
 
-function SelectChevron({ open }: { readonly open: boolean }): ReactNode {
+function SelectChevron({
+  parts,
+  open,
+}: {
+  readonly parts: KeikoSelectProps["triggerPartClassNames"];
+  readonly open: boolean;
+}): ReactNode {
   return (
     <span
       aria-hidden="true"
-      className={`ksel-trigger-caret${open ? " ksel-trigger-caret-open" : ""}`}
+      className={partClass(
+        `ksel-trigger-caret${open ? " ksel-trigger-caret-open" : ""}`,
+        parts?.caret,
+      )}
     >
       <svg fill="none" height="12" viewBox="0 0 12 12" width="12">
         <path
@@ -857,12 +882,15 @@ function SelectTrigger(props: SelectTriggerProps): ReactNode {
         <span className="ksel-trigger-leading">{options.leadingVisual}</span>
       ) : null}
       <SelectTriggerCopy
+        parts={options.triggerPartClassNames}
         label={options.triggerLabel}
         selected={props.selectedOption}
         placeholder={props.resolvedPlaceholder}
         showDescription={options.showTriggerDescription !== false}
       />
-      {options.showChevron !== false ? <SelectChevron open={open} /> : null}
+      {options.showChevron !== false ? (
+        <SelectChevron parts={options.triggerPartClassNames} open={open} />
+      ) : null}
     </button>
   );
 }

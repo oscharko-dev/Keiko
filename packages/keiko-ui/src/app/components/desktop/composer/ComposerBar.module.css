@@ -10,29 +10,29 @@
   justify-content: flex-start;
 }
 
-.cmpBar.cmpBar :global(:is(.cmp-bar-model, .cmp-bar-main)) {
+.cmpBar.cmpBar :is(.cmpModelGroup, .cmpActions) {
   flex-wrap: nowrap;
   gap: 6px;
 }
 
-.cmpBar.cmpBar :global(.cmp-bar-model) {
+.cmpBar.cmpBar .cmpModelGroup {
   flex: 0 1 auto;
 }
 
-.cmpBar.cmpBar :global(.cmp-bar-main) {
+.cmpBar.cmpBar .cmpActions {
   flex: none;
 }
 
-.cmpBar.cmpBar :global(:is(.cmp-icon, .cmp-model-select)) {
+.cmpBar.cmpBar :is(.cmpIcon, .cmpSelect) {
   color: var(--text-primary);
 }
 
-.cmpBar.cmpBar :global(.cmp-model-select) {
+.cmpBar.cmpBar .cmpSelect {
   gap: var(--space-4);
 }
 
 /* An icon keeps its square; a chip with a name gives the room. */
-.cmpBar.cmpBar :global(.cmp-icon) {
+.cmpBar.cmpBar .cmpIcon {
   flex: none;
 }
 

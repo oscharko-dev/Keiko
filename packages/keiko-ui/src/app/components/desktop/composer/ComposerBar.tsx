@@ -28,6 +28,7 @@ import {
   planComposerBar,
   type ComposerControlId,
 } from "./composerBarPlan";
+import { COMPOSER_ICON_CLASS } from "./composerClasses";
 import styles from "./ComposerBar.module.css";
 
 const PlusIcon = Icons.plus;
@@ -338,7 +339,7 @@ function ComposerPlusMenu({
       <button
         type="button"
         ref={plus}
-        className="cmp-icon ui-tip cmp-tip-start"
+        className={`${COMPOSER_ICON_CLASS} ui-tip cmp-tip-start`}
         aria-label={label}
         aria-controls={disclosure.open ? id : undefined}
         aria-expanded={disclosure.open}

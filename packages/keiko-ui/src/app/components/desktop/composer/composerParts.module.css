@@ -195,7 +195,7 @@ div:has(> .cmpComposerInputStack) {
 }
 
 /* The shared trigger is `width: 100%`, a cyclic percentage inside a chip sized by its content. */
-.cmpModeChip.cmpModeChip > :global(.cmp-model-select) {
+.cmpModeChip.cmpModeChip > .cmpModeChipSelect {
   width: auto;
   max-width: none;
 }
@@ -206,15 +206,11 @@ div:has(> .cmpComposerInputStack) {
   min-width: 0;
 }
 
-.cmpModeChip.cmpModeChip[data-stacked] > :global(.cmp-model-select) {
+.cmpModeChip.cmpModeChip[data-stacked] > .cmpModeChipSelect {
   max-width: 100%;
   block-size: var(--control-height);
   gap: var(--space-2);
   padding: 0 var(--space-4);
-}
-
-.cmpModeChip.cmpModeChip[data-stacked] :global(.ksel-trigger-caret) {
-  display: none;
 }
 
 .cmpModeLines {
@@ -230,7 +226,7 @@ div:has(> .cmpComposerInputStack) {
 }
 
 /* Planning is recognisable without its colour too: the chip always reads "Plan". */
-.cmpModeChip.cmpModeChip[data-agent]:not([data-agent="build"]) :global(.cmp-model-select) {
+.cmpModeChip.cmpModeChip[data-agent]:not([data-agent="build"]) .cmpModeChipSelect {
   border-color: var(--accent);
   color: var(--accent-on-tint);
 }

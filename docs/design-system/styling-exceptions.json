@@ -327,15 +327,7 @@
     },
     {
       "source": "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.module.css",
-      "globalSelectors": [
-        ".cmp-model-select",
-        ".sm-h",
-        ".sm-inline-code",
-        ".sm-p",
-        ".sm-root",
-        ".win-body",
-        ".window"
-      ],
+      "globalSelectors": [".sm-h", ".sm-inline-code", ".sm-p", ".sm-root", ".win-body", ".window"],
       "unprefixedLocalClasses": [
         "activityBadge",
         "activityStatus",

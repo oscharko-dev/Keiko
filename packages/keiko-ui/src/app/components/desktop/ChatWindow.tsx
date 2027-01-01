@@ -122,6 +122,11 @@ import {
   type ChatMarkdownSkill,
 } from "./hooks/useChatMarkdownSkill";
 import { MarkdownSkillControl, MarkdownSkillNotice } from "./skills/MarkdownSkillControl";
+import {
+  COMPOSER_ACTIONS_CLASS,
+  COMPOSER_MODEL_GROUP_CLASS,
+  COMPOSER_SELECT_CLASS,
+} from "./composer/composerClasses";
 import composerParts from "./composer/composerParts.module.css";
 import { ContextStatusPanel } from "./ContextStatusPanel";
 import { Icons } from "./Icons";
@@ -320,7 +325,7 @@ import { latestRegenerableAssistantId } from "./chat-regenerate-eligibility";
 import { useMemoryAllowed } from "./hooks/useMemoryAllowed";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
-const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
+const MODEL_CHIP_SELECT_CLASS = `${COMPOSER_SELECT_CLASS} ${composerParts.cmpModelChipSelect ?? ""}`;
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const ChevronIcon = Icons.chevron;
@@ -2664,7 +2669,7 @@ function ComposerContextControls({
   const { modelName, modelTip } = composerModelNaming(status, selectedModel, t);
 
   return (
-    <div className="cmp-bar-model">
+    <div className={COMPOSER_MODEL_GROUP_CLASS}>
       <AttachButton model={selectedModelCapability} onFiles={onAttachFiles} />
       {inMenu ? null : (
         <div
@@ -3091,7 +3096,7 @@ function ChatComposerBar({
         onAttachFiles={onAttachFiles}
       />
       <VoiceDictationWaveform controller={dictation} visible={voiceDictationVisible} />
-      <div className="cmp-bar-main">
+      <div className={COMPOSER_ACTIONS_CLASS}>
         {/* Issue #495 — capability-gated dictation. Rendered only when the deployment advertises
             speech-to-text and the browser can capture audio; a no-voice deployment shows no mic at
             all so the composer stays clean and fully text-capable (AC1). The button is STT dictation
