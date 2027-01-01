@@ -2,26 +2,26 @@
   "releaseEvidenceVersion": 1,
   "staticExport": {
     "root": "dist/ui/static",
-    "fileCount": 464
+    "fileCount": 459
   },
   "b1": {
-    "firstLoadScriptCount": 21,
+    "firstLoadScriptCount": 12,
     "monacoMarkersInFirstLoad": 0,
     "ok": true
   },
   "b2": {
     "budgetBytes": 2621440,
-    "shipsTotalBytes": 1065322,
-    "loadedTotalBytes": 1065322,
+    "shipsTotalBytes": 1068435,
+    "loadedTotalBytes": 1068435,
     "ok": true,
     "shipsOk": true,
     "loadedOk": true
   },
   "b3": {
     "budgetBytes": 768000,
-    "largestWorkerBytes": 118301,
+    "largestWorkerBytes": 118985,
     "largestWorkerLabel": "editor",
-    "largestLoadedWorkerBytes": 118301,
+    "largestLoadedWorkerBytes": 118985,
     "largestLoadedWorkerLabel": "editor",
     "ok": true,
     "shipsOk": true,
@@ -30,12 +30,12 @@
   "workers": [
     {
       "label": "editor",
-      "gzipBytes": 118301,
+      "gzipBytes": 118985,
       "path": "dist/ui/static/_next/static/chunks/1nbqtqnpyiorh.js"
     },
     {
       "label": "editor",
-      "gzipBytes": 152,
+      "gzipBytes": 151,
       "path": "dist/ui/static/_next/static/media/editor.worker.1duyl2hr9iop5.js"
     },
     {
@@ -48,26 +48,26 @@
   "editorRuntimeChunkCount": 5,
   "editorRuntimeChunks": [
     {
-      "path": "dist/ui/static/_next/static/chunks/3vb3039rl-brq.js",
-      "gzipBytes": 655226,
-      "rawBytes": 2639662,
+      "path": "dist/ui/static/_next/static/chunks/3o9zfmrx-cpx0.js",
+      "gzipBytes": 656782,
+      "rawBytes": 2639739,
       "workerLabel": null
     },
     {
-      "path": "dist/ui/static/_next/static/chunks/0ztfcis7q2r97.js",
-      "gzipBytes": 291520,
-      "rawBytes": 1232119,
+      "path": "dist/ui/static/_next/static/chunks/1viazwrvmxs_3.js",
+      "gzipBytes": 292394,
+      "rawBytes": 1232189,
       "workerLabel": null
     },
     {
       "path": "dist/ui/static/_next/static/chunks/1nbqtqnpyiorh.js",
-      "gzipBytes": 118301,
+      "gzipBytes": 118985,
       "rawBytes": 405448,
       "workerLabel": "editor"
     },
     {
       "path": "dist/ui/static/_next/static/media/editor.worker.1duyl2hr9iop5.js",
-      "gzipBytes": 152,
+      "gzipBytes": 151,
       "rawBytes": 240,
       "workerLabel": "editor"
     },
@@ -78,5 +78,5 @@
       "workerLabel": "editor"
     }
   ],
-  "measurementSha256": "b6c1056448c3d829a30d0d5a511513e6fd79b2556c4ce4033f35d2928193be1d"
+  "measurementSha256": "573e661a55181a7c810ee078534f158da0134a55032e1dc9f1552bfa820981f3"
 }
