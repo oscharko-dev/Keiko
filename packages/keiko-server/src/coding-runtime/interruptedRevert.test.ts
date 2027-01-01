@@ -658,6 +658,16 @@ describe("finishing", () => {
     await expect(records.state("../escape")).resolves.toBeUndefined();
   });
 
+  it("answers and says so when the folder of the records cannot be read", async () => {
+    const log = createBufferedServerLogSink();
+    const state = join(folder("blocked"), "state");
+    writeFileSync(state, "a file where the folder belongs");
+    await expect(
+      createOpenRevertRecords(state, log, noRoot).finish(RUN_ID, "undo"),
+    ).resolves.toEqual({ ok: false, reason: "nothing-to-undo" });
+    expect(log.events).toMatchObject([{ extra: { runId: RUN_ID, step: "read" } }]);
+  });
+
   it("waits for no other revert of the folder", async () => {
     const made = await project();
     const release = beginNativeRunRevert({ workspaceRoot: made.root });

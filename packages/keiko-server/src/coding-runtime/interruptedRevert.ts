@@ -482,10 +482,13 @@ function endSettledRecord(context: RecordContext, record: OpenRevertRecord): voi
  * A start that finds every file written ends what a crash left, or the next edit would turn it into
  * an unfinished undo. While an undo of the folder runs, its owner holds the gate and ends its record.
  */
-async function endLeftoverRecord(context: RecordContext, record: OpenRevertRecord): Promise<void> {
-  const release = beginNativeRunRevert(record);
+async function endLeftoverRecord(context: RecordContext, seen: OpenRevertRecord): Promise<void> {
+  const release = beginNativeRunRevert(seen);
   if (release === undefined) return;
   try {
+    // Read again behind the gate: an undo that just ended took its record along or left another.
+    const record = readRecord(context, seen.runId);
+    if (record === undefined || record === "damaged") return;
     if (isSettled(record, await compareFiles(context, record))) endSettledRecord(context, record);
   } finally {
     release();
@@ -530,15 +533,28 @@ async function interruptedState(
   }
 }
 
+async function recordToFinish(
+  context: RecordContext,
+  runId: string,
+  correlationId: string | undefined,
+): Promise<OpenRevertRecord | undefined> {
+  try {
+    const record = await settledRecord(context, runId, correlationId);
+    return record === "damaged" ? undefined : record;
+  } catch (error) {
+    recordInterruptedRevertFailure(context.activityLog, runId, "read", error, correlationId);
+    return undefined;
+  }
+}
+
 async function finishInterrupted(
   context: RecordContext,
   runId: string,
   action: CodingWorkbenchRuntimeRevertAction,
   correlationId?: string,
 ): Promise<CodingRuntimeRevertResult> {
-  const record = await settledRecord(context, runId, correlationId);
-  if (record === "damaged" || record?.action !== action)
-    return { ok: false, reason: "nothing-to-undo" };
+  const record = await recordToFinish(context, runId, correlationId);
+  if (record?.action !== action) return { ok: false, reason: "nothing-to-undo" };
   const release = beginNativeRunRevert(record);
   if (release === undefined) return { ok: false, reason: "workspace-changed" };
   try {
