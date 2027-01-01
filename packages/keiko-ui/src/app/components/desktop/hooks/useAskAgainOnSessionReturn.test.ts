@@ -28,6 +28,24 @@ describe("useAskAgainOnSessionReturn", () => {
     expect(askAgain).toHaveBeenCalledTimes(1);
   });
 
+  it("requires a session strictly newer than the refusal, even within one clock tick", () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+    try {
+      const askAgain = vi.fn();
+      const { result } = renderHook(() => useAskAgainOnSessionReturn(askAgain));
+      act(() => notifyCodingAppSessionActive());
+      act(() => result.current(refused));
+      act(() => notifyCodingAppSessionActive());
+      expect(askAgain).not.toHaveBeenCalled();
+
+      clock.mockReturnValue(101);
+      act(() => notifyCodingAppSessionActive());
+      expect(askAgain).toHaveBeenCalledOnce();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("does not ask again for a reported loss, only for a session", () => {
     const askAgain = vi.fn();
     const { result } = renderHook(() => useAskAgainOnSessionReturn(askAgain));
