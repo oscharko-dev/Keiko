@@ -1,4 +1,4 @@
-// A base plan (docs/qa/test-concept.md) leaves steps and matrix legs out of jobs that still conclude
+// A base plan of the former pipeline left steps and matrix legs out of jobs that still conclude
 // `success`, so no job of such a run proves what a later tree or a release would skip.
 export const PLAN_CHECKS_JOB_NAME = "Checks selected by the base plan";
 

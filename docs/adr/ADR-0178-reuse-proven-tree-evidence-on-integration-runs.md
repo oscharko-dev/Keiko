@@ -453,15 +453,8 @@ entry points. A schedule or manual full control still allocates the real Mac run
 
 ### Owner change, 2026-12-28 — one plan on the integration base
 
-[The check contract](../qa/test-concept.md) assigns a check to each measured input.
-Use the base checkout and the verified merge parents. A correction belongs to its
-measured PR and current base. A positive omission is event-specific. It never
-becomes reusable evidence on its own. A version cut carries the independently
-reproduced mechanical difference on a measured dev base. No product test is
-admitted by a branch name or by changing only the version of the root manifest.
-Every omitted job needs a positive decision and the current required verdict
-checks all running jobs. The owner switch `KEIKO_CI_FULL_TESTS` restores full
-admission, including hotfixes and correction heads.
+Withdrawn on 2027-01-01 with the single pipeline: every pull request runs the whole of
+`.github/workflows/ci.yml`, and no plan selects checks from the changed paths.
 
 ## Consequences
 

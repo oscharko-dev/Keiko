@@ -211,11 +211,8 @@ of one, `ci-sonar-<run_id>`, for the reason the previous paragraph gives.
 
 ### Owner change, 2026-12-28 — measure new code once
 
-The [test contract](../qa/test-concept.md) binds coverage to the changed
-inputs. An unchanged product contributes no new product lines. Check changes
-still own their script tests, new-code line coverage at or above 85 percent
-and zero new Sonar findings. A missing report cannot be counted as green.
-The join still requires the declared producers on an ordinary product run.
+Withdrawn on 2027-01-01 with the single pipeline: every pull request runs the whole of
+`.github/workflows/ci.yml`, and no plan selects checks from the changed paths.
 
 ## Consequences
 
