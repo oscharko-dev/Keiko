@@ -185,8 +185,14 @@ function restoreDialogMethod(
 }
 
 vi.mock("./MemoryAllowedProbe", () => ({ MemoryAllowedProbe: (): null => null }));
-vi.mock("./hooks/useBackendHealth", () => ({
+vi.mock("./hooks/useBackendHealth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./hooks/useBackendHealth")>()),
   useBackendHealth: (): { state: "loading" } => ({ state: "loading" }),
+}));
+
+vi.mock("@/lib/damaged-data-api", () => ({
+  fetchDamagedData: (): Promise<readonly never[]> => Promise.resolve([]),
+  closeDamagedDataMessage: (): Promise<void> => Promise.resolve(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => ({
