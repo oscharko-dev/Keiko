@@ -60,7 +60,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateStartupNotice.tsx",
-      "sha256": "178e2a8af60b46513d4335519f39e910526832cc9cd7ceefc4344cd747a0cb82"
+      "sha256": "094662d159fa20f5f762d52e2bef8548b2524d5d91ab048a66fb4cfe0639ff3d"
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateStartupNotice.module.css",
@@ -100,7 +100,7 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "910cd7338bbbb4e9ed5ebb6bbd89039c231f2ceab2a66f91819e716680d6d402"
+      "sha256": "fff258217a669316045c39f802a17b7b105ff59fe6ff4797c63ea4d3bf5fab82"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
