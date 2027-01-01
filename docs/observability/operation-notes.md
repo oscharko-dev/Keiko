@@ -1911,6 +1911,9 @@ requests that were made. A document in a shared request reads 1.
 On a stopped or cancelled first reading, `indexing.document.restored` with `no-snapshot` and
 zero restored vectors records that no earlier version existed. A model change still takes precedence.
 
+A table whose stored parser text row is missing fails its bounded read. The activity identifies
+the failed document by digest. Keiko never embeds an empty substitute for the missing row.
+
 The bounded lane of `indexing.chunking.failed` uses `policyReason: chunk-count` when the passage
 count reaches the configured bound with text still to read. Other failures omit this field.
 

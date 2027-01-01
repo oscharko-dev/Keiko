@@ -794,6 +794,54 @@ describe("bounded large-document indexing", () => {
     });
   });
 
+  it("fails a buffered extraction whose stored text row disappeared", async () => {
+    const { db } = store._internal;
+    db.exec(`
+      CREATE TEMP TRIGGER lose_text AFTER INSERT ON extraction_checkpoints
+      WHEN NEW.strategy = 'standard-buffer'
+      BEGIN DELETE FROM document_texts WHERE document_id = NEW.document_id; END;
+    `);
+    const events = await drain(
+      runIndexingJob(
+        options("One stored passage.", {
+          workspaceFs: memoryFs(ROOT, [
+            { relativePath: "policy.csv", content: "name,days\nRefund,14\n" },
+          ]),
+          largeDocumentPolicy: DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
+        }),
+      ),
+    );
+    expect(db.prepare("SELECT COUNT(*) AS n FROM document_texts").get()?.n).toBe(0);
+    expect(events.find((event) => event.kind === "document-failed")).toMatchObject({
+      error: { code: "CHUNKING_FAILED" },
+    });
+    expect(events.some((event) => event.kind === "document-embedded")).toBe(false);
+  });
+
+  it("refuses a table whose text disappears between chunking and embedding", async () => {
+    const { db } = store._internal;
+    let removed = false;
+    const events = await drain(
+      runIndexingJob(
+        options("One stored passage.", {
+          workspaceFs: memoryFs(ROOT, [
+            { relativePath: "policy.csv", content: "name,days\nRefund,14\n" },
+          ]),
+          largeDocumentPolicy: DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
+          progress: (event) => {
+            if (event.kind !== "document-chunked") return;
+            removed = db.prepare("DELETE FROM document_texts").run().changes === 1;
+          },
+        }),
+      ),
+    );
+    expect(removed).toBe(true);
+    expect(events.some((event) => event.kind === "document-embedded")).toBe(false);
+    expect(
+      events.some((event) => event.kind === "document-failed" || event.kind === "job-failed"),
+    ).toBe(true);
+  });
+
   it("records no stored pages for a document that is read whole", async () => {
     const log: KnowledgeLogEvent[] = [];
     const logSink = { write: (event: KnowledgeLogEvent): void => void log.push(event) };

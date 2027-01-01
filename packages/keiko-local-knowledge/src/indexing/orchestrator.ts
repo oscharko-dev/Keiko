@@ -3166,7 +3166,9 @@ function boundedNeedsRechunk(
 
 function tableSourceText(store: KnowledgeStore, checkpoint: ExtractionCheckpointRecord): string {
   const { db, contentCipher } = store._internal;
-  return readDocumentTextRow(db, contentCipher, checkpoint.capsuleId, checkpoint.documentId) ?? "";
+  const text = readDocumentTextRow(db, contentCipher, checkpoint.capsuleId, checkpoint.documentId);
+  if (text === undefined) throw new Error("Stored table text is missing.");
+  return text;
 }
 
 function commitEmbeddingWindow(
