@@ -396,42 +396,51 @@ function waiterMarkPath(realBase: string, runId: string): string {
   return resolveWithinWorkspace(realBase, `wait-${digest}${MANIFEST_LOCK_SUFFIX}`);
 }
 
-function markWaiting(markPath: string): void {
+// A mark that cannot be read or written only costs the ordering: the lock itself decides who
+// writes, and a folder that is really unusable fails there with its own error.
+function adviseOrder(step: () => void): void {
   try {
+    step();
+  } catch {
+    return;
+  }
+}
+
+function markWaiting(markPath: string): void {
+  adviseOrder(() => {
+    // Windows has no O_NOFOLLOW, so a link at the mark's path is refused before it is opened.
+    if (lstatSync(markPath, { throwIfNoEntry: false })?.isSymbolicLink() === true) return;
     const noFollow = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
     closeSync(openSync(markPath, constants.O_WRONLY | constants.O_CREAT | noFollow, 0o600));
     const now = new Date();
     utimesSync(markPath, now, now);
-  } catch {
-    return;
-  }
+  });
 }
 
 function clearWaitingMark(markPath: string): void {
-  try {
+  adviseOrder(() => {
     rmSync(markPath, { force: true });
-  } catch {
-    return;
-  }
+  });
 }
 
 // The pause ends as soon as the waiter holds the lock, so it costs one hand-over, not a full pause.
+// It is bounded by elapsed time as well: a coarse timer stretches every short sleep.
 function pauseWhileFree(lockPath: string): void {
+  const until = performance.now() + MANIFEST_LOCK_YIELD_MS;
   for (let paused = 0; paused < MANIFEST_LOCK_YIELD_MS; paused += MANIFEST_LOCK_YIELD_STEP_MS) {
     if (lstatSync(lockPath, { throwIfNoEntry: false }) !== undefined) return;
+    if (performance.now() >= until) return;
     sleepSync(MANIFEST_LOCK_YIELD_STEP_MS);
   }
 }
 
 function yieldToWaiter(markPath: string, lockPath: string): void {
-  try {
+  adviseOrder(() => {
     const mark = lstatSync(markPath, { throwIfNoEntry: false });
     if (mark === undefined) return;
     if (Math.abs(Date.now() - mark.mtimeMs) < MANIFEST_LOCK_MARK_FRESH_MS) pauseWhileFree(lockPath);
     else clearWaitingMark(markPath);
-  } catch {
-    return;
-  }
+  });
 }
 
 function acquireManifestLock(realBase: string, runId: string): () => void {
