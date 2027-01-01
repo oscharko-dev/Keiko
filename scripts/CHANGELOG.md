@@ -2,6 +2,7 @@
 
 ## Pending release review
 
+- The GitHub chat lab creates pods through the hub menu and places them using the canvas action. #4885
 - The translation check catches lower-case phrases in either branch of a returned condition. #4887
 - Register paths can include local names beginning with two dots. #4842
 - The instrument register requires known-good references for released entries and reports invalid fields before dependent checks. #4887
