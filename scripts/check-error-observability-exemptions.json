@@ -928,5 +928,10 @@
     "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
     "owner": "openSignedGitLock",
     "reason": "A lock that cannot be signed still holds; it surfaces as a closed process warning and is only never released after a crash."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "linkUnlessUnsupported",
+    "reason": "Only an existing lock is rethrown. A drive that has no hard links answers with the closed result false, and the lock is then created and signed in two steps."
   }
 ]

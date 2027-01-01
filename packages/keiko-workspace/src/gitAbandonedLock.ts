@@ -3,6 +3,7 @@ import {
   constants,
   existsSync,
   fstatSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -48,6 +49,8 @@ export interface GitLockSystem {
   readonly uptimeSeconds: () => number;
   /** False only when the system says that no process has this id. */
   readonly processExists: (pid: number) => boolean;
+  /** Makes a second name for a file, all at once; a test supplies its own. */
+  readonly link?: ((from: string, to: string) => void) | undefined;
 }
 
 // Some container images have none; host name, namespace and the record folder still tell them apart.
@@ -101,42 +104,122 @@ function nodeLockSystem(): GitLockSystem {
 }
 
 /**
- * Creates one of Git's lock files exclusively and signs it, so that a later start can prove it
- * abandoned. An existing lock is the `EEXIST` failure of its creation. Without a state folder, or
- * when the record cannot be written, the lock is as good as Git's own, only nobody ever releases it
- * for a holder that crashed.
+ * Creates one of Git's lock files exclusively and signed, so that a later start can prove it
+ * abandoned. The signature is written to a private file first and the lock appears as a hard link to
+ * it: a Keiko that dies at any moment leaves either no lock or a signed one. An existing lock is the
+ * `EEXIST` failure of its creation. Without a state folder, or when the record cannot be written, the
+ * lock is as good as Git's own, only nobody ever releases it for a holder that crashed.
  */
 export function openSignedGitLock(path: string, system: GitLockSystem = nodeLockSystem()): number {
-  const descriptor = openSync(
+  if (system.records === undefined) return createFile(path);
+  let record: string;
+  try {
+    record = prepareRecord(system.records);
+  } catch {
+    // The lock itself holds; without its signature it is only never released after a crash.
+    const descriptor = createFile(path);
+    warnUnsigned();
+    return descriptor;
+  }
+  try {
+    const descriptor = publishSignedLock(path, signatureOf(record, system), record, system);
+    heldRecords.set(descriptor, record);
+    return descriptor;
+  } catch (error) {
+    rmSync(record, { force: true });
+    throw error;
+  }
+}
+
+function createFile(path: string): number {
+  return openSync(
     path,
     constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
     0o600,
   );
-  if (system.records === undefined) return descriptor;
-  try {
-    signLock(descriptor, system.records, system);
-  } catch {
-    // The lock itself holds; without its signature it is only never released after a crash.
-    forgetGitLock(descriptor);
-    process.emitWarning("A Git lock could not be signed", { code: "KEIKO_GIT_LOCK_UNSIGNED" });
-  }
-  return descriptor;
 }
 
-function signLock(descriptor: number, records: string, system: GitLockSystem): void {
+function warnUnsigned(): void {
+  process.emitWarning("A Git lock could not be signed", { code: "KEIKO_GIT_LOCK_UNSIGNED" });
+}
+
+function prepareRecord(records: string): string {
   if (lstatSync(records, { throwIfNoEntry: false }) === undefined)
     mkdirSync(records, { mode: 0o700 });
-  const id = randomUUID();
-  const record = join(records, id);
+  const record = join(records, randomUUID());
   writeFileSync(record, "", { flag: "wx", mode: 0o600 });
-  heldRecords.set(descriptor, record);
+  return record;
+}
+
+function signatureOf(record: string, system: GitLockSystem): string {
   const facts = [
-    id,
+    basename(record),
     system.machine,
     String(system.pid),
     String(Math.floor(system.uptimeSeconds())),
   ];
-  writeSync(descriptor, `${SIGNATURE} ${facts.join(" ")}\n`, 0);
+  return `${SIGNATURE} ${facts.join(" ")}\n`;
+}
+
+/** The private file the lock at `path` is linked from; Git never reads a name ending in `.lock`. */
+function stagedLockPath(path: string, id: string): string {
+  return `${path}.${id}.keiko.lock`;
+}
+
+function publishSignedLock(
+  path: string,
+  signature: string,
+  record: string,
+  system: GitLockSystem,
+): number {
+  const staged = stagedLockPath(path, basename(record));
+  writeFileSync(staged, signature, { flag: "wx", mode: 0o600 });
+  let linked: boolean;
+  try {
+    linked = linkUnlessUnsupported(staged, path, system.link ?? linkSync);
+  } finally {
+    // Closed before it is linked and removed, so that Windows drops the name at once.
+    rmSync(staged, { force: true });
+  }
+  return linked ? openOwnLock(path) : createAndSign(path, signature);
+}
+
+// From here on the lock is this process's own: a step that fails takes it back.
+function openOwnLock(path: string): number {
+  try {
+    return openSync(path, constants.O_WRONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    rmSync(path, { force: true });
+    throw error;
+  }
+}
+
+function createAndSign(path: string, signature: string): number {
+  const descriptor = createFile(path);
+  try {
+    writeSync(descriptor, signature, 0);
+    return descriptor;
+  } catch (error) {
+    closeSync(descriptor);
+    rmSync(path, { force: true });
+    throw error;
+  }
+}
+
+// A drive without hard links (exFAT, some network shares) still gets a signed lock, only not in one
+// step: a crash in the instant between creating and signing it leaves an unsigned one.
+function linkUnlessUnsupported(
+  from: string,
+  to: string,
+  link: (from: string, to: string) => void,
+): boolean {
+  try {
+    link(from, to);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
+    return false;
+  }
 }
 
 /**
@@ -167,27 +250,47 @@ export function branchRefsBase(gitdir: string): string {
   return basename(dirname(gitdir)) === "worktrees" ? dirname(dirname(gitdir)) : gitdir;
 }
 
-function readSignature(path: string): string | undefined {
+interface LockFile {
+  readonly text: string;
+  readonly names: number;
+}
+
+function readLockFile(path: string): LockFile | undefined {
   const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const stat = fstatSync(descriptor);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_SIGNATURE_BYTES) return undefined;
+    if (!stat.isFile() || stat.size > MAX_SIGNATURE_BYTES) return undefined;
     const buffer = Buffer.alloc(MAX_SIGNATURE_BYTES);
-    return buffer.toString("latin1", 0, readSync(descriptor, buffer, 0, buffer.length, 0));
+    const length = readSync(descriptor, buffer, 0, buffer.length, 0);
+    return { text: buffer.toString("latin1", 0, length), names: stat.nlink };
   } finally {
     closeSync(descriptor);
   }
+}
+
+/** Id, process and uptime a lock file names when this machine signed it. */
+function signedFacts(
+  path: string,
+  system: GitLockSystem,
+): { readonly id: string; readonly pid: number; readonly uptime: number } | undefined {
+  const file = readLockFile(path);
+  const [, id, machine, pid, signedAt] = SIGNED.exec(file?.text ?? "") ?? [];
+  if (file === undefined || id === undefined || machine !== system.machine) return undefined;
+  // The only other name the file may have is the one its holder linked it from and had no time to
+  // remove.
+  if (file.names !== (regularFile(stagedLockPath(path, id)) ? 2 : 1)) return undefined;
+  return { id, pid: Number(pid), uptime: Number(signedAt) };
 }
 
 /** The record of the lock at `path` when its holder is proved gone, otherwise `undefined`. */
 function abandonedRecord(path: string, system: GitLockSystem): string | undefined {
   // Only a regular file is opened: opening a FIFO would wait for a writer.
   if (system.records === undefined || !regularFile(path)) return undefined;
-  const signed = SIGNED.exec(readSignature(path) ?? "");
-  if (signed?.[1] === undefined || signed[2] !== system.machine) return undefined;
-  const record = join(system.records, signed[1]);
+  const signed = signedFacts(path, system);
+  if (signed === undefined) return undefined;
+  const record = join(system.records, signed.id);
   if (!regularFile(record)) return undefined;
-  return holderGone(Number(signed[3]), Number(signed[4]), system) ? record : undefined;
+  return holderGone(signed.pid, signed.uptime, system) ? record : undefined;
 }
 
 function holderGone(pid: number, signedAtUptime: number, system: GitLockSystem): boolean {
@@ -213,6 +316,7 @@ function releaseUnderGuard(path: string, system: GitLockSystem): boolean {
   try {
     const record = abandonedRecord(path, system);
     if (record === undefined) return false;
+    rmSync(stagedLockPath(path, basename(record)), { force: true });
     rmSync(path);
     rmSync(record, { force: true });
     return true;

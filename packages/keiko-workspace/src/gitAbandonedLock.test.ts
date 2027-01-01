@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   closeSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -95,6 +96,54 @@ describe("a lock a crashed Keiko left", () => {
   });
 });
 
+describe("a Keiko that dies while it takes a lock", () => {
+  it("leaves a lock that carries its whole signature from its first moment", () => {
+    const path = inGit("index.lock");
+    let first: string | undefined;
+    closeSync(
+      openSignedGitLock(
+        path,
+        system({
+          pid: CRASHED,
+          link: (from, to) => {
+            linkSync(from, to);
+            first = readFileSync(path, "utf8");
+          },
+        }),
+      ),
+    );
+    expect(first).toMatch(/^keiko-git-lock 1 [0-9a-f-]{36} a{64} 4001 10000\n$/u);
+    expect(readdirSync(inGit("")).filter((name) => name.includes("lock"))).toEqual(["index.lock"]);
+  });
+
+  it("is proved gone also when the private file is still linked", () => {
+    const path = leaveLock("index.lock");
+    const [id] = readdirSync(records);
+    linkSync(path, `${path}.${id ?? ""}.keiko.lock`);
+    expect(releaseAbandonedGitLocks(root, { system: system() })).toBe(1);
+    expect(readdirSync(inGit("")).filter((name) => name.includes("lock"))).toEqual([]);
+    expect(readdirSync(records)).toEqual([]);
+  });
+
+  it("leaves nothing behind when another holder has the lock", () => {
+    writeFileSync(inGit("index.lock"), "");
+    expect(() => openSignedGitLock(inGit("index.lock"), system())).toThrow(
+      expect.objectContaining({ code: "EEXIST" }) as Error,
+    );
+    expect(readdirSync(inGit("")).filter((name) => name.includes("lock"))).toEqual(["index.lock"]);
+    expect(readdirSync(records)).toEqual([]);
+  });
+
+  it("still signs the lock on a drive without hard links", () => {
+    const unsupported = (): void => {
+      throw Object.assign(new Error("no links here"), { code: "EPERM" });
+    };
+    leaveLock("index.lock", { link: unsupported });
+    expect(releaseAbandonedGitLocks(root, { system: system() })).toBe(1);
+    expect(readdirSync(inGit("")).filter((name) => name.includes("lock"))).toEqual([]);
+  });
+});
+
 describe("a lock that is not proved abandoned stays", () => {
   const kept = (holder: Partial<GitLockSystem>, now: Partial<GitLockSystem> = {}): void => {
     const path = leaveLock("index.lock", holder);
@@ -133,6 +182,13 @@ describe("a lock that is not proved abandoned stays", () => {
     writeFileSync(inGit("index.lock"), content);
     expect(releaseAbandonedGitLocks(root, { system: system() })).toBe(0);
     expect(readFileSync(inGit("index.lock"), "latin1")).toBe(content);
+  });
+
+  it("when the file has another name that is not Keiko's own", () => {
+    const path = leaveLock("index.lock");
+    linkSync(path, join(root, "elsewhere"));
+    expect(releaseAbandonedGitLocks(root, { system: system() })).toBe(0);
+    expect(existsSync(path)).toBe(true);
   });
 
   it("while another Keiko is releasing it", () => {
