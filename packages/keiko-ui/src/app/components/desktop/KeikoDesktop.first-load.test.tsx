@@ -6,8 +6,11 @@ import { WINDOW_STAGE_STALL_MS } from "./hooks/useWindowStageEvidence";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 
 const desktop = vi.hoisted(() => {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  return { pending: promise, release: resolve, requested: vi.fn() };
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { pending, release, requested: vi.fn() };
 });
 
 vi.mock("./AppShell", async () => {
