@@ -7,14 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import {
-  asStored,
-  GIT,
-  NAMESPACE,
-  NO_GRAFT_ADVICE,
-  proofRef,
-  SSH_KEYGEN,
-} from "./verify-mac-proof.mjs";
+import { asStored, GIT, NAMESPACE, NO_GRAFT_ADVICE, SSH_KEYGEN } from "./verify-mac-proof.mjs";
 
 // `provider` is the library that reaches a hardware key. It asks its holder on the terminal, so its
 // messages are shown.
@@ -66,10 +59,4 @@ export function pushRefs(cwd, refs) {
     commit === undefined ? `:${ref}` : `+${commit}:${ref}`,
   );
   git(cwd, [...PUSH, "--atomic", ...rows]);
-}
-
-/** Stores the two files as a commit of their own under the ref of tree and check, and pushes it. */
-export function publish(cwd, { tree, check, text, signature }) {
-  const files = { "proof.json": text, "proof.json.sig": signature };
-  pushRefs(cwd, { [proofRef(tree, check)]: storeCommit(cwd, files, `proof ${tree}`) });
 }
