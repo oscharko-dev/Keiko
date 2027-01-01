@@ -8,7 +8,7 @@ const commands = (job) => job.steps.map((step) => step.run).join("\n");
 
 describe("fresh comparison checks", () => {
   it("keeps all work parallel except for merging reports, push provenance and the verdict", () => {
-    expect(Object.keys(jobs)).toHaveLength(12);
+    expect(Object.keys(jobs)).toHaveLength(14);
     expect(Object.keys(jobs).filter((key) => jobs[key].needs)).toEqual([
       "coverage-sonar",
       "sbom-provenance",

@@ -2,6 +2,9 @@ name: CI comparison
 
 # A separate caller can pass a PR event without changing the production triggers.
 on:
+  # Comparison run on one branch only. Remove before this workflow goes anywhere else.
+  push:
+    branches: [claude/project-thread-b2dcan]
   workflow_dispatch:
   workflow_call:
     secrets:
@@ -954,6 +957,7 @@ jobs:
         shard: [1, 2]
         include:
           - { engine: chromium, shard: 1 }
+          - { engine: chromium, shard: 2 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -995,21 +999,21 @@ jobs:
             *) exit 1 ;;
           esac
       - name: Governed Jira Chat browser E2E (#4081)
-        if: matrix.engine == 'chromium'
+        if: matrix.engine == 'chromium' && matrix.shard == 1
         timeout-minutes: 10
         run: npm run test:e2e:jira-chat
       - name: Governed updater real-BFF outage E2E (#3405)
-        if: matrix.engine == 'chromium'
+        if: matrix.engine == 'chromium' && matrix.shard == 2
         timeout-minutes: 10
         run: npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage
       - name: Editor run, verify, problems E2E (#2215)
-        if: matrix.engine == 'chromium'
+        if: matrix.engine == 'chromium' && matrix.shard == 2
         run: npm run test:e2e:editor-run-verification-2215
       - name: Governed editor debugging E2E (#2348)
-        if: matrix.engine == 'chromium'
+        if: matrix.engine == 'chromium' && matrix.shard == 2
         run: npm run test:e2e:editor-debugging-2348
       - name: M11 mixed-trust multi-root closeout E2E (#2533)
-        if: matrix.engine == 'chromium'
+        if: matrix.engine == 'chromium' && matrix.shard == 1
         run: npm run test:e2e:editor-m11-closeout-2533
       - name: Upload browser smoke traces on failure
         if: ${{ failure() }}
@@ -1217,16 +1221,10 @@ jobs:
       - name: Install Playwright browser
         timeout-minutes: 15
         run: node scripts/install-playwright.mjs chromium
-      - name: Release smoke E2E
-        run: npm run test:e2e:smoke
-      - name: Upload browser smoke traces on failure
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: playwright-smoke-traces
-          path: test-results/
-          if-no-files-found: ignore
-          retention-days: 7
+      # The smoke suite built this when it ran in this job; it runs in its own jobs now.
+      - name: Assemble the UI the performance run serves
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+        run: npm run build:ui
       - name: Refresh workspace performance evidence
         if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
         run: |
@@ -1258,6 +1256,52 @@ jobs:
           path: ui-sbom.cdx.json
           retention-days: 90
 
+  ui-smoke:
+    name: Release smoke (${{ matrix.shard }} of 3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - run: npm ci --ignore-scripts
+      - name: Setup Linux sandbox isolation
+        uses: ./.github/actions/setup-sandbox-isolation
+      - name: Build internal packages so contracts dist resolves for UI tsc
+        run: npm run build:packages
+      - name: Install Playwright browser
+        timeout-minutes: 15
+        run: node scripts/install-playwright.mjs chromium
+      - name: Release smoke E2E
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: npm run test:e2e:smoke -- --shard="$SHARD/3"
+      - name: Upload browser smoke traces on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-smoke-traces-${{ matrix.shard }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
   sbom-provenance:
     name: Comparison SBOM provenance
     # A comparison branch attests nothing.
@@ -1296,6 +1340,59 @@ jobs:
         with:
           subject-path: ui-sbom/ui-sbom.cdx.json
 
+  # A defect only the hosted Windows runner shows must surface before the merge (1.16.0, short
+  # temporary path): admit the npm runtime from this tree.
+  windows-npm-admission:
+    name: Qualify fresh npm runtime admission on windows-x64
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Check that the selected runtime is on npm
+        id: publication
+        shell: pwsh
+        env:
+          KEIKO_CHANGE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin $env:KEIKO_CHANGE_BASE_SHA
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/check-npm-runtime-published.mjs
+          exit $LASTEXITCODE
+      - name: Install dependencies
+        if: ${{ steps.publication.outputs.measurable == 'true' }}
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build the unpublished root package
+        if: ${{ steps.publication.outputs.measurable == 'true' }}
+        run: npm run build
+      - name: Assemble the unpublished root package
+        if: ${{ steps.publication.outputs.measurable == 'true' }}
+        shell: pwsh
+        run: |
+          npm run prepare:bin
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build:ui
+      - name: Restore the stock container access of the hosted Windows image
+        if: ${{ steps.publication.outputs.measurable == 'true' }}
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/restore-hosted-windows-container-access.ps1
+      - name: Install and admit the npm runtime from the reviewed registry artifact
+        if: ${{ steps.publication.outputs.measurable == 'true' }}
+        shell: pwsh
+        run: |
+          $receipt = Join-Path $env:RUNNER_TEMP "npm-runtime-receipt.json"
+          node scripts/testing/qualify-coding-workbench-customer-shape.mjs --npm-runtime-target windows-x64 $receipt
+          exit $LASTEXITCODE
   ci:
     name: Comparison ci
     if: ${{ !cancelled() }}
@@ -1310,7 +1407,9 @@ jobs:
       - browsers
       - build-scan-sbom-smoke
       - ui
+      - ui-smoke
       - sbom-provenance
+      - windows-npm-admission
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -1320,7 +1419,7 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -e --arg event "comparison" '
-            length == 11 and
+            length == 13 and
             (.["sbom-provenance"].result == (if $event == "push" then "success" else "skipped" end)) and
             (del(.["sbom-provenance"]) | all(.[]; .result == "success"))
           ' <<< "$RESULTS"
