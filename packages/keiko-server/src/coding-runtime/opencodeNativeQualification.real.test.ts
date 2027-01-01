@@ -7395,7 +7395,7 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
     ]);
     const wake = fresh[1];
     expect(object(wake?.metadata)?.source).toBe("automation");
-    expect(wake?.text === PROMPT.prompt).toBe(true);
+    expect(wake?.text).toBe(PROMPT.prompt);
     const projection = createOpenCodeV2HistoryProjection();
     const events = projection.project(sessionId, fresh, undefined);
     expect(events.at(-1)?.kind).toBe("terminal");
