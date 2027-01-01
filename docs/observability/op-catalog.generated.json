@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "17a73bcb4f908fb328a927cc7d6003e36381a3453d71885dbf0754aaf7bf2223",
+    "catalogDigest": "c46c3d79a808667d70ae406144aa84e77dc74174f0a151a84a85085502c40a73",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -28281,7 +28281,7 @@
         "analyzerProjection": "timeline",
         "proofIds": ["embedding-migration.cancelled.line"],
         "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:257",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:1337"]
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:1338"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28325,7 +28325,7 @@
         "analyzerProjection": "timeline",
         "proofIds": ["embedding-migration.cut-over.line"],
         "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:211",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:617"]
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:618"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28563,7 +28563,7 @@
         "analyzerProjection": "timeline",
         "proofIds": ["embedding-migration.round.line"],
         "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:189",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:647"]
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:648"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28666,7 +28666,7 @@
         "analyzerProjection": "timeline",
         "proofIds": ["embedding-migration.started.line"],
         "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:105",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:1093"]
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:1094"]
       },
       {
         "contractKind": "activity-log-operation",
