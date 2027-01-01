@@ -651,13 +651,14 @@
                   <span class="sev-swatch calm"><i></i>Calm</span>
                 </td>
                 <td class="ex">
-                  “Part of Keiko could not be loaded”
+                  <a href="#part-missing">“Part of Keiko could not be loaded”</a>
                   <span lang="de">„Ein Teil von Keiko konnte nicht geladen werden“</span>. Say it in
                   the place of that one window, or in the notice row when a dialog cannot open, and
-                  offer <b>Reload Keiko</b>, the windows come back; an error report may stand beside
-                  it. Everything else stays, and a dialog that cannot open never locks it. Only the
-                  model setup, which Keiko does not work without, says it in place of the desktop.
-                  Never name a setting as the cause and never offer to remove one.
+                  offer <b>Reload Keiko</b>, the windows come back; an error report stands beside it
+                  only where its code is already loaded. Everything else stays, and a dialog that
+                  cannot open never locks it. Only the model setup, which Keiko does not work
+                  without, says it in place of the desktop. Never name a setting as the cause and
+                  never offer to remove one.
                 </td>
               </tr>
               <tr>
@@ -865,6 +866,37 @@
                     <dd>HTTP 401</dd>
                   </dl>
                 </details>
+              </div>
+            </div>
+            <div class="c-msg c-msg--hint c-msg--compact" id="part-missing">
+              <span class="c-msg-ico"
+                ><span class="ico" data-licon="info" data-size="18"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Part of Keiko could not be loaded</div>
+                <div class="c-msg-tx">
+                  Keiko was probably updated while this page stayed open. Reload Keiko to load the
+                  current version; your windows are restored afterwards.
+                </div>
+                <div class="c-msg-act">
+                  <button class="c-btn c-btn--sm c-btn--primary">Reload Keiko</button>
+                </div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--hint c-msg--compact" lang="de">
+              <span class="c-msg-ico"
+                ><span class="ico" data-licon="info" data-size="18"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Ein Teil von Keiko konnte nicht geladen werden</div>
+                <div class="c-msg-tx">
+                  Keiko wurde wahrscheinlich aktualisiert, während diese Seite offen war. Lade Keiko
+                  neu, um die aktuelle Version zu laden; deine Fenster werden danach
+                  wiederhergestellt.
+                </div>
+                <div class="c-msg-act">
+                  <button class="c-btn c-btn--sm c-btn--primary">Keiko neu laden</button>
+                </div>
               </div>
             </div>
             <div id="narrow-hint" style="max-width: 300px">

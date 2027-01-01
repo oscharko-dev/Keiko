@@ -983,6 +983,7 @@
   border-radius: var(--radius-control);
   border: 1px solid var(--message-border);
   background: var(--message-surface);
+  text-align: start;
 }
 .c-msg-ico {
   flex: none;

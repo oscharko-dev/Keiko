@@ -168,6 +168,8 @@ describe("AppShellBoundary", () => {
       expect(alert.textContent).toContain("Part of Keiko could not be loaded");
       expect(alert.textContent).not.toMatch(/shortcut/iu);
       expect(screen.queryByRole("button", { name: /Reset/u })).toBeNull();
+      // The report's code went with the missing part, so a button for it could only fail.
+      expect(screen.getAllByRole("button")).toHaveLength(1);
       fireEvent.click(screen.getByRole("button", { name: "Reload Keiko" }));
       expect(reload).toHaveBeenCalledTimes(1);
       expect(diagnostic).toHaveBeenCalledWith(

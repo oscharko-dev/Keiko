@@ -3,6 +3,8 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
+  ComponentProps,
+  ComponentType,
   CSSProperties,
   DragEvent as ReactDragEvent,
   KeyboardEvent as ReactKeyboardEvent,
@@ -25,8 +27,9 @@ import {
   isTextInputTarget,
   workspaceInteractionLocked,
 } from "./interactionGuards";
-import { createWindowChunkFallback, MissingWindow } from "./widgets/WindowChunkFallback";
+import { createWindowChunkFallback } from "./widgets/WindowChunkFallback";
 import { KNOWLEDGE_CONNECTOR_NODE_SIZE } from "./windows/WindowsRegistry";
+import type { WindowFrame as LoadedWindowFrame } from "./windows/WindowFrame";
 import { canConnect } from "./windows/connectionUtils";
 import type { AppWindow, ConnState, ConnectingState, Connection, SnapPrev } from "./windows/types";
 import { useLinkRevision } from "./hooks/useLinkRevision";
@@ -86,14 +89,26 @@ const WORKSPACE_DRAG_TYPES: ReadonlySet<string> = new Set([
   FIGMA_IMAGE_DRAG_TYPE,
 ]);
 
+type WindowFrameProps = ComponentProps<typeof LoadedWindowFrame>;
+
+// Says that a window's part is gone. Fetched with the desktop, as an update takes it away as well.
+const loadMissingWindow = async (): Promise<ComponentType<WindowFrameProps>> =>
+  (await import("./windows/MissingWindow")).MissingWindow;
+
+function useMissingWindowAtHand(): void {
+  useEffect(() => {
+    void loadMissingWindow().catch(leaveOutPart);
+  }, []);
+}
+
 // Window chrome is only needed when a window exists; keep the empty canvas interactive first.
-const WindowFrame = dynamic(
+const WindowFrame = dynamic<WindowFrameProps>(
   () =>
     import("./windows/WindowFrame")
       .then((module) => module.WindowFrame)
       .catch((error: unknown) => {
         leaveOutPart(error);
-        return MissingWindow;
+        return loadMissingWindow();
       }),
   { ssr: false, loading: createWindowChunkFallback("window chunk") },
 );
@@ -790,6 +805,7 @@ export function Workspace({
   onOpenChatForKnowledge,
   children,
 }: WorkspaceProps): ReactNode {
+  useMissingWindowAtHand();
   const t = useTranslate();
   const { wins, view, snapPrev, conns, connecting, selection, api, layoutLocked } = ws;
   // GEN-PERF-WORKSPACE-003 — the four drop-handler add*Node callbacks read the live

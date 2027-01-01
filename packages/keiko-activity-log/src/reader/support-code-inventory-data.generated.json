@@ -4166,6 +4166,7 @@
     "keiko-ui/app/components/desktop/widgets/windowChunks",
     "keiko-ui/app/components/desktop/windowRecovery",
     "keiko-ui/app/components/desktop/windows/ConnectionsLayer",
+    "keiko-ui/app/components/desktop/windows/MissingWindow",
     "keiko-ui/app/components/desktop/windows/WindowBodyBoundary",
     "keiko-ui/app/components/desktop/windows/WindowFrame",
     "keiko-ui/app/components/desktop/windows/WindowsRegistry",

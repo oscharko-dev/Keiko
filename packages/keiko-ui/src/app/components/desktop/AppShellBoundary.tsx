@@ -88,12 +88,9 @@ class InnerAppShellBoundary extends Component<InnerAppShellBoundaryProps, AppShe
 
   private renderReload(): ReactNode {
     return (
-      <>
-        <button type="button" className={styles.action} onClick={this.reload}>
-          {this.props.t("shell.error.reload")}
-        </button>
-        <LazySupportReportButton correlationId={this.state.correlationId} />
-      </>
+      <button type="button" className={styles.action} onClick={this.reload}>
+        {this.props.t("shell.error.reload")}
+      </button>
     );
   }
 
@@ -103,6 +100,7 @@ class InnerAppShellBoundary extends Component<InnerAppShellBoundaryProps, AppShe
       <div className={styles.panel} role="alert">
         <p className={styles.title}>{t("window.error.chunkTitle")}</p>
         <p className={styles.hint}>{t("window.error.chunkBody")}</p>
+        {/* No error report: its code went with the missing part. */}
         <div className={styles.actions}>{this.renderReload()}</div>
       </div>
     );
@@ -128,6 +126,7 @@ class InnerAppShellBoundary extends Component<InnerAppShellBoundaryProps, AppShe
             {t("shell.error.resetShortcuts")}
           </button>
           {this.renderReload()}
+          <LazySupportReportButton correlationId={this.state.correlationId} />
         </div>
       </div>
     );

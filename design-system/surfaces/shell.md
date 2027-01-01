@@ -51,6 +51,7 @@ Each waiting window has its own message. The rail button still opens a new Workb
 - [SelectionAwareWorkspaceHosts.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/SelectionAwareWorkspaceHosts.tsx)
 - [StagePlaceholder.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/StagePlaceholder.tsx)
 - [WindowChunkFallback.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/WindowChunkFallback.tsx)
+- [MissingWindow.tsx](../../packages/keiko-ui/src/app/components/desktop/windows/MissingWindow.tsx)
 - [ManagedTaskWorkspaceUnavailable.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/ManagedTaskWorkspaceUnavailable.module.css)
 - [ManagedTaskWorkspaceUnavailable.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/ManagedTaskWorkspaceUnavailable.tsx)
 - [index.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/index.tsx)
