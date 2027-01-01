@@ -232,8 +232,7 @@ function signResults(argv) {
 export async function qualify(argv) {
   if (argv.some((word) => word.startsWith("--sign-results"))) return signResults(argv);
   const values = options(argv, { archive: { type: "string" }, sha256: { type: "string" } });
-  if (!values.archive)
-    throw new Error("use --archive with the release head");
+  if (!values.archive) throw new Error("use --archive with the release head");
   const archive = reviewedArchive(values);
   const sha = values.sha256;
   const prepared = reviewedRelease(process.cwd(), values.head);

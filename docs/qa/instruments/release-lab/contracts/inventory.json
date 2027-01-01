@@ -9026,14 +9026,14 @@
           "path": "scripts/testing/release-lab/publication/integration.mjs",
           "entry": "npmClosure",
           "title": "assertNpmClosureOwnership",
-          "sha256": "0f9279f20bbd9ba7cbbe8f952c41a4ba1a6bf173642cf1dcdfabc995f2650947",
+          "sha256": "e26199d468da77209d4353bdcab5778bcde77fdfe4e2447a41a0b0ce1a985b0d",
           "labId": "LAB-0419"
         },
         "negative": {
           "path": "scripts/testing/release-lab/publication/integration.mjs",
           "entry": "npmClosure",
           "title": "npmClosureNegativeControl",
-          "sha256": "0f9279f20bbd9ba7cbbe8f952c41a4ba1a6bf173642cf1dcdfabc995f2650947",
+          "sha256": "e26199d468da77209d4353bdcab5778bcde77fdfe4e2447a41a0b0ce1a985b0d",
           "labId": "LAB-0419"
         },
         "breaks": "Reintroduce the real promoted edge into the packed private dependency and change the root requirement to an unresolvable version in another package. Both controls must fail for their exact owner.",

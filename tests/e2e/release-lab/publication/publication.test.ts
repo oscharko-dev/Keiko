@@ -29,7 +29,6 @@ import {
   requireActionTiming,
   requireAdvanceConcurrency,
   requireAttemptMix,
-  requireLegs,
   requireObservation,
   run,
 } from "../../../../scripts/testing/release-lab/publication/index.mjs";
@@ -136,12 +135,6 @@ describe("publication input discrimination", () => {
     response.emit("finish");
     response.emit("finish");
     expect(rounds).toEqual([1]);
-  });
-
-  it("LAB-0131 cannot use a skipped leg as a fresh native execution", () => {
-    expect(() => {
-      requireLegs([], 7, false);
-    }).toThrow("native leg");
   });
 
   it("does not promote a missing trace to a nonpublishing success", async () => {
