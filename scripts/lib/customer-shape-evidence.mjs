@@ -1411,8 +1411,8 @@ function skippedJob(job) {
  * A job that calls a reusable workflow lists its skip under the caller's name only, so an absent
  * inner job is accepted only when its caller is itself listed as skipped.
  */
-function treeProvenSkip(input, name) {
-  if (!(input.treeProvenJobs instanceof Set) || !input.treeProvenJobs.has(name)) {
+function treeProvenSkip(input, name, proof) {
+  if (!(proof instanceof Set) || !proof.has(name)) {
     return false;
   }
   const job = latestQualificationJob(input.releaseJobs, input.releaseRun, name);
@@ -1465,9 +1465,12 @@ function assertReleaseRunQualifications(input) {
     return;
   }
   assertRouteUnused(input, SIGNED_ADMISSION_JOB);
+  let proof;
   for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) {
     const job = latestQualificationJob(releaseJobs, releaseRun, name);
-    if (!successfulQualificationJob(job) && !treeProvenSkip(input, name)) {
+    if (successfulQualificationJob(job)) continue;
+    proof ??= typeof input.treeProvenJobs === "function" ? input.treeProvenJobs() : input.treeProvenJobs;
+    if (!treeProvenSkip(input, name, proof)) {
       throw new Error(`the tagged release qualification did not succeed for ${name}`);
     }
   }

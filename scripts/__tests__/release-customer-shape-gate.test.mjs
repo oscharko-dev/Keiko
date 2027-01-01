@@ -1374,6 +1374,15 @@ describe("native npm runtime qualification", () => {
         ? [{ ...job, name: "Prove the macOS native boundary", conclusion }]
         : skipped(job);
     const both = new Set([boundary, customer]);
+    let reads = 0;
+    const prove = () => {
+      reads += 1;
+      return both;
+    };
+    expect(qualifiedNpmArtifactSet(input((job) => [job], prove)).receipts).toHaveLength(3);
+    expect(reads).toBe(0);
+    expect(qualifiedNpmArtifactSet(input(skipped, prove)).receipts).toHaveLength(3);
+    expect(reads).toBe(1);
     const refused = "the tagged release qualification did not succeed";
     for (const change of [skipped, caller("skipped")]) {
       expect(qualifiedNpmArtifactSet(input(change, both)).receipts).toHaveLength(3);

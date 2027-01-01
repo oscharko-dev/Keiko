@@ -2267,13 +2267,12 @@ function readQualifiedNpmArtifactSet(manifest) {
   const qualified = qualifiedNpmArtifactSet({
     signedAdmission,
     // Hosted route: a Mac check may be skipped only when this publisher proves it on the commit.
-    treeProvenJobs: signedAdmission
-      ? undefined
-      : treeProvenReleaseJobs({
-          runGh: npmQualificationGithub,
-          repository: coordinates.repository,
-          sha: coordinates.commit,
-        }),
+    treeProvenJobs: () =>
+      treeProvenReleaseJobs({
+        runGh: npmQualificationGithub,
+        repository: coordinates.repository,
+        sha: coordinates.commit,
+      }),
     run: workflowRun,
     releaseRun,
     releaseJobs,
