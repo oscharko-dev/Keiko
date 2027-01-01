@@ -5,6 +5,7 @@
 // typed into the create form and never asserted back out — the write-only contract is unit-covered.
 
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { watchPageErrors } from "./support/editorWorkspace.js";
 
 const DOCS = {
   schemaVersion: "1",
@@ -128,8 +129,7 @@ async function installStubs(page: Page): Promise<void> {
 }
 
 function collectPageErrors(page: Page): () => void {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = watchPageErrors(page);
   return () => {
     expect(errors).toEqual([]);
   };

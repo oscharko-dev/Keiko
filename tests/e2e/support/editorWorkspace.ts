@@ -543,6 +543,20 @@ export function isBenignWebKitResizeObserverDelivery(
   );
 }
 
+/**
+ * Collects the errors a page throws, for journeys outside the editor. WebKit's deferred resize
+ * delivery is left out, a notice the product does not report either (`lib/benign-browser-error.ts`): a window
+ * that is laid out again while the workspace grows reports it, and nothing failed.
+ */
+export function watchPageErrors(page: Page): string[] {
+  const errors: string[] = [];
+  const browserName = page.context().browser()?.browserType().name();
+  page.on("pageerror", (error) => {
+    if (!isBenignWebKitResizeObserverDelivery(browserName, error)) errors.push(error.message);
+  });
+  return errors;
+}
+
 function isExpectedTaskWorkspaceProbeDenial(message: string): boolean {
   return message.includes("status of 403") && message.includes("/api/task-workspaces?root=");
 }

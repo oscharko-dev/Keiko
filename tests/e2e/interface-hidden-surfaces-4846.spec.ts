@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { watchPageErrors } from "./support/editorWorkspace.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 
@@ -30,8 +31,7 @@ test.describe("Hidden interface surfaces (#4846) @smoke", () => {
   });
 
   test("offers no rail button and restores no window for the hidden surfaces", async ({ page }) => {
-    const pageErrors: string[] = [];
-    page.on("pageerror", (error) => pageErrors.push(error.message));
+    const pageErrors = watchPageErrors(page);
     const memoryEnablementReads: string[] = [];
     page.on("request", (request) => {
       if (new URL(request.url()).pathname === "/api/memory/enablement") {

@@ -9,7 +9,11 @@ import {
 } from "@playwright/test";
 
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
-import { cleanupEditorWorkspaces, createEditorWorkspace } from "./support/editorWorkspace.js";
+import {
+  cleanupEditorWorkspaces,
+  createEditorWorkspace,
+  watchPageErrors,
+} from "./support/editorWorkspace.js";
 import { chooseKeikoOption } from "./support/keiko-select.js";
 
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
@@ -318,8 +322,7 @@ test("Settings drives the governed Python and Go lifecycle through the real BFF"
   page,
   request,
 }, testInfo) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = watchPageErrors(page);
   const workspace = createEditorWorkspace([
     { path: "main.py", content: "managed_value = missing_symbol\n" },
     { path: "main.go", content: "package main\nfunc main() {}\n" },

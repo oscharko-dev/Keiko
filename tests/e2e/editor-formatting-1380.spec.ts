@@ -11,6 +11,7 @@ import {
   expectFormatActionAvailability,
 } from "./support/editor-document-actions.js";
 import { clickWindowChromeButton } from "./support/window-chrome.js";
+import { isBenignWebKitResizeObserverDelivery } from "./support/editorWorkspace.js";
 import { isBenignMonacoCancellation } from "./support/monaco-cancellation.js";
 
 // Issue #1380 (Epic #1491), ADR-0068 D8 item 4 — packaged-app browser e2e for the built-in editor
@@ -117,12 +118,14 @@ function formattingSource(file: FixtureFile): EditorBuiltinFormattingSource {
 
 function collectPageErrors(page: Page): () => void {
   const errors: string[] = [];
+  const browserName = page.context().browser()?.browserType().name();
   page.on("pageerror", (error) => {
     // Monaco can surface a benign cancellation as an unhandled page error when a language-feature
     // request (formatting, completion, …) is superseded mid-flight. Keep the guard strict for every
     // real app error, but do not fail on that editor-internal cancellation noise (same filter the
     // release-smoke suite uses).
     if (isBenignMonacoCancellation(error)) return;
+    if (isBenignWebKitResizeObserverDelivery(browserName, error)) return;
     errors.push(error.message);
   });
   return () => {
