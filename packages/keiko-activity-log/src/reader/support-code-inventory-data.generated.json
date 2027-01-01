@@ -3404,6 +3404,7 @@
     "keiko-ui/app/components/desktop/LiveCodingSessionWarning",
     "keiko-ui/app/components/desktop/MemoryAllowedProbe",
     "keiko-ui/app/components/desktop/MissingEvidenceActions",
+    "keiko-ui/app/components/desktop/MissingPartFallback",
     "keiko-ui/app/components/desktop/MissingPartNotice",
     "keiko-ui/app/components/desktop/NumberControlStepper",
     "keiko-ui/app/components/desktop/OwnAssessment",
