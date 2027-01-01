@@ -502,6 +502,50 @@ describe("the record of a write", () => {
     expect(records.dismiss(RUN_ID).ok).toBe(false);
   });
 
+  it("names a file it cannot read and keeps the intact record", async () => {
+    const made = await project();
+    await crash(made, "undo", ["a.txt"]);
+    // A folder in the file's place refuses the read on every platform, also for an administrator.
+    rmSync(join(made.root, "b.txt"));
+    mkdirSync(join(made.root, "b.txt"));
+    const records = made.restarted();
+    await expect(records.state(RUN_ID)).resolves.toMatchObject({
+      outstanding: { paths: ["c.txt"] },
+      unclear: { paths: ["b.txt"] },
+    });
+    await expect(records.blocksStart(() => true)).resolves.toBe(true);
+    expect(recordsOf(made.state)).toEqual([`${RUN_ID}.json`]);
+    rmSync(join(made.root, "b.txt"), { recursive: true });
+    made.write(AFTER, "b.txt");
+    await expect(records.state(RUN_ID)).resolves.toMatchObject({
+      outstanding: { paths: ["b.txt", "c.txt"] },
+      unclear: { count: 0 },
+    });
+  });
+
+  it("reads a record again that was held open for a moment", async () => {
+    const made = await project();
+    await crash(made, "undo", ["a.txt"]);
+    const file = recordFile(made.state);
+    const content = readFileSync(file, "utf8");
+    rmSync(file);
+    mkdirSync(file);
+    const state = made.restarted().state(RUN_ID);
+    rmSync(file, { recursive: true });
+    writeFileSync(file, content);
+    await expect(state).resolves.toMatchObject({ outstanding: { count: 2 } });
+  });
+
+  it("leaves the record of a running undo to its owner when another start looks", async () => {
+    const made = await project();
+    await crash(made, "undo", FILES);
+    const records = made.restarted();
+    await expect(records.blocksStart(() => true)).resolves.toBe(false);
+    expect(recordsOf(made.state)).toEqual([`${RUN_ID}.json`]);
+    await expect(records.state(RUN_ID)).resolves.toBeUndefined();
+    expect(recordsOf(made.state)).toEqual([]);
+  });
+
   it("tries again to end a settled record that could not be taken away", async () => {
     const made = await project();
     const close = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);

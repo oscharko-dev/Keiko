@@ -32,7 +32,7 @@ import {
   nativePeerOwnsFiles,
   runNativeWorkspaceWrite,
 } from "./nativeWriteGate.js";
-import { signatures } from "./opencodeRevertGuard.js";
+import { READ_ATTEMPTS, READ_RETRY_MS, readSettled, signatures } from "./opencodeRevertGuard.js";
 import { writeSelection } from "./opencodeSelectiveRevert.js";
 
 /**
@@ -346,15 +346,35 @@ function isOwnRoot(context: RecordContext, { runId, workspaceRoot }: OpenRevertR
   return own !== undefined && realpathSync(own) === realpathSync(workspaceRoot);
 }
 
+/**
+ * What the files hold now. One that another program keeps from being read says nothing about the
+ * record: it stands without a fingerprint, so it is named as unclear and everything else goes on.
+ */
+async function readableSignatures(
+  context: RecordContext,
+  { runId, workspaceRoot, files }: OpenRevertRecord,
+): Promise<readonly (string | undefined)[]> {
+  const paths = files.map(({ path }) => path);
+  const read = await readSettled(workspaceRoot, paths);
+  if ("landed" in read) return read.landed;
+  const found: (string | undefined)[] = [];
+  for (const path of paths) {
+    try {
+      found.push(...(await signatures(workspaceRoot, [path]))); // NOSONAR typescript:S9382 -- one file at a time
+    } catch (error) {
+      recordInterruptedRevertFailure(context.activityLog, runId, "read", error);
+      found.push(undefined);
+    }
+  }
+  return found;
+}
+
 async function compareFiles(
   context: RecordContext,
   record: OpenRevertRecord,
 ): Promise<ComparedFiles> {
   const own = isOwnRoot(context, record);
-  const now = await signatures(
-    record.workspaceRoot,
-    record.files.map(({ path }) => path),
-  );
+  const now = await readableSignatures(context, record);
   const written: OpenRevertFile[] = [];
   const outstanding: FinishableFile[] = [];
   const byHand: OpenRevertFile[] = [];
@@ -387,7 +407,10 @@ function damaged(context: RecordContext, runId: string): boolean {
   return statSync(recordPath(context, runId) + ".corrupt", { throwIfNoEntry: false }) !== undefined;
 }
 
-/** Use the ledger for membership. The JSON is never an authority for the checkout. */
+/**
+ * Use the ledger for membership. The JSON is never an authority for the checkout. The look leaves
+ * a settled record where it is: the run may still be undoing, and only its owner ends its record.
+ */
 async function blocksStart(
   context: RecordContext,
   owns: (runId: string) => boolean,
@@ -396,7 +419,7 @@ async function blocksStart(
     for (const name of directoryEntries(context, true)) {
       const runId = RECORD_NAME.exec(name.replace(/\.corrupt$/u, ""))?.[1];
       if (runId === undefined || !owns(runId)) continue;
-      const state = await interruptedState(context, runId, true);
+      const state = await interruptedState(context, runId, "admission");
       if (holdsCheckout(state)) return true;
     }
     return false;
@@ -431,19 +454,32 @@ function canInspectRecord(
   return true;
 }
 
+/** A record another program holds open for a moment is read again before it counts as damaged. */
+async function settledRecord(
+  context: RecordContext,
+  runId: string,
+): Promise<OpenRevertRecord | "damaged" | undefined> {
+  for (let attempt = 1; ; attempt += 1) {
+    const record = readRecord(context, runId);
+    if (record !== "damaged" || attempt >= READ_ATTEMPTS || damaged(context, runId)) return record;
+    await new Promise<void>((resolve) => setTimeout(resolve, READ_RETRY_MS)); // NOSONAR typescript:S9382 -- the pause separates two attempts
+  }
+}
+
 async function interruptedState(
   context: RecordContext,
   runId: string,
-  admittedRoot = false,
+  look: "person" | "admission" = "person",
 ): Promise<CodingWorkbenchRuntimeInterruptedRevert | "damaged" | undefined> {
-  const record = readRecord(context, runId);
   try {
+    const record = await settledRecord(context, runId);
     if (record === "damaged") return record;
     if (record === undefined)
       return RECORD_NAME.test(`${runId}.json`) && damaged(context, runId) ? "damaged" : undefined;
-    if (!canInspectRecord(context, record, admittedRoot)) return undefined;
+    if (!canInspectRecord(context, record, look === "admission")) return undefined;
     const compared = await compareFiles(context, record);
     if (isSettled(record, compared)) {
+      if (look === "admission") return undefined;
       removeRecord(context, runId);
       recordInterrupted(context.activityLog, record, "complete");
       return undefined;

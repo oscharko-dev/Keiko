@@ -55,8 +55,8 @@ const NO_FOLLOW_READ = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_N
 /** Files fingerprinted at once, so a turn that changed many files never exhausts descriptors. */
 const WITNESS_BATCH = 16;
 /** Attempts at reading the files after the write: a file another program holds open is retried. */
-const READ_ATTEMPTS = 3;
-const READ_RETRY_MS = 50;
+export const READ_ATTEMPTS = 3;
+export const READ_RETRY_MS = 50;
 
 /** How a guarded runtime write ended. `done` includes a write whose answer was lost. */
 export type RevertSettlement = "clean" | "response-lost";
@@ -257,7 +257,7 @@ export async function signatures(
 }
 
 /** The files' fingerprints, or `undefined` when one still cannot be read after a few attempts. */
-async function readSettled(
+export async function readSettled(
   root: string,
   files: readonly string[],
 ): Promise<
