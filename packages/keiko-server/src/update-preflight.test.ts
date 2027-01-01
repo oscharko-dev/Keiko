@@ -2635,14 +2635,12 @@ describe("update preflight service", () => {
     latest.mockClear();
     expect(await service.getStartupReport(logged, "repeat-check-0001")).toBe(good);
     expect(latest).toHaveBeenCalled();
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        op: "update.registry.checked",
-        correlationId: "repeat-check-0001",
-        level: "warn",
-        extra: expect.objectContaining({ status: "unavailable" }),
-      }),
+    const line = events.find(
+      (event) =>
+        event.correlationId === "repeat-check-0001" && event.op === "update.registry.checked",
     );
+    expect(line).toMatchObject({ level: "warn" });
+    expect(line?.extra).toMatchObject({ status: "unavailable", updateAvailable: false });
     version = "0.2.12";
     now += hour - 1;
     expect(await service.getStartupReport(deps)).toBe(good);
@@ -2653,14 +2651,18 @@ describe("update preflight service", () => {
 
   it("retries a failed startup after an hour and dates the next day from manual success", async () => {
     let now = 0;
-    let version: string | undefined;
-    const { deps, service } = npmService(REVIEWED, { clock: () => new Date(now) }, () => version);
+    const source: { version?: string } = {};
+    const { deps, service } = npmService(
+      REVIEWED,
+      { clock: () => new Date(now) },
+      () => source.version,
+    );
     const failed = await service.getStartupReport(deps);
-    version = "0.2.11";
+    source.version = "0.2.11";
     now += hour - 1;
     expect(await service.getStartupReport(deps)).toBe(failed);
     now += 1;
-    expect((await service.getStartupReport(deps)).targetVersion).toBe(version);
+    expect((await service.getStartupReport(deps)).targetVersion).toBe(source.version);
     now += 23 * hour;
     const asked = await service.runManualCheck(deps);
     now += hour;
@@ -2674,10 +2676,12 @@ describe("update preflight service", () => {
   it("offers an update that can still be started when the window is opened later", async () => {
     let now = Date.parse("2026-12-22T08:00:00.000Z");
     const candidateAuthority = createUpdateCandidateAuthority({ now: () => now });
-    const { deps, service } = npmService(REVIEWED, {
-      candidateAuthority,
-      clock: () => new Date(now),
-    });
+    let version: string | undefined = "0.2.11";
+    const { deps, service } = npmService(
+      REVIEWED,
+      { candidateAuthority, clock: () => new Date(now) },
+      () => version,
+    );
     const asked = await service.runManualCheck(deps, "asked-correlation");
     expect(await service.getStartupReport(deps)).toBe(asked);
     now += 3 * 60 * 60_000;
@@ -2687,6 +2691,15 @@ describe("update preflight service", () => {
     expect({ ...later, candidate: undefined }).toEqual({ ...asked, candidate: undefined });
     // The renewed offer is the one that stays.
     expect(await service.getStartupReport(deps)).toBe(later);
+    now += 24 * hour;
+    version = undefined;
+    const [first, second] = await Promise.all([
+      service.getStartupReport(deps),
+      service.getStartupReport(deps),
+    ]);
+    expect(Date.parse(first.candidate?.expiresAt ?? "")).toBeGreaterThan(now);
+    expect(second).toBe(first);
+    expect({ ...first, candidate: undefined }).toEqual({ ...asked, candidate: undefined });
     deps.store.close();
   });
 

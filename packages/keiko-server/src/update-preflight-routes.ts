@@ -361,41 +361,90 @@ function readingFailed(report: UpdatePreflightReport): boolean {
   );
 }
 
+const RETRY_DELAY_MS = 60 * 60_000;
+const DAILY_INTERVAL_MS = 24 * RETRY_DELAY_MS;
+
+function preflightTime(options: UpdatePreflightRuntimeOptions): number {
+  return (options.clock?.() ?? new Date()).getTime();
+}
+
+// A candidate is valid for minutes, the window may be opened again hours later.
+function withLiveCandidate(
+  options: UpdatePreflightRuntimeOptions,
+  deps: UiHandlerDeps,
+  report: UpdatePreflightReport,
+  correlationId: string | undefined,
+): UpdatePreflightReport {
+  const { candidate, ...bare } = report;
+  if (candidate === undefined || Date.parse(candidate.expiresAt) > preflightTime(options))
+    return report;
+  const mode = installModeForPreflight(deps, options);
+  const renewed = options.candidateAuthority?.issue(bare, mode, correlationId);
+  return renewed === undefined ? bare : { ...bare, candidate: renewed };
+}
+
+type ReportReader = (
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  reading: PreflightReading,
+) => Promise<UpdatePreflightReport>;
+
+function createReportReader(options: UpdatePreflightRuntimeOptions): ReportReader {
+  let shown: UpdatePreflightReport | undefined;
+  let nextCheckAt = 0;
+  let pending: Promise<UpdatePreflightReport> | undefined;
+
+  async function check(
+    deps: UiHandlerDeps,
+    correlationId: string | undefined,
+    reading: PreflightReading,
+  ): Promise<UpdatePreflightReport> {
+    const report = await runUpdatePreflight(deps, options, correlationId, reading);
+    if (readingFailed(report)) {
+      nextCheckAt = Math.max(nextCheckAt, preflightTime(options) + RETRY_DELAY_MS);
+      if (shown !== undefined && !readingFailed(shown)) {
+        if (reading === "asked") return report;
+        shown = withLiveCandidate(options, deps, shown, correlationId);
+        return shown;
+      }
+    } else {
+      nextCheckAt = preflightTime(options) + DAILY_INTERVAL_MS;
+    }
+    shown = report;
+    return report;
+  }
+
+  // Every window uses the same service. Recheck the deadline after waiting for another
+  // reader or a manual check, including when several windows resume together after sleep.
+  return async function read(
+    deps: UiHandlerDeps,
+    correlationId: string | undefined,
+    reading: PreflightReading,
+  ): Promise<UpdatePreflightReport> {
+    while (pending !== undefined) await pending;
+    if (reading === "passive" && shown !== undefined && preflightTime(options) < nextCheckAt) {
+      shown = withLiveCandidate(options, deps, shown, correlationId);
+      return shown;
+    }
+    pending = check(deps, correlationId, reading);
+    try {
+      return await pending;
+    } finally {
+      pending = undefined;
+    }
+  };
+}
+
 export function createUpdatePreflightService(
   options: UpdatePreflightRuntimeOptions = {},
 ): UpdatePreflightService {
-  let latest: Promise<UpdatePreflightReport> | undefined;
-  let shown: UpdatePreflightReport | undefined;
-  // A candidate is valid for minutes, the window may be opened again hours later.
-  const withLiveCandidate = (
-    deps: UiHandlerDeps,
-    report: UpdatePreflightReport,
-    correlationId: string | undefined,
-  ): UpdatePreflightReport => {
-    const { candidate, ...bare } = report;
-    const now = (options.clock?.() ?? new Date()).getTime();
-    if (candidate === undefined || Date.parse(candidate.expiresAt) > now) return report;
-    const mode = installModeForPreflight(deps, options);
-    const renewed = options.candidateAuthority?.issue(bare, mode, correlationId);
-    return renewed === undefined ? bare : { ...bare, candidate: renewed };
-  };
+  const read = createReportReader(options);
   return {
-    async getStartupReport(deps, correlationId): Promise<UpdatePreflightReport> {
-      latest ??= runUpdatePreflight(deps, options, correlationId, "passive");
-      const cached = await latest;
-      const report = withLiveCandidate(deps, cached, correlationId);
-      if (report !== cached) latest = Promise.resolve(report);
-      shown = report;
-      return report;
+    getStartupReport(deps, correlationId): Promise<UpdatePreflightReport> {
+      return read(deps, correlationId, "passive");
     },
-    async runManualCheck(deps, correlationId): Promise<UpdatePreflightReport> {
-      const report = await runUpdatePreflight(deps, options, correlationId);
-      const gap = latest === undefined || (shown !== undefined && readingFailed(shown));
-      if (gap || !readingFailed(report)) {
-        latest = Promise.resolve(report);
-        shown = report;
-      }
-      return report;
+    runManualCheck(deps, correlationId): Promise<UpdatePreflightReport> {
+      return read(deps, correlationId, "asked");
     },
     // Asks again before the update starts. It never loads a version the person has not seen.
     runValidationCheck(deps): Promise<UpdatePreflightReport> {
