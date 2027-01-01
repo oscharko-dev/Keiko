@@ -1449,7 +1449,7 @@ jobs:
   sbom-provenance:
     name: Attest trusted SBOM provenance
     if: ${{ github.event_name == 'push' }}
-    needs: [build-scan-sbom-smoke, ui]
+    needs: [secret-scan, build-scan-sbom-smoke, ui]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

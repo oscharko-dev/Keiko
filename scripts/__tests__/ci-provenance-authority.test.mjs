@@ -32,7 +32,7 @@ describe("CI provenance authority", () => {
   it("attests only trusted push artifacts without executing repository code", () => {
     const job = workflow.jobs["sbom-provenance"];
     expect(job.if).toBe("${{ github.event_name == 'push' }}");
-    expect(job.needs).toEqual(["build-scan-sbom-smoke", "ui"]);
+    expect(job.needs).toEqual(["secret-scan", "build-scan-sbom-smoke", "ui"]);
     expect(job.permissions).toEqual({
       actions: "read",
       attestations: "write",
