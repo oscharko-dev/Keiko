@@ -5478,11 +5478,14 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
     expect(asked.embedded).toEqual([]);
   });
 
+  /** Room for the fixed instructions and some of the merged passages, never for all of them. */
+  const SMALL_WINDOW = 1_280;
+
   it("keeps the found passage first when the window holds fewer passages than were merged", async () => {
     const asked = await askPod({
       slug: "follow-up-fitted",
       text: HANDBOOK,
-      window: () => 1_150,
+      window: () => SMALL_WINDOW,
       answer: (_prompt, round) =>
         round === 1 ? "SEARCH: confidentiality lasts" : "Confidentiality lasts forever [1].",
     });
@@ -5507,7 +5510,7 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
         if (round === 1) return "SEARCH: confidentiality lasts";
         if (round > 2) return "Confidentiality lasts forever [1].";
         // What the Gateway does before it reports the overflow: the stated window is adopted.
-        window = 1_150;
+        window = SMALL_WINDOW;
         const overflow = new ContextOverflowError("provider reported context overflow");
         overflow.reportedContextWindowTokens = window;
         throw overflow;
