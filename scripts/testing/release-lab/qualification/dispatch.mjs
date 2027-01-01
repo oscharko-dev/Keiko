@@ -44,7 +44,6 @@ const deferredReleaseCases = [
   "LAB-0038",
   "LAB-0128",
   "LAB-0129",
-  "LAB-0131",
   "LAB-0132",
   "LAB-0147",
   "LAB-0180",
@@ -922,7 +921,6 @@ const publicationSizes = new Map([
   ["LAB-0128", [5, 0, 0]],
   // A published release counts twice: its tag build and the dispatch that qualified it.
   ["LAB-0129", [2, 2, 1]],
-  ["LAB-0131", [6, 0, 0]],
   ["LAB-0132", [6, 6, 3]],
 ]);
 

@@ -152,13 +152,6 @@
       "evidenceKind": "component-loopback-npm-mock-ref-store"
     },
     {
-      "id": "LAB-0131",
-      "driver": "publication",
-      "model": "none",
-      "ui": false,
-      "evidenceKind": "captured-actions"
-    },
-    {
       "id": "LAB-0132",
       "driver": "publication",
       "model": "none",

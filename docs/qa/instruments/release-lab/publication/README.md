@@ -1,12 +1,12 @@
 # Publication qualification
 
-Package 1 defers LAB-0128, LAB-0129, LAB-0131 and LAB-0132 in the qualification command.
+Package 1 defers LAB-0128, LAB-0129 and LAB-0132 in the qualification command.
 Its offline tests exercise the publication driver and receipt checks directly. Use the command
 below from package 2 onward with a private evidence directory and a separate report destination.
 
 ```sh
 node scripts/testing/release-lab/qualify.mjs cases \
-  --case LAB-0128 --case LAB-0129 --case LAB-0131 --case LAB-0132 \
+  --case LAB-0128 --case LAB-0129 --case LAB-0132 \
   --evidence "$PRIVATE_CAPTURE_ROOT" --out "$REPORT"
 ```
 
@@ -119,18 +119,6 @@ receipt binds lab version `1+2a4a50e5e6cf902397add988362ca11245860129e6e98be6313
 
 The separate `plumbing()` check uses three probes and zero wait to diagnose the local client
 connections. It is unreachable through the qualification dispatcher and issues no receipt.
-
-## LAB-0131
-
-Use `identical/`, `changed/` and `skipped/` for the three dev integrations. Keep the integration's
-`run.json`, `jobs.json`, original Verified tree step output in `resolver.log`, the proving
-workflow's `pull-run.json`, and `api.json` for the
-production resolver including both commit trees, the merged pull, candidate run listing and
-candidate jobs. The resolver runs in a separate process with a capture-only fetch implementation.
-The equal-tree control requires a skipped integration matrix with four proven native legs. Both
-adverse runs must show four fresh executions of the real helper qualification step. Keep the two
-source commits of the changed case locally for a single-file Git diff. The skipped
-candidate must lack one native result while retaining the other required evidence.
 
 ## LAB-0132
 

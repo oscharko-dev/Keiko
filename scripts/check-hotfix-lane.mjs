@@ -20,7 +20,7 @@ import {
   isVersionOnlyManifestChange,
   requestsHotfixLane,
 } from "./lib/hotfix-lane.mjs";
-import { changedEntries } from "./select-ci-tests.mjs";
+import { changedEntries } from "./lib/changed-entries.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
 
