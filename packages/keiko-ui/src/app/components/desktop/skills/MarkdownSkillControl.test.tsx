@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { URL, fileURLToPath } from "node:url";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import userEvent from "@testing-library/user-event";
 import {
   act,
@@ -323,7 +324,9 @@ describe("Chat Markdown skill controls", () => {
     fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
     // Shift+Tab wraps to the last focusable library control.
     expect(within(dialog).getByRole("button", { name: "Draft with AI" })).toBeVisible();
-    expect(within(dialog).getByLabelText("Import")).toHaveFocus();
+    expect(
+      within(dialog).getByRole("button", { name: "Create a template from a Jira project" }),
+    ).toHaveFocus();
     expect((await axe(dialog)).violations).toEqual([]);
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -699,7 +702,7 @@ describe("Chat skill selection lifecycle", () => {
 
 it("keeps the large dialog gutter until the compact viewport threshold", () => {
   const shell = readFileSync(
-    fileURLToPath(new URL("../modals/modalShell.module.css", import.meta.url)),
+    resolve(fileURLToPath(import.meta.url), "../../modals/modalShell.module.css"),
     "utf8",
   );
   expect(shell).toContain("padding: var(--space-9)");
