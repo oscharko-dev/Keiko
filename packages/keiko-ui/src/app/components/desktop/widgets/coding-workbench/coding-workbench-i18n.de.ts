@@ -200,7 +200,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.checkHelp.scripts-refused":
     "Meist verhindert das eine Regel deiner Organisation. Führe die Prüfung dort aus, wo Skriptdateien erlaubt sind, zum Beispiel in deiner Build-Pipeline.",
   "codingWorkbench.turnSummary.checkHelp.dependencies-unavailable":
-    "Prüfe die Paketquelle in den Einstellungen. Dann prüfe erneut.",
+    "Prüfe die Paketquelle in den Einstellungen. Unter macOS außerhalb von Docker oder Podman lässt Keiko deine vorhandenen node_modules unverändert, auch von anderen Plattformen. Bei einer Neuinstallation überspringt Keiko Prüfungen, wenn das Projekt Installationsskripte oder binding.gyp braucht oder Yarn oder pnpm verwendet.",
   "codingWorkbench.turnSummary.missed.commit": "Nicht committet",
   "codingWorkbench.turnSummary.missed.push": "Nicht gepusht",
   "codingWorkbench.turnSummary.missed.pullRequest": "Pull Request nicht geöffnet",

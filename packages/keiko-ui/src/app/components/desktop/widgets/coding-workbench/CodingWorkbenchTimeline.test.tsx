@@ -481,6 +481,32 @@ describe("CodingWorkbenchTimeline", () => {
   // nothing for the verifier to run and a run whose steps never executed are not failed checks. The
   // row says so in its badge and stays one line, because the result card gives the reason; opened, it
   // holds that same reason. Only a check that ran and went red keeps "Failed" and opens by itself.
+  it.each(["en", "de"] as const)("shows the local Mac dependency rule in %s", async (locale) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    try {
+      const { container } = render(
+        <I18nProvider>
+          <Timeline
+            active={false}
+            events={[]}
+            activity={activityLike(feedWithVerificationOutcomes())}
+            questions={IDLE_QUESTIONS}
+          />
+        </I18nProvider>,
+      );
+      const result = container.querySelector('[data-tool-state="dependencies-unavailable"]');
+      expect(result).toHaveTextContent("macOS");
+      expect(result).toHaveTextContent("node_modules");
+      expect(result).toHaveTextContent(
+        locale === "de" ? "Installationsskripte" : "install scripts",
+      );
+      expect(result).toHaveTextContent(locale === "de" ? "Yarn oder pnpm" : "Yarn or pnpm");
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
   it("shows why a verification did not run instead of a red failed badge", () => {
     const { container } = render(
       <Timeline
@@ -556,6 +582,10 @@ describe("CodingWorkbenchTimeline", () => {
     ).toHaveTextContent("Dependencies missing");
     expect(noDependencies).toHaveTextContent("The project's dependencies could not be installed.");
     expect(noDependencies).toHaveTextContent("Check the package source in Settings.");
+    expect(noDependencies).toHaveTextContent("macOS");
+    expect(noDependencies).toHaveTextContent("install scripts");
+    expect(noDependencies).toHaveTextContent("Yarn or pnpm");
+    expect(noDependencies).toHaveTextContent("node_modules");
     expect(noDependencies).not.toHaveTextContent("Install the dependencies in the project folder");
 
     for (const unrun of [trust, empty, skipped, noIsolation, noScripts, noDependencies]) {

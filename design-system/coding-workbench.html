@@ -301,11 +301,15 @@
           </p>
         </div>
         <p>
-          When a successful run has check results, the live status line names the latest result of
-          each check in that run. <b>Run finished. Tests: Not run</b> tells the person that the task
-          ended while a test request was blocked. A check interrupted before a verdict reads
-          <b>Incomplete</b>. Without current results from the server, the status reads
-          <b>Run finished</b>. Starting the next run clears the previous results.
+          The expanded result for missing dependencies explains why a check on macOS outside Docker
+          or Podman may skip a project. Keiko keeps user-installed node_modules even from another
+          platform. Without them it skips Yarn or pnpm projects and projects that need install
+          scripts or binding.gyp. When a successful run has check results, the live status line
+          names the latest result of each check in that run.
+          <b>Run finished. Tests: Not run</b> tells the person that the task ended while a test
+          request was blocked. A check interrupted before a verdict reads <b>Incomplete</b>. Without
+          current results from the server, the status reads <b>Run finished</b>. Starting the next
+          run clears the previous results.
         </p>
         <p>
           When Windows refuses to start the runtime, show the reason in the failed run.

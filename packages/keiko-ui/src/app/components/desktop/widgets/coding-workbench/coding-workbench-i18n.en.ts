@@ -183,7 +183,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.checkHelp.scripts-refused":
     "Usually a rule of your organization prevents that. Run the check where script files are allowed, for example in your build pipeline.",
   "codingWorkbench.turnSummary.checkHelp.dependencies-unavailable":
-    "Check the package source in Settings. Then check again.",
+    "Check the package source in Settings. On macOS outside Docker or Podman, Keiko keeps your existing node_modules, even from another platform. Without them, it skips Yarn or pnpm projects and projects that need install scripts or binding.gyp.",
   "codingWorkbench.turnSummary.missed.commit": "Not committed",
   "codingWorkbench.turnSummary.missed.push": "Not pushed",
   "codingWorkbench.turnSummary.missed.pullRequest": "Pull request not opened",
