@@ -7827,6 +7827,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.branchName": "Branch-Name",
   "gitClientWindow.ui.baseBranch": "Basis-Branch",
   "gitClientWindow.ui.current": "aktuell",
+  "gitClientWindow.ui.checkBranchName":
+    "Prüfe den Ausgangspunkt und gib einen gültigen Branchnamen ohne Leerzeichen oder zwei aufeinanderfolgende Punkte ein.",
   "gitClientWindow.ui.branchHint":
     "Der Branch beginnt beim ausgewählten Basis-Branch. Commit-Hashes bleiben intern.",
   "gitClientWindow.ui.currentCommit": "Aktueller Commit {commit}",

@@ -228,21 +228,25 @@ function localRepositoryAction(
   return LOCAL_REPOSITORY_ACTIONS.find((action) => action === kind);
 }
 
-// #4444: the existing closed failure code identifies the recovery; never infer it from stderr. A
-// local `conflict` is another Git operation on this repository (a held lock, a moved head or index),
-// said in words because with parallel Workbenches it is an ordinary moment (owner decision
-// 2026-12-12). A crash can leave such a lock behind for good, and Keiko releases only its own, so
-// `locked` also says how the person ends it.
-function failureRecovery(outcome: GitMutationOutcome): "signing" | "busy" | "locked" | null {
+function branchRecovery(outcome: GitMutationOutcome): "branchName" | null {
+  if (outcome.actionKind !== "branch-create") return null;
+  return outcome.executionErrorCode === "precondition-failed" ? "branchName" : null;
+}
+
+function failureRecovery(
+  outcome: GitMutationOutcome,
+): "branchName" | "signing" | "busy" | "locked" | null {
   if (outcome.status === "blocked" && outcome.blockReason === "checkout-busy") return "busy";
-  if (outcome.status !== "recovery-required" && outcome.status !== "failed") return null;
+  if (outcome.status !== "recovery-required" && outcome.status !== "failed")
+    return branchRecovery(outcome);
   if (outcome.actionKind === "commit" && outcome.executionErrorCode === "signature-failed")
     return "signing";
   const local = localRepositoryAction(outcome.actionKind) !== undefined;
-  return local && outcome.executionErrorCode === "conflict" ? "locked" : null;
+  return local && outcome.executionErrorCode === "conflict" ? "locked" : branchRecovery(outcome);
 }
 
 const RECOVERY_TEXTS = {
+  branchName: ["gitClientWindow.ui.checkBranchName"],
   signing: ["gitClientWindow.ui.commitSigningRecovery"],
   busy: ["gitClientWindow.ui.repositoryBusy"],
   locked: ["gitClientWindow.ui.repositoryBusy", "gitClientWindow.ui.leftoverLock"],

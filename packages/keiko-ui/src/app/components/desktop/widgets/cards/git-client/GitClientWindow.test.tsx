@@ -3945,6 +3945,27 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
+  it("explains a refused branch name and keeps Escape available", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      branchCreate: vi.fn<GitClientSeam["branchCreate"]>(async () => ({
+        schemaVersion: "1",
+        status: "recovery-required",
+        actionKind: "branch-create",
+        executionErrorCode: "precondition-failed",
+      })),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await user.click(await readyAction("New branch"));
+    const dialog = screen.getByRole("dialog", { name: "New branch" });
+    await user.type(within(dialog).getByLabelText("Branch name"), "bad ..name");
+    await user.click(within(dialog).getByRole("button", { name: "Create branch" }));
+    expect(await within(dialog).findByText(/valid branch name/u)).toBeInTheDocument();
+    expect(client.branchSwitch).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(dialog).not.toBeInTheDocument();
+  });
+
   it("keeps the new-branch dialog open and shows the reason when the create-then-switch is blocked", async () => {
     const user = userEvent.setup();
     const client = makeClient({
