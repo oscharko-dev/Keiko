@@ -150,6 +150,22 @@ function completeHistoryTask(
   );
 }
 
+function boundWorkbench(
+  deps: UiHandlerDeps,
+  root: string,
+): {
+  readonly bound: ReturnType<
+    NonNullable<NonNullable<UiHandlerDeps["workspaceLifecycle"]>["selectFolder"]>
+  >;
+  readonly snapshots: NonNullable<UiHandlerDeps["codingRuntimeSnapshotStore"]>;
+} {
+  const view = deps.workbenchSelection?.(4);
+  const bound = view?.workspaceLifecycle?.selectFolder?.({ root, requestedBy: "test-operator" });
+  const snapshots = view?.codingRuntimeSnapshotStore;
+  if (bound === undefined || snapshots === undefined) throw new Error("Expected a bound workspace");
+  return { bound, snapshots };
+}
+
 async function seedInterruptedWorkbench(
   uiDbPath: string,
   runId: string,
@@ -157,10 +173,7 @@ async function seedInterruptedWorkbench(
 ): Promise<string> {
   const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "5" }, false, uiDbPath);
   deps.store.createProject(root);
-  const view = deps.workbenchSelection?.(4);
-  const bound = view?.workspaceLifecycle?.selectFolder?.({ root, requestedBy: "test-operator" });
-  const snapshots = view?.codingRuntimeSnapshotStore;
-  if (bound === undefined || snapshots === undefined) throw new Error("Expected a bound workspace");
+  const { bound, snapshots } = boundWorkbench(deps, root);
   snapshots.create({ ...liveRun(runId), ...runtimeWorkspaceBindingFacts(bound) });
   deps.store.codingHistory?.begin({
     projectPath: root,

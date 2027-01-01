@@ -1094,6 +1094,16 @@ async function restoreUndo(
     // Git's index is put back after this line, so an end in between loses what was staged.
     staged: (staged.indexMoves?.entries.length ?? 0) > 0,
   });
+  return putBack(ports, run, staged, correlationId);
+}
+
+/** The write itself, once its record stands: Git's index first, then the turn's files. */
+async function putBack(
+  ports: OpenCodeRevertPorts,
+  run: OpenCodeRevertRun,
+  staged: OpenCodeStagedRevert,
+  correlationId: string,
+): Promise<RevertOutcome> {
   const moved = await reapplyIndexMoves(run, staged, correlationId);
   if (moved === "changed") return { ok: false, reason: "index-changed" };
   if (moved === "failed") return { ok: false, reason: "revert-failed" };
