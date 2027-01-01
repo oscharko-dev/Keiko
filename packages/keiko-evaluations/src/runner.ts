@@ -129,10 +129,14 @@ function resolveModelPort(
 // Even with a live model the fixture scripts the child process. The verifier still admits
 // each planned command, binds approved scripts and scores the exit code. The simulated
 // backend and its process port travel together. No engine is probed or started.
-function scriptedVerification(fixture: EvaluationFixture): Pick<
-  UnitTestWorkflowDeps,
-  "spawn" | "processEnv" | "verificationStepScope" | "verificationNetworkEnforcement"
-> | undefined {
+function scriptedVerification(
+  fixture: EvaluationFixture,
+):
+  | Pick<
+      UnitTestWorkflowDeps,
+      "spawn" | "processEnv" | "verificationStepScope" | "verificationNetworkEnforcement"
+    >
+  | undefined {
   if (fixture.apply !== true) return undefined;
   return {
     spawn: fakeSpawn(fixture.applyVerificationExitCode ?? 0, "ok"),

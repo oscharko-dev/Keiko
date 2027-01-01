@@ -40,7 +40,6 @@ function validContextOptions(args: readonly string[]): boolean {
 }
 
 function parseArgs(args: readonly string[]): ContextArgs | null {
-  if (!validContextOptions(args)) return null;
   const dirRaw = flagValue(args, "--dir");
   const taskRaw = flagValue(args, "--task");
   const budgetRaw = flagValue(args, "--budget");
@@ -113,7 +112,7 @@ export async function runContextCli(args: readonly string[], io: CliIo): Promise
     io.out(USAGE);
     return 0;
   }
-  const parsed = parseArgs(args);
+  const parsed = validContextOptions(args) ? parseArgs(args) : null;
   if (parsed === null) {
     io.err(USAGE);
     return 2;
