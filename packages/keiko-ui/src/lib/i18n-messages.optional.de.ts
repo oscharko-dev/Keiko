@@ -3740,8 +3740,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Zeit ist abgelaufen. Die übrigen Anforderungen können in einem zweiten Lauf entworfen werden",
   "chat.jira.batch.stopped.tooLarge": "Der Bestand ist größer, als ein Entwurf fassen kann",
   "chat.jira.batch.stopped.nothingDrafted": "Es wurde nichts entworfen",
-  "damagedData.title.editor":
-    "Deine Editor-Einstellungen waren nicht lesbar. Du kannst jetzt neue Einstellungen speichern.",
   "damagedData.title.chats": "Deine Chats und Projekte waren nicht lesbar",
   "damagedData.title.knowledge": "Deine Knowledge Pods waren nicht lesbar",
   "damagedData.title.memory": "Deine Erinnerungen waren nicht lesbar",

@@ -11,20 +11,21 @@ import {
   type DamagedDataStore,
 } from "@/lib/damaged-data-api";
 import { formatDate } from "@/lib/format";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, useTranslate } from "@/lib/i18n";
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
 import { CopyButton } from "./copy/CopyButton";
+import { useEditorShellActions } from "./EditorShellActionsContext";
 import { FileTypeIcon } from "./files/FileTypeIcon";
 import { HEALTH_POLL_INTERVAL_MS } from "./hooks/useBackendHealth";
 import { useWindowStageEvidence } from "./hooks/useWindowStageEvidence";
 import { Icons } from "./Icons";
 import { SupportReportButton } from "./SupportReportButton";
+import { Button } from "./widgets/shared/Button";
 import { InlineMessage } from "./widgets/shared/InlineMessage";
 
 const ErrorIcon = Icons.error;
 
-const TITLES: Readonly<Record<DamagedDataStore, WidgetMessageKey>> = {
-  editor: "damagedData.title.editor",
+const TITLES: Readonly<Record<Exclude<DamagedDataStore, "editor">, WidgetMessageKey>> = {
   chats: "damagedData.title.chats",
   knowledge: "damagedData.title.knowledge",
   memory: "damagedData.title.memory",
@@ -87,6 +88,8 @@ function DamagedDataMessage({
   readonly onClose: () => void;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const translate = useTranslate();
+  const editor = useEditorShellActions();
   const locale = useLocale();
   useWindowStageEvidence("damaged data notice");
   const paths = files.map(({ path }) => path);
@@ -96,7 +99,11 @@ function DamagedDataMessage({
       tone="danger"
       announce
       icon={<ErrorIcon size={18} />}
-      title={t(TITLES[latest.store])}
+      title={
+        latest.store === "editor"
+          ? `${translate("window.type.editor.title")} · ${translate("settings.title")}`
+          : t(TITLES[latest.store])
+      }
       body={
         <>
           {t("damagedData.happened", { date: formatDate(latest.at, locale) })}{" "}
@@ -107,12 +114,17 @@ function DamagedDataMessage({
               <code>{path}</code>{" "}
             </span>
           ))}
-          {t("damagedData.next")}
+          {latest.store === "editor" ? null : t("damagedData.next")}
         </>
       }
       close={{ label: t("damagedData.close"), onClose }}
       actions={
         <>
+          {latest.store === "editor" && editor !== null && (
+            <Button size="sm" onClick={editor.openEditorSettings}>
+              {translate("command.openEditorSettings")}
+            </Button>
+          )}
           <SupportReportButton compact errorKey={`damaged-${latest.store}`} />
           <CopyButton what="location" text={paths.join("\n")} />
         </>
