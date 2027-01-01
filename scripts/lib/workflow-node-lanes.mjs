@@ -21,7 +21,6 @@ const SETUP_NODE = "actions/setup-node@";
 /** The workflows whose Node lanes must each verify the governed toolchain (ci-test-gate-wiring). */
 export const GOVERNED_RUNTIME_WORKFLOWS = Object.freeze([
   ".github/workflows/ci.yml",
-  ".github/workflows/ci-simple.yml",
   ".github/workflows/e2e-extended.yml",
   ".github/workflows/release.yml",
   ".github/workflows/portable-assets.yml",

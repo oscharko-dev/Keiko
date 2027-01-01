@@ -145,10 +145,7 @@ describe("workflow Node toolchain parity rejects", () => {
 });
 
 describe("workflow Node toolchain parity", () => {
-  it.each([
-    ["ci.yml", "change-scope"],
-    ["ci.yml", "secret-scan"],
-  ])(
+  it.each([["ci.yml", "secret-scan"]])(
     "%s selects the exact base runtime even when the candidate advances the baseline",
     (file, job) => {
       const { steps } = parse(readFileSync(join(WORKFLOW_DIR, file), "utf8")).jobs[job];
@@ -221,9 +218,8 @@ describe("workflow Node toolchain parity", () => {
         const step = group.steps[index];
         expect(
           step.with?.["node-version"] ===
-            (group.label === ".github/workflows/ci.yml:change-scope" ||
             (group.label === ".github/workflows/ci.yml:secret-scan" &&
-              index === classify(group.steps).setupNode[0])
+            index === classify(group.steps).setupNode[0]
               ? "${{ steps.base-runtime.outputs.node }}"
               : EXPECTED_NODE_BASELINE),
           `${group.label} step ${index}`,

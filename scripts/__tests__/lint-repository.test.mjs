@@ -364,11 +364,13 @@ describe("legs", () => {
 
   it("starts exactly the two legs the script knows, each with its own number", () => {
     const workflow = parse(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8"));
-    const job = workflow.jobs["repository-lint"];
-    expect(job.strategy.matrix.shard).toEqual([1, 2]);
+    const job = workflow.jobs.quality;
+    const legs = job.strategy.matrix.check.filter((check) => check.startsWith("lint-"));
+    expect(legs).toEqual(["lint-1", "lint-2"]);
     expect(job.strategy["fail-fast"]).toBe(false);
     const lint = job.steps.find((step) => step.run === "npm run lint");
-    expect(lint.env.KEIKO_LINT_LEG).toBe("${{ matrix.shard }}");
+    expect(lint.if).toBe("startsWith(matrix.check, 'lint-')");
+    expect(lint.env.KEIKO_LINT_LEG).toBe("${{ matrix.check == 'lint-1' && '1' || '2' }}");
   });
 
   it.each([["0"], ["1/2"], ["all"], [" 1"]])("refuses the leg %j", (leg) => {

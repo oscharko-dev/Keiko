@@ -5,7 +5,6 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 
-import { planFor } from "./ci-test-concept.mjs";
 import { compareStrings } from "./compare-strings.mjs";
 
 const CHECK_SCRIPT = /^(?:check:|lint$|typecheck$|format:check$|smoke:|test:|qualify:|arch:check)/u;
@@ -129,48 +128,8 @@ function stepChecks(step, scripts) {
     : checks;
 }
 
-function hasTrustedOmission(jobId, job) {
-  const exact = `!contains(needs.verified-tree.outputs.ci-out, ',${jobId},') && !cancelled() && `;
-  // GitHub && binds more tightly than ||. Never claim an exclusion when
-  // a trailing alternative outside the parenthesized event test can run.
-  const live = "(github.event_name != 'pull_request' || github.event.pull_request.state == 'open')";
-  const prefix = "${{ " + exact + live;
-  if (!job.if?.startsWith(prefix)) return false;
-  const suffix = job.if.slice(prefix.length);
-  return (
-    suffix === " }}" ||
-    (suffix.startsWith(" && ") && suffix.endsWith(" }}") && !suffix.includes("|"))
-  );
-}
-
-// A change of measurement records alone is its own admission row (#5030): one job runs for it, and
-// every job that names the same output as its reason to skip does not.
-export const MEASUREMENT_PLAN = "Measurement records";
-const MEASUREMENT_JOB = "${{ needs.change-scope.outputs.measurements-only == 'true' }}";
-const NOT_MEASUREMENTS = "&& needs.verified-tree.outputs.measurements-only != 'true' }}";
-// No base plan is ever selected beside a measurement change; the `ci` aggregate refuses one.
-const BASE_PLAN_JOB = "${{ !cancelled() && needs.change-scope.outputs.ci-plan != '' }}";
-
-// Only exact conditions on the trusted result can partition a job. Unknown
-// expressions participate in every row, including the default full event.
-export function applicableInPlan(jobId, job, step, plan) {
-  if (plan === MEASUREMENT_PLAN) {
-    if (job.if === BASE_PLAN_JOB) return false;
-    return !(hasTrustedOmission(jobId, job) && job.if.endsWith(NOT_MEASUREMENTS));
-  }
-  if (job.if === MEASUREMENT_JOB) return false;
-  const selector = "needs.change-scope.outputs.ci-plan";
-  if (jobId === "plan-checks" && step.if === selector + " == 'Version cut'") {
-    const guard = "${{ !cancelled() && " + selector + " != '' }}";
-    return plan === "Version cut" || job.if !== guard;
-  }
-  if (!hasTrustedOmission(jobId, job)) return true;
-  return planFor(plan, `ci/${jobId}`) !== "out";
-}
-
-function stepExecutions(workflow, jobId, job, scripts, plan) {
+function stepExecutions(workflow, jobId, job, scripts) {
   return (job.steps ?? [])
-    .filter((step) => workflow !== "ci.yml" || applicableInPlan(jobId, job, step, plan))
     .filter((step) => typeof step.run === "string" && runsOnPullRequest(step.if))
     .flatMap((step) =>
       stepChecks(step, scripts).map((check) => ({
@@ -182,7 +141,7 @@ function stepExecutions(workflow, jobId, job, scripts, plan) {
 }
 
 /** Every check execution of one pull_request event, in workflow order. */
-export function pullRequestExecutions(root, plan = "Full") {
+export function pullRequestExecutions(root) {
   const scripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts;
   const directory = join(root, ".github", "workflows");
   const files = readdirSync(directory).filter((name) => name.endsWith(".yml"));
@@ -191,7 +150,7 @@ export function pullRequestExecutions(root, plan = "Full") {
     if (!triggers(document).includes("pull_request")) return [];
     return Object.entries(document.jobs ?? {})
       .filter(([, job]) => runsOnPullRequest(job.if))
-      .flatMap(([jobId, job]) => stepExecutions(file, jobId, job, scripts, plan));
+      .flatMap(([jobId, job]) => stepExecutions(file, jobId, job, scripts));
   });
 }
 
