@@ -2630,6 +2630,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.hold.run-executing":
     "Ein Coding-Lauf ist noch aktiv. Warte, bis er endet, oder halte ihn an ({code}).",
   "codingWorkbench.hold.run-starting": "Ein Coding-Lauf startet. Warte auf seinen Status ({code}).",
+  "codingWorkbench.hold.undo-open":
+    "In diesem Ordner ist ein Vorgang offen. Öffne die frühere Aufgabe. Mach die Änderungen vollständig rückgängig oder stelle sie wieder her. Du kannst auch den Hinweis schließen ({code}).",
   "codingWorkbench.hold.task-held-elsewhere":
     "Diese Aufgabe wird anderweitig verwendet. Versuche es später erneut ({code}).",
   "codingWorkbench.hold.checkout-switching":
@@ -2775,8 +2777,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.unavailable.title": "Du kannst diese Änderungen nicht rückgängig machen",
   "codingWorkbench.revert.unavailable.state-path-too-long":
     "Der Pfad von Keikos Datenordner ist zu lang, um die früheren Dateiversionen zu speichern.",
+  "codingWorkbench.revert.damaged.title": "Prüfe deine Dateien, bevor du fortfährst",
+  "codingWorkbench.revert.unavailable.undo-record-damaged":
+    "Die Aufzeichnung zum Rückgängigmachen oder Wiederherstellen ist beschädigt. Keiko kann nicht feststellen, welche Dateien geändert wurden. Prüfe sie in Git und schließe dann diesen Hinweis.",
   "codingWorkbench.revert.unavailable.turn-not-recorded":
     "Keiko konnte die Änderungen für diese Anfrage nicht aufzeichnen.",
+  "codingWorkbench.revert.unavailable.keiko-restarted":
+    "Nach dem Neustart von Keiko kannst du die letzte Anfrage nicht mehr rückgängig machen.",
+  "codingWorkbench.revert.unavailable.run-stopped":
+    "Der Lauf wurde angehalten. Du kannst die letzte Anfrage nicht mehr rückgängig machen.",
   "codingWorkbench.revert.undo": "Letzte Anfrage rückgängig machen",
   "codingWorkbench.revert.undo.short": "Rückgängig machen",
   "codingWorkbench.revert.undo.confirm":

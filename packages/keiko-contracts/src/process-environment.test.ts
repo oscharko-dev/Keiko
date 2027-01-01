@@ -1,7 +1,25 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { environmentVariableNames, environmentVariableValue } from "./process-environment.js";
+import { checkProperty, unicodeString } from "../../../tests/support/property-testing.js";
+import {
+  configuredDirectory,
+  environmentVariableNames,
+  environmentVariableValue,
+} from "./process-environment.js";
 
 afterEach(() => vi.restoreAllMocks());
+
+it("treats an empty directory as absent and preserves every nonempty path verbatim", async () => {
+  expect(configuredDirectory(undefined)).toBeUndefined();
+  expect(configuredDirectory("")).toBeUndefined();
+  expect(configuredDirectory(" ")).toBe(" ");
+  await checkProperty({
+    name: "configured directory spelling",
+    generate: unicodeString(64),
+    property: (value) => {
+      if (value.length > 0) expect(configuredDirectory(value)).toBe(value);
+    },
+  });
+});
 
 describe("shared process environment lookup (#4408)", () => {
   it.each(["darwin", "linux"] as const)("retains exact names on %s", (platform) => {

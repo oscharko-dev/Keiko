@@ -1407,6 +1407,7 @@ describe("visibleAlert mutation failures (F-09a)", () => {
     ["action-finishing", "still finishing in this folder", "läuft in diesem Ordner noch aus"],
     ["run-executing", "still active", "noch aktiv"],
     ["run-starting", "starting", "startet"],
+    ["undo-open", "Undo or Restore", "Vorgang"],
     ["task-held-elsewhere", "in use elsewhere", "anderweitig"],
     ["checkout-switching", "checkout switch", "Checkout-Wechsel"],
   ] as const)("names %s on Start and Retry in both languages", (slotHold, english, german) => {

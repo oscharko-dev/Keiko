@@ -1,5 +1,3 @@
-import { resetUnguardedChoice } from "../coding-runtime/unguardedRunChoice.js";
-import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -18,7 +16,7 @@ import {
   withHelperPreparationFailure,
 } from "../test-support/windows-helper-preparation.js";
 import type { QualifiedPortableOpenCodeRuntime } from "../coding-runtime/productionPortableCodingRuntime.js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as tools from "@oscharko-dev/keiko-tools";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import { detectWorkspaceAt } from "@oscharko-dev/keiko-workspace";
@@ -51,11 +49,6 @@ import {
   type RealDirectoryFs,
   type WindowsReadRootHost,
 } from "./windowsStepSupervisor.js";
-
-// The person allowed checks without the Windows sandbox, unless a test asks first.
-beforeEach(() => {
-  allowUnguardedForTest("check");
-});
 
 const roots: string[] = [];
 
@@ -888,8 +881,7 @@ describe("Windows Workbench step availability", () => {
     },
   );
 
-  it("asks when the supervisor disappears after a good check, and runs nothing meanwhile", async () => {
-    resetUnguardedChoice();
+  it("goes on without the sandbox when the supervisor disappears after a good check", async () => {
     const source = join(temporary("keiko-probe-"), "keiko-runtime-supervisor.exe");
     writeFileSync(source, "verified");
     const windowsStep = await attestWindowsStepSupervisor({
@@ -935,16 +927,13 @@ describe("Windows Workbench step availability", () => {
       }),
     );
     try {
-      await expect(run(true)).resolves.toMatchObject({
-        heldUnguarded: "missing",
-        report: { results: [{ status: "denied" }] },
-      });
-      expect(selected).not.toHaveBeenCalled();
-      expect(spawn).not.toHaveBeenCalled();
-      // A run that may not use the host at all has nothing to ask.
-      const barred = await run(false);
-      expect(barred).toMatchObject({ report: { overallStatus: "denied" } });
-      expect(barred).not.toHaveProperty("heldUnguarded");
+      await run(true);
+      expect(selected).toHaveBeenCalledOnce();
+      expect(spawn).toHaveBeenCalledOnce();
+      // A run that may not use the host at all starts nothing there.
+      await expect(run(false)).resolves.toMatchObject({ report: { overallStatus: "denied" } });
+      expect(selected).toHaveBeenCalledOnce();
+      expect(spawn).toHaveBeenCalledOnce();
     } finally {
       command.mockRestore();
       platform.mockRestore();

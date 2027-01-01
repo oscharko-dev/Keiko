@@ -90,6 +90,12 @@ describe("flatten and selectRunEvents", () => {
 });
 
 describe("resolveLogDirectory", () => {
+  it("reads the dev logs when KEIKO_STATE_DIR is empty", () => {
+    expect(resolveLogDirectory(undefined, { KEIKO_STATE_DIR: "" })).toBe(
+      join(process.cwd(), ".keiko", "dev", "logs"),
+    );
+  });
+
   it("prefers the flag, then KEIKO_LAB_LOG_DIR, then the state directory, then the dev default", () => {
     expect(resolveLogDirectory("rel/logs", { KEIKO_LAB_LOG_DIR: "/env/logs" })).toBe(
       resolve("rel/logs"),

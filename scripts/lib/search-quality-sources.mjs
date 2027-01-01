@@ -80,6 +80,8 @@ export const SEARCH_QUALITY_SOURCES = Object.freeze({
     `${SERVER}/src/ask-human/model-guidance.ts`,
     `${SERVER}/src/grounded-repo-semantic-search.ts`,
     `${SERVER}/src/content-redactor.ts`,
+    // Sends the question and the indexed passages to the embedding model, one by one or as a batch.
+    `${SERVER}/src/pod-embedding-adapter.ts`,
     `${SERVER}/src/embedding-provider-identity.ts`,
     `${SERVER}/src/gateway-setup-embedding-selection.ts`,
     `${SERVER}/src/silent-reranker.ts`,

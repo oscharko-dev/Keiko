@@ -112,6 +112,13 @@ None of the captures shows the Chat History. The 12 of the Relationships window 
 committed as produced: since release 1.10.0 that window puts its detail below the list there. The other
 captures that came out with other bytes were not kept; the committed captures stay.
 
+The four producers ran again on 2027-01-01 (Linux x64, Node 26.13.1) after the editor got its own
+colours for forced colours (#5012). The app fixture now answers the read of damaged databases, which
+the interface sends at the start since this release. Component and editor fidelity passed with zero
+gated differences, all 108 running-app and 14 editor reference captures completed, and the seven
+accessibility modes reported zero serious or critical and zero unresolved incomplete findings. The
+captures are committed as produced: they also show the one-row composer and the named model in Chat.
+
 ## Artifact index
 
 | File                                                                                         | What                                                                                              |

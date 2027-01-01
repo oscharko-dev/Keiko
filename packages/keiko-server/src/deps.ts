@@ -6629,8 +6629,11 @@ function sharedCodingRuntimeServices(
     localHost?.forget(runId);
     projectMemory?.runForgotten?.(runId);
   });
+  const openReverts = openRevertsOf(args);
   return {
     ...services,
+    interruptedRevert: openReverts.records,
+    pruneOpenReverts: openReverts.prune,
     projectMemory,
     turnGit: createRunTurnGitLedger({
       workspaceRoot: (runId) => readRunWorkspace(args.bundle, runId)?.binding.activeRoot,
@@ -6677,10 +6680,8 @@ function codingRunWindowFields(
   const workbenchSlots = buildAdditionalWorkbenchViews(args, shared, bootstrap);
   shared.channel.workProbes.push(processWorkProbe(shared, [primary, ...workbenchSlots]));
   const content = codingAppSessionChannelFor(args, shared.channel, runProjection);
-  const openReverts = openRevertsOf(args);
   const resolveCodingRun = buildRunResolver(
     args,
-    openReverts.records,
     bootstrap,
     shared,
     [primary, ...workbenchSlots],
@@ -6698,7 +6699,7 @@ function codingRunWindowFields(
     codingAppSessionChannel: primary.codingAppSessionChannel,
     admission: shared.admission,
     resolveCodingRun,
-    pruneOpenReverts: openReverts.prune,
+    pruneOpenReverts: shared.pruneOpenReverts,
     codingTurnGit: shared.turnGit,
     runControls: shared.runControls,
     workspaceLifecycle: primary.workspaceLifecycle,
@@ -6763,6 +6764,8 @@ interface WorkbenchSlotSharedServices {
    * recall writes into the same port, so a run's list is complete whichever Workbench shows it.
    */
   readonly projectMemory: CodingRuntimeProjectMemoryPort | undefined;
+  readonly interruptedRevert: OpenRevertRecords;
+  readonly pruneOpenReverts: () => void;
   readonly turnGit: TurnGitOutcomeLedger;
   readonly codingRuntimeEvidenceAggregator: ReturnType<
     typeof createCodingRuntimeEvidenceAggregator
@@ -6913,6 +6916,7 @@ function buildWorkbenchControlPlane(
     {
       workbenchSlot: slot,
       turnGit: shared.turnGit,
+      interruptedRevert: shared.interruptedRevert,
       eventHub: shared.eventHub,
       verificationDebt: shared.verificationDebt,
       settledFacts: shared.settledFacts,
@@ -7159,6 +7163,7 @@ function resolveAssemblyCodingRuntimeHost(
 }
 
 interface ControlPlaneSlot {
+  readonly interruptedRevert: OpenRevertRecords;
   readonly turnGit: TurnGitOutcomeLedger;
   readonly workbenchSlot: number;
   readonly eventHub: CodingRuntimeEventHub;
@@ -7172,6 +7177,20 @@ interface ControlPlaneSlot {
   readonly actor?: boolean;
 }
 
+function checkoutUndoAdmission(
+  bundle: PersistenceBundle,
+  records: ControlPlaneSlot["interruptedRevert"],
+): (root: string) => Promise<boolean> {
+  return (root) => {
+    const digest = createHash("sha256").update(root, "utf8").digest("hex");
+    return records.blocksStart((runId) => {
+      if (bundle.codingRuntimeSnapshotStore?.get(runId)?.workspaceDigest === digest) return true;
+      const known = readRunWorkspace(bundle, runId)?.binding.activeRoot;
+      return known !== undefined && sameCheckout(known, root);
+    });
+  };
+}
+
 function buildUiCodingRuntimeControlPlane(
   args: UiHandlerRuntimeAssemblyArgs,
   codingRuntimeEvidenceAggregator: ReturnType<typeof createCodingRuntimeEvidenceAggregator>,
@@ -7181,10 +7200,6 @@ function buildUiCodingRuntimeControlPlane(
   slot: ControlPlaneSlot,
 ): ReturnType<typeof createCodingRuntimeControlPlane> | undefined {
   if (!args.bundle.codingRuntimeSnapshotStore || !args.bundle.workspaceLifecycle) return undefined;
-  const repositoryInstructions = createUiCodingRuntimeRepositoryInstructions(
-    args,
-    codingRuntimeHost,
-  );
   return createCodingRuntimeControlPlane({
     historyStore: args.bundle.uiStore,
     sessionContinuity: args.codingSessionContinuity,
@@ -7199,12 +7214,13 @@ function buildUiCodingRuntimeControlPlane(
     ...(runtimeVersion === undefined ? {} : { runtimeVersion }),
     snapshots: args.bundle.codingRuntimeSnapshotStore,
     turnGit: slot.turnGit,
+    undoBlocksStart: checkoutUndoAdmission(args.bundle, slot.interruptedRevert),
     evidence: codingRuntimeEvidenceAggregator,
     workspaceLifecycle: args.bundle.workspaceLifecycle,
     serverPrincipal: args.github.serverPrincipal,
     ...(codingRuntimeHost ? { runtimeHost: codingRuntimeHost } : {}),
     ...(projectMemory === undefined ? {} : { projectMemory }),
-    repositoryInstructions,
+    repositoryInstructions: createUiCodingRuntimeRepositoryInstructions(args, codingRuntimeHost),
     // KEIKO-0225: forward the operator diagnostic sink so mid-stream SSE fan-out write failures
     // surface as one redacted record per subscriber instead of being silently swallowed.
     // #3099 P2 (KEIKO-0225 follow-up): default to the stderr sink when no custom sink is
@@ -7772,7 +7788,7 @@ function hasLiveCodingRun(
 }
 
 /** What a crash left of an undo belongs to a Coding task, and goes when the task does. */
-function openRevertsOf({ bundle, resolvedUiDbPath }: UiHandlerRuntimeAssemblyArgs): {
+function openRevertsOf({ bundle, resolvedUiDbPath }: UiHandlerDepsAssemblyArgs): {
   readonly records: OpenRevertRecords;
   readonly prune: () => void;
 } {
@@ -7797,7 +7813,6 @@ function openRevertsOf({ bundle, resolvedUiDbPath }: UiHandlerRuntimeAssemblyArg
 
 function buildRunResolver(
   args: UiHandlerRuntimeAssemblyArgs,
-  interruptedRevert: OpenRevertRecords,
   plane: WorkbenchSlotServices["codingRuntimeControlPlane"],
   shared: WorkbenchSlotSharedServices,
   windows: readonly WorkbenchSlotServices[],
@@ -7822,7 +7837,7 @@ function buildRunResolver(
       retry: (...invocation) =>
         retryRetainedRun(windows, ledger.workbenchSlotOf?.(runId), invocation),
       purge: (id) => runProjection?.purge(id, "stop"),
-      interruptedRevert,
+      interruptedRevert: shared.interruptedRevert,
       memoriesUsed: shared.projectMemory?.memoriesUsedInRun,
     });
     return { record, content, host: { operations, events } };

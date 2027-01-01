@@ -140,6 +140,7 @@ import {
   OPEN_MODEL_SETTINGS_EVENT,
   openEditorSettingsPanel,
 } from "./widgets/panels/settingsPanelEvents";
+import { loadMissingNotice, loadMissingSetup, useMissingPartAtHand } from "./MissingPartFallback";
 import { askedPart, leaveOutPart } from "./optionalPart";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./widgets/panels/model-retrieval-navigation";
 import { POD_LIST_VIEW, useWorkspaceConnectorWindows } from "./connector-windows-context";
@@ -315,8 +316,11 @@ export function GatewaySetupLoading({
   );
 }
 
-const GatewaySetupDialog = dynamic(
-  () => import("./modals/GatewaySetupDialog").then((mod) => mod.GatewaySetupDialog),
+export const GatewaySetupDialog = dynamic(
+  () =>
+    import("./modals/GatewaySetupDialog")
+      .then((mod) => mod.GatewaySetupDialog)
+      .catch(loadMissingSetup),
   { ssr: false, loading: GatewaySetupLoading },
 );
 
@@ -338,7 +342,7 @@ function FooterLoading(): ReactNode {
 // The status footer is not required to make the initial workspace interactive. Keep its stable
 // layout slot in the shell while loading its health probe and window-palette implementation in a
 // separate chunk, just like the other non-critical desktop controls below.
-const Footer = dynamic(() => import("./Footer").then((mod) => mod.Footer), {
+export const Footer = dynamic(() => askedPart(import("./Footer").then((mod) => mod.Footer)), {
   ssr: false,
   loading: FooterLoading,
 });
@@ -362,8 +366,7 @@ export const WindowTypeLimitNotice = dynamic(
 );
 
 // Preserve the navigation's layout slot while the client shell loads its existing controls.
-// A failed chunk reaches the shell's diagnostic/recovery boundary, like other shell failures.
-const LeftRail = dynamic(() => import("./LeftRail").then((mod) => mod.LeftRail), {
+export const LeftRail = dynamic(() => askedPart(import("./LeftRail").then((mod) => mod.LeftRail)), {
   ssr: false,
   loading: LeftRailLoading,
 });
@@ -412,9 +415,10 @@ export const SourceConnectionNotice = dynamic(
 
 // The readiness notice and the global failure's report action speak only once something failed, so
 // they and their Support report code load after the first page (Issue #1207 initial-page budget).
-// A failed chunk reaches the shell's diagnostic/recovery boundary, like other shell failures.
-const ShellFailureNotices = dynamic(
-  () => import("./ShellFailureNotices").then((mod) => mod.ShellFailureNotices),
+// Keep the shared reload notice available even if the rest of the notice row went with the update.
+export const ShellFailureNotices = dynamic(
+  () =>
+    import("./ShellFailureNotices").then((mod) => mod.ShellFailureNotices).catch(loadMissingNotice),
   { ssr: false },
 );
 
@@ -3617,6 +3621,7 @@ export function AppShell(): ReactNode {
  * the boundary's position in this exact tree is asserted rather than assumed.
  */
 export function AppShellFrame({ children }: { readonly children: ReactNode }): ReactNode {
+  useMissingPartAtHand();
   return (
     <I18nProvider>
       <AppShellBoundary>{children}</AppShellBoundary>

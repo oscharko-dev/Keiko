@@ -18,7 +18,10 @@ import type {
   KnowledgeCapsuleId,
   KnowledgeSourceId,
 } from "@oscharko-dev/keiko-contracts";
-import type { OpenAIEmbeddingAdapter } from "@oscharko-dev/keiko-model-gateway";
+import {
+  EMBEDDING_NORMALIZATION,
+  type OpenAIEmbeddingAdapter,
+} from "@oscharko-dev/keiko-model-gateway";
 
 import { getCapsule, writeCapsuleEmbeddingIdentity } from "./capsule-lifecycle.js";
 import { readDocumentTextSpan } from "./discovery/persist.js";
@@ -686,31 +689,21 @@ function movePodOntoTarget(
   db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c });
 }
 
-// Match the three fields enforced by vectors_identity_bi before the first live row moves.
-// Only the rejected rows need another embedding. The others still belong to this target.
+// Both cutovers compare the whole embedding space, so a retry embeds a foreign passage again. The
+// revision is no part of it: a gateway may answer one run from replicas that name different ones, and
+// such rows are compatible (`assertCompatibleEmbeddingIdentity`).
 function rejectMismatchedShadow(
   db: Db,
   capsuleId: KnowledgeCapsuleId,
   identity: EmbeddingModelIdentity,
 ): boolean {
-  const result = db
-    .prepare(
-      `DELETE FROM vectors_shadow WHERE capsule_id = :c AND (
-        embedding_model_provider <> :provider OR embedding_model_id <> :model
-        OR vector_dimensions <> :dimensions
-      )`,
-    )
-    .run({
-      c: String(capsuleId),
-      provider: identity.provider,
-      model: identity.modelId,
-      dimensions: identity.vectorDimensions,
-    });
-  return result.changes !== 0;
+  const { modelRevision: _revision, ...space } = identity;
+  return dropForeignShadow(db, capsuleId, space) > 0;
 }
 
 // What an earlier, paused move of this pod left behind is kept only where it belongs to the space the
 // pod moves onto now. Everything else would be published as a vector of a model that never made it.
+// A target that names a revision is a target of its own, so earlier rows of another one go as well.
 function dropForeignShadow(
   db: Db,
   capsuleId: KnowledgeCapsuleId,
@@ -734,7 +727,7 @@ function dropForeignShadow(
       dimensions: identity.vectorDimensions,
       space: identity.embeddingSpaceFingerprint ?? null,
       metric: identity.vectorMetric,
-      normalization: identity.normalization ?? null,
+      normalization: identity.normalization ?? EMBEDDING_NORMALIZATION,
       instruction: identity.instructionVersion ?? null,
       param: identity.dimensionsParam ?? null,
       revision: identity.modelRevision ?? null,

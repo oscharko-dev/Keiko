@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { configuredDirectory } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import {
   activityLogEvent,
   classifyErrorKind,
@@ -540,7 +541,8 @@ export async function runGatewayServiceCli(
 `);
     return 2;
   }
-  const stateDir = env.KEIKO_STATE_DIR ?? join(deps.cwd ?? process.cwd(), ".keiko");
+  const stateDir =
+    configuredDirectory(env.KEIKO_STATE_DIR) ?? join(deps.cwd ?? process.cwd(), ".keiko");
   const sink = createCliSecurityLogSink(stateDir, deps.securityLogSinkFactory, randomUUID());
   const run: GatewayServiceRun = { ...request, io, sink, startedAt: Date.now() };
   if ((deps.platform ?? process.platform) !== "win32") {

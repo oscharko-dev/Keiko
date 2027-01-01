@@ -24,6 +24,7 @@ import {
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
+import { configuredDirectory } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import type { DatabaseSync } from "node:sqlite";
 import { sortedStrings } from "@oscharko-dev/keiko-contracts/runtime/stable-order";
 import { assertSqliteStatePath } from "@oscharko-dev/keiko-security/fs-hardening";
@@ -96,7 +97,7 @@ export function resolveEvidenceDir(
   explicit: string | undefined,
   env: Readonly<Record<string, string | undefined>> | undefined,
 ): string {
-  return explicit ?? env?.KEIKO_EVIDENCE_DIR ?? DEFAULT_EVIDENCE_DIR;
+  return explicit ?? configuredDirectory(env?.KEIKO_EVIDENCE_DIR) ?? DEFAULT_EVIDENCE_DIR;
 }
 
 // Re-export shim: EvidenceStore port interface lives in @oscharko-dev/keiko-contracts (issue #158).

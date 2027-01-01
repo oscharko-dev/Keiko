@@ -433,7 +433,14 @@ function embeddingEnvelope(
   };
 }
 
-export interface OpenAIEmbeddingRequest {
+type SettleEmbedding = (promptTokens: number | undefined, dispatched: boolean) => void;
+
+interface EmbeddingAdmission {
+  /** A local port. A compatibility retry or a scalar fallback is a new physical attempt. */
+  readonly reserveAttempt?: ((count: number) => SettleEmbedding | undefined) | undefined;
+}
+
+export interface OpenAIEmbeddingRequest extends EmbeddingAdmission {
   readonly endpoint: string;
   readonly apiKey: string;
   readonly apiKeyHeaderName?: string;
@@ -469,7 +476,7 @@ export interface OpenAIEmbeddingSuccess {
 // ceil(N / itemCap) calls — the dominant indexing-throughput win for large corpora. The
 // scalar `requestOpenAIEmbedding` path is left untouched for the capability probe and the
 // query-time single-embedding path.
-export interface OpenAIEmbeddingBatchRequest {
+export interface OpenAIEmbeddingBatchRequest extends EmbeddingAdmission {
   readonly endpoint: string;
   readonly apiKey: string;
   readonly apiKeyHeaderName?: string;
@@ -624,7 +631,9 @@ function classifyStatus(status: number): OpenAIEmbeddingErrorKind | null {
   return null;
 }
 
-interface BuiltRequest {
+interface BuiltRequest extends EmbeddingAdmission {
+  readonly inputCount: number;
+  settle?: SettleEmbedding | undefined;
   readonly url: string;
   readonly headers: Record<string, string>;
   readonly body: string;
@@ -661,6 +670,8 @@ function buildEmbeddingRequest(
   const signal =
     request.signal !== undefined ? AbortSignal.any([timeoutSignal, request.signal]) : timeoutSignal;
   return {
+    reserveAttempt: request.reserveAttempt,
+    inputCount: typeof input === "string" ? 1 : input.length,
     url: joinUrl(request),
     headers,
     body,
@@ -704,15 +715,50 @@ async function discardBody(response: Response): Promise<void> {
   }
 }
 
-function dispatch(
+async function dispatch(
   built: BuiltRequest,
   fetchImpl: typeof fetch | undefined,
   egress: OutboundHttpEgressConfig | undefined,
   log: ModelGatewayLogSink,
 ): Promise<Response | OpenAIEmbeddingErrorKind> {
-  return dispatchGatewayPost(built, { fetchImpl, egress, log }, (error) =>
-    classifyDispatchError(error, built.signal, built.callerSignal),
+  const classify = (error: unknown): OpenAIEmbeddingErrorKind =>
+    classifyDispatchError(error, built.signal, built.callerSignal);
+  const transport = { fetchImpl, egress, log };
+  if (built.reserveAttempt === undefined) return dispatchGatewayPost(built, transport, classify);
+  let dispatched = false;
+  let admissionError: Error | undefined;
+  const prepareHeaders = (): Headers => {
+    const headers = new Headers(built.headers);
+    try {
+      // A transport fallback can prepare another send after a failed connection.
+      built.settle?.(undefined, dispatched);
+      dispatched = false;
+      built.settle = built.reserveAttempt?.(built.inputCount);
+      return headers;
+    } catch (error) {
+      admissionError = error instanceof Error ? error : new Error("embedding admission failed");
+      throw error;
+    }
+  };
+  const onAttemptDispatch = (): void => {
+    dispatched = true;
+  };
+  const result = await dispatchGatewayPost(
+    built,
+    { ...transport, prepareHeaders, onAttemptDispatch },
+    classify,
   );
+  if (admissionError !== undefined) throw admissionError;
+  if (typeof result === "string" || !result.ok) built.settle?.(undefined, dispatched);
+  return result;
+}
+
+function measuredPromptTokens(payload: unknown): number | undefined {
+  if (!isRecord(payload) || !isRecord(payload.usage)) return undefined;
+  const tokens = payload.usage.prompt_tokens;
+  return typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
+    ? tokens
+    : undefined;
 }
 
 async function decodeSuccess(
@@ -725,6 +771,7 @@ async function decodeSuccess(
   try {
     payload = await readJsonCapped(response);
   } catch {
+    built.settle?.(undefined, true);
     const kind = requestAbortKind(built);
     if (kind === undefined) return { ok: false, kind: "invalid-response" };
     const log = embeddingLog(request);
@@ -737,6 +784,7 @@ async function decodeSuccess(
     );
     return { ok: false, kind };
   }
+  built.settle?.(measuredPromptTokens(payload), true);
   const shape = parseEmbeddingShape(payload);
   if (shape === null) {
     return { ok: false, kind: "invalid-response" };
@@ -1062,11 +1110,21 @@ async function decodeBatchSuccess(
   try {
     payload = await readJsonCapped(response);
   } catch {
+    built.settle?.(undefined, true);
     const kind = requestAbortKind(built);
     if (kind === "cancelled")
       return degradeToScalarAfterBatchFailure(request, deadlineAt, { ok: false, kind });
     return invalidBatchResponse(log, request, "body-unreadable", kind);
   }
+  built.settle?.(measuredPromptTokens(payload), true);
+  return decodeBatchItems(log, request, payload);
+}
+
+function decodeBatchItems(
+  log: ModelGatewayLogSink,
+  request: OpenAIEmbeddingBatchRequest,
+  payload: unknown,
+): OpenAIEmbeddingBatchOutcome {
   if (!isRecord(payload) || !Array.isArray(payload.data)) {
     return invalidBatchResponse(log, request, "no-data-array");
   }
@@ -1477,6 +1535,7 @@ function scalarLadderRequest(
       : {}),
     modelId: request.modelId,
     input,
+    reserveAttempt: request.reserveAttempt,
     ...(request.log !== undefined ? { log: request.log } : {}),
     // The batch's correlation id rides down to every per-item request: without it the ladder's N
     // scalar calls read as unrelated traffic next to the batch line that spawned them.

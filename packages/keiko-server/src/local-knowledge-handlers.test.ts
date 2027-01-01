@@ -1,3 +1,9 @@
+import {
+  closeGatewaySpendBudget,
+  gatewaySpendBudgetForEnv,
+  QUALIFICATION_SPEND_BUDGET_USD_ENV,
+  QUALIFICATION_SPEND_LEDGER_PATH_ENV,
+} from "./gateway-spend-budget.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import {
   mkdtempSync,
@@ -511,6 +517,37 @@ function isContextualStrategyKey(key: string): boolean {
 }
 
 describe("local-knowledge handlers", () => {
+  it("refuses both model move ports before an unpriced embedding can leave", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const deps = depsFor(tmp, gatewayConfigWithChatModels([]));
+    const provider = deps.config?.providers[0];
+    if (provider === undefined) throw new Error("Missing provider fixture");
+    const env = {
+      [QUALIFICATION_SPEND_BUDGET_USD_ENV]: "1",
+      [QUALIFICATION_SPEND_LEDGER_PATH_ENV]: join(tmp, "budget.db"),
+    };
+    const batch = vi.fn(() => Promise.resolve({ ok: true as const, value: [] }));
+    const adapter = localKnowledgeEmbeddingAdapterForProvider(
+      { ...deps, env, localKnowledgeEmbeddingBatchRequest: batch },
+      provider,
+    );
+    const request = { ...adapter, modelId: provider.modelId };
+    try {
+      await expect(adapter.request({ ...request, input: "one" })).rejects.toThrow(
+        "spend-pricing-unavailable",
+      );
+      if (adapter.requestBatch === undefined) throw new Error("Missing batch port");
+      await expect(adapter.requestBatch({ ...request, inputs: ["one", "two"] })).rejects.toThrow(
+        "spend-pricing-unavailable",
+      );
+      expect(deps.localKnowledgeEmbeddingRequest).not.toHaveBeenCalled();
+      expect(batch).not.toHaveBeenCalled();
+    } finally {
+      closeGatewaySpendBudget(gatewaySpendBudgetForEnv(env));
+    }
+  });
+
   it("connects a folder source to a capsule so it can be indexed", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);
@@ -3665,6 +3702,50 @@ describe("local-knowledge handlers", () => {
       "text-embedding-3-small",
     );
     inspect.close();
+  });
+
+  it("shows the single pod move only while its run owns the staged vectors", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const { capsuleId: capId, chunkIds } = await seedCapsuleWithVectors(store, {
+      text: "One passage",
+    });
+    const db = store._internal.db;
+    const columns = db
+      .prepare("PRAGMA table_info(vectors_shadow)")
+      .all()
+      .map((row) => String(row.name))
+      .join(", ");
+    db.exec(`INSERT INTO vectors_shadow (${columns}) SELECT ${columns} FROM vectors LIMIT 1`);
+    store.close();
+    const read = async (): Promise<unknown> =>
+      (
+        await handleGetLocalKnowledgeCapsule(
+          { ...baseCtx(tmp, "GET"), params: { capsuleId: String(capId) } },
+          depsFor(tmp),
+        )
+      ).body;
+    let replacing = false;
+    const release = holdPodForIndexing(
+      capId,
+      () => true,
+      undefined,
+      () => replacing,
+    );
+    try {
+      expect(await read()).not.toHaveProperty("replacementProgress");
+      replacing = true;
+      expect(await read()).toMatchObject({
+        replacementProgress: { embedded: 1, total: chunkIds.length },
+        health: { vectorCount: chunkIds.length },
+      });
+    } finally {
+      release();
+    }
+    expect(await read()).not.toHaveProperty("replacementProgress");
   });
 
   it("tells the pod page whether a pod that is being processed still answers", async () => {

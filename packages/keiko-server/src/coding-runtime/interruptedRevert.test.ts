@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -43,7 +43,22 @@ const AFTER = "the turn's edit\n";
 
 const roots: string[] = [];
 
+/** Files another program holds open: Windows refuses to read them until it lets go. */
+const heldOpen = vi.hoisted(() => new Set<string>());
+
+vi.mock("node:fs/promises", async (importActual) => {
+  const actual = await importActual<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    open: (...args: Parameters<typeof actual.open>): ReturnType<typeof actual.open> =>
+      heldOpen.has(String(args[0]))
+        ? Promise.reject(Object.assign(new Error("held open"), { code: "EBUSY" }))
+        : actual.open(...args),
+  };
+});
+
 afterEach(() => {
+  heldOpen.clear();
   resetGovernedIndexPaths(RUN_ID);
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -191,6 +206,16 @@ async function withFreshGate<Result>(
 }
 
 describe("an undo Keiko's end cut off", () => {
+  it("holds the same checkout until the person dismisses the interrupted write", async () => {
+    const made = await project();
+    await crash(made, "undo", ["a.txt"]);
+    const records = made.restarted();
+    await expect(records.blocksStart(() => false)).resolves.toBe(false);
+    await expect(records.blocksStart((id) => id === RUN_ID)).resolves.toBe(true);
+    expect(records.dismiss(RUN_ID).ok).toBe(true);
+    await expect(records.blocksStart(() => true)).resolves.toBe(false);
+  });
+
   it("names the files that are back and the outstanding ones, and finishes them", async () => {
     const made = await project();
     await crash(made, "undo", ["a.txt"]);
@@ -380,6 +405,7 @@ describe("what Keiko leaves to the person", () => {
       staged: true,
     });
     const records = made.restarted();
+    await expect(records.blocksStart(() => true)).resolves.toBe(false);
     await expect(records.state(RUN_ID)).resolves.toMatchObject({ staged: true });
     expect(records.dismiss(RUN_ID)).toMatchObject({ ok: true });
     expect(made.log.events.at(-1)).toMatchObject({ extra: { stage: "dismissed" } });
@@ -451,6 +477,121 @@ describe("the record of a write", () => {
     expect(open).toHaveBeenLastCalledWith(
       expect.objectContaining({ action: "restore", staged: true }),
     );
+  });
+
+  it("admits a settled Windows marker and refuses an unreadable directory", async () => {
+    const made = await project();
+    const records = made.restarted();
+    mkdirSync(dirname(recordFile(made.state)), { recursive: true });
+    writeFileSync(recordFile(made.state), JSON.stringify({ version: 1, settled: true }));
+    await expect(records.blocksStart(() => true)).resolves.toBe(false);
+    writeFileSync(join(made.state, "coding-runtime", "open-reverts", "other.json"), "{");
+    await expect(
+      records.blocksStart(() => {
+        throw new Error("ledger unreadable");
+      }),
+    ).resolves.toBe(true);
+  });
+
+  it("offers a manual check for an unavailable recorded folder while the bound folder is present", async () => {
+    const made = await project();
+    await crash(made, "undo", ["a.txt"]);
+    const file = recordFile(made.state);
+    const record: Readonly<Record<string, unknown>> = JSON.parse(
+      readFileSync(file, "utf8"),
+    ) as Readonly<Record<string, unknown>>;
+    writeFileSync(file, JSON.stringify({ ...record, workspaceRoot: join(made.root, "gone") }));
+    const records = made.restarted();
+    await expect(records.blocksStart(() => true)).resolves.toBe(true);
+    await expect(records.state(RUN_ID)).resolves.toBe("damaged");
+    expect(records.dismiss(RUN_ID).ok).toBe(true);
+    expect(made.read()).toEqual([BEFORE, AFTER, AFTER]);
+  });
+
+  it("holds the folder on a read failure and keeps the repair record", async () => {
+    const made = await project();
+    const records = made.restarted();
+    mkdirSync(recordFile(made.state), { recursive: true });
+    await expect(records.blocksStart(() => true)).resolves.toBe(true);
+    await expect(records.state(RUN_ID)).resolves.toBe("damaged");
+    expect(records.dismiss(RUN_ID).ok).toBe(false);
+  });
+
+  it("names a file it cannot read, says so once and keeps the intact record", async () => {
+    const made = await project();
+    await crash(made, "undo", ["a.txt"]);
+    const records = made.restarted();
+    const lines = made.log.events.length;
+    heldOpen.add(join(made.root, "b.txt"));
+    await expect(records.state(RUN_ID)).resolves.toMatchObject({
+      outstanding: { paths: ["c.txt"] },
+      unclear: { paths: ["b.txt"] },
+    });
+    expect(made.log.events.slice(lines)).toMatchObject([
+      { op: "coding-runtime.revert.interrupted-failed", extra: { runId: RUN_ID, step: "read" } },
+    ]);
+    await expect(records.blocksStart(() => true)).resolves.toBe(true);
+    expect(recordsOf(made.state)).toEqual([`${RUN_ID}.json`]);
+    heldOpen.clear();
+    await expect(records.state(RUN_ID)).resolves.toMatchObject({
+      outstanding: { paths: ["b.txt", "c.txt"] },
+      unclear: { count: 0 },
+    });
+  });
+
+  it("reads a record again that was held open for a moment", async () => {
+    const made = await project();
+    await crash(made, "undo", ["a.txt"]);
+    const file = recordFile(made.state);
+    const content = readFileSync(file, "utf8");
+    rmSync(file);
+    mkdirSync(file);
+    const lines = made.log.events.length;
+    const state = made.restarted().state(RUN_ID);
+    rmSync(file, { recursive: true });
+    writeFileSync(file, content);
+    await expect(state).resolves.toMatchObject({ outstanding: { count: 2 } });
+    expect(made.log.events).toHaveLength(lines);
+  });
+
+  it("ends at a start what a crash after the last file left, so a later edit holds nothing", async () => {
+    const made = await project();
+    await crash(made, "undo", FILES);
+    const { log } = await withFreshGate(async (records) => {
+      await expect(records.blocksStart(() => true)).resolves.toBe(false);
+      made.write("the next run's edit\n", "a.txt");
+      await expect(records.blocksStart(() => true)).resolves.toBe(false);
+    }, made);
+    expect(recordsOf(made.state)).toEqual([]);
+    expect(log.events).toMatchObject([{ extra: { stage: "complete" } }]);
+  });
+
+  it.each([
+    [
+      "another, unfinished write",
+      (text: string): string =>
+        text.replaceAll(/"before": (".*"),(\s*)"after": (".*")/gu, '"before": $3,$2"after": $1'),
+    ],
+    ["a damaged record", (): string => "{"],
+  ])("holds a start that finds %s behind the gate", async (_case, next) => {
+    const made = await project();
+    await crash(made, "undo", FILES);
+    const record = recordFile(made.state);
+    const { result } = await withFreshGate((records) => {
+      const start = records.blocksStart(() => true);
+      writeFileSync(record, next(readFileSync(record, "utf8")));
+      return start;
+    }, made);
+    expect(result).toBe(true);
+    expect(recordsOf(made.state)).toHaveLength(1);
+  });
+
+  it("leaves the record of a running undo to its owner when another start looks", async () => {
+    const made = await project();
+    // The crashed write never answered, so it still holds the folder in this process.
+    await crash(made, "undo", FILES);
+    await expect(made.restarted().blocksStart(() => true)).resolves.toBe(false);
+    expect(recordsOf(made.state)).toEqual([`${RUN_ID}.json`]);
   });
 
   it("tries again to end a settled record that could not be taken away", async () => {
@@ -537,6 +678,16 @@ describe("finishing", () => {
     await expect(records.state("../escape")).resolves.toBeUndefined();
   });
 
+  it("answers and says so when the folder of the records cannot be read", async () => {
+    const log = createBufferedServerLogSink();
+    const state = join(folder("blocked"), "state");
+    writeFileSync(state, "a file where the folder belongs");
+    await expect(
+      createOpenRevertRecords(state, log, noRoot).finish(RUN_ID, "undo"),
+    ).resolves.toEqual({ ok: false, reason: "nothing-to-undo" });
+    expect(log.events).toMatchObject([{ extra: { runId: RUN_ID, step: "read" } }]);
+  });
+
   it("waits for no other revert of the folder", async () => {
     const made = await project();
     const release = beginNativeRunRevert({ workspaceRoot: made.root });
@@ -603,9 +754,18 @@ describe("the look at a start", () => {
     await crash(made, "undo", ["a.txt"]);
     const records = made.restarted();
     const directory = join(made.state, "coding-runtime", "open-reverts");
-    writeFileSync(join(directory, "run-damaged.json"), "{");
+    for (const runId of ["run-damaged", "run-told"])
+      writeFileSync(join(directory, `${runId}.json`), "{");
+    await records.state("run-told");
+    expect(records.dismiss("run-told").ok).toBe(true);
+    writeFileSync(join(directory, "run-unread.json.dismissed"), "{");
     records.prune(() => true);
-    expect(readdirSync(directory).sort()).toEqual([`${RUN_ID}.json`, "run-damaged.json.corrupt"]);
+    expect(readdirSync(directory).sort()).toEqual([
+      `${RUN_ID}.json`,
+      "run-damaged.json.corrupt",
+      "run-told.json.corrupt.dismissed",
+      "run-unread.json.dismissed",
+    ]);
     expect(made.log.events.some(({ extra }) => extra?.stage === "found")).toBe(false);
     records.prune(() => false);
     expect(readdirSync(directory)).toEqual([]);
@@ -651,13 +811,23 @@ describe("the look at a start", () => {
     mkdirSync(directory, { recursive: true });
     writeFileSync(join(directory, `${RUN_ID}.json`), content);
     const log = createBufferedServerLogSink();
-    await expect(
-      createOpenRevertRecords(state, log, noRoot).state(RUN_ID),
-    ).resolves.toBeUndefined();
+    await expect(createOpenRevertRecords(state, log, noRoot).state(RUN_ID)).resolves.toBe(
+      "damaged",
+    );
     expect(log.events.at(-1)).toMatchObject({ extra: { step: "read" } });
     // Kept aside and reported once, not at every look.
     await createOpenRevertRecords(state, log, noRoot).state(RUN_ID);
     expect(log.events).toHaveLength(1);
     expect(readdirSync(directory)).toEqual([`${RUN_ID}.json.corrupt`]);
+    const records = createOpenRevertRecords(state, log, noRoot);
+    await expect(records.state(RUN_ID)).resolves.toBe("damaged");
+    await expect(records.blocksStart(() => true)).resolves.toBe(true);
+    expect(records.dismiss(RUN_ID).ok).toBe(true);
+    expect(log.events.at(-1)).toMatchObject({
+      extra: { runId: RUN_ID, stage: "damage-acknowledged" },
+    });
+    await expect(records.blocksStart(() => true)).resolves.toBe(false);
+    await expect(records.state(RUN_ID)).resolves.toBeUndefined();
+    expect(records.dismiss(RUN_ID).ok).toBe(false);
   });
 });

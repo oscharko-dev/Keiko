@@ -13,123 +13,48 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Improved
 
-- Settings: The open tab is marked once, by its underline, without a second filled background. #5012
-- Chat and Coding Workbench: The hint for setting up a model is shorter and no longer repeats what its button does. #5012
 - Coding Workbench: The commit result names the checks that passed on what was committed, with their package folders. #4931
 - Coding Workbench: A line under the input says that your unsent task text is kept as a draft, and lets you clear it and undo that. #5012
-- Settings: The editor settings are fully translated into German and explain each option in plain words. #4963
-- Settings: Keiko explains why an AI function of the editor is off and who can change it, instead of showing an internal code. #4867
-- Editor: The status bar, the outline and the notices of the editor now appear in German when you use Keiko in German. #4963
-- Desktop: In German, Keiko now says “du” everywhere, in every window, message and command, instead of switching between “du” and “Sie”. #4867
-- Editor: The status bar counts errors and warnings in words. #4867
 - Coding Workbench: The controls under the input now stay in one line, also in a narrow window and while a task runs. What finds no room there moves behind the plus, which marks and names what is switched on. #5012
 - Coding Workbench: One button now says what Keiko does and what it may do, for example “Plan · Full access”, and opens both choices in one list. In a narrow window the two stand one above the other. #5012
 - Coding Workbench: Project, location and branch stand in one line above the input of a new task and make room once the task has begun; the plus brings them back. #5012
 - Coding Workbench: The thinking effort of a model is now chosen in the model list. #5012
+- Coding Workbench on Windows: When Windows reports low virtual memory, Keiko briefly queues new starts while you can still stop a waiting task. #4929
 - Chat: The controls under the input now stay in one line at every window width, with attaching, skills and connectors behind the plus. Dictation, reading answers aloud and the speed and context readings also move there when room is short. #5012
+- Chat and Coding Workbench: The hint for setting up a model is shorter and no longer repeats what its button does. #5012
 - Chat and Coding Workbench: The arrow keys go from entry to entry in the plus menu. #5012
+- Editor: The status bar, the outline and the notices of the editor now appear in German when you use Keiko in German. #4963
+- Editor: The status bar counts errors and warnings in words. #4867
+- Settings: The open tab is marked once, by its underline, without a second filled background. #5012
+- Settings: The editor settings are fully translated into German and explain each option in plain words. #4963
+- Settings: Keiko explains why an AI function of the editor is off and who can change it, instead of showing an internal code. #4867
+- Desktop: In German, Keiko now says “du” everywhere, in every window, message and command, instead of switching between “du” and “Sie”. #4867
 
 ### Fixed
 
-- Desktop: In Safari, a newly opened window no longer stays empty at times. #5012
 - Coding Workbench: In Safari, the input and its buttons stay in view when the window gets larger while a long text is being written. #5012
+- Coding Workbench: An unfinished Undo or Restore now holds new requests in every window using that folder. If its record is damaged, Keiko asks you to check your files. #3012
+- Coding Workbench: After a restart of Keiko, it now says why the Undo of an earlier run is no longer offered. #3012
 - Coding Workbench: The approval for staging shows the line counts Git records, also for files with masked values or other encodings, and shows no numbers when it cannot count exactly. #3012
-- Git: Unstaging a renamed file now takes the whole rename back in one step, also when you ask for it in Chat. #3012
-- Git: Fetch, clone and push with a GitHub connection now follow every proxy exception exactly like the rest of Keiko, also one written as `*.domain`, as an address range, or with a port. #5012
-- Git: You can now unstage a file before the first commit of a new repository. #3012
-- Chat: When unstaging a file would also take back staged changes you did not name, Keiko changes nothing and says why. #3012
-- Git: You can commit, push and open a pull request right after a run finishes, while its Undo is still offered. #3012
-- Git: After a crash, Keiko releases the Git lock it left itself, and says how to end one that another Git left. #3012
-- Git: Cancelling a clone ends it at once. #3012
-- Git: A file in conflict shows both sides. #3012
-- Git: A repository you add can start and connect its own chat. #3012
-- Knowledge Pods: Counts now read “1 page”, “1 passage”, “1 Pod” and “1 more job” when there is only one. #5012
-- GitHub Pods: A screen reader names the Pod when it announces that a connection check succeeded. #5036
-- Knowledge Pods: A GitHub Pod whose access GitHub refused no longer says Connected. #3012
-- Editor: Text you typed right before you closed the window, switched files or reloaded is offered again. Very long text may still be lost on a reload, and text that looks like a key is never kept. #3012
-- Editor: The first workspace search takes your typing, not the open file. #3012
-- Editor: A file keeps its byte order mark when you save it. #3012
 - Coding Workbench: An answer you are typing to a question stays protected while you look at another task, and closing the window or reloading asks first. #3012
 - Coding Workbench: A commit or pull request request that you are editing stays in the input when a saved draft loads late. #3012
 - Coding Workbench: When your saved model settings are refused because of their permissions, the setup hint now says why your model is no longer activated. #3012
-- Memory: Keiko keeps learning from your chats when a model lists low reasoning effort but its provider refuses that setting. #5012
-- Models: A configuration file that only holds your proxy and certificate settings is no longer reported as not loaded. #5012
 - Coding Workbench: A Start pressed while Keiko is still checking is no longer cancelled when the branch, model or effort only arrives afterwards, and a cancelled Start says why. #5012
 - Coding Workbench: After an interrupted run, a due scheduled continuation says that it waits for your next message. #5012
-- Models: After a restore on Windows leaves your saved model settings open to other accounts, Keiko no longer replaces them; it keeps the file, says so in Settings and tells you what to do. #3012
 - Coding Workbench: A due scheduled continuation no longer says that it waits for a current run when something else holds its start. #5012
-- Chat: When the disk is full while an answer ends, the question no longer stays shown as running until you restart Keiko. Once there is space again, it is shown as ended, with the text you already saw if there is room for it. #5002
-- Chat: When the connection of your browser runs out during a long answer, Keiko keeps the part you already saw and says why the answer stopped and what to do next, instead of showing a network error. #5012
-- Chat: After a question that failed, Keiko no longer asks which of two identical drafts to keep. The question is back in the text field, and the window can be closed. #5012
-- Chat: when a turn ends early after a Git or GitHub change whose outcome is unknown, the answer now lists it as sent but not confirmed and asks you to check before retrying, instead of counting it as failed #4994
-- Chat and Coding Workbench: Deleting a long chat, or removing a project with many chats or tasks, no longer makes Keiko pause for seconds or longer. Other chats keep answering meanwhile. #3012 #5012
-- Chat: When an answer is cut off at the model’s length limit after Keiko only looked things up, you now keep the text written so far, marked as unfinished, instead of a list of steps. #4994
-- Chat: When a turn ends early after Keiko committed, pushed or changed something on GitHub, the list of what was done now names it instead of counting it as a read. #4994
 - Coding Workbench: Comments you write on changed lines are saved with the task. They are still there after a reload, a restart, the task's next run or a look at another task, and Keiko tells you when those lines may have changed. #5012
 - Coding Workbench: In a project with npm workspaces, a check of a single package now installs its dependencies where npm keeps them, at the workspace root, instead of being refused because of a missing lockfile. Package lists with braces or other special patterns still install in the package folder. #5054
-- Coding Workbench and Files: When you restart Keiko while its page stays open, the page reads Git again once it is connected. The Workbench no longer keeps saying that your folder may not be a Git repository. #5012
-- Git: When the connection breaks during a push, or the push takes too long, Keiko no longer says that the server refused it or could not be reached. It says that the answer is missing, that your commits may already be there, and that you should fetch before you push again. #5012
-- Git: The notice about a repository list that could not be read, and the keyboard focus on its Retry button, now stay in place while Keiko reads the list again. #5002
-- Git: When Keiko cannot create a repository in a folder, the German interface now gives the reason in German too. #4905
-- Desktop: When the disk of your computer is full, Keiko now says so and asks you to free some space where it used to report an unexpected error, also when it stops a chat answer or a chat draft cannot be saved. #5012
-- Updates and installation: When Keiko starts and has to update a long history, it now waits while that work goes on, and says so. Before, the start gave up and began again each time. #5048
-- Files: Keiko now shows the icon of a file’s type in more places, for example in the sources of an answer, Git diffs, Knowledge Pods and Workbench steps. #5012
-- Jira: Backlog drafts no longer write a generated requirement id into an issue summary, which could create the same issue again after its Knowledge Pod was added again. #5012
-- Activity Log: A Git read that took too long is now told apart from one that failed. #5012
-- Activity Log: The log now records when a removed Workbench model choice comes back. #5012
-- Activity Log: The log now shows when a Workbench run waits for a change review. #5012
-- Jira: Before creating a backlog draft item, or a single issue without a parent or link, on a create screen with labels, Keiko now asks when the project holds an equally titled issue written outside Keiko, and links it. You can still have it created; the approval card then says so. #5012
-- Command line: A dry run of removing shortcuts no longer says it cleared the record of a shortcut that is already gone; it says the record would be cleared. #5012
 - Coding Workbench: The German texts now say “anhalten” everywhere for stopping a run, as its button does. #5012
 - Coding Workbench: The number key for each choice of a question is now also passed to screen readers. #5012
 - Coding Workbench: The German interface now calls forking a task “abzweigen” everywhere, and the notice about switching branches names scheduled continuations like the menu does. #5012
 - Coding Workbench: A locked entry in the task menu now says what has to happen first. #5012
 - Coding Workbench: A file that cannot be attached because it is protected is no longer called password-protected, since the protection can also be a certificate or an old Office format. #5012
 - Coding Workbench: When a project agent is not offered because it could not be read, the message now also names the project’s OpenCode configuration file. #5012
-- Knowledge Pods: The names a screen reader or voice control uses for “Process now” and the rebuild and repair buttons now contain the words on the button. #5012
-- Knowledge Pods: When a GitHub Pod card announces a problem, screen readers now hear the name of the Pod with it. #5012
-- Connected folders: When Keiko explains in an answer why it could not open a protected file, it no longer names only a password, since the protection can also be a certificate or an old Office format. #5012
-- Chat: When no model is set up or the chosen model can’t answer, Keiko shows a calm hint in your language with a button to the model settings, instead of a red error in English. #4867
-- Settings: Functions that a policy switches off no longer look like an error under Languages, Debugging and Editor. #4867
-- Editor: The entries of the “More file actions” menu have the size and spacing of every other menu again. #4867
-- Desktop: The command palette opens in the middle of the window instead of at its left edge. #4867
-- Desktop: Many symbols that were typed characters are now icons and look the same on every computer. #4867
-- Desktop: The Inspector window shows its content at every width instead of asking you to enlarge it. #5058
-- Editor: Messages about a file that changed on disk, a rename or a replace now appear in German when you use Keiko in German. #4867
-- Files: The buttons above the file tree are always visible, not only while the pointer is over the window. #5058
-- Files and Editor: Buttons such as Cancel and the one that closes a comparison are no longer cut off when Keiko asks about deleting, closing, reloading or restoring a file. #4867
-- Chat: The question for more context now appears in English when you use Keiko in English. #4867
-- Chat: For a protected document Keiko now also names the other possible causes, a certificate or an old Office format. #4867
-- GitHub Pod: When the answer to saving is lost, Keiko says that the result is unknown instead of claiming that saving failed. #4867
-- Editor: JSON and JSONC files are now shown with syntax colours. #5012
-- Editor: Every file type uses Keiko's own syntax colours, also for tags, SQL texts, numbers and nested brackets. #5012
-- Editor: When Git fails again after Retry, the notice stays and says that the repository could not be read. #5002
-- Editor: When Keiko does not answer while you save, format, compare or rename, the message appears in your language. #5012
-- Settings: After you save a language server's settings, Keiko asks for the restart instead of reporting a degraded service. #4905 #5012
-- Chat: In German, the voice dialogue shows its status in German. #5058
-- Chat: When the microphone cannot be used or recording fails, Keiko says what to do next. #5058
 - Coding Workbench: A button in the left rail and a mark in the window list take you back to a Workbench that waits for your decision. #4931
 - Coding Workbench: Keiko tells apart memory pressure reported by the operating system from little free memory, and says that it keeps checking. #4929
 - Coding Workbench: When OpenCode cannot start on a Windows computer, the message now tells you what to ask your IT team. #5058
 - Coding Workbench: A running task has a button to refresh its status. #5058
 - Coding Workbench: A refused edit shows the reason without opening the step. #5058
-- Editor: Both sides of a file comparison are named in your language. #5058
-- Knowledge Pods: A Pod shows how long Keiko has been waiting for a slow search model. #4885
-- Knowledge Pods: Document processing shows its progress in plain words, and the list to choose a Pod is wider. #4885
-- Knowledge Pods: When only some items could be added, Keiko says how many and why. #5058
-- Knowledge Pods: Messages for a PDF or page that cannot be read and for a full disk say what to do next. #5058
-- Knowledge Pods: The dialog for a search model change names only Pods that still use the old model. #5058
-- Knowledge Pods: The Pod picker names Pods that are not ready yet. #5058
-- Knowledge Pods: Errors in the technical details of a Pod are in plain words, and Keiko remembers whether you opened that section. #5058
-- Settings and models: When checking a model connection takes long, the setup dialog shows the elapsed time. #4905
-- Settings and models: A model check from an earlier day shows its date. #5058
-- Chat: When Keiko cannot confirm your Jira sign-in, it says so and tells you where to check the connection. #5058
-- Chat: When storing a new image fails, older images in the chat are no longer lost. #4947
-- Chat: Feedback about reading the list of models stays visible while a new chat is created. #4974
-- Chat: A long wait for the model provider is no longer reported as a full context window. #4994
-- Chat: When several file passages rank equally, Keiko prefers the one in the files you selected. #4994
-- Chat: Older chats are no longer missing from a page of the chat history because chats from hidden folders took their place. #5058
-- Chat: Retrying a PDF preview now works after the viewer failed to load. #5058
 - Coding Workbench: After a restart, a commit waits until verification processes from before are confirmed to have stopped, and says so. #3012
 - Coding Workbench: The notice about commands on Windows appears only once when runs are restored. #5058
 - Coding Workbench: On Windows, you can now undo a task’s last changes also when Keiko’s data folder has a long path. #3897
@@ -137,50 +62,135 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: A refusal by the runtime is shown once the model has been checked. #4852
 - Coding Workbench: Pressing a button that checks again, such as Retry status check, keeps the keyboard focus in that window, and returns it to the button when the check fails again. #5058
 - Coding Workbench: When you send an answer with a question left open, that question gets a marked edge and the keyboard focus, and screen readers name it as open. #5058
-- Editor: You can still cancel a verification while the trust warning is open. #5058
-- Editor: A Retry in the margin of the editor stays available when a refresh fails. #4947
-- Files: Your saved selection in the file tree comes back after the start folder has been found. #4947
-- Files: In German, the message about a Git read that took too long names the step. #4931
-- Git: The Git window hides Keiko’s own files from the change list and lets you show them. #5050
-- Git: Keiko asks Git to resolve an unclear tracking branch name before it offers to synchronize. #5012
-- Git: A pull request is reported as created only when the server returned a valid number. #5012
-- Git: If creating a repository did not complete while its dialog was closed, Keiko says so when you open it again. #4947
-- Jira: Keiko asks for a review when requirement numbers tied to a document have shifted. #4947
-- Jira: Keiko stops creating a draft when it finds matching tickets without its marker. #4947
+- Coding Workbench: When the disk is full, a file edit by the agent no longer cuts off the file. Keiko refuses the edit before anything is written and tells the agent why. #5012
+- Coding Workbench: If Keiko ends unexpectedly in the middle of an undo or a restore, the next start tells you how many files were written and which ones were not. One button writes the rest where Keiko can be sure of a file. Files it cannot be sure of, or that somebody changed since, are left alone and named. A new request in that task waits until you have finished the undo or closed the notice. #5012
+- Coding Workbench: When you answer a question and another one is waiting, the focus now stays with the next question, so a screen reader reads it. #5012
+- Coding Workbench: When the MCP servers or the waiting messages cannot be read, the notice is now shown in full in a narrow window, with a clear button to try again. #5012
+- Coding Workbench: A project, a location or a branch you choose right after opening the list now counts also while Keiko is still reading the workspace. Before, the choice could be lost and the list stayed open. #5012
+- Coding Workbench: A project check is no longer refused with “another Coding run holds a conflicting workspace write” just because other programs start or end, or because Windows answers slowly. If Keiko still cannot prepare the check, it says so. #3012
+- Coding Workbench: On Windows, Keiko no longer stops a task to ask whether a project check may run without the sandbox. Tasks already run without it there, and Keiko still asks before it trusts a project’s scripts. #4931
+- Coding Workbench: On Windows, project checks now also run where PowerShell is blocked or slow. If Keiko ended during a check and cannot tell whether it has finished, the commit says why it waits and what to do. #3012
+- Coding Workbench and Files: When you restart Keiko while its page stays open, the page reads Git again once it is connected. The Workbench no longer keeps saying that your folder may not be a Git repository. #5012
+- Debugging: When selecting a stack frame cannot open its file, the panel now says why and what to do, instead of only that the action failed. #5012
+- Chat: A Stop sent just as your browser session is renewed now still ends a reply that is waiting for the model. #4947
+- Chat: When unstaging a file would also take back staged changes you did not name, Keiko changes nothing and says why. #3012
+- Chat: When the disk is full while an answer ends, the question no longer stays shown as running until you restart Keiko. Once there is space again, it is shown as ended, with the text you already saw if there is room for it. #5002
+- Chat: When the connection of your browser runs out during a long answer, Keiko keeps the part you already saw and says why the answer stopped and what to do next, instead of showing a network error. #5012
+- Chat: After a question that failed, Keiko no longer asks which of two identical drafts to keep. The question is back in the text field, and the window can be closed. #5012
+- Chat: When a turn ends early after a Git or GitHub change whose outcome is unknown, the answer now lists it as sent but not confirmed and asks you to check before retrying, instead of counting it as failed. #4994
+- Chat: When an answer is cut off at the model’s length limit after Keiko only looked things up, you now keep the text written so far, marked as unfinished, instead of a list of steps. #4994
+- Chat: When a turn ends early after Keiko committed, pushed or changed something on GitHub, the list of what was done now names it instead of counting it as a read. #4994
+- Chat: When no model is set up or the chosen model can’t answer, Keiko shows a calm hint in your language with a button to the model settings, instead of a red error in English. #4867
+- Chat: The question for more context now appears in English when you use Keiko in English. #4867
+- Chat: For a protected document Keiko now also names the other possible causes, a certificate or an old Office format. #4867
+- Chat: In German, the voice dialogue shows its status in German. #5058
+- Chat: When the microphone cannot be used or recording fails, Keiko says what to do next. #5058
+- Chat: When Keiko cannot confirm your Jira sign-in, it says so and tells you where to check the connection. #5058
+- Chat: When storing a new image fails, older images in the chat are no longer lost. #4947
+- Chat: Feedback about reading the list of models stays visible while a new chat is created. #4974
+- Chat: A long wait for the model provider is no longer reported as a full context window. #4994
+- Chat: When several file passages rank equally, Keiko prefers the one in the files you selected. #4994
+- Chat: Older chats are no longer missing from a page of the chat history because chats from hidden folders took their place. #5058
+- Chat: Retrying a PDF preview now works after the viewer failed to load. #5058
+- Chat: A model you pick while a new chat is being created is now saved with the new chat, not with the one still open. #5012
+- Chat: When Keiko can no longer use an attached image, the message now says that images are kept only for a short time and for the current browser connection, so a reconnect is no longer a puzzle. #5012
+- Chat: The list of questions no longer gives a question a wrong number while earlier messages are not loaded, and screen readers hear when earlier messages have loaded. #5012
+- Chat and Coding Workbench: Deleting a long chat, or removing a project with many chats or tasks, no longer makes Keiko pause for seconds or longer. Other chats keep answering meanwhile. #3012 #5012
+- Knowledge Pods: When a pod moves to another search model, Keiko checks all new search data before it is used, and prepares again what belongs to a different model of the same name. #4887
+- Knowledge Pods: While a pod moves to another search model, its card counts the finished passages, including those saved before a pause. #4963
+- Knowledge Pods: When an answer needs several facts and the link between them is missing in the documents, Keiko asks the model to say so instead of guessing. #4931
+- Knowledge Pods: Counts now read “1 page”, “1 passage”, “1 Pod” and “1 more job” when there is only one. #5012
+- Knowledge Pods: A GitHub Pod whose access GitHub refused no longer says Connected. #3012
+- Knowledge Pods: The names a screen reader or voice control uses for “Process now” and the rebuild and repair buttons now contain the words on the button. #5012
+- Knowledge Pods: When a GitHub Pod card announces a problem, screen readers now hear the name of the Pod with it. #5012
+- Knowledge Pods: A Pod shows how long Keiko has been waiting for a slow search model. #4885
+- Knowledge Pods: Document processing shows its progress in plain words, and the list to choose a Pod is wider. #4885
+- Knowledge Pods: When only some items could be added, Keiko says how many and why. #5058
+- Knowledge Pods: Messages for a PDF or page that cannot be read and for a full disk say what to do next. #5058
+- Knowledge Pods: The dialog for a search model change names only Pods that still use the old model. #5058
+- Knowledge Pods: The Pod picker names Pods that are not ready yet. #5058
+- Knowledge Pods: Errors in the technical details of a Pod are in plain words, and Keiko remembers whether you opened that section. #5058
 - Knowledge Pods: Retrying an interrupted processing run continues only from progress that still matches the documents. #5036
 - Knowledge Pods: A read that hangs now ends at its time limit. #4885
 - Knowledge Pods: GitHub Pod forms show their errors next to the form. #4963
 - Knowledge Pods: A review audit of a GitHub connection also finishes when many pull requests were updated in the same second. #4885
+- Knowledge Pods: A single added file is now shown under its own name also when its folder's name has umlauts as macOS stores them, or is very long. #5012
+- Knowledge Pods: A picked link that leads to a protected file, such as a credential file, is now refused when you add it instead of only when the pod is processed. #5012
+- Connected folders: When Keiko explains in an answer why it could not open a protected file, it no longer names only a password, since the protection can also be a certificate or an old Office format. #5012
+- GitHub Pods: A screen reader names the Pod when it announces that a connection check succeeded. #5036
+- GitHub Pod: When the answer to saving is lost, Keiko says that the result is unknown instead of claiming that saving failed. #4867
+- Jira: Backlog drafts no longer write a generated requirement id into an issue summary, which could create the same issue again after its Knowledge Pod was added again. #5012
+- Jira: Before creating a backlog draft item, or a single issue without a parent or link, on a create screen with labels, Keiko now asks when the project holds an equally titled issue written outside Keiko, and links it. You can still have it created; the approval card then says so. #5012
+- Jira: Keiko asks for a review when requirement numbers tied to a document have shifted. #4947
+- Jira: Keiko stops creating a draft when it finds matching tickets without its marker. #4947
+- Git: Unstaging a renamed file now takes the whole rename back in one step, also when you ask for it in Chat. #3012
+- Git: Fetch, clone and push with a GitHub connection now follow every proxy exception exactly like the rest of Keiko, also one written as `*.domain`, as an address range, or with a port. #5012
+- Git: You can now unstage a file before the first commit of a new repository. #3012
+- Git: You can commit, push and open a pull request right after a run finishes, while its Undo is still offered. #3012
+- Git: After a crash, Keiko releases the Git lock it left itself, and says how to end one that another Git left. #3012
+- Git: Cancelling a clone ends it at once. #3012
+- Git: A file in conflict shows both sides. #3012
+- Git: A repository you add can start and connect its own chat. #3012
+- Git: When the connection breaks during a push, or the push takes too long, Keiko no longer says that the server refused it or could not be reached. It says that the answer is missing, that your commits may already be there, and that you should fetch before you push again. #5012
+- Git: The notice about a repository list that could not be read, and the keyboard focus on its Retry button, now stay in place while Keiko reads the list again. #5002
+- Git: When Keiko cannot create a repository in a folder, the German interface now gives the reason in German too. #4905
+- Git: The Git window hides Keiko’s own files from the change list and lets you show them. #5050
+- Git: Keiko asks Git to resolve an unclear tracking branch name before it offers to synchronize. #5012
+- Git: A pull request is reported as created only when the server returned a valid number. #5012
+- Git: If creating a repository did not complete while its dialog was closed, Keiko says so when you open it again. #4947
+- Editor: Text you typed right before you closed the window, switched files or reloaded is offered again. Very long text may still be lost on a reload, and text that looks like a key is never kept. #3012
+- Editor: The first workspace search takes your typing, not the open file. #3012
+- Editor: A file keeps its byte order mark when you save it. #3012
+- Editor: The entries of the “More file actions” menu have the size and spacing of every other menu again. #4867
+- Editor: Messages about a file that changed on disk, a rename or a replace now appear in German when you use Keiko in German. #4867
+- Editor: JSON and JSONC files are now shown with syntax colours. #5012
+- Editor: Every file type uses Keiko's own syntax colours, also for tags, SQL texts, numbers and nested brackets. #5012
+- Editor: When Git fails again after Retry, the notice stays and says that the repository could not be read. #5002
+- Editor: When Keiko does not answer while you save, format, compare or rename, the message appears in your language. #5012
+- Editor: Both sides of a file comparison are named in your language. #5058
+- Editor: You can still cancel a verification while the trust warning is open. #5058
+- Editor: A Retry in the margin of the editor stays available when a refresh fails. #4947
+- Editor: With Windows contrast themes (forced colors) the code is readable again; before, the editor showed a blank white area. #5012
+- Editor: With Windows contrast themes the editor now uses the colours of your theme, light or dark, so selected text, search hits and the chosen suggestion stay readable. #5012
+- Files: Keiko now shows the icon of a file’s type in more places, for example in the sources of an answer, Git diffs, Knowledge Pods and Workbench steps. #5012
+- Files: The buttons above the file tree are always visible, not only while the pointer is over the window. #5058
+- Files: Your saved selection in the file tree comes back after the start folder has been found. #4947
+- Files: In German, the message about a Git read that took too long names the step. #4931
+- Files: The open file stays marked when a Files window is shown again, and after the folder behind a linked path was replaced the window no longer opens the old sub-folder. A connected chat keeps that file as its context after a reload. #5012
+- Files and Editor: Buttons such as Cancel and the one that closes a comparison are no longer cut off when Keiko asks about deleting, closing, reloading or restoring a file. #4867
+- Models: A configuration file that only holds your proxy and certificate settings is no longer reported as not loaded. #5012
+- Models: After a restore on Windows leaves your saved model settings open to other accounts, Keiko no longer replaces them; it keeps the file, says so in Settings and tells you what to do. #3012
+- Settings and models: When checking a model connection takes long, the setup dialog shows the elapsed time. #4905
+- Settings and models: A model check from an earlier day shows its date. #5058
 - Settings and models: A connector stays signing out until it is done, also when you close and reopen its panel. #5012
 - Settings and models: Keiko leaves out a sampling setting only when your model provider names that setting as refused. #4996
 - Settings and models: When a model provider rejects a check for another reason, Keiko no longer treats it as a rejected model. #4994
 - Settings and models: If the API key of one model is missing, your other models keep working, and the settings name the model that needs its key. #5058
-- Updates and installation: On Windows, keiko repair and keiko uninstall also clean up Undo data outside the data folder, and name what they could not remove. #3897
-- Updates and installation: On Windows, keiko doctor now says that it checks the Node.js it runs on, and that an npm command may use a different one. #5002
+- Settings: Functions that a policy switches off no longer look like an error under Languages, Debugging and Editor. #4867
+- Settings: After you save a language server's settings, Keiko asks for the restart instead of reporting a degraded service. #4905 #5012
+- Desktop: In Safari, a newly opened window no longer stays empty at times. #5012
+- Desktop: When the disk of your computer is full, Keiko now says so and asks you to free some space where it used to report an unexpected error, also when it stops a chat answer or a chat draft cannot be saved. #5012
+- Desktop: The command palette opens in the middle of the window instead of at its left edge. #4867
+- Desktop: Many symbols that were typed characters are now icons and look the same on every computer. #4867
+- Desktop: The Inspector window shows its content at every width instead of asking you to enlarge it. #5058
+- Desktop: When Keiko finds your chats and projects damaged, it now tells you, names the place where the original file is kept and says what you can do. Before, it started empty without a word. #5012
+- Desktop: When Keiko was updated while its page was open and a part can no longer be loaded, Keiko says so in that window, or in a notice when a dialog cannot open, and offers to reload. Before, the whole desktop disappeared, and Keiko blamed your keyboard shortcuts and offered to remove them. #5012
+- Desktop: If an update left the sidebar or footer missing, you can keep working and reload Keiko when ready. If model setup is missing, Keiko offers a reload where setup would open. #5012
 - General: Text in the connector menu and in warnings at the message field is slightly larger. #4698
 - General: Escape closes the gauge tooltip without stopping the run. #4923
+- Command line: When the setting for the evidence folder is present but empty, Keiko now uses its usual evidence folder inside the folder you start it in, not that folder itself. #3620
+- Command line: A dry run of removing shortcuts no longer says it cleared the record of a shortcut that is already gone; it says the record would be cleared. #5012
+- Activity Log: A Git read that took too long is now told apart from one that failed. #5012
+- Activity Log: The log now records when a removed Workbench model choice comes back. #5012
+- Activity Log: The log now shows when a Workbench run waits for a change review. #5012
+- Updates and installation: When Keiko starts and has to update a long history, it now waits while that work goes on, and says so. Before, the start gave up and began again each time. #5048
+- Updates and installation: On Windows, keiko repair and keiko uninstall also clean up Undo data outside the data folder, and name what they could not remove. #3897
+- Updates and installation: On Windows, keiko doctor now says that it checks the Node.js it runs on, and that an npm command may use a different one. #5002
 - Updates and installation: When you start Keiko while another Keiko is already working with the same data, it now says so and stops. Before, the second one interrupted the answers and tasks of the first. #5012
 - Updates and installation: When an older Keiko version finds data that a newer one has already upgraded, it now says so and what to do, instead of only that it stopped. #5012
 - Updates and installation: Keiko starts again when its update record is empty or damaged and no update was left unfinished. The damaged file is kept. #5012
 - Updates and installation: When the disk is full or Keiko may not write to its data folder, a failed start now says so and what to do. #5012
 - Updates and installation: After a start that failed because the disk was full, Keiko starts again once there is free space. #5012
-- Desktop: When Keiko finds your chats and projects damaged, it now tells you, names the place where the original file is kept and says what you can do. Before, it started empty without a word. #5012
-- Desktop: When Keiko was updated while its page was open and a part can no longer be loaded, Keiko says so in that window, or in a notice when a dialog cannot open, and offers to reload. Before, the whole desktop disappeared, and Keiko blamed your keyboard shortcuts and offered to remove them. #5012
-- Coding Workbench: When the disk is full, a file edit by the agent no longer cuts off the file. Keiko refuses the edit before anything is written and tells the agent why. #5012
-- Chat: A model you pick while a new chat is being created is now saved with the new chat, not with the one still open. #5012
-- Chat: When Keiko can no longer use an attached image, the message now says that images are kept only for a short time and for the current browser connection, so a reconnect is no longer a puzzle. #5012
-- Knowledge Pods: A single added file is now shown under its own name also when its folder's name has umlauts as macOS stores them, or is very long. #5012
-- Editor: With Windows contrast themes (forced colors) the code is readable again; before, the editor showed a blank white area. #5012
-- Files: The open file stays marked when a Files window is shown again, and after the folder behind a linked path was replaced the window no longer opens the old sub-folder. A connected chat keeps that file as its context after a reload. #5012
-- Debugging: When selecting a stack frame cannot open its file, the panel now says why and what to do, instead of only that the action failed. #5012
-- Knowledge Pods: A picked link that leads to a protected file, such as a credential file, is now refused when you add it instead of only when the pod is processed. #5012
-- Coding Workbench: If Keiko ends unexpectedly in the middle of an undo or a restore, the next start tells you how many files were written and which ones were not. One button writes the rest where Keiko can be sure of a file. Files it cannot be sure of, or that somebody changed since, are left alone and named. A new request in that task waits until you have finished the undo or closed the notice. #5012
-- Coding Workbench: When you answer a question and another one is waiting, the focus now stays with the next question, so a screen reader reads it. #5012
-- Chat: The list of questions no longer gives a question a wrong number while earlier messages are not loaded, and screen readers hear when earlier messages have loaded. #5012
-- Coding Workbench: When the MCP servers or the waiting messages cannot be read, the notice is now shown in full in a narrow window, with a clear button to try again. #5012
-- Coding Workbench: A project, a location or a branch you choose right after opening the list now counts also while Keiko is still reading the workspace. Before, the choice could be lost and the list stayed open. #5012
-- Coding Workbench: A project check is no longer refused with “another Coding run holds a conflicting workspace write” just because other programs start or end, or because Windows answers slowly. If Keiko still cannot prepare the check, it says so. #3012
-- Coding Workbench: On Windows, project checks now also run where PowerShell is blocked or slow. If Keiko ended during a check and cannot tell whether it has finished, the commit says why it waits and what to do. #3012
 
 ### Known limits
 

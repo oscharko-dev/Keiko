@@ -3,31 +3,33 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { readEditorThemeVariant, useEditorThemeVariant } from "./useEditorThemeVariant";
 
-function setHighContrast(active: boolean): void {
+function setMedia(...active: readonly string[]): EventTarget {
+  const changes = new EventTarget();
   Object.defineProperty(window, "matchMedia", {
     writable: true,
     configurable: true,
     value: (query: string) => ({
-      matches: active && (query.includes("prefers-contrast") || query.includes("forced-colors")),
+      matches: active.some((feature) => query.includes(feature)),
       media: query,
       onchange: null,
       addListener: () => {},
       removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
+      addEventListener: changes.addEventListener.bind(changes),
+      removeEventListener: changes.removeEventListener.bind(changes),
       dispatchEvent: () => false,
     }),
   });
+  return changes;
 }
 
 beforeEach(() => {
   delete document.documentElement.dataset.theme;
-  setHighContrast(false);
+  setMedia();
 });
 
 afterEach(() => {
   delete document.documentElement.dataset.theme;
-  setHighContrast(false);
+  setMedia();
 });
 
 describe("readEditorThemeVariant", () => {
@@ -42,18 +44,41 @@ describe("readEditorThemeVariant", () => {
 
   it("escalates to high-contrast in dark mode when more contrast is preferred", () => {
     document.documentElement.dataset.theme = "dark";
-    setHighContrast(true);
+    setMedia("prefers-contrast");
     expect(readEditorThemeVariant()).toBe("high-contrast");
   });
 
-  it("keeps the light variant under high contrast (no dedicated light hc base)", () => {
+  it("keeps the light variant when more contrast is preferred", () => {
     document.documentElement.dataset.theme = "light";
-    setHighContrast(true);
+    setMedia("prefers-contrast");
     expect(readEditorThemeVariant()).toBe("light");
+  });
+
+  it.each(["dark", "light"])("follows a dark contrast theme in the %s app theme", (theme) => {
+    document.documentElement.dataset.theme = theme;
+    setMedia("forced-colors");
+    expect(readEditorThemeVariant()).toBe("high-contrast-dark");
+  });
+
+  it.each(["dark", "light"])("follows a light contrast theme in the %s app theme", (theme) => {
+    document.documentElement.dataset.theme = theme;
+    setMedia("forced-colors", "prefers-color-scheme: light");
+    expect(readEditorThemeVariant()).toBe("high-contrast-light");
   });
 });
 
 describe("useEditorThemeVariant", () => {
+  it("refreshes the palette when forced dark replaces preferred contrast", () => {
+    const changes = setMedia("prefers-contrast");
+    const { result } = renderHook(() => useEditorThemeVariant());
+    expect(result.current).toBe("high-contrast");
+    act(() => {
+      setMedia("prefers-contrast", "forced-colors");
+      changes.dispatchEvent(new Event("change"));
+    });
+    expect(result.current).toBe("high-contrast-dark");
+  });
+
   it("adopts the current theme on mount and follows live data-theme changes", async () => {
     document.documentElement.dataset.theme = "light";
     const { result } = renderHook(() => useEditorThemeVariant());

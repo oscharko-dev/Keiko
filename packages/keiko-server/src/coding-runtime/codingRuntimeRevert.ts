@@ -75,9 +75,13 @@ export interface CodingRuntimeRevertCounts {
  * `no-record-possible`: the run's folder is too deep for any record of the runtime, and no edit of
  * the turn proves a change. Whether a command or a subagent changed files is Git's word, so the
  * window is told only once Git said so (`publicRevertState`).
+ * `keiko-restarted`: the run ended under an earlier Keiko process, which alone could undo it.
  */
 export type CodingRuntimeUndoUnavailable =
-  CodingWorkbenchRuntimeRevertUnavailable | "no-record-possible";
+  | CodingWorkbenchRuntimeRevertUnavailable
+  | "no-record-possible"
+  | "keiko-restarted"
+  | "run-stopped";
 
 export interface CodingRuntimeRevertState extends CodingRuntimeRevertCounts {
   readonly staged: boolean;
@@ -106,7 +110,13 @@ export function publicRevertState(
   state: CodingRuntimeRevertState | undefined,
   git: CodingWorkbenchRuntimeGitOutcome | undefined,
 ): CodingWorkbenchRuntimeRevertState | undefined {
-  if (state === undefined) return undefined;
+  // No count is known for it either, so the payload says it beside the run, not as a revert state.
+  if (
+    state === undefined ||
+    state.unavailable === "keiko-restarted" ||
+    state.unavailable === "run-stopped"
+  )
+    return undefined;
   const { unavailable, ...counts } = state;
   if (unavailable === undefined) return counts;
   if (unavailable !== "no-record-possible") return { ...counts, unavailable };

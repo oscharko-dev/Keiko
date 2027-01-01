@@ -8354,6 +8354,16 @@ select.dlg-input {
   border-radius: inherit;
   box-shadow: none;
 }
+@media (forced-colors: active) {
+  /* Let the browser pair text and backgrounds throughout the hover, including code and actions. */
+  .ed-host .monaco-editor :is(.monaco-resizable-hover, .monaco-hover) {
+    forced-color-adjust: auto;
+  }
+  /* The editor keeps its own colours under a contrast theme, so its git letters take the theme's. */
+  .ed-host .monaco-editor .keiko-git-gutter::before {
+    color: CanvasText;
+  }
+}
 .ed-host .monaco-editor .monaco-hover a,
 .ed-host .monaco-editor .monaco-hover .action-label {
   color: var(--text-accent);

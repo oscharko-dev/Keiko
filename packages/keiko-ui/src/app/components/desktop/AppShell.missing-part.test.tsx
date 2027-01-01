@@ -8,11 +8,14 @@ import { I18nProvider } from "@/lib/i18n";
 import * as diagnostics from "@/lib/client-diagnostics";
 import {
   CommandPalette,
+  Footer,
+  GatewaySetupDialog,
+  LeftRail,
   NewWindowDialog,
+  ShellFailureNotices as LazyNotices,
   SourceConnectionNotice,
   WindowTypeLimitNotice,
 } from "./AppShell";
-import { ShellFailureNotices } from "./ShellFailureNotices";
 import { MissingPartNotice } from "./MissingPartNotice";
 import { missingPart } from "./optionalPart";
 
@@ -43,6 +46,26 @@ vi.mock("./WindowTypeLimitNoticeView", () => ({
 }));
 vi.mock("./SourceConnectionNotice", () => ({
   get SourceConnectionNotice(): never {
+    return gone();
+  },
+}));
+vi.mock("./ShellFailureNotices", () => ({
+  get ShellFailureNotices(): never {
+    return gone();
+  },
+}));
+vi.mock("./LeftRail", () => ({
+  get LeftRail(): never {
+    return gone();
+  },
+}));
+vi.mock("./Footer", () => ({
+  get Footer(): never {
+    return gone();
+  },
+}));
+vi.mock("./modals/GatewaySetupDialog", () => ({
+  get GatewaySetupDialog(): never {
     return gone();
   },
 }));
@@ -117,6 +140,8 @@ it.each([
   ],
 ])("says it again for the next missing %s after a dismissal", async (_name, part) => {
   vi.spyOn(diagnostics, "reportClientDiagnostic").mockImplementation(() => undefined);
+  const { ShellFailureNotices } =
+    await vi.importActual<typeof import("./ShellFailureNotices")>("./ShellFailureNotices");
   function Host(): ReactNode {
     const [asked, setAsked] = useState(false);
     return (
@@ -139,4 +164,56 @@ it.each([
     });
   }
   vi.restoreAllMocks();
+});
+
+it.each([
+  ["left rail", LeftRail],
+  ["footer", Footer],
+])("keeps the desktop usable when the %s is missing", async (_name, component) => {
+  const reported = vi
+    .spyOn(diagnostics, "reportClientDiagnostic")
+    .mockImplementation(() => undefined);
+  const Part = component as unknown as () => ReactNode;
+  render(
+    <I18nProvider>
+      <button type="button">Working window</button>
+      <Part />
+      <LazyNotices health={{ state: "loading" }} />
+    </I18nProvider>,
+  );
+  expect(await screen.findByText("Part of Keiko could not be loaded")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Working window" })).toBeEnabled();
+  expect(reported).toHaveBeenCalledWith(
+    "Optional desktop module could not load.",
+    expect.objectContaining({ errorKind: "unavailable", correlationId: expect.any(String) }),
+  );
+  expect(screen.getByRole("button", { name: "Reload Keiko" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => {
+    expect(screen.queryByText("Part of Keiko could not be loaded")).toBeNull();
+  });
+  reported.mockRestore();
+});
+
+it("offers only reload outside the locked desktop when required model setup is missing", async () => {
+  const reported = vi
+    .spyOn(diagnostics, "reportClientDiagnostic")
+    .mockImplementation(() => undefined);
+  render(
+    <I18nProvider>
+      <div inert>
+        <MissingPartNotice />
+      </div>
+      <GatewaySetupDialog />
+    </I18nProvider>,
+  );
+  expect(await screen.findByText("Part of Keiko could not be loaded")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Reload Keiko" }).closest("[inert]")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+  expect(missingPart.asked()).toBe(false);
+  expect(reported).toHaveBeenCalledWith(
+    "Model setup could not load.",
+    expect.objectContaining({ errorKind: "unavailable", correlationId: expect.any(String) }),
+  );
+  reported.mockRestore();
 });

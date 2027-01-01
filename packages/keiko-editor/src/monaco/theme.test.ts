@@ -291,7 +291,7 @@ describe("registerKeikoEditorTheme", () => {
       },
     };
     const tokens: ResolvedEditorThemeTokens = fakeResolvedTokens();
-    const variants: EditorThemeVariant[] = ["dark", "light", "high-contrast"];
+    const variants: readonly EditorThemeVariant[] = EDITOR_THEME_VARIANTS;
     for (const variant of variants) {
       const returned = registerKeikoEditorTheme(registrar, variant, tokens);
       expect(returned).toBe(EDITOR_THEME_NAME[variant]);
@@ -300,12 +300,22 @@ describe("registerKeikoEditorTheme", () => {
       "keiko-editor-dark",
       "keiko-editor-light",
       "keiko-editor-high-contrast",
+      "keiko-editor-high-contrast-dark",
+      "keiko-editor-high-contrast-light",
     ]);
-    expect(defined.map((d) => d.base)).toEqual(["vs-dark", "vs", "hc-black"]);
+    expect(defined.map((d) => d.base)).toEqual([
+      "vs-dark",
+      "vs",
+      "hc-black",
+      "hc-black",
+      "hc-light",
+    ]);
     expect(applied).toEqual([
       "keiko-editor-dark",
       "keiko-editor-light",
       "keiko-editor-high-contrast",
+      "keiko-editor-high-contrast-dark",
+      "keiko-editor-high-contrast-light",
     ]);
   });
 });
@@ -416,5 +426,42 @@ describe("Markdown source look (editor-markdown.html)", () => {
       foreground: tokens["--ed-syn-type"]?.slice(1),
       fontStyle: "italic",
     });
+  });
+});
+
+// Windows contrast themes: the editor draws with forced recolouring off, so whatever it draws has to
+// be declared as a system colour (design-system/keiko-editor-tokens.css).
+describe("editor tokens under forced colours", () => {
+  const css = readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../design-system/keiko-editor-tokens.css",
+    ),
+    "utf8",
+  );
+  const block = css.slice(css.indexOf("@media (forced-colors: active)"));
+  const forced = new Map(
+    Array.from(block.matchAll(/(--ed-[\w-]+):\s*([^;]+);/gu), (match) => [match[1], match[2]]),
+  );
+
+  it.each(EDITOR_THEME_TOKEN_NAMES)("gives %s a system colour", (token) => {
+    const value = forced.get(token);
+    // A reference counts only when this same block gives its target a system colour.
+    const target = /^var\((--ed-[\w-]+)\)$/u.exec(value ?? "")?.[1];
+    expect(target === undefined ? value : forced.get(target)).toMatch(
+      /^(?:Canvas|CanvasText|Highlight|HighlightText|GrayText|transparent)$/u,
+    );
+  });
+
+  it("paints marked text and the chosen suggestion as the theme's own selection", () => {
+    for (const token of ["--ed-selection", "--ed-selection-blur", "--ed-suggest-sel"])
+      expect(forced.get(token)).toBe("Highlight");
+    for (const token of ["--ed-selection-fg", "--ed-suggest-sel-fg", "--ed-suggest-sel-match"])
+      expect(forced.get(token)).toBe("HighlightText");
+    expect(CHROME_TOKEN_COLOR_IDS["--ed-selection-fg"]).toEqual(["editor.selectionForeground"]);
+  });
+
+  it("stands on the light high-contrast base for a light contrast theme", () => {
+    expect(MONACO_BASE_THEME["high-contrast-light"]).toBe("hc-light");
   });
 });

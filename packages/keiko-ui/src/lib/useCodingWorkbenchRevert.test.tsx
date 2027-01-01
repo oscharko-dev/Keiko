@@ -78,6 +78,16 @@ describe("useCodingWorkbenchRevert", () => {
     expect(getRevertStateMock).not.toHaveBeenCalled();
   });
 
+  it("keeps a damaged Undo notice on an ended run until it is dismissed", async () => {
+    const ended = { ...LIVE, live: false, settled: true };
+    getRevertStateMock.mockResolvedValue(
+      active({ ...STATE, fileCount: 0, unavailable: "undo-record-damaged" }),
+    );
+    const { result } = renderHook(() => useCodingWorkbenchRevert(ended));
+    await elapse();
+    expect(result.current.revert?.unavailable).toBe("undo-record-damaged");
+  });
+
   it("tells what a crash left of an undo however the run ended, but offers no new one", async () => {
     const interrupted = {
       action: "undo",

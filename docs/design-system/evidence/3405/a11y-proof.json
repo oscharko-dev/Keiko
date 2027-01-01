@@ -3,7 +3,7 @@
   "epic": 3403,
   "verdict": "PASS",
   "tool": "axe-core 4.14.0",
-  "cssSha256": "8cec770e2d10c00e1fd3971598844bc6aece42e4f89b23e72fe6bcd3e9664aec",
+  "cssSha256": "bfc4496e5d81bd13a244ae38ddd427cae70b50ee975faab4377f2690c6b4c18d",
   "sourceProvenanceVersion": 2,
   "sourceFiles": [
     {
@@ -12,7 +12,7 @@
     },
     {
       "path": "design-system/product-token-bindings.json",
-      "sha256": "0c0aae52aba97d91f8b4d033ca21ddc35171561129d94c8becf65659bb3d8584"
+      "sha256": "c4d9947f597b126f7abbec4c1fab9d7f9aa2dc3d5bf5c511fe70bb2d8f1a2241"
     },
     {
       "path": "design-system/keiko-tokens.css",
@@ -24,7 +24,7 @@
     },
     {
       "path": "design-system/keiko-editor-tokens.css",
-      "sha256": "f6003eb2fbbad9ac0f4e4cb6fff2476d63e7a1e33e48ec218e7bef8df2e3cffc"
+      "sha256": "edf2c4201200c23411ed59a2bd8f7e8054708cdf76ff47dec810b45c2452f63c"
     },
     {
       "path": "design-system/keiko-ai.css",
@@ -84,7 +84,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "8cec770e2d10c00e1fd3971598844bc6aece42e4f89b23e72fe6bcd3e9664aec"
+      "sha256": "bfc4496e5d81bd13a244ae38ddd427cae70b50ee975faab4377f2690c6b4c18d"
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",

@@ -1,6 +1,11 @@
 // CSV / TSV dialects and table structure (#4235).
 
 import { describe, expect, it } from "vitest";
+import {
+  LINEAR_RATIO_MAX,
+  measureScaling,
+  scalingRatio,
+} from "../../../../tests/support/property-testing.js";
 
 import { csvParser } from "./csv-parser.js";
 import { selectionFromText } from "./parser-test-fixtures.js";
@@ -158,25 +163,51 @@ describe("csv table structure", () => {
 });
 
 describe("csv scale", () => {
-  it("parses 60,000 records in linear time", () => {
-    const rows = ["ID;Titel;Text"];
-    for (let n = 1; n <= 60_000; n += 1)
-      rows.push(`FR-${String(n)};Titel ${String(n)};"Text, mit Komma"`);
-    const started = Date.now();
-    const parsed = parse(rows.join("\n"), "csv", 100_000);
-    expect(Date.now() - started).toBeLessThan(10_000);
+  it("parses 60,000 records and scales linearly with the number of records", () => {
+    const build = (size: number): string =>
+      [
+        "ID;Titel;Text",
+        ...Array.from(
+          { length: size },
+          (_, index) => `FR-${String(index + 1)};Titel ${String(index + 1)};"Text, mit Komma"`,
+        ),
+      ].join("\n");
+    const parsed = parse(build(60_000), "csv", 100_000);
     expect(parsed.lines).toHaveLength(60_000);
     expect(parsed.lines[59_999]).toBe(
       "csv!60001: ID=FR-60000 | Titel=Titel 60000 | Text=Text, mit Komma",
     );
+    const scaling = measureScaling({
+      build,
+      run: (text) => parse(text, "csv", 100_000),
+      size: 15_000,
+      maximumSize: 15_000,
+    });
+    expect(scaling.measurable, JSON.stringify(scaling)).toBe(true);
+    expect(scalingRatio(scaling), JSON.stringify(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
   });
 
-  it("stays linear when every record opens an unterminated quote", () => {
-    const rows = ["ID,Text"];
-    for (let n = 1; n <= 20_000; n += 1) rows.push(`FR-${String(n)},"offen ${String(n)}`);
-    const started = Date.now();
-    const parsed = parse(rows.join("\n"), "csv", 100_000);
-    expect(Date.now() - started).toBeLessThan(10_000);
-    expect(parsed.lines.length).toBeGreaterThan(0);
+  it("diagnoses an unterminated field and preserves the records that follow", () => {
+    const build = (size: number): string =>
+      [
+        "ID,Text",
+        'FR-0,"Open field',
+        ...Array.from(
+          { length: size },
+          (_, index) => `FR-${String(index + 1)},Row ${String(index + 1)}`,
+        ),
+      ].join("\n");
+    const parsed = parse(build(20_000), "csv", 100_000);
+    expect(parsed.codes).toContain("TABLE_QUOTE_UNTERMINATED");
+    expect(parsed.lines).toHaveLength(20_001);
+    expect(parsed.lines.at(-1)).toBe("csv!20002: ID=FR-20000 | Text=Row 20000");
+    const scaling = measureScaling({
+      build,
+      run: (text) => parse(text, "csv", 100_000),
+      size: 5_000,
+      maximumSize: 5_000,
+    });
+    expect(scaling.measurable, JSON.stringify(scaling)).toBe(true);
+    expect(scalingRatio(scaling), JSON.stringify(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
   });
 });

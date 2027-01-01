@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createCapsule } from "../capsule-lifecycle.js";
 import { insertChunkRow } from "../chunking/chunker-persist.js";
 import { selectExtractionCheckpoint } from "../indexing/checkpoint-persist.js";
+import { readVectorIndexState, writeVectorIndexState } from "../indexing/vector-index-state.js";
 import { stageVersion } from "../indexing/staged-version.js";
 import { addSourceToCapsule } from "../source-lifecycle.js";
 import { freshStore, sampleCapsuleInput } from "../_support.js";
@@ -1176,6 +1177,21 @@ describe("extractDocument — progressive cancellation", () => {
       characterStart: 0,
       characterEnd: 8,
     });
+    const index = {
+      capsuleId,
+      provider: "usearch",
+      indexName: "early",
+      vectorDimensions: 3,
+      vectorMetric: "cosine",
+      embeddingIdentityKey: "test",
+    } as const;
+    writeVectorIndexState(store._internal.db, {
+      ...index,
+      vectorCount: 1,
+      vectorMaxCreatedAt: 1,
+      status: "ready",
+      updatedAt: 1,
+    });
     await extract(
       syntheticProgressiveExtractor(
         { totalPages: 2, pageChars: 8, pagesPerWindow: 1 },
@@ -1185,6 +1201,7 @@ describe("extractDocument — progressive cancellation", () => {
 
     expect(count(store, "document_text_windows", documentId)).toBe(2);
     expect(count(store, "chunks", documentId)).toBe(0);
+    expect(readVectorIndexState(store._internal.db, index)?.status).toBe("dirty");
     const warnings = store._internal.db
       .prepare("SELECT page_number AS page FROM parser_diagnostics WHERE code = 'PAGE_TEST'")
       .all();

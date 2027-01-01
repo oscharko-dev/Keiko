@@ -233,22 +233,32 @@ function RunProgressLine({
   );
 }
 
-export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
-  const t = useTranslate();
-  const health = detail?.largeDocumentHealth;
-  const doc = currentLargeDocument(health?.progress ?? []);
-  const estimates = useRunEstimates(measuredSteps(doc), detail);
-  const { startedAt, finished, total } = runDocuments(detail);
-  // Only real numbers: how long it runs shows once the run's own start is read, never a guess.
-  const time =
-    startedAt === undefined ? undefined : timeLine(now - startedAt, estimates.get("document"), t);
+function passageProgress(
+  staged: NonNullable<CapsuleDetail["replacementProgress"]>,
+  locale: string,
+  t: I18nTranslate,
+): ReactNode {
   return (
-    <section
-      className={styles.cmpRun}
-      aria-label={t("localKnowledge.run.region")}
-      data-testid="pod-run"
-    >
-      {doc === undefined && finished < total ? (
+    <div>
+      <output className={styles.cmpName}>
+        {t("localKnowledge.migration.state.reindexing", {
+          embedded: formatCount(staged.embedded, locale),
+          total: formatCount(staged.total, locale),
+        })}
+      </output>
+      <Bar value={share(staged.embedded, staged.total) ?? 0} />
+    </div>
+  );
+}
+
+function documentProgress(
+  { finished, total }: RunDocuments,
+  large: boolean,
+  t: I18nTranslate,
+): ReactNode {
+  return (
+    <>
+      {!large && finished < total ? (
         <div className={styles.cmpRunDoc}>
           <FilesIcon size={15} />
           <span className={styles.cmpName}>
@@ -268,6 +278,31 @@ export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
           <Bar value={finished / total} />
         </div>
       ) : null}
+    </>
+  );
+}
+
+export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
+  const t = useTranslate();
+  const locale = useLocale();
+  const health = detail?.largeDocumentHealth;
+  const staged = detail?.replacementProgress;
+  const doc = staged === undefined ? currentLargeDocument(health?.progress ?? []) : undefined;
+  const estimates = useRunEstimates(measuredSteps(doc), detail);
+  const documents = runDocuments(detail);
+  const { startedAt } = documents;
+  // Only real numbers: how long it runs shows once the run's own start is read, never a guess.
+  const time =
+    startedAt === undefined ? undefined : timeLine(now - startedAt, estimates.get("document"), t);
+  return (
+    <section
+      className={styles.cmpRun}
+      aria-label={t("localKnowledge.run.region")}
+      data-testid="pod-run"
+    >
+      {staged === undefined
+        ? documentProgress(documents, doc !== undefined, t)
+        : passageProgress(staged, locale, t)}
       <RunProgressLine doc={doc} time={time} />
       {health === undefined ? null : <LargeDocumentList health={health} />}
       {detail === null ? null : (

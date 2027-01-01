@@ -1,6 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -8,6 +7,7 @@ import { artifactUnderTest, assertArtifactShell } from "./support/artifact-under
 import { E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
 import { HERMETIC_OUTBOUND_ENV } from "./support/dev-server-env.js";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "./support/file-history-2531.js";
+import { choosePortForServer, recordServerErrors } from "./support/own-server.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 
 // #4905: the journeys a person takes once, through the real stack with no route mocks: connect a
@@ -16,20 +16,6 @@ import { workspaceStorageArgs } from "./support/workspace-storage.js";
 
 const ROOT = process.cwd();
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      const port = typeof address === "object" && address !== null ? address.port : 0;
-      probe.close(() => {
-        resolve(port);
-      });
-    });
-  });
-}
 
 async function ready(child: ChildProcess, url: string): Promise<boolean> {
   if (child.exitCode !== null || child.signalCode !== null) throw new Error("it ended early");
@@ -52,15 +38,12 @@ async function start(
     env: { ...process.env, ...HERMETIC_OUTBOUND_ENV, ...env },
     stdio: ["ignore", "ignore", "pipe"],
   });
-  let errors = "";
-  child.stderr.on("data", (chunk: Buffer) => {
-    errors = `${errors}${chunk.toString("utf8")}`.slice(-4_000);
-  });
+  const ended = recordServerErrors(child);
   try {
     await expect.poll(() => ready(child, readyUrl), { timeout: 60_000 }).toBe(true);
   } catch (error) {
     await stop(child);
-    throw new Error(`${args.join(" ")} did not start: ${errors}`, { cause: error });
+    throw new Error(`${args.join(" ")} did not start, ${await ended()}`, { cause: error });
   }
   return child;
 }
@@ -105,8 +88,8 @@ test("connect, activate, stop and send again, and stay active after a restart @s
   const state = realpathSync(mkdtempSync(join(tmpdir(), "keiko-e2e-lifetime-")));
   const project = join(state, "project");
   mkdirSync(project);
-  const modelPort = await freePort();
-  const port = await freePort();
+  const modelPort = await choosePortForServer();
+  const port = await choosePortForServer();
   const origin = `http://127.0.0.1:${String(port)}`;
   const keikoArgs = [
     artifact?.bin ?? "tests/e2e/support/keiko-from-packages.mjs",

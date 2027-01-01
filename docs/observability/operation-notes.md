@@ -1039,14 +1039,16 @@ removes it once the outcome is settled; one that cannot be removed is overwritte
 between. `coding-runtime.revert.interrupted` says what became of it in `stage`: `found`, `complete`
 (every file was already written, the record is removed), `finished` after the person had the rest
 written, `dismissed` when they closed the notice, and `dropped` when its run no longer exists, each
-with `fileCount`, the files the line is about. `coding-runtime.revert.interrupted-failed` names the failed `step`: `plan` (the
+with `fileCount`, the files the line is about. Start and retry refusals use
+`coding-runtime.operation.refused` with `slotHold: undo-open`. A damaged record is quarantined
+and identified by the retained run ID. Its warning remains until dismissed. Dismissing it logs `stage: damage-acknowledged` with run ID and correlation only. Every stage that can identify the action and file count retains both. `coding-runtime.revert.interrupted-failed` names the failed `step`: `plan` (the
 runtime named no content, so the rest can only be reported), `read`, `remove` or `finish`. A record
 that cannot be written refuses the Undo with the files untouched. A damaged record is kept as `<run>.json.corrupt` and reported
 once. An unclear file is one that shows
 neither state; it is never written. Only a file whose start the turn saw itself, of a regular kind, in the folder
 Keiko knows for the run is offered for finishing. Lines carry counts, never a path.
 
-`coding-runtime.undo-record.unavailable` reports a Windows Undo path over budget after Keiko selects the run directory (`reason: state-path-too-long`, `dataPathLength`, never the path). A shorter state directory cures it. For a new deep standalone run Keiko first tries an installation-specific private directory in verified Local AppData. `coding-runtime.run-state-base` says what became of it: `allocated`, `reused` or `longer` (Local AppData would not be shorter) at a launch, `kept` or `removed` at a sweep, and `passedOverCount`, the names that belong to someone else. A refusal records `coding-runtime.run-state` with `stage=launch`, `startup` or `offline` and `reason=run-state-base-` followed by `access-unproven` (a check failed or ran out of time), `ambiguous-marker`, `in-use` (another program held the folder), `leftover-files`, `names-taken` or `not-a-folder`; after it a launch uses its original state location. A start the person stopped records none. At settlement the Workbench uses this path check when the turn's own edits remain outside an empty diff, the snapshot scan says `absent` or `initialising` and the index offers no Undo. A command or a subagent changes files without an edit of the turn; the window then gets the reason only once Git says that the turn changed files. Other confirmed edits with no target carry `turn-not-recorded`. Both reasons stay with the settled run after its runtime and control have ended, until Keiko itself restarts, and carry no path.
+`coding-runtime.undo-record.unavailable` reports a Windows Undo path over budget after Keiko selects the run directory (`reason: state-path-too-long`, `dataPathLength`, never the path). A shorter state directory cures it. For a new deep standalone run Keiko first tries an installation-specific private directory in verified Local AppData. `coding-runtime.run-state-base` says what became of it: `allocated`, `reused` or `longer` (Local AppData would not be shorter) at a launch, `kept` or `removed` at a sweep, and `passedOverCount`, the names that belong to someone else. A refusal records `coding-runtime.run-state` with `stage=launch`, `startup` or `offline` and `reason=run-state-base-` followed by `access-unproven` (a check failed or ran out of time), `ambiguous-marker`, `in-use` (another program held the folder), `leftover-files`, `names-taken` or `not-a-folder`; after it a launch uses its original state location. A start the person stopped records none. At settlement the Workbench uses this path check when the turn's own edits remain outside an empty diff, the snapshot scan says `absent` or `initialising` and the index offers no Undo. A command or a subagent changes files without an edit of the turn; the window then gets the reason only once Git says that the turn changed files. Other confirmed edits with no target carry `turn-not-recorded`. Both reasons stay with the settled run after its runtime and control have ended, until Keiko itself restarts, and carry no path. On the first read of an earlier process’s finished run without a pending write, `coding-runtime.undo-window` reports `event: ended-with-keiko` once for that run.
 
 `coding-runtime.native-mcp-local.outside-sandbox` records at the start of a sandboxed Windows run how many configured local MCP servers it uses through Keiko's relay (`localServerCount`, never a name or a program). Their processes run outside the run's sandbox (ADR-0043 D21). A local server a run leaves out is counted on `coding-runtime.native-mcp-local.refused` instead.
 
@@ -1572,8 +1574,10 @@ records the platform policies and qualification cases.
 record includes the reason `memory-pressure` for low available bytes, `os-memory-pressure` for an explicit
 system warning or critical reading, `in-flight-starts`, or `observation-unavailable`.
 On macOS a queued or admitted record also names the system's own memory `pressure` when the host
-asked for it: `normal`, `pressured`, `critical`, or `unknown` when the level could not be read. An admission at
-`normal` can lie below the byte budget (ADR-0187). An admitted record carries `waitedMs`, and
+asked for it: `normal`, `pressured`, `critical`, or `unknown` when the level could not be read. On Windows
+`pressured` records a recent Resource Exhaustion Detector warning and `unknown` an unavailable
+reading. An empty successful query omits the level. Only the closed status reaches this operation.
+An admission at `normal` can lie below the byte budget (ADR-0187). An admitted record carries `waitedMs`, and
 `holdEnded: true` when the run went ahead because it had waited the longest hold of one minute, not
 because memory became available. While the pressure is `critical` that longest hold does not end the
 wait.
@@ -2050,9 +2054,10 @@ The line's `status` is the turn's own; the `request` line shows the 202 of the s
 `page-closed` for several turns at the same moment is one lost connection or one ended browser
 session, not several failed turns. A lost connection stops the running turns; an ended browser
 session cuts what already streams, while a turn answered in one piece whose model call was under way
-and needs no further call is still stored. A `status` of 0 means that the turn had no answer head
-yet. A turn that waits for an approval ends its line with its reader and goes on, except a streamed one
-whose browser session ended. A finished turn without this line used a connection of its own.
+and needs no further call is still stored. An explicit Stop that reaches this turn through the
+same renewed browser session ends it as `reader-left`, even after the page closed. A `status` of 0
+means that the turn had no answer head yet. A turn that waits for an approval ends its line with
+its reader and goes on, except a streamed one whose browser session ended. A finished turn without this line used a connection of its own.
 
 `chat.attachments.removed` counts the sealed Chat images (`deletedCount`) the store gave up on its
 own. `reason` is `expired` (their 30 minutes ended, or the record was malformed; found by a timer, by
@@ -2281,10 +2286,10 @@ supervisor never authorizes switching to the host. The rest of this paragraph is
 Workbench check. A launch probe that failed for
 another reason than Windows, the program or its silence leaves the isolated backend selected, and
 `editor.verification.workspace` records `probe-failed` on that correlation. A supervisor that is
-refused, answers wrongly, exits without its answer or stays silent for 60 seconds leads to the
-person's question (`runtime.process-guard.choice-asked`, subject `check`) unless they have already
-allowed it. After a yes the same line records `windows-workbench-host`, and
-`runtime.process-guard.unavailable` names the reason.
+refused, answers wrongly, exits without its answer or stays silent for 60 seconds lets the check go
+on without the sandbox. The same line then records `windows-workbench-host`, and
+`runtime.process-guard.unavailable` names the reason. Nobody is asked; up to Keiko 1.15 a question
+(`runtime.process-guard.choice-asked`, subject `check`) came first.
 
 `editor.verification.windows-step-toolchain-roots` records `omittedCount` when the launcher
 leaves out admitted toolchain directories or narrows the grants after an access refusal.

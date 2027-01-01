@@ -137,8 +137,12 @@ later and holds nothing.
 The requesting Workbench shows the current reason on Start and Retry until the queue admits or
 cancels the request. Stop, shutdown or a disconnected start request can cancel the wait.
 The reservation ends when startup settles, and later samples
-account for memory then visible to the OS. On Windows this startup sample measures physical
-availability while the per-tree Job Object accounts for committed memory. Growth after admission
+account for memory then visible to the OS. On Windows the per-tree Job Object accounts for committed memory.
+The host checks both physical
+availability and recent virtual memory exhaustion. A System event 2004 from the Windows Resource
+Exhaustion Detector in the preceding minute holds new starts under the existing warning rule.
+All waiting starts share one asynchronous query per sample. A quiet or unavailable event channel
+leaves the byte checks in force. Growth after admission
 and other OS activity can still put the machine under pressure.
 
 A process-wide scheduler resolves each retained task through its latest run and its re-proven

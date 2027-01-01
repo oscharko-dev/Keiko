@@ -4,10 +4,11 @@ import { probePortFree } from "./lib/port-probe.mjs";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { resolveDevBffStateDir } from "./lib/dev-bff-env.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(scriptPath), "..");
-const stateDir = resolve(process.env.KEIKO_STATE_DIR ?? join(repoRoot, ".keiko", "dev"));
+const stateDir = resolveDevBffStateDir({ repoRoot, processEnv: process.env });
 const pidFile = join(stateDir, "dev-ui.pid.json");
 export const DEV_STOP_GRACE_MS = 40_000;
 const FORCE_STOP_GRACE_MS = 5_000;

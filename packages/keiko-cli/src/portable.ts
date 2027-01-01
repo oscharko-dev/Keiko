@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { arch as hostArch, homedir as defaultHomedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { configuredDirectory } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { loadServer } from "./lazy-modules.js";
 import {
@@ -282,7 +283,7 @@ function initialRawOptions(env: EnvSource, deps: PortableArgDeps): PortableRawOp
     target: targetForHost(deps.platform(), deps.arch()),
     portableRoot: env.KEIKO_PORTABLE_ROOT ?? deps.cwd,
     managedRoot: undefined,
-    stateDir: env.KEIKO_STATE_DIR ?? join(deps.homedir(), ".keiko"),
+    stateDir: configuredDirectory(env.KEIKO_STATE_DIR) ?? join(deps.homedir(), ".keiko"),
     dryRun: false,
     noRelaunch: false,
     inPlace: false,

@@ -48,7 +48,11 @@ export type { clampUnit } from "./numeric.js";
 // against one math. `tests/architecture/eval-metrics-single-owner.test.ts` proves the invariant.
 export type { binaryNdcgAtK, mean } from "./eval-metrics.js";
 
-export type { environmentVariableNames, environmentVariableValue } from "./process-environment.js";
+export type {
+  configuredDirectory,
+  environmentVariableNames,
+  environmentVariableValue,
+} from "./process-environment.js";
 
 // ─── Shared stable ordering helpers ─────────────────────────────────────────────
 export type { sortedStrings } from "./stable-order.js";

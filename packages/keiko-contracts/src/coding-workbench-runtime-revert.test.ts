@@ -93,6 +93,10 @@ describe("turn revert contract (B3, S04)", () => {
       "a non-boolean incomplete-index flag",
       { session: "active", revert: { ...STATE, indexIncomplete: 1 } },
     ],
+    [
+      "a restart as the reason of one turn",
+      { session: "active", revert: { ...STATE, unavailable: "keiko-restarted" } },
+    ],
     ["a turn reason at system scope", { session: "active", unavailable: "state-path-too-long" }],
     [
       "an unknown unavailable reason",
@@ -229,13 +233,25 @@ describe("turn Git outcome on the revert channel", () => {
 });
 
 describe("revert channel payload where the system has no Undo", () => {
-  it("accepts the closed reason and refuses any other", () => {
+  it("accepts a damaged record only in the retained revert", () => {
+    const unavailable = "undo-record-damaged";
     expect(
       validateCodingWorkbenchRuntimeRevertChannelPayload({
         session: "active",
-        unavailable: "windows",
+        revert: { ...STATE, fileCount: 0, unavailable },
       }).ok,
     ).toBe(true);
+    expect(
+      validateCodingWorkbenchRuntimeRevertChannelPayload({ session: "active", unavailable }).ok,
+    ).toBe(false);
+  });
+
+  it("accepts the closed reasons and refuses any other", () => {
+    for (const unavailable of ["windows", "keiko-restarted", "run-stopped"]) {
+      expect(
+        validateCodingWorkbenchRuntimeRevertChannelPayload({ session: "active", unavailable }).ok,
+      ).toBe(true);
+    }
     expect(
       validateCodingWorkbenchRuntimeRevertChannelPayload({
         session: "active",

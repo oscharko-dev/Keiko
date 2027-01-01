@@ -1,3 +1,4 @@
+import { configuredDirectory } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { bindSecurityLogCorrelation, type SecurityLogSink } from "@oscharko-dev/keiko-security";
 import type {
@@ -75,7 +76,11 @@ function portableStateDir(
   options: PortableUpdateActivatorOptions,
   request: PortableUpdateActivateInput,
 ): string {
-  return request.runtimeFacts?.portableStateDir ?? options.env.KEIKO_STATE_DIR ?? ".keiko";
+  return (
+    configuredDirectory(request.runtimeFacts?.portableStateDir) ??
+    configuredDirectory(options.env.KEIKO_STATE_DIR) ??
+    ".keiko"
+  );
 }
 
 function discardUncommittedHandoff(

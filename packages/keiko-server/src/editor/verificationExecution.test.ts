@@ -1,10 +1,3 @@
-import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
-import {
-  answerUnguardedChoice,
-  openUnguardedCheckQuestion,
-  resetUnguardedChoice,
-  unguardedCheckBegun,
-} from "../coding-runtime/unguardedRunChoice.js";
 // Issue #2215 fix-up (Epic #2092) — the single governed spawn boundary (executeVerificationEnforced
 // composed with probeNetworkIsolation) had ZERO test coverage from any test exercising the editor
 // verification runner, routes, or agent route: every one of those injects a fully fake execution
@@ -64,11 +57,6 @@ import {
   timedNetworkIsolationProbe,
   type ExecuteVerificationArgs,
 } from "./verificationExecution.js";
-
-// The person allowed checks without the Windows sandbox, unless a test asks first.
-beforeEach(() => {
-  allowUnguardedForTest("check");
-});
 
 function silentChild(): EventEmitter & {
   readonly stdout: PassThrough;
@@ -761,8 +749,7 @@ describe("planIsolationProbe (#4496)", () => {
     },
   );
 
-  it("asks before a supervisor that stayed silent for its whole minute leads to the host", async () => {
-    resetUnguardedChoice();
+  it("goes on without the sandbox, and without a question, after a supervisor stayed silent for its whole minute", async () => {
     const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
     const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-probe-waiting-")));
     const selected = vi.fn();
@@ -786,12 +773,8 @@ describe("planIsolationProbe (#4496)", () => {
             },
           },
         }),
-      ).rejects.toMatchObject({
-        code: "VERIFICATION_RUNNER_UNAVAILABLE",
-        unprotectedReason: "unanswered",
-      });
-      expect(selected).not.toHaveBeenCalled();
-      expect(host).not.toHaveBeenCalled();
+      ).resolves.toMatchObject({ networkEnforcement: "inherit" });
+      expect(selected).toHaveBeenCalledOnce();
       expect(acquire).not.toHaveBeenCalled();
     } finally {
       platform.mockRestore();
@@ -800,7 +783,7 @@ describe("planIsolationProbe (#4496)", () => {
   });
 
   // Application control can leave its message program open for good: "try again" would never end.
-  it("runs on the host after the person's yes while a helper stays silent, and in the sandbox once it answers", async () => {
+  it("runs on the host while a helper stays silent, and in the sandbox once it answers", async () => {
     const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
     const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-probe-silent-")));
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
@@ -1512,25 +1495,17 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
     }
   });
 
-  it.each([
-    ["spawn-refused", "blocked"],
-    ["probe-silent-exit", "blocked"],
-    ["probe-waiting", "unanswered"],
-  ] as const)(
-    "asks before a refused step Node.js (%s) leads to the host",
-    async (outcome, reason) => {
-      resetUnguardedChoice();
+  it.each(["spawn-refused", "probe-silent-exit", "probe-waiting"] as const)(
+    "goes on without the sandbox, and without a question, when the step Node.js does not start (%s)",
+    async (outcome) => {
       const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
       const host = { windowsWorkbenchHost: vi.fn(() => true), onWindowsWorkbenchHost: vi.fn() };
       const removeDirectory = vi.fn(() => Promise.resolve());
       try {
         await expect(
           runWith(true, { probeStart: () => Promise.resolve(outcome), removeDirectory }, [], host),
-        ).rejects.toMatchObject({
-          code: "VERIFICATION_RUNNER_UNAVAILABLE",
-          unprotectedReason: reason,
-        });
-        expect(host.onWindowsWorkbenchHost).not.toHaveBeenCalled();
+        ).resolves.toMatchObject({ networkEnforcement: "inherit" });
+        expect(host.onWindowsWorkbenchHost).toHaveBeenCalledOnce();
         expect(removeDirectory).toHaveBeenCalledOnce();
       } finally {
         platform.mockRestore();
@@ -1794,19 +1769,11 @@ describe("Windows Workbench step availability", () => {
     },
   );
 
-  it("keeps a run's no although another run allowed checks, and asks nothing to skip steps", async () => {
-    const answer = (): void => {
-      resetUnguardedChoice();
-      for (const runId of ["run-no", "run-yes"]) openUnguardedCheckQuestion(runId, "missing");
-      answerUnguardedChoice({ subject: "check", decision: "decline", runId: "run-no" });
-      answerUnguardedChoice({ subject: "check", decision: "allow", runId: "run-yes" });
-    };
-    answer();
+  it("chooses no host for a plan whose every step is skipped, and chooses it for one that runs", async () => {
     const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
-    const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-step-declined-")));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-step-skipped-")));
     const notify = vi.fn();
-    const onPlanStart = vi.fn();
-    const run = (codingRunId: string, steps: VerificationPlan["steps"] = []): Promise<unknown> =>
+    const run = (steps: VerificationPlan["steps"]): Promise<unknown> =>
       executeVerificationEnforced({
         plan: { workspaceRoot: root, steps },
         workspace: detectWorkspaceAt(root),
@@ -1814,8 +1781,6 @@ describe("Windows Workbench step availability", () => {
         activityLog: { write: () => undefined },
         windowsWorkbenchHost: () => true,
         onWindowsWorkbenchHost: notify,
-        onPlanStart,
-        codingRunId,
         isolation: {
           probe: { available: true, backend: "windows-appcontainer" },
           durationMs: 1,
@@ -1823,39 +1788,20 @@ describe("Windows Workbench step availability", () => {
         },
       });
     try {
-      await expect(run("run-no")).rejects.toMatchObject({ outcome: "missing" });
-      expect(notify).not.toHaveBeenCalled();
-      // A check that waits for the person wrote nothing: no other turn shares its folder with it.
-      expect(onPlanStart).not.toHaveBeenCalled();
       const workspace = detectWorkspaceAt(root);
       const plan = buildVerificationPlan(workspace, detectScripts(workspace), { only: ["lint"] });
-      const [step] = plan.steps;
-      if (step?.skipReason === undefined) throw new Error("expected a skipped step");
-      await expect(run("run-no", [step])).resolves.toMatchObject({
+      await expect(run(plan.steps)).resolves.toMatchObject({
         report: { results: [{ status: "skipped" }] },
       });
       expect(notify).not.toHaveBeenCalled();
-      // One skipped step excuses no other one: the runnable step still needs the person's yes.
+      // One skipped step excuses no other one.
+      const [step] = plan.steps;
+      if (step === undefined) throw new Error("expected a skipped step");
       const { skipReason: _skipped, ...runnable } = step;
-      for (const steps of [
-        [step, runnable],
-        [runnable, step],
-      ])
-        for (const undecided of ["run-no", undefined]) {
-          if (undecided === undefined) resetUnguardedChoice();
-          await expect(run(undecided ?? "run-unasked", steps)).rejects.toMatchObject({
-            code: "VERIFICATION_RUNNER_UNAVAILABLE",
-            outcome: "missing",
-          });
-        }
-      expect(onPlanStart).toHaveBeenCalledOnce();
-      expect(notify).not.toHaveBeenCalled();
-      answer();
-      expect(unguardedCheckBegun("run-yes")).toBe(false);
-      await expect(run("run-yes")).resolves.toBeDefined();
+      await run([step, runnable]);
       expect(notify).toHaveBeenCalledOnce();
-      expect(unguardedCheckBegun("run-yes")).toBe(true);
-      expect(unguardedCheckBegun("run-no")).toBe(false);
+      await run([runnable, step]);
+      expect(notify).toHaveBeenCalledTimes(2);
     } finally {
       platform.mockRestore();
       await rm(root, { recursive: true, force: true });
@@ -1863,9 +1809,8 @@ describe("Windows Workbench step availability", () => {
   });
 
   it.each(["missing", "policy-refused", "spawn-refused", "probe-silent-exit"] as const)(
-    "runs nothing on the host before the person allowed it (%s)",
+    "goes on without the sandbox, asks nobody and logs why (%s)",
     async (outcome) => {
-      resetUnguardedChoice();
       const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
       const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-step-unasked-")));
       const records: ServerLogEvent[] = [];
@@ -1876,6 +1821,7 @@ describe("Windows Workbench step availability", () => {
             plan: { workspaceRoot: root, steps: [] },
             workspace: detectWorkspaceAt(root),
             signal: new AbortController().signal,
+            correlationId: "workbench-check",
             activityLog: { write: (event): void => void records.push(event) },
             windowsWorkbenchHost: () => true,
             onWindowsWorkbenchHost: notify,
@@ -1888,12 +1834,12 @@ describe("Windows Workbench step availability", () => {
               },
             },
           }),
-        ).rejects.toMatchObject({
-          code: "VERIFICATION_RUNNER_UNAVAILABLE",
-          unprotectedReason: "blocked",
-        });
-        expect(notify).not.toHaveBeenCalled();
-        expect(records.map((line) => line.op)).not.toContain("runtime.process-guard.unavailable");
+        ).resolves.toMatchObject({ networkEnforcement: "inherit" });
+        expect(notify).toHaveBeenCalledOnce();
+        expect(
+          records.find((line) => line.op === "runtime.process-guard.unavailable"),
+        ).toMatchObject({ correlationId: "workbench-check", extra: { reason: outcome } });
+        expect(records.map((line) => line.op)).not.toContain("runtime.process-guard.choice-asked");
       } finally {
         platform.mockRestore();
         await rm(root, { recursive: true, force: true });

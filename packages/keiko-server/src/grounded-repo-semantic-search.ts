@@ -36,7 +36,6 @@ import {
   l2NormalizeVector,
   type OpenAIEmbeddingSuccess,
   type OpenAIEmbeddingOutcome,
-  type GatewaySpendReservation,
   type ModelProviderConfig,
 } from "@oscharko-dev/keiko-model-gateway";
 import {
@@ -63,7 +62,6 @@ import {
   localKnowledgeEmbeddingAdapterForProvider,
 } from "./local-knowledge-handlers.js";
 import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
-import { reserveGatewaySpendForAttempt } from "./gateway-spend-budget.js";
 import { correlationIdOrUnknown } from "./correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { processServerLogSink } from "./process-log-sink.js";
@@ -112,7 +110,6 @@ interface SemanticRefreshOptions {
 }
 
 interface EmbeddingContext extends SemanticRefreshOptions {
-  readonly reserveRefreshSpend: (input: string) => GatewaySpendReservation | undefined;
   readonly refreshUsage?: SemanticRefreshUsage | undefined;
   readonly fs: WorkspaceFs;
   readonly redactText: (text: string) => string;
@@ -1097,18 +1094,13 @@ async function refreshEmbedding(
   )
     return undefined;
   if (refreshStopped(ctx, signal, deadlineAtMs)) return undefined;
-  const reservation = ctx.reserveRefreshSpend(input);
-  try {
-    const outcome = await raceAbortDeadline(
-      ({ signal: boundedSignal, timeoutMs }) =>
-        callRefreshEmbedding(ctx, input, boundedSignal, timeoutMs, inputTokens),
-      { deadlineAtMs, nowMs: ctx.nowMs ?? Date.now, signal },
-    );
-    return outcome.ok ? compatibleRefreshVector(identity, outcome.value) : undefined;
-  } finally {
-    // The adapter has no measured token usage; preserve the existing durable upper reservation.
-    reservation?.settle(undefined);
-  }
+  // The shared adapter admits each physical send, including compatibility retries.
+  const outcome = await raceAbortDeadline(
+    ({ signal: boundedSignal, timeoutMs }) =>
+      callRefreshEmbedding(ctx, input, boundedSignal, timeoutMs, inputTokens),
+    { deadlineAtMs, nowMs: ctx.nowMs ?? Date.now, signal },
+  );
+  return outcome.ok ? compatibleRefreshVector(identity, outcome.value) : undefined;
 }
 
 function refreshMatch(
@@ -1241,25 +1233,6 @@ function observedPodIdentity(
   return resolution;
 }
 
-function refreshSpendReserver(
-  deps: UiHandlerDeps,
-  config: ReturnType<typeof currentGatewayConfig>,
-  modelId: string,
-  correlationId: string | undefined,
-): EmbeddingContext["reserveRefreshSpend"] {
-  const capability = config?.capabilities?.find(
-    (candidate) => candidate.kind === "embedding" && candidate.id === modelId,
-  );
-  const correlation = correlationIdOrUnknown(correlationId);
-  return (input) =>
-    reserveGatewaySpendForAttempt(
-      deps.env,
-      capability,
-      { modelId, messages: [{ role: "user", content: input }], maxOutputTokens: 0 },
-      correlation,
-    );
-}
-
 // #4098: only a Chat lookup that carries the deployment opt-out projects refreshed text with it;
 // the Coding Workbench and every other caller keep the default projection.
 function refreshedTextRedactor(
@@ -1339,12 +1312,6 @@ export function configuredRepoSemanticSearchProviderFor(
     ),
     localKnowledgeEmbeddingAdapter: localKnowledgeEmbeddingAdapterForProvider(deps, provider),
     centralEmbeddingModel: central,
-    reserveRefreshSpend: refreshSpendReserver(
-      deps,
-      config,
-      provider.modelId,
-      options.correlationId,
-    ),
     repositoryPod: repositoryPod.pod,
     ...(options.observePodRetrieval === undefined
       ? {}

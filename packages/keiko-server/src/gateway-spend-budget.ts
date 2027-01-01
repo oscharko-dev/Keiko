@@ -492,10 +492,25 @@ export function reserveGatewaySpendForAttempt(
   capability: ModelCapability | undefined,
   request: GatewayCallRequest,
   correlationId: string,
+  embeddingInputs = 1,
 ): GatewaySpendReservation | undefined {
   const budget = gatewaySpendBudgetForEnv(env);
   if (budget === undefined) return undefined;
   if (capability === undefined)
     reject(processServerLogSink(), correlationId, "spend-bound-unavailable");
-  return budget.reserve(capability, request, correlationId);
+  if (embeddingInputs === 1) return budget.reserve(capability, request, correlationId);
+  // Every item may fill an embedding window. The provider reports one aggregate input count.
+  const window = effectiveContextWindow(capability) * embeddingInputs;
+  if (
+    capability.kind !== "embedding" ||
+    !positiveInteger(capability.contextWindow) ||
+    !positiveInteger(embeddingInputs) ||
+    !positiveInteger(window)
+  )
+    reject(processServerLogSink(), correlationId, "spend-bound-unavailable");
+  return budget.reserve(
+    { ...capability, contextWindow: window, contextWindowAssumed: false },
+    request,
+    correlationId,
+  );
 }

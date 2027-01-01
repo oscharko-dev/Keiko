@@ -1347,7 +1347,22 @@ export const CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE = [
   "windows",
   "state-path-too-long",
   "turn-not-recorded",
+  "undo-record-damaged",
 ] as const;
+
+/**
+ * Why a run has no Undo whatever its newest turn did: `windows` on a delivered system without it,
+ * `keiko-restarted` for a run that ended before Keiko was started again. Its runtime, and with it
+ * the record an undo is proven against, lived only as long as that Keiko did.
+ */
+export const CODING_WORKBENCH_RUNTIME_REVERT_RUN_UNAVAILABLE = [
+  "windows",
+  "keiko-restarted",
+  "run-stopped",
+] as const;
+
+export type CodingWorkbenchRuntimeRevertRunUnavailable =
+  (typeof CODING_WORKBENCH_RUNTIME_REVERT_RUN_UNAVAILABLE)[number];
 
 export type CodingWorkbenchRuntimeRevertUnavailable =
   (typeof CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE)[number];
@@ -1362,8 +1377,8 @@ export interface CodingWorkbenchRuntimeRevertChannelPayload {
   readonly revert?: CodingWorkbenchRuntimeRevertState | undefined;
   /** What Git holds after the newest turn; absent without Git or a turn Keiko saw begin. */
   readonly git?: CodingWorkbenchRuntimeGitOutcome | undefined;
-  /** Only the legacy Windows direct profile lacks Undo for every run. */
-  readonly unavailable?: "windows" | undefined;
+  /** Set while the run has no Undo at all; the Workbench says it beside changed files only. */
+  readonly unavailable?: CodingWorkbenchRuntimeRevertRunUnavailable | undefined;
 }
 
 /**
@@ -1590,7 +1605,10 @@ export function validateCodingWorkbenchRuntimeRevertChannelPayload(
     CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES,
     ["revert", "git", "unavailable"],
   );
-  if (value.unavailable !== undefined && value.unavailable !== "windows") {
+  if (
+    value.unavailable !== undefined &&
+    !isOneOf(value.unavailable, CODING_WORKBENCH_RUNTIME_REVERT_RUN_UNAVAILABLE)
+  ) {
     errors.push("revertChannelPayload.unavailable is invalid");
   }
   if (value.revert !== undefined) validateRevertState(value.revert, errors);
@@ -2435,6 +2453,7 @@ export const CODING_WORKBENCH_SLOT_HOLDS = [
   "run-starting",
   "task-held-elsewhere",
   "checkout-switching",
+  "undo-open",
 ] as const;
 export type CodingWorkbenchSlotHold = (typeof CODING_WORKBENCH_SLOT_HOLDS)[number];
 

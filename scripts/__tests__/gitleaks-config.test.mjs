@@ -227,10 +227,15 @@ describe(".gitleaks.toml allowlists", () => {
       String.raw`['''^docs/design-system/evidence/1300/consolidated-fidelity-proof\.json$''', '''^docs/design-system/evidence/1300/editor/editor-fidelity-proof\.json$''']`,
     );
     expect(table.get("regexes")).toBe(
-      String.raw`['''^\n?[ \t]*"keiko-(?:semantic-)?tokens\.css": "[0-9a-f]{64}",?[ \t]*$''']`,
+      String.raw`['''^\n?[ \t]*"keiko-(?:semantic-|editor-)?tokens\.css": "[0-9a-f]{64}",?[ \t]*$''']`,
     );
     const linePattern = literalArrayPattern(table, "regexes");
-    for (const stylesheet of ["keiko-tokens.css", "keiko-semantic-tokens.css"]) {
+    // The consolidated proof records the editor sheet's digest in another form.
+    for (const [stylesheet, recordedIn] of [
+      ["keiko-tokens.css", proofs],
+      ["keiko-semantic-tokens.css", proofs],
+      ["keiko-editor-tokens.css", proofs.slice(1)],
+    ]) {
       const digest = createHash("sha256")
         .update(readFileSync(new URL(`../../design-system/${stylesheet}`, import.meta.url)))
         .digest("hex");
@@ -238,11 +243,11 @@ describe(".gitleaks.toml allowlists", () => {
         // The exemption goes by shape, so every checked-out line it covers must hold the digest.
         const text = readFileSync(new URL(`../../${proof}`, import.meta.url), "utf8");
         const recorded = [
-          ...text.matchAll(/"(keiko-(?:semantic-)?tokens\.css)": "([0-9a-f]{64})"/gu),
+          ...text.matchAll(/"(keiko-(?:semantic-|editor-)?tokens\.css)": "([0-9a-f]{64})"/gu),
         ]
           .filter(([, name]) => name === stylesheet)
           .map(([, , value]) => value);
-        expect(recorded.length).toBeGreaterThan(0);
+        expect(recorded.length > 0).toBe(recordedIn.includes(proof));
         for (const value of recorded) expect(value).toBe(digest);
       }
       const line = `    "${stylesheet}": "${digest}",`;

@@ -6,7 +6,7 @@ import {
   registerKeikoEditorTheme,
   resolveEditorThemeTokensFromDom,
 } from "../widgets/cards/editorMonacoRuntime";
-import { readEditorThemeVariant } from "../hooks/useEditorThemeVariant";
+import { readEditorThemeVariant, watchEditorThemeInputs } from "../hooks/useEditorThemeVariant";
 
 import type { ClientComposerCodeStage as ComposerCodeStage } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 export type { ClientComposerCodeStage as ComposerCodeStage } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
@@ -74,7 +74,7 @@ function wireCodeKeys(instance: editor.IStandaloneCodeEditor, port: ComposerCode
 
 function codeAdapter(
   instance: editor.IStandaloneCodeEditor,
-  observer: MutationObserver,
+  unwatchTheme: () => void,
 ): ComposerCodeEditor {
   let selectedLanguage = "";
   return {
@@ -106,7 +106,7 @@ function codeAdapter(
       instance.focus();
     },
     dispose(): void {
-      observer.disconnect();
+      unwatchTheme();
       const model = instance.getModel();
       instance.dispose();
       model?.dispose();
@@ -177,10 +177,9 @@ export async function mountComposerCode(
     if (instance.hasTextFocus()) port.onSelect(...codeSelection(instance));
   });
   wireCodeKeys(instance, port);
-  const observer = new MutationObserver(() => {
+  const unwatchTheme = watchEditorThemeInputs(() => {
     applyTheme(host, port);
   });
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   resize();
-  return codeAdapter(instance, observer);
+  return codeAdapter(instance, unwatchTheme);
 }

@@ -5,7 +5,7 @@ import type {
   CodingWorkbenchRuntimeGitOutcome,
   CodingWorkbenchRuntimeRevertChannelPayload,
   CodingWorkbenchRuntimeRevertState,
-  CodingWorkbenchRuntimeRevertUnavailable,
+  CodingWorkbenchRuntimeRevertRunUnavailable,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import {
@@ -40,7 +40,7 @@ export interface UseCodingWorkbenchRevertResult {
   /** Counts of the newest turn, or of the staged undo; `null` when the run offers no undo. */
   readonly revert: CodingWorkbenchRuntimeRevertState | null;
   /** Why the system offers no Undo at all; absent where it offers one. */
-  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
+  readonly unavailable?: CodingWorkbenchRuntimeRevertRunUnavailable | undefined;
   /** What Git holds after the newest turn; `null` without Git or a turn Keiko saw begin. */
   readonly git: CodingWorkbenchRuntimeGitOutcome | null;
   readonly scope?: string;
@@ -58,7 +58,7 @@ interface ScopedRevert {
   readonly scope: string;
   readonly value: CodingWorkbenchRuntimeRevertState | null;
   readonly git: CodingWorkbenchRuntimeGitOutcome | null;
-  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
+  readonly unavailable?: CodingWorkbenchRuntimeRevertRunUnavailable | undefined;
 }
 
 /**
@@ -123,7 +123,9 @@ function offered(
   value: CodingWorkbenchRuntimeRevertState | null,
   live: boolean,
 ): CodingWorkbenchRuntimeRevertState | null {
-  return live || value?.interrupted !== undefined ? value : null;
+  return live || value?.interrupted !== undefined || value?.unavailable === "undo-record-damaged"
+    ? value
+    : null;
 }
 
 /** Counts the person's returns and Git or file changes of their own, while they can matter. */

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchRunMemoriesUsed } from "@oscharko-dev/keiko-contracts";
 import { retainedCodingRunOperations } from "./codingRunHost.js";
 import type { CodingRetainedRunRecords } from "./codingRuntimeOrchestrator.js";
+import type { CodingRuntimeRevertState } from "./codingRuntimeRevert.js";
 import type { InterruptedRevertPort } from "./interruptedRevert.js";
 import type { CodingRuntimeSnapshot } from "./codingRuntimeSnapshotStore.js";
 
@@ -79,12 +80,13 @@ describe("retainedCodingRunOperations after a cut-off undo", () => {
 
   function host(
     port: InterruptedRevertPort | undefined,
+    undoUnavailable: () => CodingRuntimeRevertState = () => REASON,
   ): ReturnType<typeof retainedCodingRunOperations> {
     return retainedCodingRunOperations({
       runId: RUN_ID,
       read: () => record,
       records: {
-        undoUnavailable: () => REASON,
+        undoUnavailable,
         snapshot: () => ({ runId: RUN_ID }),
       } as unknown as CodingRetainedRunRecords,
       retry: () => Promise.resolve({ ok: false, failureCode: "invalid-intent" }),
@@ -103,6 +105,24 @@ describe("retainedCodingRunOperations after a cut-off undo", () => {
       dismiss: vi.fn<InterruptedRevertPort["dismiss"]>(() => finish),
     };
   }
+
+  it("shows a quarantined record before the restart reason without inventing file counts", async () => {
+    const damaged = port({ ok: false, reason: "nothing-to-undo" });
+    damaged.state.mockResolvedValue("damaged");
+    await expect(host(damaged).revertState(RUN_ID)).resolves.toMatchObject({
+      unavailable: "undo-record-damaged",
+    });
+  });
+
+  it("asks about interrupted Undo before reporting a restart", async () => {
+    const undoUnavailable = vi.fn(() => ({ ...REASON, unavailable: "keiko-restarted" as const }));
+    const retained = host(
+      port({ ok: true, fileCount: 0, additions: 0, deletions: 0 }),
+      undoUnavailable,
+    );
+    await expect(retained.revertState(RUN_ID)).resolves.toMatchObject({ interrupted: LEFT });
+    expect(undoUnavailable).not.toHaveBeenCalled();
+  });
 
   it("tells what is left, and the reason for no undo only when nothing is", async () => {
     const left = port({ ok: true, fileCount: 1, additions: 0, deletions: 0 });

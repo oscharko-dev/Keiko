@@ -250,6 +250,7 @@ export interface CodingRuntimeControlPlaneInput {
   readonly claimRecoveryRetry?: Parameters<
     typeof createCodingRuntimeOrchestrator
   >[0]["claimRecoveryRetry"];
+  readonly undoBlocksStart?: ((root: string) => Promise<boolean>) | undefined;
   readonly reserveStartingWorkspace?: Parameters<
     typeof createCodingRuntimeOrchestrator
   >[0]["reserveStartingWorkspace"];
@@ -498,6 +499,7 @@ function createControlPlaneOrchestrator(
     approvalAuthority,
     eventHub,
     snapshots: input.snapshots,
+    undoBlocksStart: input.undoBlocksStart,
     pairingHold: input.pairingHold,
     evidence: input.evidence,
     workspaceLifecycle: input.workspaceLifecycle,

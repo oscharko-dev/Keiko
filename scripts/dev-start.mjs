@@ -16,6 +16,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { resolveDevBffStateDir } from "./lib/dev-bff-env.mjs";
 
 import {
   hostDevLaneTarget,
@@ -34,7 +35,7 @@ import {
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(scriptPath), "..");
-const stateDir = resolve(process.env.KEIKO_STATE_DIR ?? join(repoRoot, ".keiko", "dev"));
+const stateDir = resolveDevBffStateDir({ repoRoot, processEnv: process.env });
 const pidFile = join(stateDir, "dev-ui.pid.json");
 const logFile = join(stateDir, "dev-ui.log");
 const devGatewayConfigFile = join(stateDir, "ui", "keiko.config.json");

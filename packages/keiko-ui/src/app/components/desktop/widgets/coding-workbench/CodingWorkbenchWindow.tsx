@@ -14,6 +14,7 @@ import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/run
 import {
   isCodingWorkbenchBuiltInAgent,
   type CodingWorkbenchRuntimeRevertState,
+  type CodingWorkbenchRuntimeRevertRunUnavailable,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   codingWorkbenchRequestDraftId,
@@ -4088,6 +4089,8 @@ function undoHold(
   revert: CodingWorkbenchRuntimeRevertState | null,
   t: CodingWorkbenchTranslate,
 ): string | undefined {
+  if (revert?.unavailable === "undo-record-damaged")
+    return t("codingWorkbench.composer.blocked.undoOpen");
   const interrupted = revert?.interrupted;
   return interrupted !== undefined && interruptedFilesOpen(interrupted)
     ? t("codingWorkbench.composer.blocked.undoOpen")
@@ -4681,20 +4684,33 @@ function turnWroteFiles(git: ReturnType<typeof useCodingWorkbenchRevert>["git"])
   return git?.state === "read" && git.changed;
 }
 
+function undoNotice(
+  { unavailable, git }: ReturnType<typeof useCodingWorkbenchRevert>,
+  filesChanged: boolean,
+): CodingWorkbenchRuntimeRevertRunUnavailable | undefined {
+  // A restart loses the turn's own Git evidence. Speak only beside the folder's open changes.
+  const shown = unavailable === "windows" ? turnWroteFiles(git) : filesChanged;
+  return shown ? unavailable : undefined;
+}
+
 function WorkbenchTurnUndo({
   root,
   state,
   actions,
   revert,
   inCard,
+  filesChanged,
 }: {
+  readonly filesChanged: boolean;
   readonly root: string | null;
   readonly inCard: boolean;
   readonly state: CodingWorkbenchRuntimeState;
   readonly actions: WorkbenchColumnsProps["actions"];
   readonly revert: ReturnType<typeof useCodingWorkbenchRevert>;
 }): ReactNode {
-  const finishes = revert.revert?.interrupted !== undefined;
+  const finishes =
+    revert.revert?.interrupted !== undefined ||
+    revert.revert?.unavailable === "undo-record-damaged";
   const onRevert: CodingWorkbenchRevertBarProps["onRevert"] = (action, includePaths) => {
     const run = state.run.value;
     if (run?.runId === undefined) return;
@@ -4713,7 +4729,7 @@ function WorkbenchTurnUndo({
   return (
     <CodingWorkbenchRevertBar
       revert={revert.revert}
-      unavailable={revert.unavailable !== undefined && turnWroteFiles(revert.git)}
+      unavailable={undoNotice(revert, filesChanged)}
       settled={!activeRunState(state.run.value?.state)}
       inCard={inCard}
       scope={revert.scope}
@@ -5213,6 +5229,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       actions={actions}
       revert={revert}
       inCard={showsTurnSummary}
+      filesChanged={turnFiles.kind === "open"}
     />
   );
   const scopedActions = [

@@ -516,6 +516,7 @@ describe("central embedding-model migration (#4821)", () => {
     { provider: "another-provider" },
     { modelId: "another-model" },
     { vectorDimensions: TARGET.vectorDimensions + 1 },
+    { embeddingSpaceFingerprint: "stale" },
   ])("holds the cutover and repairs a mismatched shadow row on retry (%j)", async (change) => {
     const store = await twoPodStoreWithMigration();
     const before = count(store, LIVE, POD_A);
@@ -523,10 +524,16 @@ describe("central embedding-model migration (#4821)", () => {
     store._internal.db
       .prepare(
         `UPDATE vectors_shadow
-         SET embedding_model_provider = ?, embedding_model_id = ?, vector_dimensions = ?
+         SET embedding_model_provider = ?, embedding_model_id = ?, vector_dimensions = ?,
+             embedding_space_fingerprint = ?
          WHERE rowid = (SELECT MIN(rowid) FROM vectors_shadow)`,
       )
-      .run(wrong.provider, wrong.modelId, wrong.vectorDimensions);
+      .run(
+        wrong.provider,
+        wrong.modelId,
+        wrong.vectorDimensions,
+        wrong.embeddingSpaceFingerprint ?? null,
+      );
 
     expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
     expect(count(store, LIVE, POD_A)).toBe(before);
@@ -536,6 +543,35 @@ describe("central embedding-model migration (#4821)", () => {
 
     await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
     expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true, movedPodCount: 1 });
+  });
+
+  it("publishes rows whose replica names another revision of the same model", async () => {
+    const store = await twoPodStoreWithMigration();
+    const before = count(store, LIVE, POD_A);
+    store._internal.db
+      .prepare(
+        `UPDATE vectors_shadow SET embedding_model_revision = 'other-replica'
+         WHERE rowid = (SELECT MIN(rowid) FROM vectors_shadow)`,
+      )
+      .run();
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true, movedPodCount: 1 });
+    expect(count(store, LIVE, POD_A)).toBe(before);
+  });
+
+  it("publishes the default normalization when the target omits it", async () => {
+    const store = await twoPodStore();
+    const { normalization: defaultMode, ...identity } = TARGET;
+    const outcome = await replacePodIndexModel(
+      store,
+      POD_A,
+      { identity, modelEpoch: readActiveCentralEmbeddingEpoch(store) },
+      options(adapterFor(identity)),
+    );
+    expect(outcome).toMatchObject({ ok: true });
+    const row = store._internal.db
+      .prepare("SELECT embedding_normalization FROM vectors WHERE capsule_id = ?")
+      .get(POD_A);
+    expect(row?.embedding_normalization).toBe(defaultMode);
   });
 
   it("refuses a mismatched single pod replacement without changing the live vectors", async () => {

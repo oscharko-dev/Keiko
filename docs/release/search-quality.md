@@ -79,6 +79,15 @@ check to enforce. For example, an identifier track can contain:
 }
 ```
 
+For the MultiHop identifier-in-question comparison (#4861, #4885), record `hitsAt4` beside
+`hitsAt10` in the `identifier-in-question` track. Pair the same question IDs and judgments in both
+metrics and include both in the matching negative control. Keep the 1.5.18 comparison as a separate
+paired receipt whenever the release baseline has advanced. A question counts once when any relevant
+passage is among the first four. Inspect losses before and after lexical coverage weighting, dense
+fusion and final passage selection. Report the two cutoffs separately. A gain at ten can hide a lost
+answer at four. The validator checks every supplied metric but currently requires only `hitsAt10`
+for this track.
+
 The indexing track contains exactly two keys, `baseline` and `candidate`. Each holds three
 positive `buildMs` samples and a nonnegative `meanEmbeddingRequests`. Indexing is worse when
 both the median of those samples and the mean requests exceed baseline by more than 20%.

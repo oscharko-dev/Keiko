@@ -32,7 +32,7 @@ import {
   nativePeerOwnsFiles,
   runNativeWorkspaceWrite,
 } from "./nativeWriteGate.js";
-import { signatures } from "./opencodeRevertGuard.js";
+import { READ_ATTEMPTS, READ_RETRY_MS, readSettled, signatures } from "./opencodeRevertGuard.js";
 import { writeSelection } from "./opencodeSelectiveRevert.js";
 
 /**
@@ -48,7 +48,8 @@ import { writeSelection } from "./opencodeSelectiveRevert.js";
 const DIRECTORY = "open-reverts";
 const RECORD_VERSION = 1;
 const RECORD_NAME = /^([A-Za-z0-9_-]{1,128})\.json$/u;
-const DAMAGED_NAME = /^([A-Za-z0-9_-]{1,128})\.json\.corrupt$/u;
+// What a damaged record leaves: set aside, and once the person has read of it, dismissed.
+const DAMAGED_NAME = /^([A-Za-z0-9_-]{1,128})\.json(?:\.corrupt|(?:\.corrupt)?\.dismissed)$/u;
 const STAGING_NAME = /^\.open-revert\..+\.tmp$/u;
 const SETTLED_RECORD = JSON.stringify({ version: RECORD_VERSION, settled: true });
 const FINGERPRINT = /^(?:absent|sha256:[0-9a-f]{64})$/u;
@@ -58,6 +59,7 @@ const INTERRUPTED_REVERT_STAGES = [
   "complete",
   "finished",
   "dismissed",
+  "damage-acknowledged",
   "dropped",
 ] as const;
 const INTERRUPTED_REVERT_STEPS = ["plan", "read", "remove", "finish"] as const;
@@ -75,7 +77,7 @@ const INTERRUPTED_REVERT_OPERATION = defineActivityLogOperation({
     action: {
       type: "string",
       dataClass: "closed-enum",
-      required: true,
+      required: false,
       values: ["undo", "restore"],
     },
     // `found` at a start, `complete` when the files show a whole write, `finished` or
@@ -86,7 +88,7 @@ const INTERRUPTED_REVERT_OPERATION = defineActivityLogOperation({
       required: true,
       values: INTERRUPTED_REVERT_STAGES,
     },
-    fileCount: { type: "integer", dataClass: "count", required: true },
+    fileCount: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -155,7 +157,9 @@ export interface OpenRevertRecord {
 
 /** What a retained run needs of the records: its state, and the one way to finish. */
 export interface InterruptedRevertPort {
-  readonly state: (runId: string) => Promise<CodingWorkbenchRuntimeInterruptedRevert | undefined>;
+  readonly state: (
+    runId: string,
+  ) => Promise<CodingWorkbenchRuntimeInterruptedRevert | "damaged" | undefined>;
   readonly finish: (
     runId: string,
     action: CodingWorkbenchRuntimeRevertAction,
@@ -166,6 +170,7 @@ export interface InterruptedRevertPort {
 }
 
 export interface OpenRevertRecords extends InterruptedRevertPort {
+  readonly blocksStart: (owns: (runId: string) => boolean) => Promise<boolean>;
   /**
    * Durable once it returns. The write must not begin when it throws. The returned end of the record
    * says whether it is really gone.
@@ -200,6 +205,7 @@ export function createOpenRevertRecords(
     activityLog,
   };
   return {
+    blocksStart: (owns) => blocksStart(context, owns),
     open: (record) => openRecord(context, record),
     state: (runId) => interruptedState(context, runId),
     finish: (runId, action, correlationId) =>
@@ -254,7 +260,8 @@ function readRecord(
   context: RecordContext,
   runId: string,
   correlationId?: string,
-): OpenRevertRecord | undefined {
+  attempt = READ_ATTEMPTS,
+): OpenRevertRecord | "damaged" | undefined {
   try {
     const path = recordPath(context, runId);
     if (statSync(path, { throwIfNoEntry: false }) === undefined) return undefined;
@@ -265,8 +272,11 @@ function readRecord(
     }
     return parsedRecord(text, runId) ?? setAside(path);
   } catch (error) {
-    recordInterruptedRevertFailure(context.activityLog, runId, "read", error, correlationId);
-    return undefined;
+    const named = RECORD_NAME.test(`${runId}.json`);
+    // One line for one look: a read that is tried again has not failed yet.
+    if (!named || attempt >= READ_ATTEMPTS || damaged(context, runId))
+      recordInterruptedRevertFailure(context.activityLog, runId, "read", error, correlationId);
+    return named ? "damaged" : undefined;
   }
 }
 
@@ -340,15 +350,37 @@ function isOwnRoot(context: RecordContext, { runId, workspaceRoot }: OpenRevertR
   return own !== undefined && realpathSync(own) === realpathSync(workspaceRoot);
 }
 
+/**
+ * What the files hold now. One that another program keeps from being read says nothing about the
+ * record: it stands without a fingerprint, so it is named as unclear and everything else goes on.
+ */
+async function readableSignatures(
+  context: RecordContext,
+  { runId, workspaceRoot, files }: OpenRevertRecord,
+  correlationId?: string,
+): Promise<readonly (string | undefined)[]> {
+  const paths = files.map(({ path }) => path);
+  const read = await readSettled(workspaceRoot, paths);
+  if ("landed" in read) return read.landed;
+  const found: (string | undefined)[] = [];
+  for (const path of paths) {
+    try {
+      found.push(...(await signatures(workspaceRoot, [path]))); // NOSONAR typescript:S9382 -- one file at a time
+    } catch (error) {
+      recordInterruptedRevertFailure(context.activityLog, runId, "read", error, correlationId);
+      found.push(undefined);
+    }
+  }
+  return found;
+}
+
 async function compareFiles(
   context: RecordContext,
   record: OpenRevertRecord,
+  correlationId?: string,
 ): Promise<ComparedFiles> {
   const own = isOwnRoot(context, record);
-  const now = await signatures(
-    record.workspaceRoot,
-    record.files.map(({ path }) => path),
-  );
+  const now = await readableSignatures(context, record, correlationId);
   const written: OpenRevertFile[] = [];
   const outstanding: FinishableFile[] = [];
   const byHand: OpenRevertFile[] = [];
@@ -376,32 +408,150 @@ function named(files: readonly OpenRevertFile[]): {
   return { count: files.length, paths: listedPaths(files.map(({ path }) => path)) };
 }
 
+/** The filename belongs to the run even when none of the file can be trusted. */
+function damaged(context: RecordContext, runId: string): boolean {
+  return statSync(recordPath(context, runId) + ".corrupt", { throwIfNoEntry: false }) !== undefined;
+}
+
+/**
+ * Use the ledger for membership. The JSON is never an authority for the checkout. A record
+ * that an undo still writes is left to its owner.
+ */
+async function blocksStart(
+  context: RecordContext,
+  owns: (runId: string) => boolean,
+): Promise<boolean> {
+  try {
+    for (const name of directoryEntries(context, true)) {
+      const runId = RECORD_NAME.exec(name.replace(/\.corrupt$/u, ""))?.[1];
+      if (runId === undefined || !owns(runId)) continue;
+      const state = await interruptedState(context, runId, "admission");
+      if (holdsCheckout(state)) return true;
+    }
+    return false;
+  } catch (error) {
+    recordInterruptedRevertFailure(context.activityLog, "admission", "read", error);
+    return true;
+  }
+}
+
+function holdsCheckout(state: Awaited<ReturnType<InterruptedRevertPort["state"]>>): boolean {
+  if (state === "damaged") return true;
+  if (state === undefined) return false;
+  return state.outstanding.count + state.byHand.count + state.unclear.count > 0;
+}
+
+function canInspectRecord(
+  context: RecordContext,
+  record: OpenRevertRecord,
+  admittedRoot: boolean,
+): boolean {
+  const { runId } = record;
+  // A project folder that is away now (an external drive) says nothing about its files.
+  if (statSync(record.workspaceRoot, { throwIfNoEntry: false })?.isDirectory() !== true) {
+    const own = context.workspaceRootOf(runId);
+    if (
+      !admittedRoot &&
+      (own === undefined || statSync(own, { throwIfNoEntry: false })?.isDirectory() !== true)
+    )
+      return false;
+    setAside(recordPath(context, runId));
+  }
+  return true;
+}
+
+/** A record another program holds open for a moment is read again before it counts as damaged. */
+async function settledRecord(
+  context: RecordContext,
+  runId: string,
+  correlationId?: string,
+): Promise<OpenRevertRecord | "damaged" | undefined> {
+  for (let attempt = 1; ; attempt += 1) {
+    const record = readRecord(context, runId, correlationId, attempt);
+    if (record !== "damaged" || attempt >= READ_ATTEMPTS || damaged(context, runId)) return record;
+    await new Promise<void>((resolve) => setTimeout(resolve, READ_RETRY_MS)); // NOSONAR typescript:S9382 -- the pause separates two attempts
+  }
+}
+
+function endSettledRecord(context: RecordContext, record: OpenRevertRecord): void {
+  removeRecord(context, record.runId);
+  recordInterrupted(context.activityLog, record, "complete");
+}
+
+type InterruptedState = CodingWorkbenchRuntimeInterruptedRevert | "damaged" | undefined;
+
+/**
+ * A start that finds every file written ends what a crash left, or the next edit would turn it into
+ * an unfinished undo. While an undo of the folder runs, its owner holds the gate and ends its record.
+ * What the record says behind the gate is the answer: another, unfinished one still holds the start.
+ */
+async function endLeftoverRecord(
+  context: RecordContext,
+  seen: OpenRevertRecord,
+): Promise<InterruptedState> {
+  const release = beginNativeRunRevert(seen);
+  if (release === undefined) return undefined;
+  try {
+    // Read again behind the gate: an undo that just ended took its record along or left another.
+    const record = readRecord(context, seen.runId);
+    if (record === undefined || record === "damaged") return record;
+    const compared = await compareFiles(context, record);
+    if (!isSettled(record, compared)) return describedState(record, compared);
+    endSettledRecord(context, record);
+    return undefined;
+  } finally {
+    release();
+  }
+}
+
+function describedState(
+  { action, staged }: OpenRevertRecord,
+  compared: ComparedFiles,
+): CodingWorkbenchRuntimeInterruptedRevert {
+  return {
+    action,
+    written: named(compared.written),
+    outstanding: named(compared.outstanding),
+    byHand: named(compared.byHand),
+    unclear: named(compared.unclear),
+    ...(staged ? { staged: true as const } : {}),
+  };
+}
+
 async function interruptedState(
   context: RecordContext,
   runId: string,
-): Promise<CodingWorkbenchRuntimeInterruptedRevert | undefined> {
-  const record = readRecord(context, runId);
-  if (record === undefined) return undefined;
+  look: "person" | "admission" = "person",
+): Promise<InterruptedState> {
   try {
-    // A project folder that is away now (an external drive) says nothing about its files.
-    if (statSync(record.workspaceRoot, { throwIfNoEntry: false })?.isDirectory() !== true)
-      return undefined;
+    const record = await settledRecord(context, runId);
+    if (record === "damaged") return record;
+    if (record === undefined)
+      return RECORD_NAME.test(`${runId}.json`) && damaged(context, runId) ? "damaged" : undefined;
+    if (!canInspectRecord(context, record, look === "admission")) return undefined;
     const compared = await compareFiles(context, record);
     if (isSettled(record, compared)) {
-      removeRecord(context, runId);
-      recordInterrupted(context.activityLog, record, "complete");
+      if (look === "admission") return await endLeftoverRecord(context, record);
+      endSettledRecord(context, record);
       return undefined;
     }
-    return {
-      action: record.action,
-      written: named(compared.written),
-      outstanding: named(compared.outstanding),
-      byHand: named(compared.byHand),
-      unclear: named(compared.unclear),
-      ...(record.staged ? { staged: true as const } : {}),
-    };
+    return describedState(record, compared);
   } catch (error) {
     recordInterruptedRevertFailure(context.activityLog, runId, "read", error);
+    return "damaged";
+  }
+}
+
+async function recordToFinish(
+  context: RecordContext,
+  runId: string,
+  correlationId: string | undefined,
+): Promise<OpenRevertRecord | undefined> {
+  try {
+    const record = await settledRecord(context, runId, correlationId);
+    return record === "damaged" ? undefined : record;
+  } catch (error) {
+    recordInterruptedRevertFailure(context.activityLog, runId, "read", error, correlationId);
     return undefined;
   }
 }
@@ -412,7 +562,7 @@ async function finishInterrupted(
   action: CodingWorkbenchRuntimeRevertAction,
   correlationId?: string,
 ): Promise<CodingRuntimeRevertResult> {
-  const record = readRecord(context, runId, correlationId);
+  const record = await recordToFinish(context, runId, correlationId);
   if (record?.action !== action) return { ok: false, reason: "nothing-to-undo" };
   const release = beginNativeRunRevert(record);
   if (release === undefined) return { ok: false, reason: "workspace-changed" };
@@ -437,7 +587,7 @@ async function writeOutstanding(
   record: OpenRevertRecord,
   correlationId: string | undefined,
 ): Promise<CodingRuntimeRevertResult> {
-  const { outstanding, unclear } = await compareFiles(context, record);
+  const { outstanding, unclear } = await compareFiles(context, record, correlationId);
   const paths = outstanding.map(({ path }) => path);
   // Another run may be writing one of these files in the same folder.
   if (paths.length === 0 || nativePeerOwnsFiles(record, paths))
@@ -452,8 +602,9 @@ async function writeOutstanding(
     // Every write is synchronous: let the rest of Keiko answer between two files.
     await new Promise((resolve) => setImmediate(resolve)); // NOSONAR typescript:S9382 -- one file at a time
   }
-  const left = await compareFiles(context, record);
-  if (left.outstanding.length > 0 || left.unclear.length > unclear.length)
+  const left = await compareFiles(context, record, correlationId);
+  const unclearBefore = new Set(unclear.map(({ path }) => path));
+  if (left.outstanding.length > 0 || left.unclear.some(({ path }) => !unclearBefore.has(path)))
     throw new Error("open-revert-outcome-unproven");
   // What the person still has to look at, the record goes on naming.
   if (isSettled(record, left)) removeRecord(context, record.runId);
@@ -466,20 +617,39 @@ async function writeOutstanding(
   return { ok: true, fileCount: outstanding.length, additions: 0, deletions: 0 };
 }
 
+function dismissDamaged(
+  context: RecordContext,
+  runId: string,
+  correlationId: string | undefined,
+): CodingRuntimeRevertResult {
+  try {
+    if (!RECORD_NAME.test(`${runId}.json`)) return { ok: false, reason: "nothing-to-undo" };
+    const marker = recordPath(context, runId) + (damaged(context, runId) ? ".corrupt" : "");
+    if (!statSync(marker).isFile()) return { ok: false, reason: "revert-failed" };
+    renameSync(marker, `${marker}.dismissed`);
+    recordInterrupted(context.activityLog, { runId }, "damage-acknowledged", correlationId);
+    return { ok: true, fileCount: 0, additions: 0, deletions: 0 };
+  } catch (error) {
+    recordInterruptedRevertFailure(context.activityLog, runId, "remove", error, correlationId);
+    return { ok: false, reason: "revert-failed" };
+  }
+}
+
 function dismissInterrupted(
   context: RecordContext,
   runId: string,
   correlationId: string | undefined,
 ): CodingRuntimeRevertResult {
   const record = readRecord(context, runId, correlationId);
+  if (
+    record === "damaged" ||
+    (record === undefined && RECORD_NAME.test(`${runId}.json`) && damaged(context, runId))
+  )
+    return dismissDamaged(context, runId, correlationId);
   if (record === undefined) return { ok: false, reason: "nothing-to-undo" };
   if (!removeRecord(context, runId)) return { ok: false, reason: "revert-failed" };
   recordInterrupted(context.activityLog, record, "dismissed", correlationId);
   return { ok: true, fileCount: 0, additions: 0, deletions: 0 };
-}
-
-function runsOf(names: readonly string[], pattern: RegExp): readonly string[] {
-  return names.flatMap((name) => pattern.exec(name)?.[1] ?? []);
 }
 
 /** Drops what no known run owns, a damaged record included, and returns what is still open. */
@@ -488,9 +658,11 @@ function pruneRecords(
   known: (runId: string) => boolean,
 ): readonly OpenRevertRecord[] {
   const open: OpenRevertRecord[] = [];
-  for (const runId of runsOf(directoryEntries(context), RECORD_NAME)) {
+  for (const name of directoryEntries(context)) {
+    const runId = RECORD_NAME.exec(name)?.[1];
+    if (runId === undefined) continue;
     const record = readRecord(context, runId);
-    if (record === undefined) continue;
+    if (record === undefined || record === "damaged") continue;
     if (isKnown(context, runId, known)) open.push(record);
     else {
       removeRecord(context, runId);
@@ -498,9 +670,15 @@ function pruneRecords(
     }
   }
   // Listed again: a record found damaged just now was set aside under this name.
-  for (const runId of runsOf(directoryEntries(context), DAMAGED_NAME))
-    if (!isKnown(context, runId, known)) removeLeftover(context, `${runId}.json.corrupt`);
+  pruneDamaged(context, known);
   return open;
+}
+
+function pruneDamaged(context: RecordContext, known: (runId: string) => boolean): void {
+  for (const name of directoryEntries(context)) {
+    const runId = DAMAGED_NAME.exec(name)?.[1];
+    if (runId !== undefined && !isKnown(context, runId, known)) removeLeftover(context, name);
+  }
 }
 
 function reconcileRecords(context: RecordContext, known: (runId: string) => boolean): void {
@@ -533,13 +711,14 @@ function removeLeftover(context: RecordContext, name: string): void {
   }
 }
 
-function directoryEntries(context: RecordContext): readonly string[] {
+function directoryEntries(context: RecordContext, admission = false): readonly string[] {
   try {
     const directory = context.directory();
     return statSync(directory, { throwIfNoEntry: false }) === undefined
       ? []
       : readdirSync(directory);
   } catch (error) {
+    if (admission) throw error;
     recordInterruptedRevertFailure(context.activityLog, "startup", "read", error);
     return [];
   }
@@ -547,7 +726,7 @@ function directoryEntries(context: RecordContext): readonly string[] {
 
 function recordInterrupted(
   activityLog: ServerLogSink | undefined,
-  record: Pick<OpenRevertRecord, "runId" | "action" | "files">,
+  record: Pick<OpenRevertRecord, "runId" | "action" | "files"> | Pick<OpenRevertRecord, "runId">,
   stage: (typeof INTERRUPTED_REVERT_STAGES)[number],
   correlationId: string = record.runId,
 ): void {
@@ -555,7 +734,11 @@ function recordInterrupted(
     activityLogEvent(
       INTERRUPTED_REVERT_OPERATION,
       { level: "info", correlationId: correlationIdOrUnknown(correlationId) },
-      { runId: record.runId, action: record.action, stage, fileCount: record.files.length },
+      {
+        runId: record.runId,
+        stage,
+        ...("action" in record ? { action: record.action, fileCount: record.files.length } : {}),
+      },
     ),
   );
 }

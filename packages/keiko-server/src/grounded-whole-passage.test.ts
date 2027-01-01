@@ -21,7 +21,18 @@ import { createKnowledgeRequirementsProvider } from "./requirementsTool.js";
 import {
   enforcedNoEvidenceReason,
   handleLocalKnowledgeGroundedAsk,
+  LOCAL_KNOWLEDGE_SYSTEM_PROMPT,
 } from "./local-knowledge-grounded-qa.js";
+
+// The fixed instructions take their part of every window, so a small window is stated as the room
+// beside them and follows them when they grow. The reserve for the answer grows a little with it.
+const INSTRUCTION_TOKENS = countGatewayPromptTokens({
+  messages: [{ role: "system", content: LOCAL_KNOWLEDGE_SYSTEM_PROMPT }],
+});
+/** Too little for the whole passage. */
+const SMALL_WINDOW = INSTRUCTION_TOKENS + 1_475;
+/** Holds the whole passage once, but not again beside an answer to repair. */
+const ONE_PASSAGE_WINDOW = INSTRUCTION_TOKENS + 1_795;
 
 const VALUE = "QX-7731-HALDE";
 const FILLER = "Die Anlage wird taeglich von der Schicht geprueft und das Ergebnis notiert. ";
@@ -193,7 +204,7 @@ describe("a stored passage reaches its readers whole", () => {
 
   it('says the passages were shortened, and never plain "no evidence", on a small window', async () => {
     const refusal = "No evidence found in the selected knowledge scope.";
-    const sent = await ask(await fixture(), 1_700, refusal);
+    const sent = await ask(await fixture(), SMALL_WINDOW, refusal);
     expect(sent.prompts[0]).not.toContain(VALUE);
     expect(sent.prompts[0]).toContain("cut short");
     // The question is German, so the person reads it in German.
@@ -206,7 +217,7 @@ describe("a stored passage reaches its readers whole", () => {
   it("qualifies the refusal in front of the model's own assessment and keeps that", async () => {
     const reply =
       "No evidence found in the selected knowledge scope.\n\n<assessment>\nVermutlich 1234.\n</assessment>";
-    const sent = await ask(await fixture(), 1_700, reply);
+    const sent = await ask(await fixture(), SMALL_WINDOW, reply);
     expect(sent.answer).toContain("gekürzten Textstellen");
     expect(sent.answer).not.toContain("No evidence found");
     expect(sent.answer).toContain("Vermutlich 1234.");
@@ -214,7 +225,7 @@ describe("a stored passage reaches its readers whole", () => {
 
   it("adds no refusal to an answer that is the model's assessment alone", async () => {
     const reply = "<assessment>\nJava 21 ist eine gute Wahl.\n</assessment>";
-    const sent = await ask(await fixture(), 1_700, reply);
+    const sent = await ask(await fixture(), SMALL_WINDOW, reply);
     expect(sent.answer).not.toContain("gekürzten");
     // Marked all the same, so that no screen says plain "no evidence" over shortened passages.
     expect(sent.body.uncertainty.map((marker) => marker.kind)).toEqual(["passages-shortened"]);
@@ -276,7 +287,7 @@ describe("a stored passage reaches its readers whole", () => {
     const excerpt = "Betriebsanweisung. Der Freigabecode folgt…";
     const sent = await ask(
       await fixture(excerpt),
-      1_700,
+      SMALL_WINDOW,
       "Keine Belege in den Dokumenten gefunden.",
       undefined,
       900,
@@ -288,7 +299,7 @@ describe("a stored passage reaches its readers whole", () => {
 
   it("tells the reader when a cited answer used a shortened passage", async () => {
     const reply = "Die Schicht prüft die Anlage täglich [1].";
-    const sent = await ask(await fixture(), 1_700, reply);
+    const sent = await ask(await fixture(), SMALL_WINDOW, reply);
     expect(sent.prompts[0]).toContain("cut short");
     expect(sent.answer).toBe(reply);
     expect(sent.body.uncertainty.map((marker) => marker.kind)).toContain("passages-shortened");
@@ -297,13 +308,17 @@ describe("a stored passage reaches its readers whole", () => {
   it("checks a citation against the sent excerpt instead of its omitted tail", async () => {
     const tail = "Magenta basalt accounts for crystalline phosphates.";
     const value = `Betriebsanweisung Freigabecode. ${FILLER.repeat(22)}${tail}`;
-    const sent = await ask(await fixture(value), 1_700, `${tail.slice(0, -1)} [1].`);
+    const sent = await ask(await fixture(value), SMALL_WINDOW, `${tail.slice(0, -1)} [1].`);
     expect(sent.prompts[0]).not.toContain(tail);
     expect(sent.body.citations[0]?.lexicalSupport).toBe("weak");
   });
 
   it("keeps prompt labels out of the source text used for lexical citation support", async () => {
-    const sent = await ask(await fixture(), 1_700, "The process flagged a shortened excerpt [1].");
+    const sent = await ask(
+      await fixture(),
+      SMALL_WINDOW,
+      "The process flagged a shortened excerpt [1].",
+    );
     expect(sent.prompts[0]).toContain("(shortened excerpt)");
     expect(sent.body.citations[0]?.lexicalSupport).toBe("weak");
   });
@@ -341,7 +356,7 @@ describe("a stored passage reaches its readers whole", () => {
     };
     const sent = await ask(
       await fixture(),
-      1_700,
+      SMALL_WINDOW,
       (call) =>
         call === 1
           ? `${claim}.`
@@ -374,7 +389,7 @@ describe("a stored passage reaches its readers whole", () => {
     };
     const sent = await ask(
       await fixture(),
-      2_020,
+      ONE_PASSAGE_WINDOW,
       (call) => (call === 1 ? claim : "invalid annotation"),
       chatToolTurn,
     );
@@ -387,7 +402,7 @@ describe("a stored passage reaches its readers whole", () => {
   });
 
   it("assigns the shortening instruction to instructions in the context meter", async () => {
-    const sent = await ask(await fixture(), 1_700);
+    const sent = await ask(await fixture(), SMALL_WINDOW);
     const messages = JSON.parse(sent.prompts[0] ?? "[]") as {
       role: "system" | "user";
       content: string;

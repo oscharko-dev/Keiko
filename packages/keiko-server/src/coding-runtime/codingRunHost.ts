@@ -226,6 +226,14 @@ async function retainedRevertState(
 ): Promise<CodingRuntimeRevertState | undefined> {
   const interrupted = await port?.state(record.runId);
   if (interrupted === undefined) return records.undoUnavailable(record);
+  if (interrupted === "damaged")
+    return {
+      staged: false,
+      fileCount: 0,
+      additions: 0,
+      deletions: 0,
+      unavailable: "undo-record-damaged",
+    };
   return { staged: false, fileCount: 0, additions: 0, deletions: 0, interrupted };
 }
 

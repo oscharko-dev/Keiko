@@ -29,6 +29,7 @@ import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activ
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 import { devServerEnv } from "./support/dev-server-env.js";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "./support/file-history-2531.js";
+import { choosePortForServer, recordServerErrors } from "./support/own-server.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 
 const CHAT_MODEL_ID = E2E_CHAT_MODEL_ID;
@@ -295,15 +296,6 @@ async function listenOnLoopback(server: Server): Promise<number> {
   return address.port;
 }
 
-async function availableBffPort(): Promise<number> {
-  const reservation = createServer();
-  const port = await listenOnLoopback(reservation);
-  const closed = once(reservation, "close");
-  reservation.close();
-  await closed;
-  return port;
-}
-
 function prepareClockConfig(stateDir: string, modelPort: number): string {
   const runtimeConfigPath = join(stateDir, "keiko.e2e.config.json");
   const runtime = JSON.parse(readFileSync("tests/e2e/fixtures/keiko.e2e.config.json", "utf8")) as {
@@ -345,17 +337,18 @@ function launchClockBff(stateDir: string, modelPort: number, publicPort: number)
       ...env,
     },
     execArgv: ["--import", pathToFileURL(clock).href],
-    stdio: ["ignore", "pipe", "ignore", "ipc"],
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
 }
 
 async function waitForBff(child: ChildProcess, port: number): Promise<void> {
   if (child.stdout === null) throw new Error("Missing BFF startup stream");
+  const ended = recordServerErrors(child);
   const lines = createInterface({ input: child.stdout });
   for await (const line of lines) {
     if (line.includes("listening on http://") && line.includes(`:${String(port)}`)) return;
   }
-  throw new Error("The time-advance BFF exited during startup");
+  throw new Error(`The time-advance BFF exited during startup, ${await ended()}`);
 }
 
 async function setBffTime(child: ChildProcess, now: number): Promise<void> {
@@ -501,7 +494,7 @@ test("uf-4630 when time advances past tool check expiry I can recheck and start 
   let child: ChildProcess | undefined;
   try {
     const modelPort = await listenOnLoopback(provider);
-    const port = await availableBffPort();
+    const port = await choosePortForServer();
     const origin = `http://localhost:${String(port)}`;
     child = launchClockBff(stateDir, modelPort, port);
     await waitForBff(child, port);

@@ -44,6 +44,8 @@
     --ed-line-active: color-mix(in oklch, var(--fg) 5%, transparent);
     --ed-indent-guide: var(--line-soft);
     --ed-whitespace: color-mix(in oklch, var(--fg) 22%, transparent);
+    --ed-line-active-border: transparent;
+    --ed-find-match-border: transparent;
     --ed-ghost: var(--fg-dim);
   }
   :root[data-hc="audit-normal"][data-theme="light"] {
@@ -90,6 +92,8 @@
     --ed-line-active: color-mix(in oklch, var(--fg) 5%, transparent);
     --ed-indent-guide: var(--line-soft);
     --ed-whitespace: color-mix(in oklch, var(--fg) 28%, transparent);
+    --ed-line-active-border: transparent;
+    --ed-find-match-border: transparent;
     --ed-ghost: oklch(0.55 0.02 160);
   }
 }

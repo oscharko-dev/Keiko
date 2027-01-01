@@ -1428,6 +1428,48 @@ describe("coding runtime routes", () => {
       },
     );
 
+    it("relays a damaged Undo record without a competing restart", async () => {
+      const session = pairedAppSession();
+      const deps = runtime({ codingAppSessionChannel: session.channel });
+      const revert = {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        unavailable: "undo-record-damaged",
+      };
+      (deps.codingRuntimeOrchestrator as unknown as { revertState: unknown }).revertState = () =>
+        Promise.resolve(revert);
+      const response = await handleCodingRuntimeRevertState(
+        context("", { runId: "run-1" }, runPath, session.cookie),
+        deps,
+      );
+      expect(response.body).toMatchObject({ session: "active", revert });
+    });
+
+    it("names a restart of Keiko beside the run, without counts nobody knows", async () => {
+      const session = pairedAppSession();
+      const deps = runtime({ codingAppSessionChannel: session.channel });
+      (deps.codingRuntimeOrchestrator as unknown as { revertState: unknown }).revertState = () =>
+        Promise.resolve({
+          staged: false,
+          fileCount: 0,
+          additions: 0,
+          deletions: 0,
+          unavailable: "keiko-restarted",
+        });
+
+      const answer = await handleCodingRuntimeRevertState(
+        context("", { runId: "run-1" }, runPath, session.cookie),
+        deps,
+      );
+
+      expect(answer).toEqual({
+        status: 200,
+        body: { session: "active", unavailable: "keiko-restarted" },
+      });
+    });
+
     it.each([
       ["changed files", { state: "read", changed: true }, "state-path-too-long"],
       ["changed nothing", { state: "read", changed: false }, undefined],

@@ -15687,6 +15687,27 @@ describe("the result card of the window", () => {
     expect(await screen.findByText("Undo isn't available on Windows.")).toBeVisible();
   });
 
+  // After a restart nobody knows the turn's own files: the listed open changes ask the question.
+  it.each(["succeeded", "cancelled"] as const)(
+    "explains open changes after a restart for a %s run",
+    async (state) => {
+      revertHookMock.mockReturnValue({
+        revert: null,
+        unavailable: "keiko-restarted",
+        git: undefined,
+        scope: "read",
+        refreshing: false,
+      });
+      show({ state: settled(state) });
+
+      expect(await within(card()).findByRole("heading", { name: "2 open changes" })).toBeVisible();
+      expect(
+        within(card()).getByText("You can’t undo the last request because Keiko restarted."),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Undo last request" })).toBeNull();
+    },
+  );
+
   // The folder holds changes from before: only what Git says of this turn counts.
   it.each([
     ["the turn wrote nothing", windowsRead(false)],
@@ -16377,8 +16398,31 @@ describe("the result card of the window", () => {
     expect(await within(card()).findByRole("heading", { name: "Undone" })).toBeVisible();
   });
 
+  it("blocks sending with one warning when the Undo record is damaged", async () => {
+    revertHookMock.mockReturnValue({
+      revert: {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        unavailable: "undo-record-damaged",
+      },
+      unavailable: "keiko-restarted",
+    });
+    const { start: send } = show();
+    expect(await screen.findByText("Check your files before continuing")).toBeVisible();
+    expect(screen.queryByText(/because Keiko restarted/u)).toBeNull();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: /task|message|follow/iu }),
+      "Go on{Enter}",
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("names the open changes of the folder once a stopped run has no undo to offer", async () => {
+    revertHookMock.mockReturnValue({ revert: null, unavailable: "run-stopped" });
     show({ state: settled("cancelled") });
+    expect(await within(card()).findByText(/because the run was stopped/u)).toBeVisible();
     expect(await within(card()).findByRole("heading", { name: "2 open changes" })).toBeVisible();
     expect(within(card()).getByText(/^Stopped after/u)).toBeVisible();
   });

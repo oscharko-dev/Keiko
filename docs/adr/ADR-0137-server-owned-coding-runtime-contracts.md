@@ -3563,6 +3563,15 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   Git record is absent or still initialising. Other such turns report `turn-not-recorded`.
   A command or a subagent changes files without an edit of the turn. When no record is possible,
   the window then gets `state-path-too-long` only once Git says that the turn changed files.
+  A run that had settled before Keiko restarted or crashed has no Undo on any platform:
+  the proofs of its edits and its live runtime ended with that process. The server then answers
+  `keiko-restarted` beside the run, and the window says so where the folder holds open changes.
+  A cancelled run in this process reports `run-stopped` because stopping releases the runtime.
+  An interrupted write always takes precedence over either notice. Admission checks records in the
+  reserved checkout across Workbench windows before launching a start, retry or scheduled wake.
+  The server resolves membership from the stored run binding. A quarantined record belongs to the
+  run named by the validated filename. It offers only dismissal after manual inspection. No path,
+  action or file count is inferred from damaged content. A Git-only reminder allows the next request.
   Only a proven undo target enables the action.
   The legacy mapped Windows profile reports that reason for the whole system and the window
   shows it after Git reports changed files. For an offered Undo, the coordinator admits it

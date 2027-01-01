@@ -463,6 +463,7 @@ const DEMO_CONTEXT_PROFILE = deriveContextProfileFromCapability(DEMO_MODELS[0]);
 // bodies as before, one branch per route to look up instead of one branch per route to evaluate.
 const STATIC_API_BODIES = {
   "/api/health": { status: "ok", version: "0.2.0-beta.9" },
+  "/api/workspace/damaged-data": { files: [] },
   "/api/update/preflight": {
     schemaVersion: 1,
     checkedAt: "2026-07-28T00:00:00.000Z",

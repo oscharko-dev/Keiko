@@ -74,7 +74,6 @@ import {
   CODING_WORKBENCH_RUNTIME_ORIGINS,
   DEFAULT_CODING_WORKBENCH_AGENT,
   isCodingWorkbenchBuiltInAgent,
-  CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES,
   parseCodingWorkbenchRuntimeResumeRequest,
   parseCodingWorkbenchRuntimeApprovalDecisionRequest,
   parseCodingWorkbenchRuntimeResearchRevokeRequest,
@@ -2905,9 +2904,17 @@ export class CodingRuntimeOrchestrator {
     record: CodingRuntimeSnapshot | undefined,
   ): CodingRuntimeRevertState | undefined {
     if (record === undefined) return undefined;
-    const unavailable = this.settledFacts.get(record.runId)?.undoUnavailable;
+    if (!TERMINAL_STATES.has(record.state)) return undefined;
+    // Every run this process settles leaves its facts. A settled record without them is older than
+    // the process, and its runtime, which alone could undo it, ended with the Keiko that ran it.
+    const facts = this.settledFacts.get(record.runId);
+    // This process is still settling it: its facts follow.
+    if (facts === undefined && this.activeRunId === record.runId) return undefined;
+    if (facts === undefined) this.undoWindow.noteEndedWithKeiko(record.runId);
+    const stopped = record.state === "cancelled" ? "run-stopped" : undefined;
+    const unavailable =
+      facts === undefined ? "keiko-restarted" : (facts.undoUnavailable ?? stopped);
     if (unavailable === undefined) return undefined;
-    if (!CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES.includes(record.state)) return undefined;
     return { staged: false, fileCount: 0, additions: 0, deletions: 0, unavailable };
   }
 
@@ -6135,6 +6142,8 @@ export class CodingRuntimeOrchestrator {
     finishWorkspaceReservation: (proved: boolean) => void,
   ): Promise<CodingRuntimeStartResult> {
     const { active, principal, recoveryPredecessorRunId: taskRecovery } = scope;
+    if (await this.deps.undoBlocksStart?.(active.binding.activeRoot))
+      return slotRefusal("undo-open");
     const lineage = this.sameTaskRecovery(
       taskRecovery === undefined ? recovery : { runId: taskRecovery, continuation: "start" },
       active,
