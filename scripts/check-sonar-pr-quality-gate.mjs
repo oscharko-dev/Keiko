@@ -304,7 +304,7 @@ async function awaitOwnAnalysis({
     const isOwn =
       analysis?.commitSha === headSha && ownAnalysisFailures(analysis, scanStartedAt).length === 0;
     if (isOwn || now() >= deadline) return analysis;
-    await sleep(ANALYSIS_POLL_MS);
+    await sleep(ANALYSIS_POLL_MS); // NOSONAR javascript:S9382 -- the next look follows this pause
   }
 }
 

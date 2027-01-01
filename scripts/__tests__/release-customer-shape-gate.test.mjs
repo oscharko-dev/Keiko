@@ -297,6 +297,7 @@ describe("customer-shaped live model activation", () => {
     ["proxy password=hunter2 rejected", "proxy <credential>"],
     ["KEIKO_API_KEY: short", "<credential>"],
     ["user jane@corp.example", "user <address>"],
+    ["user jane@corp@other denied", "user <address> denied"],
   ])("keeps nothing private of the start output line %j", (line, expected) => {
     const error = Object.assign(new Error("failed"), { status: 1, stdout: line });
 

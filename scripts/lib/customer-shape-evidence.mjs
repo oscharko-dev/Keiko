@@ -941,15 +941,15 @@ const START_LOG_LINES = 20;
 // A path may hold spaces and a credential may follow its name in any shape, so both take the rest of
 // the line with them: too little is said rather than too much.
 const START_OUTPUT_REDACTIONS = Object.freeze([
-  [/[\p{Cc}]/gu, " "],
+  [/\p{Cc}/gu, " "],
   [/\b(?:bearer|basic)\b.*$/iu, "<credential>"],
   [
     /\b[\w-]*(?:password|passwd|secret|token|api[-_]?key|authorization)[\w-]*\s*[=:].*$/iu,
     "<credential>",
   ],
   [/\b[a-z][a-z0-9+.-]*:\/\/\S+/giu, "<url>"],
-  [/\S+@\S+/gu, "<address>"],
-  [/(?:[A-Za-z]:\\|\\\\|(?<![\w<])~?\/).*$/u, "<path>"],
+  [/(?<![^\s@])[^\s@]+@\S+/gu, "<address>"],
+  [/(?:[A-Za-z]:\\|\\\\|(?<![\w<])~?\/).*/u, "<path>"],
   [/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/gu, "<host>"],
   [/\[?\b(?:[0-9a-f]{0,4}:){3,}[0-9a-f]{0,4}\b\]?(?::\d+)?/giu, "<host>"],
   [/\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?\b/giu, "<host>"],
