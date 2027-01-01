@@ -148,7 +148,7 @@ function runnerEnvironment(github, job, paths, machine) {
 
 /** The JSON a job agent receives on standard input. */
 function agentSpec(job, contexts, paths, machine, tools) {
-  const { definition, needs, matrix, declared, standIns, env, timeoutMinutes } = job;
+  const { definition, needs, matrix, standIns, env, timeoutMinutes } = job;
   const runner = { os: machine.os, arch: machine.arch, temp: paths.temp };
   return {
     id: `${job.id}-${String(process.pid)}`,
@@ -162,7 +162,6 @@ function agentSpec(job, contexts, paths, machine, tools) {
     contexts: { ...contexts, needs, matrix, runner, strategy: {} },
     environment: runnerEnvironment(contexts.github, job, paths, machine),
     env,
-    declared,
     standIns,
     timeoutMinutes,
     // On GitHub each workflow has its own artifacts.

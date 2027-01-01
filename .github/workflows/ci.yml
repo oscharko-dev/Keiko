@@ -197,7 +197,6 @@ jobs:
       fail-fast: false
       matrix:
         check: [core, lint-1, lint-2, duplication, rules, advice, records]
-    continue-on-error: ${{ matrix.check == 'advice' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -366,9 +365,11 @@ jobs:
           KEIKO_NEW_CODE_BASE_REF: ${{ github.event.pull_request.base.sha }}
         run: npm run check:sonar-rules -- --scope=engine
       - name: Build the packages for the local analyzer
+        continue-on-error: true
         if: matrix.check == 'advice' && github.event_name == 'pull_request' && github.base_ref == 'dev'
         run: npm run build:packages
       - name: Report Sonar findings on new lines
+        continue-on-error: true
         if: matrix.check == 'advice' && github.event_name == 'pull_request' && github.base_ref == 'dev'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
