@@ -72,6 +72,13 @@ export const DEBUGGING_DE_MESSAGES: Readonly<Record<keyof typeof DEBUGGING_EN_ME
   stepOut: "Herausspringen",
   stop: "Debugging beenden",
   actionFailed: "Die Debugging-Aktion ist fehlgeschlagen. Der Serverzustand bleibt maßgeblich.",
+  openFailedNoSource:
+    "Wähle für dieses Fenster einen Repository-Ordner und dann den Frame noch einmal.",
+  openFailedInvalidPath:
+    "Die Datei des Frames liegt nicht im Repository und kann deshalb nicht geöffnet werden.",
+  openFailedNotReady: "Der Workspace lädt noch. Wähle den Frame noch einmal.",
+  openFailedWindowLimit:
+    "Zu viele Fenster sind offen. Schließe ein Fenster und wähle den Frame noch einmal.",
   startFailedAdapter: "Der Debugger ist nicht gestartet. Versuche es erneut.",
   startFailedBusy: "Die vorherige Debug-Sitzung wird noch beendet. Versuche es gleich noch einmal.",
   startFailedCapacity: "Es laufen zu viele Debug-Sitzungen. Beende eine und versuche es erneut.",

@@ -1,6 +1,6 @@
 // quick-check: guard
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
@@ -171,6 +171,25 @@ describe("workflow Node toolchain parity", () => {
         });
         expect(readFileSync(join(cwd, "output"), "utf8").trim()).toBe(`node=${version}`);
         rmSync(join(cwd, "output"));
+      }
+      // A declaration the step cannot read as one exact version must stop the job, never pin.
+      const declared = `export const EXPECTED_NODE_BASELINE = "${EXPECTED_NODE_BASELINE}";`;
+      expect(gate).toContain(declared);
+      for (const invalid of [
+        "",
+        declared.replace(EXPECTED_NODE_BASELINE, "26"),
+        declared.replace(EXPECTED_NODE_BASELINE, "v26.0.0"),
+        declared.replace(EXPECTED_NODE_BASELINE, "26.0.0-rc.1"),
+        declared.replace(EXPECTED_NODE_BASELINE, "latest"),
+        `${declared}\n${declared}`,
+      ]) {
+        writeFileSync(join(cwd, "scripts", GATE_SCRIPT), gate.replace(declared, invalid));
+        const refused = spawnSync("bash", ["-euc", pin.run], {
+          cwd,
+          env: { ...process.env, GITHUB_OUTPUT: "output" },
+        });
+        expect(refused.status, invalid).not.toBe(0);
+        expect(existsSync(join(cwd, "output")), invalid).toBe(false);
       }
     } finally {
       rmSync(cwd, { recursive: true, force: true });

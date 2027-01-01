@@ -38,6 +38,16 @@ async function registerProject(request: APIRequestContext, root: string): Promis
   expect(response.status()).toBe(201);
 }
 
+// A folder starts restricted (ADR-0147), and no managed language server runs for it until a person
+// trusts it; the grant is the same request the Workspace Trust window sends.
+async function trustWorkspace(request: APIRequestContext, root: string): Promise<void> {
+  const response = await request.post("/api/editor/verification/trust", {
+    headers: MUTATION_HEADERS,
+    data: { projectId: root },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+}
+
 async function seedSettingsWindow(page: Page): Promise<void> {
   await page.addInitScript(
     ({ storageKeys }) => {
@@ -316,6 +326,7 @@ test("Settings drives the governed Python and Go lifecycle through the real BFF"
     { path: "lib.rs", content: "fn main() {}\n" },
   ]);
   await registerProject(request, workspace.root);
+  await trustWorkspace(request, workspace.root);
   await seedSettingsWindow(page);
   let settings = await openLanguages(page);
   await assertDefaultOff(settings);

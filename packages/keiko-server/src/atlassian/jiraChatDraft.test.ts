@@ -463,7 +463,12 @@ describe("executeJiraChatDraft (#4178)", () => {
     jira.issues.push({ ...first, key: "SYN-2", id: "10002" });
     const posts = jira.posts().length;
     // A fresh journal is a later turn, so the identity search runs again.
-    const rerun = await executeJiraChatDraft(execution(jira, args));
+    const activity: JiraDraftActivity[] = [];
+    const rerun = await executeJiraChatDraft({
+      ...execution(jira, args),
+      activity: (entry) => activity.push(entry),
+    });
+    expect(activity.at(-1)).toMatchObject({ phase: "executed", identityConflictCount: 1 });
     expect(rerun.data.guidance).toBe(JIRA_DRAFT_NEEDS_PERSON_GUIDANCE);
     expect(itemsOf(rerun)[0]).not.toHaveProperty("needsPerson");
     expect(jira.posts()).toHaveLength(posts);

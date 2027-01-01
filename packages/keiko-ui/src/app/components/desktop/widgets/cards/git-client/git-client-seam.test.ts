@@ -43,6 +43,7 @@ import {
 import type { GitDeliveryCommitPreviewResponse } from "@/lib/api";
 import { DEFAULT_GIT_CLIENT, formatGitError, useGitActions } from "./git-client-seam";
 import type { GitClientSeam, GitMutationOutcome } from "./git-client-seam";
+import type { GitReadRetryReport } from "./git-client-operation-diagnostics";
 import {
   GIT_REPOSITORY_STATE_INVALIDATED_EVENT,
   gitRepositoryStateInvalidationRoot,
@@ -244,6 +245,33 @@ describe("formatGitError", () => {
 describe("useGitActions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("ends a retried preview once: failed, or replaced by a newer preview or a reset", async () => {
+    const commitPreview = vi
+      .fn<GitClientSeam["commitPreview"]>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockReturnValue(new Promise(() => undefined));
+    const client = makeSeamClient({ commitPreview });
+    const { result } = renderHook(() => useGitActions(client, "/repo"));
+    const report = (): GitReadRetryReport => ({
+      correlationId: "retry",
+      recovered: vi.fn(),
+      failed: vi.fn(),
+      superseded: vi.fn(),
+    });
+    const [failed, replaced, dropped] = [report(), report(), report()];
+
+    await act(async () => result.current.runPreview("feat: a", 1, failed));
+    act(() => result.current.runPreview("feat: a", 1, replaced));
+    act(() => result.current.runPreview("feat: a", 2, dropped));
+    act(() => result.current.reset());
+
+    expect(failed.failed).toHaveBeenCalledOnce();
+    expect(failed.superseded).not.toHaveBeenCalled();
+    expect(replaced.superseded).toHaveBeenCalledOnce();
+    expect(dropped.superseded).toHaveBeenCalledOnce();
+    for (const each of [failed, replaced, dropped]) expect(each.recovered).not.toHaveBeenCalled();
   });
 
   function makeSeamClient(overrides: Partial<GitClientSeam> = {}): GitClientSeam {

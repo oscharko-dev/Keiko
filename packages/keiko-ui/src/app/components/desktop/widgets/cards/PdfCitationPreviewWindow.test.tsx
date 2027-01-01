@@ -259,6 +259,36 @@ describe("PdfCitationPreviewWindow", () => {
     expect(await screen.findByRole("button", { name: /next/i })).toBeInTheDocument();
   });
 
+  // The PDF.js import is shared by every preview: a failed one must not stay the answer for good. A
+  // built app asks for a chunk again after a failed load; here the first import of the module fails.
+  it("loads PDF.js again on retry after its import failed", async () => {
+    vi.resetModules();
+    let imports = 0;
+    vi.doMock("pdfjs-dist/legacy/build/pdf.mjs", () => {
+      imports += 1;
+      if (imports === 1) throw new TypeError("Failed to load chunk");
+      return { GlobalWorkerOptions, getDocument };
+    });
+    const fresh = await import("./PdfCitationPreviewWindow");
+    const session = await import("./pdf-citation-preview-session");
+    const add = vi.fn<Parameters<typeof openPdfCitationPreviewWindow>[0]>(() => "pdf-preview-1");
+    const windowId = session.openPdfCitationPreviewWindow(add, PREVIEW);
+    render(
+      <fresh.PdfCitationPreviewWindow
+        cfg={add.mock.calls[0]?.[1] as Record<string, unknown>}
+        updateCfg={vi.fn()}
+        windowId={windowId ?? "missing"}
+      />,
+    );
+
+    await userEvent.click(await screen.findByRole("button", { name: /retry preview/i }));
+
+    expect(await screen.findByRole("button", { name: /next/i })).toBeInTheDocument();
+    expect(imports).toBe(2);
+    session.clearPdfCitationPreviewWindowRegistryForTests();
+    vi.doUnmock("pdfjs-dist/legacy/build/pdf.mjs");
+  });
+
   it.each([
     [404, /preview session ended/i, /reopen preview/i],
     [410, /preview session ended/i, /reopen preview/i],

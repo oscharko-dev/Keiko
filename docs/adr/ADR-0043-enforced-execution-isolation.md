@@ -1108,6 +1108,10 @@ where that is safe: a negated pattern is ignored, since it only removes members.
 cannot be enumerated cannot be checked, so a pattern that uses glob syntax other than `*` and `**`,
 that reaches a folder a symbolic link places outside the workspace, or whose search passes its
 bounds refuses the bootstrap (`refused`, `workspaces-unresolved`).
+A check of one member installs at the root whose `workspaces` name it, where npm keeps the one tree
+of all members. A root that declares nothing itself still installs what its members declare. A list
+that cannot be resolved does neither: the install stays in the member's folder, and such a root has
+nothing to install.
 Each entry of `package-lock.json`, `npm-shrinkwrap.json` and npm's hidden lockfile of the installed
 tree must be the workspace itself, a folder or link inside it, a package bundled in its parent's
 tarball, or a package fetched from the approved registry's origin, or over HTTPS from npm's public
@@ -1602,7 +1606,7 @@ execution-root boundary (D9) in this order:
    daemon permits reselection. A policy denial or inconclusive probe does not.
 2. without one, the pinned runtime supervisor's step backend (`windows-appcontainer`, D21);
 3. without a usable supervisor, only a live Windows Coding Workbench may use an approved
-   host step, and only after the person allowed checks without the sandbox (D21, 1.25). The editor, workflow checks and other callers retain the strict refusal.
+   host step, and only after the person allowed checks without the sandbox (D21, 1.25 of 2026-12-24). The editor, workflow checks and other callers retain the strict refusal.
 
 The Workbench probes a verified private copy before executing the plan. A missing or
 policy-refused optional image requires a verified runtime discovery. A bad pin never permits
@@ -1744,7 +1748,7 @@ The Workbench verifies the sidecar, approval and declared native pins before dec
 Windows can use its optional supervisor. On Windows x64, a missing or policy-refused supervisor
 leaves no executable binding for that image. If the private copy cannot be created or started
 for the same reasons, the Workbench asks the person, and only their yes selects the same governed
-plain-child path (1.25). This includes
+plain-child path (1.25 of 2026-12-24). This includes
 a prerequisite volume or owner inspection whose PowerShell host never identified itself with
 Keiko's start marker (ADR-0182 D7). The runtime and Workbench checks share this rule. Neither may
 execute the unverified copy. A refusal, a malformed answer or a timeout after that marker still
@@ -2035,17 +2039,17 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   Keiko starts the Windows start checks of the supervisor and the workspace reader when it starts
   to listen, and again on a Workbench open. A check also runs on first use; the supervisor's also
   before a start that has no good answer from the last one, unless the person has already allowed
-  runs (1.25). It sends no project
+  runs (1.25 of 2026-12-24). It sends no project
   input. A slow start is no refusal: no caller receives a verdict, and no run goes
   on without its guard, until the program has answered or has stayed silent for 60 seconds. A
   program silent that long is treated like the message program application control puts in its
-  place: Keiko asks the person first (1.25), after a yes the run takes the governed plain-child
+  place: Keiko asks the person first (1.25 of 2026-12-24), after a yes the run takes the governed plain-child
   path, and later callers are told at once. Asked again after a refusal, it gets 5 seconds
   before that refusal answers. Keiko keeps watching that one program and accepts a
   late reply for later runs after rechecking the installed file. The time each verdict took is
   recorded (`runtime.windows-start-check.completed`). A project check waits for the same verdict:
   no execution path starts before it, and a supervisor silent for 60 seconds takes the check to the
-  governed host route only after the person's yes (1.25). A late reply brings the next check back
+  governed host route only after the person's yes (1.25 of 2026-12-24). A late reply brings the next check back
   into its boundary. A check outside the Workbench's host route
   (`keiko verify`, the editor, workflow stages, governed commands) asks the same start check before
   it frames a step: a supervisor that could not be started, did not identify itself or stayed silent
@@ -2104,7 +2108,7 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     create the private Node.js probe, or the probe exits without identifying itself or gives no
     answer within the startup bound, a Workbench project check with a confirmed supervisor can
     select the existing host route for that check. The host route still requires the person's script
-    trust in every mode and, since 1.25, the person's yes to checks without the sandbox. A creation
+    trust in every mode and, since 1.25 of 2026-12-24, the person's yes to checks without the sandbox. A creation
     refusal is evaluated again for the next check. A probe without
     an answer is not ended: later checks share it, so no second program starts, and a slow but
     genuine Node.js that identifies itself late brings the next check back into its boundary.

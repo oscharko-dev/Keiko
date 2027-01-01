@@ -5,6 +5,7 @@ import {
   type CatalogJsonValue,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { projectGitHubAuthoredText } from "./authoredText.js";
+import { nativeNumber } from "./everydayWire.js";
 import type { GitHubReadTool } from "./registry.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 import { githubSearchTool } from "./requests.js";
@@ -58,6 +59,11 @@ function record(input: unknown): UpstreamObject | undefined {
 
 function integer(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** GitHub counts issues and pull requests from 1, so 0 names nothing. */
+function itemNumber(value: unknown): number | undefined {
+  return nativeNumber(value) ? value : undefined;
 }
 
 function identity(value: unknown): string | undefined {
@@ -141,7 +147,7 @@ function projectedFields(input: UpstreamObject, budget: ProjectionBudget): Catal
 }
 
 function pullItem(input: UpstreamObject, context: ProjectionContext): CatalogJsonObject {
-  const number = integer(input.number);
+  const number = itemNumber(input.number);
   const { baseURL, repository, budget } = context;
   return {
     ...projectedFields(input, budget),
@@ -183,7 +189,7 @@ function projectedNames(
 
 function issueItem(input: UpstreamObject, context: ProjectionContext): CatalogJsonObject {
   const { repository, baseURL, budget } = context;
-  const number = integer(input.number);
+  const number = itemNumber(input.number);
   const url =
     number === undefined
       ? undefined

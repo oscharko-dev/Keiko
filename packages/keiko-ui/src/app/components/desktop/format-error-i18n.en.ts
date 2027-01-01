@@ -105,7 +105,7 @@ export const ERROR_TEXT_EN_MESSAGES = {
   "chat.error.attemptAdmission.remediation":
     "Check the model gateway before sending a new request.",
   "chat.error.imageUnavailable.message":
-    "Keiko keeps an attached image for a short time only. Attach it again and ask once more.",
+    "Keiko keeps an attached image for a short time and for the current browser connection only. Attach it again and ask once more.",
   "chat.error.attachmentOversized.message": "Attached content is too large. Shorten or remove it.",
   "chat.error.group.retry.title": "Please try again",
   "chat.error.group.retry.remediation":

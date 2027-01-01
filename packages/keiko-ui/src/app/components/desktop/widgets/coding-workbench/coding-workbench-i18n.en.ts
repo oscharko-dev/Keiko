@@ -1078,7 +1078,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.readiness.eventStream.label": "Event stream",
   "codingWorkbench.readiness.runtime.label": "Coding runtime",
   "codingWorkbench.readiness.runtime.pending": "Checking coding runtime…",
-  "codingWorkbench.readiness.runtime.verified": "Platform-verified — signed and notarized runtime",
+  "codingWorkbench.readiness.runtime.verified": "Platform-verified — signed runtime",
   "codingWorkbench.readiness.runtime.evaluation":
     "Unverified evaluation runtime — platform signature unconfirmed",
   "codingWorkbench.readiness.runtime.unavailable": "Coding runtime unavailable",
@@ -1323,11 +1323,18 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.source.unavailableReason.conversation-request-failed":
     "Keiko could not reach the gateway to activate {model}.",
   "codingWorkbench.modelActivation.action": "Activate {model}",
+  "codingWorkbench.setupHint.memory-refused.title": "Saved model settings not used",
+  "codingWorkbench.setupHint.memory-refused.body":
+    "The file’s permissions let others change it or stop Keiko from opening it, so Keiko left it unchanged. Restore a trusted backup with its permissions and restart Keiko. Or make sure only you can change the folder, then activate a model again.",
   "codingWorkbench.setupHint.choose-model.title": "Set up a model to get started",
   "codingWorkbench.setupHint.choose-model.body":
+    "Keiko needs a model from your gateway before it can work on code.",
+  "codingWorkbench.setupHint.choose-model.bodyWithPath":
     "Keiko needs a model from your gateway before it can work on code. Add one in Settings > Models.",
   "codingWorkbench.setupHint.activate-model.title": "Activate a model to get started",
   "codingWorkbench.setupHint.activate-model.body":
+    "Your models are set up. Activate one, then Keiko can start.",
+  "codingWorkbench.setupHint.activate-model.bodyWithPath":
     "Your models are set up. Activate one in Settings > Models, then Keiko can start.",
   "codingWorkbench.setupHint.choose-another-model.title": "Choose another model to continue",
   "codingWorkbench.setupHint.choose-another-model.body":

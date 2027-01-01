@@ -118,6 +118,7 @@ import {
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import {
   DERIVED_SOURCE_DISPLAY_NAME_FALLBACK,
+  derivedSourceNameShape,
   isKnowledgePodEvidenceSafeText,
   validateKnowledgePodSummary,
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-pods";
@@ -3900,12 +3901,7 @@ function connectScopeRootPath(scope: KnowledgeSourceScope): string {
   return scope.kind === "folder" || scope.kind === "files" ? scope.rootPath : scope.repositoryRoot;
 }
 
-const DERIVED_SOURCE_DISPLAY_NAME_MAX_CHARS = 100;
 const DOTTED_FOLDER_DISPLAY_LABEL_RE = /^\p{Lu}\p{Ll}{2,}\.\p{Lu}\p{Ll}{2,}$/u;
-
-function boundDerivedSourceDisplayName(value: string): string {
-  return Array.from(value).slice(0, DERIVED_SOURCE_DISPLAY_NAME_MAX_CHARS).join("").trim();
-}
 
 function derivedSourceDisplayName(scope: KnowledgeSourceScope): string {
   const raw = basename(connectScopeRootPath(scope)).normalize("NFKC");
@@ -3916,11 +3912,11 @@ function derivedSourceDisplayName(scope: KnowledgeSourceScope): string {
   if (!isKnowledgePodEvidenceSafeText(raw) && !DOTTED_FOLDER_DISPLAY_LABEL_RE.test(raw)) {
     return DERIVED_SOURCE_DISPLAY_NAME_FALLBACK;
   }
-  const normalized = raw.replaceAll(".", " ").replace(/\s+/gu, " ").trim();
-  if (!isKnowledgePodEvidenceSafeText(normalized)) {
+  // The unbounded text is classified first: a cut must never make an unsafe name look safe.
+  if (!isKnowledgePodEvidenceSafeText(raw.replaceAll(".", " ").replace(/\s+/gu, " ").trim())) {
     return DERIVED_SOURCE_DISPLAY_NAME_FALLBACK;
   }
-  const bounded = boundDerivedSourceDisplayName(normalized);
+  const bounded = derivedSourceNameShape(raw);
   return isKnowledgePodEvidenceSafeText(bounded) ? bounded : DERIVED_SOURCE_DISPLAY_NAME_FALLBACK;
 }
 
@@ -4004,6 +4000,7 @@ const SOURCE_CONNECT_OPERATION = defineActivityLogOperation({
       values: ["folder", "files", "repository", "unknown"],
     },
     typedFile: { type: "boolean", dataClass: "closed-enum", required: true },
+    confirmed: { type: "boolean", dataClass: "closed-enum", required: false },
     outcome: {
       type: "string",
       dataClass: "closed-enum",
@@ -4102,7 +4099,9 @@ interface SourceConnectAttempt<Route extends SourceLinkRoute = SourceLinkRoute> 
 }
 
 type SourceConnectSettlement =
-  | { readonly outcome: "connected" | "already-connected" | "removed" | "confirmation-required" }
+  // `confirmed`: the request carried the person's confirmation of a broad folder.
+  | { readonly outcome: "connected"; readonly confirmed: boolean }
+  | { readonly outcome: "already-connected" | "removed" | "confirmation-required" }
   | { readonly outcome: "refused"; readonly reason: SourceRefusal }
   | { readonly outcome: "failed"; readonly error: unknown };
 
@@ -4153,6 +4152,7 @@ function settleSourceConnect(
         scopeKind: attempt.scopeKind,
         typedFile: attempt.typedFile,
         outcome: settlement.outcome,
+        ...(settlement.outcome === "connected" ? { confirmed: settlement.confirmed } : {}),
         ...(settlement.outcome === "refused" ? { reason: settlement.reason } : {}),
         ...(settlement.outcome === "failed" ? sourceConnectFailureEvidence(settlement.error) : {}),
         completeness: "complete",
@@ -4499,7 +4499,7 @@ export async function handleConnectLocalKnowledgeCapsule(
         },
         createSqliteAuditSink(env.store),
       );
-      settleSourceConnect(attempt, { outcome: "connected" });
+      settleSourceConnect(attempt, { outcome: "connected", confirmed: confirmBroadFolder });
       return await refreshedCapsuleResponse(deps, env, capsule, 201, ctx.correlationId);
     });
   });
@@ -4620,7 +4620,12 @@ export async function handleRebindLocalKnowledgeCapsuleSource(
         if (confirmation !== undefined) return confirmation;
         persistSourceRootRebind(env.store, capsule, source, guarded);
       }
-      settleSourceConnect(attempt, { outcome: moved ? "connected" : "already-connected" });
+      settleSourceConnect(
+        attempt,
+        moved
+          ? { outcome: "connected", confirmed: confirmBroadFolder }
+          : { outcome: "already-connected" },
+      );
       return await refreshedCapsuleResponse(deps, env, capsule, 200, ctx.correlationId);
     });
   });

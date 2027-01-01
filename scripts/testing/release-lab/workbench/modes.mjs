@@ -547,14 +547,20 @@ function pressureAllocator(minimumBytes, maximumBytes) {
     ],
     { env: { LC_ALL: "C" }, stdio: ["ignore", "ignore", "ignore", "ipc"] },
   );
+  return {
+    pid: child.pid,
+    workloadBytes: minimumBytes,
+    ...pressureWorkerControl(child, maximumBytes / allocationChunk),
+  };
+}
+
+/** Sends the worker one request at a time, and only while it runs before and after the answer. */
+export function pressureWorkerControl(child, maximumCount) {
   const { alive, stop, unavailable } = observePressureWorker(child);
-  const maximumCount = maximumBytes / allocationChunk;
   let requestPending = false;
   let lastRequest = 0;
   return {
-    pid: child.pid,
     alive,
-    workloadBytes: minimumBytes,
     async change(action) {
       check(!requestPending, "workbench-memory-workload-offline");
       requestPending = true;

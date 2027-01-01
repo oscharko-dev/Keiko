@@ -750,6 +750,19 @@ export const RUNTIME_UNGUARDED_TREE_REAPED_OPERATION = defineActivityLogOperatio
       required: false,
       values: ["early-exit", "table-denied", "unlinked-process"],
     },
+    // The first stage of the stop that gave no proof, only on an unproven end.
+    unprovenStage: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "root-alive",
+        "root-unverified",
+        "table-unreadable",
+        "descendants-alive",
+        "root-unidentified",
+      ],
+    },
     trackedDescendantCount: { type: "integer", dataClass: "count", required: true },
     killedDescendantCount: { type: "integer", dataClass: "count", required: true },
   },

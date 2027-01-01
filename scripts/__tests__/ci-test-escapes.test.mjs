@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -43,6 +43,15 @@ describe("full-run escape attribution", () => {
       { pr: 12, path: skipped, run: 114, kind: "confirmed" },
     ]);
     expect(matchEscapes(new Set(), [found])).toEqual([]);
+  });
+
+  it("labels a head as confirmed whatever order its retained records arrive in", () => {
+    const failed = new Set([skipped]);
+    const candidate = { ...record, kind: "candidate", run: 113 };
+    const confirmed = { ...record, kind: "confirmed" };
+    const expected = [{ pr: 12, path: skipped, run: 114, kind: "confirmed" }];
+    expect(matchEscapes(failed, [candidate, confirmed])).toEqual(expected);
+    expect(matchEscapes(failed, [confirmed, candidate])).toEqual(expected);
   });
 
   it("confirms a full repeat with the same pull request candidate, base and head", () => {
@@ -207,6 +216,23 @@ describe("CI test escape report and green receipts", () => {
     expect(runReportEscapes(["node", "script", directory], env)).toBe(0);
   });
 
+  it("accepts an inventory folder in a RUNNER_TEMP outside the home and temporary folders", () => {
+    const env = fixture();
+    mockGitHub();
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    // A self-hosted runner may keep its scratch folder elsewhere: move home and tmp away from it.
+    const elsewhere = join(directory, "elsewhere");
+    mkdirSync(elsewhere);
+    for (const name of ["HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP"]) {
+      vi.stubEnv(name, elsewhere);
+    }
+    const io = { error: vi.fn() };
+    const inventory = ["node", "script", directory];
+    expect(runReportEscapes(inventory, { ...env, RUNNER_TEMP: "" }, io)).toBe(1);
+    expect(runReportEscapes(inventory, { ...env, RUNNER_TEMP: dirname(directory) }, io)).toBe(0);
+    vi.unstubAllEnvs();
+  });
+
   it("writes a receipt after all full-control inventories are green", () => {
     const env = fixture();
     mockGitHub();
@@ -297,6 +323,70 @@ describe("CI test escape report and green receipts", () => {
     const env = fixture({ failure: skipped });
     mockGitHub({ scopeRecord: { ...record, paths: ["packages/../outside.ts"] } });
     expect(() => reportEscapes(directory, env)).toThrow("Invalid skipped-test evidence");
+  });
+
+  it.each([
+    [Object.assign(new Error("Command failed: gh api\n    at x"), { status: 4 }), "exit 4"],
+    [Object.assign(new Error("spawnSync gh ETIMEDOUT"), { code: "ETIMEDOUT" }), "ETIMEDOUT"],
+  ])("ends red with one bounded line when GitHub cannot answer (%#)", (failure, label) => {
+    const env = fixture({ failure: skipped });
+    mockGitHub();
+    shell.exec.mockImplementation((exe) => {
+      if (basename(exe) === "git") return commit;
+      throw failure;
+    });
+    const io = { error: vi.fn() };
+    expect(runReportEscapes(["node", "script", directory], env, io)).toBe(1);
+    expect(io.error).toHaveBeenCalledExactlyOnceWith(
+      `report-ci-test-escapes: FAIL the escape report could not be completed (${label})`,
+    );
+    for (const [exe, , options] of shell.exec.mock.calls) {
+      if (basename(exe) === "gh") expect(options.timeout).toBeGreaterThan(0);
+    }
+  });
+
+  function unavailable(env, matches) {
+    const answer = shell.exec.getMockImplementation();
+    shell.exec.mockImplementation((exe, args, options) => {
+      if (basename(exe) === "gh" && matches(args)) {
+        throw Object.assign(new Error("Command failed"), { status: 1 });
+      }
+      return answer(exe, args, options);
+    });
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(reportEscapes(directory, env)).toBe(1);
+    return readFileSync(env.GITHUB_STEP_SUMMARY, "utf8");
+  }
+
+  it("keeps a confirmed escape when its green receipt cannot be downloaded", () => {
+    const env = fixture({ failure: skipped });
+    mockGitHub({
+      pull: { merged: true, merge_commit_sha: merge },
+      receipts: [evidenceArtifact("ci-green-test-control-v1", 115, "2026-12-19T14:00:00Z")],
+    });
+    const summary = unavailable(env, (args) => args.includes("ci-green-test-control-v1"));
+    expect(summary).toContain("confirmed escape, PR #12");
+    expect(summary).toContain("Audit evidence incomplete: 1 retained records could not be read.");
+  });
+
+  it("reports an unreadable skip record as incomplete audit evidence", () => {
+    const env = fixture({ failure: skipped });
+    mockGitHub();
+    const summary = unavailable(env, (args) => args[0] === "run");
+    expect(summary).toContain("Matches: 0.");
+    expect(summary).toContain("Audit evidence incomplete: 1 retained records could not be read.");
+  });
+
+  it("stops reading records once the lookup budget is spent", () => {
+    const env = fixture({ failure: skipped });
+    mockGitHub();
+    let now = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => (now += 30 * 60_000));
+    shell.exec.mockClear();
+    const summary = unavailable(env, () => false);
+    expect(summary).toContain("Audit evidence incomplete: 1 retained records could not be read.");
+    expect(shell.exec.mock.calls.some(([, args]) => args[0] === "run")).toBe(false);
   });
 
   it("fails a partial full control and reports the missing inventories", () => {

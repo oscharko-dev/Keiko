@@ -167,6 +167,7 @@ const UPDATE_RUNTIME_EVENT_OPERATION = defineActivityLogOperation({
         "remediation-completed",
         "remediation-failed",
         "remediation-deferred",
+        "remediation-blocked",
       ],
     },
     occurredAt: { type: "string", dataClass: "opaque-id", required: true, maxLength: 32 },

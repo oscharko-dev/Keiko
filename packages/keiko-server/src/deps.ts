@@ -105,6 +105,7 @@ import {
   findConfiguredCapability,
   hasConfiguredEnvModelProvider,
   loadConfigFromFile,
+  isEgressOnlyConfigFile,
   loadEgressConfigFromFile,
   parseGatewayConfig,
   listConfiguredCapabilities,
@@ -2036,7 +2037,8 @@ function resolveConfig(
     };
   } catch (error) {
     if (!(error instanceof GatewayError)) throw error;
-    if (configPath !== undefined || existsSync(localConfigPath)) {
+    const expected = configPath !== undefined || existsSync(localConfigPath);
+    if (expected && !isEgressOnlyConfigFile(path, env)) {
       recordConfigLoadIssue(error, failure);
     }
     const config = resolveEnvOnlyConfig(env);

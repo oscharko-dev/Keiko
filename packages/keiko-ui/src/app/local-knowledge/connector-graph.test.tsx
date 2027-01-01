@@ -482,6 +482,24 @@ it("announces the processing count in German", async () => {
   await waitFor(() => expect(podSummary()).toBe("1 Knowledge Pod, 1 wird eingelesen"));
 });
 
+it("does not announce an interrupted pod as being processed", async () => {
+  const interrupted = makeCapsule({
+    lifecycleState: "indexing",
+    latestRun: {
+      status: "running",
+      startedAt: 1_000,
+      totalDocuments: 1,
+      processedDocuments: 0,
+      failedDocuments: 0,
+      skippedDocuments: 0,
+      resumeJobId: "job-2",
+      resumableDocuments: 1,
+    },
+  });
+  render(<ConnectorGraph fetchCapsulesImpl={fetchWith([interrupted])} />);
+  await waitFor(() => expect(podSummary()).toBe("1 Knowledge Pod"));
+});
+
 /** The overview's one summary for screen readers. */
 function podSummary(): string | null | undefined {
   return screen

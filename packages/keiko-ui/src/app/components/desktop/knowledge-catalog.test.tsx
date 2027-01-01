@@ -1283,3 +1283,27 @@ describe("useKnowledgeCatalog diagnostics", () => {
     expect(diagnostics).toEqual([]);
   });
 });
+
+describe("capsuleNameWithState for a run a restart cut off", () => {
+  const t = ((key: string, values?: Record<string, string>) =>
+    values === undefined ? key : `${values.label ?? ""} (${values.state ?? ""})`) as Parameters<
+    typeof capsuleNameWithState
+  >[1];
+
+  it("says interrupted, not processing", () => {
+    const cutOff = {
+      ...wireCapsule("cap-cut", "Cut off", "indexing"),
+      latestRun: {
+        status: "running" as const,
+        startedAt: 1,
+        totalDocuments: 1,
+        processedDocuments: 0,
+        failedDocuments: 0,
+        skippedDocuments: 0,
+        resumeJobId: "job-2",
+        resumableDocuments: 1,
+      },
+    };
+    expect(capsuleNameWithState(cutOff, t)).toBe("Cut off (chat.grounding.state.interrupted)");
+  });
+});

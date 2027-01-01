@@ -22,7 +22,11 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
 import { Icons } from "../../Icons";
-import type { OpenEditorFileRequest, OpenEditorFileResult } from "../../hooks/useWorkspace.types";
+import type {
+  OpenEditorFileRefusal,
+  OpenEditorFileRequest,
+  OpenEditorFileResult,
+} from "../../hooks/useWorkspace.types";
 import { resolveDebugLaunchTarget } from "../cards/debugLaunchTarget";
 import { debugStartFailure, type DebugStartFailure } from "../cards/debugRequestError";
 import type { DebugConsoleEntry } from "../cards/debugSessionStore";
@@ -535,6 +539,15 @@ function CallStack(props: {
   );
 }
 
+const OPEN_REFUSAL_MESSAGES: Readonly<
+  Record<OpenEditorFileRefusal, Parameters<DebuggingTranslate>[0]>
+> = {
+  "no-source": "openFailedNoSource",
+  "invalid-path": "openFailedInvalidPath",
+  "not-ready": "openFailedNotReady",
+  "window-limit": "openFailedWindowLimit",
+};
+
 const START_FAILURE_MESSAGES: Readonly<
   Record<DebugStartFailure, Parameters<DebuggingTranslate>[0]>
 > = {
@@ -564,6 +577,7 @@ export function DebugPanel({
     new Map(),
   );
   const [actionError, setActionError] = useState(false);
+  const [openRefusal, setOpenRefusal] = useState<OpenEditorFileRefusal>();
   const [startFailure, setStartFailure] = useState<DebugStartFailure | null>(null);
   const startGeneration = useRef(0);
   const session = snapshot.session;
@@ -600,6 +614,7 @@ export function DebugPanel({
 
   const perform = (operation: Promise<unknown>, onSuccess?: () => void): void => {
     setActionError(false);
+    setOpenRefusal(undefined);
     setStartFailure(null);
     void operation.then(onSuccess).catch(() => setActionError(true));
   };
@@ -610,6 +625,7 @@ export function DebugPanel({
   const performStart = (operation: Promise<unknown>): void => {
     const generation = ++startGeneration.current;
     setActionError(false);
+    setOpenRefusal(undefined);
     setStartFailure(null);
     void operation.catch((error: unknown) => {
       if (startGeneration.current !== generation) return;
@@ -627,13 +643,18 @@ export function DebugPanel({
     if (request === null) return;
     if (request.path === activeFile && onRevealFrame !== undefined) {
       onRevealFrame(frame);
+      // An earlier frame's refusal no longer describes what the person sees.
+      setOpenRefusal(undefined);
+      setActionError(false);
       return;
     }
     if (openEditorFile === undefined) return;
-    const settle = startFilesNavigationEvidence("editor project selection");
+    const settle = startFilesNavigationEvidence("debug frame navigation");
     const result = openEditorFile(request);
     settle(undefined, result.ok ? "applied" : "unavailable");
-    setActionError(!result.ok);
+    const reason = result.ok ? undefined : result.reason;
+    setOpenRefusal(reason);
+    setActionError(!result.ok && reason === undefined);
   };
 
   const expand = (row: TreeRow): void => {
@@ -726,6 +747,7 @@ export function DebugPanel({
          * and reachable on the accessibility tree; it is simply not proactively announced twice.
          */}
         {actionError ? <p>{t("actionFailed")}</p> : null}
+        {openRefusal === undefined ? null : <p>{t(OPEN_REFUSAL_MESSAGES[openRefusal])}</p>}
         {startFailure === null ? null : <p>{t(START_FAILURE_MESSAGES[startFailure])}</p>}
         {session === null ? (
           <button

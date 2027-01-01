@@ -458,7 +458,7 @@ Keiko then runs `keiko start`.
 
 On macOS and on Windows x64 npm installs the coding runtime package for the computer, the same one
 a global npm installation uses, so the Coding Workbench is available in this form on both (Windows
-since Keiko 1.5.5, #4068). On Windows a coding run needs no service and no administrator rights.
+since Keiko 1.5.5). On Windows a coding run needs no service and no administrator rights.
 
 ### Qualification
 

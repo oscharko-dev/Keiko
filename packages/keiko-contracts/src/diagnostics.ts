@@ -1193,6 +1193,7 @@ export const CLIENT_STAGE_IDS = [
   "files project selection",
   "window folder suggestion",
   "editor project selection",
+  "debug frame navigation",
   "editor watch recovery",
   "editor replace preview",
   "editor replace buffer check",
@@ -1401,6 +1402,7 @@ const NAVIGATION_OUTCOME_STAGES: ReadonlySet<string> = new Set([
   "chat connector refresh",
   "knowledge pod selection",
   "editor project selection",
+  "debug frame navigation",
   "editor watch recovery",
   "editor replace preview",
   "editor replace buffer check",
@@ -2012,6 +2014,7 @@ export const CLIENT_GIT_CLIENT_OPERATION_KINDS = [
   "history-read",
   "diff-read",
   "blame-read",
+  "commit-preview",
 ] as const;
 export type ClientGitClientOperationKind = (typeof CLIENT_GIT_CLIENT_OPERATION_KINDS)[number];
 
@@ -2218,6 +2221,7 @@ export const CLIENT_GIT_RETRY_OPERATION_KINDS = [
   "history-read",
   "diff-read",
   "blame-read",
+  "commit-preview",
 ] as const satisfies readonly ClientGitRetryOperation[];
 const GIT_RETRY_OPERATIONS: ReadonlySet<string> = new Set<ClientGitRetryOperation>(
   CLIENT_GIT_RETRY_OPERATION_KINDS,

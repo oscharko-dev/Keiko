@@ -74,11 +74,23 @@ function SlotUnavailable({ slot }: { readonly slot: number }): ReactNode {
 // Only edit identities leave the form. A late keystroke must invalidate consent even while
 // the private composer or handoff waits for acknowledgement.
 type FocusAnswer = () => void;
+/** One entry per open form with unsent text; see `unsentAnswers`. */
+type AnswerEdits = Map<HTMLFormElement, FocusAnswer>;
 interface AnswerScope {
-  readonly edits: Set<FocusAnswer>;
+  readonly edits: AnswerEdits;
   readonly windowId: string | undefined;
 }
 const PendingAnswers = createContext<AnswerScope | null>(null);
+
+/**
+ * The unsent answers of every form still in the page. A task preview hides the live Workbench, and
+ * React ends its effects then as it does when a form goes away; only the form that is really gone
+ * has left the page, so that and not an effect's cleanup ends the protection of its text.
+ */
+function unsentAnswers(edits: AnswerEdits): readonly FocusAnswer[] {
+  for (const form of edits.keys()) if (!form.isConnected) edits.delete(form);
+  return [...edits.values()];
+}
 
 export function usePendingAnswers(
   values: readonly string[],
@@ -88,10 +100,15 @@ export function usePendingAnswers(
   const index = values.findIndex((value) => value.length > 0);
   const edits = useContext(PendingAnswers)?.edits;
   useLayoutEffect(() => {
-    if (edits === undefined || index < 0) return undefined;
+    const owner = form.current;
+    if (edits === undefined || owner === null) return;
+    if (index < 0) {
+      edits.delete(owner);
+      return;
+    }
     const focus = (): void => {
       onCancelledClose();
-      const field = form.current?.querySelector<HTMLInputElement>(
+      const field = owner.querySelector<HTMLInputElement>(
         `[data-question-index="${String(index)}"] input:not([type])`,
       );
       if (!field || field.disabled) return;
@@ -99,10 +116,8 @@ export function usePendingAnswers(
       if (document.activeElement === field)
         reportCodingWorkbenchInteraction({ interaction: "pending-decision-focused" });
     };
-    edits.add(focus);
-    return (): void => {
-      edits.delete(focus);
-    };
+    unsentAnswers(edits); // Answered forms of earlier questions are let go here too.
+    edits.set(owner, focus);
   }, [edits, index, onCancelledClose, values]);
   return form;
 }
@@ -126,24 +141,26 @@ export function useAnswerClose(): AnswerClose {
       windowId,
       approve: (): boolean => {
         accepted = new Set();
-        if (edits === undefined || edits.size === 0) return true;
+        const unsent = edits === undefined ? [] : unsentAnswers(edits);
+        const [first] = unsent;
+        if (first === undefined) return true;
         if (!window.confirm(t("codingWorkbench.questions.closeUnsent"))) {
-          edits.values().next().value?.();
+          first();
           return false;
         }
-        accepted = new Set(edits);
+        accepted = new Set(unsent);
         return true;
       },
       ready: (): boolean =>
-        edits === undefined || Array.from(edits).every((edit) => accepted.has(edit)),
+        edits === undefined || unsentAnswers(edits).every((edit) => accepted.has(edit)),
     };
   }, [edits, t, windowId]);
 }
 
 export function CodingWorkbenchSlotScope({ slot, children, windowId }: SlotScopeProps): ReactNode {
-  const [edits] = useState(() => new Set<FocusAnswer>());
+  const [edits] = useState((): AnswerEdits => new Map());
   const scope = useMemo(() => ({ edits, windowId }), [edits, windowId]);
-  const pending = useCallback(() => edits.size > 0, [edits]);
+  const pending = useCallback(() => unsentAnswers(edits).length > 0, [edits]);
   useBeforeDraftUnload(pending);
   return (
     <PendingAnswers.Provider value={scope}>

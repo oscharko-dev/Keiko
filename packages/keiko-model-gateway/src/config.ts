@@ -2719,6 +2719,22 @@ export function loadEgressConfigFromFile(
   return resolveOutboundHttpEgressConfig(parsed.egress, env);
 }
 
+/**
+ * Whether the file only carries proxy and certificate settings, and those are valid. That is the
+ * state before any model is saved, not a configuration that failed to load (FU-1225-02.6).
+ */
+export function isEgressOnlyConfigFile(path: string, env: EnvSource = {}): boolean {
+  try {
+    const parsed = readGatewayConfigFile(path);
+    if (!isRecord(parsed) || Object.keys(parsed).join() !== "egress") return false;
+    resolveOutboundHttpEgressConfig(parsed.egress, env);
+    return true;
+  } catch (error) {
+    if (error instanceof ConfigInvalidError) return false;
+    throw error;
+  }
+}
+
 // Credential- and endpoint-free projection for logging, CLI output, and serialisation.
 export function toSafeObject(config: GatewayConfig): SafeGatewayConfig {
   return {

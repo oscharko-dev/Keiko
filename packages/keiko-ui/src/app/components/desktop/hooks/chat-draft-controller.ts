@@ -46,6 +46,7 @@ export class ChatDraftController {
     const entry = this.entry(chatId);
     if (entry.text === text && (!replacesSubmitted || text === "")) return;
     entry.text = text;
+    entry.arrived = false;
     entry.edited = true;
     entry.editVersion += 1;
     this.noteComposerWrite(entry, replacesSubmitted);
@@ -91,7 +92,10 @@ export class ChatDraftController {
           entries: this.entries,
           entry: (chatId): DraftEntry => this.entry(chatId),
           changed: this.changed,
-          replaced: this.replaced,
+          replaced: (chatId): void => {
+            this.entry(chatId).arrived = true;
+            this.replaced(chatId);
+          },
           schedule: (chatId, entry): void => this.schedule(chatId, entry),
           hasUnsaved: (): boolean => this.hasUnsaved(),
           surface: this.surface,

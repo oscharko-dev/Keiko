@@ -1698,3 +1698,25 @@ describe("every Sonar scan", () => {
     },
   );
 });
+
+describe("the pinned Sonar Scanner CLI", () => {
+  const pins = (workflow) => [
+    ...new Set(
+      workflow.match(
+        /sonar-scanner(?:-cli)?-\d+(?:\.\d+)+-linux-x64(?:-[0-9a-f]{64})?|[0-9a-f]{64}(?= {2}\$scanner_zip)/gu,
+      ),
+    ),
+  ];
+
+  // The dev analysis only restores the cache that CI saves, so both must name one archive.
+  it("names one archive, cache key and digest in CI and in the dev analysis", () => {
+    expect(pins(sonarDev)).toEqual(expect.arrayContaining(pins(ci)));
+    expect(pins(ci)).toEqual(expect.arrayContaining(pins(sonarDev)));
+    expect(pins(ci)).toEqual([
+      expect.stringMatching(/^sonar-scanner-cli-.*-[0-9a-f]{64}$/u),
+      expect.stringMatching(/^sonar-scanner-cli-.*-linux-x64$/u),
+      expect.stringMatching(/^[0-9a-f]{64}$/u),
+      expect.stringMatching(/^sonar-scanner-\d.*-linux-x64$/u),
+    ]);
+  });
+});

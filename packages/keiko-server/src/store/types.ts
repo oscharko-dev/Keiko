@@ -22,7 +22,7 @@ import type { ChatMemoryLearningStore } from "./chatMemoryLearning.js";
 import type {
   Project,
   Chat,
-  ChatsResponse,
+  ChatHistoryPage,
   ChatDraft,
   ChatDraftSubmission,
   ChatDraftUpdate,
@@ -38,6 +38,7 @@ import type {
   UpdateChatMessagePatch,
   ChatGitChangeScope,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
+export type { ChatHistoryPage } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   ContextCompactionRecord,
   CodingWorkbenchMode,
@@ -182,10 +183,6 @@ export type GatewayHistoryVisitor = (
 export interface MessageWordCounts {
   readonly documentCount: number;
   readonly documentsStating: (word: string) => number;
-}
-
-export interface ChatHistoryPage extends ChatsResponse {
-  readonly nextCursor?: string;
 }
 
 /** A question and the records saying that answers of it are unfinished, without its content. */

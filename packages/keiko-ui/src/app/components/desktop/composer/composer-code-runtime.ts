@@ -84,11 +84,10 @@ function codeAdapter(
     },
     async setLanguage(language): Promise<void> {
       selectedLanguage = language;
-      const monacoLanguage = language === "json" ? "javascript" : language;
-      await ensureMonacoLanguage(monacoLanguage);
+      await ensureMonacoLanguage(language);
       const model = instance.getModel();
       if (selectedLanguage === language && model && !model.isDisposed()) {
-        getMonacoNamespace().editor.setModelLanguage(model, monacoLanguage);
+        getMonacoNamespace().editor.setModelLanguage(model, language);
       }
     },
     select(anchor, head): void {
@@ -118,11 +117,10 @@ function codeAdapter(
 function codeOptions(
   host: HTMLElement,
   port: ComposerCodePort,
-  language: string,
 ): editor.IStandaloneEditorConstructionOptions {
   return {
     value: port.value,
-    language,
+    language: port.language,
     theme: applyTheme(host, port),
     ariaLabel: port.label,
     automaticLayout: true,
@@ -159,12 +157,11 @@ export async function mountComposerCode(
 ): Promise<ComposerCodeEditor> {
   port.onStage("runtime");
   if (!ensureMonacoRuntime().supported) throw new TypeError("Composer editor runtime unavailable");
-  const language = port.language === "json" ? "javascript" : port.language;
   port.onStage("language");
-  await ensureMonacoLanguage(language);
+  await ensureMonacoLanguage(port.language);
   const monaco = getMonacoNamespace();
   port.onStage("theme");
-  const options = codeOptions(host, port, language);
+  const options = codeOptions(host, port);
   port.onStage("editor-mount");
   const instance = monaco.editor.create(host, options);
   port.onStage("editor-wiring");

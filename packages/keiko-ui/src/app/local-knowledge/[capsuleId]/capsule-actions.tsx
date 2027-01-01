@@ -647,6 +647,17 @@ function headerMenuItems(props: HeaderActionsProps): readonly ActionsMenuItem[] 
   return [...items, ...placeOnCanvasItems(payload, t("localKnowledge.pod.menu.placeOnCanvas"))];
 }
 
+function useInChatReasonKey(
+  lifecycleState: CapsuleLifecycleState,
+  next: HeaderActionsProps["next"],
+): LocalKnowledgeMessageKey {
+  if (lifecycleState !== "indexing") return "localKnowledge.pod.useInChat.notReady";
+  // The indexing lifecycle whose next step is Continue is a run a restart cut off.
+  return next.continueLabel && !next.indexBusy
+    ? "localKnowledge.pod.useInChat.interrupted"
+    : "localKnowledge.pod.useInChat.processing";
+}
+
 /**
  * Use in chat is the primary step only while the pod answers questions. Before that (processing,
  * paused, failed, a changed search model) it stays in place, quiet and inactive, and a line under
@@ -656,7 +667,7 @@ function headerMenuItems(props: HeaderActionsProps): readonly ActionsMenuItem[] 
 function UseInChatButton(
   props: Pick<
     HeaderActionsProps,
-    "t" | "capsuleDisplayName" | "capsuleId" | "lifecycleState" | "canAnswer"
+    "t" | "capsuleDisplayName" | "capsuleId" | "lifecycleState" | "canAnswer" | "next"
   > & {
     readonly quiet?: boolean;
     readonly buttonRef?: RefObject<HTMLButtonElement | null> | undefined;
@@ -664,10 +675,7 @@ function UseInChatButton(
 ): ReactNode {
   const { t, capsuleDisplayName: name } = props;
   const reasonId = useId();
-  const reasonKey =
-    props.lifecycleState === "indexing"
-      ? "localKnowledge.pod.useInChat.processing"
-      : "localKnowledge.pod.useInChat.notReady";
+  const reasonKey = useInChatReasonKey(props.lifecycleState, props.next);
   return (
     <>
       <Button

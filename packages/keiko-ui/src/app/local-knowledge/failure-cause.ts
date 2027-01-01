@@ -46,10 +46,64 @@ export function onEarlierSearchModel(capsule: {
   return capsule.knowledgePod?.embeddingCompatibilityStatus === "incompatible";
 }
 
+/** Restart recovery either retains an interrupted job for resume or records its closed reason. */
+export function runWasInterrupted(
+  run:
+    | {
+        readonly status: LocalKnowledgeCapsuleRunSummary["status"];
+        readonly resumeJobId?: string | undefined;
+        readonly lastErrorCode?: string | undefined;
+      }
+    | undefined,
+): boolean {
+  return (
+    (run?.status === "running" && run.resumeJobId !== undefined) ||
+    (run?.status === "failed" && run.lastErrorCode === "INDEXING_INTERRUPTED")
+  );
+}
+
+/** How a pod is named when its newest run says more than its lifecycle. */
+export type RunNamedState = "interrupted" | "paused";
+
+/**
+ * A badge has no own tone for these: an interrupted pod is amber, like one that needs processing,
+ * and a paused one is neutral, like a draft.
+ */
+export function badgeState<State extends string>(state: State): State | "stale" | "draft" {
+  if (state === "interrupted") return "stale";
+  return state === "paused" ? "draft" : state;
+}
+
+/** A ready pod that answers nothing: left behind by a model change, or with nothing in it. */
+function cannotAnswer(capsule: Parameters<typeof shownLifecycleState>[0]): boolean {
+  return (
+    onEarlierSearchModel(capsule) ||
+    capsule.sourceCount === 0 ||
+    capsule.knowledgePod?.counts?.documentCount === 0
+  );
+}
+
+/** What the newest run says beyond the lifecycle; neither case is a failure, so never red. */
+function runNamedState({
+  lifecycleState,
+  latestRun,
+  sourceCount,
+}: Parameters<typeof shownLifecycleState>[0]): RunNamedState | undefined {
+  if (lifecycleState !== "indexing" && lifecycleState !== "error") return undefined;
+  // A cut-off run that cannot be continued settles the pod as an error.
+  if (runWasInterrupted(latestRun)) return "interrupted";
+  // A first run a person paused has nothing to search yet, which the server records as an error.
+  if (lifecycleState === "error" && latestRun?.status === "cancelled" && sourceCount !== 0)
+    return "paused";
+  return undefined;
+}
+
 /**
  * The lifecycle state a pod is named with. The server marks a pod whose run ended on a changed
  * search model as an error; for a person it needs processing, and no surface may call it failed. A
- * ready pod that was left behind by a change of the search model needs processing as well.
+ * ready pod that was left behind by a change of the search model needs processing as well. A pod
+ * whose run a restart cut off is not being processed and has not failed: it is interrupted. One a
+ * person paused is paused.
  */
 export function shownLifecycleState<State extends string>(capsule: {
   readonly lifecycleState: State;
@@ -61,14 +115,10 @@ export function shownLifecycleState<State extends string>(capsule: {
         readonly embeddingCompatibilityStatus?: string | undefined;
       }
     | undefined;
-}): State | "stale" {
+}): State | "stale" | RunNamedState {
   const { lifecycleState, latestRun } = capsule;
-  if (
-    lifecycleState === "ready" &&
-    (onEarlierSearchModel(capsule) ||
-      capsule.sourceCount === 0 ||
-      capsule.knowledgePod?.counts?.documentCount === 0)
-  )
-    return "stale";
+  const named = runNamedState(capsule);
+  if (named !== undefined) return named;
+  if (lifecycleState === "ready" && cannotAnswer(capsule)) return "stale";
   return lifecycleState === "error" && stoppedByChangedModel(latestRun) ? "stale" : lifecycleState;
 }

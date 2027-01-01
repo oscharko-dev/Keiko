@@ -31,12 +31,13 @@ function pendingApproval(
   draftItemRefs?: readonly string[],
 ): ChatWriteApprovalEntry {
   const subject = facts.envelope.subject;
-  const { reciprocalLink, ...reviewed } = action;
+  const { reciprocalLink, createsAnyway, ...reviewed } = action;
   return {
     subject,
     authority,
     approvalProofDigest: null,
     ...(reciprocalLink === true ? { reciprocalLink } : {}),
+    ...(createsAnyway === true ? { createsAnyway } : {}),
     ...(draftItemRefs === undefined ? {} : { draftItemRefs }),
     approval: {
       kind: "jira-chat-write",
@@ -51,17 +52,24 @@ function pendingApproval(
 }
 
 /**
- * A person confirms each of the two native destinations of a reciprocal link, and any write that
- * may repeat an unconfirmed earlier one, even where the mode would send it without asking.
+ * A person confirms each of the two native destinations of a reciprocal link, any write that may
+ * repeat an unconfirmed earlier one, and any issue created beside an equally titled one, even
+ * where the mode would send it without asking.
  */
 export function jiraChatWriteDisposition(
   operation: JiraChatWriteActionIdentity["operation"],
   envelope: JiraChatAuthorityEnvelope,
-  marks: { readonly reciprocalLink: boolean; readonly sentBefore: boolean },
+  marks: {
+    readonly reciprocalLink: boolean;
+    readonly sentBefore: boolean;
+    readonly createsAnyway?: boolean;
+  },
 ): "denied" | "allowed" | "review-required" {
   const policy = decideAtlassianEnvelopeAction(JIRA_MANAGED_ACTION_TYPES[operation], envelope);
   const confirm =
-    marks.sentBefore || (marks.reciprocalLink && operation === "jira.upsert-remote-link");
+    marks.sentBefore ||
+    marks.createsAnyway === true ||
+    (marks.reciprocalLink && operation === "jira.upsert-remote-link");
   if (policy.kind === "allowed" && confirm) return "review-required";
   return policy.kind === "allowed" || policy.kind === "review-required" ? policy.kind : "denied";
 }
@@ -79,6 +87,7 @@ const owner = createChatWriteApprovalOwner<
     return jiraChatWriteDisposition(entry.approval.operation, envelope, {
       reciprocalLink: entry.reciprocalLink === true,
       sentBefore: entry.approval.sentBefore === true,
+      createsAnyway: entry.createsAnyway === true,
     });
   },
   pending: pendingApproval,

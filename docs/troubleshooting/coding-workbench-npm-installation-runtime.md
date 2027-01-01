@@ -80,7 +80,7 @@ a developer and qualification override, not the remedy for a customer installati
 The npm lane is digest-verified, not platform-signed: the readiness answer reports
 `runtimeEvidenceClass: "functional-not-platform-qualified"`, and on macOS the engine runs without
 the Endpoint Security containment a signed desktop package adds. On Windows the same
-optional dependency, `@oscharko-dev/keiko-coding-runtime-win32-x64` (published 2026-11-20, #4068),
+optional dependency, `@oscharko-dev/keiko-coding-runtime-win32-x64` (published 2026-11-20),
 installs the runtime beside Keiko; after an `--omit=optional` install, install it in the folder
 where Keiko is installed at exactly the version Keiko's own `package.json` names under
 `optionalDependencies` (another version is refused), and the supervisor confines each run without any service or

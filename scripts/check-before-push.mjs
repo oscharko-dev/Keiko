@@ -42,9 +42,11 @@ import {
   lintHeadroomGate,
   shellRuleGate,
   sonarGate,
+  designReferenceGate,
 } from "./lib/push-gates.mjs";
 import { secretScan } from "./lib/secret-scan.mjs";
 import { codeqlChecks, workflowChecks } from "./lib/push-analysis.mjs";
+import { sonarCloudOnlyGate } from "./check-sonarcloud-only-rules.mjs";
 import {
   COVERAGE_GATE,
   coverageGate,
@@ -537,6 +539,7 @@ function runWorkflowScan(workflows, { cwd }) {
 const ANALYZER_GATE = "SonarSource's analyzer on every changed file (npm run gates:sonar)";
 const LINT_GATE = `the repository lint below ${String(LINT_BUDGET_PERCENT)} % of its memory budget`;
 const SHELL_GATE = "shell rules SonarCloud applies";
+const DESIGN_GATE = "the design-system reference tests";
 
 /** The paths the branch adds or changes; deleted ones have nothing left to judge. */
 function changedFiles(git, base) {
@@ -548,11 +551,14 @@ function changedFiles(git, base) {
 /** Runs them one by one: the first two need most of the machine. A red one is added to `failed`. */
 function runPushGates(base, git, { cwd }, failed) {
   const files = changedFiles(git, base);
+  // A deleted page or style sheet breaks the reference tests too.
+  const paths = git("diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0");
   const unavailable = [];
   for (const [command, gate] of [
     [ANALYZER_GATE, () => sonarGate({ cwd, base, files })],
     [LINT_GATE, () => lintHeadroomGate({ cwd, files })],
     [SHELL_GATE, () => shellRuleGate({ cwd, files })],
+    [DESIGN_GATE, () => designReferenceGate({ cwd, paths })],
   ]) {
     const result = gate();
     if (result === undefined) continue;
@@ -584,6 +590,7 @@ export function extraAnalysis(cwd, base, git, group = "analysis") {
   const actionlint = workflowChecks(cwd, changed, run);
   console.log(`actionlint ${actionlint} and githubactions:S7631 passed`);
   if (group === "workflows") return { actionlint };
+  sonarCloudOnlyGate(base, run);
   return { actionlint, queries: codeqlChecks(cwd, changed, run) };
 }
 
@@ -648,6 +655,7 @@ function printPlan(
     ANALYZER_GATE,
     LINT_GATE,
     SHELL_GATE,
+    DESIGN_GATE,
   ]) {
     console.log(`run       ${own}`);
   }
@@ -777,6 +785,7 @@ function notRun({ leftOut, affected, untested, unmeasured }) {
       : undefined,
     "the test configurations that keiko-editor and keiko-sandbox hold themselves",
     "the browser journeys, keiko-ui's lint and the lint parts the change does not grow",
+    "the design-system reference tests in WebKit",
     `${String(leftOut.length)} other commands of the Linux jobs (--list)`,
     "the run steps in which no npm or node command was found, except the secret scan, each with its reason " +
       "(--list); steps that use an action are not listed, and neither are the steps of jobs without " +

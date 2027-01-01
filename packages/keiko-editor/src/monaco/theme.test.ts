@@ -1,3 +1,6 @@
+// @vitest-environment jsdom
+
+import "../../vitest.setup.js";
 import { createRequire } from "node:module";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -6,11 +9,13 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
+  BRACKET_TOKEN_COLOR_IDS,
   CHROME_TOKEN_COLOR_IDS,
   EDITOR_THEME_DEAD_COLOR_IDS,
   EDITOR_THEME_NAME,
   EDITOR_THEME_TOKEN_NAMES,
   EDITOR_THEME_VARIANTS,
+  EDITOR_TOKEN_RULES,
   MONACO_BASE_THEME,
   SYNTAX_TOKEN_SCOPES,
   buildKeikoEditorMonacoTheme,
@@ -18,6 +23,7 @@ import {
   type EditorThemeVariant,
   type ResolvedEditorThemeTokens,
 } from "./theme.js";
+import { MONACO_LANGUAGE_IDS, MONACO_PLAINTEXT_LANGUAGE_ID } from "./language-inference.js";
 import { stripBlockComments } from "./test-support.js";
 
 const require = createRequire(import.meta.url);
@@ -177,13 +183,13 @@ describe("theme token contract", () => {
 });
 
 describe("buildKeikoEditorMonacoTheme", () => {
-  it("inherits the correct Monaco base theme per variant", () => {
+  it("names the correct Monaco base theme per variant without inheriting its colours", () => {
     const tokens = fakeResolvedTokens();
     expect(buildKeikoEditorMonacoTheme("dark", tokens).base).toBe("vs-dark");
     expect(buildKeikoEditorMonacoTheme("light", tokens).base).toBe("vs");
     expect(buildKeikoEditorMonacoTheme("high-contrast", tokens).base).toBe("hc-black");
     for (const variant of EDITOR_THEME_VARIANTS) {
-      expect(buildKeikoEditorMonacoTheme(variant, tokens).inherit).toBe(true);
+      expect(buildKeikoEditorMonacoTheme(variant, tokens).inherit).toBe(false);
       expect(MONACO_BASE_THEME[variant]).toBe(buildKeikoEditorMonacoTheme(variant, tokens).base);
     }
   });
@@ -216,6 +222,20 @@ describe("buildKeikoEditorMonacoTheme", () => {
       for (const colorId of colorIds) {
         expect(theme.colors[colorId]).toBe(tokens[tokenName]);
       }
+    }
+  });
+
+  it("colours nested and unmatched brackets from the design system", () => {
+    const tokens = fakeResolvedTokens();
+    const { colors } = buildKeikoEditorMonacoTheme("light", tokens);
+    // Monaco paints depths four to six only when a theme names them; its own three must be replaced.
+    for (const depth of [1, 2, 3]) {
+      expect(BRACKET_TOKEN_COLOR_IDS).toHaveProperty([
+        `editorBracketHighlight.foreground${String(depth)}`,
+      ]);
+    }
+    for (const [colorId, tokenName] of Object.entries(BRACKET_TOKEN_COLOR_IDS)) {
+      expect(colors[colorId]).toBe(tokens[tokenName]);
     }
   });
 
@@ -304,42 +324,97 @@ describe("theme code carries no colour literals (Issue #1193 AC)", () => {
   });
 });
 
-// Monaco's base themes carry their own rules for some grammar tokens (`keyword.json`). Where such a
-// rule is more specific than ours it wins, and the token leaves the design system's colours.
-describe("JSON grammar tokens", () => {
-  interface BaseTheme {
-    readonly rules: readonly { readonly token: string }[];
+// The theme inherits nothing from Monaco, so no foreign colour can appear. What can still happen is that
+// a grammar emits a name no rule covers: that token would silently lose its colour.
+describe("grammar tokens of the offered languages", () => {
+  interface MonarchLanguage {
+    readonly tokenPostfix?: string;
+    readonly defaultToken?: string;
+    readonly brackets?: readonly unknown[];
+    readonly tokenizer: Readonly<Record<string, readonly unknown[]>>;
   }
 
-  /** The scope Monaco picks for a token: the longest dot-separated prefix any rule names. */
-  function winningScope(token: string, scopes: ReadonlySet<string>): string {
+  /** Whitespace and ordinary text are meant to keep the plain text colour. */
+  const PLAIN_TOKENS = new Set(["", "white", "source"]);
+
+  function actionTokens(action: unknown): readonly string[] {
+    if (typeof action === "string") return [action];
+    if (Array.isArray(action)) return action.flatMap(actionTokens);
+    if (typeof action !== "object" || action === null) return [];
+    const { token, cases } = action as { readonly token?: unknown; readonly cases?: object };
+    return [...actionTokens(token), ...Object.values(cases ?? {}).flatMap(actionTokens)];
+  }
+
+  function ruleTokens(rule: unknown): readonly string[] {
+    if (Array.isArray(rule)) return actionTokens(rule[1]);
+    return actionTokens((rule as { readonly action?: unknown }).action);
+  }
+
+  function bracketToken(bracket: unknown): string {
+    return String(Array.isArray(bracket) ? bracket[2] : (bracket as { token: unknown }).token);
+  }
+
+  /** Every token name a Monarch grammar can emit, as Monaco hands it to the theme. */
+  function monarchTokens(language: MonarchLanguage): readonly string[] {
+    const names = [
+      language.defaultToken ?? "",
+      ...(language.brackets ?? []).map(bracketToken),
+      ...Object.values(language.tokenizer).flat().flatMap(ruleTokens),
+    ];
+    const emitted = names.filter((name) => !name.startsWith("@") && !PLAIN_TOKENS.has(name));
+    return [...new Set(emitted)].map((name) => `${name}${language.tokenPostfix ?? ""}`);
+  }
+
+  async function tokensOf(languageId: string): Promise<readonly string[]> {
+    if (languageId === "json") {
+      const grammar = (await import(
+        require.resolve("monaco-editor/languages/features/json/tokenization.js")
+      )) as Record<string, unknown>;
+      const names = Object.entries(grammar).filter(([name]) => name.startsWith("TOKEN_"));
+      return names.map(([, token]) => String(token));
+    }
+    const grammar = (await import(
+      require.resolve(`monaco-editor/languages/definitions/${languageId}/${languageId}.js`)
+    )) as { readonly language: MonarchLanguage };
+    return monarchTokens(grammar.language);
+  }
+
+  const scopes = new Set([
+    ...Object.values(SYNTAX_TOKEN_SCOPES).flat(),
+    ...EDITOR_TOKEN_RULES.map((rule) => rule.scope),
+  ]);
+
+  /** Monaco picks the longest dot-separated prefix any rule names. */
+  function isCovered(token: string): boolean {
     const parts = token.split(".");
     while (parts.length > 0 && !scopes.has(parts.join("."))) parts.pop();
-    return parts.join(".");
+    return parts.length > 0;
   }
 
-  it("take a design-system colour in every theme variant", async () => {
-    const themes = (await import(
-      require.resolve("monaco-editor/editor/standalone/common/themes.js")
-    )) as Record<string, BaseTheme>;
-    const grammar = (await import(
-      require.resolve("monaco-editor/languages/features/json/tokenization.js")
-    )) as Record<string, unknown>;
-    const jsonTokens = Object.entries(grammar)
-      .filter(([name]) => name.startsWith("TOKEN_"))
-      .map(([, token]) => String(token));
-    const ours = new Set(Object.values(SYNTAX_TOKEN_SCOPES).flat());
-    const baseName = { vs: "vs", "vs-dark": "vs_dark", "hc-black": "hc_black" } as const;
+  const languages = MONACO_LANGUAGE_IDS.filter((id) => id !== MONACO_PLAINTEXT_LANGUAGE_ID);
 
-    const foreign = EDITOR_THEME_VARIANTS.flatMap((variant) => {
-      const base = themes[baseName[MONACO_BASE_THEME[variant] as keyof typeof baseName]];
-      const scopes = new Set([...ours, ...(base?.rules.map((rule) => rule.token) ?? [])]);
-      return jsonTokens
-        .filter((token) => !ours.has(winningScope(token, scopes)))
-        .map((token) => `${variant}: ${token}`);
+  it.each(languages)("all take a design-system colour in %s", async (languageId) => {
+    const tokens = await tokensOf(languageId);
+
+    expect(tokens.length).toBeGreaterThan(5);
+    expect(tokens.filter((token) => !isCovered(token))).toEqual([]);
+  });
+});
+
+describe("Markdown source look (editor-markdown.html)", () => {
+  it("sets bold in the text colour and emphasis in italic", () => {
+    const tokens = fakeResolvedTokens();
+    const { rules } = buildKeikoEditorMonacoTheme("dark", tokens);
+
+    expect(rules).toContainEqual({
+      token: "strong",
+      foreground: tokens["--ed-fg"]?.slice(1),
+      fontStyle: "bold",
     });
-
-    expect(jsonTokens.length).toBeGreaterThan(5);
-    expect(foreign).toEqual([]);
+    expect(rules).toContainEqual({
+      token: "emphasis",
+      foreground: tokens["--ed-syn-type"]?.slice(1),
+      fontStyle: "italic",
+    });
   });
 });

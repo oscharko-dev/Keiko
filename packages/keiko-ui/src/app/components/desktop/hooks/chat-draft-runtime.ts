@@ -38,6 +38,7 @@ function reportDraftFailure(
   action: "read" | "save",
 ): void {
   entry.refusedAt = isBrowserSessionWait(error) ? performance.now() : undefined;
+  entry.diskFull = error instanceof ApiError && error.code === "STORAGE_FULL";
   entry.phase = failurePhase(error, action);
   entry.conflict ||= entry.phase === "conflict";
   if (action === "read" && entry.phase === "unavailable") return;
@@ -414,6 +415,7 @@ export class ChatDraftActions {
     entry.base = saved;
     if (entry.editVersion === editVersion && !disagreesWithLocal) {
       entry.text = saved.text;
+      entry.arrived = false;
       entry.edited = false;
       entry.phase = "saved";
     } else {

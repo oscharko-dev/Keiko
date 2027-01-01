@@ -10,8 +10,6 @@ import { describe, expect, it } from "vitest";
 const STAND_INS: Readonly<Record<string, number>> = {
   "components/desktop/ChatWindow.tsx": 1,
   "components/desktop/ConnectedScopePill.tsx": 2,
-  "components/desktop/widgets/cards/EditorGitHunkPeek.tsx": 1,
-  "components/desktop/widgets/cards/EditorWidget.tsx": 1,
   "components/desktop/widgets/cards/shared/diffView.tsx": 1,
   "components/desktop/widgets/panels/PromptEnhancerPanel.tsx": 1,
   "components/desktop/widgets/quality-intelligence/DriftPanel.tsx": 2,

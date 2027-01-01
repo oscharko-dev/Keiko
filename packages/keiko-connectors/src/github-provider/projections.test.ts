@@ -102,6 +102,24 @@ describe("GitHub compare projection", () => {
   });
 });
 
+describe("GitHub item number", () => {
+  // GitHub counts issues and pull requests from 1. A malformed answer must not become "#0".
+  it.each(["github.pull-request", "github.issue"] as const)(
+    "names no number and no address for 0 (%s)",
+    (tool) => {
+      const read = (number: number): unknown =>
+        projectGitHubOperation(
+          tool,
+          { id: 5, number, title: "Synthetic", state: "open" },
+          { ...OPTIONS, arguments: { number } },
+        )?.items[0];
+      expect(read(7)).toMatchObject({ number: 7, url: expect.stringMatching(/\/7$/u) as unknown });
+      expect(read(0)).not.toHaveProperty("number");
+      expect(read(0)).not.toHaveProperty("url");
+    },
+  );
+});
+
 describe("GitHub review queue completeness", () => {
   it("never presents a partial empty search as a complete queue", () => {
     const page = projectGitHubOperation(

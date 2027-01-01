@@ -142,4 +142,72 @@ describe("scripts/check-lift-icon-parity.mjs — lift-icons.jsx ↔ lift-glyphs.
     expect(divergences.length).toBeGreaterThan(0);
     expect(divergences.some((d) => d.startsWith("search:"))).toBe(true);
   });
+
+  it.each([
+    [
+      "text after a P(...) call in lift-glyphs.js",
+      "js",
+      'plus: P("M12 5 V19 M5 12 H19")',
+      'plus: P("M12 5 V19 M5 12 H19") || P("M0 0")',
+    ],
+    [
+      "a second call after P(...) in lift-glyphs.js",
+      "js",
+      'plus: P("M12 5 V19 M5 12 H19")',
+      'plus: P("M12 5 V19 M5 12 H19").replace("12", "13")',
+    ],
+    [
+      "an unknown element in a raw string",
+      "js",
+      '<circle cx="6" cy="17.4" r="2.3"/>',
+      '<circle cx="6" cy="17.4" r="2.3"/><line x1="0"/>',
+    ],
+    [
+      "a spread after d= in lift-icons.jsx",
+      "jsx",
+      'd="M12 5 V19 M5 12 H19"',
+      'd="M12 5 V19 M5 12 H19" {...wide}',
+    ],
+    [
+      "an extra attribute on a <path>",
+      "jsx",
+      'd="M12 5 V19 M5 12 H19"',
+      'd="M12 5 V19 M5 12 H19" transform="scale(2)"',
+    ],
+    [
+      "a computed attribute on a <circle>",
+      "jsx",
+      'r="5" fill="currentColor"',
+      'r="5" transform={shift} fill="currentColor"',
+    ],
+    [
+      "an unquoted attribute on a <circle>",
+      "js",
+      '<circle cx="6" cy="17.4" r="2.3"/>',
+      '<circle cx="6" cy="17.4" r="2.3" transform=scale(2)/>',
+    ],
+    [
+      "a bare attribute on a <circle>",
+      "js",
+      '<circle cx="6" cy="17.4" r="2.3"/>',
+      '<circle cx="6" cy="17.4" r="2.3" hidden/>',
+    ],
+    [
+      "a repeated attribute on a <circle>",
+      "js",
+      '<circle cx="6" cy="17.4" r="2.3"/>',
+      '<circle cx="6" cy="17.4" r="9" r="2.3"/>',
+    ],
+  ])("refuses %s instead of ignoring it", (_shape, side, search, replacement) => {
+    const { jsxCopy, jsCopy } = fixtureCopy();
+    const target = side === "js" ? jsCopy : jsxCopy;
+    const original = readFileSync(target, "utf8");
+    const mutated = original.replace(search, replacement);
+    expect(mutated, "sanity: the mutated text must exist").not.toBe(original);
+    writeFileSync(target, mutated);
+
+    expect(() => checkParity({ jsxPath: jsxCopy, jsPath: jsCopy })).toThrow(
+      /unrecognised|unreadable/u,
+    );
+  });
 });

@@ -2135,6 +2135,12 @@
               "required": false
             },
             {
+              "name": "identityConflictCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "itemCount",
               "type": "integer",
               "dataClass": "count",
@@ -17374,6 +17380,12 @@
               "name": "relayPypiBoundCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "relayPythonIndexOwner",
+              "type": "string",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -49978,6 +49990,12 @@
               "required": false
             },
             {
+              "name": "confirmed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "failureKind",
               "type": "string",
               "dataClass": "error-kind",
@@ -59234,6 +59252,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "unprovenStage",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],

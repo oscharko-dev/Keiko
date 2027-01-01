@@ -620,7 +620,7 @@ export function desktopChatErrorResult(
       status: 409,
       body: errorBody(
         "CONVERSATION_IMAGE_UNAVAILABLE",
-        "Keiko keeps an attached image for a short time only, and this one is no longer available. Attach it again and ask once more.",
+        "Keiko keeps an attached image for a short time and for the current browser connection only, and this one is no longer available. Attach it again and ask once more.",
       ),
     };
   }

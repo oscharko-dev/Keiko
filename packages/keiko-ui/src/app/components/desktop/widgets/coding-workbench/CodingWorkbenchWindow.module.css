@@ -2579,6 +2579,14 @@ fieldset.questionOptions {
   padding: 0;
 }
 
+/* An answer still missing is a usage state: the warning edge of an invalid field, here around the
+   whole question. An outline moves nothing and stays visible in forced colors. */
+.questionFieldset[aria-invalid="true"] {
+  border-radius: var(--radius-sm);
+  outline: 1px solid color-mix(in oklch, var(--feedback-warning) 70%, var(--input-border));
+  outline-offset: var(--space-1);
+}
+
 .questionPrompt {
   margin: 0;
   overflow-wrap: anywhere;

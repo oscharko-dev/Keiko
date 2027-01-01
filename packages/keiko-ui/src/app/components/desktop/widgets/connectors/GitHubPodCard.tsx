@@ -517,7 +517,13 @@ function CardProblem({
 
 // The one live region of the card. A check that ended well is shown, not only announced: the
 // person who just checked a Pod must see that it is connected.
-function VerifiedNotice({ shown }: { readonly shown: boolean }): ReactNode {
+function VerifiedNotice({
+  shown,
+  podName,
+}: {
+  readonly shown: boolean;
+  readonly podName: string;
+}): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
     <output
@@ -525,7 +531,12 @@ function VerifiedNotice({ shown }: { readonly shown: boolean }): ReactNode {
       data-tone={shown ? verifyStatusTone("ok") : undefined}
       data-testid="github-pod-verified"
     >
-      {shown ? t("githubPods.verified") : null}
+      {shown ? (
+        <>
+          <span className="sr-only">{podName}: </span>
+          {t("githubPods.verified")}
+        </>
+      ) : null}
     </output>
   );
 }
@@ -625,7 +636,7 @@ export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
         now={now}
         podName={pod.displayName}
       />
-      <VerifiedNotice shown={ctrl.verified} />
+      <VerifiedNotice shown={ctrl.verified} podName={pod.displayName} />
       <CardProblem ctrl={ctrl} account={connection?.accountLogin} podName={pod.displayName} />
       <CardPanel ctrl={ctrl} connection={connection} />
     </li>

@@ -10,11 +10,11 @@ import { GATEWAY_CONFIG_UPDATED_EVENT } from "../widgets/shared/gatewaySetupBus"
 // Figma Snapshot is hidden from the interface (#4846), so its token field is too. Most tests below
 // still exercise the field as if offered; the hidden case is proven explicitly.
 const interfaceOffer = vi.hoisted(() => ({ figma: true }));
-vi.mock("../windows/interfaceOffer", () => ({
-  INTERFACE_HIDDEN_WINDOW_TYPES: new Set(),
-  isWindowTypeOffered: (): boolean => true,
-  isFigmaSetupOffered: (): boolean => interfaceOffer.figma,
-}));
+vi.mock("../windows/interfaceOffer", async (original) =>
+  (await import("../windows/__tests__/everythingOffered")).everythingOffered(original, {
+    isFigmaSetupOffered: () => interfaceOffer.figma,
+  }),
+);
 
 vi.mock("@/lib/api", () => ({
   ApiError: class ApiError extends Error {
@@ -71,6 +71,28 @@ describe("GatewaySetupDialog", () => {
     expect(vi.mocked(setupGateway).mock.calls.at(-1)?.[0]).toMatchObject({
       gatewayCertificate: "b".repeat(64),
     });
+  });
+
+  it("shows how long a slow credential test has been running (#5012)", () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(setupGateway).mockImplementation(() => new Promise(() => undefined));
+      render(<GatewaySetupDialog onCancel={vi.fn()} />);
+      fireEvent.change(screen.getByLabelText(/base url/iu), {
+        target: { value: "https://llm.example.com/v1" },
+      });
+      fireEvent.change(screen.getByLabelText(/api token/iu), {
+        target: { value: "example-token" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /test & save/iu }));
+      act(() => {
+        vi.advanceTimersByTime(57_000);
+      });
+
+      expect(document.querySelector(".gw-pending")?.textContent).toMatch(/57/u);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps protocol pointer and keyboard selection inside the active native modal", async () => {

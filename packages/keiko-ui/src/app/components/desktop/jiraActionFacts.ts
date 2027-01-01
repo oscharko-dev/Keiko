@@ -68,6 +68,7 @@ const ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   assigneeName: "chat.jira.fact.assignee",
   name: "chat.jira.fact.fileName",
   requirementIds: "chat.jira.fact.requirements",
+  distinctFrom: "chat.jira.fact.distinctFrom",
 };
 const PROJECT_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   key: "chat.jira.fact.projectKey",

@@ -519,9 +519,12 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
     titleKey: "window.type.inspector.title",
     icon: "layers",
     descKey: "window.type.inspector.desc",
-    w: 290,
+    w: 300,
     h: 600,
     min: { w: 215, h: 260 },
+    // Its rows wrap, so the content holds down to the minimum width; a stored or resized Inspector
+    // narrower than the default stays readable.
+    tiny: { w: 215 - WINDOW_FRAME_BORDER_PX, h: DEFAULT_TINY.h },
     tool: true,
     singleton: true,
   },

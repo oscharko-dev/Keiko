@@ -55,8 +55,11 @@
 
 /* In the Knowledge Pods overview the Jira and GitHub groups sit inside the one framed list
    (knowledge-pods.html#overview): rows are separated by a hairline, not drawn as cards. */
+/* The list is the container its rows measure themselves against (pod-row.module.css). Without it a
+   narrow window squeezes the name and address of a Jira or GitHub row to nothing. */
 .scope.cmpEmbedded .cmpPodList {
   gap: 0;
+  container-type: inline-size;
 }
 
 .scope.cmpEmbedded .cmpPodList > li + li {

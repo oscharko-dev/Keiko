@@ -761,3 +761,67 @@ describe("ConnectorPickerWidget — connector node follows the shared catalog", 
     expect(mockFetchCapsuleSets).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("ConnectorPickerWidget — a pod whose run a restart cut off", () => {
+  it("offers it as interrupted, not as being processed", async () => {
+    defaultMocks();
+    mockFetchCapsules.mockResolvedValue({
+      capsules: [
+        {
+          ...READY_CAPSULE,
+          lifecycleState: "indexing",
+          latestRun: {
+            status: "running",
+            startedAt: 1,
+            totalDocuments: 1,
+            processedDocuments: 0,
+            failedDocuments: 0,
+            skippedDocuments: 0,
+            resumeJobId: "job-2",
+            resumableDocuments: 1,
+          },
+          knowledgePod: { answersWhileIndexing: true },
+        },
+      ] as unknown as Awaited<ReturnType<typeof fetchCapsules>>["capsules"],
+    });
+    const user = userEvent.setup();
+    render(<ConnectorPickerWidget onSelect={vi.fn()} />);
+    await user.click(await screen.findByRole("combobox"));
+    expect(await screen.findByRole("option", { name: /My Docs/u })).toHaveTextContent(
+      "My Docs (Interrupted)",
+    );
+  });
+
+  it("names the node of such a pod interrupted", async () => {
+    defaultMocks();
+    mockFetchCapsules.mockResolvedValue({
+      capsules: [
+        {
+          ...READY_CAPSULE,
+          lifecycleState: "indexing",
+          latestRun: {
+            status: "running",
+            startedAt: 1,
+            totalDocuments: 1,
+            processedDocuments: 0,
+            failedDocuments: 0,
+            skippedDocuments: 0,
+            resumeJobId: "job-2",
+            resumableDocuments: 1,
+          },
+          knowledgePod: { answersWhileIndexing: true },
+        },
+      ] as unknown as Awaited<ReturnType<typeof fetchCapsules>>["capsules"],
+    });
+    render(
+      <ConnectorPickerWidget
+        presentation="node"
+        selectedKind="capsule"
+        selectedId={READY_CAPSULE.id}
+        selectedLabel="My Docs"
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText("Interrupted")).toBeVisible();
+  });
+});

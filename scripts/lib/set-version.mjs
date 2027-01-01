@@ -141,11 +141,21 @@ function rewrite(path, readText, writeText, produce) {
   return true;
 }
 
+// The end of a tool's output says why it failed; the whole of it can run to megabytes.
+const DETAIL_LINES = 20;
+const STEP_OUTPUT_BYTES = 64 * 1024 * 1024;
+
+function failureDetail(result) {
+  const said = [result?.stderr, result?.stdout, result?.error?.message]
+    .map((text) => String(text ?? "").trim())
+    .find((text) => text !== "");
+  return said === undefined ? "." : `: ${said.split("\n").slice(-DETAIL_LINES).join("\n")}`;
+}
+
 function runStep(spawn, root, label, executable, args) {
   const result = spawn(executable, args, root);
   if (result?.error !== undefined || result?.status !== 0) {
-    const detail = result?.stderr ? `: ${String(result.stderr).trim()}` : ".";
-    fail(`${label} failed${detail}`);
+    fail(`${label} failed${failureDetail(result)}`);
   }
 }
 
@@ -222,7 +232,11 @@ export function nodeSetVersionHost() {
     readOptionalText: (path) => (existsSync(path) ? readFileSync(path, "utf8") : undefined),
     readText: (path) => readFileSync(path, "utf8"),
     spawn: (executable, args, cwd) =>
-      spawnSync(resolveHostExecutable(executable), args, { cwd, encoding: "utf8" }),
+      spawnSync(resolveHostExecutable(executable), args, {
+        cwd,
+        encoding: "utf8",
+        maxBuffer: STEP_OUTPUT_BYTES,
+      }),
     writeText: (path, text) => writeFileSync(path, text, "utf8"),
   };
 }

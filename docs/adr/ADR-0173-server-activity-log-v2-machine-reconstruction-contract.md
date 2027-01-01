@@ -1526,7 +1526,7 @@ client failure incident; their owning lifecycle evidence remains.
     incident trigger retains their window; other client warnings remain at `warn`;
   - a window or folder-navigation stage: `client.stage.started` / `client.stage.settled` at `info`.
     Folder stages use `files-directory-load`, `files-directory-navigation`,
-    `files-project-selection`, and `editor-project-selection`. Directory loads send their
+    `files-project-selection`, `editor-project-selection` and `debug-frame-navigation`. Directory loads send their
     stage correlation id with the HTTP request; failed reads emit a correlated body-free
     diagnostic and settle. Paths and document bodies are never recorded. One
     client-minted correlation id per mount joins both phases, and the duration is monotonic and

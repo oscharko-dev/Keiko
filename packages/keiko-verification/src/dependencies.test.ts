@@ -25,6 +25,7 @@ import {
 import {
   DEPENDENCY_APPROVED_REGISTRY,
   DEPENDENCY_INSTALL_ARGS,
+  npmInstallRoot,
   planDependencyBootstrap,
   runDependencyBootstrap,
   type DependencyBootstrapDeps,
@@ -882,6 +883,22 @@ describe("planDependencyBootstrap — workspace members", () => {
       });
     },
   );
+});
+
+describe("npmInstallRoot", () => {
+  it("reports a package folder it cannot read and leaves the install there", () => {
+    const error = Object.assign(new Error("denied"), { code: "EACCES" });
+    const onFailure = vi.fn();
+    const fs: WorkspaceFs = {
+      ...nodeWorkspaceFs,
+      realPath: () => {
+        throw error;
+      },
+    };
+    const root = join(tmpdir(), "keiko-install-root");
+    expect(npmInstallRoot(root, "packages/ui", fs, onFailure)).toBe(join(root, "packages/ui"));
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith({ stage: "inspection", error });
+  });
 });
 
 describe("runDependencyBootstrap — settled plans (no spawn)", () => {
@@ -2343,6 +2360,24 @@ describe("dependency bootstrap for the run's own shell", () => {
       consumer: "host-shell",
     });
   }
+
+  it("installs again once a workspace member's manifest is newer than the shell's tree", () => {
+    const root = installedTargetFixture();
+    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as object;
+    writeManifest(root, { ...manifest, workspaces: ["packages/*"] });
+    const member = join(root, "packages", "ui", "package.json");
+    mkdirSync(join(root, "packages", "ui"), { recursive: true });
+    writeFileSync(member, JSON.stringify({ name: "ui" }));
+    const at = (path: string, seconds: number): void => {
+      utimesSync(path, seconds, seconds);
+    };
+    at(join(root, "package.json"), 1_000);
+    at(member, 1_000);
+    at(join(root, "node_modules", ".package-lock.json"), 2_000);
+    expect(shellPlan(root)).toMatchObject({ kind: "foreign-tree" });
+    at(member, 3_000);
+    expect(shellPlan(root)).toMatchObject({ kind: "install" });
+  });
 
   it("leaves a tree it did not install alone, in a summary the contract admits", async () => {
     const root = installedTargetFixture();

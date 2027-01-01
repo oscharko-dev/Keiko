@@ -1274,6 +1274,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.draft.showLess": "Weniger anzeigen",
   "chat.jira.draft.empty": "(leer)",
   "chat.jira.draft.cleared": "Geleert",
+  "chat.jira.draft.distinctFrom":
+    "Wird trotzdem als eigene Arbeit neben {issues} angelegt (gleiche Überschrift).",
   "chat.jira.draft.requirements": "Anforderungen: {ids}",
   "chat.jira.draft.requirementsMissing":
     "Keine Anforderungsreferenzen: Die Freigabe erstellt dieses Issue ohne Quellnachverfolgung.",
@@ -2539,6 +2541,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.fact.assigneeCleared": "Geleert (nicht zugewiesen)",
   "chat.jira.fact.file": "Datei",
   "chat.jira.fact.fileName": "Dateiname",
+  "chat.jira.fact.distinctFrom": "Trotzdem angelegt neben (gleiche Überschrift)",
   "chat.jira.fact.requirements": "Anforderungen",
   "chat.jira.fact.links": "Verknüpfungen",
   "chat.jira.fact.updates": "Änderungen",
@@ -3857,6 +3860,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der gespeicherte Entwurf konnte nicht geladen werden. Deine Änderungen sind noch nicht gespeichert. Lass dieses Fenster geöffnet und versuche es erneut.",
   "chat.draft.failed":
     "Dieser Entwurf konnte nicht gespeichert werden. Lass dieses Fenster geöffnet und versuche es erneut.",
+  "chat.draft.diskFull":
+    "Die Festplatte dieses Computers ist voll. Lass dieses Fenster geöffnet, gib Speicherplatz frei und versuche es erneut.",
   "chat.draft.awaitsBrowser": "Dein Entwurf bleibt in diesem Fenster.",
   "jiraWait.openPods": "Knowledge Pods öffnen",
   "browserApproval.connectToSend": "Browser verbinden, um zu senden",
@@ -4143,6 +4148,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.outline.kind.typeParameter": "Typparameter",
   "editor.notice.renameUnavailable": "Umbenennen ist für diese Datei nicht verfügbar.",
   "editor.notice.renamePlaceCursor": "Setze die Einfügemarke auf ein Symbol, um es umzubenennen.",
+  "editor.notice.noAnswer": "Keiko hat nicht geantwortet. Versuche es noch einmal.",
+  "editor.notice.actionFailed": "Die Aktion wurde nicht abgeschlossen. Versuche es noch einmal.",
   "editor.notice.renameFailed": "Umbenennen fehlgeschlagen.",
   "editor.notice.formatUnavailable": "Formatieren ist für diese Datei nicht verfügbar.",
   "editor.notice.saveNoFile": "Es ist keine Datei zum Speichern geöffnet.",
@@ -4676,7 +4683,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.history.loadMore": "Weitere Commits laden",
   "gitClientWindow.history.loadingMore": "Weitere Commits werden geladen…",
   "gitClientWindow.history.retryLoadMore": "Commits erneut laden",
-  "gitClientWindow.history.end": "Ende des Verlaufs. {count} Commits geladen.",
+  "gitClientWindow.history.end": "Ende des Verlaufs. Geladene Commits: {count}.",
   "gitClientWindow.history.limitReached":
     "Die Grenze des begrenzten Verlaufs wurde erreicht. Ältere Commits sind hier nicht verfügbar.",
   "gitClientWindow.history.paginationStatusAria": "Status der Verlaufsseiten",
@@ -4810,6 +4817,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "scope.missing.failed": "Die Datei konnte nicht in den Bereich aufgenommen werden.",
   "chat.earlier.show": "Frühere Nachrichten anzeigen",
   "chat.earlier.loading": "Frühere Nachrichten werden geladen…",
+  "chat.earlier.loaded": "Frühere Nachrichten geladen.",
   "chat.history.purge": "Dauerhaft löschen",
   "chat.history.renameEmptyTitle": "Titel darf nicht leer sein.",
   "chat.history.renameFailed": "Umbenennen fehlgeschlagen.",
@@ -6078,6 +6086,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.repository.removeReference": "Repository-Referenz {path} entfernen",
   "chat.questionMap.label": "Fragen im Chatverlauf",
   "chat.questionMap.jump": "{preview} {time}: Zu Frage {index} springen",
+  "chat.questionMap.jumpUnnumbered": "{preview} {time}: Zu dieser Frage springen",
   "chat.answer.expand": "Antwort ausklappen",
   "chat.answer.collapse": "Antwort einklappen",
   "chat.messageLabel": "Chatnachricht",
@@ -6142,8 +6151,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Es ist noch kein Modell bereit. Öffne Einstellungen > Modelle und aktiviere ein Modell, dann kannst du chatten.",
   "chat.setupHint.choose-model.title": "Richte ein Modell ein, um zu chatten",
   "chat.setupHint.choose-model.body":
+    "Keiko braucht ein Modell aus deinem Gateway, bevor du chatten kannst.",
+  "chat.setupHint.choose-model.bodyWithPath":
     "Keiko braucht ein Modell aus deinem Gateway, bevor du chatten kannst. Füge eins unter Einstellungen > Modelle hinzu.",
   "chat.setupHint.activate-model.title": "Aktiviere ein Modell, um zu chatten",
+  "chat.setupHint.activate-model.body":
+    "Deine Modelle sind eingerichtet. Aktiviere eins, dann kannst du chatten.",
   "chat.setupHint.action.choose-model": "Modell einrichten",
   "chat.setupHint.action.activate-model": "Modell aktivieren",
   "chat.loadingGateway": "Verbindung zum Gateway wird hergestellt…",
@@ -6204,6 +6217,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.grounding.withState": "{label} ({state})",
   "chat.grounding.state.draft": "Entwurf",
   "chat.grounding.state.indexing": "wird eingelesen",
+  "chat.grounding.state.interrupted": "unterbrochen",
+  "chat.grounding.state.paused": "angehalten",
   "chat.grounding.state.stale": "neu einlesen nötig",
   "chat.grounding.state.deleting": "wird gelöscht",
   "chat.grounding.state.error": "fehlgeschlagen",
@@ -7498,9 +7513,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "filesWidget.deleteDialog.titleFolder": "Ordner löschen?",
   "filesWidget.deleteDialog.titleFile": "Datei löschen?",
   "filesWidget.deleteDialog.bodyFolder":
-    '"{name}" wird endgültig gelöscht, einschließlich des gesamten Inhalts. Dies kann nicht rückgängig gemacht werden.',
+    "„{name}“ wird endgültig gelöscht, einschließlich des gesamten Inhalts. Dies kann nicht rückgängig gemacht werden.",
   "filesWidget.deleteDialog.bodyFile":
-    '"{name}" wird endgültig gelöscht. Dies kann nicht rückgängig gemacht werden.',
+    "„{name}“ wird endgültig gelöscht. Dies kann nicht rückgängig gemacht werden.",
   "filesWidget.deleteDialog.deleting": "Lösche…",
   "filesWidget.deleteDialog.delete": "Löschen",
   "filesWidget.deleteDialog.cancel": "Abbrechen",
@@ -8160,6 +8175,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Das Neuladen vom Datenträger ersetzt diesen Puffer durch die gespeicherte Datei und verwirft deine ungespeicherten Editor-Änderungen{location}.",
   "editor.ui.inFile": "in {file}",
   "editor.ui.unsavedTitle": "Ungespeicherte Editor-Änderungen",
+  "editor.ui.closeSaveFailed":
+    "Die Datei konnte nicht gespeichert werden und bleibt deshalb geöffnet.",
   "editor.ui.unsavedHint":
     "Wähle, wie mit diesen Dateien verfahren werden soll, bevor es weitergeht.",
   "editor.ui.saving": "Wird gespeichert...",

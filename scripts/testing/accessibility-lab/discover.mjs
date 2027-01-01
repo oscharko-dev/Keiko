@@ -3,8 +3,8 @@
 // in a fresh page, and keeps the path that reached every new window, dialog or tab view. It never
 // presses a confirm, submit or send control, and it skips destructive and global actions, with two
 // documented exceptions: a dialog's "Open …" button (it opens the window the dialog prepares) and
-// any control or menu entry that ends in "…", whatever its verb (by convention it opens a dialog
-// first, which is measured and then closed with Escape, never confirmed).
+// a menu entry, or a control outside a dialog, that ends in "…", whatever its verb (by convention it
+// opens a dialog first, which is measured and then closed with Escape, never confirmed).
 /* global document, window */
 import { createHash } from "node:crypto";
 import { A11Y_SURFACES } from "../../../tests/e2e/support/a11y-surfaces.ts";

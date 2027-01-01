@@ -92,6 +92,7 @@
             id="wf-mock"
             data-state="running"
             aria-label="Target Coding Workbench"
+            data-de-label="Coding Workbench im Zielbild"
           >
             <div class="wf-head">
               <span data-mark="workbench" data-size="16"></span>
@@ -353,7 +354,12 @@
 
             <div class="wf-dock">
               <div class="wf-dock-in">
-                <fieldset class="wf-ask wf-hidden" data-only="ask" aria-label="Decision">
+                <fieldset
+                  class="wf-ask wf-hidden"
+                  data-only="ask"
+                  aria-label="Decision"
+                  data-de-label="Entscheidung"
+                >
                   <div class="q" data-de="Darf Keiko diesen Befehl ausführen?">
                     May Keiko run this command?
                   </div>
@@ -1985,6 +1991,7 @@ Please also check empty values.</textarea>
             id="wf-project"
             data-state="red"
             aria-label="Coding Workbench with the project column"
+            data-de-label="Coding Workbench mit der Projektspalte"
           >
             <div class="wf-head">
               <span data-mark="workbench" data-size="16"></span
@@ -4245,7 +4252,7 @@ received &quot;1.0 s&quot;</pre>
                 </button>
               </div>
             </div>
-            <button type="button" class="c-msg-close" aria-label="Close">
+            <button type="button" class="c-msg-close" aria-label="Close" data-de-label="Schließen">
               <span class="ico" data-licon="close" data-size="16" aria-hidden="true"></span>
             </button>
           </div>
@@ -4278,9 +4285,26 @@ received &quot;1.0 s&quot;</pre>
                 </button>
               </div>
             </div>
-            <button type="button" class="c-msg-close" aria-label="Close">
+            <button type="button" class="c-msg-close" aria-label="Close" data-de-label="Schließen">
               <span class="ico" data-licon="close" data-size="16" aria-hidden="true"></span>
             </button>
+          </div>
+          <div class="wf-spec-card wf-spec-stack" id="wf-ghost-states">
+            <h3 data-de="Knopf Verlauf: Ruhe, Zeiger, Fokus">History button: rest, hover, focus</h3>
+            <div class="wf-spec-actions">
+              <span class="wf-btn ghost"
+                ><span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
+                ><span data-de="Verlauf">History</span></span
+              >
+              <span class="wf-btn ghost is-hover"
+                ><span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
+                ><span data-de="Verlauf">History</span></span
+              >
+              <span class="wf-btn ghost is-focus"
+                ><span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
+                ><span data-de="Verlauf">History</span></span
+              >
+            </div>
           </div>
           <div class="wf-spec-card wf-spec-stack">
             <h3 data-de="Erster Start">First open</h3>
@@ -5101,194 +5125,10 @@ received &quot;1.0 s&quot;</pre>
         </div>
       </section>
 
-      <!-- 10 GAPS -->
-      <section class="sec" id="gaps">
-        <div class="sec-head">
-          <div class="num">10 — GAP REGISTER</div>
-          <h2>What 1.5.19 shows today, and the target</h2>
-          <p>
-            Captured on 2026-12-18 in the running product (real server, real UI, scripted runtime),
-            light and dark, English and German. High blocks the 1.7.0 goal; medium makes it feel
-            unfinished; low is polish.
-          </p>
-        </div>
-        <table class="wf-tbl">
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Severity</th>
-              <th>Today</th>
-              <th>Target</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>G1</td>
-              <td><span class="wf-sev high">High</span></td>
-              <td>Transcript gets 55 % of the window; four bands sit under it.</td>
-              <td><a href="#space">02</a>: three bands, ≥ 75 %.</td>
-            </tr>
-            <tr>
-              <td>G2</td>
-              <td><span class="wf-sev high">High</span></td>
-              <td>
-                Keiko's own tools open to raw JSON (changeset with hashes, verifier id, evidence
-                object).
-              </td>
-              <td><a href="#tools">04</a>: typed presenters; raw under Raw data.</td>
-            </tr>
-            <tr>
-              <td>G3</td>
-              <td><span class="wf-sev high">High</span></td>
-              <td>No turn summary; changes are a dark "1 changed file" strip at the end.</td>
-              <td><a href="#turn">03</a>: turn summary with files, checks, actions.</td>
-            </tr>
-            <tr>
-              <td>G4</td>
-              <td><span class="wf-sev high">High</span></td>
-              <td>
-                Question card: amber block, five stacked labels, jargon ("Runtime"), privacy
-                sentence.
-              </td>
-              <td><a href="#decisions">05</a>: one card in the dock, title = question, keys.</td>
-            </tr>
-            <tr>
-              <td>G5</td>
-              <td><span class="wf-sev high">High</span></td>
-              <td>"Jump to latest" floats in the middle of the column over text.</td>
-              <td><a href="#long">09</a>: bottom right, only when scrolled up.</td>
-            </tr>
-            <tr>
-              <td>G6</td>
-              <td><span class="wf-sev high">High</span></td>
-              <td>
-                First open (test repository, location "Local") showed amber "The selected checkout
-                could not be opened. Choose a branch in Git" with Retry; picking "New local
-                worktree" worked.
-              </td>
-              <td><a href="#calm">08</a>: nothing while reading; cause not yet found.</td>
-            </tr>
-            <tr>
-              <td>G7</td>
-              <td><span class="wf-sev high">High</span></td>
-              <td>
-                No review surface: no file list, no line comments to Keiko, no per-file revert.
-              </td>
-              <td><a href="#review">07</a>: review in the shared viewer.</td>
-            </tr>
-            <tr>
-              <td>G8</td>
-              <td><span class="wf-sev medium">Medium</span></td>
-              <td>Skipped check reads amber "Cannot run here" plus a paragraph and raw input.</td>
-              <td>
-                <a href="#calm">08</a>: one warning with its reason and one action; the cause is
-                removed by #4878.
-              </td>
-            </tr>
-            <tr>
-              <td>G9</td>
-              <td><span class="wf-sev medium">Medium</span></td>
-              <td>Header actions are icons only (History, Fork, Finish, New).</td>
-              <td><a href="#space">02</a>: labelled; rest in ⋯.</td>
-            </tr>
-            <tr>
-              <td>G10</td>
-              <td><span class="wf-sev medium">Medium</span></td>
-              <td>
-                Each answer gets a copy button on its own line; 90 px of air per short answer.
-              </td>
-              <td><a href="#turn">03</a>: copy beside the last line.</td>
-            </tr>
-            <tr>
-              <td>G11</td>
-              <td><span class="wf-sev medium">Medium</span></td>
-              <td>
-                Tool names differ by runtime ("Change files", "Workspace read", "Verification").
-              </td>
-              <td><a href="#tools">04</a>: one catalog.</td>
-            </tr>
-            <tr>
-              <td>G12</td>
-              <td><span class="wf-sev medium">Medium</span></td>
-              <td>Prose runs the full 1,020 px width when the window is wide.</td>
-              <td><a href="#turn">03</a>: 72-character measure.</td>
-            </tr>
-            <tr>
-              <td>G13</td>
-              <td><span class="wf-sev medium">Medium</span></td>
-              <td>Approved skills strip and Run details sit above every transcript.</td>
-              <td><a href="#space">02</a>: overview and ⋯.</td>
-            </tr>
-            <tr>
-              <td>G14</td>
-              <td><span class="wf-sev medium">Medium</span></td>
-              <td>
-                Readiness details speak engineering ("unverified evaluation runtime … no platform
-                signature").
-              </td>
-              <td>Plain words in the overview.</td>
-            </tr>
-            <tr>
-              <td>G15</td>
-              <td><span class="wf-sev medium">Medium</span></td>
-              <td>Status, button and card all say an answer is needed.</td>
-              <td><a href="#decisions">05</a>: once.</td>
-            </tr>
-            <tr>
-              <td>G16</td>
-              <td><span class="wf-sev medium">Medium</span></td>
-              <td>Default window 858 × 560 on a 1440 × 1000 screen.</td>
-              <td>First open fills the canvas.</td>
-            </tr>
-            <tr>
-              <td>G17</td>
-              <td><span class="wf-sev medium">Medium</span></td>
-              <td>Long answers never fold; the request scrolls out of sight.</td>
-              <td><a href="#turn">03</a>: "Show all", pinned request.</td>
-            </tr>
-            <tr>
-              <td>G18</td>
-              <td><span class="wf-sev medium">Medium</span></td>
-              <td>"Full access" chip is green, which reads as "OK" for the widest authority.</td>
-              <td>Neutral chip; the glyph differs per mode.</td>
-            </tr>
-            <tr>
-              <td>G19</td>
-              <td><span class="wf-sev low">Low</span></td>
-              <td>Composer opens three lines tall when empty.</td>
-              <td>One line that grows with the text, then scrolls.</td>
-            </tr>
-            <tr>
-              <td>G20</td>
-              <td><span class="wf-sev low">Low</span></td>
-              <td>"Elapsed", "Took", "Läuft seit" mix for the same fact.</td>
-              <td>Running: "Running · 1 min 12 s"; settled: "Took …".</td>
-            </tr>
-            <tr>
-              <td>G21</td>
-              <td><span class="wf-sev low">Low</span></td>
-              <td>"As of 04ba63e" under changes is unexplained.</td>
-              <td>Tooltip "Compared with commit 04ba63e" on the summary.</td>
-            </tr>
-            <tr>
-              <td>G22</td>
-              <td><span class="wf-sev low">Low</span></td>
-              <td>No find in the transcript, no shortcut list.</td>
-              <td><a href="#long">09</a>: Ctrl/⌘+F, shortcut sheet in ⋯.</td>
-            </tr>
-          </tbody>
-        </table>
-        <p style="color: var(--fg-muted); max-width: 72ch; margin-top: 12px">
-          The capture used Keiko's scripted runtime, so the model text (for example
-          <code>PLAN_STEP_READ_2480</code> and a long run of x) is test text, not a design subject.
-          Before screenshots are in the 1.7.0 design folder.
-        </p>
-      </section>
-
-      <!-- 11 BENCHMARKS -->
+      <!-- 10 BENCHMARKS -->
       <section class="sec" id="benchmarks">
         <div class="sec-head">
-          <div class="num">11 — BENCHMARKS</div>
+          <div class="num">10 — BENCHMARKS</div>
           <h2>Guardrails from the tools developers compare Keiko with</h2>
           <p>
             Reference links checked on <time datetime="2026-12-30">30 December 2026</time>. The
@@ -5378,10 +5218,10 @@ received &quot;1.0 s&quot;</pre>
           >
         </p>
       </section>
-      <!-- 12 DATA -->
+      <!-- 11 DATA -->
       <section class="sec" id="data">
         <div class="sec-head">
-          <div class="num">12 — DATA</div>
+          <div class="num">11 — DATA</div>
           <h2>What each new element reads, and what is still missing</h2>
           <p>
             Honest UI: an element ships only with a source. Checked against the safe-activity
@@ -5482,7 +5322,7 @@ received &quot;1.0 s&quot;</pre>
           });
           document
             .querySelectorAll(
-              ".wf-win [data-de-label], .wf-approval [data-de-label], .wf-switch[data-de-label]",
+              ".wf-win[data-de-label], .wf-win [data-de-label], .wf-approval [data-de-label], .wf-switch[data-de-label]",
             )
             .forEach(function (n) {
               n.setAttribute("aria-label", n.dataset.deLabel);
@@ -5532,7 +5372,12 @@ received &quot;1.0 s&quot;</pre>
         document.querySelectorAll(".wf-small").forEach(function (box) {
           var copy = mock.cloneNode(true);
           copy.removeAttribute("id");
-          copy.setAttribute("aria-label", "Target Coding Workbench in a small window");
+          copy.setAttribute(
+            "aria-label",
+            de
+              ? "Coding Workbench im Zielbild, kleines Fenster"
+              : "Target Coding Workbench in a small window",
+          );
           box.append(copy);
           apply(copy, "done");
           var view = copy.querySelector(".wf-scroll");

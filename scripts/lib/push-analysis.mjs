@@ -32,12 +32,25 @@ export function checkoutFindings(source, accepted) {
   );
 }
 
+// The runner looks a program up before it starts it, and throws for a missing one.
+function installed(run, program) {
+  try {
+    return run(program, ["--version"]).status === 0;
+  } catch {
+    return false;
+  }
+}
+
 export function actionlint(source, files, run) {
   const version = /\/actionlint\/releases\/download\/v(\d+\.\d+\.\d+)\//u.exec(source)?.[1];
   if (!version || files.length === 0) throw new Error("Missing actionlint pin or workflow inputs.");
   const actual = run("actionlint", ["-version"]);
   if (actual.status !== 0 || actual.stdout.trim().split(/\s/u)[0] !== version) {
     throw new Error(`Install actionlint ${version} as pinned by workflow hygiene.`);
+  }
+  // actionlint skips its shell rules without a word when shellcheck is missing; GitHub's runner has it.
+  if (!installed(run, "shellcheck")) {
+    throw new Error("Install shellcheck: without it actionlint skips every finding in a run step.");
   }
   const result = run("actionlint", ["-color", ...files]);
   if (result.status !== 0) throw new Error(result.stdout + result.stderr || "actionlint failed");

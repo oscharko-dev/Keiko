@@ -1,0 +1,7 @@
+/* One active marker for the Settings tab (FU-1218-20.7, design-system/settings-models.html): the
+   accent underline and the stronger word; the filled background is for hover only. */
+button.cmpSettingsTab[data-on="true"],
+button.cmpSettingsTab[data-on="true"]:hover {
+  background: transparent;
+  font-weight: 600;
+}

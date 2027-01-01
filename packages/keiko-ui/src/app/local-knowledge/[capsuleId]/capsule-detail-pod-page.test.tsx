@@ -308,7 +308,8 @@ describe("CapsuleDetail — the pod page header", () => {
     {
       state: "with an interrupted run",
       pod: INTERRUPTED_POD,
-      reason: "Available once processing is done. Until then this pod answers no questions.",
+      reason:
+        "Available once you continue processing and it is complete. Until then this pod answers no questions.",
     },
   ])("says in the page why Use in chat is inactive $state", async ({ pod, reason }) => {
     render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(pod)} />);
@@ -693,6 +694,23 @@ describe("sourceTitle — a single added file goes by its own name", () => {
     expect(sourceTitle(singleFile("Rahmenvertrag v2 pdf"))).toBe("Rahmenvertrag.v2.pdf");
   });
 
+  // The server derives the stored name from the NFKC-normalised, length-bounded folder name; a
+  // macOS folder name arrives decomposed (NFD), so the raw names differ from the stored one.
+  it("recognises the derived name of a folder whose name the server normalised or bounded", () => {
+    for (const folder of ["Vertra\u0308ge", "\uFF26ixtures", `${"a".repeat(120)}`]) {
+      const stored = folder.normalize("NFKC").slice(0, 100);
+      const source = {
+        ...singleFile(stored),
+        scope: {
+          kind: "files" as const,
+          rootPath: `/Users/anna/${folder}`,
+          files: ["Rahmenvertrag.v2.pdf"],
+        },
+      };
+      expect(sourceTitle(source)).toBe("Rahmenvertrag.v2.pdf");
+    }
+  });
+
   it("keeps a name the person typed for the file", () => {
     expect(sourceTitle(singleFile("Vertrag 2026"))).toBe("Vertrag 2026");
   });
@@ -914,7 +932,7 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     // Technical details say the same as the header, not that the pod failed.
     expect(screen.getByLabelText(/^Status: /u)).toHaveTextContent("Needs processing");
-    expect(screen.queryByText("The last run ended with errors.")).toBeNull();
+    expect(screen.queryByText("Stale reasons")).toBeNull();
     expect(screen.queryByText(/Use Repair failed files/u)).toBeNull();
   });
 
@@ -1116,5 +1134,38 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     expect(screen.queryByRole("button", { name: /^Start sync/u })).toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: "Open Settings › Models" }));
     expect(onOpenModelSettings).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the unreadable documents of an interrupted pod", () => {
+  it("says to continue processing, not to wait for it", async () => {
+    const data = {
+      ...INTERRUPTED_POD,
+      health: { ...INTERRUPTED_POD.health, failedDocuments: 2 },
+    } as CapsuleDetailData;
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    expect(
+      await screen.findByText(/once you continue processing and it is complete\. File notes/u),
+    ).toBeVisible();
+  });
+});
+
+describe("Technical details of a paused first run", () => {
+  it("says Paused and gives no reason from the error the server recorded", async () => {
+    const data = {
+      ...PAUSED_POD,
+      capsule: { ...PAUSED_POD.capsule, lifecycleState: "error" },
+      health: {
+        ...PAUSED_POD.health,
+        lifecycleState: "error",
+        documentCount: 0,
+        staleReasons: ["The last run ended with errors."],
+      },
+    } as CapsuleDetailData;
+    const user = userEvent.setup();
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    await user.click(await screen.findByText("Technical details"));
+    expect(screen.getByLabelText(/Status: Paused/u)).toHaveAttribute("data-state", "draft");
+    expect(screen.queryByText("Stale reasons")).toBeNull();
   });
 });

@@ -7,7 +7,7 @@
 // the carry-forward mutation refs (branchCreate/branchSwitch/stage/unstage/commit*/push*) are the
 // documented reuse home for #1575 (changes/diff/commit) and #1576/#1577 (branch/history/sync/PR/merge).
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   cloneRepository as fetchCloneRepository,
@@ -51,6 +51,7 @@ import {
 import { codingAppSessionPairingSettled } from "@/lib/coding-app-session-client";
 import { notifyGitRepositoryStateInvalidated } from "../git-repository-state-events";
 import { codedMessage } from "@/lib/browser-session-wait";
+import type { GitReadRetryReport } from "./git-client-operation-diagnostics";
 
 // The outcome of any Git mutation. Push execute adds the publish-rejection / recovery fields; they
 // are optional so a branch/staging/commit outcome (which omits them) is assignable.
@@ -252,8 +253,36 @@ const EMPTY_COMMIT_PREVIEW: CommitPreviewState = {
 };
 
 interface CommitPreviewController extends CommitPreviewState {
-  readonly runPreview: (messageDraft: string, requestRevision?: number) => void;
+  readonly runPreview: (
+    messageDraft: string,
+    requestRevision?: number,
+    retried?: GitReadRetryReport,
+  ) => void;
   readonly resetPreview: () => void;
+}
+
+interface PreviewRetryReport {
+  readonly end: (settle: (report: GitReadRetryReport) => void) => void;
+  readonly replace: (next?: GitReadRetryReport) => void;
+}
+
+// A Retry the person pressed, until its preview settles or a newer preview or a reset replaces it.
+function usePreviewRetryReport(): PreviewRetryReport {
+  const retriedRef = useRef<GitReadRetryReport | null>(null);
+  return useMemo((): PreviewRetryReport => {
+    const end: PreviewRetryReport["end"] = (settle) => {
+      const retried = retriedRef.current;
+      retriedRef.current = null;
+      if (retried !== null) settle(retried);
+    };
+    return {
+      end,
+      replace: (next): void => {
+        end((report) => report.superseded());
+        retriedRef.current = next ?? null;
+      },
+    };
+  }, []);
 }
 
 // The commit-preview half of useGitActions: tracks the last previewed draft/result and guards
@@ -261,9 +290,11 @@ interface CommitPreviewController extends CommitPreviewState {
 function useCommitPreviewFlow(client: GitClientSeam, projectId: string): CommitPreviewController {
   const [state, setState] = useState(EMPTY_COMMIT_PREVIEW);
   const previewSeqRef = useRef(0);
+  const retry = usePreviewRetryReport();
   const runPreview = useCallback(
-    (messageDraft: string, revision: number | null = null): void => {
+    (messageDraft: string, revision: number | null = null, retried?: GitReadRetryReport): void => {
       const seq = previewSeqRef.current + 1;
+      retry.replace(retried);
       previewSeqRef.current = seq;
       setState((current) => ({
         ...EMPTY_COMMIT_PREVIEW,
@@ -278,6 +309,7 @@ function useCommitPreviewFlow(client: GitClientSeam, projectId: string): CommitP
       void client.commitPreview({ projectId, messageDraft }).then(
         (preview) => {
           if (previewSeqRef.current !== seq) return;
+          retry.end((report) => report.recovered());
           setState({
             ...EMPTY_COMMIT_PREVIEW,
             preview,
@@ -287,6 +319,7 @@ function useCommitPreviewFlow(client: GitClientSeam, projectId: string): CommitP
         },
         (err: unknown) => {
           if (previewSeqRef.current !== seq) return;
+          retry.end((report) => report.failed(err));
           setState({
             ...EMPTY_COMMIT_PREVIEW,
             previewDraft: messageDraft,
@@ -296,13 +329,14 @@ function useCommitPreviewFlow(client: GitClientSeam, projectId: string): CommitP
         },
       );
     },
-    [client, projectId],
+    [client, projectId, retry],
   );
 
   const resetPreview = useCallback((): void => {
     previewSeqRef.current += 1;
+    retry.replace();
     setState(EMPTY_COMMIT_PREVIEW);
-  }, []);
+  }, [retry]);
 
   return { ...state, runPreview, resetPreview };
 }

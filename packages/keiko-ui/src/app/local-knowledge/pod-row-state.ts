@@ -5,7 +5,9 @@
 
 import type { LocalKnowledgeCapsuleRunSummary } from "@oscharko-dev/keiko-contracts";
 import type { CapsuleListEntry, CapsuleSetListEntry } from "./connector-graph-types";
-import { onEarlierSearchModel, stoppedByChangedModel } from "./failure-cause";
+import { onEarlierSearchModel, runWasInterrupted, stoppedByChangedModel } from "./failure-cause";
+
+export { runWasInterrupted };
 import type { LocalKnowledgeMessageKey } from "./local-knowledge-i18n";
 
 export type PodRowTone = "ok" | "run" | "warn" | "danger" | "hint";
@@ -149,22 +151,6 @@ export interface PodStateInput {
   readonly latestRun?: LocalKnowledgeCapsuleRunSummary | undefined;
   /** The connection of a pod that only a sync fills. */
   readonly connectorAuthRef?: string | undefined;
-}
-
-/** Restart recovery either retains an interrupted job for resume or records its closed reason. */
-export function runWasInterrupted(
-  run:
-    | {
-        readonly status: LocalKnowledgeCapsuleRunSummary["status"];
-        readonly resumeJobId?: string | undefined;
-        readonly lastErrorCode?: string | undefined;
-      }
-    | undefined,
-): boolean {
-  return (
-    (run?.status === "running" && run.resumeJobId !== undefined) ||
-    (run?.status === "failed" && run.lastErrorCode === "INDEXING_INTERRUPTED")
-  );
 }
 
 function readyKind(input: PodStateInput): PodRowStateKind {

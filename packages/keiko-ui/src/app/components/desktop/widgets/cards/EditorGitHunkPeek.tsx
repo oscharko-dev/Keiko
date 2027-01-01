@@ -4,8 +4,11 @@ import { FileTypeIcon } from "../../files/FileTypeIcon";
 import { useEffect, useRef, type ReactElement } from "react";
 import type { EditorGitGutterPeek } from "@oscharko-dev/keiko-editor";
 
+import { Icons } from "../../Icons";
 import { DiffHunkView } from "./shared/diffView";
 import styles from "./EditorGitHunkPeek.module.css";
+
+const CloseIcon = Icons.close;
 
 interface EditorGitHunkPeekLabels {
   readonly close: string;
@@ -60,7 +63,7 @@ export function EditorGitHunkPeek(props: EditorGitHunkPeekProps): ReactElement {
           aria-label={props.labels.close}
           onClick={props.onClose}
         >
-          ×
+          <CloseIcon size={14} />
         </button>
       </header>
       {props.peek.hunk.truncated ? (

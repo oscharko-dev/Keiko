@@ -38,6 +38,7 @@ function checkout() {
   writeFileSync(join(root, "node_modules", "@types", "node", "package.json"), "{}");
   mkdirSync(join(root, "packages", "keiko-contracts", "dist"), { recursive: true });
   writeFileSync(join(root, "packages", "keiko-contracts", "dist", "index.d.ts"), "");
+  writeFileSync(join(root, "sonar-project.properties"), "sonar.exclusions=**/dist/**\n");
   spawnSync("git", ["init", "-q"], { cwd: root });
   return root;
 }
@@ -92,6 +93,28 @@ describe("the local Sonar runner's cold start", () => {
 
     expect(result.stdout).toContain("waiting for the server. up");
     expect(result.stderr).not.toContain("did not become ready");
+  });
+
+  // A scan that runs out of heap ends in the scanner's own log, which does not name the setting.
+  it.skipIf(process.platform === "win32")("names the heap setting when the analysis fails", () => {
+    const bin = fakeTools();
+    executable(bin, "docker", 'case "$*" in *sonar.projectKey*) exit 7 ;; esac');
+    executable(
+      bin,
+      "curl",
+      [
+        'case "$*" in',
+        '  *api/system/status*) echo \'{"status":"UP"}\' ;;',
+        "  *authentication/validate*) printf '{\"valid\":true}' ;;",
+        '  *user_tokens/generate*) echo \'{"token":"t"}\' ;;',
+        "esac",
+      ].join("\n"),
+    );
+
+    const result = runRunner(bin);
+
+    expect(result.status).toBe(7);
+    expect(result.stderr).toContain("KEIKO_LOCAL_SONAR_NODE_MAXSPACE");
   });
 
   // The first run writes the server credential. A restrictive mask left set closed the generated

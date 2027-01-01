@@ -801,6 +801,8 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     await showPods(locale);
     const card = within(await choose(user, labels.more, labels.verify));
     expect(await card.findByText(labels.verified)).toBeVisible();
+    // Beside other Pods the announcement has to say which one is connected.
+    expect(card.getByTestId("github-pod-verified")).toHaveTextContent(`Alpha: ${labels.verified}`);
     expect(verifyGitHubConnection).toHaveBeenCalledExactlyOnceWith(CONNECTION);
     expect(updateGitHubPod).not.toHaveBeenCalled();
   });

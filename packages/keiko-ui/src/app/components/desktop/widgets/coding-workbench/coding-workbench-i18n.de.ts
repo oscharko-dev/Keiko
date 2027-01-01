@@ -1136,8 +1136,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.readiness.eventStream.label": "Ereignisstrom",
   "codingWorkbench.readiness.runtime.label": "Coding-Runtime",
   "codingWorkbench.readiness.runtime.pending": "Coding-Runtime wird geprüft…",
-  "codingWorkbench.readiness.runtime.verified":
-    "Plattformgeprüft — signierte und notarisierte Runtime",
+  "codingWorkbench.readiness.runtime.verified": "Plattformgeprüft — signierte Runtime",
   "codingWorkbench.readiness.runtime.evaluation":
     "Ungeprüfte Evaluations-Runtime — Plattformsignatur unbestätigt",
   "codingWorkbench.readiness.runtime.unavailable": "Coding-Runtime nicht verfügbar",
@@ -1386,11 +1385,19 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.source.unavailableReason.conversation-request-failed":
     "Keiko konnte das Gateway nicht erreichen, um {model} zu aktivieren.",
   "codingWorkbench.modelActivation.action": "{model} aktivieren",
+  "codingWorkbench.setupHint.memory-refused.title":
+    "Gespeicherte Modelleinstellungen nicht verwendet",
+  "codingWorkbench.setupHint.memory-refused.body":
+    "Die Berechtigungen der Datei lassen andere sie ändern oder hindern Keiko daran, sie zu öffnen. Darum hat Keiko sie nicht verändert. Stelle eine vertrauenswürdige Sicherung samt Berechtigungen wieder her und starte Keiko neu. Oder sorge dafür, dass nur du den Ordner ändern kannst, und aktiviere dann ein Modell neu.",
   "codingWorkbench.setupHint.choose-model.title": "Richte ein Modell ein, um loszulegen",
   "codingWorkbench.setupHint.choose-model.body":
+    "Keiko braucht ein Modell aus deinem Gateway, bevor es mit Code arbeiten kann.",
+  "codingWorkbench.setupHint.choose-model.bodyWithPath":
     "Keiko braucht ein Modell aus deinem Gateway, bevor es mit Code arbeiten kann. Füge eins unter Einstellungen > Modelle hinzu.",
   "codingWorkbench.setupHint.activate-model.title": "Aktiviere ein Modell, um loszulegen",
   "codingWorkbench.setupHint.activate-model.body":
+    "Deine Modelle sind eingerichtet. Aktiviere eins, dann kann Keiko loslegen.",
+  "codingWorkbench.setupHint.activate-model.bodyWithPath":
     "Deine Modelle sind eingerichtet. Aktiviere eins unter Einstellungen > Modelle, dann kann Keiko loslegen.",
   "codingWorkbench.setupHint.choose-another-model.title":
     "Wähle ein anderes Modell, um fortzufahren",

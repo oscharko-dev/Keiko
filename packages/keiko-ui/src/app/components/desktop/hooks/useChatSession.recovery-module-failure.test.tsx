@@ -1,6 +1,6 @@
 import { deferred } from "@/app/memoriaviva/components/__tests__/test-support";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi, type Mock } from "vitest";
 import {
   MAX_DESKTOP_CHAT_INPUT_CHARS,
   type ChatDraft,
@@ -536,6 +536,19 @@ async function useRealStreamTransport(): Promise<ReturnType<typeof vi.fn>> {
   return post;
 }
 
+// A send reaches these calls only after loading modules lazily, which on a busy machine can take
+// longer than a polling wait allows. A test therefore waits for the call itself.
+function signalled<A extends unknown[], R>(
+  implementation: (...args: A) => R,
+): { readonly mock: Mock<(...args: A) => R>; readonly called: Promise<void> } {
+  const entered = hold<void>();
+  const mock = vi.fn((...args: A): R => {
+    entered.resolve();
+    return implementation(...args);
+  });
+  return { mock, called: entered.promise };
+}
+
 function hold<T>(): {
   promise: Promise<T>;
   resolve: (value: T) => void;
@@ -727,14 +740,15 @@ it.each(["document", "consent"] as const)(
   async (phase) => {
     const { result } = await prepareDocument();
     const gate = hold<unknown>();
-    const load = vi.fn(() => gate.promise);
+    const { mock: load, called } = signalled(() => gate.promise);
     if (phase === "document") vi.doMock("./documentContext", load);
     else vi.doMock("@/lib/chat-tool-consent", load);
     let sending: Promise<void> | undefined;
     act(() => {
       sending = result.current.sendMessage({ forceBuffered: true });
     });
-    await waitFor(() => expect(load).toHaveBeenCalledOnce());
+    await called;
+    expect(load).toHaveBeenCalledOnce();
     await act(async () => {
       result.current.cancelSend();
       gate.resolve({});
@@ -755,7 +769,8 @@ it("keeps live consent reachable during a buffered request if the advisory statu
   const clientTurnId = "pending-observation";
   const accepted = pendingApproval(await canonicalTurnReferenceForClient(chat.id, clientTurnId));
   const response = hold<Awaited<ReturnType<typeof sendDesktopChat>>>();
-  vi.mocked(sendDesktopChat).mockReturnValueOnce(response.promise);
+  const posted = signalled(() => response.promise);
+  vi.mocked(sendDesktopChat).mockImplementationOnce(posted.mock);
   vi.mocked(fetchChatMessages).mockResolvedValueOnce({ messages: [accepted] });
   vi.doMock("@/lib/chat-buffered-model-status", unavailableChunk);
   vi.useFakeTimers();
@@ -767,7 +782,7 @@ it("keeps live consent reachable during a buffered request if the advisory statu
       clientTurnId,
       correlationId: "advisory-status",
     });
-    await vi.waitFor(() => expect(sendDesktopChat).toHaveBeenCalledOnce());
+    await posted.called;
     await vi.advanceTimersByTimeAsync(600);
   });
   expect(sendDesktopChat).toHaveBeenCalledOnce();
@@ -838,7 +853,7 @@ it("warns nobody about a file read that ends after another chat was opened", asy
   const reading = new Promise<void>((resolve) => {
     finishReading = resolve;
   });
-  const extract = vi.fn(async () => {
+  const { mock: extract, called } = signalled(async () => {
     await reading;
     return { entries: [], failures: ["entry.txt holds no readable text."] };
   });
@@ -848,7 +863,8 @@ it("warns nobody about a file read that ends after another chat was opened", asy
   act(() => {
     sending = result.current.sendMessage({ forceBuffered: true });
   });
-  await waitFor(() => expect(extract).toHaveBeenCalledOnce());
+  await called;
+  expect(extract).toHaveBeenCalledOnce();
   // A new chat stops no running send, so only the chat check keeps the warning away from it.
   const another = { ...chat, id: "another-chat" };
   vi.mocked(createDesktopChat).mockResolvedValueOnce({
@@ -875,10 +891,12 @@ it("finishes document extraction even if the UI chunk deadline passes", async ()
   const deadlines = captureModuleDeadlines();
   const reader = await vi.importActual<typeof import("./documentContext")>("./documentContext");
   const release = hold<void>();
-  const extract = vi.fn(async (...args: Parameters<typeof reader.extractDocumentContext>) => {
-    await release.promise;
-    return reader.extractDocumentContext(...args);
-  });
+  const { mock: extract, called } = signalled(
+    async (...args: Parameters<typeof reader.extractDocumentContext>) => {
+      await release.promise;
+      return reader.extractDocumentContext(...args);
+    },
+  );
   vi.doMock("./documentContext", () => ({ ...reader, extractDocumentContext: extract }));
   vi.mocked(sendDesktopChat).mockResolvedValueOnce({
     chat,
@@ -888,7 +906,8 @@ it("finishes document extraction even if the UI chunk deadline passes", async ()
   act(() => {
     sending = result.current.sendMessage({ forceBuffered: true });
   });
-  await waitFor(() => expect(extract).toHaveBeenCalledOnce());
+  await called;
+  expect(extract).toHaveBeenCalledOnce();
   await act(async () => {
     for (const deadline of deadlines) deadline.abort();
     release.resolve();
@@ -905,7 +924,7 @@ it("settles a buffered answer before a late advisory module and never starts a s
   const { result } = await renderReadySession();
   const delayedStatus = hold<{ watchBufferedModelStatus: () => () => void }>();
   const watch = vi.fn(() => vi.fn());
-  const loading = vi.fn(() => delayedStatus.promise);
+  const { mock: loading, called } = signalled(() => delayedStatus.promise);
   vi.doMock("@/lib/chat-buffered-model-status", loading);
   vi.mocked(sendDesktopChat).mockResolvedValueOnce({
     chat,
@@ -916,7 +935,8 @@ it("settles a buffered answer before a late advisory module and never starts a s
   });
   expect(result.current.sendStatus).toBe("completed");
   expect(sendDesktopChat).toHaveBeenCalledOnce();
-  await waitFor(() => expect(loading).toHaveBeenCalledOnce());
+  await called;
+  expect(loading).toHaveBeenCalledOnce();
   await act(async () => {
     delayedStatus.resolve({ watchBufferedModelStatus: watch });
     await import("@/lib/chat-buffered-model-status");
@@ -962,7 +982,7 @@ it.each([
   const post = await useRealStreamTransport();
   const deadlines = captureModuleDeadlines();
   const gate = hold<unknown>();
-  const load = vi.fn(() => gate.promise);
+  const { mock: load, called } = signalled(() => gate.promise);
   if (chunk === "desktop-chat-stream") vi.doMock("@/lib/desktop-chat-stream", load);
   else vi.doMock("@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire", load);
   act(() => result.current.setDraft("Review my file"));
@@ -971,7 +991,8 @@ it.each([
   act(() => {
     sending = result.current.sendMessage({ reportOutcome: true, correlationId });
   });
-  await waitFor(() => expect(load).toHaveBeenCalledOnce());
+  await called;
+  expect(load).toHaveBeenCalledOnce();
   const status = phase === "stop" ? "cancelled" : "failed";
   await act(async () => {
     if (phase === "stop") result.current.cancelSend();
@@ -1002,10 +1023,12 @@ it.each(["grounded", "buffered"] as const)(
     const { result } = await renderReadySession();
     const clientTurnId = "stop-live";
     const pending = pendingApproval(await canonicalTurnReferenceForClient(chat.id, clientTurnId));
-    vi.mocked(cancelDesktopChatTurn).mockResolvedValueOnce({ cancelled: false });
+    const stopped = signalled(() => Promise.resolve({ cancelled: false }));
+    vi.mocked(cancelDesktopChatTurn).mockImplementationOnce(stopped.mock);
     vi.mocked(fetchChatMessages).mockResolvedValueOnce({ messages: [pending] });
     const reply = hold<never>();
-    vi.mocked(send).mockReturnValueOnce(reply.promise);
+    const posted = signalled(() => reply.promise);
+    vi.mocked(send).mockImplementationOnce(posted.mock);
     vi.useFakeTimers();
     let sending: Promise<void> | undefined;
     await act(async () => {
@@ -1014,13 +1037,13 @@ it.each(["grounded", "buffered"] as const)(
         clientTurnId,
         forceBuffered: true,
       });
-      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      await posted.called;
       await vi.advanceTimersByTimeAsync(600);
     });
     expect(result.current.sendStatus).toBe("awaiting-decision");
     await act(async () => {
       result.current.cancelSend();
-      await vi.waitFor(() => expect(cancelDesktopChatTurn).toHaveBeenCalledOnce());
+      await stopped.called;
       reply.reject(new DOMException("Stopped", "AbortError"));
       await sending;
     });

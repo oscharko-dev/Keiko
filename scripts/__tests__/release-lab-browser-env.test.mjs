@@ -1,4 +1,6 @@
 import { createRequire } from "node:module";
+import { join } from "node:path";
+import { chromium } from "@playwright/test";
 import { expect, it } from "vitest";
 import { runPlaywright } from "../testing/release-lab/run.mjs";
 
@@ -13,8 +15,8 @@ it("uses the installed browser runner and resolves its cache before changing the
       expect(args.slice(0, 2)).toEqual([cli, "test"]);
       expect(args[args.indexOf("--grep") + 1]).toBe(grep);
       expect(shell).toBeFalsy();
-      expect(env.PLAYWRIGHT_BROWSERS_PATH).toEqual(expect.any(String));
-      expect(env.PLAYWRIGHT_BROWSERS_PATH.length).toBeGreaterThan(0);
+      // The host names no cache, so the resolved one must hold this runner's Chromium.
+      expect(chromium.executablePath()).toContain(join(env.PLAYWRIGHT_BROWSERS_PATH, "chromium-"));
       expect(env.NODE_OPTIONS).toBeUndefined();
       expect(env.Node_Options).toBeUndefined();
       expect(env.KEIKO_DEV_UI_STATIC_ROOT).toBeUndefined();

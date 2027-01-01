@@ -922,6 +922,45 @@ describe("GitClientWindow — repository list", () => {
     expect(retry).not.toBeInTheDocument();
   });
 
+  it.each(["fails again", "succeeds"] as const)(
+    "keeps the focused Retry in place while a background read of the list %s",
+    async (outcome) => {
+      type Projects = Awaited<ReturnType<GitClientSeam["listRepositories"]>>;
+      let settle!: (result: Projects | Error) => void;
+      const background = new Promise<Projects>((resolve, reject) => {
+        settle = (result): void => {
+          if (result instanceof Error) reject(result);
+          else resolve(result);
+        };
+      });
+      const listRepositories = vi
+        .fn<GitClientSeam["listRepositories"]>()
+        .mockRejectedValueOnce(new Error("repository list unavailable"))
+        .mockReturnValueOnce(background);
+      render(<GitClientWindow client={makeClient({ listRepositories })} />);
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      act(() => {
+        retry.focus();
+        notifyProjectRemoved("/repos/elsewhere");
+      });
+      expect(listRepositories).toHaveBeenCalledTimes(2);
+      expect(retry).toHaveFocus();
+      expect(retry).toHaveAttribute("aria-disabled", "true");
+
+      await act(async () => {
+        settle(outcome === "succeeds" ? { projects: [REPO_A] } : new Error("still unavailable"));
+      });
+      if (outcome === "succeeds") {
+        expect(await screen.findByRole("button", { name: /^alpha/ })).toBeInTheDocument();
+        expect(retry).not.toBeInTheDocument();
+      } else {
+        await waitFor(() => expect(retry).toHaveFocus());
+        expect(retry).not.toHaveAttribute("aria-disabled");
+        expect(screen.getByRole("alert")).toHaveTextContent("still unavailable");
+      }
+    },
+  );
+
   // #4667: a repository removed in the Coding Workbench leaves an open Git window's list at once,
   // instead of staying offered until a later reload.
   it("drops a repository another surface removed from its list", async () => {
@@ -1495,6 +1534,58 @@ describe("GitClientWindow — repository list", () => {
 
     act(() => resolveBetaStatus(makeStatus()));
   });
+
+  it("keeps a good remote list through a status refresh", async (): Promise<void> => {
+    let current = makeStatus();
+    const getStatus = vi.fn(async (): Promise<GitRepositoryStatusResponse> => current);
+    const client = makeClient({ getStatus });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await screen.findByRole("button", { name: "Branch: main" });
+    await waitFor(() => expect(client.getRemotes).toHaveBeenCalledTimes(1));
+    const summaries = vi.mocked(client.getSummary).mock.calls.length;
+
+    current = makeStatusWithChanges();
+    act((): void => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await waitFor(() => expect(client.getSummary).toHaveBeenCalledTimes(summaries + 1));
+    expect(client.getRemotes).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["listBranches", "getSummary"] as const)(
+    "drops the failed %s answer of a read that a newer one replaced",
+    async (read): Promise<void> => {
+      let rejectOlder!: (error: Error) => void;
+      const older = new Promise<never>((_resolve, reject) => {
+        rejectOlder = reject;
+      });
+      const answer = read === "listBranches" ? makeBranchList : makeSummary;
+      let reads = 0;
+      let current = makeStatus();
+      const client = makeClient({
+        getStatus: vi.fn(async (): Promise<GitRepositoryStatusResponse> => current),
+        [read]: vi.fn(() => {
+          reads += 1;
+          return reads === 1 ? older : Promise.resolve(answer());
+        }),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+      await waitFor(() => expect(reads).toBe(1));
+      await screen.findByRole("combobox", { name: "Repository" });
+      current = makeStatusWithChanges();
+      act((): void => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      await waitFor(() => expect(reads).toBe(2));
+
+      await act(async () => {
+        rejectOlder(new Error("stale read failure"));
+      });
+
+      expect(screen.queryByText(/stale read failure/u)).toBeNull();
+    },
+  );
 
   it("hides stale branch names while a newly selected repository is loading", async () => {
     let resolveBetaBranches!: (value: GitBranchListResponse) => void;
@@ -4425,7 +4516,8 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
   });
 
   // The closed reason a resolved-unavailable response gave travels only with a retry-FAILED
-  // settlement (never a recovery), and only reaches the log — never rendered text.
+  // settlement (never a recovery). The reason code is never rendered: a timeout has its own
+  // message, every other git failure here shows the generic one.
   it.each(["git-error", "timeout"] as const)(
     "preserves the closed diagnostic reason when a status retry returns %s",
     async (reason) => {
@@ -4819,6 +4911,40 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
 
     expect(screen.queryByText("Could not load the Git remotes.")).not.toBeInTheDocument();
   });
+
+  it.each(["listBranches", "getSummary"] as const)(
+    "drops a failed %s read that settles after the repository is gone",
+    async (read) => {
+      let fail: (error: Error) => void = () => undefined;
+      let projects = [REPO_A];
+      const client = makeClient({
+        listRepositories: vi.fn(() => Promise.resolve({ projects })),
+        [read]: vi.fn(
+          () =>
+            new Promise((_resolve, reject) => {
+              fail = reject;
+            }),
+        ),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+      await waitFor(() => expect(client[read]).toHaveBeenCalled());
+      const signal = vi.mocked(client[read]).mock.calls.at(-1)?.[1]?.signal;
+
+      projects = [];
+      act(() => {
+        notifyProjectRemoved(REPO_A.path);
+      });
+      await waitFor(() => expect(signal?.aborted).toBe(true));
+      await act(async () => {
+        fail(new TypeError("Failed to fetch"));
+        await Promise.resolve();
+      });
+
+      expect(screen.getByRole("alert")).toHaveTextContent("This local repository is unavailable.");
+      // The notice about the repository keeps its own Retry; the dropped read adds none.
+      expect(screen.getAllByRole("button", { name: /^Retry/u })).toHaveLength(1);
+    },
+  );
 
   it("reports a retry that the removal of its repository ended as superseded", async () => {
     const settlements = captureRetrySettlements();
@@ -6034,7 +6160,7 @@ describe("GitClientWindow — Changes/History tabs", () => {
     expect(getHistory).toHaveBeenNthCalledWith(1, { root: REPO_A.path, limit: 50, skip: 0 });
     expect(getHistory).toHaveBeenNthCalledWith(2, { root: REPO_A.path, limit: 50, skip: 50 });
     expect(screen.getByRole("status", { name: "History pagination status" })).toHaveTextContent(
-      "End of history. 51 commits loaded.",
+      "End of history. Commits loaded: 51.",
     );
     expect(screen.queryByRole("button", { name: "Load more commits" })).not.toBeInTheDocument();
   });
@@ -6154,7 +6280,7 @@ describe("GitClientWindow — Changes/History tabs", () => {
       { correlationId: expect.any(String) },
     );
     expect(screen.getByRole("status", { name: "History pagination status" })).toHaveTextContent(
-      "End of history. 51 commits loaded.",
+      "End of history. Commits loaded: 51.",
     );
   });
 
@@ -7994,6 +8120,7 @@ describe("GitClientWindow — commit composer (Issue #1575)", () => {
       .mockRejectedValueOnce(new Error("preview route unavailable"))
       .mockReturnValueOnce(pending);
     const client = makeClient({ getStatus: vi.fn(async () => makeStatusRich()), commitPreview });
+    const settlements = captureRetrySettlements();
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
 
     const retry = await screen.findByRole("button", { name: "Retry preview" });
@@ -8008,6 +8135,13 @@ describe("GitClientWindow — commit composer (Issue #1575)", () => {
       finishRetry(makeCommitPreview());
     });
     expect(retry).not.toBeInTheDocument();
+    expect(settlements()).toEqual([
+      {
+        kind: "other",
+        correlationId: expect.any(String),
+        gitClientOperation: { operation: "commit-preview", outcome: "retry-recovered" },
+      },
+    ]);
   });
 
   it("keeps Retry preview focused when a newer preview replaces the repeated one", async () => {

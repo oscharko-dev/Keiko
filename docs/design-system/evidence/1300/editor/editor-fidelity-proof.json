@@ -69,7 +69,7 @@
     },
     {
       "path": "packages/keiko-contracts/src/bff-wire.ts",
-      "sha256": "16f3d1d0adffe083454328cece78458939e10b55f9c404968a21b3977592705b"
+      "sha256": "2ecd6faec62b66abb4f342c68bba8340a9d26bce424d04cd86dd986fae138db5"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -152,8 +152,8 @@
     "keiko-editor-tokens.css": "f6003eb2fbbad9ac0f4e4cb6fff2476d63e7a1e33e48ec218e7bef8df2e3cffc"
   },
   "run": {
-    "generatedAt": "2026-12-31T17:55:45.756Z",
-    "repoHeadSha": "38b7fcc5b6df7cabccfd2b1eb479f8c9dede72f8"
+    "generatedAt": "2026-12-31T22:55:30.862Z",
+    "repoHeadSha": "fe2ad7b5d83d9c55b22b6ad85f62db7f0f2f5145"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "tokenFidelity": {
@@ -675,7 +675,7 @@
       "mode": "dark",
       "title": "Editor Theme · Keiko Design System",
       "theme": "dark",
-      "textLen": 8994
+      "textLen": 9654
     },
     {
       "file": "ref-editor-theme-light.png",
@@ -683,7 +683,7 @@
       "mode": "light",
       "title": "Editor Theme · Keiko Design System",
       "theme": "light",
-      "textLen": 8994
+      "textLen": 9654
     },
     {
       "file": "ref-editor-chrome-dark.png",

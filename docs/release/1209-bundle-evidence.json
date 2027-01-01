@@ -11,8 +11,8 @@
   },
   "b2": {
     "budgetBytes": 2621440,
-    "shipsTotalBytes": 1067977,
-    "loadedTotalBytes": 1067977,
+    "shipsTotalBytes": 1068252,
+    "loadedTotalBytes": 1068252,
     "ok": true,
     "shipsOk": true,
     "loadedOk": true
@@ -54,9 +54,9 @@
       "workerLabel": null
     },
     {
-      "path": "dist/ui/static/_next/static/chunks/2l-vzdpnbzl-d.js",
-      "gzipBytes": 292000,
-      "rawBytes": 1230624,
+      "path": "dist/ui/static/_next/static/chunks/1iu5dszh9n5h1.js",
+      "gzipBytes": 292275,
+      "rawBytes": 1231576,
       "workerLabel": null
     },
     {
@@ -78,5 +78,5 @@
       "workerLabel": "editor"
     }
   ],
-  "measurementSha256": "fba3b8f3344dbdc1e01799a7f63ee93ed27f8e24f8eccd5b5a8fc0260f206fb5"
+  "measurementSha256": "c538956eee9b58f45bd08bb443e467ba8be2c1aebe48ace9dcef8c4093f94740"
 }

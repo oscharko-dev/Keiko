@@ -959,7 +959,7 @@ export function EditorWidget({
           setPendingClose({
             ...pendingClose,
             saving: false,
-            error: "Save failed. The close action was not applied.",
+            error: tUi("editor.ui.closeSaveFailed"),
           });
           return;
         }
@@ -967,7 +967,7 @@ export function EditorWidget({
       pendingClose.apply();
       setPendingClose(null);
     })();
-  }, [dirtyByPane, pendingClose, requestExternalSave]);
+  }, [dirtyByPane, pendingClose, requestExternalSave, tUi]);
 
   const discardPendingClose = useCallback((): void => {
     if (pendingClose === null || pendingClose.saving) return;
@@ -2132,7 +2132,9 @@ export function EditorWidget({
             >
               <FileTypeIcon name={draggedTab.file} />
               <span className="ed-tab-drag-ghost-label">{draggedTab.file}</span>
-              <span className="ed-tab-drag-ghost-close">×</span>
+              <span className="ed-tab-drag-ghost-close">
+                <CloseIcon size={14} />
+              </span>
             </div>,
             document.body,
           )

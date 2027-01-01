@@ -431,6 +431,10 @@ function remediationAuditEventType(status: RuntimeRemediationStatus): UpdateRunt
   if (status === "completed") {
     return "remediation-completed";
   }
+  // The action waits for something the person does first: nothing failed, and nothing is done yet.
+  if (status === "pending") {
+    return "remediation-blocked";
+  }
   return "remediation-failed";
 }
 

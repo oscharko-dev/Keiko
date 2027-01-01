@@ -20,7 +20,8 @@ function draftNoticeKey(
   }
   // A failed save stays visible until a successful read/save resolves it, even if later edits
   // happen to match the last acknowledged text. Hydration failures have their own phase.
-  if (phase === "failed") return "chat.draft.failed";
+  if (phase === "failed")
+    return persistence.diskFull === true ? "chat.draft.diskFull" : "chat.draft.failed";
   if (hasUnsavedChanges && phase === "unavailable") return "chat.draft.unavailable";
   return undefined;
 }

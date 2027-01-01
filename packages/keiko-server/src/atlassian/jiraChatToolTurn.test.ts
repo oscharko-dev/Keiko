@@ -1,4 +1,5 @@
 import { jiraDeclarationForTool, jiraOperationForTool } from "./jiraProviderComposition.js";
+import { createJiraChatTurnReviewPorts } from "./jiraChatToolTurn.js";
 import { largestBindingSelection } from "../../../../tests/support/jira-binding-probe.js";
 import { TOOL_CATALOG_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -2931,6 +2932,58 @@ describe("normal Chat write approval and durable outcome", () => {
     await pending;
     expect(f.writes()).toBe(1);
   }, 60_000);
+
+  it.each(["approve", "reject"] as const)(
+    "asks before creating beside an equally titled issue even where the mode sends without asking (%s)",
+    async (decision) => {
+      const items = [
+        {
+          ref: "a",
+          projectId: "10000",
+          issueTypeId: "10001",
+          fields: { summary: "Export the report" },
+          distinctFrom: ["SYN-999"],
+        },
+      ];
+      const f = fixture(false, undefined, true, false, () => ({ items }), undefined, true);
+      const pending = send(f, `create-anyway-${decision}`);
+      void pending.catch(() => undefined);
+      const approval = await pendingWriteApproval(f);
+      expect(f.jira.issues).toHaveLength(0);
+      expect(await postWriteDecision(f, approval, decision)).toBe(200);
+      await pending;
+      expect(f.jira.issues).toHaveLength(decision === "approve" ? 1 : 0);
+    },
+    60_000,
+  );
+
+  // distinctFrom only ever asks for more consent, so a stored call that no longer matches its
+  // approval digest must not be read as "nothing to ask".
+  it("asks about distinctFrom even when the stored call no longer matches its digest", () => {
+    const args = { projectId: "10000", summary: "Export the report", distinctFrom: ["SYN-1"] };
+    const f = fixture(false);
+    const ports = createJiraChatTurnReviewPorts(
+      { deps: f.deps, message: { chatId: f.chatId } } as never,
+      { writeExchange: () => ({ call: { arguments: args } }) } as never,
+    );
+
+    expect(ports.createsAnyway({ actionId: "a", argumentsDigest: "stale" } as never)).toBe(true);
+  });
+
+  // Every request of a draft run asks again; reading a 1,200 item draft each time made the run
+  // quadratic.
+  it("reads the arguments of one action for distinctFrom only once", () => {
+    const f = fixture(false);
+    const writeExchange = vi.fn(() => ({ call: { arguments: { issueKey: "SYN-1" } } }));
+    const ports = createJiraChatTurnReviewPorts(
+      { deps: f.deps, message: { chatId: f.chatId } } as never,
+      { writeExchange } as never,
+    );
+    const action = { actionId: "a", argumentsDigest: "stale" } as never;
+
+    expect([ports.createsAnyway(action), ports.createsAnyway(action)]).toEqual([false, false]);
+    expect(writeExchange).toHaveBeenCalledOnce();
+  });
 
   it("shows the exact comment target and text in Ask for approval before the first native write", async () => {
     const f = fixture(true);

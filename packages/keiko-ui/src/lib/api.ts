@@ -24,6 +24,7 @@ import type {
   ChatLocalKnowledgeScope,
   ChatResponse,
   ChatsResponse,
+  ChatHistoryPage,
   ConversationMemoryRequestWire,
   ChatStatus,
   ChatRole,
@@ -1392,7 +1393,7 @@ async function walkChatHistory(folder: string, correlationId?: string): Promise<
   let cursor: string | undefined;
   for (;;) {
     const continuation = cursor === undefined ? "" : `&cursor=${cursor}`;
-    const page = await fetchJson<ChatsResponse & { readonly nextCursor?: string }>(
+    const page = await fetchJson<ChatHistoryPage>(
       `/api/chats?${folder}history=1&limit=100${continuation}`,
       undefined,
       undefined,

@@ -24,7 +24,7 @@ import {
 } from "./local-knowledge-i18n";
 import { createCapsuleSet, type CapsuleListEntry } from "@/lib/local-knowledge-api";
 import { STATUS_LABEL_KEYS } from "./connector-graph-types";
-import { shownLifecycleState } from "./failure-cause";
+import { badgeState, shownLifecycleState } from "./failure-cause";
 import { formatError } from "./format-error";
 import podRowStyles from "./pod-row.module.css";
 import { PodErrorNotice } from "./pod-error-notice";
@@ -132,7 +132,7 @@ function MemberCheckbox({
         <span className="lk-compose-member-name" title={capsule.displayName}>
           {capsule.displayName}
         </span>
-        <span className="lk-badge" data-state={shownLifecycleState(capsule)}>
+        <span className="lk-badge" data-state={badgeState(shownLifecycleState(capsule))}>
           {t(STATUS_LABEL_KEYS[shownLifecycleState(capsule)])}
         </span>
         {guidance !== undefined && guidanceText !== undefined ? (

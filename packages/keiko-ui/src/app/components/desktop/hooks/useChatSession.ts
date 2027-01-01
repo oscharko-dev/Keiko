@@ -633,6 +633,16 @@ interface PendingModelChoice {
   saved: SavedModelChoice;
 }
 
+function sessionWithPickedModel(previous: SessionState, modelId: string): SessionState {
+  return {
+    ...previous,
+    selectedModel: modelId,
+    selectedModelElected: false,
+    restorableModelId: undefined,
+    restorableModelElected: false,
+  };
+}
+
 function restoreSavedModel(previous: SessionState, saved: SavedModelChoice): SessionState {
   const restore = (chat: Chat): Chat =>
     chat.id === saved.chat.id ? { ...chat, selectedModel: saved.chat.selectedModel } : chat;
@@ -5142,53 +5152,22 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     }
   }, [state.activeChat, state.activeProject, state.messages, syncRunSummaryMessage]);
 
-  // A pick no Chat was open for: the next created Chat reports it. Any other is saved with its Chat.
+  // A pick no Chat was open for, or made while one is being created: the next created Chat reports
+  // it. Any other is saved with its Chat.
   const [picked, setPicked] = useState<{ readonly modelId: string }>();
   const pickedRef = useRef(picked);
   pickedRef.current = picked;
-  const selectModelIn = useCallback((session: SessionState, id: string): void => {
-    setReportedError(undefined);
-    const chat = session.activeChat;
-    setState((previous) => {
-      return {
-        ...previous,
-        selectedModel: id,
-        selectedModelElected: false,
-        restorableModelId: undefined,
-        restorableModelElected: false,
-        activeChat:
-          previous.activeChat === undefined
-            ? previous.activeChat
-            : { ...previous.activeChat, selectedModel: id },
-        chats: previous.chats.map((chat) =>
-          previous.activeChat?.id === chat.id ? { ...chat, selectedModel: id } : chat,
-        ),
-      };
-    });
-    // COMP-5: drop pending attachments the newly selected model can no longer
-    // accept so an image chip queued under an image-capable model doesn't persist
-    // after switching to a text-only model (the "blocked" invariant).
-    setPendingAttachments((previous) => {
-      const kept = previous.filter((a) => isAttachmentSupported(a, id, modelsRef.current));
-      if (kept.length === previous.length) return previous;
-      // GEN-PERF-MEMORY-001 — revoke the object-URL preview of every dropped attachment.
-      const keptIds = new Set(kept.map((a) => a.id));
-      for (const attachment of previous) {
-        if (!keptIds.has(attachment.id)) revokeAttachmentPreview(attachment);
-      }
-      return kept;
-    });
-    if (chat === undefined) return setPicked({ modelId: id });
+  // The navigation of the latest creation still pending. It answers false once the person moved on.
+  const creationRef = useRef<() => boolean>(undefined);
+  // The pick made while a creation was pending, until one of the creations has settled it.
+  const pickedForCreationRef = useRef<{ readonly modelId: string }>(undefined);
+  // `confirmed` is what a failed save brings back.
+  const saveModelChoice = useCallback((confirmed: SavedModelChoice, id: string): void => {
+    const { chat } = confirmed;
     const pending = pendingChoicesRef.current;
-    // A held choice is remembered as well: a failed save must bring it back, not elect another.
-    const before = rememberedSessionSelection(session);
     const choice: PendingModelChoice = {
       selectedModel: id,
-      saved: pending.get(chat.id)?.saved ?? {
-        chat,
-        selectedModel: before.id,
-        elected: before.elected,
-      },
+      saved: pending.get(chat.id)?.saved ?? confirmed,
     };
     pending.set(chat.id, choice);
     void persistModelChoice(chat.id, id)
@@ -5203,6 +5182,50 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         setState((previous) => restoreSavedModel(previous, choice.saved));
       });
   }, []);
+  const selectModelIn = useCallback(
+    (session: SessionState, id: string): void => {
+      setReportedError(undefined);
+      // While a Chat is being created, the one still shown is not the one the person picks for.
+      const forNewChat = creationRef.current?.() === true;
+      const chat = forNewChat ? undefined : session.activeChat;
+      setState((previous) => {
+        const next = sessionWithPickedModel(previous, id);
+        if (forNewChat) return next;
+        return {
+          ...next,
+          activeChat:
+            previous.activeChat === undefined
+              ? previous.activeChat
+              : { ...previous.activeChat, selectedModel: id },
+          chats: previous.chats.map((chat) =>
+            previous.activeChat?.id === chat.id ? { ...chat, selectedModel: id } : chat,
+          ),
+        };
+      });
+      // COMP-5: drop pending attachments the newly selected model can no longer
+      // accept so an image chip queued under an image-capable model doesn't persist
+      // after switching to a text-only model (the "blocked" invariant).
+      setPendingAttachments((previous) => {
+        const kept = previous.filter((a) => isAttachmentSupported(a, id, modelsRef.current));
+        if (kept.length === previous.length) return previous;
+        // GEN-PERF-MEMORY-001 — revoke the object-URL preview of every dropped attachment.
+        const keptIds = new Set(kept.map((a) => a.id));
+        for (const attachment of previous) {
+          if (!keptIds.has(attachment.id)) revokeAttachmentPreview(attachment);
+        }
+        return kept;
+      });
+      if (chat === undefined) {
+        const pick = { modelId: id };
+        if (forNewChat) pickedForCreationRef.current = pick;
+        return setPicked(pick);
+      }
+      // A held choice is remembered as well: a failed save must bring it back, not elect another.
+      const before = rememberedSessionSelection(session);
+      saveModelChoice({ chat, selectedModel: before.id, elected: before.elected }, id);
+    },
+    [saveModelChoice],
+  );
   const setSelectedModel = useCallback(
     (id: string): void => selectModelIn(sessionStateRef.current, id),
     [selectModelIn],
@@ -5250,6 +5273,25 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     },
     [selectModelIn],
   );
+  // What was picked while the chat was being created, when that creation does not open its chat:
+  // it goes to the chat created behind the person's back, or else to the one still open.
+  const settleLatePick = useCallback(
+    (current: () => boolean, created?: Chat): void => {
+      const latePick = pickedRef.current;
+      if (latePick === undefined || latePick !== pickedForCreationRef.current) return;
+      // A later creation is still on its way: the pick is for its chat.
+      if (creationRef.current !== undefined) return;
+      const session = sessionStateRef.current;
+      const open = current() ? session.activeChat : undefined;
+      // No chat can take it: it stays the person's pick for the next creation.
+      if (created === undefined && open === undefined && current()) return;
+      setPicked(undefined);
+      if (created !== undefined) saveModelChoice(confirmedModelChoice(created), latePick.modelId);
+      else if (open !== undefined)
+        selectModelIn({ ...session, selectedModel: open.selectedModel }, latePick.modelId);
+    },
+    [saveModelChoice, selectModelIn],
+  );
   const creationAllowed = useCallback(
     (originalModelChoice: ChatCreationModelChoice | undefined): boolean => {
       if (originalModelChoice === undefined && creationModelMissing) {
@@ -5293,6 +5335,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // 0.3.0 release audit — a new conversation is a different conversation: whatever was staged
       // for the previous one must not be carried into it.
       resetComposerForConversationSwitch();
+      const settleCreation = (): void => {
+        if (creationRef.current === current) creationRef.current = undefined;
+      };
+      creationRef.current = current;
       try {
         // A named project is the person's choice and the server refuses it honestly when its folder
         // is gone. The remembered active project is only a default: once its folder was deleted or
@@ -5304,18 +5350,23 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         );
         if (pickedRef.current === pickedBefore) setPicked(undefined);
         const complete = await completeCreatedHistory(created, sessionStateRef.current.chats);
+        settleCreation();
         if (complete.removed === true) {
           showWithoutRemovedChat(current, setState, complete);
+          settleLatePick(current);
           return undefined;
         }
         notifyChatUpsert(complete.chat);
         if (!current()) {
           reportSupersededChatNavigation();
+          settleLatePick(current, complete.chat);
           return complete.chat;
         }
         openCreatedChat(complete, preservedSelection, pickedBefore);
         return complete.chat;
       } catch (error_) {
+        settleCreation();
+        settleLatePick(current);
         if (current()) setReportedError(errorMessage(error_));
         else reportSupersededChatNavigation();
         return undefined;
@@ -5327,6 +5378,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       creationModelChoice,
       state.modelCatalogStatus,
       openCreatedChat,
+      settleLatePick,
       state.activeProject,
     ],
   );

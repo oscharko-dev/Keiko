@@ -338,7 +338,6 @@ function buildCallModel(
     return null;
   }
   const seed = salienceSeedFor(deps, modelId);
-  const reasoningEffort = salienceReasoningEffortFor(deps, modelId);
   return async (messages): Promise<string> => {
     const response = await model.call(
       {
@@ -348,9 +347,7 @@ function buildCallModel(
         ...(responseFormat !== undefined ? { responseFormat } : {}),
         // A model that samples deterministically classifies the same words the same way (#4697).
         ...(seed !== undefined ? { seed, temperature: 0 } : {}),
-        ...(reasoningEffort === undefined
-          ? { reasoningPreference: SALIENCE_REASONING_EFFORT }
-          : { reasoningEffort }),
+        reasoningPreference: SALIENCE_REASONING_PREFERENCE,
         // A slow or briefly unavailable gateway is waited for, never given up on: the call keeps
         // the coding route's timeout floors and its outage window, and only a newer turn's abort
         // ends it (owner decision: keep waiting, never abort on its own).
@@ -386,24 +383,12 @@ function salienceResponseFormatFor(
 
 // Learning reads one turn at a time in the background, so its cost per turn decides whether it keeps
 // up with a conversation (#4844: 90 % of a reasoning model's learner tokens were reasoning). The call
-// asks for low effort as an explicit effort where the model's capability lists it, and otherwise as
-// the gateway's reasoning preference: few gateways declare their efforts, so the preference is what
-// reaches most installations. The gateway sends that only to a deployment it saw reasoning by
-// default, so it never switches reasoning on, and stops asking a deployment that rejected it for as
-// long as that gateway configuration lives.
-const SALIENCE_REASONING_EFFORT = "low";
-
-function salienceReasoningEffortFor(
-  deps: UiHandlerDeps,
-  modelId: string,
-): typeof SALIENCE_REASONING_EFFORT | undefined {
-  const config = currentGatewayConfig(deps);
-  if (config === undefined) return undefined;
-  const efforts = findConfiguredCapability(config, modelId)?.reasoningEfforts;
-  return efforts?.includes(SALIENCE_REASONING_EFFORT) === true
-    ? SALIENCE_REASONING_EFFORT
-    : undefined;
-}
+// asks for low effort as the gateway's reasoning preference, never as an explicit effort: an explicit
+// one is a person's choice, which the gateway never drops. The gateway sends the preference to a model
+// whose capability lists "low" and to a deployment it saw reasoning by default, so it never switches
+// reasoning on elsewhere. A deployment that rejects it is answered once without it and not asked again
+// for as long as that gateway configuration lives.
+const SALIENCE_REASONING_PREFERENCE = "low";
 
 function salienceSeedFor(deps: UiHandlerDeps, modelId: string): number | undefined {
   const config = currentGatewayConfig(deps);

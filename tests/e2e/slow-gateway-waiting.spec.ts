@@ -40,7 +40,14 @@ async function registerProject(request: APIRequestContext, name: string): Promis
   return projectPath;
 }
 
-async function openChat(page: Page, request: APIRequestContext, title: string): Promise<Locator> {
+const CHAT_GEOMETRY = { x: 64, y: 40, w: 900, h: 640 };
+
+async function openChat(
+  page: Page,
+  request: APIRequestContext,
+  title: string,
+  geometry = CHAT_GEOMETRY,
+): Promise<Locator> {
   const projectPath = await registerProject(request, "Slow gateway E2E");
   const created = await request.post("/api/chats", {
     headers: MUTATION_HEADERS,
@@ -49,17 +56,14 @@ async function openChat(page: Page, request: APIRequestContext, title: string): 
   expect(created.status()).toBe(201);
   const { chat } = (await created.json()) as { readonly chat: { id: string; title: string } };
   await page.addInitScript(
-    ({ argument: { chatId, chatTitle }, storageKeys }) => {
+    ({ argument: { chatId, chatTitle, box }, storageKeys }) => {
       window.localStorage.setItem(
         storageKeys.workspace,
         JSON.stringify([
           {
             id: "e2e-slow-gateway-chat",
             type: "chat",
-            x: 64,
-            y: 40,
-            w: 900,
-            h: 640,
+            ...box,
             z: 10,
             cfg: { chatId, title: chatTitle },
             max: false,
@@ -67,7 +71,7 @@ async function openChat(page: Page, request: APIRequestContext, title: string): 
         ]),
       );
     },
-    await workspaceStorageArgs(page, { chatId: chat.id, chatTitle: chat.title }),
+    await workspaceStorageArgs(page, { chatId: chat.id, chatTitle: chat.title, box: geometry }),
   );
   await page.goto("/");
   return page.getByRole("region", { name: `Chat — ${title}` });
@@ -303,4 +307,88 @@ test("shows the same speed gauge at rest in the Coding Workbench composer", asyn
   await expect(rest).toBeVisible();
   await rest.hover();
   await expect(page.getByRole("tooltip")).toBeVisible();
+});
+
+// The gauge is a button that only shows its details. These are the ways to open and close it that
+// hover and focus above do not cover.
+test("closes the gauge details with Escape and keeps the focus on the gauge", async ({
+  page,
+  request,
+}) => {
+  const chat = await openChat(page, request, "Gauge keys");
+  const button = speedButton(chat);
+  const tip = page.getByRole("tooltip");
+  await chat.getByRole("textbox", { name: "Chat message" }).focus();
+  // A real key press, so the browser shows the gauge as keyboard focused.
+  for (let step = 0; step < 30; step += 1) {
+    if (await button.evaluate((node) => node === document.activeElement)) break;
+    await page.keyboard.press("Tab");
+  }
+  await expect(button).toBeFocused();
+  await expect(tip).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tip).toBeHidden();
+  await expect(button).toBeFocused();
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  test("opens the gauge details with a tap and closes them with a second tap", async ({
+    page,
+    request,
+  }) => {
+    const chat = await openChat(page, request, "Gauge touch");
+    const tip = page.getByRole("tooltip");
+    await speedButton(chat).tap();
+    await expect(tip).toBeVisible();
+    await speedButton(chat).tap();
+    await expect(tip).toBeHidden();
+  });
+
+  test.describe("at phone width", () => {
+    test.use({ viewport: { width: 390, height: 700 }, isMobile: true });
+
+    // Emulated touch only; iOS Safari and Android devices are not covered by this journey.
+    test("keeps the gauge details unclipped and closes them with a tap elsewhere", async ({
+      page,
+      request,
+    }) => {
+      const chat = await openChat(page, request, "Gauge phone", { x: 0, y: 0, w: 320, h: 480 });
+      const tip = page.getByRole("tooltip");
+      await speedButton(chat).tap();
+      await expect(tip).toBeVisible();
+      // Nothing covers or cuts the details: every corner of the box hits the tooltip itself.
+      await expect
+        .poll(() =>
+          tip.evaluate((element) => {
+            const box = element.getBoundingClientRect();
+            return [
+              [box.left + 6, box.top + 6],
+              [box.right - 6, box.top + 6],
+              [box.left + 6, box.bottom - 6],
+              [box.right - 6, box.bottom - 6],
+            ].every(([x = 0, y = 0]) => element.contains(document.elementFromPoint(x, y)));
+          }),
+        )
+        .toBe(true);
+      // The details may lie over the composer; the top bar is outside the gauge and its details.
+      await page.getByRole("banner").tap({ position: { x: 4, y: 4 } });
+      await expect(tip).toBeHidden();
+    });
+  });
+});
+
+test("keeps the gauge's needle apart from its track in forced colours", async ({
+  page,
+  request,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  const chat = await openChat(page, request, "Gauge forced colours");
+  await expect(speedGauge(chat)).toBeVisible();
+  const [track, , needle] = await speedGauge(chat)
+    .locator("svg path")
+    .evaluateAll((paths) => paths.map((path) => getComputedStyle(path).stroke));
+  expect(needle).not.toBe("none");
+  expect(needle).not.toBe(track);
 });

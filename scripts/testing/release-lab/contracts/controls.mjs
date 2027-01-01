@@ -150,8 +150,31 @@ const LOADED_WRITES = {
     "const ready = (function () { probe.state = 1; })();",
 };
 
+// Code that runs when the test file loads, in declarations that no code names.
+const UNNAMED_RUNS = {
+  "new plain call in an unnamed declaration": "const quiet = probe.install();",
+  "new call in an unnamed function called in place": "const quiet = (() => probe.install())();",
+  "new static initializer in an unnamed class": "class Quiet { static ready = probe.install(); }",
+};
+
+// Neither a function body nor an instance field runs when the file loads.
+const DEFERRED_CODE = {
+  "new function that writes when called": "const later = () => { probe.state = 1; };",
+  "new instance field in an unnamed class": "class Later { ready = probe.install(); }",
+};
+
 // Change one part of a test file after its proofs were reviewed. Only text that a named proof runs
 // or reads may ask for a new review.
+// A module mock is hoisted over the whole file, under either name of Vitest's helpers.
+function moduleMockControls(stale) {
+  const atModule = stale("const LIMIT", 'vi.mock("./probe.js");\nconst LIMIT');
+  const inTests = ["vi", "vitest"].map((helper) => [
+    `module mock inside another test${helper === "vi" ? "" : ` through ${helper}`}`,
+    stale("expect(other(3))", `${helper}.mock("./probe.js"); expect(other(3))`),
+  ]);
+  return [...inTests, ["new module setup", atModule]];
+}
+
 function proofSliceControls() {
   const change = (before, after) => {
     const source = SLICED.replace(before, after);
@@ -179,23 +202,19 @@ function proofSliceControls() {
       "new static block",
       stale("const LIMIT", "class Quiet { static { probe.stub(); } }\nconst LIMIT"),
     ],
-    [
-      "module mock inside another test",
-      stale("expect(other(3))", 'vi.mock("./probe.js"); expect(other(3))'),
-    ],
+    ...moduleMockControls(stale),
     [
       "changed test environment",
       stale("import { before", "// @vitest-environment jsdom\nimport { before"),
     ],
-    ["new module setup", stale("const LIMIT", 'vi.mock("./probe.js");\nconst LIMIT')],
-    ...Object.entries(LOADED_WRITES).map(([name, statement]) => [
+    ...Object.entries({ ...LOADED_WRITES, ...UNNAMED_RUNS }).map(([name, statement]) => [
       name,
       stale("const LIMIT", statement + "\nconst LIMIT"),
     ]),
-    [
-      "new function that writes when called",
-      change("const LIMIT", "const later = () => { probe.state = 1; };\nconst LIMIT"),
-    ],
+    ...Object.entries(DEFERRED_CODE).map(([name, statement]) => [
+      name,
+      change("const LIMIT", statement + "\nconst LIMIT"),
+    ]),
     [
       "whole-file pin on a test",
       refusals(review([wholeFile], DOCUMENT, SLICED), "installed evidence requires a named entry"),
@@ -1138,11 +1157,15 @@ function memoryControls() {
     sha256: digest("Refuse\n\n"),
     superseded: "Review",
   };
-  function run(document, pin) {
+  const headings = {
+    owner: "## Coding Workbench availability and Memory learning (2026-09-27)",
+    adr: "### D2 — A routine fact is accepted at once; the mode does not hold it for review",
+  };
+  function run(document, pin, under = headings) {
     const row = { ...fixture(), id: "memory-mode", decision: { ...decision, adr: pin } };
     const files = new Map([
-      [owner, "\n".repeat(53) + "Refuse\n\n"],
-      [adr, "\n".repeat(105) + document + "\n".repeat(16)],
+      [owner, "\n".repeat(52) + under.owner + "\nRefuse\n\n"],
+      [adr, "\n".repeat(104) + under.adr + "\n" + document + "\n".repeat(16)],
       [FILE, SOURCE],
     ]);
     return reviewContracts(DOCUMENT, [row], (path) => files.get(path)).problems;
@@ -1151,6 +1174,14 @@ function memoryControls() {
     ["memory decision", run("Refuse", policy)],
     ["changed memory ADR", run("Review", policy)],
     ["missing memory ADR", run("Refuse", undefined)],
+    [
+      "memory decision under another heading",
+      run("Refuse", policy, { ...headings, owner: "## Another decision" }),
+    ],
+    [
+      "memory ADR under another heading",
+      run("Refuse", policy, { ...headings, adr: "### D3 — Another rule" }),
+    ],
   ];
 }
 
@@ -1614,6 +1645,8 @@ function tableControls() {
   ];
 }
 
+const SLOW_WAIT = "## Keiko waits for slow gateways and MCP servers (2026-12-12)";
+
 function decisionControls() {
   const owner = "docs/owner-decisions.md";
   const old = "Physical attempts count.";
@@ -1626,9 +1659,11 @@ function decisionControls() {
     issue: "https://github.com/oscharko-dev/Keiko/issues/4905#issuecomment-7886664348",
     superseded: old,
   };
-  function run(item, wording = revised) {
+  function run(item, wording = revised, under = SLOW_WAIT) {
     const read = (file) =>
-      file === owner ? "\n".repeat(495) + wording + "\n".repeat(25) : installed(file);
+      file === owner
+        ? "\n".repeat(494) + under + "\n" + wording + "\n".repeat(25)
+        : installed(file);
     return reviewContracts(DOCUMENT, [item], read).problems;
   }
   const workbench = {
@@ -1645,6 +1680,7 @@ function decisionControls() {
     ["confirmed decision", run(row)],
     ["missing decision", run({ ...row, decision: undefined })],
     ["changed decision", run(row, old)],
+    ["decision under another heading", run(row, revised, "## Another decision")],
     ["unverified decision", run({ ...row, decision: { ...row.decision, issue: "unconfirmed" } })],
     ["invented waiver", run({ ...row, id: "another-promise" })],
     ["waived evidence", run({ ...row, cases: [] })],

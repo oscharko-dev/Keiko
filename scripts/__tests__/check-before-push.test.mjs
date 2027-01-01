@@ -40,6 +40,7 @@ import {
   dataFlowUnchecked,
   lintHeadroomGate,
   shellRuleGate,
+  designReferenceGate,
   sonarGate,
 } from "../lib/push-gates.mjs";
 import { coverageGate, dropCoverageReports } from "../lib/push-coverage.mjs";
@@ -94,6 +95,7 @@ vi.mock("../lib/push-gates.mjs", () => ({
   sonarGate: vi.fn(() => undefined),
   lintHeadroomGate: vi.fn(() => undefined),
   shellRuleGate: vi.fn(() => undefined),
+  designReferenceGate: vi.fn(() => undefined),
   dataFlowUnchecked: vi.fn(() => undefined),
 }));
 
@@ -591,6 +593,16 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   function commitSigned() {
     commitWith(SIGNATURE, git("write-tree"));
   }
+
+  it("hands the design-system gate the files the branch deletes, too", async () => {
+    checkout();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    git("rm", "--quiet", "generated.txt");
+    commitSigned();
+    await main([], root);
+    const { paths } = designReferenceGate.mock.calls.at(-1)[0];
+    expect(paths).toContain("generated.txt");
+  }, 60_000);
 
   it("refuses a branch that holds an unsigned commit, also below signed ones", async () => {
     checkout();
@@ -1114,6 +1126,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     ["SonarSource's analyzer on every changed file", sonarGate, "css:S4666 on an old line"],
     ["the repository lint below 95 % of its memory budget", lintHeadroomGate, "above 95 %"],
     ["shell rules SonarCloud applies", shellRuleGate, "shelldre:S7688 a.sh:2"],
+    ["the design-system reference tests", designReferenceGate, "--chip-cover is missing"],
   ])(
     "is red when %s is, and not green when it cannot run",
     async (name, gate, output) => {

@@ -337,7 +337,10 @@ is hidden, an unset variable switches memory off on every path, even for a perso
 before, and stored memory stays untouched. Set to `on`, which is how labs and fixtures offer memory,
 the person's **Allow memory** switch and the Chat's own setting still apply. **Allow memory** is off until it is switched on, and since 1.5.18 the
 interface offers no way to switch it on: while memory is off, the rail button, the Chat controls and
-the MemoriaViva command are not shown. Someone whose memory is on keeps them and can switch it off.
+the MemoriaViva command are not shown. Since 1.5.19 they are not shown where memory is on either
+(owner decision 2026-12-18, #4846), so the interface has no window or control that lists, edits or
+deletes stored memory until MemoriaViva is offered again; a clear "Vergiss das" / "forget" in Chat
+still removes it.
 `PUT /api/memory/enablement` with an authorized app session still sets either state. So a new or
 updated installation without a stored decision runs Chat, Coding Workbench and every other surface
 without memory (owner decision 2026-12-17). Learning that still waits when such an installation

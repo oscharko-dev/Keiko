@@ -299,4 +299,10 @@ describe("Coding Workbench disclosure marks", () => {
     expect(source).toContain("= Icons.chevron;");
     expect(source).toContain("<Chevron size={14} />");
   });
+
+  it("shows which question is still unanswered with the warning edge of an invalid field", () => {
+    const edge = cssBlock('.questionFieldset[aria-invalid="true"]');
+    expect(edge).toContain("outline: 1px solid");
+    expect(edge).toContain("var(--feedback-warning)");
+  });
 });

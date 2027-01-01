@@ -172,6 +172,7 @@ export type JiraChatTurnReviewPorts = Required<
     | "transitionPreview"
     | "fieldNamesPreview"
     | "draftItemRefs"
+    | "createsAnyway"
     | "holdDraft"
   >
 > &
@@ -279,6 +280,37 @@ function heldOf(
     : { id: draft.id, digest: draft.digest, itemCount: draft.items.length };
 }
 
+/** A `jira.create` or draft item that names equally titled issues to be created beside. */
+function createsAnyway(
+  options: JiraChatTurnOptions,
+  access: JiraChatTurnReviewAccess,
+  action: ReviewAction,
+): boolean | undefined {
+  // Read without the approval digest: naming issues to create beside only ever asks for more consent.
+  const args = access.writeExchange(action.actionId)?.call.arguments;
+  if (args === undefined) return undefined;
+  const draft = chatDraftArguments(options.deps.connectorDraftStore, options.message.chatId, args);
+  if (!draft.ok) return undefined;
+  if (draft.arguments.distinctFrom !== undefined) return true;
+  return (
+    parseJiraDraft(draft.arguments)?.items.some((item) => item.distinctFrom !== undefined) === true
+  );
+}
+
+// The arguments of an action never change, and a staged draft is bound to them by its digest, so
+// one reading answers every request of the run. Arguments that cannot be read yet are asked again.
+function createsAnywayOnce(
+  options: JiraChatTurnOptions,
+  access: JiraChatTurnReviewAccess,
+): (action: ReviewAction) => boolean {
+  const answers = new Map<string, boolean>();
+  return (action): boolean => {
+    const answer = answers.get(action.actionId) ?? createsAnyway(options, access, action);
+    if (answer !== undefined) answers.set(action.actionId, answer);
+    return answer === true;
+  };
+}
+
 /** The same Jira review owners serve a Jira-only turn and a turn with other connected sources. */
 export function createJiraChatTurnReviewPorts(
   options: JiraChatTurnOptions,
@@ -297,6 +329,7 @@ export function createJiraChatTurnReviewPorts(
     transitionPreview: (action) => reviewedTransitionOf(options, access, action),
     fieldNamesPreview: (action) => reviewedFieldNamesOf(options, access, action),
     holdDraft: (action, context) => holdOpenDraft(options, access, action, context),
+    createsAnyway: createsAnywayOnce(options, access),
     draftItemRefs: (action): readonly string[] | undefined => {
       const args = proposedWriteArguments(access, action);
       if (args === undefined || !access.reviewableWrite(action)) return undefined;
@@ -531,7 +564,11 @@ export function jiraSourcePreparationForTurn(
 type JiraTurnBind = ChatToolTurnOptions<JiraChatCatalogContext>["bind"];
 type JiraConsentPorts = Pick<
   JiraChatAdmissionOptions,
-  "requestReadConsent" | "requestWriteConsent" | "reviewableWrite" | "draftItemRefs"
+  | "requestReadConsent"
+  | "requestWriteConsent"
+  | "reviewableWrite"
+  | "draftItemRefs"
+  | "createsAnyway"
 >;
 
 function jiraCatalogBinder(

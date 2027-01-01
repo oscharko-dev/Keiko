@@ -252,3 +252,24 @@ describe("CapsuleSetComposeDialog — responsive layout (AUDIT-E1821-004)", () =
     expect(dialog).not.toHaveStyle({ width: "480px" });
   });
 });
+
+describe("CapsuleSetComposeDialog — an interrupted member", () => {
+  it("names it interrupted on an amber badge", () => {
+    const cutOff: CapsuleListEntry = {
+      ...capsule("cap-cut", "Cut off"),
+      lifecycleState: "error",
+      latestRun: {
+        status: "failed",
+        startedAt: 1,
+        totalDocuments: 1,
+        processedDocuments: 0,
+        failedDocuments: 0,
+        skippedDocuments: 0,
+        lastErrorCode: "INDEXING_INTERRUPTED",
+        resumableDocuments: 0,
+      },
+    };
+    render(<CapsuleSetComposeDialog {...defaultProps({ capsules: [cutOff] })} />);
+    expect(screen.getByText("Interrupted")).toHaveAttribute("data-state", "stale");
+  });
+});

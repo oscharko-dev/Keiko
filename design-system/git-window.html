@@ -2000,6 +2000,60 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
         </details>
       </section>
 
+      <section class="sec" id="initialize">
+        <h2>A folder that is not a repository</h2>
+        <p>
+          An ordinary folder isn't an error. The changes list says so and offers one button. Keiko
+          asks once, names the folder and creates nothing before the answer. While it works, the
+          button reads "Initializing…" ("Wird angelegt…"). A failure stands in the question: "The
+          repository could not be initialized." ("Das Repository konnte nicht angelegt werden."),
+          with its reason. If the question is closed and asked again before the first answer, a
+          neutral line says when that attempt did not complete.
+        </p>
+        <div class="gw-ask-pair">
+          <div class="gw-ask" lang="en">
+            <p>This folder is not a Git repository.</p>
+            <div><button class="c-btn">Initialize Git repository</button></div>
+          </div>
+          <div class="gw-ask" lang="de">
+            <p>Dieser Ordner ist kein Git-Repository.</p>
+            <div><button class="c-btn">Git-Repository anlegen</button></div>
+          </div>
+          <section
+            class="gw-ask"
+            lang="en"
+            aria-label="Initialize this folder as a Git repository?"
+          >
+            <h3>Initialize this folder as a Git repository?</h3>
+            <p>
+              Keiko creates a local Git repository with the branch main in this folder. Your files
+              stay unchanged and nothing is committed or uploaded.
+            </p>
+            <p>/home/me/projects/notes</p>
+            <div class="gw-ask-f">
+              <button class="c-btn">Cancel</button
+              ><button class="c-btn c-btn--primary">Initialize Git repository</button>
+            </div>
+          </section>
+          <section
+            class="gw-ask"
+            lang="de"
+            aria-label="In diesem Ordner ein Git-Repository anlegen?"
+          >
+            <h3>In diesem Ordner ein Git-Repository anlegen?</h3>
+            <p>
+              Keiko legt in diesem Ordner ein lokales Git-Repository mit dem Branch main an. Deine
+              Dateien bleiben unverändert, und es wird nichts committet oder hochgeladen.
+            </p>
+            <p>/home/me/projects/notes</p>
+            <div class="gw-ask-f">
+              <button class="c-btn">Abbrechen</button
+              ><button class="c-btn c-btn--primary">Git-Repository anlegen</button>
+            </div>
+          </section>
+        </div>
+      </section>
+
       <section class="sec" id="reads">
         <h2>A read that failed</h2>
         <p>
@@ -2074,6 +2128,53 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           <p class="gw-flow-reason">
             This repository has no server yet. Add a Git remote named origin, then try again.
           </p>
+        </div>
+        <h3 id="initialize-folder">An ordinary folder</h3>
+        <p>
+          The Changes tab says that the folder is not a Git repository and offers one action.
+          Nothing is created before the person confirms.
+        </p>
+        <div class="gw-ask-pair">
+          <section class="gw-ask" lang="en" aria-label="This folder is not a Git repository.">
+            <p>This folder is not a Git repository.</p>
+            <div><button class="c-btn">Initialize Git repository</button></div>
+          </section>
+          <section
+            class="gw-ask"
+            lang="en"
+            aria-label="Initialize this folder as a Git repository?"
+          >
+            <h3>Initialize this folder as a Git repository?</h3>
+            <p>
+              Keiko creates a local Git repository with the branch main in this folder. Your files
+              stay unchanged and nothing is committed or uploaded.
+            </p>
+            <p>/Users/sam/Projects/notes</p>
+            <div class="gw-ask-f">
+              <button class="c-btn">Cancel</button
+              ><button class="c-btn c-btn--primary">Initialize Git repository</button>
+            </div>
+          </section>
+          <section class="gw-ask" lang="de" aria-label="Dieser Ordner ist kein Git-Repository.">
+            <p>Dieser Ordner ist kein Git-Repository.</p>
+            <div><button class="c-btn">Git-Repository anlegen</button></div>
+          </section>
+          <section
+            class="gw-ask"
+            lang="de"
+            aria-label="In diesem Ordner ein Git-Repository anlegen?"
+          >
+            <h3>In diesem Ordner ein Git-Repository anlegen?</h3>
+            <p>
+              Keiko legt in diesem Ordner ein lokales Git-Repository mit dem Branch main an. Deine
+              Dateien bleiben unverändert, und es wird nichts committet oder hochgeladen.
+            </p>
+            <p>/Users/sam/Projects/notes</p>
+            <div class="gw-ask-f">
+              <button class="c-btn">Abbrechen</button
+              ><button class="c-btn c-btn--primary">Git-Repository anlegen</button>
+            </div>
+          </section>
         </div>
         <p>
           Push, Publish upstream and Create pull request ask once before anything leaves the
@@ -2167,7 +2268,9 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <li>Keep focus on the split diff</li>
                 <li>Cover empty files in the diff test</li>
               </ol>
+              <p>Counted from the last fetch.</p>
             </details>
+            <p>Counted from the last fetch.</p>
             <p>2 uncommitted changes stay on this computer.</p>
             <div class="gw-ask-f">
               <button class="c-btn">Cancel</button
@@ -2192,7 +2295,9 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <li>Keep focus on the split diff</li>
                 <li>Cover empty files in the diff test</li>
               </ol>
+              <p>Gezählt nach dem Stand des letzten Abrufens.</p>
             </details>
+            <p>Gezählt nach dem Stand des letzten Abrufens.</p>
             <p>2 nicht committete Änderungen bleiben auf diesem Computer.</p>
             <div class="gw-ask-f">
               <button class="c-btn">Abbrechen</button
@@ -2728,6 +2833,14 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <td>Try again</td>
               </tr>
               <tr>
+                <td>Warning</td>
+                <td>
+                  <b>Keiko couldn't verify the branch</b><br />The pull request was not changed.
+                  Check repository access in Knowledge Pods, then try again.
+                </td>
+                <td>Try again</td>
+              </tr>
+              <tr>
                 <td>Success</td>
                 <td><b>Pull request #7 updated</b><br />Your changes are on the server.</td>
                 <td>—</td>
@@ -2856,6 +2969,31 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                   zeigt das Git-Fenster den nächsten Schritt.
                 </td>
                 <td>Abrufen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Keiko konnte den Branch nicht prüfen</b><br />Es wurde kein Pull Request
+                  erstellt. Prüfe den Repository-Zugriff in den Knowledge Pods und versuche es
+                  erneut.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
+                <td>Fehler</td>
+                <td>
+                  <b>Keiko konnte den Pull Request nicht senden</b><br />Die Anfrage ist auf diesem
+                  Computer geblieben.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Pull Request Nr. 7 konnte nicht geprüft werden</b><br />Öffne ihn auf dem
+                  Server und prüfe seine Commits, bevor du fortfährst.
+                </td>
+                <td>—</td>
               </tr>
               <tr>
                 <td>Warnung</td>
@@ -3015,6 +3153,15 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <td>Erneut versuchen</td>
               </tr>
               <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Keiko konnte den Branch nicht prüfen</b><br />Der Pull Request wurde nicht
+                  geändert. Prüfe den Repository-Zugriff in den Knowledge Pods und versuche es
+                  erneut.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
                 <td>Erfolg</td>
                 <td>
                   <b>Pull Request #7 aktualisiert</b><br />Deine Änderungen sind auf dem Server.
@@ -3024,26 +3171,6 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             </tbody>
           </table>
         </div>
-        <p>
-          After a failed branch read during an update: The pull request was not changed. Check
-          repository access in Knowledge Pods, then try again.
-        </p>
-        <p>Pull request #7 couldn't be verified.</p>
-        <p lang="de">
-          Keiko konnte den Branch nicht prüfen. Es wurde kein Pull Request erstellt. Prüfe den
-          Repository-Zugriff in den Knowledge Pods und versuche es erneut.
-        </p>
-        <p lang="de">
-          Der Pull Request wurde nicht geändert. Prüfe den Repository-Zugriff in den Knowledge Pods
-          und versuche es erneut.
-        </p>
-        <p lang="de">
-          Keiko konnte den Pull Request nicht senden. Die Anfrage ist auf diesem Computer geblieben.
-        </p>
-        <p lang="de">
-          Pull Request Nr. 7 konnte nicht geprüft werden. Öffne ihn auf dem Server und prüfe seine
-          Commits, bevor du fortfährst.
-        </p>
       </section>
 
       <section class="sec" id="pull-request">

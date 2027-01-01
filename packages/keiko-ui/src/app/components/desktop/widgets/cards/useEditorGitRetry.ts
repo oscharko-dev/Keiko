@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isGitReadTimeout } from "@/lib/http";
+import { isFailedGitRead, isGitReadTimeout } from "@/lib/http";
 import {
   beginGitReadRetry,
   settleGitReadRetry,
@@ -28,7 +28,11 @@ interface EditorGitRetry {
   /** Present while a read waits for its Retry and while that Retry runs. */
   readonly retry: (() => void) | undefined;
   readonly busy: boolean;
+  /** What the newest unsuccessful read met: the deadline, or a failure of its own. */
+  readonly cause: GitReadRetryCause;
 }
+
+type GitReadRetryCause = "timed-out" | "failed";
 
 async function readRetriedGit<T>(
   report: GitReadRetryReport,
@@ -54,7 +58,12 @@ async function readRetriedGit<T>(
   }
 }
 
-type PendingRetries = ReadonlyMap<EditorGitReadOperation, () => void>;
+interface PendingRetry {
+  readonly repeat: () => void;
+  readonly cause: GitReadRetryCause;
+}
+
+type PendingRetries = ReadonlyMap<EditorGitReadOperation, PendingRetry>;
 type RunningRetries = ReadonlySet<EditorGitReadOperation>;
 
 const NO_RETRIES: PendingRetries = new Map();
@@ -72,10 +81,10 @@ function runningStatusOf(current: RunningRetries): RunningRetries {
 function settlePending(
   current: PendingRetries,
   operation: EditorGitReadOperation,
-  repeat?: () => void,
+  waiting?: PendingRetry,
 ): PendingRetries {
   if (!current.has(operation)) return current;
-  if (repeat !== undefined) return new Map(current).set(operation, repeat);
+  if (waiting !== undefined) return new Map(current).set(operation, waiting);
   return new Map([...current].filter(([candidate]) => candidate !== operation));
 }
 
@@ -87,11 +96,12 @@ function withoutOperation(
   return new Set([...current].filter((candidate) => candidate !== operation));
 }
 
-function gutterUnavailable(
-  operation: EditorGitReadOperation,
-  result: GitReadAnswer | null,
-): boolean {
-  return operation === "diff-read" && result?.available !== true;
+// "Not a repository" is an answer. A read that could not be made is none, so its notice stays. The
+// gutter and blame reads name no reason, so theirs counts as not made; the status read names the
+// folder that stopped being a repository.
+function readFailed(result: GitReadAnswer | null): boolean {
+  if (result === null) return true;
+  return !result.available && (result.reason === undefined || isFailedGitRead(result.reason));
 }
 
 interface EditorGitDeadlines {
@@ -104,8 +114,8 @@ interface EditorGitDeadlines {
   readonly start: (operations: RunningRetries) => void;
 }
 
-// The newest read owns the notice and its focus. A gutter refresh can return an unavailable
-// placeholder, so only a successful read or dismissal clears its deadline.
+// The newest read owns the notice and its focus. Only an answer or dismissal clears it: a repeated
+// read that fails for another reason keeps Retry and names that reason (FU-1226-03.3).
 function useEditorGitDeadlines(
   root: string | undefined,
   file: string | undefined,
@@ -133,9 +143,9 @@ function useEditorGitDeadlines(
       const canRetry = (): boolean => signal !== undefined && isCurrent?.() !== false;
       const turn = Symbol(operation);
       newest.current.set(operation, turn);
-      const finish = (repeat?: () => void): void => {
+      const finish = (waiting?: PendingRetry): void => {
         if (newest.current.get(operation) !== turn) return;
-        setPending((current) => settlePending(current, operation, repeat));
+        setPending((current) => settlePending(current, operation, waiting));
         setRunning((current) => withoutOperation(current, operation));
       };
       // A replacement read starts in the same task as the abort and then owns the notice.
@@ -144,12 +154,12 @@ function useEditorGitDeadlines(
       else signal?.addEventListener("abort", retire, { once: true });
       return (result, error): void => {
         if (signal?.aborted === true || newest.current.get(operation) !== turn) return;
-        const eligible = retry !== undefined && canRetry();
-        const keep = eligible && gutterUnavailable(operation, result);
-        finish(keep ? retry : undefined);
-        if (eligible && isGitReadTimeout(result ?? error)) {
-          setPending((current) => new Map(current).set(operation, retry));
-        }
+        const repeat = canRetry() ? retry : undefined;
+        if (repeat === undefined) finish();
+        else if (isGitReadTimeout(result ?? error)) {
+          finish();
+          setPending((current) => new Map(current).set(operation, { repeat, cause: "timed-out" }));
+        } else finish(readFailed(result) ? { repeat, cause: "failed" } : undefined);
       };
     },
     [],
@@ -200,8 +210,14 @@ export function useEditorGitRetry(
       reports.current.get(operation)?.superseded();
       reports.current.set(operation, beginGitReadRetry(operation));
     }
-    for (const run of new Set(pending.values())) run();
+    for (const run of new Set([...pending.values()].map(({ repeat }) => repeat))) run();
   };
   const busy = running.size > 0;
-  return { read, retry: busy || pending.size > 0 ? retry : undefined, busy };
+  const failed = [...pending.values()].some(({ cause }) => cause === "failed");
+  return {
+    read,
+    retry: busy || pending.size > 0 ? retry : undefined,
+    busy,
+    cause: failed ? "failed" : "timed-out",
+  };
 }

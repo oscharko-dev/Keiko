@@ -1205,6 +1205,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.draft.showLess": "Show less",
   "chat.jira.draft.empty": "(empty)",
   "chat.jira.draft.cleared": "Cleared",
+  "chat.jira.draft.distinctFrom": "Created anyway as separate work beside {issues} (same title).",
   "chat.jira.draft.requirements": "Requirements: {ids}",
   "chat.jira.draft.requirementsMissing":
     "No requirement references: approval creates this issue without a source trace.",
@@ -2393,6 +2394,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.fact.assigneeCleared": "Cleared (unassigned)",
   "chat.jira.fact.file": "File",
   "chat.jira.fact.fileName": "File name",
+  "chat.jira.fact.distinctFrom": "Created anyway beside (same title)",
   "chat.jira.fact.requirements": "Requirements",
   "chat.jira.fact.links": "Links",
   "chat.jira.fact.updates": "Changes",
@@ -3654,6 +3656,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.draft.loadFailedUnsaved":
     "The saved draft could not be loaded. Your changes have not been saved. Keep this window open and retry.",
   "chat.draft.failed": "This draft could not be saved. Keep this window open and retry.",
+  "chat.draft.diskFull":
+    "The disk of this computer is full. Keep this window open, free some space and retry.",
   "chat.draft.awaitsBrowser": "Your draft stays in this window.",
   "jiraWait.openPods": "Open Knowledge Pods",
   "browserApproval.connectToSend": "Connect the browser to send",
@@ -3927,6 +3931,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "editor.outline.kind.typeParameter": "type parameter",
   "editor.notice.renameUnavailable": "Rename is unavailable for this file.",
   "editor.notice.renamePlaceCursor": "Place the cursor on a symbol to rename.",
+  "editor.notice.noAnswer": "Keiko did not answer. Try again.",
+  "editor.notice.actionFailed": "The action was not completed. Try again.",
   "editor.notice.renameFailed": "Rename failed.",
   "editor.notice.formatUnavailable": "Formatting is unavailable for this file.",
   "editor.notice.saveNoFile": "No file open to save.",
@@ -4442,7 +4448,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.history.loadMore": "Load more commits",
   "gitClientWindow.history.loadingMore": "Loading more commits…",
   "gitClientWindow.history.retryLoadMore": "Retry loading commits",
-  "gitClientWindow.history.end": "End of history. {count} commits loaded.",
+  "gitClientWindow.history.end": "End of history. Commits loaded: {count}.",
   "gitClientWindow.history.limitReached":
     "Reached the bounded history limit. Earlier commits are not available here.",
   "gitClientWindow.history.paginationStatusAria": "History pagination status",
@@ -4570,6 +4576,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "scope.missing.failed": "The file could not be added to the scope.",
   "chat.earlier.show": "Show earlier messages",
   "chat.earlier.loading": "Loading earlier messages…",
+  "chat.earlier.loaded": "Earlier messages loaded.",
   "chat.history.purge": "Delete permanently",
   "chat.history.renameEmptyTitle": "Title cannot be empty.",
   "chat.history.renameFailed": "Rename failed.",
@@ -5791,6 +5798,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.repository.removeReference": "Remove repository reference {path}",
   "chat.questionMap.label": "Conversation questions",
   "chat.questionMap.jump": "{preview} {time}: Jump to question {index}",
+  "chat.questionMap.jumpUnnumbered": "{preview} {time}: Jump to this question",
   "chat.answer.expand": "Expand answer",
   "chat.answer.collapse": "Collapse answer",
   "chat.messageLabel": "Chat message",
@@ -5852,9 +5860,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.noModelActivated":
     "No model is ready yet. Open Settings > Models and activate a model, then you can chat.",
   "chat.setupHint.choose-model.title": "Set up a model to start chatting",
-  "chat.setupHint.choose-model.body":
+  "chat.setupHint.choose-model.body": "Keiko needs a model from your gateway before you can chat.",
+  "chat.setupHint.choose-model.bodyWithPath":
     "Keiko needs a model from your gateway before you can chat. Add one in Settings > Models.",
   "chat.setupHint.activate-model.title": "Activate a model to start chatting",
+  "chat.setupHint.activate-model.body": "Your models are set up. Activate one, then you can chat.",
   "chat.setupHint.action.choose-model": "Set up a model",
   "chat.setupHint.action.activate-model": "Activate a model",
   "chat.loadingGateway": "Connecting to your gateway...",
@@ -5913,6 +5923,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.grounding.withState": "{label} ({state})",
   "chat.grounding.state.draft": "not processed",
   "chat.grounding.state.indexing": "processing",
+  "chat.grounding.state.interrupted": "interrupted",
+  "chat.grounding.state.paused": "paused",
   "chat.grounding.state.stale": "needs processing",
   "chat.grounding.state.deleting": "deleting",
   "chat.grounding.state.error": "failed",
@@ -7792,6 +7804,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Reloading from disk replaces this buffer with the saved file and discards your unsaved editor changes{location}.",
   "editor.ui.inFile": "in {file}",
   "editor.ui.unsavedTitle": "Unsaved editor changes",
+  "editor.ui.closeSaveFailed": "The file could not be saved, so it stays open.",
   "editor.ui.unsavedHint": "Choose how to handle these files before continuing.",
   "editor.ui.saving": "Saving...",
   "editor.ui.save": "Save",

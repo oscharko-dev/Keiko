@@ -156,6 +156,20 @@ describe("resolvePythonIndexes", () => {
   });
 });
 
+describe("resolvePythonIndexes index owner (#4885)", () => {
+  const pip = "[global]\nindex-url = https://pip.corp.example/simple/\n";
+  const uv = 'index-url = "https://uv.corp.example/simple/"\n';
+  it.each([
+    [[pip], [], "pip"],
+    [[], [uv], "uv"],
+    [[pip], [uv], "pip-and-uv"],
+    [[], [], undefined],
+  ] as const)("names whose configuration holds the index (%#)", (pipFiles, uvFiles, owner) => {
+    const resolved = resolvePythonIndexes({ pip: pipFiles, uv: uvFiles }, {});
+    expect(resolved.configuredBy).toBe(owner);
+  });
+});
+
 describe("resolvePythonIndexes user info decoding (#4877)", () => {
   it("decodes percent-encoded user info and refuses an encoding that is not UTF-8", () => {
     const encoded = resolvePythonIndexes(

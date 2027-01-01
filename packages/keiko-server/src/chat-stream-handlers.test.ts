@@ -5573,6 +5573,48 @@ describe("desktop chat SSE streaming handler", () => {
     expect(JSON.stringify(persisted)).not.toContain("The model returned an empty response.");
   });
 
+  it.each(["after some text", "before any text"])(
+    "names a full disk %s, also when the turn cannot be settled either",
+    async (moment) => {
+      const chatId = seedChat();
+      const full = (): never => {
+        throw Object.assign(new Error("database or disk is full"), { errcode: 13 });
+      };
+      const model: ModelPort = {
+        call: () => Promise.resolve(normalizedResponse("x")),
+        async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+          if (moment === "after some text")
+            yield { type: "delta", token: "A visible answer begins.\n\nHeldTail" };
+          await Promise.resolve();
+          full();
+        },
+      };
+      const retain = vi.spyOn(store, "retainInterruptedChatAnswer").mockImplementation(full);
+      const fail = vi.spyOn(store, "failChatTurn").mockImplementation(full);
+      const records: { source: string }[] = [];
+      const res = captureRes();
+      const body = {
+        chatId,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        content: "hello",
+        clientTurnId: "turn-full-disk-0001",
+      };
+      await handleSendDesktopChatStream(
+        routeContext(makeReq(body), res.res),
+        deps(model, { diagnostics: { record: (record) => records.push(record) } }),
+      );
+      expect(retain).toHaveBeenCalledTimes(moment === "after some text" ? 1 : 0);
+      expect(fail).toHaveBeenCalled();
+      expect(records.map((record) => record.source)).toContain("chat.stream.settle");
+      const error = parseSse(res.writes).find((record) => record.event === "error");
+      expect(error?.data).toMatchObject({
+        code: "STORAGE_FULL",
+        message: "The disk of this computer is full. Free some space, then try again.",
+      });
+    },
+  );
+
   it("RB-6: an unexpected mid-stream throw emits INTERNAL with body-free diagnostics", async () => {
     // GEN-OBS-DIAGNOSTICS-602 + STATUS-403: before RB-6 an unexpected (non-gateway) mid-stream throw
     // was silently relabelled GATEWAY_ERROR — falsely blaming the provider — and the cause was

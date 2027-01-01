@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { BenchError } from "./bench-error.mjs";
 import { launchNode, OWNED_EXIT_WAIT_MS } from "./owned-node.mjs";
 import { assertLabel } from "./sandbox.mjs";
+import { EXACT_VERSION } from "./version.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const PREPARE_ARTIFACT_SCRIPT = join(
@@ -27,7 +28,6 @@ const PREPARE_ARTIFACT_SCRIPT = join(
   "release-lab",
   "prepare-artifact.mjs",
 );
-const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const PREPARE_TIMEOUT_MS = 1_800_000;
 const INSTALL_OUTPUT_BYTES = 1024 * 1024; // The former spawnSync default for each stream.
 const SOURCES = new Set(["npm", "tarball", "checkout"]);
@@ -55,7 +55,7 @@ export function parseTarget(value) {
   if (typeof value !== "string" || value === "")
     throw new BenchError("usage", "a version is empty");
   if (value === "checkout") return { from: "checkout", source: undefined, label: "checkout" };
-  if (VERSION_PATTERN.test(value)) {
+  if (EXACT_VERSION.test(value)) {
     // The version names its sandboxes too: a tag a sandbox label cannot carry is refused up front,
     // before a long install.
     try {
@@ -98,7 +98,7 @@ export function validateArtifactRecord(record, expected, exists = existsSync) {
     bin: stringField(record, "bin"),
     installDir: stringField(record, "installDir"),
   };
-  if (!VERSION_PATTERN.test(artifact.productVersion)) {
+  if (!EXACT_VERSION.test(artifact.productVersion)) {
     throw new BenchError("artifact-record", "the artifact record has no exact product version");
   }
   if (expected.from === "npm" && artifact.productVersion !== expected.source) {

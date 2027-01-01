@@ -60,9 +60,14 @@ it.each([{ labels: [] }, { labels: ["user-label"] }])(
   },
 );
 
-it("allows differently described work with no identity markers", async () => {
-  const result = await recover(reviewedItem(), [{ labels: [], description: "Independent work" }]);
-  expect(result).toEqual({ kind: "absent" });
+it("asks about equally titled work nobody marked, and creates it once the person says so", async () => {
+  const unmarked = [{ labels: [], description: "Independent work" }];
+  expect(await recover(reviewedItem(), unmarked)).toMatchObject({
+    kind: "refused",
+    attempt: { reason: "conflict" },
+  });
+  const distinct = await recover({ ...reviewedItem(), distinctFrom: ["SYN-1"] }, unmarked);
+  expect(distinct).toEqual({ kind: "absent" });
 });
 
 it("refuses an over-budget revision set even if its first position matches", async () => {

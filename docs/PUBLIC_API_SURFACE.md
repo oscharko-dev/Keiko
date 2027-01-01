@@ -119,6 +119,9 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
+- 1.16.0: CLI entrypoints are unchanged. The root runtime exports add `isEgressOnlyConfigFile` from
+  the model gateway, which tells whether a configuration file only carries valid proxy and
+  certificate settings.
 - 1.14.0: The root exports and CLI entrypoints are unchanged. Stable releases can first appear on
   npm `next` with an exact version. The updater continues to follow npm `latest` and GitHub Latest.
   The catalog's `publicationChannel` records the initial release decision. Its `distTag` continues
@@ -132,8 +135,10 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
   session close operation keeps its own lifetime.
 - 1.8.1: CLI entrypoints and root exports are unchanged. `@oscharko-dev/keiko-contracts` adds
   `verificationOverallStatus`, and a verified-commit result adds the reason `earlier-check-failed`
-  with the field `failedChecks`. A verification report with a skipped step, and no failed or cancelled
-  step or dependency, now has the verdict `skipped`, and the report guard rejects it labelled `passed`.
+  with the field `failedChecks`. A verification report with a skipped step now has the verdict `skipped`,
+  and the report guard rejects it labelled `passed`. A cancelled, failed, timed-out, resource-exceeded
+  or denied step, and a cancelled, refused, failed or timed-out dependency bootstrap, take precedence
+  over `skipped`.
 - 1.8.0: CLI entrypoints and root exports are unchanged. The server adds the authenticated route
   `/api/coding-workbench/protection-notice`, which remembers until the next start that a person
   closed the notice about a missing process guard (#4931). The task-workspace routes `/active`,

@@ -1314,6 +1314,34 @@ describe("top-level route-error catch (GEN-TEST-MISSING-008, RB-6)", () => {
     await new Promise<void>((res) => server.listen(port, UI_HOST, res));
   }
 
+  it("names a full disk instead of an unexpected error", async () => {
+    await closeServer();
+    server = createFixtureServer({
+      staticRoot,
+      csp: buildCspHeader([]),
+      port,
+      handlerDeps: {
+        ...throwingDeps(),
+        store: {
+          ...throwingDeps().store,
+          listProjects: (): never => {
+            throw Object.assign(new Error(SECRET_MARKER), {
+              code: "ERR_SQLITE_ERROR",
+              errcode: 13,
+            });
+          },
+        },
+      },
+    });
+    await new Promise<void>((res) => server.listen(port, UI_HOST, res));
+    const res = await rawRequest("/api/projects");
+    expect(res.status).toBe(507);
+    expect(JSON.parse(res.body.toString("utf8"))).toMatchObject({
+      error: { code: "STORAGE_FULL", message: expect.stringContaining("disk") as string },
+    });
+    expect(res.body.toString("utf8")).not.toContain(SECRET_MARKER);
+  });
+
   it("returns an opaque 500 carrying a correlation id, without leaking the thrown error", async () => {
     await startWithThrowingDeps();
 

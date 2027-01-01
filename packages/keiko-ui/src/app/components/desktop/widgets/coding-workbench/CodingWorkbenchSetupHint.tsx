@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
+import { fetchConfig } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
+import { correlationIdOf } from "@/lib/client-error-summary";
+import { bffRequestErrorKind } from "@/lib/http";
 import { modelSetupStep, type SetupCondition, type SetupStep } from "@/lib/setup-condition";
 import type { ModelActivation } from "@/lib/useModelActivation";
 import { SetupHint, type SetupHintAction } from "../../SetupHint";
@@ -92,6 +96,32 @@ function recordHint(windowKey: string | undefined, steps: string): void {
   if (steps !== "") reportClientDiagnostic(`[keiko] coding workbench setup hint: ${steps}`);
 }
 
+// A stored model record the server refused for its permissions explains why the model is no longer
+// activated. It explains nothing else: a removed model or a too small context keeps its own words.
+function useModelMemoryRefused(step: SetupStep | null): boolean {
+  const [refused, setRefused] = useState(false);
+  useEffect(() => {
+    let current = true;
+    if (step === null) return undefined;
+    fetchConfig().then(
+      (answer) => {
+        if (current) setRefused(answer.config?.modelMemoryRefused === true);
+      },
+      (error: unknown) => {
+        reportClientDiagnostic("[keiko] coding workbench setup hint: model record state unread", {
+          correlationId: correlationIdOf(error),
+          errorKind: bffRequestErrorKind(error),
+          errorEvidence: clientErrorEvidence(error),
+        });
+      },
+    );
+    return (): void => {
+      current = false;
+    };
+  }, [step]);
+  return step === "activate-model" && refused;
+}
+
 export function CodingWorkbenchSetupHint({
   windowKey,
   setup,
@@ -103,6 +133,7 @@ export function CodingWorkbenchSetupHint({
   const t = useCodingWorkbenchTranslate();
   const step = modelSetupStep(setup);
   const running = input.activation.state.status === "running";
+  const refused = useModelMemoryRefused(step);
   const steps = setup.kind === "setup-needed" ? setup.steps : [];
   const shownSteps = step === null || running ? "" : steps.join("+");
   useEffect(() => {
@@ -110,13 +141,18 @@ export function CodingWorkbenchSetupHint({
   }, [windowKey, shownSteps]);
   if (step === null || running) return null;
   const model = inPlaceModel(input, step);
+  const actions = hintActions(steps, input, t);
   return (
     <SetupHint
       mark="model"
       testId="coding-workbench-setup-hint"
-      title={t(`codingWorkbench.setupHint.${step}.title`)}
-      body={modelSetupBody(step, model, input.modelContextTooSmall, t)}
-      actions={hintActions(steps, input, t)}
+      title={t(`codingWorkbench.setupHint.${refused ? "memory-refused" : step}.title`)}
+      body={
+        refused
+          ? t("codingWorkbench.setupHint.memory-refused.body")
+          : modelSetupBody(step, model, input.modelContextTooSmall, actions, t)
+      }
+      actions={actions}
     />
   );
 }
@@ -125,6 +161,7 @@ function modelSetupBody(
   step: NonNullable<ReturnType<typeof modelSetupStep>>,
   model: string | null,
   contextTooSmall: boolean,
+  actions: readonly SetupHintAction[],
   t: CodingWorkbenchTranslate,
 ): string {
   if (model !== null) {
@@ -132,6 +169,11 @@ function modelSetupBody(
   }
   if (step === "choose-model" && contextTooSmall) {
     return t("codingWorkbench.source.unavailableReason.model-context-window-insufficient");
+  }
+  // Beside its action the sentence names only what is missing; without one it names the path.
+  const hasAction = actions.some((action) => action.step === step);
+  if (!hasAction && (step === "choose-model" || step === "activate-model")) {
+    return t(`codingWorkbench.setupHint.${step}.bodyWithPath`);
   }
   return t(`codingWorkbench.setupHint.${step}.body`);
 }

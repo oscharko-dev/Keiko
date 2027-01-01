@@ -41,7 +41,7 @@ import {
   type LocalKnowledgeMessageKey,
 } from "@/app/local-knowledge/local-knowledge-i18n";
 import { STATUS_LABEL_KEYS } from "@/app/local-knowledge/connector-graph-types";
-import { shownLifecycleState } from "@/app/local-knowledge/failure-cause";
+import { type RunNamedState, shownLifecycleState } from "@/app/local-knowledge/failure-cause";
 import { isLiveConnectorKind } from "@/app/local-knowledge/connector-drag";
 import { PodIcon } from "@/app/local-knowledge/pod-icon";
 import KeikoSelect from "../../KeikoSelect";
@@ -68,11 +68,23 @@ export interface ConnectorPickerWidgetProps {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+/** The option names the pod's lifecycle, except where a cut-off or paused run says more. */
+function optionState(
+  capsule: CapsuleListEntry,
+): CapsuleListEntry["lifecycleState"] | RunNamedState {
+  const shown = shownLifecycleState(capsule);
+  return shown === "interrupted" || shown === "paused" ? shown : capsule.lifecycleState;
+}
+
 function lifecycleLabel(
   t: LocalKnowledgeTranslate,
-  state: CapsuleListEntry["lifecycleState"],
+  state: CapsuleListEntry["lifecycleState"] | RunNamedState,
 ): string {
   switch (state) {
+    case "paused":
+      return t("localKnowledge.pod.state.paused");
+    case "interrupted":
+      return t("localKnowledge.pod.state.interrupted");
     case "ready":
       return t("localKnowledge.picker.state.ready");
     case "indexing":
@@ -319,12 +331,8 @@ const CONNECTOR_NODE_UNAVAILABLE = "unavailable";
 
 // The lifecycle states a connector node names; anything else reads as the unselected node.
 const CONNECTOR_NODE_STATE_KEYS: ReadonlyMap<string, LocalKnowledgeMessageKey> = new Map([
-  ["ready", STATUS_LABEL_KEYS.ready],
-  ["draft", STATUS_LABEL_KEYS.draft],
-  ["indexing", STATUS_LABEL_KEYS.indexing],
-  ["stale", STATUS_LABEL_KEYS.stale],
-  ["error", STATUS_LABEL_KEYS.error],
-  ["deleting", STATUS_LABEL_KEYS.deleting],
+  // Every state a pod is named with, so a new one is never read as an unselected node.
+  ...Object.entries(STATUS_LABEL_KEYS),
   [CONNECTOR_NODE_UNAVAILABLE, "localKnowledge.node.unavailable"],
 ]);
 
@@ -662,7 +670,7 @@ export function ConnectorPickerWidget({
                   label: lkT("localKnowledge.picker.sectionPods"),
                   options: capsules.map((cap) => ({
                     value: `capsule:${cap.id}`,
-                    label: `${cap.displayName} (${lifecycleLabel(lkT, cap.lifecycleState)})`,
+                    label: `${cap.displayName} (${lifecycleLabel(lkT, optionState(cap))})`,
                     ...pickerOptionGuidance(cap, lkT),
                   })),
                 },

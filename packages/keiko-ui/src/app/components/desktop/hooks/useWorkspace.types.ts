@@ -45,9 +45,16 @@ export interface ChatUnbindTarget {
   readonly projectPath: string | undefined;
 }
 
+/** Why the editor could not open a file; a surface with its own words translates this. */
+export type OpenEditorFileRefusal = "no-source" | "invalid-path" | "not-ready" | "window-limit";
+
 export type OpenEditorFileResult =
   | { readonly ok: true; readonly windowId: string }
-  | { readonly ok: false; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly message: string;
+      readonly reason?: OpenEditorFileRefusal | undefined;
+    };
 
 export interface WorkspaceLinkedGitChangeComparison {
   readonly connectionId: string;

@@ -208,8 +208,18 @@ export function CodingWorkbenchQuestionsSurface({
   const firstRequestId = firstRequest?.id;
   const firstPrompt = firstRequest?.questions[0]?.question;
   const composerId = useWorkbenchDomId()("coding-workbench-task-intent");
-  const answer = useFocusRestoringAction(result.answer, restoreFocusRef, composerId);
-  const reject = useFocusRestoringAction(result.reject, restoreFocusRef, composerId);
+  const answer = useFocusRestoringAction(
+    result.answer,
+    restoreFocusRef,
+    composerId,
+    announcedRequestRef,
+  );
+  const reject = useFocusRestoringAction(
+    result.reject,
+    restoreFocusRef,
+    composerId,
+    announcedRequestRef,
+  );
 
   useEffect(() => {
     const heading = headingRef.current;
@@ -282,20 +292,23 @@ export function CodingWorkbenchQuestionsSurface({
   );
 }
 
+/** Hands the focus back to the frame, unless the next question has taken over meanwhile. */
 function useFocusRestoringAction<T extends readonly unknown[]>(
-  action: (...args: T) => Promise<boolean>,
+  action: (id: string, ...rest: T) => Promise<boolean>,
   restoreFocusRef: RefObject<HTMLElement | null> | undefined,
   composerId: string,
-): (...args: T) => Promise<boolean> {
+  shownRequestRef: RefObject<string | undefined>,
+): (id: string, ...rest: T) => Promise<boolean> {
   return useCallback(
-    async (...args: T): Promise<boolean> => {
-      const accepted = await action(...args);
+    async (id: string, ...rest: T): Promise<boolean> => {
+      const accepted = await action(id, ...rest);
+      if (shownRequestRef.current !== id) return accepted;
       const target = restoreFocusRef?.current ?? null;
       if (accepted && target !== null && mayTakeFocus(target, composerId))
         target.focus({ preventScroll: true });
       return accepted;
     },
-    [action, restoreFocusRef, composerId],
+    [action, restoreFocusRef, composerId, shownRequestRef],
   );
 }
 
@@ -377,6 +390,37 @@ function directQuestion(
   return question?.multiple === true || question?.custom === true ? undefined : question;
 }
 
+/** Whether a field already stands in the dock, above the row that names what is missing. */
+function standsInView(field: HTMLElement): boolean {
+  const dock = field.closest('[data-decision="true"]');
+  const row = field.closest("form")?.querySelector('[role="alert"]')?.parentElement;
+  if (dock === null || row === null || row === undefined) return false;
+  const box = field.getBoundingClientRect();
+  return (
+    box.top >= dock.getBoundingClientRect().top && box.bottom <= row.getBoundingClientRect().top
+  );
+}
+
+/**
+ * Focuses the first question a sent form left open, once its message stands: the message makes the
+ * dock taller, and a focus before that would scroll the title away for a field that then fits.
+ */
+function useFocusFirstOpenQuestion(
+  form: RefObject<HTMLFormElement | null>,
+): (answers: readonly (readonly string[])[]) => void {
+  const [open, setOpen] = useState<{ readonly index: number }>();
+  useEffect(() => {
+    if (open === undefined) return;
+    const field = `[data-question-index="${String(open.index)}"] input`;
+    const input = form.current?.querySelector<HTMLElement>(field);
+    // The browser would scroll even a field in view, to keep the room the row may need below it.
+    input?.focus({ preventScroll: standsInView(input) });
+  }, [form, open]);
+  return useCallback((answers) => {
+    setOpen({ index: answers.findIndex((answer) => answer.length === 0) });
+  }, []);
+}
+
 function QuestionRequestForm({
   request,
   busy,
@@ -403,16 +447,20 @@ function QuestionRequestForm({
   const singleQuestion = request.questions.length === 1;
   const direct = directQuestion(request);
   const typing = useTypingOutlivesQuestion(draftTarget, latestCustomValues);
+  const focusFirstOpen = useFocusFirstOpenQuestion(form);
   const choose = (option: string): void => {
     if (!busy) void onAnswer(request.id, [[option]]);
   };
   const submit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault();
     setValidationVisible(!valid);
+    if (!valid) focusFirstOpen(answers);
     if (!valid || busy) return;
     typing.onSent();
     void onAnswer(request.id, answers);
   };
+  const messageId = `${headingId}-required`;
+  const incomplete = validationVisible && !valid;
   return (
     // The form scopes shortcuts to its native fields and buttons.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
@@ -436,6 +484,7 @@ function QuestionRequestForm({
             requestId={request.id}
             index={index}
             question={question}
+            openMessageId={incomplete && answers[index]?.length === 0 ? messageId : undefined}
             showPrompt={!singleQuestion}
             selected={selections[index] ?? []}
             customValue={customValues[index] ?? ""}
@@ -463,7 +512,11 @@ function QuestionRequestForm({
               title={translate("window.answerRetained")}
             />
           ) : null}
-          {validationVisible ? <p role="alert">{t("codingWorkbench.questions.required")}</p> : null}
+          {incomplete ? (
+            <p id={messageId} role="alert">
+              {t("codingWorkbench.questions.required")}
+            </p>
+          ) : null}
           {direct !== undefined ? null : (
             <button className={styles.button} type="submit" disabled={busy}>
               {t("codingWorkbench.questions.answer")}
@@ -487,6 +540,8 @@ interface QuestionFieldProps {
   readonly requestId: string;
   readonly index: number;
   readonly question: CodingWorkbenchRuntimeQuestion;
+  /** The message to link while this question of a sent form is still open. */
+  readonly openMessageId: string | undefined;
   readonly showPrompt: boolean;
   readonly selected: readonly string[];
   readonly customValue: string;
@@ -561,7 +616,12 @@ function QuestionField(props: QuestionFieldProps): ReactNode {
     }
   };
   return (
-    <fieldset className={styles.questionFieldset} data-question-index={props.index}>
+    <fieldset
+      className={styles.questionFieldset}
+      data-question-index={props.index}
+      aria-invalid={props.openMessageId === undefined ? undefined : true}
+      aria-describedby={props.openMessageId}
+    >
       <legend className={props.showPrompt ? undefined : "sr-only"}>{props.question.header}</legend>
       {props.showPrompt ? <p className={styles.questionPrompt}>{props.question.question}</p> : null}
       {props.question.multiple === true ? (

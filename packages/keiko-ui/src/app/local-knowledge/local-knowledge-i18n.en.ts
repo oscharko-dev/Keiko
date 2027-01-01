@@ -218,6 +218,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "The pod answers again once it has been processed again. File notes under Technical details say why a document could not be read.",
   "localKnowledge.detail.partial.needsProcessing.description.noModel":
     "The pod answers again once its search model is connected. File notes under Technical details say why a document could not be read.",
+  "localKnowledge.detail.partial.needsProcessing.description.interrupted":
+    "The pod answers once you continue processing and it is complete. File notes under Technical details say why a document could not be read.",
   "localKnowledge.detail.partial.needsProcessing.description.waiting":
     "The pod answers once processing is complete. File notes under Technical details say why a document could not be read.",
   "localKnowledge.disconnect.title": "Remove documents from pod",
@@ -451,6 +453,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.overview.listRegion": "All pods",
   "localKnowledge.pod.useInChat.processing":
     "Available once processing is done. Until then this pod answers no questions.",
+  "localKnowledge.pod.useInChat.interrupted":
+    "Available once you continue processing and it is complete. Until then this pod answers no questions.",
   "localKnowledge.pod.useInChat.notReady": "Available once the pod is ready.",
   "localKnowledge.detail.sources.kind.folder": "Folder",
   "localKnowledge.detail.sources.kind.files": "Files",

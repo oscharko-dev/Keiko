@@ -1928,6 +1928,22 @@ it.each([
   },
 );
 
+it("asks about a hand-written issue of the same title, and creates once the person said so", async () => {
+  const f = twinFixture([]);
+  const base = f.http.getMockImplementation();
+  if (base === undefined) throw new Error("Missing fixture");
+  f.http.mockImplementation((request) => {
+    const query = new URL(request.url).searchParams.get("jql") ?? "";
+    if (query === "" || query.includes("labels =")) return base(request);
+    const fields = { summary: TWIN_CREATE.fields.summary };
+    const issues = [{ key: "SYN-4", id: "10004", fields }];
+    return Promise.resolve(response({ startAt: 0, maxResults: 50, total: 1, issues }));
+  });
+  expect(await f.run(TWIN_CREATE)).toMatchObject({ ok: false, reason: "conflict" });
+  expect(f.http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(0);
+  expect(await f.run({ ...TWIN_CREATE, distinctFrom: ["SYN-4"] })).toMatchObject({ ok: true });
+});
+
 it("refuses a create after an unreadable initial identity response", async () => {
   const f = twinFixture([]);
   const base = f.http.getMockImplementation();

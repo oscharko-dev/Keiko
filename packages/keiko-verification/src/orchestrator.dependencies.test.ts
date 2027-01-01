@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+  realpathSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
@@ -174,6 +182,68 @@ describe("runVerification — dependency bootstrap integration (ADR-0043 D17)", 
     expect(report.dependencies?.state).toBe("installed");
     expect(report.results[0]?.status).toBe("passed");
     expect(report.overallStatus).toBe("passed");
+  });
+
+  // npm keeps one tree for all members at the workspace root, so an install aimed at the member's
+  // folder leaves no lockfile there to read back.
+  it.each([
+    { name: "a member installs at the workspace root", workspaces: ["packages/*"], at: "." },
+    {
+      name: "a folder no pattern names installs in itself",
+      workspaces: ["apps/*"],
+      at: "packages/ui",
+    },
+    {
+      name: "a folder a negated pattern takes out installs in itself",
+      workspaces: ["packages/*", "!packages/ui"],
+      at: "packages/ui",
+    },
+    {
+      name: "a negated pattern for another folder keeps the member at the workspace root",
+      workspaces: ["packages/*", "!packages/legacy"],
+      at: ".",
+    },
+    {
+      name: "a list Keiko cannot resolve leaves the install in the member's folder",
+      workspaces: ["packages/{ui,web}"],
+      at: "packages/ui",
+    },
+  ])("$name", async ({ workspaces, at }) => {
+    const workspace = makeDependencyWorkspace({});
+    const member = join(workspace.root, "packages", "ui");
+    mkdirSync(member, { recursive: true });
+    writeFileSync(
+      join(workspace.root, "package.json"),
+      JSON.stringify({ name: "demo", workspaces }),
+    );
+    const scripts = { test: "vitest run" };
+    writeFileSync(
+      join(member, "package.json"),
+      JSON.stringify({ name: "ui", scripts, dependencies: { "left-pad": "1.0.0" } }),
+    );
+    const plan = buildVerificationPlan(
+      workspace,
+      { scripts, mapping: classifyScripts(scripts) },
+      { only: ["test"] },
+    );
+    const spawn = sequencedSpawn([{ exitCode: 0 }, { exitCode: 0 }]);
+    const installedAt: (string | undefined)[] = [];
+    const npm: SpawnFn = (command, args, options) => {
+      if (args[0] === "install") {
+        installedAt.push(options.cwd);
+        writeInstalledTree(join(workspace.root, at));
+      }
+      return spawn.fn(command, args, options);
+    };
+    const report = await runVerification(
+      { ...plan, packageDir: "packages/ui" },
+      testDeps(workspace, npm, { dependencyBootstrap: "auto" }),
+    );
+    expect(installedAt.map((folder) => realpathSync(folder ?? ""))).toEqual([
+      realpathSync(join(workspace.root, at)),
+    ]);
+    expect(report.dependencies?.refusalReason).toBeUndefined();
+    expect(report.dependencies?.state).toBe("installed");
   });
 
   it.each([

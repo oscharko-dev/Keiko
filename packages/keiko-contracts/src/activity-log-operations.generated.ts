@@ -1800,6 +1800,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      identityConflictCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       readCount: {
         type: "integer",
         dataClass: "count",
@@ -8892,6 +8897,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "history-read",
           "diff-read",
           "blame-read",
+          "commit-preview",
         ],
       },
       gitClientOperationOutcome: {
@@ -9320,6 +9326,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "history-read",
           "diff-read",
           "blame-read",
+          "commit-preview",
           "repository-clone",
           "repository-register",
         ],
@@ -9365,6 +9372,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "history-read",
           "diff-read",
           "blame-read",
+          "commit-preview",
         ],
       },
       outcome: {
@@ -9994,6 +10002,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "files-project-selection",
           "window-folder-suggestion",
           "editor-project-selection",
+          "debug-frame-navigation",
           "editor-watch-recovery",
           "editor-replace-preview",
           "editor-replace-buffer-check",
@@ -10252,6 +10261,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "files-project-selection",
           "window-folder-suggestion",
           "editor-project-selection",
+          "debug-frame-navigation",
           "editor-watch-recovery",
           "editor-replace-preview",
           "editor-replace-buffer-check",
@@ -15964,6 +15974,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: false,
+      },
+      relayPythonIndexOwner: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["pip", "uv", "pip-and-uv"],
       },
       relayNpmTarballRouting: {
         type: "string",
@@ -51442,6 +51458,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: true,
       },
+      confirmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       outcome: {
         type: "string",
         dataClass: "closed-enum",
@@ -56619,6 +56640,18 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
         values: ["early-exit", "table-denied", "unlinked-process"],
+      },
+      unprovenStage: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "root-alive",
+          "root-unverified",
+          "table-unreadable",
+          "descendants-alive",
+          "root-unidentified",
+        ],
       },
       trackedDescendantCount: {
         type: "integer",
@@ -66755,6 +66788,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "remediation-completed",
           "remediation-failed",
           "remediation-deferred",
+          "remediation-blocked",
         ],
       },
       occurredAt: {

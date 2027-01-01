@@ -984,8 +984,9 @@ peer's identity.
 `verification-observed` lines (the latter also for a check of a paused run or of a caller that
 lost its authority) and on the `verification-discarded` line of an overtaken check: the kinds of checks that ran red (two red test lines count once) on this state of the files and have not
 passed again. A `verification` line of a run whose own verdict was passing, with `passed: false` and a `failedCheckCount` of 0 beside a
-positive count and no `reason` other than `verification-failed` is a green check held by an earlier red one (a run that skipped steps logs the same counts and is
-refused as `verification-failed`). In Ask for approval and Supervised
+positive count and no `reason` other than `verification-failed` is a green check held by an earlier red one (a run that skipped some steps and ran at least one logs the same counts and is
+refused as `verification-failed`; a run in which no step ran writes no `verification` line and
+neither proves nor fails the candidate). In Ask for approval and Supervised
 workspace the commit is then refused as `earlier-check-failed`, and `coding-runtime.verification`
 records the same word as its `commitProofReason`. Full access commits it with the failing
 verification evidence bound.
@@ -1133,10 +1134,11 @@ When `keiko launcher status` detects a Windows shortcut that needs renewal, it u
 verdict with the `launcher-status` surface and its own invocation correlation. The line
 includes the pruned record count when confirmed. A dry run records zero pruned.
 
-`cli.launcher.entry-selected` records which program `keiko launcher install` wrote into a desktop
+`cli.launcher.entry-selected` records which program `keiko launcher install` chose for the desktop
 shortcut: Node with the entry, a program on its own, or the entry alone because the Node path cannot
-stand in a Linux or macOS shortcut. The last form finds `node` on the desktop session's `PATH`. No
-path is recorded, and a dry run writes no line.
+stand in a Linux or macOS shortcut. The last form finds `node` on the desktop session's `PATH`. The
+line stands before the shortcut is written, so it is no proof of one: a shortcut that already exists
+can still refuse the write. No path is recorded, and a dry run writes no line.
 
 `cli.uninstall.failed` records a state-file removal error under the uninstall correlation with
 `reason=operation-error` and the closed filesystem error code in `failureKind`. Uninstall removes
@@ -1581,7 +1583,8 @@ summary per binding when its run is released (request, relayed, refused, failed,
 upstream client and server error and redirect counts, bytes, duration), under the run's
 correlation. The admission line `coding-runtime.native-build-settings.admitted` adds
 `relayMavenBoundCount`, `relayNpmBoundCount`, `relayPypiBoundCount` (the person's pip and uv
-indexes, #4877), `relayRefusedCount`, the closed
+indexes, #4877), the closed `relayPythonIndexOwner` (`pip`, `uv` or `pip-and-uv`: whose configuration
+named them, usable or not, since a tool without an index of its own borrows the other's), `relayRefusedCount`, the closed
 `relayRefusalReasons` (including `id-ambiguous`, `rewrite-missed` and the informational
 `profile-inactive`) and the closed `relayNpmTarballRouting`: how the run's npm reaches its
 registries' tarballs. npm moves them onto the relay itself when the default registry is bound and
@@ -1888,6 +1891,8 @@ Every request that connects a source to a pod, gives it a new root or removes on
 `local-knowledge.source.connect` line under its own correlation, with the pod's digest. `route` is
 `connect`, `rebind` or `remove`; `scopeKind` is `folder`, `files` or `repository`, and `unknown` when the
 request ended before its source was known; `typedFile` is true when a typed path named one file.
+A `connected` line carries `confirmed`, true when the request carried the person's confirmation of a broad
+folder; the folder is not measured again then.
 `outcome` is `connected`, `already-connected`, `removed`, `confirmation-required` (the broad folder's count is on
 `local-knowledge.source.confirmation-required`), `refused` or `failed`. A refusal names one closed
 `reason`: `invalid-request`, `body-too-large`, `denied-location`, `denied-file`, `path-unavailable`,
@@ -2280,7 +2285,11 @@ omitted both its PID and any possible child, and `unlinked-process`, when the ob
 and the final list shows a process as young as the run whose parent is gone or whose parent's PID was
 reused. The last reason applies when earlier process lists cannot establish foreign ancestry for
 that exact process identity. Keiko never signals the unattributed process. Only `proven` confirms
-complete cleanup of the observed tree.
+complete cleanup of the observed tree. An unproven outcome names in `unprovenStage` what gave no
+proof: `root-alive` (the child did not exit in time or the final list still shows it),
+`table-unreadable` (no usable process list), `descendants-alive`, `root-unverified` (Keiko could not
+confirm the child's identity before stopping it) or `root-unidentified` (it was never identified while
+it ran).
 
 `runtime.confinement.job-reconciled` records the cleanup check after a Windows supervisor
 exits and its control channel drains without a receipt. The `helper` source checks the original
@@ -2678,7 +2687,7 @@ attempt and failure. Only an admitted send records the Chat dispatch before its 
 `reasoningEffort` on that line is the value sent, not always one a person chose. The server can also send an effort that it merely prefers (memory learning prefers `low`, Jira draft batches prefer no reasoning, sent as
 `none`), and `none` also replaces the selected effort on a model that requires it for tool calls.
 `reasoningPreference` says what became of such a preferred effort: `sent`, `held-back` (the
-deployment has not been seen reasoning yet), `omitted` (the provider rejected the value) or
+model does not list the effort and the deployment has not been seen reasoning yet), `omitted` (the provider rejected the value) or
 `overridden` (an explicit effort or the tool-calling rule decided).
 
 Circuit admission that cannot fit a caller's remaining budget emits `gateway.circuit.wait` with

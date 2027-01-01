@@ -26,7 +26,7 @@ import {
   optionsWithDefaults,
   resolveRepository,
 } from "./gitRoutes.js";
-import { errorBody } from "./route-error.js";
+import { errorBody, unhandledFailure } from "./route-error.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import { invalidRequest, notFound, UiStoreError } from "./store/errors.js";
 
@@ -157,7 +157,7 @@ async function withDraftAccess(
         ctx.correlationId,
         action,
         "failed",
-        500,
+        unhandledFailure(error).status,
         owner,
         lifecycle.closing ? "failed" : undefined,
       );

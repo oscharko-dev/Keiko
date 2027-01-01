@@ -56,6 +56,7 @@ export const UPDATE_RUNTIME_EVENT_TYPES = [
   "remediation-completed",
   "remediation-failed",
   "remediation-deferred",
+  "remediation-blocked",
 ] as const;
 
 export type UpdateRuntimeEventType = (typeof UPDATE_RUNTIME_EVENT_TYPES)[number];

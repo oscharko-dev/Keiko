@@ -61,7 +61,7 @@ it("preserves the complete Jira catalog and shared tool guidance", () => {
       guidance: JIRA_TOOL_GUIDANCE,
     }),
   );
-  expect(fingerprint).toBe("26474754453aeb56aa645bec2aaef07cb51edc647f4488e40101fbb40e97f278");
+  expect(fingerprint).toBe("057273bf1277269ae51568502a3e8c25859cb225914f14f71f36b5a32d3e66c4");
 });
 
 it("still accepts a saved edit binding after adding create identity conflicts", () => {

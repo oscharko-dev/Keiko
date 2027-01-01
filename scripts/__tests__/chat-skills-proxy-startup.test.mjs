@@ -159,6 +159,19 @@ describe("skill lab proxy startup owns its error channel", () => {
     expect(ports.fork).not.toHaveBeenCalled();
   });
 
+  it("keeps the activation failure as the cause when closing the runtime fails too", async () => {
+    ports.session.mockResolvedValue({ request: vi.fn().mockResolvedValue({ status: 500 }) });
+    const cleanup = new Error("synthetic-close-failure");
+    proxy.close.mockImplementation((done) => done(cleanup));
+    const attempt = construction();
+    await listening.promise;
+    callback();
+    const result = await attempt;
+    expect(result.status).toBe("rejected");
+    expect(result.reason.cause?.message).toBe("model-activation-failed-500");
+    expect(result.reason.errors).toEqual([result.reason.cause, cleanup]);
+  });
+
   it("records lifetime server failures against the current scope without raw errors", async () => {
     const physical = [],
       attempt = construction(physical);

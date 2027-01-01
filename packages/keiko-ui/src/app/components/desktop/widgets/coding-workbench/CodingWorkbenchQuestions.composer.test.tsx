@@ -1,7 +1,15 @@
-import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { axe } from "jest-axe";
-import { createRef, type ReactElement } from "react";
+import { Activity, createRef, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchRuntimeStateName } from "@oscharko-dev/keiko-contracts";
 
@@ -311,13 +319,12 @@ describe("Enter after a question left while its answer was being typed", () => {
   });
 });
 
-function QuestionWindow({
-  save,
-  legacy = false,
-}: {
+interface QuestionWindowProps {
   readonly save: () => Promise<boolean>;
   readonly legacy?: boolean;
-}): ReactElement {
+}
+
+function WorkbenchClose({ save, legacy = false }: QuestionWindowProps): null {
   useCodingWorkbenchTaskSeed(
     undefined,
     "",
@@ -333,12 +340,25 @@ function QuestionWindow({
           isCloseReady: (): boolean => true,
         },
   );
+  return null;
+}
+
+function OpenQuestion(): ReactElement {
   return (
     <CodingWorkbenchQuestionsSurface
       variant="inline"
       result={RESULT}
       draftTarget={{ runId: undefined, composer: createRef<ComposerHandle>() }}
     />
+  );
+}
+
+function QuestionWindow(props: QuestionWindowProps): ReactElement {
+  return (
+    <>
+      <WorkbenchClose {...props} />
+      <OpenQuestion />
+    </>
   );
 }
 
@@ -446,6 +466,44 @@ describe("closing a Workbench during an answer", () => {
     cleanup();
     expect(windowClosePreparation("coding")).toBeUndefined();
     expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(true);
+  });
+
+  // The preview of another task hides the live Workbench, and React then ends its effects.
+  it("protects an answer while a task preview hides it, until its question is gone", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const save = vi.fn(async () => true);
+    const workbench = (mode: "visible" | "hidden", asked = true): ReactElement => (
+      <I18nProvider>
+        <CodingWorkbenchSlotScope slot={0}>
+          <WorkbenchClose save={save} />
+          <Activity mode={mode}>{asked ? <OpenQuestion /> : null}</Activity>
+        </CodingWorkbenchSlotScope>
+      </I18nProvider>
+    );
+    const view = render(workbench("visible"));
+    const field = screen.getByRole("textbox", { name: /Style/u });
+    fireEvent.change(field, { target: { value: "Typed before looking" } });
+    view.rerender(workbench("hidden"));
+
+    const close = windowClosePreparation("coding");
+    expect(close?.isReady?.()).toBe(false);
+    expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(false);
+    await act(async () => {
+      expect(await close?.prepare?.()).toBe(false);
+    });
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
+
+    view.rerender(workbench("visible"));
+    expect(screen.getByRole("textbox", { name: /Style/u })).toHaveValue("Typed before looking");
+    expect(screen.getByText(/before closing this window/u)).toBeVisible();
+
+    view.rerender(workbench("hidden"));
+    view.rerender(workbench("hidden", false));
+    await waitFor(() => expect(close?.isReady?.()).toBe(true));
+    expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(true);
+    await expect(close?.prepare?.()).resolves.toBe(true);
+    expect(confirm).toHaveBeenCalledOnce();
   });
 
   it("blocks a late edit during draft save and stops guarding a cleared field", async () => {

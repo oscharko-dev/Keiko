@@ -74,6 +74,7 @@ import { STREAMING } from "./routes.js";
 import { mockRequest, mockResponse, type MockResponse } from "./_support.js";
 import type { RouteContext, UiHandlerDeps } from "./index.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
+import { announceKeikoDataFolders } from "./keiko-data-folders.js";
 import { createBreakpointStore } from "./editor/dap/breakpointStore.js";
 import { createEditorLocalHistoryStore } from "./editor/localHistory/localHistoryStore.js";
 import type {
@@ -657,6 +658,33 @@ describe("desktop files browser", () => {
       status: 403,
       code: "PATH_ESCAPE",
     });
+  });
+
+  it("refuses a project's link into Keiko's own data folder (#4887)", async () => {
+    extraRoot = await realpath(await mkdtemp(join(tmpdir(), "keiko-files-data-")));
+    await writeFile(join(extraRoot, "keiko-ui.db"), "data\n");
+    try {
+      await symlink(extraRoot, join(root, "notes"), DIRECTORY_LINK_TYPE);
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") return;
+      throw error;
+    }
+    announceKeikoDataFolders([extraRoot]);
+    try {
+      const listing = await readFilesTree(store, root, "");
+      expect(listing.entries.find((entry) => entry.name === "notes")).toMatchObject({
+        symlinkTargetKind: "unknown",
+        readable: false,
+      });
+      for (const path of ["notes", "notes/keiko-ui.db"]) {
+        await expect(readFilesTree(store, root, path)).rejects.toMatchObject({
+          status: 403,
+          code: "PATH_ESCAPE",
+        });
+      }
+    } finally {
+      announceKeikoDataFolders([]);
+    }
   });
 
   it("marks symlink aliases to deny-listed targets unreadable and denies access through them", async () => {

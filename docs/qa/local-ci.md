@@ -52,6 +52,11 @@ npm run check:before-push -- --group codeql origin/dev
 ```
 
 The first invocation runs both groups. The optional last argument supplies the base revision.
+The analysis group also judges changed lines for two PowerShell rules that only SonarCloud measures
+(negation with `!`, function complexity) and fails on them. A command-line value that reaches a
+process, path, database or address unchecked is named as a warning
+(`node scripts/check-sonarcloud-only-rules.mjs <base> [head]` lists both).
+
 The workflow group checks the CI actionlint version on PATH and runs the pinned offline zizmor
 audit over the checkout. The checkout check examines every job in a changed workflow with a
 privileged trigger, even a job whose own condition rules out that event. CodeQL uses the default
@@ -75,7 +80,8 @@ is included by itself, and every test file whose head says `// quick-check: guar
 needs a program or lives in a package. The guards of `keiko-ui` are not among them; they run with its
 package tests. On Windows these tests are not proven and therefore not run. It builds the packages and the UI once, because evidence such as
 the editor release evidence can only be judged on a fresh build. It finds stale generated files, stale
-evidence, type errors and SonarJS findings. Where Docker runs it also runs `gates:sonar` against the merge base,
+evidence, type errors and the findings of the SonarJS lint plugin, which has only part of the analyzer's rules
+([`local-sonar.md`](local-sonar.md)). Where Docker runs it also runs `gates:sonar` against the merge base,
 so a finding on any line of a changed file is red, an old one included. It lints the parts of the repository lint
 the change grows (the ones owning its files, and the root part) and is red above 95 % of their memory budget.
 A machine without Docker or with less than 14 GiB of memory ends incomplete (exit status 3), never green.
@@ -94,7 +100,11 @@ settings. Its archive is downloaded once, checked against the pinned SHA-256 and
 text or a new binary file is red, and so is a shallow clone, which may lack history the job scans. The workflow
 scan is the zizmor step of `workflow-hygiene.yml`: the version and configuration it pins, run with `uvx` or an
 installed `zizmor` of that version, without the audits that ask GitHub. A finding is red; a machine with
-neither program is told that the run is incomplete. The check runs the pinned actionlint binary from PATH. The SHA search runs in the local CI job. Commit first: it refuses uncommitted
+neither program is told that the run is incomplete. The check runs the pinned actionlint binary from PATH, and needs
+`shellcheck` there too: without it actionlint skips every finding in a `run` step and says nothing. A change
+under `design-system/`, to the interface or editor sources, or to the interface's tokens and public assets also
+runs the design-system reference tests in Chromium, which GitHub runs only inside its browser smoke jobs (their
+WebKit run is left to GitHub); without Playwright's Chromium the run is incomplete. The SHA search runs in the local CI job. Commit first: it refuses uncommitted
 work, because that is not what you push. It also refuses a clone whose release tags differ from those of
 the repository the root manifest names, which in a fork is not `origin`: the support registry history and what takes it over are derived from them, so a missing tag
 leaves them stale without anything looking stale. It asks that repository for the tags; no answer is a refusal too.

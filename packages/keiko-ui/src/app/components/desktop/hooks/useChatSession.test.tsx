@@ -122,9 +122,22 @@ vi.mock("../windows/interfaceOffer", async (original) => ({
 
 beforeAll(async () => {
   await prepareCanonicalVoiceHasher();
-  // Production warms the lazy recovery chunk when a send starts. Warm it once here so a
-  // module transform never lands between a send and its settlement.
-  await import("./chat-turn-recovery");
+  // The hook loads these modules on first use. Load them once here, so that no test depends on an
+  // earlier one having done it: a module transform between a send and its settlement, or inside an
+  // advance of the fake clock, which cannot drive a real load, changes what a test sees.
+  await Promise.all([
+    import("./chat-turn-recovery"),
+    import("./canonical-voice-queue-delivery"),
+    import("./chat-attachment-upload"),
+    import("./documentContext"),
+    import("./run-summary-poll"),
+    import("../format-error"),
+    import("@/lib/chat-tool-consent"),
+    import("@/lib/chat-tool-events"),
+    import("@/lib/desktop-chat-stream"),
+    import("@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire"),
+    import("@/lib/chat-buffered-model-status"),
+  ]);
 });
 
 vi.mock("@/lib/api", async (original) => {
@@ -781,6 +794,198 @@ describe("useChatSession bootstrap", () => {
       expect(sendDesktopChatStream).not.toHaveBeenCalled();
     });
 
+    it.each(["created", "refused"] as const)(
+      "keeps a pick made while a new chat is created away from the open chat (%s)",
+      async (outcome) => {
+        const open = { ...stored, selectedModel: "chat-first" };
+        const { result, settle } = await sessionWithPendingCatalog([open]);
+        await act(async () => settle());
+        await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+        const creation = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+        vi.mocked(createDesktopChat).mockReturnValue(creation.promise);
+        vi.mocked(updateChat).mockClear();
+        let opening: Promise<unknown> | undefined;
+        act(() => {
+          opening = result.current.openNewChat();
+        });
+        act(() => result.current.setSelectedModel("chat-second"));
+        expect(result.current.selectedModel).toBe("chat-second");
+        expect(updateChat).not.toHaveBeenCalled();
+        const created = { ...stored, id: "chat-created", selectedModel: "chat-first" };
+        await act(async () => {
+          if (outcome === "created")
+            creation.resolve({
+              chat: created,
+              project: project("/repo"),
+              projects: [project("/repo")],
+              chats: [created, open],
+              messages: [],
+            });
+          else creation.reject(new Error("refused"));
+          await opening;
+        });
+        // Saved with the chat it was meant for; with none created, with the chat still open.
+        expect(vi.mocked(updateChat).mock.calls.map(([id]) => id)).toEqual([
+          outcome === "created" ? "chat-created" : open.id,
+        ]);
+        expect(result.current.selectedModel).toBe("chat-second");
+      },
+    );
+
+    it("says why nothing is sent when the list read fails while a chat is being created", async () => {
+      const { result, settle } = await sessionWithPendingCatalog([]);
+      await act(async () => settle());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      act(() => result.current.setSelectedModel("chat-second"));
+      const creation = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+      vi.mocked(createDesktopChat).mockReturnValue(creation.promise);
+      let opening: Promise<unknown> | undefined;
+      act(() => {
+        opening = result.current.openNewChat();
+      });
+      vi.mocked(fetchModels).mockRejectedValue(new TypeError("Synthetic catalog failure"));
+      act(() => requestGatewayModelCatalogRefresh());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("failed"));
+      const reason = result.current.error;
+      expect(reason).toBeDefined();
+      await act(async () => {
+        creation.resolve({
+          chat: { ...stored, id: "chat-created" },
+          project: project("/repo"),
+          projects: [project("/repo")],
+          chats: [{ ...stored, id: "chat-created" }],
+          messages: [],
+        });
+        await opening;
+      });
+      expect(result.current.activeChat?.id).toBe("chat-created");
+      await act(async () => {
+        expect(await result.current.sendMessage({ text: "A small task" })).toEqual({
+          status: "not-sent",
+        });
+      });
+      expect(result.current.error).toBe(reason);
+      vi.mocked(fetchModels).mockResolvedValue(catalog);
+      act(() => requestGatewayModelCatalogRefresh());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      expect(result.current.selectedModel).toBe("chat-second");
+    });
+
+    // A pick belongs to the new chat only until the person moves on to another one.
+    it.each([
+      ["before", "created", ["chat-created"]],
+      ["after", "created", [stored.id]],
+      ["after", "refused", [stored.id]],
+      ["before", "refused", []],
+    ] as const)(
+      "saves a pick made %s another chat was opened during a creation (%s)",
+      async (when, outcome, saved) => {
+        const open = { ...stored, selectedModel: "chat-first" };
+        const other = { ...stored, id: "chat-other", selectedModel: "chat-first" };
+        const target = saved.map((id) => (id === stored.id ? other.id : id));
+        const { result, settle } = await sessionWithPendingCatalog([open, other]);
+        await act(async () => settle());
+        await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+        const creation = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+        vi.mocked(createDesktopChat).mockReturnValue(creation.promise);
+        vi.mocked(updateChat).mockClear();
+        let opening: Promise<unknown> | undefined;
+        act(() => {
+          opening = result.current.openNewChat();
+        });
+        if (when === "before") act(() => result.current.setSelectedModel("chat-second"));
+        await act(async () => result.current.openChat(other));
+        if (when === "after") act(() => result.current.setSelectedModel("chat-second"));
+        const created = { ...stored, id: "chat-created", selectedModel: "chat-first" };
+        await act(async () => {
+          if (outcome === "created")
+            creation.resolve({
+              chat: created,
+              project: project("/repo"),
+              projects: [project("/repo")],
+              chats: [created, open, other],
+              messages: [],
+            });
+          else creation.reject(new Error("refused"));
+          await opening;
+        });
+        expect(vi.mocked(updateChat).mock.calls.map(([id]) => id)).toEqual(target);
+        expect(result.current.activeChat?.id).toBe(other.id);
+        // Nothing stays behind to become the explicit choice of the next new chat.
+        expect(result.current.creationModelChoice).toMatchObject({
+          modelId: when === "after" ? "chat-second" : "chat-first",
+        });
+      },
+    );
+
+    // The second New chat fails: a pick made while the first was pending stays with the open chat.
+    it.each(["first", "second"] as const)(
+      "saves a pick with the open chat when the later creation fails (%s settles first)",
+      async (order) => {
+        const open = { ...stored, selectedModel: "chat-first" };
+        const { result, settle } = await sessionWithPendingCatalog([open]);
+        await act(async () => settle());
+        await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+        const first = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+        const second = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+        vi.mocked(createDesktopChat)
+          .mockReturnValueOnce(first.promise)
+          .mockReturnValueOnce(second.promise);
+        vi.mocked(updateChat).mockClear();
+        const opening: Promise<unknown>[] = [];
+        act(() => {
+          opening.push(result.current.openNewChat());
+        });
+        act(() => result.current.setSelectedModel("chat-second"));
+        act(() => {
+          opening.push(result.current.openNewChat());
+        });
+        const created = { ...stored, id: "chat-created", selectedModel: "chat-second" };
+        const answer = {
+          chat: created,
+          project: project("/repo"),
+          projects: [project("/repo")],
+          chats: [created, open],
+          messages: [],
+        };
+        const settlements = [
+          async (): Promise<void> => {
+            first.resolve(answer);
+            await opening[0];
+          },
+          async (): Promise<void> => {
+            second.reject(new Error("refused"));
+            await opening[1];
+          },
+        ];
+        if (order === "second") settlements.reverse();
+        for (const step of settlements) await act(step);
+        expect(vi.mocked(updateChat).mock.calls.map(([id]) => id)).toContain(open.id);
+        expect(result.current.activeChat?.selectedModel).toBe("chat-second");
+      },
+    );
+
+    it("keeps a pick as the person's own when a creation without an open chat is refused", async () => {
+      const { result, settle } = await sessionWithPendingCatalog([]);
+      await act(async () => settle());
+      await waitFor(() => expect(result.current.modelCatalogStatus).toBe("ready"));
+      const creation = deferred<Awaited<ReturnType<typeof createDesktopChat>>>();
+      vi.mocked(createDesktopChat).mockReturnValue(creation.promise);
+      let opening: Promise<unknown> | undefined;
+      act(() => {
+        opening = result.current.openNewChat();
+      });
+      act(() => result.current.setSelectedModel("chat-second"));
+      await act(async () => {
+        creation.reject(new Error("refused"));
+        await opening;
+      });
+      expect(result.current.creationModelChoice).toEqual({
+        kind: "explicit",
+        modelId: "chat-second",
+      });
+    });
+
     it("holds the chosen model of a chat that was being created when the list changed", async () => {
       const { result, settle } = await sessionWithPendingCatalog([]);
       await act(async () => settle());
@@ -1096,6 +1301,8 @@ describe("useChatSession bootstrap", () => {
     }
 
     it("keeps a completed proof in both windows when an older picker read returns last", async () => {
+      // The reads before this test's own two answer, whatever an earlier test left in place.
+      vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
       const first = renderHook(() => useChatSession({ autoCreate: false }));
       const second = renderHook(() => useChatSession({ autoCreate: false }));
       await waitFor(() =>
@@ -8448,7 +8655,16 @@ describe("Chat transcript recovery across browser tabs", () => {
       const { result } = await mountChat(true);
       await waitFor(() => expect(result.current.draft).toBe(saved.text));
       const api = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
-      vi.mocked(sendDesktopChatStream).mockImplementationOnce(api.sendDesktopChatStream);
+      // The transport is reached only after lazy module loads. Stop and the next test's mocks are
+      // safe only once this send has taken its implementation.
+      let dispatch: () => void = () => undefined;
+      const dispatched = new Promise<void>((resolve) => {
+        dispatch = resolve;
+      });
+      vi.mocked(sendDesktopChatStream).mockImplementationOnce((...args) => {
+        dispatch();
+        return api.sendDesktopChatStream(...args);
+      });
       const locks = createOriginLocksFixture();
       const fetch = vi.fn();
       const diagnostic = vi.fn();
@@ -8468,6 +8684,7 @@ describe("Chat transcript recovery across browser tabs", () => {
             correlationId: "before-dispatch",
           });
         });
+        await dispatched;
         await waitFor(async () => expect((await locks.query()).pending?.length).toBeGreaterThan(0));
         expect(result.current.draft).toBe("");
         if (edited) act(() => result.current.setDraft("Newer draft"));

@@ -1565,7 +1565,7 @@ type RepositoryRetry =
 interface RepositoryFailure {
   readonly message: string;
   readonly retry: RepositoryRetry;
-  /** Its Retry loaded the list again. The notice stays until the selection is decided on it. */
+  /** The list is or was loaded again. The notice stays until the selection is decided on it. */
   readonly reread?: true;
 }
 
@@ -1611,21 +1611,36 @@ function retriesRepository(failure: RepositoryFailure | null, path: string | nul
   return retry !== undefined && retry.kind !== "reload-list" && retry.path === path;
 }
 
-// While Retry owns the notice, a background read of the list cannot drop it. Removing the
-// notice's own target still invalidates it. An unrelated removal preserves a switch or hand-off
-// failure even when its Retry has not started yet (#4667).
-function keepsFailureDuringListRefresh(
-  failure: RepositoryFailure | null,
+// While Retry owns the notice, a background read of the list cannot drop it. An unrelated removal
+// preserves a switch or hand-off failure even when its Retry has not started yet (#4667).
+function keepsFailureAcrossListRefresh(
+  failure: RepositoryFailure,
   listRetry: RepositoryFailure | undefined,
   connectingPath: string | null,
   removedPath: string | undefined,
 ): boolean {
-  if (failure === null || retriesRepository(failure, removedPath ?? null)) return false;
   return (
     failure === listRetry ||
     retriesRepository(failure, connectingPath) ||
     (removedPath !== undefined && failure.retry.kind !== "reload-list")
   );
+}
+
+/**
+ * The notice while the list is read again. Removing its own target ends it at once. Any other notice
+ * stays in place, so a focused Retry keeps the focus: one that outlives the read unchanged, one that
+ * does not until the reloaded list has decided (`failureAfterDecision`).
+ */
+function failureDuringListRefresh(
+  failure: RepositoryFailure | null,
+  listRetry: RepositoryFailure | undefined,
+  connectingPath: string | null,
+  removedPath: string | undefined,
+): RepositoryFailure | null {
+  if (failure === null || retriesRepository(failure, removedPath ?? null)) return null;
+  return keepsFailureAcrossListRefresh(failure, listRetry, connectingPath, removedPath)
+    ? failure
+    : { ...failure, reread: true };
 }
 
 /**
@@ -2192,9 +2207,7 @@ export function GitClientWindow({
       const connectingPath = pendingRepositoryConnectionRef.current;
       setReposListLoading(true);
       setReposFailure((current) =>
-        keepsFailureDuringListRefresh(current, retrying, connectingPath, removedPath)
-          ? current
-          : null,
+        failureDuringListRefresh(current, retrying, connectingPath, removedPath),
       );
       setReposListFailed(false);
       void client.listRepositories().then(
@@ -3230,12 +3243,15 @@ export function GitClientWindow({
     [resizeSidebar, sidebarWidth],
   );
   const previewCommitDraft = useCallback(
-    (messageDraft: string): void => {
+    (messageDraft: string, retried?: GitReadRetryReport): void => {
       if (hasActiveConflicts) return;
-      runCommitPreview(messageDraft, commitPreviewRevision);
+      runCommitPreview(messageDraft, commitPreviewRevision, retried);
     },
     [commitPreviewRevision, hasActiveConflicts, runCommitPreview],
   );
+  const retryCommitPreview = (messageDraft: string): void => {
+    if (!hasActiveConflicts) previewCommitDraft(messageDraft, beginGitReadRetry("commit-preview"));
+  };
   const remoteMissing = hasNoRemote(activeSummary, activeRemotes);
   useLayoutEffect((): void => {
     remoteMissingRef.current = remoteMissing;
@@ -3261,6 +3277,7 @@ export function GitClientWindow({
       draftController={draftController}
       layout={composerLayout}
       onPreview={previewCommitDraft}
+      onRetryPreview={retryCommitPreview}
       onCommit={commitChanges}
       onCreateBranch={unlessOperationIn(activeStatus, openNewBranchDialog)}
       operationInProgress={activeStatus?.operationInProgress}

@@ -96,7 +96,11 @@ import { reviewTask } from "./codingWorkbenchReviewNotes";
 import type { ActionsMenuCount } from "../shared/ActionsMenu";
 import { WorkbenchHeadNoticePlace, WorkbenchHeadNotices } from "./codingWorkbenchHeadNotices";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
-import { CodingWorkbenchToolCheck, useReadinessFocus } from "./CodingWorkbenchToolCheck";
+import {
+  CodingWorkbenchToolCheck,
+  useAnsweredRetry,
+  useReturningRetryFocus,
+} from "./CodingWorkbenchToolCheck";
 import { CodingTaskForkNotice, completedTaskTitle } from "./CodingTaskForkNotice";
 import {
   FreshSessionJump,
@@ -480,7 +484,7 @@ function serversUnavailable(
  * runtime must not flash "verified" for the duration of that read.
  *
  * Before anything has resolved the posture is "pending", never "verified": seeding the last-resolved
- * reference with "verified" made the chip render "Platform-verified — signed and notarized runtime"
+ * reference with "verified" made the chip render "Platform-verified — signed runtime"
  * on first open and on every remount, and stand there indefinitely on a slow or hanging readiness
  * read — the strongest trust claim in the window, shown for the wrong reason, on an evaluation
  * install included (#3381 review).
@@ -2898,14 +2902,14 @@ interface WorkbenchContentProps {
 
 function PairingRecovery(): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const returnFocus = useReadinessFocus();
+  const retryFocus = useReturningRetryFocus("pairing");
   return (
     <WorkbenchNotice tone="warning">
       {t("codingWorkbench.composer.blocked.pairingFailed")}
       <button
         className={styles.button}
         type="button"
-        onClickCapture={returnFocus}
+        {...retryFocus}
         onClick={requestCodingAppSessionReinspection}
       >
         {t("codingWorkbench.pairing.recheck")}
@@ -2920,16 +2924,17 @@ function AlertRetry({
   readonly columns: Pick<WorkbenchContentProps, "state" | "actions" | "retryHandoffRunStatus">;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const returnFocus = useReadinessFocus();
   const { state, actions, retryHandoffRunStatus } = columns;
   const target = alertRefreshTarget(state);
+  const retryFocus = useReturningRetryFocus(target ?? "");
   const retryRun = target === "run" && retryHandoffRunStatus === undefined;
   if (!retryRun && target !== "source") return null;
   return (
     <button
       className={styles.button}
       type="button"
-      onClickCapture={retryRun ? undefined : returnFocus}
+      // The read clears its alert, and this button with it.
+      {...retryFocus}
       onClick={(): void => {
         if (retryRun) void actions.refreshRun();
         else void actions.refreshSource();
@@ -3582,6 +3587,25 @@ interface WorkbenchFrameBodyProps {
   readonly onReviewChanges: () => void;
 }
 
+// Ends the focus wait of a Retry once the thing it retried has answered.
+function useAnsweredRetries(state: WorkbenchColumnsInput["state"]): void {
+  useAnsweredRetry("pairing", state.pairing === "paired");
+  useAnsweredRetry("run", state.run.status === "ready");
+  useAnsweredRetry("source", state.source.status === "ready");
+}
+
+// An error stays pinned above the transcript, a failed action sits by its control, the rest scrolls.
+function alertPlaces(alert: WorkbenchFrameBodyProps["alert"]): {
+  readonly pinnedAlert: boolean;
+  readonly actionNotice: WorkbenchFrameBodyProps["alert"];
+  readonly transcriptNotice: WorkbenchFrameBodyProps["alert"];
+} {
+  const pinnedAlert = alert?.tone === "error";
+  const actionNotice = !pinnedAlert && alert?.failure ? alert : null;
+  const transcriptNotice = pinnedAlert || actionNotice !== null ? null : alert;
+  return { pinnedAlert, actionNotice, transcriptNotice };
+}
+
 function WorkbenchFrameBody({
   frame,
   columns,
@@ -3590,9 +3614,8 @@ function WorkbenchFrameBody({
   earlierDraftRecovery,
   onReviewChanges,
 }: WorkbenchFrameBodyProps): ReactNode {
-  const pinnedAlert = alert?.tone === "error";
-  const actionNotice = !pinnedAlert && alert?.failure ? alert : null;
-  const transcriptNotice = pinnedAlert || actionNotice !== null ? null : alert;
+  useAnsweredRetries(columns.state);
+  const { pinnedAlert, actionNotice, transcriptNotice } = alertPlaces(alert);
   return (
     <div className={styles.body}>
       <TranscriptSearch search={frame.search}>
@@ -4460,6 +4483,7 @@ function useWorkbenchColumnDraft(
     // A cleared draft still occupies the field, so no waiting request takes it before "Undo".
     inComposer || cleared.cleared !== undefined || !savedDraftRead(props.draftPersistence),
     props.draftController,
+    props.draftPersistence?.arrived,
   );
   const { text: taskIntent, change: onTaskIntentChange } = summaryDraft;
   useClearTaskIntentOnMutationSuccess(state.mutation, summaryDraft);

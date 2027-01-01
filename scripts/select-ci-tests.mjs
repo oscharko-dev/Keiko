@@ -19,6 +19,8 @@ import {
 
 const SHA = /^[a-f0-9]{40}$/u;
 
+class SelectionUnavailable extends Error {}
+
 function git(cwd, ...args) {
   return execFileSync(resolveHostExecutable("git"), args, {
     cwd,
@@ -56,6 +58,15 @@ function changedFiles(cwd, base, candidate) {
   return changedEntries(cwd, base, candidate).map(({ path }) => path);
 }
 
+// A failed candidate fetch would otherwise read as one more unnamed `Error` in the summary.
+function requireFetched(cwd, candidate) {
+  try {
+    git(cwd, "cat-file", "-e", `${candidate}^{commit}`);
+  } catch (error) {
+    throw new SelectionUnavailable("candidate commit not fetched", { cause: error });
+  }
+}
+
 function verifyCandidate(env, cwd) {
   const { KEIKO_CHANGE_BASE_SHA: base, KEIKO_CANDIDATE_SHA: candidate } = env;
   if (
@@ -65,6 +76,7 @@ function verifyCandidate(env, cwd) {
   ) {
     throw new Error("Expected an immutable base checkout and candidate SHA");
   }
+  requireFetched(cwd, candidate);
   const parents = git(cwd, "show", "-s", "--format=%P", candidate).trim().split(" ");
   if (parents.length !== 2 || parents[0] !== base || parents[1] !== env.KEIKO_CHANGE_HEAD_SHA) {
     throw new Error("Candidate parents do not match the pull request event");
@@ -172,7 +184,8 @@ async function resolvePlan(env, cwd) {
     }
     return await resolvePullPlan(env, cwd);
   } catch (error) {
-    return { selected: null, reason: `selection unavailable (${error.name})` };
+    const cause = error instanceof SelectionUnavailable ? error.message : error.name;
+    return { selected: null, reason: `selection unavailable (${cause})` };
   }
 }
 

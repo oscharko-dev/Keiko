@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   api,
   candidateProvedEveryReusedJob,
+  runProvedHotfixLane,
   MAC_PROOF_JOB,
   MAC_SMOKE_JOB,
   PLAN_CHECKS_JOB_NAME,
@@ -331,6 +332,23 @@ describe("candidateProvedEveryReusedJob", () => {
       stubFetch({ "/jobs": { body: { jobs } } });
       await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(false);
     }
+  });
+
+  // GitHub gives up on large job pages, so the run is read in pages of 30 (#4969).
+  it("counts the jobs beyond the first page, for reuse and for the hotfix lane", async () => {
+    const filler = Array.from({ length: 30 }, (_, at) => ({
+      name: `Extra ${at}`,
+      conclusion: "success",
+    }));
+    const rest = [...everyJob, { name: HOTFIX_LANE_JOB_NAME, conclusion: "success" }];
+    const calls = stubFetch({
+      "&page=2": { body: { jobs: rest.slice(0, 30) } },
+      "&page=3": { body: { jobs: rest.slice(30) } },
+      "/jobs": { body: { jobs: filler } },
+    });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(true);
+    await expect(runProvedHotfixLane(REPO, 1, TOKEN)).resolves.toBe(true);
+    expect(calls.every((url) => url.includes("per_page=30&page="))).toBe(true);
   });
 
   it("refuses a malformed payload", async () => {
@@ -888,9 +906,8 @@ describe("a success that rests on a Mac proof", () => {
     });
 
     it("lends the leg a hosted Mac answered", async () => {
-      stubFetch({ "/jobs": { body: { jobs: smokeWith(asked("skipped")) } } });
-      await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(true);
       stubFetch(paged(smokeWith(asked("skipped"))));
+      await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(true);
       expect(proofOf(await newestConclusions(REPO, 1, TOKEN)).unproven).toEqual([]);
     });
 

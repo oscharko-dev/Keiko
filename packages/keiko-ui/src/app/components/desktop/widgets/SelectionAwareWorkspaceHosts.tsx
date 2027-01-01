@@ -2113,7 +2113,11 @@ function editorSessionBaseProps(
 function ownsFilesSelection(cfg: Record<string, unknown>, root: string): boolean {
   const resolvedRoot = str(cfg, "resolvedRoot");
   const configuredRoot = str(cfg, "root");
-  if ((resolvedRoot ?? configuredRoot) === root || str(cfg, "selectionRoot") === root) return true;
+  const storedRoot = resolvedRoot ?? configuredRoot;
+  const selectionRoot = str(cfg, "selectionRoot");
+  // A window that stored no folder at all has nothing to compare the bound one with.
+  if (storedRoot === undefined && selectionRoot === undefined) return true;
+  if (storedRoot === root || selectionRoot === root) return true;
   return (
     str(cfg, "rootBinding") === "coding-repository" &&
     root === configuredRoot &&

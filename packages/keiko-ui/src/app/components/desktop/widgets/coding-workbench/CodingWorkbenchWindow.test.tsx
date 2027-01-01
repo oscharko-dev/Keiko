@@ -38,7 +38,16 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+  type MockInstance,
+} from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES,
   CODING_SAFE_ACTIVITY_MAX_TEXT_SEGMENT_CHARS,
@@ -138,6 +147,7 @@ import {
 
 const runtimeHookMock = vi.hoisted(() => vi.fn());
 const askHumanSimulation = vi.hoisted(() => ({ enabled: false, read: vi.fn() }));
+import * as keikoApi from "@/lib/api";
 vi.mock("@oscharko-dev/keiko-contracts/runtime/ask-human", async (load) => ({
   ...(await load<typeof import("@oscharko-dev/keiko-contracts/runtime/ask-human")>()),
   get ASK_HUMAN_PRODUCT_ENABLED(): boolean {
@@ -5135,9 +5145,7 @@ describe("CodingWorkbenchWindow", () => {
       expect(workbenchReadiness()).toHaveTextContent("Runtime ready");
       expect(document.querySelector('[data-assurance="evaluation"]')).toBeNull();
       openWorkbenchInformation();
-      expect(
-        screen.getByText("Platform-verified — signed and notarized runtime"),
-      ).toBeInTheDocument();
+      expect(screen.getByText("Platform-verified — signed runtime")).toBeInTheDocument();
     });
 
     // Workbench audit, 2026-09-03: before this fix, a completely unavailable runtime (no evaluation
@@ -5169,9 +5177,7 @@ describe("CodingWorkbenchWindow", () => {
       expect(
         screen.queryByText("Unverified evaluation runtime — platform signature unconfirmed"),
       ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText("Platform-verified — signed and notarized runtime"),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Platform-verified — signed runtime")).not.toBeInTheDocument();
     });
 
     // Finding 3: while readiness has not yet resolved, the chip must not flash the "evaluation"
@@ -5213,9 +5219,7 @@ describe("CodingWorkbenchWindow", () => {
       view.rerender(<CodingWorkbenchWindow selectedRoot={undefined} />);
 
       expect(screen.getByText("Coding runtime unavailable")).toBeInTheDocument();
-      expect(
-        screen.queryByText("Platform-verified — signed and notarized runtime"),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Platform-verified — signed runtime")).not.toBeInTheDocument();
     });
 
     it("names the runtime unavailable when the readiness read failed", (): void => {
@@ -5245,9 +5249,7 @@ describe("CodingWorkbenchWindow", () => {
       expect(
         screen.queryByText("Unverified evaluation runtime — platform signature unconfirmed"),
       ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText("Platform-verified — signed and notarized runtime"),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Platform-verified — signed runtime")).not.toBeInTheDocument();
       expect(screen.getByText("Checking coding runtime…")).toBeInTheDocument();
     });
 
@@ -5267,9 +5269,7 @@ describe("CodingWorkbenchWindow", () => {
       runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
       const view = render(<CodingWorkbenchWindow selectedRoot={undefined} />);
       openWorkbenchInformation();
-      expect(
-        screen.getByText("Platform-verified — signed and notarized runtime"),
-      ).toBeInTheDocument();
+      expect(screen.getByText("Platform-verified — signed runtime")).toBeInTheDocument();
 
       runtimeHookMock.mockReturnValue({
         state: liveState({ runtime: { status: "loading", value: null, error: null } }),
@@ -5277,9 +5277,7 @@ describe("CodingWorkbenchWindow", () => {
       });
       view.rerender(<CodingWorkbenchWindow selectedRoot={undefined} />);
 
-      expect(
-        screen.getByText("Platform-verified — signed and notarized runtime"),
-      ).toBeInTheDocument();
+      expect(screen.getByText("Platform-verified — signed runtime")).toBeInTheDocument();
       expect(screen.queryByText("Checking coding runtime…")).not.toBeInTheDocument();
     });
   });
@@ -11514,6 +11512,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         fireEvent.change(draft, { target: { value: "Keep my draft" } });
         const button = (): HTMLElement =>
           screen.getByRole("button", { name: "Check tool calling" });
+        button().focus();
         fireEvent.click(button());
         const progress = screen.getByText(/Checking tool calling for model-a/u, {
           selector: "output",
@@ -11535,6 +11534,8 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         await act(() => live.refreshSource());
         expect(screen.queryByText(/Checking tool calling/u)).toBeNull();
         expect(button()).toBeEnabled();
+        // Checked without a verdict: the action is offered again and gets its focus back.
+        expect(button()).toHaveFocus();
         expect(draft).toHaveValue("Keep my edited draft");
         expect(mutations.start).not.toHaveBeenCalled();
       } finally {
@@ -11688,6 +11689,29 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(
         screen.getByText(/could not check this browser session/i, { selector: "output" }),
       ).toBeInTheDocument();
+    });
+
+    it.each([
+      ["returns to the recheck that fails again", "unknown", false],
+      ["stays in the task when a later read fails", "paired", true],
+    ] as const)("focus %s", async (_case, meanwhile, inTask) => {
+      publishCatalog([MODEL_A]);
+      const show = (pairing: "failed" | "unknown" | "paired"): ReactElement => {
+        runtimeHookMock.mockReturnValue({
+          state: liveState({ pairing, canStart: false, selectedModelId: "model-a" }),
+          actions: actions(),
+        });
+        return <CodingWorkbenchWindow selectedRoot="/repo" />;
+      };
+      const view = render(show("failed"));
+      const recheck = (): HTMLElement =>
+        screen.getByRole("button", { name: "Check browser session again" });
+      recheck().focus();
+      await userEvent.setup().keyboard("{Enter}");
+      view.rerender(show(meanwhile));
+      expect(screen.getByLabelText("Task instructions")).toHaveFocus();
+      view.rerender(show("failed"));
+      expect(inTask ? screen.getByLabelText("Task instructions") : recheck()).toHaveFocus();
     });
 
     it.each([
@@ -12280,6 +12304,76 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       await userEvent.setup().click(within(hint).getByRole("button", { name: scenario.action }));
       expect(onOpenSettings).toHaveBeenCalledOnce();
       expect(await axe(document.body)).toHaveNoViolations();
+    });
+
+    const refusedRecord = (): MockInstance<typeof keikoApi.fetchConfig> =>
+      vi.spyOn(keikoApi, "fetchConfig").mockResolvedValue({
+        config: { modelMemoryRefused: true },
+        configPresent: true,
+      } as never);
+
+    it("says why the model is no longer activated when its stored record was refused", async () => {
+      publishCatalog([FRESH]);
+      const read = refusedRecord();
+      renderFirstStart("conversation-not-ready", { root: "/repo", onOpenSettings: vi.fn() });
+
+      const hint = screen.getByTestId("coding-workbench-setup-hint");
+      await waitFor(() => {
+        expect(hint).toHaveTextContent("Saved model settings not used");
+      });
+      expect(within(hint).getByRole("button", { name: /Activate/u })).toBeInTheDocument();
+      expect(hint.closest('[role="alert"]')).toBeNull();
+      read.mockRestore();
+    });
+
+    // The refused record explains a lost activation only, never a setup that was never made.
+    it("keeps the words of a step the refused record does not explain", async () => {
+      publishCatalog([]);
+      const read = refusedRecord();
+      renderFirstStart("missing-config", { root: "/repo", onOpenSettings: vi.fn() });
+
+      await waitFor(() => {
+        expect(read).toHaveBeenCalled();
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId("coding-workbench-setup-hint")).not.toHaveTextContent(
+        "Saved model settings not used",
+      );
+      read.mockRestore();
+    });
+
+    it("keeps the setup hint when the record state cannot be read", async () => {
+      publishCatalog([FRESH]);
+      const written = vi.fn();
+      setClientDiagnosticWriter(written);
+      const read = vi.spyOn(keikoApi, "fetchConfig").mockRejectedValue(
+        Object.assign(new ApiError("CONFIG_UNREAD", "offline", 500), {
+          correlationId: "corr-config-1",
+        }),
+      );
+      renderFirstStart("conversation-not-ready", { root: "/repo", onOpenSettings: vi.fn() });
+
+      await waitFor(() => {
+        expect(read).toHaveBeenCalled();
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId("coding-workbench-setup-hint")).not.toHaveTextContent(
+        "Saved model settings not used",
+      );
+      expect(written).toHaveBeenCalledWith(
+        "[keiko] coding workbench setup hint: model record state unread",
+        expect.objectContaining({
+          correlationId: "corr-config-1",
+          errorKind: expect.any(String) as string,
+          errorEvidence: expect.anything() as unknown,
+        }),
+      );
+      resetClientDiagnosticWriter();
+      read.mockRestore();
     });
 
     // A restored window can hold a draft whose task went with its repository.
@@ -16012,6 +16106,27 @@ describe("the result card of the window", () => {
     await waitFor(() => {
       expect(messageField()).toHaveTextContent(/^My own follow-up$/u);
     });
+  });
+
+  // The next keys belong to the request on screen, not to a draft that was read behind it.
+  it("keeps an asked-for request in the field when the window's own draft is read late", async () => {
+    const rows = keptDrafts();
+    const own = { text: "My own follow-up", revision: 1 };
+    rows.set("coding", own);
+    const read = summaryBoundary<ChatDraft>();
+    vi.mocked(readCodingWorkbenchDraft).mockImplementation(async (key) =>
+      key === "coding" ? read.promise : (rows.get(key) ?? { text: "", revision: 0 }),
+    );
+    show({ draftKey: "coding" });
+    fireEvent.click(await within(card()).findByRole("button", { name: "Prepare commit" }));
+    fireEvent.change(messageField(), { target: { value: "Prepare it without the tests" } });
+
+    await act(async () => read.resolve(own));
+
+    expect(messageField()).toHaveValue("Prepare it without the tests");
+    expect(screen.getByText(REQUEST_NOTICE)).toBeVisible();
+    fireEvent.change(messageField(), { target: { value: "" } });
+    expect(messageField()).toHaveValue("My own follow-up");
   });
 
   it("says beside the request that it could not be saved, and saves it on retry", async () => {

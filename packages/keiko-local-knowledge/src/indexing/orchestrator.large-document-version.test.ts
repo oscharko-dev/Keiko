@@ -20,6 +20,7 @@ import { createCapsule, getCapsule } from "../capsule-lifecycle.js";
 import { PinnedGenerationChangedError } from "../discovery/extract-progressive.js";
 import { documentIdFor } from "../discovery/index.js";
 import { folderScope, memoryFs } from "../discovery/test-support.js";
+import { searchVectorsForScope } from "../retrieval/_support.js";
 import type { KnowledgeLogEvent } from "../knowledge-log.js";
 import {
   createDefaultParserRegistry,
@@ -459,6 +460,143 @@ describe("a large document of a pod that moves onto another search model", () =>
       { phase: "complete", chunkCursor: vectorCount, embeddedChunkCursor: vectorCount },
     ]);
   }
+
+  // FU-1229-02.6: the pod's index is dropped because the stored text cannot be read. The run that
+  // repairs it must leave every passage the document had findable again.
+  async function found(modelId: string): Promise<readonly string[]> {
+    const adapter = scriptedAdapter({
+      responder: ({ input }) => ({
+        ok: true,
+        value: { vector: deterministicVector(input, 16), modelId },
+      }),
+    });
+    const texts = new Set<string>();
+    for (const passage of passages(large("A"))) {
+      const outcome = await searchVectorsForScope(store, adapter, { capsuleIds: [POD] }, passage, {
+        topK: PAGES.totalPages,
+      });
+      for (const reference of outcome.references) texts.add(JSON.stringify(reference.citation));
+    }
+    return [...texts].sort((left, right) => left.localeCompare(right));
+  }
+
+  function loseStoredText(): void {
+    store._internal.db.exec(
+      "DELETE FROM document_texts; DELETE FROM document_text_windows; " +
+        "UPDATE chunks SET augmented_text = NULL",
+    );
+  }
+
+  const bothWays = [true, false] as const;
+
+  it.each(bothWays)("finds every passage again on another model (reembedOnly %s)", async (only) => {
+    await run(large("A"));
+    const before = await found(DEFAULT_EMBEDDING.modelId);
+    expect(before).toHaveLength(PAGES.totalPages);
+
+    loseStoredText();
+    const { events } = await move(large("A"), {
+      replacementIdentity: { identity: NEXT, modelEpoch: 0, reembedOnly: only },
+    });
+
+    expect(events.at(-1)?.kind).toBe("job-completed");
+    expect(log.find((event) => event.op === "indexing.pod.model-replaced")?.extra).toMatchObject({
+      outcome: "index-dropped",
+    });
+    expect(await found(NEXT.modelId)).toEqual(before);
+    // The words alone would still be found: the vectors and the document have to be back too.
+    expect(version().vectors).toHaveLength(PAGES.totalPages);
+    expect(status()).toBe("extracted");
+  });
+
+  it.each(bothWays.flatMap((only) => [1, 3, 5].map((answered) => [answered, only] as const)))(
+    "completes a partly indexed document on another model (%i embedded, reembedOnly %s)",
+    async (answered, only) => {
+      await run(large("A"), { embeddingAdapter: failingAdapter(answered) });
+      expect(version().vectors).not.toHaveLength(PAGES.totalPages);
+
+      loseStoredText();
+      const { events } = await move(large("A"), {
+        replacementIdentity: { identity: NEXT, modelEpoch: 0, reembedOnly: only },
+      });
+
+      expect(events.at(-1)?.kind).toBe("job-completed");
+      expect(log.find((event) => event.op === "indexing.pod.model-replaced")?.extra).toMatchObject({
+        outcome: "index-dropped",
+      });
+      expect(version().vectors).toHaveLength(PAGES.totalPages);
+      expect(await found(NEXT.modelId)).toHaveLength(PAGES.totalPages);
+    },
+  );
+
+  // The move compares the instruction version, the checkpoint does not: without a reset the run
+  // would resume after the last page although the stored text is gone.
+  const inputForm = { ...DEFAULT_EMBEDDING, instructionVersion: "keiko-embedding-input-v2" };
+  const newInputForm = {
+    force: true,
+    replacementIdentity: { identity: inputForm, modelEpoch: 0, reembedOnly: true },
+  };
+
+  function expectEveryPageBack(): void {
+    expect(version().vectors).toHaveLength(PAGES.totalPages);
+    expect(version().document_text_windows).toHaveLength(PAGES.totalPages / PAGES.pagesPerWindow);
+  }
+
+  it("reads a partly indexed document again when only the input form changes", async () => {
+    await run(large("A"), { embeddingAdapter: failingAdapter(3) });
+    loseStoredText();
+
+    const events = await run(large("A"), newInputForm);
+
+    expect(events.at(-1)?.kind).toBe("job-completed");
+    expectEveryPageBack();
+  });
+
+  it("still reads it again when the run that dropped the index was stopped first", async () => {
+    await run(large("A"), { embeddingAdapter: failingAdapter(3) });
+    loseStoredText();
+    const stop = new AbortController();
+    await run(large("A"), {
+      ...newInputForm,
+      signal: stop.signal,
+      progressiveExtractors: [
+        {
+          ...extractorWith(),
+          extractWindows: (source, options): AsyncIterable<ProgressiveExtractionWindow> => {
+            stop.abort();
+            return extractorWith().extractWindows(source, options);
+          },
+        },
+      ],
+    });
+    expect(log.find((event) => event.op === "indexing.pod.model-replaced")?.extra).toMatchObject({
+      outcome: "index-dropped",
+    });
+
+    const events = await run(large("A"), newInputForm);
+
+    expect(events.at(-1)?.kind).toBe("job-completed");
+    expectEveryPageBack();
+  });
+
+  // A run stopped before anything was embedded leaves no vector, so no index is dropped: the move
+  // only renames the pod, and the read pages must not count then either.
+  it("reads it again when the pod had no vector yet", async () => {
+    const stop = new AbortController();
+    await run(large("A"), {
+      signal: stop.signal,
+      embeddingAdapter: adapterWith(() => {
+        stop.abort();
+      }),
+    });
+    expect(version().vectors).toHaveLength(0);
+    loseStoredText();
+
+    const events = await run(large("A"), newInputForm);
+
+    expect(events.at(-1)?.kind).toBe("job-completed");
+    expectEveryPageBack();
+  });
 
   it("embeds every passage once in a full rebuild", async () => {
     await run(large("A"));

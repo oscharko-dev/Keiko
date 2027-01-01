@@ -1073,9 +1073,8 @@ describe("EditorWidget workspace session", () => {
     });
     render(<EditorWidget root="/repo" file="src/a.ts" />);
     fireEvent.click(screen.getByRole("button", { name: "Open next root" }));
-    expect(await screen.findByTestId("editor-workspace-registration-notice")).toHaveTextContent(
-      "Folder could not be opened. Try again.",
-    );
+    const notice = await screen.findByTestId("editor-workspace-registration-notice");
+    await waitFor(() => expect(notice).toHaveTextContent("Folder could not be opened. Try again."));
     expect(screen.getByTestId("runtime-root")).toHaveTextContent("/repo");
     expect(screen.getByTestId("runtime-file")).toHaveTextContent("src/a.ts");
   });
@@ -1240,7 +1239,7 @@ describe("EditorWidget workspace session", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Fail save src/a.ts" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Save failed. The close action was not applied.",
+      "The file could not be saved, so it stays open.",
     );
     expect(screen.getByRole("dialog", { name: "Unsaved editor changes" })).toBeInTheDocument();
     expect(screen.getByTestId("runtime-file")).toHaveTextContent("src/a.ts");

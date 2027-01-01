@@ -123,6 +123,7 @@ import {
   type DesktopChatExecutionAdmission,
   activeGitChangeScope,
 } from "./chat-handlers.js";
+import { unhandledFailure } from "./route-error.js";
 import { CHAT_TURN_WAIT_CANCELLED, runSerializedChatTurn } from "./chat-turn-serializer.js";
 import { holdQueuedChatStream, type QueuedStreamHold } from "./chat-stream-queue.js";
 import { createRequestCancellation, isDetachedRequestResponse } from "./request-cancellation.js";
@@ -434,13 +435,30 @@ function errorEvent(
     // call is reused purely for its redacted code/message mapping (#154), not as a second response.
     result = desktopChatErrorResult(error, deps, correlationId, false);
   } catch {
-    return withId({ code: "INTERNAL", message: "An unexpected error occurred." });
+    const { code, message } = unhandledFailure(error);
+    return withId({ code, message });
   }
   const body = result.body as { error?: { code?: string; message?: string } };
   return withId({
     code: body.error?.code ?? "GATEWAY_ERROR",
     message: body.error?.message ?? "The model request failed.",
   });
+}
+
+// The person's terminal frame never depends on this record: what ended the answer, such as a full
+// disk, can refuse the settlement too, and a restart settles a turn that stays pending.
+function guardStreamSettlement(ctx: RouteContext, deps: UiHandlerDeps, settle: () => void): void {
+  try {
+    settle();
+  } catch (error) {
+    emitGatewayErrorDiagnostic(
+      deps,
+      error,
+      ctx.correlationId,
+      "POST /api/desktop/chat/stream",
+      "chat.stream.settle",
+    );
+  }
 }
 
 function settleInterruptedStream(
@@ -494,7 +512,9 @@ function failCancelledStreamTurn(
   if (settleStreamWithEndedBrowserSession(ctx, deps, turn, controller)) return;
   const failure = authenticationStreamFailure(ctx, deps, controller.signal);
   const state = failure === undefined && !termination.backpressure ? "cancelled" : "failed";
-  settleInterruptedStream(ctx, deps, turn, termination, state);
+  guardStreamSettlement(ctx, deps, () => {
+    settleInterruptedStream(ctx, deps, turn, termination, state);
+  });
   if (!termination.backpressure)
     writeTerminalFrame(ctx, sseMessage(failure ?? { event: "cancelled", data: {} }));
 }
@@ -1039,12 +1059,14 @@ function writeStreamFailure(
     requestIsAborted(controller.signal) &&
     authentication === undefined &&
     !termination.backpressure;
-  if (
-    !settleStreamWithEndedBrowserSession(ctx, deps, turn, controller) &&
-    !settlePromptPreparationRejection(deps, turn.prepared, turn.admitted, error)
-  ) {
-    settleInterruptedStream(ctx, deps, turn, termination, cancelled ? "cancelled" : "failed");
-  }
+  guardStreamSettlement(ctx, deps, () => {
+    if (
+      !settleStreamWithEndedBrowserSession(ctx, deps, turn, controller) &&
+      !settlePromptPreparationRejection(deps, turn.prepared, turn.admitted, error)
+    ) {
+      settleInterruptedStream(ctx, deps, turn, termination, cancelled ? "cancelled" : "failed");
+    }
+  });
   const event: DesktopChatStreamEvent =
     authentication ??
     (cancelled

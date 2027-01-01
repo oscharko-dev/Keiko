@@ -133,7 +133,27 @@ function draftQueryMatcher(jql: string): (issue: StoredIssue) => boolean {
     return (issue) =>
       Array.isArray(issue.fields.labels) && issue.fields.labels.some((label) => labels.has(label));
   const phrase = /summary ~ "\\"(.*)\\""/u.exec(jql)?.[1]?.replace(/\\(["\\])/gu, "$1");
-  return (issue) => phrase !== undefined && String(issue.fields.summary).includes(phrase);
+  if (phrase !== undefined) {
+    // Jira matches a phrase on whole words, in order, and indexes no punctuation between them:
+    // "Item 1" is not found inside "Item 12", and a quote in a title does not break a phrase.
+    const words = phrase.split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean);
+    const whole = new RegExp(
+      `(?<![\\p{L}\\p{N}])${words.join("[^\\p{L}\\p{N}\\p{M}]+")}(?![\\p{L}\\p{N}])`,
+      "u",
+    );
+    return (issue) => whole.test(String(issue.fields.summary));
+  }
+  // Without quotes Jira's text match finds every word, wherever it stands.
+  const words = /summary ~ "([^\\"]+)"$/u.exec(jql)?.[1]?.split(" ") ?? [];
+  return (issue) => {
+    // Whole indexed words, as Jira matches them; a part of a word is no match.
+    const summary = new Set(
+      String(issue.fields.summary)
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}\p{M}]+/u),
+    );
+    return words.length > 0 && words.every((word) => summary.has(word));
+  };
 }
 
 export function matchesDraftQuery(issue: StoredIssue, jql: string): boolean {

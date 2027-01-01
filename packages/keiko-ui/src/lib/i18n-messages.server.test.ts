@@ -136,6 +136,20 @@ describe("germanServerMessage", () => {
     expect(germanServerMessage(code, message)).toContain(action);
   });
 
+  // FU-1220-11.14: the question about a new repository showed the server's English reason.
+  it("says in German why a folder was not initialized as a repository", () => {
+    const route = readFileSync(
+      join(SERVER_SOURCE, "gitDelivery/repositoryInitializationRoutes.ts"),
+      "utf8",
+    );
+    const reasons = [...route.matchAll(/errorResult\(\s*\d+,\s*"(GIT_[A-Z_]+)",\s*"([^"]+)"/gu)];
+    // The interface sends neither a malformed nor an oversized request.
+    const reachable = reasons.filter(([, code = ""]) => !/BAD_REQUEST|TOO_LARGE/u.test(code));
+    expect(reachable).toHaveLength(7);
+    for (const [, code = "", sentence = ""] of reachable)
+      expect(germanServerMessage(code, sentence)).not.toContain("Technische Meldung");
+  });
+
   it("asks for a search model when none is set up for this pod", () => {
     for (const step of ["indexing", "refreshing"]) {
       expect(

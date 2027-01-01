@@ -1,5 +1,5 @@
 "use client";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { GitHubResultCard } from "./GitHubResultCard";
 import { GitHubReviewCard } from "./GitHubReviewCard";
 import {
@@ -397,6 +397,34 @@ function JiraItemName({ item }: { readonly item: JiraOutcomeItemName }): ReactNo
   else name = item.ambiguous === true ? `${item.summary} (${String(item.position)})` : item.summary;
   return <strong>{name} </strong>;
 }
+/** A possible match opens in Jira from the sentence that asks to check it. */
+function JiraProblemText({
+  problem,
+}: {
+  readonly problem: JiraToolOutcomeView["problems"][number];
+}): ReactNode {
+  const t = useTranslate();
+  const { messageKey, messageValues, issues = [] } = problem;
+  if (messageKey === undefined) return <span>{problem.message}</span>;
+  if (!issues.some((issue) => issue.href !== undefined))
+    return <span>{t(messageKey, messageValues)}</span>;
+  const [before, after] = t(messageKey, { ...messageValues, issues: "\u0000" }).split("\u0000");
+  return (
+    <span>
+      {before}
+      {issues.map((issue, index) => (
+        <Fragment key={issue.key}>
+          {index === 0 ? null : ", "}
+          <a className="sm-link" href={issue.href} target="_blank" rel="noopener noreferrer">
+            {issue.key}
+            <span className="sr-only"> {t("chat.jira.outcome.newTab")}</span>
+          </a>
+        </Fragment>
+      ))}
+      {after}
+    </span>
+  );
+}
 function JiraProblemList({ view }: { readonly view: JiraToolOutcomeView }): ReactNode {
   const t = useTranslate();
   return view.problems.length === 0 ? null : (
@@ -405,11 +433,7 @@ function JiraProblemList({ view }: { readonly view: JiraToolOutcomeView }): Reac
         <li key={`${String(problem.item?.position ?? 0)}:${problem.field ?? ""}:${String(index)}`}>
           {problem.item === undefined ? null : <JiraItemName item={problem.item} />}
           {problem.field === undefined ? null : <strong>{problem.field}: </strong>}
-          <span>
-            {problem.messageKey === undefined
-              ? problem.message
-              : t(problem.messageKey, problem.messageValues)}
-          </span>
+          <JiraProblemText problem={problem} />
         </li>
       ))}
       {view.hiddenProblemCount === 0 ? null : (

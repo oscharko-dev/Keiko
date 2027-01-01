@@ -207,6 +207,32 @@ const SENTENCES: ReadonlyMap<string, string> = new Map([
   ],
   ["The configured model was not found.", "Dieses Modell ist nicht mehr eingerichtet."],
   ["The model's readiness check is still running.", "Das Modell wird noch geprüft."],
+  // Initializing a folder as a Git repository
+  ["Git is not available on this host.", "Git ist auf diesem Computer nicht verfügbar."],
+  [
+    "Repository initialization did not finish within the bounded execution window.",
+    "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
+  ],
+  [
+    "Git refused the selected project because its ownership is unsafe.",
+    "Git arbeitet nicht in diesem Ordner, weil er einem anderen Benutzer gehört.",
+  ],
+  [
+    "The selected project could not be initialized as a Git repository.",
+    "Git konnte in diesem Ordner kein Repository anlegen.",
+  ],
+  [
+    "Repository initialization failed. Use the request support ID to inspect diagnostics.",
+    "Beim Anlegen ist ein unerwarteter Fehler aufgetreten.",
+  ],
+  [
+    "The selected project is already inside a Git repository.",
+    "Dieser Ordner liegt bereits in einem Git-Repository.",
+  ],
+  [
+    "The requested project is not a selected workspace.",
+    "Dieser Ordner ist in Keiko nicht mehr verbunden.",
+  ],
   // GitHub and connector pods
   ["An active app session is required.", `Deine Sitzung ist abgelaufen. ${RELOAD}`],
   ["GitHub Pod storage is unavailable.", "Der Speicher der GitHub-Pods ist nicht erreichbar."],
@@ -317,6 +343,10 @@ const CODES: ReadonlyMap<string, string> = new Map([
   ["BUSY", "Das wird gerade bearbeitet. Versuche es gleich noch einmal."],
   ["RATE_LIMITED", "Das waren zu viele Anfragen. Warte einen Moment und versuche es noch einmal."],
   ["STARTUP_RECOVERY_PENDING", "Keiko startet noch. Versuche es gleich noch einmal."],
+  [
+    "STORAGE_FULL",
+    "Die Festplatte dieses Computers ist voll. Gib Speicherplatz frei und versuche es dann erneut.",
+  ],
   ["ENOSPC", "Auf diesem Computer ist kein Speicherplatz mehr frei."],
   ["ENOENT", "Diese Datei oder diesen Ordner gibt es nicht mehr."],
   ["EACCES", "Keiko darf hier nicht lesen oder schreiben."],

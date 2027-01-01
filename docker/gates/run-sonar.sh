@@ -422,7 +422,14 @@ KEIKO_LOCAL_SONAR_TOKEN="${token}" "${compose[@]}" run --rm --no-deps \
   -Dsonar.projectKey="${project}" \
   -Dsonar.projectName="Keiko (local pre-push scan)" \
   -Dsonar.scm.disabled=true \
-  -Dsonar.exclusions="${local_exclusions}${project_exclusions:+,${project_exclusions}}"
+  -Dsonar.exclusions="${local_exclusions}${project_exclusions:+,${project_exclusions}}" || {
+  status=$?
+  printf '\033[31m✘ the analysis failed\033[0m\n' >&2
+  printf '  If its log says the JavaScript heap ran out of memory, raise the heap (now %s MiB):\n' \
+    "${node_maxspace}" >&2
+  printf '  KEIKO_LOCAL_SONAR_NODE_MAXSPACE=9000 npm run gates:sonar\n' >&2
+  exit "${status}"
+}
 
 # SonarQube Community carries no shell analyzer — `api/languages/list` has no shell entry, and
 # `shelldre:*` rules do not exist there — while SonarCloud runs them. A clean scan here therefore

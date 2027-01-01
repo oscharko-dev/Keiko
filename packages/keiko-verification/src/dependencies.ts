@@ -24,7 +24,7 @@
 
 import { ISOLATION_UNAVAILABLE_DENIAL_PREFIX } from "./plan.js";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { redact, type SecurityLogSink } from "@oscharko-dev/keiko-security";
 import {
   CommandCancelledError,
@@ -78,7 +78,11 @@ import {
   writeRegistryEgressUserconfig,
   type RegistryEgressUserconfig,
 } from "./registryEgressUserconfig.js";
-import { workspaceMemberCandidates, workspaceMemberRoots } from "./workspaceMembers.js";
+import {
+  namedWorkspaceMembers,
+  workspaceMemberCandidates,
+  workspaceMemberRoots,
+} from "./workspaceMembers.js";
 
 // Only `npm install` with lifecycle scripts disabled; the argument vector is fixed by this module
 // and never model-supplied, so the rule is a second, independent statement of the same invariant.
@@ -892,12 +896,16 @@ function installedTreeCurrent(
   return treeNewerThanInputs(root, fs) && completedInstallCurrent(root, fs, target);
 }
 
-// npm's own currency heuristic: its hidden lockfile was written after the manifest and lockfiles.
+// npm's own currency heuristic: its hidden lockfile was written after the manifest, the lockfiles and
+// the manifest of every workspace member, whose dependencies live in the same tree.
 function treeNewerThanInputs(root: string, fs: WorkspaceFs): boolean {
   const installed = optionalInspectionStat(fs, join(root, INSTALLED_TREE_MARKER))?.mtimeMs;
   if (installed === undefined) return false;
-  const inputs = [MANIFEST, ...LOCKFILES]
-    .map((name) => optionalInspectionStat(fs, join(root, name))?.mtimeMs)
+  const inputs = [
+    ...[MANIFEST, ...LOCKFILES].map((name) => join(root, name)),
+    ...[...memberFolders(root, fs)].map((member) => join(member, MANIFEST)),
+  ]
+    .map((path) => optionalInspectionStat(fs, path)?.mtimeMs)
     .filter((mtime): mtime is number => mtime !== undefined);
   return inputs.every((mtime) => mtime <= installed);
 }
@@ -942,6 +950,50 @@ function assertInstallDirectory(root: string, fs: WorkspaceFs): void {
     throw new InstallInspectionError("DEPENDENCY_TREE_DIRECTORY_UNSAFE");
 }
 
+// The members npm keeps in this folder's one tree; none when the list cannot be resolved.
+function memberFolders(root: string, fs: WorkspaceFs): ReadonlySet<string> {
+  const manifest = readManifest(root, fs);
+  if (typeof manifest !== "object" || !workspacesContained(manifest.workspaces)) return new Set();
+  return namedWorkspaceMembers(root, manifest.workspaces, fs) ?? new Set();
+}
+
+// A workspace root often declares nothing itself; npm still installs what its members declare.
+function membersDeclareDependencies(root: string, fs: WorkspaceFs): boolean {
+  return [...memberFolders(root, fs)].some((member) => {
+    const declared = readManifest(member, fs);
+    return typeof declared === "object" && declaredDependencyCount(declared) > 0;
+  });
+}
+
+/**
+ * Where npm installs what the package in `packageDir` needs: at the nearest folder above it, up to
+ * the workspace root, whose `workspaces` name it, because npm keeps one tree for all members there;
+ * otherwise in the package folder itself. A list Keiko cannot resolve does not move the install, nor
+ * does a package folder that cannot be read, which is reported.
+ */
+export function npmInstallRoot(
+  workspaceRoot: string,
+  packageDir: string,
+  fs: WorkspaceFs,
+  onFailure?: DependencyBootstrapDeps["onFailure"],
+): string {
+  const packageRoot = join(workspaceRoot, packageDir);
+  let target: string;
+  try {
+    target = fs.realPath(packageRoot);
+  } catch (error) {
+    reportDependencyBootstrapFailure({ onFailure }, "inspection", error);
+    return packageRoot;
+  }
+  let folder = posix.normalize(packageDir);
+  while (folder !== ".") {
+    folder = posix.dirname(folder);
+    const root = join(workspaceRoot, folder);
+    if (memberFolders(root, fs).has(target)) return root;
+  }
+  return packageRoot;
+}
+
 export function planDependencyBootstrap(
   workspace: WorkspaceInfo,
   fs: WorkspaceFs,
@@ -961,7 +1013,9 @@ export function planDependencyBootstrap(
   if (manifest === "unreadable") {
     return { kind: "refused", reason: "manifest-unreadable", lockfile };
   }
-  if (declaredDependencyCount(manifest) === 0) return { kind: "none" };
+  if (declaredDependencyCount(manifest) === 0 && !membersDeclareDependencies(root, fs)) {
+    return { kind: "none" };
+  }
   const refusal =
     registry === "unusable"
       ? "registry-unusable"

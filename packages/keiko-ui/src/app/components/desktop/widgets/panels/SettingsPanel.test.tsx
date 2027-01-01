@@ -80,11 +80,9 @@ import {
 
 // These tests exercise a surface the interface hides. The feature stays in the product, so
 // it is tested as if offered; interfaceOffer.entry-paths.test.ts proves the hide itself.
-vi.mock("../../windows/interfaceOffer", () => ({
-  INTERFACE_HIDDEN_WINDOW_TYPES: new Set(),
-  isWindowTypeOffered: (): boolean => true,
-  isFigmaSetupOffered: (): boolean => true,
-}));
+vi.mock("../../windows/interfaceOffer", async (original) =>
+  (await import("../../windows/__tests__/everythingOffered")).everythingOffered(original),
+);
 
 // The per-model readiness action reads "Activate" until the model has a verdict and "Check again"
 // afterwards; it stays in place, disabled, while a check runs (design-system/settings-models.html).
@@ -1596,6 +1594,8 @@ describe("SettingsPanel tabs (uiux-fix C070/C147)", () => {
     render(<SettingsPanel />);
     const modelsTab = screen.getByRole("button", { name: "Models" });
     expect(modelsTab).toHaveAttribute("aria-pressed", "true");
+    // The module class carries the single active marker (SettingsTabs.module.css).
+    expect(modelsTab.className).toContain("cmpSettingsTab");
     const generalTab = screen.getByRole("button", { name: "General" });
     expect(generalTab).toHaveAttribute("aria-pressed", "false");
     // The redundant onPointerDown was removed; onClick drives the

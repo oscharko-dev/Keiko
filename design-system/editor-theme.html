@@ -999,12 +999,14 @@
               <tr>
                 <td><code>--ed-syn-keyword</code></td>
                 <td class="mono-fg">tokenColors →</td>
-                <td><code>keyword, storage.type, keyword.control</code></td>
+                <td>
+                  <code>keyword, storage.type, keyword.control, tag, metatag, meta.directive</code>
+                </td>
               </tr>
               <tr>
                 <td><code>--ed-syn-string</code></td>
                 <td class="mono-fg">tokenColors →</td>
-                <td><code>string, string.template</code></td>
+                <td><code>string, string.template, attribute.value, metatag.content</code></td>
               </tr>
               <tr>
                 <td><code>--ed-syn-comment</code></td>
@@ -1019,12 +1021,59 @@
               <tr>
                 <td><code>--ed-syn-function</code></td>
                 <td class="mono-fg">tokenColors →</td>
-                <td><code>entity.name.function, support.function</code></td>
+                <td>
+                  <code
+                    >entity.name.function, support.function, annotation, predefined,
+                    string.link</code
+                  >
+                </td>
               </tr>
               <tr>
                 <td><code>--ed-syn-property</code></td>
                 <td class="mono-fg">tokenColors →</td>
-                <td><code>variable.other.property, meta.object-literal.key</code></td>
+                <td>
+                  <code>variable.other.property, meta.object-literal.key, attribute.name</code>
+                </td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-number</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>number, constant.numeric, attribute.value.number, .unit, .hex</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-constant</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>constant.language, keyword.constant, literal</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-variable</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>variable, identifier, namespace</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-operator</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>operator, keyword.operator</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-punct</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>delimiter, punctuation, meta.separator</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-regexp</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>regexp, string.escape</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-error</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>invalid</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-punct · -function · -type</code></td>
+                <td class="mono-fg">colors →</td>
+                <td><code>editorBracketHighlight.foreground1 · 2 · 3 (by depth)</code></td>
               </tr>
               <tr>
                 <td><code>--ed-bg · --ed-fg</code></td>

@@ -232,6 +232,8 @@ interface JiraOutcomeProblem {
   /** A catalog sentence that replaces `message` where the raw text is the model's instruction. */
   readonly messageKey?: WidgetMessageKey;
   readonly messageValues?: Readonly<Record<string, string | number>>;
+  /** The possible matches the sentence's `{issues}` names, linked where the address is known. */
+  readonly issues?: readonly JiraOutcomeIssue[];
 }
 /**
  * One card sentence per draft refusal that is not a field problem, by `data.draftRefusal`: the
@@ -880,7 +882,10 @@ function compactKeys(data: UnknownRecord | undefined): ListedKeys {
     count: created.count + found.count + (count(data.unlistedKeyCount) ?? 0),
   };
 }
-function identityConflictProblem(data: UnknownRecord | undefined): JiraOutcomeProblem | undefined {
+function identityConflictProblem(
+  data: UnknownRecord | undefined,
+  prefix?: unknown,
+): JiraOutcomeProblem | undefined {
   const conflict = parseJiraMutationIdentityConflict(data?.identityConflict);
   if (conflict === undefined) return undefined;
   const message = conflict.issueKeys.join(", ");
@@ -893,14 +898,16 @@ function identityConflictProblem(data: UnknownRecord | undefined): JiraOutcomePr
     message,
     messageKey: conflict.moreCount === 0 ? "chat.jira.outcome.identityConflictKeys" : moreKey,
     messageValues: { issues: message, count: conflict.moreCount },
+    issues: conflict.issueKeys.map((key) => linked({ key }, prefix)),
   };
 }
 function problemsOf(
   data: UnknownRecord | undefined,
   item?: JiraOutcomeItemName,
+  prefix?: unknown,
 ): JiraOutcomeProblem[] {
   const own = item === undefined ? {} : { item };
-  const conflict = identityConflictProblem(data);
+  const conflict = identityConflictProblem(data, prefix ?? data?.browseUrlPrefix);
   if (conflict !== undefined) return [{ ...own, ...conflict }];
   const fieldErrors = Array.isArray(data?.fieldErrors) ? data.fieldErrors : [];
   // `messages` of a refusal Keiko's own field check made are the model's instructions, never the
@@ -1005,7 +1012,7 @@ function itemProblemsOf(
 ): JiraOutcomeProblem[] {
   const items = Array.isArray(data?.items) ? data.items : [];
   return items.flatMap((entry, index) =>
-    problemsOf(record(entry), itemName(entry, index, reviewed)),
+    problemsOf(record(entry), itemName(entry, index, reviewed), data?.browseUrlPrefix),
   );
 }
 /** Whether Keiko's own field check refused this result or item before Jira saw it. */

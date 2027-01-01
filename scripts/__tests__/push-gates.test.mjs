@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   dataFlowUnchecked,
+  designReferenceGate,
   lintHeadroomGate,
   shellRuleGate,
   sonarGate,
@@ -189,5 +190,62 @@ describe("the taint rules no local run measures", () => {
 
   it("says nothing when no changed script takes such input", () => {
     expect(dataFlowUnchecked({ ...tree({}), files: ["README.md"] })).toBeUndefined();
+  });
+});
+
+describe("the design-system reference tests", () => {
+  const cwd = "/repo";
+  const missing = "browserType.launch: Executable doesn't exist at /x";
+  const judgeDesign = (files, result) => {
+    const run = vi.fn(() => result);
+    const verdict = designReferenceGate({ cwd, paths: files, run, exists: () => true });
+    return { run, verdict };
+  };
+
+  it("runs them when the design system or the interface changes", () => {
+    const inputs = [
+      "design-system/jira.css",
+      "packages/keiko-ui/src/app/a.module.css",
+      "packages/keiko-ui/design-tokens.mjs",
+      "packages/keiko-ui/public/avatar.svg",
+      "packages/keiko-editor/src/Panel.tsx",
+      "packages/keiko-security/src/browser-handoff-page.ts",
+    ];
+    for (const path of inputs) {
+      const { run, verdict } = judgeDesign([path], { status: 0, stdout: "" });
+      expect(run).toHaveBeenCalledWith(
+        process.execPath,
+        ["design-system/run-tests.js", "chromium"],
+        expect.objectContaining({ cwd }),
+      );
+      expect(verdict).toMatchObject({ code: 0 });
+    }
+  });
+
+  it("is red for a failed reference test", () => {
+    const stdout = "✖ failing tests:\n\ntest at a.test.js:1:1\nAssertionError: --chip-cover";
+    expect(judgeDesign(["design-system/a.css"], { status: 1, stdout }).verdict).toMatchObject({
+      code: 1,
+    });
+  });
+
+  it("stays red when a missing browser hides only some of the failures", () => {
+    const stdout = `✖ failing tests:\n\ntest at a.test.js:1:1\n${missing}\n\ntest at b.test.js:1:1\nAssertionError`;
+    expect(judgeDesign(["design-system/a.css"], { status: 1, stdout }).verdict).toMatchObject({
+      code: 1,
+    });
+  });
+
+  it("cannot judge when only the browser is missing", () => {
+    const stdout = `✖ failing tests:\n\ntest at a.test.js:1:1\n${missing}`;
+    expect(judgeDesign(["design-system/a.css"], { status: 1, stdout }).verdict).toEqual({
+      unavailable: expect.stringContaining("npx playwright install chromium"),
+    });
+  });
+
+  it("has nothing to do for other changes", () => {
+    const { run, verdict } = judgeDesign(["packages/keiko-server/src/a.ts"], { status: 0 });
+    expect(verdict).toBeUndefined();
+    expect(run).not.toHaveBeenCalled();
   });
 });

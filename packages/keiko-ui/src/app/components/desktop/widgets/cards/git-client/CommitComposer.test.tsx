@@ -67,6 +67,7 @@ function renderComposer(props: Partial<Parameters<typeof CommitComposer>[0]> = {
       previewError={null}
       previewRevision={0}
       onPreview={onPreview}
+      onRetryPreview={vi.fn()}
       onCommit={onCommit}
       {...props}
     />,
@@ -203,6 +204,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewDraft: null,
       previewError: null,
       onPreview,
+      onRetryPreview: vi.fn(),
       onCommit: vi.fn(),
     } as const;
     const view = render(<CommitComposer {...props} previewRevision={1} />);
@@ -233,14 +235,14 @@ describe("CommitComposer — preview and outcomes", () => {
 
   it("retries with the currently composed message when Retry preview is clicked", async () => {
     const user = userEvent.setup();
-    const { onPreview } = renderComposer({ previewError: "preview route unavailable" });
+    const onRetryPreview = vi.fn();
+    renderComposer({ previewError: "preview route unavailable", onRetryPreview });
     await user.type(screen.getByLabelText("Summary"), "feat: x");
-    onPreview.mockClear();
 
     await user.click(screen.getByRole("button", { name: "Retry preview" }));
 
-    expect(onPreview).toHaveBeenCalledOnce();
-    expect(onPreview).toHaveBeenCalledWith("feat: x");
+    expect(onRetryPreview).toHaveBeenCalledOnce();
+    expect(onRetryPreview).toHaveBeenCalledWith("feat: x");
   });
 
   it("hides stale draft, policy, and preview errors when the staged selection becomes empty", () => {
@@ -254,6 +256,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewError: "stale preview error",
       previewRevision: 1,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onCommit: vi.fn(),
     } as const;
     const view = render(<CommitComposer {...props} stagedFileCount={2} />);
@@ -371,6 +374,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewRequestRevision: 1,
       previewError: null,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onGenerateDraft: vi.fn(async () => suggestedMessage),
       onCommit: vi.fn(),
     } as const;
@@ -405,6 +409,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewRequestRevision: 1,
       previewError: null,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onGenerateDraft: vi.fn(async () => suggestedMessage),
       onCommit: vi.fn(),
     } as const;
@@ -472,6 +477,7 @@ describe("CommitComposer — preview and outcomes", () => {
         previewDraft: null,
         previewError: null,
         onPreview: vi.fn(),
+        onRetryPreview: vi.fn(),
         onGenerateDraft: (): Promise<string> =>
           new Promise((resolve) => {
             resolveDraft = resolve;
@@ -517,6 +523,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewDraft: null,
       previewError: null,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onGenerateDraft: (): Promise<string> => new Promise(() => undefined),
       onCommit: vi.fn(),
     } as const;
@@ -562,6 +569,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewDraft: null,
       previewError: null,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onGenerateDraft: (): Promise<string> => new Promise(() => undefined),
       onCommit: vi.fn(),
     } as const;
@@ -589,6 +597,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewDraft: null,
       previewError: null,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onGenerateDraft: (): Promise<string> => new Promise(() => undefined),
       onCommit: vi.fn(),
     } as const;
@@ -624,6 +633,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewRequestRevision: 1,
       previewError: null,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onGenerateDraft: vi.fn(async () => rawSuggested),
       onCommit: vi.fn(),
     } as const;
@@ -1090,6 +1100,7 @@ describe("CommitComposer — unresolved conflicts (#4445)", () => {
             summaryValue="fix: retained"
             bodyValue="Retained detail."
             onPreview={onPreview}
+            onRetryPreview={vi.fn()}
             onGenerateDraft={onGenerateDraft}
             onCommit={onCommit}
           />

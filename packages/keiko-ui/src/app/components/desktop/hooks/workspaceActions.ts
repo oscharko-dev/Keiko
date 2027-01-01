@@ -702,17 +702,26 @@ function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
     // path is coerced to a contained root-relative identifier rather than deriving a new root.
     const normalizedRoot = normalizeEditorOpenRoot(root);
     if (normalizedRoot.length === 0) {
-      return { ok: false, message: "Select a repository source before opening file references." };
+      return {
+        ok: false,
+        message: "Select a repository source before opening file references.",
+        reason: "no-source",
+      };
     }
     const normalizedPath = toRootRelativeOpenPath(normalizedRoot, path);
     if (normalizedPath.length === 0) {
-      return { ok: false, message: "This repository reference is not a valid file path." };
+      return {
+        ok: false,
+        message: "This repository reference is not a valid file path.",
+        reason: "invalid-path",
+      };
     }
     const vp = worldVP();
     if (vp === null) {
       return {
         ok: false,
         message: "Unable to open editor because the workspace viewport is not ready.",
+        reason: "not-ready",
       };
     }
     const reveal = revealCfg(lineStart, lineEnd);
@@ -757,6 +766,7 @@ function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
       return {
         ok: false,
         message: "Unable to open editor because the workspace window limit is reached.",
+        reason: "window-limit",
       };
     }
     const t = WIN_TYPES.editor;

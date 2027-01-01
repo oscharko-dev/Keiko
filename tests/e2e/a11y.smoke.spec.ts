@@ -13,6 +13,8 @@ import {
 } from "./support/a11y-surfaces.js";
 import { type AxeViolation, formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
+import { allControlsTabKey } from "./support/keyboard-navigation.js";
+import { settleAnimations } from "./support/settle-animations.js";
 import { openEditorWorkspace, seedEditorWindow } from "./support/editorWorkspace.js";
 
 // Documented baseline of pre-existing real-browser serious/critical violations that this gate does
@@ -211,9 +213,7 @@ function updateNoticeOpener(severity: UpdateNoticeSeverity): SurfaceOpener {
     const notice = page.getByRole(role, { name: "Keiko update notification" });
     await expect(notice).toBeVisible();
     // The notice fades in from opacity 0; a scan during that fade measures a blend, not its colours.
-    await notice.evaluate(async (element) => {
-      await Promise.allSettled(element.getAnimations().map((animation) => animation.finished));
-    });
+    await settleAnimations(notice);
     return ".update-notice";
   };
 }
@@ -229,9 +229,7 @@ const openChatWindow: SurfaceOpener = async (page, request, theme) => {
   const chatWindow = page.getByRole("region", { name: `Chat — ${chat.title}` });
   await expect(chatWindow).toBeVisible();
   await expect(chatWindow.getByRole("textbox", { name: "Chat message" })).toBeVisible();
-  await chatWindow.locator(".chatw-empty").evaluate(async (element) => {
-    await Promise.allSettled(element.getAnimations().map((animation) => animation.finished));
-  });
+  await settleAnimations(chatWindow.locator(".chatw-empty"));
   return `.window[data-window-id="${CHAT_WINDOW_ID}"]`;
 };
 
@@ -333,12 +331,7 @@ const openDeleteConfirm: SurfaceOpener = async (page, request, theme) => {
   expect(await dialog.evaluate((element) => element.tagName)).toBe("DIALOG");
   const confirm = dialog.getByRole("button", { name: "Delete" });
   const cancel = dialog.getByRole("button", { name: "Cancel" });
-  // macOS WebKit follows Safari's default field-only Tab navigation; Option-Tab includes buttons.
-  // Linux WebKit and the other engines retain ordinary Tab navigation.
-  const tab =
-    process.platform === "darwin" && page.context().browser()?.browserType().name() === "webkit"
-      ? "Alt+Tab"
-      : "Tab";
+  const tab = await allControlsTabKey(page);
   await expect(confirm).toBeFocused();
   await page.keyboard.press(tab);
   await expect(cancel).toBeFocused();

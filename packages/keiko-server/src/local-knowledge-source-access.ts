@@ -74,14 +74,18 @@ export function recordedSourceDenial(
 
 /**
  * Whether the deny list refuses one of the selected files itself, a credential file for example, in a
- * folder that is allowed. A refusal is recorded like that of a location; neither names the file.
+ * folder that is allowed. A link is judged by its own name and by the file it leads to, as indexing
+ * does. A refusal is recorded like that of a location; neither names the file.
  */
 export function recordedSelectedFileDenial(
   root: string,
   files: readonly string[],
   correlationId: string | undefined,
 ): boolean {
-  const denied = files.some((file) => isDenied(join(root, file)));
+  const denied = files.some((file) => {
+    const selected = join(root, file);
+    return isDenied(selected) || isDenied(canonicalPath(selected));
+  });
   if (denied) recordDenial("deny-list", correlationId);
   return denied;
 }
