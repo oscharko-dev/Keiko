@@ -459,7 +459,7 @@ function useChosenIntent(
   const [placed, setPlaced] = useState<WorkspaceSelectionIntent | undefined>(undefined);
   const key = locationSelectionKey(input);
   const matched = intent !== undefined && matchesWorkspaceSelection(intent.target, input);
-  const shown = matched || (intent !== undefined && intent.previousKey === key);
+  const shown = matched || intent?.previousKey === key;
   // Moved on while rendering: an effect would let the window bind once without the choice.
   if (intent !== undefined && intent !== placed && shown && movesOn(intent, owner)) {
     const ownFolder = intent.ownFolder && !opensOwnFolder(input, intent.target.root);

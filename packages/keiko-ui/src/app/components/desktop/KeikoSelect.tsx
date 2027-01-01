@@ -535,7 +535,7 @@ function KeikoSelectMenuSection({
     >
       {section.label !== undefined ? (
         <div
-          className={`ksel-section-label${marked ? ` ${styles.cmpPairedLabel ?? ""}` : ""}`}
+          className={partClass("ksel-section-label", marked ? styles.cmpPairedLabel : undefined)}
           id={sectionLabelId}
         >
           {section.label}
