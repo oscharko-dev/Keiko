@@ -42,7 +42,10 @@ export const startsEndsRule = {
   },
 };
 
-export const KEIKO_SONAR_PREFIX = "keiko-sonar/";
+// Not `keiko-sonar`: eslint.config.js already gives that name to another plugin, and ESLint refuses
+// two plugins of one name for the same file.
+export const KEIKO_SONAR_PLUGIN = "keiko-sonar-profile";
+export const KEIKO_SONAR_PREFIX = `${KEIKO_SONAR_PLUGIN}/`;
 export const STARTS_ENDS_RULE = `${KEIKO_SONAR_PREFIX}S6557`;
 export const keikoSonarPlugin = { rules: { S6557: startsEndsRule } };
 

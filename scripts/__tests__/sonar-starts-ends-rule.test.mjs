@@ -2,6 +2,7 @@ import { Linter } from "eslint";
 import { describe, expect, it } from "vitest";
 import { summarise, createEngine, startsEndsRules } from "../check-sonar-rules.mjs";
 import {
+  KEIKO_SONAR_PLUGIN,
   STARTS_ENDS_RULE,
   addedLines,
   keikoSonarPlugin,
@@ -10,7 +11,7 @@ import {
 
 const lint = (code) =>
   new Linter().verify(code, {
-    plugins: { "keiko-sonar": keikoSonarPlugin },
+    plugins: { [KEIKO_SONAR_PLUGIN]: keikoSonarPlugin },
     rules: { [STARTS_ENDS_RULE]: "error" },
   });
 
@@ -36,6 +37,15 @@ describe("S6557 in the local Sonar check", () => {
     "x.test(y);",
   ])("leaves %s alone", (code) => {
     expect(lint(code)).toEqual([]);
+  });
+
+  // The repository's own config gives four scripts a plugin too. Under one name ESLint refused the
+  // whole run before it read a file (PR 5064).
+  it("reads the scripts the repository's own config gives another Sonar plugin", async () => {
+    const [result] = await createEngine().lintText("export const value = 1;\n", {
+      filePath: "scripts/check-sonar-pr-quality-gate.mjs",
+    });
+    expect(result.messages).toEqual([]);
   });
 
   it("is part of the engine the check runs, on the line that failed on GitHub", async () => {

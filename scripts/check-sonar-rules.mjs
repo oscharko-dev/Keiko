@@ -30,6 +30,7 @@ import {
   sonarWildcardMatcher,
 } from "./sonar-analysis-scope.mjs";
 import {
+  KEIKO_SONAR_PLUGIN,
   KEIKO_SONAR_PREFIX,
   STARTS_ENDS_RULE,
   keikoSonarPlugin,
@@ -293,13 +294,13 @@ function startsEndsConfigs() {
     {
       files: TYPESCRIPT_FILES,
       ignores: NAMED_TEST_FILES,
-      plugins: { "keiko-sonar": keikoSonarPlugin },
+      plugins: { [KEIKO_SONAR_PLUGIN]: keikoSonarPlugin },
       rules: startsEndsRules("typescript"),
     },
     {
       files: JAVASCRIPT_FILES,
       ignores: NAMED_TEST_FILES,
-      plugins: { "keiko-sonar": keikoSonarPlugin },
+      plugins: { [KEIKO_SONAR_PLUGIN]: keikoSonarPlugin },
       rules: startsEndsRules("javascript"),
     },
   ];
