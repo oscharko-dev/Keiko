@@ -262,7 +262,6 @@ import {
 } from "./editorExternalChangeState";
 import type { DebugSessionState, EditorDebugSessionHostProps } from "./EditorDebugSessionHost";
 import type { EditorFileHistoryPanelProps } from "./EditorFileHistoryPanel";
-import { notifyGitRepositoryStateInvalidated } from "./git-repository-state-events";
 import { EditorGitHunkPeek } from "./EditorGitHunkPeek";
 import {
   discardEditorHotExitSnapshot,
@@ -290,6 +289,7 @@ import { readableTabCapacity, visibleTabsForCapacity } from "./editorTabViewport
 import {
   GIT_REPOSITORY_STATE_INVALIDATED_EVENT,
   gitRepositoryStateInvalidationRoots,
+  notifyGitRepositoryStateInvalidated,
 } from "./git-repository-state-events";
 import { useEditorSettings } from "./useEditorSettings";
 import { useEditorVerificationRun } from "./useEditorVerificationRun";

@@ -33,7 +33,11 @@ export interface EditorGitHunkPeekProps {
   readonly onClose: () => void;
 }
 
-function StageHunk(props: EditorGitHunkPeekProps): ReactElement | null {
+function StageHunk(props: {
+  readonly peek: EditorGitGutterPeek;
+  readonly labels: EditorGitHunkPeekLabels;
+  readonly onStage: EditorGitHunkPeekProps["onStage"];
+}): ReactElement | null {
   const [stage, setStage] = useState<"ready" | "pending" | "refused">("ready");
   const selector = props.peek.hunk.stageId;
   const run = props.onStage;
@@ -92,9 +96,9 @@ export function EditorGitHunkPeek(props: EditorGitHunkPeekProps): ReactElement {
   const extension = props.path.includes(".") ? (props.path.split(".").pop() ?? "code") : "code";
   const layer = props.peek.layer === "staged" ? props.labels.staged : props.labels.unstaged;
   return (
-    <section
+    <dialog
+      open
       className={styles.peek}
-      role="dialog"
       aria-modal="false"
       aria-label={`${props.labels.title}: ${props.path}, ${layer}`}
       data-testid="editor-git-hunk-peek"
@@ -104,7 +108,7 @@ export function EditorGitHunkPeek(props: EditorGitHunkPeekProps): ReactElement {
           <FileTypeIcon name={props.path} size={14} inline />
           {`${props.labels.title}: ${props.path} · ${layer}`}
         </span>
-        <StageHunk {...props} />
+        <StageHunk peek={props.peek} labels={props.labels} onStage={props.onStage} />
         <button
           ref={closeRef}
           type="button"
@@ -131,6 +135,6 @@ export function EditorGitHunkPeek(props: EditorGitHunkPeekProps): ReactElement {
           meta: props.labels.metadataLine,
         }}
       />
-    </section>
+    </dialog>
   );
 }

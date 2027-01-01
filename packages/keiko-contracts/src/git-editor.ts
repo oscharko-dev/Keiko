@@ -263,7 +263,7 @@ function hasValidHunkCoordinates(value: Readonly<Record<string, unknown>>): bool
 
 function isOptionalStageSelector(value: unknown): boolean {
   return (
-    value === undefined || (typeof value === "string" && /^[a-f0-9]{64}:[0-9]{1,10}$/u.test(value))
+    value === undefined || (typeof value === "string" && /^[a-f0-9]{64}:\d{1,10}$/u.test(value))
   );
 }
 

@@ -181,7 +181,7 @@ const STAGE_SPEC: LocalMutationSpec = {
       (pathspecs.length !== 1 ||
         obj.includeUntracked ||
         typeof obj.hunkId !== "string" ||
-        !/^[a-f0-9]{64}:[0-9]{1,10}$/u.test(obj.hunkId))
+        !/^[a-f0-9]{64}:\d{1,10}$/u.test(obj.hunkId))
     )
       return { ok: false };
     return {

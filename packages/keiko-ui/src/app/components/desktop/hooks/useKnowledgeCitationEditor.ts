@@ -318,7 +318,7 @@ function downloadOriginal(
   original: string,
   extension: KnowledgeDocumentPassage["extension"],
 ): void {
-  const bytes = Uint8Array.from(atob(original), (char) => char.charCodeAt(0));
+  const bytes = Uint8Array.from(atob(original), (char) => char.codePointAt(0) ?? 0);
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
   try {
     const link = document.createElement("a");

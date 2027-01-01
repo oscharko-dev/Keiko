@@ -36,9 +36,12 @@ const DIAGNOSTIC_OVERVIEW_MARKER_HEIGHT = 4;
 /** A sized placeholder shown while Monaco loads — same box as the editor, so no layout shift. */
 function EditorLoadingBox({ label }: { readonly label: string | undefined }): ReactElement {
   return (
-    <div data-testid="keiko-editor-loading" style={{ width: "100%", height: "100%" }} role="status">
+    <output
+      data-testid="keiko-editor-loading"
+      style={{ display: "block", width: "100%", height: "100%" }}
+    >
       {label}
-    </div>
+    </output>
   );
 }
 

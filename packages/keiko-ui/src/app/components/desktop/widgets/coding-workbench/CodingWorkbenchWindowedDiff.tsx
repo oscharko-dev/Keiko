@@ -83,6 +83,8 @@ interface WorkbenchFilesProps {
   readonly incomplete?: boolean;
 }
 
+const InfoIcon = Icons.info;
+
 function IncompleteDiffNotice(): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
@@ -90,7 +92,7 @@ function IncompleteDiffNotice(): ReactNode {
       tone="info"
       compact
       announce
-      icon={<Icons.info size={16} aria-hidden="true" />}
+      icon={<InfoIcon size={16} aria-hidden="true" />}
       title={t("codingWorkbench.changes.diff.truncated")}
     />
   );

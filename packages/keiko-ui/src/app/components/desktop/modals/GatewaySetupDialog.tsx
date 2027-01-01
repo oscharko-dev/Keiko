@@ -2957,20 +2957,8 @@ function GatewaySetupEmbeddingConfirmation({
   );
 }
 
-export function GatewaySetupDialog({
-  onCancel,
-  preserveExisting = false,
-  storedApiKeyHeaderName,
-  storedModels = [],
-  onAwaitingContinue,
-}: {
-  readonly onCancel?: (() => void) | undefined;
-  /** A saved result awaits Continue: a host that would unmount the dialog keeps it. */
-  readonly onAwaitingContinue?: (() => void) | undefined;
-  readonly preserveExisting?: boolean | undefined;
-  readonly storedApiKeyHeaderName?: string | undefined;
-  readonly storedModels?: readonly ModelCapability[] | undefined;
-}): ReactNode {
+/** True when setup starts without a stored connection because its file cannot be read. */
+function useStoredConfigUnreadable(preserveExisting: boolean): boolean {
   const [unreadable, setUnreadable] = useState(false);
   useEffect(() => {
     if (preserveExisting) return;
@@ -2988,6 +2976,24 @@ export function GatewaySetupDialog({
       active = false;
     };
   }, [preserveExisting]);
+  return unreadable;
+}
+
+export function GatewaySetupDialog({
+  onCancel,
+  preserveExisting = false,
+  storedApiKeyHeaderName,
+  storedModels = [],
+  onAwaitingContinue,
+}: {
+  readonly onCancel?: (() => void) | undefined;
+  /** A saved result awaits Continue: a host that would unmount the dialog keeps it. */
+  readonly onAwaitingContinue?: (() => void) | undefined;
+  readonly preserveExisting?: boolean | undefined;
+  readonly storedApiKeyHeaderName?: string | undefined;
+  readonly storedModels?: readonly ModelCapability[] | undefined;
+}): ReactNode {
+  const unreadable = useStoredConfigUnreadable(preserveExisting);
   const t = useGatewaySetupTranslate();
   const { theme, toggle: toggleTheme } = useTheme();
   const dialogRef = useRef<HTMLDialogElement>(null);

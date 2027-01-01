@@ -11,7 +11,7 @@ import {
 } from "./git-worktree-snapshot-node.js";
 
 const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u;
-const NO_NEWLINE = "\\ No newline at end of file";
+const NO_NEWLINE = String.raw`\ No newline at end of file`;
 const encode = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -55,7 +55,7 @@ function startAt(line: string, count: number): number {
 }
 
 function reviewedSection(patch: string, selector: string): readonly string[] | undefined {
-  if (!/^[a-f0-9]{64}:[0-9]{1,10}$/u.test(selector) || patch.includes("\ndiff --git "))
+  if (!/^[a-f0-9]{64}:\d{1,10}$/u.test(selector) || patch.includes("\ndiff --git "))
     return undefined;
   const [digest, start] = selector.split(":");
   if (start === undefined || createHash("sha256").update(patch).digest("hex") !== digest)
