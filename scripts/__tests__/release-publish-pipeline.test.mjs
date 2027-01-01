@@ -41,6 +41,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { declaredSkippedVersions } from "../check-release-alignment.mjs";
 import { changelogSection } from "../lib/changelog-release.mjs";
 import { PORTABLE_EVALUATION_MANIFEST_ASSET_NAME } from "../lib/portable-evaluation-manifest.mjs";
 import { codingRuntimeReleasesForPublishTest } from "./support/coding-runtime-releases-fixture.mjs";
@@ -1762,10 +1763,15 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
         qualificationEnv: { KEIKO_RELEASE_SKIP_ALIGNMENT_PROOF: undefined },
       });
 
-      expect(lastRun.status, lastRun.stderr).toBe(0);
-      expect(lastRun.stdout).toContain(`PASS - ${RELEASE_SPEC} published as latest`);
+      // The orchestrator runs on the live root version. While that number is declared as skipped
+      // (cut, never published), the gate must refuse it; expectation and gate read the same list.
+      const skipped = declaredSkippedVersions().includes(RELEASE_VERSION);
+      expect(lastRun.status, lastRun.stderr).toBe(skipped ? 1 : 0);
       expect(lastRun.stdout).toContain("npm-publish-deployment: recorded");
-      expect(lastRun.stdout).toContain("release-alignment: PASS");
+      expect(lastRun.stdout + lastRun.stderr).toContain(
+        skipped ? "which is declared as a skipped version" : "release-alignment: PASS",
+      );
+      expect(lastRun.stdout.includes(`PASS - ${RELEASE_SPEC} published as latest`)).toBe(!skipped);
       expect(
         lastRun.calls.some((l) =>
           l.startsWith(
