@@ -50,13 +50,11 @@ export const missingPart = {
  * what asked for it with `close`, which also lets the next request speak again, and has the notice
  * row say why.
  */
-export async function askedPart<Props extends object>(
+export function askedPart<Props extends object>(
   load: Promise<ComponentType<Props>>,
   close: (props: Props) => void,
 ): Promise<ComponentType<Props>> {
-  try {
-    return await load;
-  } catch (error) {
+  return load.catch((error: unknown) => {
     leaveOutPart(error);
     return function MissingPart(props: Props): null {
       const end = useEffectEvent(() => {
@@ -68,5 +66,5 @@ export async function askedPart<Props extends object>(
       }, []);
       return null;
     };
-  }
+  });
 }
