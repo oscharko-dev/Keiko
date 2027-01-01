@@ -1225,7 +1225,9 @@ jobs:
           npm run prepare:bin
           npm run build:ui
       - name: Check Editor release evidence
-        run: npm run check:editor-release-evidence
+        # --json renews the record in the job workspace and judges the budgets; the committed record
+        # holds no pull request back.
+        run: npm run check:editor-release-evidence -- --json
       - name: Keiko Editor static-export bundle gate
         run: npm run check:editor-bundle-size -- --require-static-export
       - name: Prepare trusted Corepack from the locked dependency tree
@@ -1493,7 +1495,7 @@ jobs:
         id: publication
         shell: pwsh
         env:
-          KEIKO_CHANGE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          KEIKO_CHANGE_BASE_SHA: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.sha }}
         run: |
           git fetch --no-tags --depth=1 origin $env:KEIKO_CHANGE_BASE_SHA
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
