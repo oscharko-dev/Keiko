@@ -517,7 +517,6 @@ describe("central embedding-model migration (#4821)", () => {
     { modelId: "another-model" },
     { vectorDimensions: TARGET.vectorDimensions + 1 },
     { embeddingSpaceFingerprint: "stale" },
-    { modelRevision: "stale" },
   ])("holds the cutover and repairs a mismatched shadow row on retry (%j)", async (change) => {
     const store = await twoPodStoreWithMigration();
     const before = count(store, LIVE, POD_A);
@@ -526,7 +525,7 @@ describe("central embedding-model migration (#4821)", () => {
       .prepare(
         `UPDATE vectors_shadow
          SET embedding_model_provider = ?, embedding_model_id = ?, vector_dimensions = ?,
-             embedding_space_fingerprint = ?, embedding_model_revision = ?
+             embedding_space_fingerprint = ?
          WHERE rowid = (SELECT MIN(rowid) FROM vectors_shadow)`,
       )
       .run(
@@ -534,7 +533,6 @@ describe("central embedding-model migration (#4821)", () => {
         wrong.modelId,
         wrong.vectorDimensions,
         wrong.embeddingSpaceFingerprint ?? null,
-        wrong.modelRevision ?? null,
       );
 
     expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
@@ -545,6 +543,19 @@ describe("central embedding-model migration (#4821)", () => {
 
     await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
     expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true, movedPodCount: 1 });
+  });
+
+  it("publishes rows whose replica names another revision of the same model", async () => {
+    const store = await twoPodStoreWithMigration();
+    const before = count(store, LIVE, POD_A);
+    store._internal.db
+      .prepare(
+        `UPDATE vectors_shadow SET embedding_model_revision = 'other-replica'
+         WHERE rowid = (SELECT MIN(rowid) FROM vectors_shadow)`,
+      )
+      .run();
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true, movedPodCount: 1 });
+    expect(count(store, LIVE, POD_A)).toBe(before);
   });
 
   it("publishes the default normalization when the target omits it", async () => {

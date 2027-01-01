@@ -281,8 +281,8 @@ describe("countRows guard (KEIKO-1041)", () => {
 });
 
 describe("LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION", () => {
-  it("is the integer 38 and is distinct from the contract-surface string version", () => {
-    expect(LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION).toBe(38);
+  it("is the integer 37 and is distinct from the contract-surface string version", () => {
+    expect(LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION).toBe(37);
     expect(typeof LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION).toBe("number");
     expect(typeof LOCAL_KNOWLEDGE_SCHEMA_VERSION).toBe("string");
     // Same numeric meaning, different *types* — the test pins the distinct kinds so a
@@ -781,52 +781,6 @@ describe("KNOWLEDGE_CAPSULE_MIGRATIONS", () => {
           "vectors_index_state_ad",
         ]),
       );
-    } finally {
-      db.close();
-    }
-  });
-
-  it("guards the full embedding space on live inserts and updates after upgrading a populated v37 store", () => {
-    const db = new DatabaseSync(":memory:");
-    try {
-      for (const migration of KNOWLEDGE_CAPSULE_MIGRATIONS) {
-        if (migration.version > 37) break;
-        for (const sql of migration.up) db.exec(sql);
-      }
-      seedFullLineage(db);
-      db.exec("PRAGMA user_version = 37");
-      db.exec("UPDATE vectors SET embedding_space_fingerprint = 'previous'");
-      db.exec("UPDATE vectors SET embedding_space_fingerprint = NULL");
-      for (const migration of KNOWLEDGE_CAPSULE_MIGRATIONS) {
-        if (migration.version <= 37) continue;
-        for (const sql of migration.up) db.exec(sql);
-      }
-      expect(countRows(db, "vectors")).toBe(1);
-      const mismatch = /vector embedding identity differs/u;
-      for (const column of [
-        "embedding_model_provider",
-        "embedding_model_id",
-        "embedding_model_revision",
-        "embedding_normalization",
-        "embedding_instruction_version",
-        "embedding_space_fingerprint",
-        "embedding_dimensions_param",
-        "vector_dimensions",
-        "vector_metric",
-      ]) {
-        const value = column.startsWith("vector_dim") || column.endsWith("_param") ? 42 : "other";
-        expect(() => db.prepare(`UPDATE vectors SET ${column} = ?`).run(value)).toThrow(mismatch);
-        db.exec("BEGIN");
-        try {
-          db.prepare(`UPDATE capsules SET ${column} = ?`).run(value);
-          expect(() => db.exec("INSERT OR REPLACE INTO vectors SELECT * FROM vectors")).toThrow(
-            mismatch,
-          );
-        } finally {
-          db.exec("ROLLBACK");
-        }
-      }
-      db.exec("UPDATE vectors SET created_at = created_at + 1");
     } finally {
       db.close();
     }

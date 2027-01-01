@@ -689,17 +689,21 @@ function movePodOntoTarget(
   db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c });
 }
 
-// Both cutover paths use the same null-safe comparison as a resumed model change.
+// Both cutovers compare the whole embedding space, so a retry embeds a foreign passage again. The
+// revision is no part of it: a gateway may answer one run from replicas that name different ones, and
+// such rows are compatible (`assertCompatibleEmbeddingIdentity`).
 function rejectMismatchedShadow(
   db: Db,
   capsuleId: KnowledgeCapsuleId,
   identity: EmbeddingModelIdentity,
 ): boolean {
-  return dropForeignShadow(db, capsuleId, identity) > 0;
+  const { modelRevision: _revision, ...space } = identity;
+  return dropForeignShadow(db, capsuleId, space) > 0;
 }
 
 // What an earlier, paused move of this pod left behind is kept only where it belongs to the space the
 // pod moves onto now. Everything else would be published as a vector of a model that never made it.
+// A target that names a revision is a target of its own, so earlier rows of another one go as well.
 function dropForeignShadow(
   db: Db,
   capsuleId: KnowledgeCapsuleId,
@@ -713,7 +717,7 @@ function dropForeignShadow(
       OR vector_metric IS NOT :metric OR embedding_normalization IS NOT :normalization
       OR embedding_instruction_version IS NOT :instruction
       OR embedding_dimensions_param IS NOT :param
-      OR embedding_model_revision IS NOT :revision
+      OR (:revision IS NOT NULL AND embedding_model_revision IS NOT :revision)
     )`,
     )
     .run({

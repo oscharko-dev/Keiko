@@ -1167,18 +1167,13 @@ describe("applyConnectorSyncRun — Jira incremental carry-forward (#2243)", () 
     const items = await initialJiraSync(adapter);
     const identity = getCapsule(store, CAPSULE_ID)?.embeddingModelIdentity;
     if (identity === undefined) throw new Error("capsule missing");
-    // Recreate a pre-v38 mixed index by moving the pin before each write.
-    updateCapsuleEmbeddingModelIdentity(store, CAPSULE_ID, {
-      ...identity,
-      embeddingSpaceFingerprint: "space-later",
-    });
-    store._internal.db.exec(
-      "UPDATE vectors SET embedding_space_fingerprint = 'space-later', created_at = 2",
-    );
     updateCapsuleEmbeddingModelIdentity(store, CAPSULE_ID, {
       ...identity,
       embeddingSpaceFingerprint: "space-earlier",
     });
+    store._internal.db.exec(
+      "UPDATE vectors SET embedding_space_fingerprint = 'space-later', created_at = 2",
+    );
     store._internal.db.exec(
       `UPDATE vectors SET embedding_space_fingerprint = 'space-earlier', created_at = 1
        WHERE rowid = (SELECT v.rowid FROM vectors v JOIN documents d ON d.id = v.document_id

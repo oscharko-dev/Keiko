@@ -267,6 +267,33 @@ describe("runIndexingJob — moving a pod onto another search model", () => {
     expect(isPodBeingIndexed(POD, "replacement")).toBe(false);
   });
 
+  it("completes a run whose replicas name different revisions of one model", async () => {
+    const revised = (revision: () => string): OpenAIEmbeddingAdapter => {
+      const plain = adapterFor(DEFAULT_EMBEDDING);
+      return {
+        ...plain,
+        requestBatch: async (request): Promise<OpenAIEmbeddingBatchOutcome> => {
+          const outcome = await batchOf(plain, request);
+          if (!outcome.ok) return outcome;
+          const modelRevision = revision();
+          return { ok: true, value: outcome.value.map((item) => ({ ...item, modelRevision })) };
+        },
+      };
+    };
+    let answers = 0;
+    const replicas = revised(() => `replica-${String((answers += 1) % 2)}`);
+    const store = await indexedPod(FILES, {
+      embeddingAdapter: replicas,
+      batchSize: 1,
+      concurrency: 1,
+    });
+    expect(podIndex(store)).toEqual(UNTOUCHED);
+    expect(failedPaths(store)).toEqual([]);
+    await drain(store, { force: true, embeddingAdapter: revised(() => "replica-later") });
+    expect(podIndex(store)).toEqual(UNTOUCHED);
+    expect(failedPaths(store)).toEqual([]);
+  });
+
   it("embeds every stored text once and publishes the new model with the complete index", async () => {
     const store = await indexedPod();
     const seen: string[] = [];

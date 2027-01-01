@@ -467,17 +467,11 @@ describe("vector index service", () => {
         diagnostics: { reason: "query-dimension-mismatch" },
       });
 
-      // Seed a legacy incompatible row by changing its pod's pin after writing it.
-      const pin = fixture.store._internal.db.prepare(
-        "UPDATE capsules SET embedding_space_fingerprint = ? WHERE id = ?",
-      );
-      pin.run("wrong-space", String(seeded.capsuleId));
       fixture.store._internal.db
         .prepare(
           "UPDATE vectors SET embedding_space_fingerprint = :fingerprint WHERE capsule_id = :capsule",
         )
         .run({ capsule: String(seeded.capsuleId), fingerprint: "wrong-space" });
-      pin.run(DEFAULT_EMBEDDING.embeddingSpaceFingerprint ?? null, String(seeded.capsuleId));
       expect(await searchVectorIndex(request, undefined)).toMatchObject({
         ok: false,
         sawIdentityIncompatible: true,
