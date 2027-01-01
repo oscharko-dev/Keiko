@@ -272,7 +272,7 @@
       "at": "2027-01-01T18:36:05Z",
       "pullRequest": 5067,
       "change": "Release alignment measures against the newest published version of either channel and reads skipped versions from a register; the release run requests the Mac audit itself.",
-      "switchBack": "Revert check-release-alignment.mjs, check-published-mac-control.mjs, release.yml, coding-workbench-customer-shape.yml and skipped-versions.json of this change."
+      "switchBack": "Revert check-release-alignment.mjs, check-published-mac-control.mjs, release.yml, coding-workbench-customer-shape.yml, skipped-versions.json, ci-test-concept.mjs and test-concept.md of this change."
     }
   ],
   "reviewer": {

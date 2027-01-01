@@ -535,6 +535,27 @@ describe("published Mac monitor and late run updates", () => {
     expect(audit).toThrow("post-publication Mac control for v1.1.13");
   });
 
+  it("does not count an audit that was dispatched from another branch than dev", () => {
+    const title = "Native npm audit of release run " + String(release.id) + " attempt 1";
+    const claimed = (branch) => (args) => {
+      if (!args.at(-1).includes("event=workflow_dispatch&")) return api(args);
+      const other = { ...night, id: 15, event: "workflow_dispatch", display_title: title };
+      return JSON.stringify({
+        total_count: 1,
+        workflow_runs: [{ ...other, head_branch: branch, created_at: "2026-12-29T04:00:00Z" }],
+      });
+    };
+    const audit = (branch) => () =>
+      inspectPublishedControls(
+        "org/project",
+        claimed(branch),
+        now,
+        () => "2026-12-29T03:00:00.000Z",
+      );
+    expect(audit("feat/elsewhere")).toThrow("post-publication Mac control for v1.1.13");
+    expect(audit("dev")).not.toThrow();
+  });
+
   it("refuses to guess when the registry names no publication time", () => {
     const audit = () => inspectPublishedControls("org/project", api, now, () => undefined);
     expect(audit).toThrow("publication time");
@@ -551,6 +572,9 @@ describe("the Mac audit of a release", () => {
     const job = release.jobs["request-mac-audit"];
     expect(job.needs).toStrictEqual("publish");
     expect(job.permissions).toStrictEqual({ actions: "write" });
+    // Also after a failed later stage, but never without a publisher run or a release tag.
+    expect(job.if).toContain("!cancelled() && needs.publish.result != 'skipped'");
+    expect(job.if).toContain("startsWith(github.ref, 'refs/tags/v')");
     expect(job.steps[0].run).toContain("gh workflow run coding-workbench-customer-shape.yml");
     expect(job.steps[0].run).toContain('--ref dev -f audit_release_run="$GITHUB_RUN_ID"');
   });
@@ -590,6 +614,21 @@ describe("the Mac audit of a release", () => {
       JSON.stringify(
         path.includes("/jobs?") ? { total_count: 1, jobs: [publisher] } : { ...run, ...changed },
       );
+
+  it("does not admit a release whose bytes npm never received", () => {
+    const npm = vi.mocked(spawnSync);
+    const old = npm.getMockImplementation();
+    const failed = { ...publisher, steps: [{ name: "Publish package", conclusion: "failure" }] };
+    const get = ([, path]) =>
+      JSON.stringify(path.includes("/jobs?") ? { total_count: 1, jobs: [failed] } : run);
+    try {
+      npm.mockReturnValueOnce({ status: 1, stderr: "E404" });
+      const audited = auditedRelease("org/project", get, { runId: "7", attempt: "1" });
+      expect(audited.admitted).toBe(false);
+    } finally {
+      npm.mockImplementation(old);
+    }
+  });
 
   it("admits the publisher's success while the release run is still open", () => {
     const request = { runId: "7", attempt: "1" };

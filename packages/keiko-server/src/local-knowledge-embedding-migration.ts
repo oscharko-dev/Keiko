@@ -1062,7 +1062,6 @@ function isStarting(dbPath: string): boolean {
   return STARTING.has(dbPath) && !RUNS.has(dbPath);
 }
 
-// Configuration names an endpoint. Only a verified target or a published index knows its space.
 function shownTarget(
   running: boolean,
   target: CentralEmbeddingModel | undefined,
@@ -1072,6 +1071,7 @@ function shownTarget(
   return running ? (recorded ?? target) : resolvedTarget(target, recorded, active);
 }
 
+// Configuration names an endpoint. Only a verified target or a published index knows its space.
 function resolvedTarget(
   target: CentralEmbeddingModel | undefined,
   recorded: CentralEmbeddingModel | undefined,
