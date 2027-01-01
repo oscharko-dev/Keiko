@@ -425,7 +425,12 @@ function createReportReader(options: UpdatePreflightRuntimeOptions): ReportReade
     // take long and must not hold the other windows.
     const current = (): UpdatePreflightReport | undefined =>
       reading === "passive" && preflightTime(options) < nextCheckAt ? shown : undefined;
-    while (current() === undefined && pending !== undefined) await pending;
+    // Another reader's check is awaited and the deadline read again. No await may sit between
+    // the last look at `pending` and starting one, or two woken readers would both check.
+    if (current() === undefined && pending !== undefined) {
+      await pending;
+      return read(deps, correlationId, reading);
+    }
     const cached = current();
     if (cached !== undefined) {
       shown = withLiveCandidate(options, deps, cached, correlationId);

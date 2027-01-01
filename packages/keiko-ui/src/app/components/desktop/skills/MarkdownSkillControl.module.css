@@ -55,6 +55,8 @@
   display: inline-flex;
   align-items: center;
   flex: 1 1 auto;
+  /* The Remove icon brings its own space; a full row has only a few pixels for the name. */
+  padding-right: 2px;
 }
 .cmpChip button:last-child {
   flex: 0 0 28px;

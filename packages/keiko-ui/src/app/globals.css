@@ -7816,6 +7816,7 @@ select.dlg-input {
   place-items: center;
   width: 26px;
   height: 26px;
+  padding: 0;
   border: 1px solid transparent;
   border-radius: 7px;
   color: var(--text-faint);
@@ -9406,6 +9407,7 @@ select.dlg-input {
   flex: 0 0 auto;
   width: 28px;
   height: 28px;
+  padding: 0;
   display: grid;
   place-items: center;
   border-radius: 6px;

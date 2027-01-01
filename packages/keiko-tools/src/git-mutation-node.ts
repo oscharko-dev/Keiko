@@ -39,12 +39,7 @@ import {
   type GitLocalMutationAdapter,
   type GitMutationArgvPlan,
 } from "./git-mutation-adapter.js";
-import {
-  CommandCancelledError,
-  CommandDeniedError,
-  CommandTimeoutError,
-  ExecutableNotFoundError,
-} from "./errors.js";
+import { CommandCancelledError, CommandDeniedError, CommandTimeoutError } from "./errors.js";
 import {
   type CommandTerminationEvidence,
   type ExecutableResolver,
@@ -2219,4 +2214,4 @@ import {
 export { takesUnnamedEntry, withGitStagedRenameSources } from "./git-staged-rows.js";
 
 // The preparation of a run names a Git that is not installed.
-export { ExecutableNotFoundError };
+export { ExecutableNotFoundError } from "./errors.js";

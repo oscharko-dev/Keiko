@@ -261,14 +261,14 @@ describe("prepareGitHubDeliveryRequest — repository-mismatch activity log line
           readonly causeChain?: readonly string[];
         }
       | undefined;
-    expect(extra?.failureKind).toBe("GitLazyFetchGuardUnsupportedError");
+    expect(extra?.failureKind).toBe("GitProbeFailedError");
     expect(Array.isArray(extra?.frames)).toBe(true);
     expect(Array.isArray(extra?.causeChain)).toBe(true);
     const persisted = expectActivityLogProof(
       "git.delivery.repository.mismatch.emitted-line",
       formatActivityLogProofLine(mismatchEvent ?? {}),
     );
-    expect(persisted).toMatchObject({ failureKind: "GitLazyFetchGuardUnsupportedError" });
+    expect(persisted).toMatchObject({ failureKind: "GitProbeFailedError" });
   });
 });
 
