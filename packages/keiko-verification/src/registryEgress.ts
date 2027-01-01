@@ -14,7 +14,6 @@
 // `.npmrc` by name.
 import {
   RegistryLoginRefusal,
-  checkRegistryLogin,
   registryLoginTransport,
   type RegistryLoginObserver,
 } from "@oscharko-dev/keiko-security";
@@ -831,21 +830,20 @@ function loginLookup(route: OpenRoute): LookupFunction {
         done(error, "", 0);
         return;
       }
-      try {
-        checkRegistryLogin(
-          route.registry,
-          false,
-          answers.map(({ address }) => address),
-          route.onLogin,
-        );
-      } catch (reason) {
-        done(reason instanceof Error ? reason : new RegistryLoginRefusal(), "", 0);
+      const decision = registryLoginTransport(
+        route.registry,
+        false,
+        answers.map(({ address }) => address),
+      );
+      const first = answers[0];
+      if (decision !== "internal-http" || first === undefined) {
+        route.onLogin?.("https-required");
+        done(new RegistryLoginRefusal(), "", 0);
         return;
       }
+      route.onLogin?.(decision);
       route.check();
-      const first = answers[0];
-      if (first === undefined) done(new RegistryLoginRefusal(), "", 0);
-      else if (options.all === true) done(null, answers);
+      if (options.all === true) done(null, answers);
       else done(null, first.address, first.family);
     });
   };

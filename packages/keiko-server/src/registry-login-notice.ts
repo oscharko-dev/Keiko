@@ -52,7 +52,7 @@ export interface RegistryNoticeSource {
   readonly activityLog?: ServerLogSink | undefined;
 }
 
-function record(
+function recordRegistryLogin(
   deps: RegistryNoticeSource,
   kind: RegistryLoginNoticeKind | "storage-unavailable",
   correlationId: string,
@@ -107,7 +107,7 @@ export function registryLoginObserver(
   const marker = installation === undefined ? undefined : markerFor(installation, digest);
   return (kind): void => {
     if (installation === undefined) {
-      record(deps, kind, correlationId);
+      recordRegistryLogin(deps, kind, correlationId);
       return;
     }
     const queue = queueFor(installation);
@@ -117,7 +117,7 @@ export function registryLoginObserver(
       queue.seen.add(key);
       return;
     }
-    record(deps, kind, correlationId);
+    recordRegistryLogin(deps, kind, correlationId);
     queue.pending.set(key, { kind, id: randomUUID(), marker });
   };
 }
@@ -154,7 +154,7 @@ function remember(marker: string, deps: RegistryNoticeSource, correlationId: str
       "code" in error &&
       error.code === "EEXIST"
     ))
-      record(deps, "storage-unavailable", correlationId, error);
+      recordRegistryLogin(deps, "storage-unavailable", correlationId, error);
   }
 }
 
