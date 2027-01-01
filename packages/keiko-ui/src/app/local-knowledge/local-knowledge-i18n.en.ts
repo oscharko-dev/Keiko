@@ -1120,7 +1120,6 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.state.reindexing": "Processing: {embedded} of {total} passages",
   "localKnowledge.migration.state.reindexing.one": "Processing: {embedded} of 1 passage",
   "localKnowledge.migration.state.ready": "Ready",
-  "localKnowledge.migration.state.stopped": "Stopped",
   "localKnowledge.migration.state.failed": "Failed: {reason}",
   "localKnowledge.migration.state.notProcessed": "Not processed: {reason}",
   "localKnowledge.migration.notProcessedSummary":

@@ -1145,7 +1145,6 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Wird eingelesen: {embedded} von {total} Abschnitten",
   "localKnowledge.migration.state.reindexing.one": "Wird eingelesen: {embedded} von 1 Abschnitt",
   "localKnowledge.migration.state.ready": "Fertig",
-  "localKnowledge.migration.state.stopped": "Angehalten",
   "localKnowledge.migration.state.failed": "Fehlgeschlagen: {reason}",
   "localKnowledge.migration.state.notProcessed": "Nicht eingelesen: {reason}",
   "localKnowledge.migration.notProcessedSummary":

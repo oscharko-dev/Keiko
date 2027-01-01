@@ -109,7 +109,6 @@ function errorCount(status: EmbeddingMigrationStatusResponse): number {
   return status.pods.filter(
     (pod) =>
       pod.state === "failed" &&
-      pod.errorCode !== "cancelled" &&
       !ENDED_FROM_OUTSIDE.has(pod.errorCode ?? "") &&
       !NOT_PROCESSED.has(pod.errorCode ?? ""),
   ).length;
@@ -123,8 +122,7 @@ function notProcessedCount(status: EmbeddingMigrationStatusResponse): number {
 
 // Every pod that still needs a new attempt, whatever ended the last one.
 function failedPodCount(status: EmbeddingMigrationStatusResponse): number {
-  return status.pods.filter((pod) => pod.state === "failed" && pod.errorCode !== "cancelled")
-    .length;
+  return status.pods.filter((pod) => pod.state === "failed").length;
 }
 
 function report(message: string, error: unknown): void {
@@ -334,10 +332,6 @@ function podStateText(
   }
   if (pod.waitingForProcessing === true) return t("localKnowledge.migration.state.waiting");
   if (pod.state === "ready") return t("localKnowledge.migration.state.ready");
-  // A stop the person asked for is not a failure.
-  if (pod.state === "failed" && pod.errorCode === "cancelled") {
-    return t("localKnowledge.migration.state.stopped");
-  }
   if (pod.state === "failed") return failedStateText(pod, view, t);
   return t("localKnowledge.migration.state.pending");
 }
@@ -354,7 +348,7 @@ function podTone(
   if (isCurrentPod(pod, mode)) return "neutral";
   if (pod.choice === "leave") return "warn";
   if (pod.state === "ready") return "ok";
-  if (pod.state === "failed" && pod.errorCode !== "cancelled") return failedTone(pod.errorCode);
+  if (pod.state === "failed") return failedTone(pod.errorCode);
   return "neutral";
 }
 

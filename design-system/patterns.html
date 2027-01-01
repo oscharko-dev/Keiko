@@ -901,13 +901,14 @@
           </p>
           <p>
             While the change runs, the notice lists every pod with its state in words: waiting,
-            re-indexing with passages done out of the total, ready, stopped, failed with the reason
+            re-indexing with passages done out of the total, ready, failed with the reason
             and what to do next, or left as is. While a repair re-indexes only pods left behind,
             every other pod reads already on the active model and keeps answering, in the neutral
             tone. A coloured edge repeats that state but never carries it alone. A visually hidden
             status line announces how many chosen pods are ready, or how many failed, without
-            reading every counter on each poll. Stopping leaves the old index in place. If its model
-            is no longer configured, the Pod stays unavailable until re-indexed. A caption says that
+            reading every counter on each poll. Stopping discards the run and its pod choices. The
+            old index stays in place. If its model is no longer configured, the Pod stays unavailable
+            until re-indexed. A caption says that
             pods chosen for deletion are already deleted. A failed stop says so in an alert and
             gives the button back. When the run settles, the pod list reloads.
           </p>
