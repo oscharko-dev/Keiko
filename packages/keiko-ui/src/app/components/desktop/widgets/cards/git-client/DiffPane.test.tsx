@@ -155,7 +155,26 @@ describe("DiffPane — states", () => {
     const pending = new Promise<GitEditorDiffResponse>((res) => {
       resolve = res;
     });
-    renderPane({ client: makeSeam({ getStructuredDiff: vi.fn(() => pending) }) });
+    const seen: string[] = [];
+    const observe = (node: HTMLElement | null): void => {
+      if (node !== null) seen.push(node.textContent ?? "");
+    };
+    render(
+      <div ref={observe}>
+        <DiffPane
+          client={makeSeam({ getStructuredDiff: vi.fn(() => pending) })}
+          repositoryRoot="/repos/alpha"
+          selectedChangePath="a.txt"
+          selectedCommit={null}
+          scope="worktree"
+          conflicted
+          onScopeChange={vi.fn()}
+          revision={0}
+        />
+      </div>,
+    );
+    expect(seen.join("")).toContain("Loading diff…");
+    expect(seen.join("")).not.toContain("no lines to compare");
 
     expect(await screen.findByText("Loading diff…")).toBeInTheDocument();
     act(() => resolve(makeDiffResponse()));

@@ -118,14 +118,20 @@ export function DiffPane({
 }: DiffPaneProps): ReactNode {
   const t = useTranslate();
   const [state, setState] = useState<DiffState>(EMPTY_DIFF);
+  const redemptions = useCodingAppSessionRedemptions();
+  // The effect starts after paint. A previous selection (including the initial
+  // empty prompt) is never an answer for this file.
+  const target =
+    repositoryRoot !== null && selectedChangePath !== null && selectedCommit === null
+      ? JSON.stringify([repositoryRoot, selectedChangePath, scope])
+      : null;
+  const [requested, setRequested] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const handledRevealRef = useRef(0);
   const failedTargetRef = useRef<string | null>(null);
   const retryReportRef = useRef<GitReadRetryReport | null>(null);
-  // A re-pair without a page load reads the diff again (F65).
-  const redemptions = useCodingAppSessionRedemptions();
-
   useEffect(() => {
+    setRequested(target);
     if (selectedCommit !== null) {
       setState(EMPTY_DIFF);
       return;
@@ -137,9 +143,9 @@ export function DiffPane({
     let cancelled = false;
     const retried = retryReportRef.current;
     retryReportRef.current = null;
-    const target = `${repositoryRoot}\u0000${selectedChangePath}\u0000${scope}`;
+    const failureKey = target;
     // A failed diff of this file keeps saying so while it is read again.
-    const rereading = failedTargetRef.current === target;
+    const rereading = failedTargetRef.current === failureKey;
     setState((current) =>
       rereading ? { ...current, loading: true } : { loading: true, response: null, error: null },
     );
@@ -152,7 +158,7 @@ export function DiffPane({
       (res) => {
         if (cancelled) return retried?.superseded();
         settleGitReadRetry(retried, { available: isGitEditorReadAvailable(res) });
-        failedTargetRef.current = isGitEditorReadAvailable(res) ? null : target;
+        failedTargetRef.current = isGitEditorReadAvailable(res) ? null : failureKey;
         setState(answeredDiff(res));
         const file = res.files.find((entry) => entry.path === selectedChangePath) ?? res.files[0];
         if (
@@ -167,7 +173,7 @@ export function DiffPane({
       (err: unknown) => {
         retried?.failed(err);
         if (cancelled) return;
-        failedTargetRef.current = target;
+        failedTargetRef.current = failureKey;
         setState(failedDiff(err));
       },
     );
@@ -185,6 +191,7 @@ export function DiffPane({
     scope,
     selectedChangePath,
     selectedCommit,
+    target,
   ]);
 
   return (
@@ -224,7 +231,7 @@ export function DiffPane({
           conflicted={conflicted}
           selectedChangePath={selectedChangePath}
           selectedCommit={selectedCommit}
-          state={state}
+          state={requested === target ? state : { ...EMPTY_DIFF, loading: true }}
           onRetry={() => {
             retryReportRef.current = beginGitReadRetry("diff-read");
             setRetry((value) => value + 1);
