@@ -2,11 +2,12 @@ import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import type { UpdatePreflightBlocker, UpdatePortableTarget } from "@oscharko-dev/keiko-contracts";
 import { UPDATE_PORTABLE_TARGET_ASSET_NAMES } from "@oscharko-dev/keiko-contracts/runtime/update-session";
 import { blocker } from "./update-preflight-impact.js";
-
-export {
+import {
   portableFetchFailureReason,
   type PortableFetchFailureReason,
 } from "./update-fetch-failure.js";
+
+export { portableFetchFailureReason, type PortableFetchFailureReason };
 
 export interface GitHubAsset {
   readonly id: number;
@@ -51,6 +52,27 @@ export class PortableAssetRedirectError extends Error {
   }
 }
 
+/** The administrator's mirror setting is not a usable origin: named, so support can see it. */
+export class PortableMirrorSettingError extends PortableAssetRedirectError {
+  public constructor() {
+    super("unsafe-origin");
+    this.name = "PortableMirrorSettingError";
+  }
+}
+
+export type ReleaseFetchFailureReason = PortableFetchFailureReason | "mirror-setting-invalid";
+
+export function releaseFetchFailureReason(error: unknown): ReleaseFetchFailureReason {
+  return error instanceof PortableMirrorSettingError
+    ? "mirror-setting-invalid"
+    : portableFetchFailureReason(error);
+}
+
+/** Recorded with a failed fetch only when a mirror is configured; absent means GitHub. */
+export function portableReleaseOrigin(env: EnvSource): "mirror" | undefined {
+  return env.KEIKO_PORTABLE_RELEASE_MIRROR === undefined ? undefined : "mirror";
+}
+
 // A mirror serves the original release records verbatim. Only the transport origin changes.
 // Compare the whole setting so URL normalization cannot silently discard a path or credentials.
 function mirrorOrigin(env: EnvSource): string | undefined {
@@ -65,7 +87,7 @@ function mirrorOrigin(env: EnvSource): string | undefined {
     )
       return url.origin;
   }
-  throw new PortableAssetRedirectError("unsafe-origin");
+  throw new PortableMirrorSettingError();
 }
 
 export function portableReleaseUrl(env: EnvSource, id: number | "latest"): string {

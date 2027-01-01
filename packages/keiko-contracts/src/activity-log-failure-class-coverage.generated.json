@@ -55836,6 +55836,12 @@
               "required": true
             },
             {
+              "name": "releaseOrigin",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "target",
               "type": "string",
               "dataClass": "safe-platform-class",

@@ -103,6 +103,8 @@ to the configured index for Coding runs. For a private certificate authority, fo
 Set `KEIKO_PORTABLE_RELEASE_MIRROR=https://mirror.example` in the environment that starts
 Keiko and restart it. Use a lowercase HTTPS origin on the default port, without a login,
 path, query or fragment. The existing network and proxy policy must admit that destination.
+A mirror on a private network address is refused by default, unlike a configured npm
+registry. Set `KEIKO_ALLOW_PRIVATE_EGRESS=true` to admit it.
 Remove the setting and restart to use GitHub again. A malformed setting or failed mirror
 blocks the portable update without a public fallback.
 

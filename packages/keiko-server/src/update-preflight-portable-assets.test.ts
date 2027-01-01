@@ -45,7 +45,7 @@ describe("portable release metadata response ownership", () => {
     expect(write.mock.calls[0]?.[0]).toMatchObject({
       op: "update.portable-fetch.failed",
       correlationId: UNKNOWN_CORRELATION_ID,
-      extra: { reason: "unexpected-failure" },
+      extra: { reason: "mirror-setting-invalid" },
     });
     expect(JSON.stringify(write.mock.calls)).not.toContain("mirror.example");
     deps.store.close();

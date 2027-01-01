@@ -15,8 +15,9 @@ import {
   type PortableRelease,
   fetchWithPortableRetry,
   portableReleaseUrl,
+  portableReleaseOrigin,
   portableBlocker,
-  portableFetchFailureReason,
+  releaseFetchFailureReason,
   requiredAssetName,
 } from "./update-preflight-portable-shared.js";
 import {
@@ -128,11 +129,11 @@ function validateRelease(raw: unknown): PortableReleaseMetadata | undefined {
 function unavailableOutcome(): PortableGitHubReleaseOutcome {
   return {
     status: "unavailable",
-    warning: "GitHub release asset metadata is unavailable for portable updates.",
+    warning: "Release asset metadata is unavailable for portable updates.",
     blockers: [
       portableBlocker(
         "portable-release-unavailable",
-        "GitHub release asset metadata is unavailable for portable updates.",
+        "Release asset metadata is unavailable for portable updates.",
       ),
     ],
   };
@@ -141,11 +142,11 @@ function unavailableOutcome(): PortableGitHubReleaseOutcome {
 function malformedOutcome(): PortableGitHubReleaseOutcome {
   return {
     status: "malformed",
-    warning: "GitHub release asset metadata was malformed for portable updates.",
+    warning: "Release asset metadata was malformed for portable updates.",
     blockers: [
       portableBlocker(
         "portable-release-malformed",
-        "GitHub release asset metadata was malformed for portable updates.",
+        "Release asset metadata was malformed for portable updates.",
       ),
     ],
   };
@@ -211,8 +212,9 @@ export async function fetchPortableGitHubReleaseAssets(
       deps.activityLog,
       target,
       "release-metadata",
-      portableFetchFailureReason(error),
+      releaseFetchFailureReason(error),
       correlationId,
+      portableReleaseOrigin(deps.env),
     );
     return unavailableOutcome();
   }
@@ -237,8 +239,9 @@ export async function fetchPortableGitHubReleaseAssets(
       deps.activityLog,
       target,
       "release-evidence",
-      portableFetchFailureReason(error),
+      releaseFetchFailureReason(error),
       correlationId,
+      portableReleaseOrigin(deps.env),
     );
     return unavailableOutcome();
   }

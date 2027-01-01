@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "7bdb15ebfc5ca51173f32819888fca89d25398113b8c253f99719e78ddb7c4b7",
+    "catalogDigest": "2187e348b14366ca62a0f81deb329af735fd9ed15896a8468ae1aa03a2080f9d",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -69178,8 +69178,8 @@
         "failureClasses": ["update-runtime"],
         "proofIds": ["update.install-mode.detected.body-free"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:281",
-        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:364"]
+        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:304",
+        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:387"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -69462,8 +69462,8 @@
         "failureClasses": ["portable-update-evidence"],
         "proofIds": ["update.portable-asset.redirect-refused.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:36",
-        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:201"]
+        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:37",
+        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:216"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -69497,6 +69497,7 @@
               "deadline-exceeded",
               "request-aborted",
               "network-unavailable",
+              "mirror-setting-invalid",
               "unexpected-failure"
             ]
           },
@@ -69505,6 +69506,12 @@
             "dataClass": "safe-platform-class",
             "required": true,
             "values": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+          },
+          "releaseOrigin": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["mirror"]
           }
         },
         "causal": "correlation",
@@ -69513,8 +69520,8 @@
         "failureClasses": ["portable-update-evidence"],
         "proofIds": ["update.portable-fetch.failed.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:80",
-        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:221"]
+        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:81",
+        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:237"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -69654,8 +69661,8 @@
         "failureClasses": ["update-runtime"],
         "proofIds": ["update.registry.checked.failure"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:381",
-        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:479"]
+        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:404",
+        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:502"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -69703,8 +69710,8 @@
         "failureClasses": ["update-runtime"],
         "proofIds": ["update.release-notes.projected.body-free"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:509",
-        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:545"]
+        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:532",
+        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:568"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -69772,10 +69779,10 @@
         "failureClasses": ["portable-release-trust"],
         "proofIds": ["update.release-trust.verify.status"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:117",
+        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:130",
         "emitterSites": [
-          "packages/keiko-server/src/update-preflight-activity.ts:240",
-          "packages/keiko-server/src/update-preflight-activity.ts:263"
+          "packages/keiko-server/src/update-preflight-activity.ts:263",
+          "packages/keiko-server/src/update-preflight-activity.ts:286"
         ]
       },
       {
@@ -141544,6 +141551,12 @@
                   "required": true
                 },
                 {
+                  "name": "releaseOrigin",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "target",
                   "type": "string",
                   "dataClass": "safe-platform-class",
@@ -165089,7 +165102,7 @@
     {
       "op": "update.install-mode.detected",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-preflight-activity.ts:284",
+      "site": "packages/keiko-server/src/update-preflight-activity.ts:307",
       "package": "keiko-server"
     },
     {
@@ -165134,13 +165147,13 @@
     {
       "op": "update.portable-asset.redirect-refused",
       "category": "security",
-      "site": "packages/keiko-server/src/update-preflight-activity.ts:39",
+      "site": "packages/keiko-server/src/update-preflight-activity.ts:40",
       "package": "keiko-server"
     },
     {
       "op": "update.portable-fetch.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-preflight-activity.ts:83",
+      "site": "packages/keiko-server/src/update-preflight-activity.ts:84",
       "package": "keiko-server"
     },
     {
@@ -165159,19 +165172,19 @@
     {
       "op": "update.registry.checked",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-preflight-activity.ts:384",
+      "site": "packages/keiko-server/src/update-preflight-activity.ts:407",
       "package": "keiko-server"
     },
     {
       "op": "update.release-notes.projected",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-preflight-activity.ts:512",
+      "site": "packages/keiko-server/src/update-preflight-activity.ts:535",
       "package": "keiko-server"
     },
     {
       "op": "update.release-trust.verify",
       "category": "security",
-      "site": "packages/keiko-server/src/update-preflight-activity.ts:120",
+      "site": "packages/keiko-server/src/update-preflight-activity.ts:133",
       "package": "keiko-server"
     },
     {

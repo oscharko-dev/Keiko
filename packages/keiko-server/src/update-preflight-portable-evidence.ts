@@ -24,12 +24,13 @@ import {
 import {
   type GitHubAsset,
   PortableAssetRedirectError,
+  portableReleaseOrigin,
   type PortableRelease,
   fetchGitHubReleaseAsset,
   fetchWithPortableRetry,
   firstClassArchiveSetComplete,
   portableBlocker,
-  portableFetchFailureReason,
+  releaseFetchFailureReason,
   requiredAssetName,
 } from "./update-preflight-portable-shared.js";
 import { isRecord } from "./update-preflight-registry.js";
@@ -421,8 +422,9 @@ async function readAssetSafely(
         deps.activityLog,
         target,
         assetKind,
-        portableFetchFailureReason(error),
+        releaseFetchFailureReason(error),
         correlationId,
+        portableReleaseOrigin(deps.env),
       );
     }
     return undefined;

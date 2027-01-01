@@ -2619,6 +2619,64 @@ describe("update preflight service", () => {
     deps.store.close();
   });
 
+  it("hands out the current report while a manual check is still running", async () => {
+    let release: () => void = () => undefined;
+    let entered: () => void = () => undefined;
+    const reviewing = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const reviewed = { status: "reviewed" as const, catalog: baseCatalog() };
+    const { deps, service } = npmService(
+      {
+        known: () => reviewed,
+        review: () =>
+          new Promise((resolve) => {
+            release = (): void => {
+              resolve(reviewed);
+            };
+            entered();
+          }),
+      },
+      { clock: () => new Date(0) },
+    );
+    const first = await service.getStartupReport(deps);
+    const manual = service.runManualCheck(deps);
+    await reviewing;
+    await expect(service.getStartupReport(deps)).resolves.toBe(first);
+    release();
+    await manual;
+    deps.store.close();
+  });
+
+  it("names a malformed mirror setting in the fetch failure line", async () => {
+    const events: ServerLogEvent[] = [];
+    const deps = depsWith(vi.fn<typeof fetch>(), {
+      env: { KEIKO_PORTABLE_RELEASE_MIRROR: "http://mirror.example" },
+      activityLog: { write: (event: ServerLogEvent): void => void events.push(event) },
+    });
+    await runUpdatePreflight(
+      deps,
+      {
+        currentVersion: "0.2.10",
+        bundledCatalog: baseCatalog(),
+        installMode: () => portableMode("macos-arm64"),
+      },
+      "mirror-setting-0001",
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        op: "update.portable-fetch.failed",
+        correlationId: "mirror-setting-0001",
+        errorKind: "validation-failed",
+        extra: expect.objectContaining({
+          reason: "mirror-setting-invalid",
+          releaseOrigin: "mirror",
+        }) as unknown,
+      }),
+    );
+    deps.store.close();
+  });
+
   it("keeps the good report and waits an hour after a failed repeat", async () => {
     let now = 0;
     let version: string | undefined = "0.2.11";

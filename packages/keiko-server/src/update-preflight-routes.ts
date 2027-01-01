@@ -421,9 +421,14 @@ function createReportReader(options: UpdatePreflightRuntimeOptions): ReportReade
     correlationId: string | undefined,
     reading: PreflightReading,
   ): Promise<UpdatePreflightReport> {
-    while (pending !== undefined) await pending;
-    if (reading === "passive" && shown !== undefined && preflightTime(options) < nextCheckAt) {
-      shown = withLiveCandidate(options, deps, shown, correlationId);
+    // A report that is still current is handed out at once; a check somebody else asked for can
+    // take long and must not hold the other windows.
+    const current = (): UpdatePreflightReport | undefined =>
+      reading === "passive" && preflightTime(options) < nextCheckAt ? shown : undefined;
+    while (current() === undefined && pending !== undefined) await pending;
+    const cached = current();
+    if (cached !== undefined) {
+      shown = withLiveCandidate(options, deps, cached, correlationId);
       return shown;
     }
     pending = check(deps, correlationId, reading);
