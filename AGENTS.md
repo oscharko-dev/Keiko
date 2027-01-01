@@ -395,7 +395,7 @@ Security defects and release-blocking regressions are repaired in either phase.
   head and resolved conversations (ADR-0135, ADR-0178 D8). Close an issue only after verified merge.
 - Never work or push on `dev` directly, force-push, bypass a check or dismiss a finding to get
   green. Accepting a contributor's task grants no integration authority.
-- The `dev` run reuses a PR's evidence only for a byte-identical tree (ADR-0178).
+- The `dev` run measures every merge itself; it reuses no verdict of the pull request.
 - Pull requests carry 130 to 200 changed files and may combine topics, each in its own commits.
   Start CI on a further pull request only while fewer than three run. Push again only after the
   previous push's CI has finished, and bring every finding of that run, CI and review, in one push

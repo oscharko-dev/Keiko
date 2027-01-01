@@ -151,18 +151,11 @@ repository-owned `check:zizmor-anchors` ahead of zizmor, so a line anchor that d
 and their bounded zero-cost eligibility are recorded in
 [`docs/qa/external-quality-gates.md`](docs/qa/external-quality-gates.md).
 
-The required matrix measures a change once. `dev` is protected with linear history and signed
-squash merges of up-to-date heads, so the integration commit carries a new sha and the identical
-tree sha as the pull-request head the matrix already proved green. The `dev` run resolves that
-before any gate starts and reuses that verdict rather than re-measuring identical bytes
-([ADR-0178](docs/adr/ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md)). Reuse requires
-the merge commit to be that pull request's exact `merge_commit_sha`, the trees to match, a completed
-successful `pull_request` run on that head, and that run to have executed every skipped job; any
-other outcome runs the full matrix, and the `ci` aggregate still fails closed. The SonarCloud
+Every pull request and every push to `dev` runs the same single pipeline, `ci.yml`, and the `dev`
+run measures the merged commit itself; it reuses no verdict of the pull request. The SonarCloud
 analysis of `dev` runs once a night, in `sonar-dev-analysis.yml`, over the coverage the newest green
-`dev` run merged, so that SonarCloud's branch history stays current (ADR-0178 D1, ADR-0131, amended
-2026-12-23). It is a signal and gates no release. Editing a workflow
-changes the tree, so CI changes always measure themselves.
+`dev` run merged, so that SonarCloud's branch history stays current (ADR-0131, amended
+2026-12-23). It is a signal and gates no release.
 
 The candidate matrix admits PR events only while their payload state is `open`. Editing the title or
 the description does not start it: `workflow hygiene` judges the text in under a minute, and the
@@ -178,10 +171,7 @@ Only the repository owner account `oscharko` and the integrator account `Hendrik
 and execute a merge into `dev`, including
 enabling GitHub native auto-merge. Agents acting under that account operate within the owner's
 explicit authorization. Integration goes through native auto-merge only, never a manual merge of a
-head whose required checks have not concluded: `dev` reuses the pull request's proof of the
-identical tree only when that run completed green, and the release reuses it for its required
-checks (ADR-0178 D8). A head merged early leaves no proof, so `dev` runs the full matrix and the
-release waits for it (Keiko 1.7.2: more than 60 minutes). Contributors may prepare PRs and repair findings, but accepting their task
+head whose required checks have not concluded. Contributors may prepare PRs and repair findings, but accepting their task
 does not grant integration authority. No additional approving review is required, so owner-authored
 PRs remain possible. Required checks must succeed on the exact current head and every review
 conversation must be resolved before integration. Only `oscharko` may dismiss blocking reviews;

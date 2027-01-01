@@ -279,6 +279,17 @@ const HTML_MANUAL_FIXTURE_IDS = [
 ];
 
 describe("CI test/gate wiring guard", () => {
+  it("gives the runtime publication check a base commit on every trigger", () => {
+    const step = parse(ci).jobs["windows-npm-admission"].steps.find(
+      (candidate) => candidate.id === "publication",
+    );
+    // A nightly or hand run has no base commit and a new branch has only zeros: both fall back to
+    // the commit under test, or the required result is red without any defect.
+    expect(step.env.KEIKO_CHANGE_BASE_SHA).toBe(
+      "${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.sha }}",
+    );
+  });
+
   it("keeps package coverage blob paths aligned with the governed Vitest 4 reporter", () => {
     expect(rootManifest.scripts["test:coverage:packages:shard"]).toContain("--reporter=blob");
     expect(rootManifest.scripts["test:coverage:packages:merge"]).toContain(
