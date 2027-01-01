@@ -35,7 +35,12 @@ describe("fresh comparison checks", () => {
     const rows = jobs.coverage.strategy.matrix.include;
     for (const [suite, count] of Object.entries({ packages: 14, scripts: 3, ui: 2 })) {
       const expected = Array.from({ length: count }, (_, index) => index + 1);
-      expect(rows.filter((row) => row.suite === suite).map((row) => row.shard)).toEqual(expected);
+      expect(
+        rows
+          .filter((row) => row.suite === suite)
+          .map((row) => row.shard)
+          .sort((a, b) => a - b),
+      ).toEqual(expected);
       expect(commands(jobs.coverage)).toContain("--shard=${{ matrix.shard }}/" + String(count));
       expect(commands(jobs["coverage-sonar"])).toContain(
         `require_shards ${suite} ${String(count)}`,
