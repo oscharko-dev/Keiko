@@ -63624,7 +63624,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["chats", "knowledge", "memory"],
+        values: ["chats", "knowledge", "memory", "editor"],
       },
       fileCount: {
         type: "integer",
@@ -63844,6 +63844,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: true,
         values: ["plaintext"],
+      },
+      recoveredAnswerCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
       migrationsAppliedCount: {
         type: "integer",

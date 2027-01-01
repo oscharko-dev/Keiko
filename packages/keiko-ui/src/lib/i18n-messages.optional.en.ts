@@ -3542,6 +3542,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Time ran out. The remaining requirements can be drafted in a second run",
   "chat.jira.batch.stopped.tooLarge": "The backlog is larger than one draft can hold",
   "chat.jira.batch.stopped.nothingDrafted": "Nothing was drafted",
+  "damagedData.title.editor":
+    "Your editor settings could not be read. You can save new settings now.",
   "damagedData.title.chats": "Your chats and projects could not be read",
   "damagedData.title.knowledge": "Your Knowledge Pods could not be read",
   "damagedData.title.memory": "Your memories could not be read",

@@ -7,7 +7,10 @@ import {
   createEditorSettingsControlService,
   type EditorSettingsControlService,
 } from "./editorSettingsControl.js";
-import { createEditorSettingsStore } from "./editorSettingsStore.js";
+import {
+  createEditorSettingsStore,
+  recoverTruncatedEditorSettings,
+} from "./editorSettingsStore.js";
 import {
   editorAiPolicyCeilingLocks,
   resolveEditorAiAssistStatuses,
@@ -37,6 +40,7 @@ function policyCeilingFor(
 export function createNodeEditorSettingsControl(
   options: NodeEditorSettingsControlOptions,
 ): EditorSettingsControlService {
+  recoverTruncatedEditorSettings(options.stateDir);
   const processEnv = options.processEnv ?? {};
   const gatewayStatus =
     options.gatewayStatus ?? ((): EditorAiGatewayStatus => UNVERIFIED_EDITOR_AI_GATEWAY);

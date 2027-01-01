@@ -178,6 +178,7 @@ interface StreamTermination {
   backpressure: boolean;
   // Only redacted token frames that the response accepted. They also forbid a retry.
   readonly published: string[];
+  readonly checkpoint: (offset: number, token: string) => void;
 }
 
 function requestIsAborted(signal: AbortSignal): boolean {
@@ -231,14 +232,25 @@ function tokenChunkEnd(text: string, from: number, capacity: number): number {
   return end;
 }
 
+// Only an answer already in flight can finish into private history after a clock
+// expiry. The SSE socket still closes, and every new physical attempt revalidates.
+const answering = new WeakSet<RouteContext["res"]>();
+
 function tokenPublisher(
   ctx: RouteContext,
   controller: AbortController,
   termination: StreamTermination,
 ): (text: string) => Promise<void> {
+  let sequence = 0;
   const writeChunk = (text: string, from: number): number => {
     const end = tokenChunkEnd(text, from, tokenChunkCapacity(ctx.res, text.length - from));
     const token = text.slice(from, end);
+    // Commit the redacted chunk before the socket can expose it. The live write
+    // still checks authority and only accepted frames enter ordinary settlement.
+    if (ctx.res.destroyed || ctx.res.writableEnded || endSseStreamIfAuthorityEnded(ctx.res))
+      return text.length;
+    termination.checkpoint(sequence, token);
+    sequence += 1;
     const queued = writeSseFrame(
       ctx.res,
       sseMessage({ event: "token", data: { text: token } }),
@@ -340,6 +352,7 @@ function writeTerminalFrame(ctx: RouteContext, frame: string): void {
 // The user message is created BEFORE the prompt is built (mirroring the buffered path), so it is
 // threaded in here rather than created again — creating it twice would duplicate the turn.
 async function persistStreamedTurn(
+  ctx: RouteContext,
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatSend,
   assembly: ReturnType<typeof buildGatewayAssembly>,
@@ -353,10 +366,18 @@ async function persistStreamedTurn(
   const answer = keptChatAnswer(deps, turn.response, modelId);
   // A rejected terminal response cannot release text the browser has yet to see.
   await turn.publishTail();
-  if (requestIsAborted(signal)) return undefined;
+  const expired = (): boolean => answering.has(ctx.res) && requestAuthorityRanOut(ctx.req);
+  const refused = (): boolean =>
+    requestIsAborted(signal) ||
+    (isDetachedRequestResponse(ctx.res) &&
+      deps.chatTurnBrowserSessionEnded?.() === true &&
+      !expired());
+  if (refused()) return undefined;
   const redactedContent = answer.content;
-  const actions = await collectMemoryActions(deps, request, context, correlationId, userMessage.id);
-  if (requestIsAborted(signal)) return undefined;
+  const actions = expired()
+    ? []
+    : await collectMemoryActions(deps, request, context, correlationId, userMessage.id);
+  if (refused()) return undefined;
   const createdAssistant = createKeptAssistantMessage(
     deps,
     request,
@@ -372,15 +393,17 @@ async function persistStreamedTurn(
     userMessage,
     createdAssistant,
   );
-  retainDeliveredTurnImages(deps, request, correlationId);
-  runPostCommitConversationMemorySideEffects(
-    deps,
-    { ...request, sourceMessageId: userMessage.id },
-    context,
-    memory,
-    redactedContent,
-    assistantMessage.id,
-  );
+  if (!expired()) {
+    retainDeliveredTurnImages(deps, request, correlationId);
+    runPostCommitConversationMemorySideEffects(
+      deps,
+      { ...request, sourceMessageId: userMessage.id },
+      context,
+      memory,
+      redactedContent,
+      assistantMessage.id,
+    );
+  }
   return {
     chat: updatedChat,
     messages: browserChatMessages([canonicalUser, assistantMessage]),
@@ -568,6 +591,7 @@ async function streamAndPersist(
     return;
   }
   const payload = await persistStreamedTurn(
+    ctx,
     deps,
     prepared,
     assembly,
@@ -674,6 +698,8 @@ async function streamWindowAttempt(
           run.controller.signal,
           run.attempt.retryFollows,
         );
+  if (admitted.toolTurn === undefined && admitted.prepared.request.clientTurnId !== undefined)
+    answering.add(ctx.res);
   return {
     assembly,
     turn: await streamConversation(ctx, deps, stream, run.controller, run.termination),
@@ -868,7 +894,9 @@ export async function handleSendDesktopChatStream(
   );
   const continuationOwner: { current?: ReturnType<typeof createChatApprovalContinuation> } = {};
   const cancellation = createRequestCancellation(ctx, "desktop chat stream cancelled", {
-    retainOnClose: () => continuationOwner.current?.retainOnClose() === true,
+    retainOnClose: () =>
+      continuationOwner.current?.retainOnClose() === true ||
+      (answering.has(ctx.res) && requestAuthorityRanOut(ctx.req)),
   });
   const continuation = createChatApprovalContinuation(ctx, deps, cancellation.controller);
   continuationOwner.current = continuation;
@@ -1132,7 +1160,13 @@ async function executeAdmittedDesktopChatStream(
   markStreamStarted: () => void,
 ): Promise<HandlerOutcome> {
   let stopHeartbeat: (() => void) | undefined;
-  const termination: StreamTermination = { backpressure: false, published: [] };
+  const termination: StreamTermination = {
+    backpressure: false,
+    published: [],
+    checkpoint: (offset, token): void => {
+      deps.store.checkpointChatAnswer(turn.userMessage.id, offset, token);
+    },
+  };
   try {
     // A queued turn may have opened its stream already while it waited (Codex review #5).
     if (!ctx.res.headersSent)
@@ -1152,6 +1186,7 @@ async function executeAdmittedDesktopChatStream(
   } catch (error) {
     writeStreamFailure(ctx, deps, turn, controller, termination, error);
   } finally {
+    answering.delete(ctx.res);
     stopHeartbeat?.();
     ctx.res.end();
   }

@@ -6,6 +6,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import type { IncomingMessage } from "node:http";
@@ -22,6 +23,8 @@ import {
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { serializeSessionCookies } from "./coding-app-session/sessionCookie.js";
 import { closeDamagedDataNotice, readDamagedData, unreadDamagedData } from "./damaged-data.js";
+import { createNodeEditorSettingsControl } from "./editor/settings/editorSettingsControlFactory.js";
+import { editorSettingsUserRecordPath } from "./editor/settings/editorSettingsStore.js";
 import type { UiHandlerDeps } from "./deps.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { API_ROUTES, type RouteContext } from "./routes.js";
@@ -74,6 +77,73 @@ describe("the message about data Keiko could not read", () => {
     createNodeUiStore(uiDbPath).close();
     expect(unreadDamagedData(deps())).toEqual([]);
   });
+
+  it("leaves an unsafe editor settings link and its target alone", () => {
+    const stateDir = dirname(uiDbPath);
+    const target = join(root, "outside-user.json");
+    const path = editorSettingsUserRecordPath(stateDir);
+    writeFileSync(target, "{");
+    symlinkSync(target, path);
+    createNodeEditorSettingsControl({ stateDir });
+    expect(readFileSync(path, "utf8")).toBe("{");
+    expect(readFileSync(target, "utf8")).toBe("{");
+    expect(unreadDamagedData(deps())).toEqual([]);
+  });
+
+  it.each(["{}", "x".repeat(600 * 1024)])(
+    "leaves oversized and unknown records intact (%#)",
+    async (bytes) => {
+      const stateDir = dirname(uiDbPath);
+      const path = editorSettingsUserRecordPath(stateDir);
+      writeFileSync(path, bytes);
+      const control = createNodeEditorSettingsControl({ stateDir });
+      expect((await control.read()).storeState).toBe("unavailable");
+      expect(readFileSync(path, "utf8")).toBe(bytes);
+      expect(unreadDamagedData(deps())).toEqual([]);
+    },
+  );
+
+  it.each(["", '{"editor.fontSize":17,"edi'])(
+    "keeps damaged settings, explains the reset and accepts new preferences (%#)",
+    async (broken) => {
+      const stateDir = dirname(uiDbPath);
+      const path = editorSettingsUserRecordPath(stateDir);
+      writeFileSync(path, broken);
+      const settings = createNodeEditorSettingsControl({ stateDir });
+      const [notice] = unreadDamagedData(deps());
+      expect(notice?.store).toBe("editor");
+      expect(readFileSync(notice?.path ?? "", "utf8")).toBe(broken);
+      await expect(
+        settings.mutate({
+          action: "set",
+          expectedRevision: 0,
+          idempotencyKey: "after-damaged-file",
+          scope: "user",
+          values: { fontSize: 15 },
+        }),
+      ).resolves.toMatchObject({ kind: "ok", changed: true });
+      const snapshot = await createNodeEditorSettingsControl({ stateDir }).read();
+      expect(snapshot.settings.find((entry) => entry.id === "fontSize")).toMatchObject({
+        value: 15,
+        source: "user",
+      });
+      expect(unreadDamagedData(deps())).toEqual([notice]);
+      const activityLog = createBufferedServerLogSink();
+      const closed = await closeDamagedDataNotice(put({ store: "editor", through: notice?.at }), {
+        ...deps(),
+        activityLog,
+      });
+      expect(closed).toMatchObject({ status: 200, body: { files: [] } });
+      expect(activityLog.events).toContainEqual(
+        expect.objectContaining({
+          op: "store.damaged-notice-closed",
+          correlationId: "corr-damaged-data",
+          extra: expect.objectContaining({ store: "editor", fileCount: 1 }),
+        }),
+      );
+      expect(JSON.stringify(activityLog.events)).not.toContain(stateDir);
+    },
+  );
 
   it("names what each store put aside, and the original lies where the message says", () => {
     damageChats();

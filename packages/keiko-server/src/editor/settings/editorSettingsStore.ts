@@ -1,5 +1,16 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import {
+  type Stats,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import type {
@@ -15,6 +26,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/editor-m7";
 import { containsPath } from "@oscharko-dev/keiko-git";
 
+import { newCorrelationId } from "../../correlation.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "../../diagnostics-log.js";
 import { assertNoSymlinkedPathSegments, savePrivateJson } from "../../private-json.js";
 import { inspectWorkspaceRootIdentity } from "../../workspace-root-identity.js";
 
@@ -487,6 +500,69 @@ function loadJson(path: string, options: EditorSettingsStoreOptions): JsonLoadRe
     kind: "value",
     value: JSON.parse(options.read?.(path) ?? readFileSync(path, "utf8")) as unknown,
   };
+}
+
+// Only proven syntax damage at startup. A newer schema, an oversized record,
+// or a refused read must continue to prevent writes.
+function putTruncatedSettingsAside(path: string): void {
+  if (!safeUserRecordPath(path) || !existsSync(path)) return;
+  const before = lstatSync(path);
+  if (!before.isFile() || before.size > MAX_RECORD_BYTES) return;
+  const bytes = readFileSync(path);
+  try {
+    JSON.parse(bytes.toString("utf8"));
+    return;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  const stamp = new Date().toISOString().replaceAll(/[:.]/gu, "-");
+  const backup = `${path}.corrupt.${stamp}`;
+  backUpAndRemove(path, before, backup, bytes);
+}
+
+function backUpAndRemove(path: string, before: Stats, backup: string, bytes: Buffer): void {
+  const descriptor = openSync(backup, "wx", 0o600);
+  try {
+    try {
+      writeFileSync(descriptor, bytes);
+      fsyncSync(descriptor);
+    } finally {
+      closeSync(descriptor);
+    }
+    removeSavedSource(path, before);
+  } catch (error) {
+    unlinkSync(backup);
+    throw error;
+  }
+}
+
+function removeSavedSource(path: string, before: Stats): void {
+  assertNoSymlinkedPathSegments(path);
+  const current = lstatSync(path);
+  if (
+    before.ino !== current.ino ||
+    before.dev !== current.dev ||
+    before.ctimeMs !== current.ctimeMs
+  )
+    throw new Error("Editor settings changed while the backup was being created.");
+  unlinkSync(path);
+}
+
+export function recoverTruncatedEditorSettings(stateDir: string): void {
+  try {
+    putTruncatedSettingsAside(editorSettingsUserRecordPath(stateDir));
+  } catch (error) {
+    emitServerDiagnostic(
+      undefined,
+      serverDiagnosticFromError({
+        correlationId: newCorrelationId(),
+        operation: "editor.settings.recover",
+        source: "editor-settings.user",
+        error,
+        redact: (): string => "editor-settings-recovery-failed",
+      }),
+    );
+  }
 }
 
 function loadUserRecord(

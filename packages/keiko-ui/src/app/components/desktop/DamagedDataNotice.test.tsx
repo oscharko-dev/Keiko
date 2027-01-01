@@ -115,6 +115,14 @@ describe("DamagedDataNotice", () => {
     expect(message).toHaveTextContent(/Wenn du eine Sicherung/u);
   });
 
+  it("explains how to change the editor settings again and names the saved original", async () => {
+    request.mockImplementation(() => answer([{ ...LATE, store: "editor" }]));
+    show();
+    const message = await screen.findByRole("region", { name: /editor settings/u });
+    expect(message).toHaveTextContent("You can save new settings now.");
+    expect(message).toHaveTextContent(LATE.path);
+  });
+
   it("closes one message at once, for the file it showed, and leaves the others", async () => {
     request.mockImplementation(() => answer([LATE, EARLY, MEMORY]));
     show();

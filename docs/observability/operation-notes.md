@@ -3766,3 +3766,12 @@ query words classified as common in that pool or message background (`commonQuer
 and candidates rejected by the strict relevance rule (`lexicalFloorDropCount`). This last count
 precedes budget selection and includes profile facts that the profile later supplies separately.
 `belowFloorMemoryCount` excludes those supplied facts. No query words or memory bodies enter the log.
+
+### Recovery at startup
+
+When restart recovery saves a published answer, `store.opened` carries
+`recoveredAnswerCount` after the transaction succeeds. A normal open omits the
+field. No question, answer, identifier, or file location enters that evidence.
+The damaged-data notice also covers a truncated editor user record. Its existing
+`store.damaged-notice-closed` event uses the store value `editor` and the file
+count. The notice lists the local backup location for the person.

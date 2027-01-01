@@ -24,6 +24,7 @@ import { InlineMessage } from "./widgets/shared/InlineMessage";
 const ErrorIcon = Icons.error;
 
 const TITLES: Readonly<Record<DamagedDataStore, WidgetMessageKey>> = {
+  editor: "damagedData.title.editor",
   chats: "damagedData.title.chats",
   knowledge: "damagedData.title.knowledge",
   memory: "damagedData.title.memory",

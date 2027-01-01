@@ -75,6 +75,16 @@ describe("a turn whose end storage refused", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it.each(["failed", "cancelled"] as const)("clears the checkpoint when a turn is %s", (state) => {
+    const id = admit();
+    store.checkpointChatAnswer(id, 0, "One");
+    store.checkpointChatAnswer(id, 1, "Two");
+    expect(page()).toEqual([["Question", "pending"]]);
+    store.failChatTurn(chatId, TURN, state);
+    store.checkpointChatAnswer(id, 2, "late");
+    expect(db.prepare("SELECT count(*) AS n FROM chat_answer_chunks").get()).toEqual({ n: 0 });
+  });
+
   it.each(["failed", "cancelled"] as const)("is %s on the next read", (state) => {
     admit();
     refuseWrites(true);

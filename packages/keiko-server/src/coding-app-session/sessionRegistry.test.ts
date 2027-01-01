@@ -300,6 +300,27 @@ describe("createSessionRegistry", () => {
     expect(registry.inspect(mint.cookieToken)).toBeUndefined();
   });
 
+  it.each([12, 18])("ends the active cookie after %i hours and identifies its reader", (hours) => {
+    const clock = fixedClock(0);
+    const registry = createSessionRegistry({ now: clock.now });
+    const { cookieToken, session } = registry.mint("browser");
+    const step = 20 * 60_000;
+    for (let minute = 20; minute <= 700; minute += 20) {
+      clock.advance(step);
+      expect(registry.verify(cookieToken)).toBeDefined();
+    }
+    clock.advance(step - 42_000);
+    const release = registry.beginOperation(cookieToken);
+    expect(release).toBeDefined();
+    clock.advance(41_999);
+    expect(registry.inspect(cookieToken)).toBeDefined();
+    clock.advance(1 + (hours - 12) * 3_600_000);
+    expect(registry.inspect(cookieToken)).toBeUndefined();
+    expect(registry.ranOut(session.sessionId, session.rotationCount)).toBe(true);
+    release?.();
+    expect(registry.verify(cookieToken)).toBeUndefined();
+  });
+
   it("expires a session after the absolute lifetime bound", () => {
     const clock = fixedClock(1_000);
     const registry = createSessionRegistry({

@@ -8568,14 +8568,25 @@ describe("Chat transcript recovery across browser tabs", () => {
     },
   );
 
-  it.each(["completed", "failed"] as const)(
-    "reconciles an admitted pending turn that later becomes %s",
-    async (turnState) => {
-      const { result } = await mountChat(false);
+  it.each([
+    { turnState: "completed", stream: false },
+    { turnState: "failed", stream: false },
+    { turnState: "completed", stream: true },
+  ] as const)(
+    "reconciles a pending turn that later becomes $turnState (stream $stream)",
+    async ({ turnState, stream }) => {
+      const { result } = await mountChat(stream);
       const text = "Pick a flower";
       const [user, answer] = await pair("pending", text, "An orchid.");
       const final = [{ ...user, turnState }, ...(turnState === "completed" ? [answer] : [])];
-      vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("disconnected"));
+      if (stream) {
+        vi.mocked(sendDesktopChatStream).mockImplementationOnce(
+          async (_input, _signal, handlers) => {
+            handlers.onToken("Part already read");
+            throw await Promise.resolve(new TypeError("disconnected"));
+          },
+        );
+      } else vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("disconnected"));
       vi.mocked(fetchChatMessages)
         .mockResolvedValueOnce({ messages: [{ ...user, turnState: "pending" }] })
         .mockResolvedValue({ messages: final });

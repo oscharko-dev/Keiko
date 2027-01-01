@@ -73,7 +73,8 @@ import {
 } from "./sse-write.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import type { RuntimeGatewayConfig } from "./deps.js";
-import { createInMemoryUiStore, type UiStore } from "./store/index.js";
+import { openNodeUiDatabase, buildUiStoreOverDatabase } from "./store/db.js";
+import { createInMemoryUiStore, createNodeUiStore, type UiStore } from "./store/index.js";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import type {
   GatewayCallRequest,
@@ -5906,6 +5907,81 @@ describe("desktop chat SSE streaming handler", () => {
       expect(line).not.toContain("A visible answer begins.");
     },
   );
+
+  it("completes the dispatched answer privately after expiry", async () => {
+    const tail = "final paragraph";
+    const chatId = seedChat();
+    const req = makeReq({
+      chatId,
+      projectPath: projectDir,
+      content: "Question",
+      clientTurnId: "expiry",
+    });
+    const captured = captureResWithEvents();
+    Object.assign(captured.res, { req });
+    let live = true;
+    bindRequestStreamAuthority(
+      req,
+      () => live,
+      "session",
+      () => !live,
+    );
+    const model: ModelPort = {
+      call: () => Promise.resolve(normalizedResponse("Buffered answer")),
+      async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+        request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+        yield await Promise.resolve({ type: "delta" as const, token: "Visible text.\n\nHeldTail" });
+        live = false;
+        endSseStreamIfAuthorityEnded(captured.res);
+        yield { type: "delta", token: tail };
+        yield { type: "done", response: normalizedResponse("Visible text.\n\nHeldTail" + tail) };
+      },
+    };
+    await handleSendDesktopChatStream(routeContext(req, captured.res), deps(model));
+    expect(captured.destroyed).toBe(true);
+    expect(captured.writes.join("")).not.toContain("HeldTail");
+    expect(captured.writes.join("")).not.toContain("event: done");
+    expect(store.listMessages(chatId)).toMatchObject([
+      { role: "user", turnState: "completed" },
+      { role: "assistant", content: "Visible text.\n\nHeldTail" + tail },
+    ]);
+  });
+
+  it("recovers the published prefix after restart before the provider settles", async () => {
+    store.close();
+    const path = join(tmp, "running.db");
+    store = withMemoryAllowed(createNodeUiStore(path));
+    store.createProject(projectDir, "repo");
+    const chatId = seedChat();
+    const clientTurnId = "crash-between-deltas";
+    const req = makeReq({ chatId, projectPath: projectDir, content: "Question", clientTurnId });
+    const captured = captureResWithEvents();
+    const held = heldStreamingModel("Already visible");
+    const running = handleSendDesktopChatStream(routeContext(req, captured.res), deps(held.model));
+    await held.firstDeltaPublished;
+    try {
+      expect(captured.writes.join("")).toContain("Already visible.");
+      const events = createBufferedServerLogSink();
+      const reopened = buildUiStoreOverDatabase(openNodeUiDatabase(path, events));
+      try {
+        expect(reopened.listMessages(chatId)).toMatchObject([
+          { role: "user", turnState: "failed" },
+          { role: "assistant", turnState: "failed", content: "Already visible.\n\n" },
+        ]);
+        const identity = canonicalPlainTurnIdentity(chatId, "Question");
+        expect(reopened.inspectChatTurn(chatId, clientTurnId, identity).kind).toBe("interrupted");
+        expect(events.events.find((event) => event.op === "store.opened")?.extra).toMatchObject({
+          recoveredAnswerCount: 1,
+        });
+        expect(JSON.stringify(events.events)).not.toContain("Already visible");
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      held.release();
+      await running;
+    }
+  });
 
   it.each([
     { ended: "revoked", ranOut: false },

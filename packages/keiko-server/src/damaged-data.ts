@@ -7,6 +7,7 @@ import {
 import { resolveKnowledgeStorePath } from "@oscharko-dev/keiko-local-knowledge";
 import { MEMORY_DB_FILENAME, resolveMemoryDir } from "@oscharko-dev/keiko-memory-vault";
 import { FILE_MODE } from "@oscharko-dev/keiko-security/fs-hardening";
+import { editorSettingsUserRecordPath } from "./editor/settings/editorSettingsStore.js";
 import { newCorrelationId } from "./correlation.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
@@ -22,7 +23,7 @@ import type { RouteContext, RouteResult } from "./routes.js";
  * can lose the message. A person who has read it leaves a mark beside the file; the file stays.
  */
 
-export const DAMAGED_DATA_STORES = ["chats", "knowledge", "memory"] as const;
+export const DAMAGED_DATA_STORES = ["chats", "knowledge", "memory", "editor"] as const;
 export type DamagedDataStore = (typeof DAMAGED_DATA_STORES)[number];
 
 /** Starts with the name of the database put aside, so `keiko-cli` state-paths.ts owns it too. */
@@ -100,6 +101,7 @@ function filesIn(folder: string): readonly string[] {
 function databaseOf(store: DamagedDataStore, deps: DamagedDataDeps): string | undefined {
   if (store === "memory") return join(resolveMemoryDir(undefined, deps.env), MEMORY_DB_FILENAME);
   if (deps.uiDbPath === undefined || store === "chats") return deps.uiDbPath;
+  if (store === "editor") return editorSettingsUserRecordPath(dirname(deps.uiDbPath));
   return resolveKnowledgeStorePath({ runtimeStateDir: dirname(deps.uiDbPath) });
 }
 

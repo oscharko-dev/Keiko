@@ -196,6 +196,7 @@ const STORE_OPENED_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["plaintext"],
     },
+    recoveredAnswerCount: { type: "integer", dataClass: "count", required: false },
     migrationsAppliedCount: { type: "integer", dataClass: "count", required: true },
     quickCheckOk: { type: "boolean", dataClass: "closed-enum", required: true },
     store: {
@@ -922,11 +923,41 @@ function interruptionOwnsUser(
   user: ChatMessage | undefined,
   answer: InterruptedChatAnswer,
   storedTurnId: string | undefined,
-): boolean {
+): user is ChatMessage {
   if (user?.role !== "user" || user.chatId !== answer.chatId) return false;
   return (
     user.canonicalTurnRef === storedTurnId &&
     (storedTurnId === undefined || user.turnState === "pending")
+  );
+}
+
+function insertInterruptedAnswer(
+  db: DatabaseSync,
+  options: ResolvedFactoryOptions,
+  user: ChatMessage,
+  content: string,
+  endedAt: number,
+  state: InterruptedChatAnswer["state"],
+): ChatMessage | undefined {
+  const { id: userMessageId, chatId, canonicalTurnRef: storedTurnId } = user;
+  // The admitted user row supplies a stable identity even for callers without a client turn id.
+  const messageId = `interrupted-${userMessageId}`;
+  if (sqlFindMessageById(db, messageId) !== undefined) return undefined;
+  return createMessageRecord(
+    db,
+    options,
+    {
+      chatId,
+      role: "assistant",
+      content,
+      timestamp: endedAt,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    },
+    { kind: "interrupt", messageId, clientTurnId: storedTurnId, state },
   );
 }
 
@@ -949,25 +980,8 @@ function retainInterruptedChatAnswerRecord(
       !sqlIsLatestChatMessage(db, chatId, userMessageId, "dialogue")
     )
       return undefined;
-    // The admitted user row supplies a stable identity even for callers without a client turn id.
-    const messageId = `interrupted-${userMessageId}`;
-    if (sqlFindMessageById(db, messageId) !== undefined) return undefined;
-    const message = createMessageRecord(
-      db,
-      options,
-      {
-        chatId,
-        role: "assistant",
-        content,
-        timestamp: endedAt,
-        runId: undefined,
-        workflowId: undefined,
-        workflowStatus: undefined,
-        shortResult: undefined,
-        taskType: undefined,
-      },
-      { kind: "interrupt", messageId, clientTurnId: storedTurnId, state },
-    );
+    const message = insertInterruptedAnswer(db, options, user, content, endedAt, state);
+    if (message === undefined) return undefined;
     if (clientTurnId !== undefined) failChatTurnRecord(db, chatId, clientTurnId, state);
     return message;
   });
@@ -1255,6 +1269,14 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       }
       return completion;
     },
+    checkpointChatAnswer: (userMessageId, sequence, token): void => {
+      db.prepare(
+        `INSERT INTO chat_answer_chunks(user_id, sequence, content)
+        SELECT id, ?, ? FROM chat_messages
+        WHERE id = ? AND role = 'user' AND client_turn_state = 'pending'
+          AND client_turn_id IS NOT NULL`,
+      ).run(sequence, token, userMessageId);
+    },
     retainInterruptedChatAnswer: (answer): ChatMessage | undefined => {
       const { chatId, clientTurnId, state } = answer;
       const endedAt = options.now();
@@ -1435,7 +1457,11 @@ function startUiStoreOpenTimer(): () => number {
 // already a known fact and is stated directly. This store's migrations are tracked only by
 // `schema.ts`'s numeric `PRAGMA user_version`, one per version, so the applied-migration count is
 // the bounded schema version itself.
-function buildUiStoreOpenedEvent(db: DatabaseSync, durationMs: number): ServerLogEvent {
+function buildUiStoreOpenedEvent(
+  db: DatabaseSync,
+  durationMs: number,
+  recoveredAnswerCount: number,
+): ServerLogEvent {
   const schemaVersion = boundedSchemaVersion(safeReadSchemaVersion(db));
   return activityLogEvent(
     STORE_OPENED_OPERATION,
@@ -1447,6 +1473,7 @@ function buildUiStoreOpenedEvent(db: DatabaseSync, durationMs: number): ServerLo
       storeSchemaVersion: schemaVersion,
       migrationsAppliedCount: schemaVersion,
       quickCheckOk: true,
+      ...(recoveredAnswerCount === 0 ? {} : { recoveredAnswerCount }),
       encryptionMode: "plaintext",
       // `keySource` is omitted: this store is never encrypted, so no key is ever resolved.
     },
@@ -1500,6 +1527,35 @@ export function createInMemoryUiStore(opts?: UiStoreFactoryOptions): UiStore {
 // Node on-disk factory
 // ────────────────────────────────────────────────────────────────────────────
 
+// Group one answer at a time in publication order. The owning question and its
+// canonical reference come from the store, never from a browser-supplied id.
+function recoverPublishedAnswers(db: DatabaseSync): number {
+  const interrupted = db.prepare("SELECT DISTINCT user_id FROM chat_answer_chunks").all();
+  if (interrupted.length === 0) return 0;
+  const prefix = db.prepare(`SELECT content FROM chat_answer_chunks
+    WHERE user_id = ? ORDER BY sequence`);
+  let recovered = 0;
+  for (const { user_id } of interrupted) {
+    if (typeof user_id !== "string") continue;
+    const user = sqlFindMessageById(db, user_id);
+    if (user?.turnState !== "pending" || user.canonicalTurnRef === undefined) continue;
+    const content = prefix
+      .all(user_id)
+      .map((chunk) => chunk.content)
+      .join("");
+    const saved = insertInterruptedAnswer(
+      db,
+      resolveOptions(),
+      user,
+      content,
+      user.timestamp,
+      "failed",
+    );
+    if (saved !== undefined) recovered += 1;
+  }
+  return recovered;
+}
+
 // Issue #539: deps.ts needs the raw DatabaseSync to compose the relationship-engine store on
 // the same UI database file. The relationship V5 schema lives in this DB (schema.ts §V5);
 // keeping a single connection avoids WAL-coordination overhead. `createNodeUiStore` stays a
@@ -1510,8 +1566,8 @@ export function createInMemoryUiStore(opts?: UiStoreFactoryOptions): UiStore {
 // on a path that still throws. Production wires `processServerLogSink()` in at the composition
 // root (`deps.ts`); every other caller, and every existing test, keeps working unchanged with no
 // sink at all.
-function recoverInterruptedChatDrafts(db: DatabaseSync): void {
-  withImmediateTransaction(db, () => {
+function recoverInterruptedChatDrafts(db: DatabaseSync): number {
+  return withImmediateTransaction(db, () => {
     for (const { chat_id } of db
       .prepare(
         `SELECT DISTINCT turn.chat_id
@@ -1523,23 +1579,29 @@ function recoverInterruptedChatDrafts(db: DatabaseSync): void {
       .all()) {
       if (typeof chat_id === "string") reconcileChatDraft(db, chat_id, { recover: null });
     }
+    const recovered = recoverPublishedAnswers(db);
     sqlRecoverInterruptedClientTurns(db);
     for (const { chat_id } of db
       .prepare("SELECT DISTINCT chat_id FROM chat_draft_fallbacks")
       .all()) {
       if (typeof chat_id === "string") restoreDisplacedChatDraft(db, chat_id);
     }
+    return recovered;
   });
 }
 
-function openSettledDatabase(dbPath: string, sink?: ServerLogSink): DatabaseSync {
+interface OpenedDatabase {
+  readonly db: DatabaseSync;
+  readonly recovered: number;
+}
+
+function openSettledDatabase(dbPath: string, sink?: ServerLogSink): OpenedDatabase {
   const db = preparedDatabase(dbPath, sink);
   try {
     db.exec("PRAGMA journal_mode = WAL");
     assertQuickCheckOk(db);
     runMigrations(db, sink);
-    recoverInterruptedChatDrafts(db);
-    return db;
+    return { db, recovered: recoverInterruptedChatDrafts(db) };
   } catch (error) {
     db.close();
     throw error;
@@ -1565,7 +1627,7 @@ function reopenedAfterQuarantine(
   dbPath: string,
   cause: unknown,
   sink: ServerLogSink | undefined,
-): DatabaseSync {
+): OpenedDatabase {
   const sidecars = quarantineCorruptDb(dbPath, cause);
   let reopened = false;
   try {
@@ -1582,18 +1644,19 @@ export function openNodeUiDatabase(dbPath: string, sink?: ServerLogSink): Databa
   assertSqliteStatePath(dbPath, { store: "ui", sink });
   ensureDirHardened(dirname(dbPath));
   assertSqliteStatePath(dbPath, { store: "ui", sink });
-  let db: DatabaseSync;
+  let opened: OpenedDatabase;
   try {
-    db = openSettledDatabase(dbPath, sink);
+    opened = openSettledDatabase(dbPath, sink);
   } catch (error) {
     if (!isSqliteCorruptionError(error)) throw error;
-    db = reopenedAfterQuarantine(dbPath, error, sink);
+    opened = reopenedAfterQuarantine(dbPath, error, sink);
   }
+  const { db, recovered } = opened;
   resumeChatTextScrub(db);
   chmodIfPresent(dbPath, FILE_MODE);
   chmodIfPresent(`${dbPath}-wal`, FILE_MODE);
   chmodIfPresent(`${dbPath}-shm`, FILE_MODE);
-  emitUiStoreEvent(sink, buildUiStoreOpenedEvent(db, elapsed()));
+  emitUiStoreEvent(sink, buildUiStoreOpenedEvent(db, elapsed(), recovered));
   return db;
 }
 

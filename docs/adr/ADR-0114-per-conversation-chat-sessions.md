@@ -340,8 +340,19 @@ chat IDs while autonomy-mode changes still propagate globally.
 When an authorized Chat stream stops after publishing part of an answer, Chat atomically
 records the redacted prefix and the user turn's terminal state. The browser replaces its
 provisional interrupted answer with the saved interrupted row. The row stays outside
-completed-answer context, regeneration and delivery settlement. A browser session whose
-time ran out ends the stream and keeps the published prefix the same way. A sign-out or a
-withdrawn approval is a decision: it follows the existing session-revocation settlement,
-which keeps nothing. A turn that ends before
-publishing text keeps its original cancellation or failure behavior.
+completed-answer context, regeneration and delivery settlement. Before each SSE token can leave, the private Chat database appends its already
+redacted text to the pending question. The optional SQLite table
+`chat_answer_chunks` follows the additive answer-cut schema convention. It belongs
+to the question by cascading foreign key. Its settlement trigger clears chunks in
+the same transaction as completion, cancellation or failure. Restart recovery
+assembles the chunks in order once, before the pending-turn sweep, as a failed
+assistant row. It never submits a question to resume it.
+
+A timed-out browser stops receiving frames at once. A plain answer already
+streaming for an admitted canonical turn may finish directly into the private
+history. A fresh authorized history read is required to see it. No attempt,
+tool use or memory action acquires authority this way. An incomplete stream
+keeps only the published text. A clock rollback ends a bound session and retains
+the evidence of its reader. Signing out or withdrawing approval extinguishes
+that evidence even when the session had expired. An interrupted turn with no
+published text retains its existing cancellation or failure behavior.

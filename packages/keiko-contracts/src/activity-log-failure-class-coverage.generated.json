@@ -66519,6 +66519,12 @@
               "required": true
             },
             {
+              "name": "recoveredAnswerCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "store",
               "type": "string",
               "dataClass": "closed-enum",

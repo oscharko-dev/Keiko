@@ -370,6 +370,8 @@ export interface UiStore {
     userContent: string,
     assistantMessageId: string,
   ) => ChatTurnCompletion;
+  /** Only the streaming redactor's published output can enter a crash checkpoint. */
+  readonly checkpointChatAnswer: (userMessageId: string, sequence: number, token: string) => void;
   /** Settles the admitted turn and stores the text the stream published, in one transaction. */
   readonly retainInterruptedChatAnswer: (answer: InterruptedChatAnswer) => ChatMessage | undefined;
   readonly failChatTurn: (
