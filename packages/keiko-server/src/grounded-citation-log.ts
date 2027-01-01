@@ -122,7 +122,7 @@ const SEARCH_CITATIONS_RECONCILED_OPERATION = defineActivityLogOperation({
         "search-failed",
         "search-rejected",
         "unanswered",
-      ],
+      ] satisfies readonly FollowUpSearchOutcome[],
     },
     insufficiencyDeclaredCount: { type: "integer", dataClass: "count", required: false },
     declaredInScopeCount: { type: "integer", dataClass: "count", required: false },
@@ -169,7 +169,7 @@ export interface CitationReconciliationMetadata {
   /** Prompt-only follow-up searches of a Knowledge Pod answer (#4799); absent when not offered. */
   readonly followUpSearchCount?: number | undefined;
   readonly followUpSearchAddedReferenceCount?: number | undefined;
-  readonly followUpSearchOutcome?: FollowUpSearchOutcome | undefined;
+  readonly followUpSearchOutcome?: RegisteredOutcome<FollowUpSearchOutcome> | undefined;
   readonly lexicalCandidateCount?: number | undefined;
   readonly lexicalPartialCoverageCount?: number | undefined;
   readonly denseLeaderLiftCount?: number | undefined;
@@ -515,3 +515,10 @@ export function logAnswerAssessment(
     ),
   );
 }
+
+// The catalog needs literal values. The list checks each name against the runner above.
+// Check the reverse here so a new runner outcome cannot go unregistered.
+type RegisteredOutcome<
+  Outcome extends
+    (typeof SEARCH_CITATIONS_RECONCILED_OPERATION.fields.followUpSearchOutcome.values)[number],
+> = Outcome;

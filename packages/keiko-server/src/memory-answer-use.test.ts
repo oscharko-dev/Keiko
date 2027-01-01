@@ -108,6 +108,18 @@ describe("memoriesUsedInAnswer weighed against the store", () => {
     expect(used(cat, "Your cat and dog sleep.", small)).toEqual(["cat"]);
   });
 
+  it.each([false, true])(
+    "attributes near duplicates only by their unique detail (reversed: %s)",
+    (reversed) => {
+      const berlin = blockEntry("berlin", "The Atlas workshop is in Kreuzberg.");
+      const hamburg = blockEntry("hamburg", "The Atlas workshop is in Altona.");
+      const pair = reversed ? [hamburg, berlin] : [berlin, hamburg];
+      expect(used(pair, "The Atlas workshop is tomorrow.")).toEqual([]);
+      expect(used(pair, berlin.bodyExcerpt)).toEqual([berlin.memoryId]);
+      expect(used(pair, hamburg.bodyExcerpt)).toEqual([hamburg.memoryId]);
+    },
+  );
+
   it("never names a memory for a topic several memories share", () => {
     const postgres = ["Wir nutzen Postgres heute.", "Postgres läuft im Cluster."];
     const memories = [blockEntry("pg", postgres[0] ?? "")];

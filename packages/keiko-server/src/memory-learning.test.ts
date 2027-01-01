@@ -1463,6 +1463,105 @@ describe("memory learning passes", () => {
     expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([chat.chatId]);
   });
 
+  it("retries an answered window from the turn whose position could not be saved", async () => {
+    const learner = promptLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    const store = deps.store.memoryLearning;
+    if (store === undefined) throw new Error("learning store missing");
+    const facts = ["I live in Berlin.", "I use Vim.", "I write Atlas in Rust."];
+    for (const fact of facts) writeTurn(deps, chat, fact);
+    const pending = store.listPending(chat.chatId, 8);
+    const runtime = memoryLearningRuntime(deps);
+    const advance = store.advance.bind(store);
+    const fault = vi
+      .spyOn(store, "advance")
+      .mockImplementationOnce(advance)
+      .mockImplementationOnce(() => {
+        throw new Error("synthetic second cursor write failure");
+      });
+    try {
+      await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("failed");
+    } finally {
+      fault.mockRestore();
+    }
+    expect(store.readPosition(chat.chatId)).toEqual(pending[1]?.position);
+    expect(store.listPending(chat.chatId, 8)).toEqual(pending.slice(2));
+    expect(bodies(deps, chat)).toEqual(facts.slice(0, 2));
+    await expect(runtime.runPass("retry", undefined)).resolves.toBe("completed");
+    expect(learner.prompts.map((prompt) => windowTurns(prompt).map(({ said }) => said))).toEqual([
+      facts,
+      facts.slice(1),
+    ]);
+    expect(bodies(deps, chat)).toEqual(facts);
+    expect(store.listPending(chat.chatId, 8)).toEqual([]);
+  });
+
+  it("leaves both turns pending when the learner answers a cancelled window", async () => {
+    const entered = deferred<AbortSignal>();
+    const release = deferred<undefined>();
+    const learner = promptLearner();
+    const late: ModelPort = {
+      async call(request, signal): Promise<NormalizedResponse> {
+        entered.resolve(signal);
+        await release.promise;
+        return learner.port.call(request, signal);
+      },
+    };
+    const deps = makeDeps({ modelPortFactory: () => late });
+    const chat = makeChat(deps);
+    const first = writeTurn(deps, chat, "I use Vim.");
+    const second = writeTurn(deps, chat, "I live in Berlin.");
+    const pass = memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    const signal = await entered.promise;
+    const turn = runSerializedChatTurn(
+      deps,
+      chat.chatId,
+      new AbortController().signal,
+      () => "ok",
+      undefined,
+      "test-chat-turn",
+    );
+    release.resolve(undefined);
+    expect(signal.aborted).toBe(true);
+    await expect(pass).resolves.toBe("cancelled");
+    await expect(turn).resolves.toBe("ok");
+    expect(windowTurns(learner.prompts[0] ?? "")).toHaveLength(2);
+    expect(bodies(deps, chat)).toEqual([]);
+    expect(deps.store.memoryLearning?.listPending(chat.chatId, 8).map(({ id }) => id)).toEqual([
+      first.userId,
+      first.assistantId,
+      second.userId,
+      second.assistantId,
+    ]);
+  });
+
+  it("learns an update as new when its earlier window item lacks evidence", async () => {
+    const learner = promptLearner((prompt) => {
+      const items = windowTurns(prompt).map(({ turn, said }) => ({
+        turn,
+        body: said,
+        evidence: turn === 1 ? "Absent from the first turn." : said,
+        about: "self",
+        type: "fact",
+        relation: turn === 1 ? "new" : "update",
+        related: null,
+        earlier: turn === 1 ? null : 1,
+      }));
+      return JSON.stringify({ items });
+    });
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I use PostgreSQL 14.");
+    writeTurn(deps, chat, "I use PostgreSQL 16.");
+    await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+      "completed",
+    );
+    expect(learner.prompts).toHaveLength(1);
+    expect(bodies(deps, chat)).toEqual(["I use PostgreSQL 16."]);
+    expect(learned(deps, chat, ["superseded"])).toEqual([]);
+  });
+
   it("asks a turn alone after its window failed, so a model that names no turn still learns", async () => {
     // A model that never names a turn: readable only when one turn is asked.
     const learner = promptLearner((prompt) =>
