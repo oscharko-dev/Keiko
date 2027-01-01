@@ -27,6 +27,11 @@ import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 import type { CommandResult } from "./types.js";
 import { eachInSequence } from "./sequential.js";
 import { gitHeadObjectIdLength } from "./git-head-state.js";
+import { selectedStageFile } from "./git-stage-hunk.js";
+import {
+  readGitObjectIdLength,
+  type NodeGitWorktreeReaderDeps,
+} from "./git-worktree-snapshot-node.js";
 import { gitBlobObjectId } from "./git-index-identity.js";
 import type { GitMutationArgvPlan, GitStageExecRequest } from "./git-mutation-adapter.js";
 
@@ -1240,6 +1245,66 @@ async function updatePrivateIndex(
   }
   return true;
 }
+async function storesLiteralBytes(
+  ctx: GitStageEffectContext,
+  file: GitStageFile,
+  mode: GitStageLineEndings,
+): Promise<boolean> {
+  const plans = await fileStages(ctx, [file], mode);
+  return plans?.get(file.path)?.plan.kind === "none";
+}
+
+function acceptStage(ctx: GitStageEffectContext): (accepted: boolean) => boolean {
+  return (accepted) => {
+    if (accepted && !ctx.authorized()) throw new Error("git-stage-authority-denied");
+    return accepted;
+  };
+}
+
+async function writeHunkSelection(
+  ctx: GitStageEffectContext,
+  deps: NodeGitWorktreeReaderDeps,
+  transaction: GitIndexTransaction,
+  selected: GitStageFile,
+  lineEndings: GitStageLineEndings,
+): Promise<boolean> {
+  const length = await readGitObjectIdLength(deps);
+  const scoped = withTransactionQuarantine(ctx, transaction, length);
+  if (!(await storesLiteralBytes(scoped, selected, lineEndings))) return false;
+  const sha = await hashObject(scoped, selected.bytes, true);
+  if (sha.length !== length) return false;
+  const entries = indexInfoParts([`${selected.mode} ${sha}\t${selected.path}\0`]);
+  if (!(await updatePrivateIndex(scoped, transaction.temporaryIndexPath, entries))) return false;
+  return true;
+}
+
+// A partial stage has the same private index, object quarantine, attribute
+// checks and authority recheck as a reviewed file. It can never fall back to add.
+export async function stageSelectedHunk(
+  ctx: GitStageEffectContext,
+  deps: NodeGitWorktreeReaderDeps,
+  paths: readonly string[],
+  selector: string,
+  lineEndings: GitStageLineEndings,
+): Promise<boolean> {
+  if (!ctx.authorized() || paths.length !== 1) return false;
+  return withGitIndexTransaction(
+    ctx.workspaceRoot,
+    async (transaction) => {
+      if (!(await ctx.check()) || !(await gitStageAttributesSupported(ctx, paths))) return false;
+      const [file] = await readFiles(ctx.workspaceRoot, paths, ctx.fs);
+      if (file === undefined || isGitStageLargeFile(file)) return false;
+      const selected = await selectedStageFile(deps, file, selector);
+      if (!selected) return false;
+      if (!(await writeHunkSelection(ctx, deps, transaction, selected, lineEndings))) return false;
+      return transaction.check() && (await ctx.check());
+    },
+    acceptStage(ctx),
+    ctx.fs,
+    { onCleanupFailure: ctx.onIndexCleanupFailure },
+  );
+}
+
 function withTransactionQuarantine(
   ctx: GitStageEffectContext,
   transaction: Pick<GitIndexTransaction, "openObjectQuarantine">,
@@ -1261,6 +1326,7 @@ export async function stageExactFiles(
   request: GitStageExecRequest,
   lineEndings: GitStageLineEndings = "exact",
 ): Promise<boolean> {
+  if (request.hunkId !== undefined) return false;
   const expected = request.verified;
   if (
     expected === undefined ||
@@ -1297,10 +1363,7 @@ export async function stageExactFiles(
         return false;
       return transaction.check() && (await ctx.check());
     },
-    (result) => {
-      if (result && !ctx.authorized()) throw new Error("git-stage-authority-denied");
-      return result;
-    },
+    acceptStage(ctx),
     ctx.fs,
     { onCleanupFailure: ctx.onIndexCleanupFailure },
   );

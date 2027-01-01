@@ -2294,6 +2294,41 @@ describe("GET /api/git/diff/structured", () => {
     });
   });
 
+  it("binds stage selectors only to a complete index to worktree comparison", async () => {
+    await runRealGit(["init", "--quiet"]);
+    await writeFile(join(root, "notes.txt"), "before\n");
+    await runRealGit(["add", "--", "notes.txt"]);
+    await writeFile(join(root, "notes.txt"), "stage-preview-sample-value\n");
+    const read = async (scope: string): Promise<unknown> => {
+      const result = await handleGitStructuredDiff(
+        ctx(
+          "/api/git/diff/structured?root=" +
+            encodeURIComponent(root) +
+            "&path=notes.txt&scope=" +
+            scope,
+        ),
+        deps(defaultGitProcessRunner),
+      );
+      expect(parseGitEditorDiffResponse(result.body)).toMatchObject({ ok: true });
+      return result.body;
+    };
+    expect(JSON.stringify(await read("unstaged"))).toMatch(/"stageId":"[a-f0-9]{64}:1"/u);
+    expect(JSON.stringify(await read("staged"))).not.toContain("stageId");
+    const masked = await handleGitStructuredDiff(
+      ctx(
+        "/api/git/diff/structured?root=" +
+          encodeURIComponent(root) +
+          "&path=notes.txt&scope=unstaged",
+      ),
+      deps(
+        defaultGitProcessRunner,
+        buildRedactor({ KEIKO_DEFAULT_API_KEY: "stage-preview-sample-value" }),
+      ),
+    );
+    expect(JSON.stringify(masked.body)).not.toContain("stage-preview-sample-value");
+    expect(JSON.stringify(masked.body)).not.toContain("stageId");
+  });
+
   it("renders an untracked text file as a complete added-file diff", async (): Promise<void> => {
     await runRealGit(["init", "--quiet"]);
     await writeFile(join(root, "notes.txt"), "first line\nsecond line\n", "utf8");

@@ -9,6 +9,7 @@ import {
   fetchEditorLanguageCapabilities,
   fetchFilesContent,
   fetchGitStatus,
+  fetchGitDeliveryStage,
   fetchGitStructuredDiff,
   fetchGitBlame,
   saveFilesContent,
@@ -33,6 +34,7 @@ vi.mock("../../../../../lib/api", async () => {
     fetchFilesContent: vi.fn(),
     fetchGitStatus: vi.fn(),
     fetchGitStructuredDiff: vi.fn(),
+    fetchGitDeliveryStage: vi.fn(),
     fetchGitBlame: vi.fn(),
     saveFilesContent: vi.fn(),
   };
@@ -115,6 +117,7 @@ function fileResponse(
 }
 
 const HUNK = {
+  stageId: "a".repeat(64) + ":1",
   header: "@@ -1,1 +1,1 @@",
   oldStart: 1,
   oldCount: 1,
@@ -715,8 +718,43 @@ describe("EditorRuntimeWidget Git gutter", () => {
     expect(await screen.findByRole("dialog")).toHaveAccessibleName(
       "Change preview: src/app.ts, Unstaged change",
     );
+    expect(screen.getByRole("button", { name: "Stage hunk" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Close change preview" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("sends the one preview selector and refreshes the index on success", async () => {
+    await renderEditor();
+    vi.mocked(fetchGitDeliveryStage).mockResolvedValueOnce({
+      schemaVersion: "1",
+      actionKind: "stage",
+      status: "succeeded",
+    });
+    act(() => surface.props?.editorGitGutter?.onPeek({ hunk: HUNK, layer: "unstaged" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stage hunk" }));
+    await waitFor(() => expect(screen.queryByTestId("editor-git-hunk-peek")).toBeNull());
+    expect(fetchGitDeliveryStage).toHaveBeenCalledExactlyOnceWith({
+      projectId: "/repo",
+      pathspecs: ["src/app.ts"],
+      includeUntracked: false,
+      hunkId: HUNK.stageId,
+    });
+  });
+
+  it("keeps a refused selection visible and never stages another layer", async () => {
+    await renderEditor();
+    vi.mocked(fetchGitDeliveryStage).mockResolvedValueOnce({
+      schemaVersion: "1",
+      actionKind: "stage",
+      status: "blocked",
+    });
+    act(() => surface.props?.editorGitGutter?.onPeek({ hunk: HUNK, layer: "staged" }));
+    expect(screen.queryByRole("button", { name: "Stage hunk" })).toBeNull();
+    act(() => surface.props?.editorGitGutter?.onPeek({ hunk: HUNK, layer: "unstaged" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stage hunk" }));
+    expect(await screen.findByText(/Could not stage this hunk/u)).toBeInTheDocument();
+    expect(screen.getByTestId("editor-git-hunk-peek")).toBeInTheDocument();
+    expect(fetchGitDeliveryStage).toHaveBeenCalledTimes(1);
   });
 
   it("does not expose gutter work for a degraded large file", async () => {

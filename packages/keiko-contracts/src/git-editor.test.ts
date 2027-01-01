@@ -142,6 +142,15 @@ describe("git editor diff guards", () => {
     expect(isGitEditorDiffFileStatus("binary")).toBe(false);
   });
 
+  it("accepts only a bounded stage selector with the readable hunk", () => {
+    const stageId = "a".repeat(64) + ":1";
+    const file = diffFile({ hunks: [{ ...diffHunk(), stageId }] });
+    expect(isGitEditorDiffFile(file)).toBe(true);
+    for (const invalid of [false, null, stageId + "x", "x", stageId + "0".repeat(12)]) {
+      expect(isGitEditorDiffHunk({ ...diffHunk(), stageId: invalid })).toBe(false);
+    }
+  });
+
   it("enforces exact coordinates for each line kind", () => {
     expect(isGitEditorDiffLine(diffLine())).toBe(true);
     expect(isGitEditorDiffLine(diffLine({ kind: "add", oldLine: null, newLine: 2 }))).toBe(true);

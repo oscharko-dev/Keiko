@@ -3218,6 +3218,7 @@ export async function initializeGitRepository(
 }
 
 export interface GitDeliveryStageInput {
+  readonly hunkId?: string;
   readonly projectId: string;
   readonly pathspecs: readonly string[];
   readonly includeUntracked: boolean;

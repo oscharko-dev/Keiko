@@ -1504,6 +1504,26 @@ function stagedPatchArgs(format: readonly string[]): readonly string[] {
   ];
 }
 
+/** Re-read exactly the one literal file the editor reviewed, without external diff drivers. */
+export async function readGitWorktreePatch(
+  deps: NodeGitWorktreeReaderDeps,
+  path: string,
+): Promise<string> {
+  // The byte port observes only successful, bounded reads. The ordinary stdout
+  // is scrubbed for presentation, so its digest cannot identify the reviewed patch.
+  let patch = "";
+  await runReadResult(
+    stagedPatchContext(deps),
+    ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--ours", "--", ":(literal)" + path],
+    [0],
+    undefined,
+    (bytes) => {
+      patch = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    },
+  );
+  return patch;
+}
+
 /** Bounded staged patch for the existing interactive review parser; never persisted. */
 export function readGitStagedDiff(deps: NodeGitWorktreeReaderDeps): Promise<string> {
   return runRead(stagedPatchContext(deps), stagedPatchArgs(["--patch"]));

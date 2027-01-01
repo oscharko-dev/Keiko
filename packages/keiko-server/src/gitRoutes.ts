@@ -2189,7 +2189,43 @@ async function runGitDiffHandler(
   }
 }
 
+function stageableFile(file: GitEditorDiffResponse["files"][number]): boolean {
+  return file.layer === "worktree" && file.status === "modified" && !file.binary && !file.truncated;
+}
+
+function offerHunkStaging(
+  parsed: ReturnType<typeof parseGitEditorUnifiedDiff>,
+  patch: string,
+  deps: UiHandlerDeps,
+): GitEditorDiffResponse["files"] {
+  const file = parsed.files[0];
+  if (
+    parsed.truncated ||
+    parsed.files.length !== 1 ||
+    file === undefined ||
+    !stageableFile(file) ||
+    !patch.startsWith("diff --git ")
+  )
+    return parsed.files;
+  // The field named header is always suppressed on the wire and carries
+  // Git's optional function heading, outside the patch body. Only admit
+  // selections whose displayed path and every content line are unmasked.
+  const preview = { path: file.path, lines: file.hunks.map((hunk) => hunk.lines) };
+  if (JSON.stringify(redacted(deps, preview)) !== JSON.stringify(preview)) return parsed.files;
+  const digest = createHash("sha256").update(patch).digest("hex");
+  return [
+    {
+      ...file,
+      hunks: file.hunks.map((hunk) => ({
+        ...hunk,
+        stageId: digest + ":" + String(hunk.oldStart),
+      })),
+    },
+  ];
+}
+
 function structuredDiffBody(
+  deps: UiHandlerDeps,
   scope: GitEditorDiffScope,
   repo: RepositoryContext,
   result: GitProcessResult,
@@ -2203,7 +2239,7 @@ function structuredDiffBody(
   return {
     schemaVersion: GIT_EDITOR_SCHEMA_VERSION,
     scope,
-    files: parsed.files,
+    files: offerHunkStaging(parsed, output.text, deps),
     truncated: parsed.truncated,
     totalFiles: parsed.totalFiles,
     totalBytes: output.totalBytes,
@@ -2302,7 +2338,7 @@ export async function handleGitStructuredDiff(
       }
       return {
         status: 200,
-        body: redacted(deps, structuredDiffBody(scope, repo, result)),
+        body: redacted(deps, structuredDiffBody(deps, scope, repo, result)),
       };
     },
     GIT_STRUCTURED_DIFF_ROUTE_TEMPLATE,

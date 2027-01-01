@@ -152,6 +152,7 @@ import {
   fetchFilesContent,
   fetchGitBlame,
   fetchGitStatus,
+  fetchGitDeliveryStage,
   fetchGitStructuredDiff,
   isGitEditorReadAvailable,
   reportEditorInlineCompletionTelemetry,
@@ -259,6 +260,7 @@ import {
 } from "./editorExternalChangeState";
 import type { DebugSessionState, EditorDebugSessionHostProps } from "./EditorDebugSessionHost";
 import type { EditorFileHistoryPanelProps } from "./EditorFileHistoryPanel";
+import { notifyGitRepositoryStateInvalidated } from "./git-repository-state-events";
 import { EditorGitHunkPeek } from "./EditorGitHunkPeek";
 import {
   discardEditorHotExitSnapshot,
@@ -2029,7 +2031,9 @@ function EditorRuntimeWidget({
     cause: gitRetryCause,
   } = useEditorGitRetry(root, file);
   const refreshGit = useCallback((): void => setGitGutterRefreshNonce((value) => value + 1), []);
-  const [gitGutterPeek, setGitGutterPeek] = useState<EditorGitGutterPeek | null>(null);
+  const [gitGutterPeek, setGitGutterPeek] = useState<
+    (EditorGitGutterPeek & { readonly sessionKey: string }) | null
+  >(null);
   // GEN-UI-INTERACTION-003: the Save toolbar button stays in the tab order with
   // aria-disabled (not native disabled) and guard their onClick internally, so activating one while
   // unavailable is a silent no-op. This holds a brief spoken reason surfaced in the polite live region
@@ -3782,7 +3786,8 @@ function EditorRuntimeWidget({
           unstaged: hunksForPath(unstaged, file),
         };
       },
-      onPeek: setGitGutterPeek,
+      onPeek: (peek): void =>
+        setGitGutterPeek({ ...peek, sessionKey: documentSessionKey(root, file) }),
     };
   }, [file, largeFileDegraded, root, sourceControlT, readGit, refreshGit]);
   const editorBlame = useMemo<EditorBlameHost | undefined>(() => {
@@ -4549,13 +4554,38 @@ function EditorRuntimeWidget({
     command: optionalT("editor.callHierarchy.command"),
   };
 
+  const stageGitGutterHunk = async (hunkId: string): Promise<boolean> => {
+    if (root === undefined || file === undefined || gitGutterPeek === null) return false;
+
+    if (activeSessionKeyRef.current !== gitGutterPeek.sessionKey) return false;
+    const result = await fetchGitDeliveryStage({
+      projectId: root,
+      pathspecs: [file],
+      includeUntracked: false,
+      hunkId,
+    });
+    if (result.status !== "succeeded") return false;
+    notifyGitRepositoryStateInvalidated(root, workspaceGitRepositoryRoot ?? undefined);
+    setGitGutterPeek((current) => (current === gitGutterPeek ? null : current));
+    return true;
+  };
+
   const renderGitGutterPeek = (): ReactNode => {
-    if (gitGutterPeek === null || file === undefined) return null;
+    if (
+      gitGutterPeek === null ||
+      file === undefined ||
+      gitGutterPeek.sessionKey !== editorSessionKeyOrNull(root, file)
+    )
+      return null;
     return (
       <EditorGitHunkPeek
         path={file}
+        key={gitGutterPeek.hunk.stageId ?? gitGutterPeek.hunk.header}
         peek={gitGutterPeek}
+        onStage={root === undefined ? undefined : stageGitGutterHunk}
         labels={{
+          stage: sourceControlT("gitGutter.stage"),
+          refused: sourceControlT("gitGutter.refused"),
           close: sourceControlT("gitGutter.closePeek"),
           staged: sourceControlT("gitGutter.staged"),
           unstaged: sourceControlT("gitGutter.unstaged"),

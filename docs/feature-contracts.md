@@ -907,3 +907,9 @@ qualify project npm, isolated global npm and Yarn installs without bundling the 
 Monaco presents a single model line ending. The host retains mixed separators across edits
 and saves.
 
+Stage hunk acts on the on-disk change shown in the unstaged gutter preview. The local stage
+route accepts one literal tracked file and one selector. The existing stage policy, approval,
+index transaction and body-free execution evidence apply. A failed stage leaves the worktree
+and prior staged changes intact. The action supports regular UTF-8 files within the inline
+Git staging budget, with byte-preserving checkout settings and a complete diff. Larger files
+and changes involving conversions keep the file-level action in Git.

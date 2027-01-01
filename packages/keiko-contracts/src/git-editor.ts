@@ -68,6 +68,8 @@ export interface GitEditorDiffLine {
 }
 
 export interface GitEditorDiffHunk {
+  /** Opaque selector for one complete, unstaged change. No patch bytes are accepted on writes. */
+  readonly stageId?: string;
   readonly header: string;
   readonly oldStart: number;
   readonly oldCount: number;
@@ -240,10 +242,18 @@ function hasValidHunkCoordinates(value: Readonly<Record<string, unknown>>): bool
   );
 }
 
+function isOptionalStageSelector(value: unknown): boolean {
+  return (
+    value === undefined || (typeof value === "string" && /^[a-f0-9]{64}:[0-9]{1,10}$/u.test(value))
+  );
+}
+
 export function isGitEditorDiffHunk(value: unknown): value is GitEditorDiffHunk {
   return (
     isRecord(value) &&
+    isOptionalStageSelector(value.stageId) &&
     hasOnlyKeys(value, [
+      "stageId",
       "header",
       "oldStart",
       "oldCount",
