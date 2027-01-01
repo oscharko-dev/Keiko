@@ -251,10 +251,17 @@ test("GitHub Pod verifies, changes repositories and token, and retires its last 
   await githubPodAction(page, row, "Edit GitHub Pod");
   const form = page.getByRole("form", { name: "Edit GitHub Pod" });
   await form.getByRole("checkbox", { name: "keiko-fixture/samples", exact: true }).check();
+  const primary = form.getByLabel("Default repository", { exact: true });
+  await primary.selectOption({ label: "keiko-fixture/samples" });
   await form.getByRole("button", { name: "Save GitHub Pod", exact: true }).click();
   await expect(
     row.getByText("keiko-fixture/guide, keiko-fixture/samples", { exact: true }),
   ).toBeVisible();
+  await githubPodAction(page, row, "Edit GitHub Pod");
+  await expect(primary.locator("option:checked")).toHaveText("keiko-fixture/samples");
+  await expect(form.getByRole("checkbox", { name: "keiko-fixture/guide" })).toBeChecked();
+  await expect(form.getByRole("checkbox", { name: "keiko-fixture/samples" })).toBeChecked();
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
   await githubPodAction(page, row, "Replace token");
   await row
     .getByLabel("New access token", { exact: true })
