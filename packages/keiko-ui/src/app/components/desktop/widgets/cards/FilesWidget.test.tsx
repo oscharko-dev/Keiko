@@ -719,7 +719,7 @@ describe("FilesWidget", () => {
             gitClientOperation: {
               operation: "status-read",
               outcome: "retry-failed",
-              reason: "git-error",
+              reason: "timeout",
             },
           }),
         ),
