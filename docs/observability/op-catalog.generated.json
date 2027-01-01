@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "7c27ea2dc4653c3e99e4815a5417e408fcb62908adcadf8ff9547481a7f26b9b",
+    "catalogDigest": "2ef4d5865d2ff8a9961697686e7de3cad86f3917b845640114ac72d9dc23249e",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -27788,8 +27788,8 @@
         "failureClasses": ["runtime-confinement-unavailable"],
         "proofIds": ["editor.verification.windows-step-node.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/editor/windowsStepNode.ts:42",
-        "emitterSites": ["packages/keiko-server/src/editor/windowsStepNode.ts:269"]
+        "registrationSite": "packages/keiko-server/src/editor/windowsStepNode.ts:39",
+        "emitterSites": ["packages/keiko-server/src/editor/windowsStepNode.ts:261"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -41514,9 +41514,9 @@
         "failureClasses": ["runtime-git-identity"],
         "proofIds": ["git.runtime-identity.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/productionRuntimeGitPreparation.ts:35",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/productionRuntimeGitPreparation.ts:36",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/productionRuntimeGitPreparation.ts:267"
+          "packages/keiko-server/src/coding-runtime/productionRuntimeGitPreparation.ts:270"
         ]
       },
       {
@@ -162724,7 +162724,7 @@
     {
       "op": "editor.verification.windows-step-node",
       "category": "process",
-      "site": "packages/keiko-server/src/editor/windowsStepNode.ts:45",
+      "site": "packages/keiko-server/src/editor/windowsStepNode.ts:42",
       "package": "keiko-server"
     },
     {
@@ -162755,7 +162755,7 @@
     {
       "op": "editor.verification.windows-step-supervisor.step-node-unreadable",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/windowsStepNode.ts:180",
+      "site": "packages/keiko-server/src/editor/windowsStepNode.ts:172",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -163826,7 +163826,7 @@
     {
       "op": "git.runtime-identity",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/productionRuntimeGitPreparation.ts:38",
+      "site": "packages/keiko-server/src/coding-runtime/productionRuntimeGitPreparation.ts:39",
       "package": "keiko-server"
     },
     {

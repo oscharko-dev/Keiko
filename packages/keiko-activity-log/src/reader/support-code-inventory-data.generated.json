@@ -4780,6 +4780,7 @@
     "EvidenceSchemaError",
     "EvidenceStoreError",
     "EvidenceWriteError",
+    "ExecutableNotFoundError",
     "ExtractionWithdrawalWriteError",
     "FetchStopped",
     "FigmaConnectorError",
