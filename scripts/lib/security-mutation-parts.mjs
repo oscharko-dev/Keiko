@@ -29,7 +29,7 @@ const AREAS = Object.freeze([
   {
     id: "stores",
     config: GENERAL_CONFIG,
-    machines: 2,
+    machines: 3,
     sources: [
       "packages/keiko-security/",
       "packages/keiko-evidence/",

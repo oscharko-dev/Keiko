@@ -144,8 +144,8 @@ export function personSendStanding(
 }
 
 /**
- * The checkout held for one send, so no run starts in it. Busy: a run works or can still be undone
- * there, or another Git step is under way.
+ * The checkout held for one send, so no run starts in it. Busy: a run works or is being undone there,
+ * or another Git step is under way. An Undo that is only offered does not keep anyone from sending.
  */
 export type HeldCheckout = { readonly release: () => void } | "checkout-busy";
 
@@ -156,7 +156,7 @@ export function holdCheckoutForPerson(
   const reserve = deps.reserveCodingCheckoutMutation;
   // No composed run store: no run can own the checkout, as for the person's own commit.
   if (reserve === undefined) return { release: (): void => undefined };
-  const release = reserve(workspace.root);
+  const release = reserve(workspace.root, { leavesFiles: true });
   return release === undefined ? "checkout-busy" : { release };
 }
 

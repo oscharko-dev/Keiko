@@ -195,13 +195,85 @@ describe("ConnectToChatDialog", () => {
     }
   });
 
-  it("shows an empty-chats hint and keeps Connect disabled when the repository has no chats", async () => {
-    const listChats = vi.fn(async (): Promise<ChatsResponse> => ({ chats: [] }));
-    render(<ConnectToChatDialog {...baseProps()} listChats={listChats} connect={vi.fn()} />);
-    expect(
-      await screen.findByText("No chats are open for this repository yet."),
-    ).toBeInTheDocument();
+  // A chat started elsewhere belongs to another repository, so a repository added later in this
+  // window had no chat to offer, and the button led nowhere.
+  it("starts and connects a chat of its own for a repository without one", async () => {
+    const started = makeChat("chat-new", "feature/x");
+    const scope = connectedScope();
+    const createChat = vi.fn().mockResolvedValue({ chat: started });
+    const connect = vi.fn().mockResolvedValue({
+      status: "connected",
+      scope,
+      chat: { ...started, gitChangeScopes: [scope] },
+    });
+    const onConnected = vi.fn();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <ConnectToChatDialog
+        {...baseProps()}
+        listChats={vi.fn(async (): Promise<ChatsResponse> => ({ chats: [] }))}
+        connect={connect}
+        createChat={createChat}
+        onConnected={onConnected}
+        onClose={onClose}
+      />,
+    );
+    expect(await screen.findByText(/^No chat was started in this repository yet\./u)).toBeVisible();
     expect(screen.getByRole("button", { name: "Connect" })).toBeDisabled();
+    await user.click(screen.getByRole("combobox", { name: "Chat" }));
+    await user.click(await screen.findByRole("option", { name: "New chat for this repository" }));
+    expect(screen.getByText(/You find it in the chat history\./u)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(createChat).toHaveBeenCalledExactlyOnceWith({
+      projectPath: "/repos/alpha",
+      title: "feature/x",
+      creationRequestId: expect.any(String) as string,
+    });
+    expect(connect).toHaveBeenCalledWith(
+      expect.objectContaining({ chatId: "chat-new" }),
+      undefined,
+      expect.any(String),
+    );
+    expect(onConnected).toHaveBeenCalledWith(expect.objectContaining({ gitChangeScopes: [scope] }));
+  });
+
+  it("keeps the started chat when connecting is refused, and starts no second one", async () => {
+    const createChat = vi.fn().mockResolvedValue({ chat: makeChat("chat-new", "feature/x") });
+    const connect = vi.fn().mockRejectedValue(new TypeError("unavailable"));
+    const user = userEvent.setup();
+    render(
+      <ConnectToChatDialog
+        {...baseProps()}
+        listChats={vi.fn(async (): Promise<ChatsResponse> => ({ chats: [] }))}
+        connect={connect}
+        createChat={createChat}
+      />,
+    );
+    await user.click(await screen.findByRole("combobox", { name: "Chat" }));
+    await user.click(await screen.findByRole("option", { name: "New chat for this repository" }));
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Chat" })).toHaveTextContent("feature/x");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
+    expect(createChat).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("combobox", { name: "Chat" }));
+    expect(await screen.findAllByRole("option")).toHaveLength(1);
+  });
+
+  // The chat history leaves out chats of managed task folders, so one started there would be lost.
+  it("starts no chat in a managed task folder", async () => {
+    render(
+      <ConnectToChatDialog
+        {...baseProps()}
+        canStartChat={false}
+        listChats={vi.fn(async (): Promise<ChatsResponse> => ({ chats: [] }))}
+      />,
+    );
+    expect(await screen.findByText("No chat was started in this repository yet.")).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Chat" })).toBeDisabled();
   });
 
   it("keeps Connect disabled while there is no current branch to compare from", async () => {

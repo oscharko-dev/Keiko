@@ -489,6 +489,7 @@ function keikoRevertPort(run: Run): {
   const aborts: number[] = [];
   const port = createOpenCodeRevertRunPort({
     readyRun: () => state,
+    openRecords: undefined,
     abortTask: async (): Promise<boolean> => {
       aborts.push(aborts.length);
       await run.service.client.interrupt(run.sessionId);

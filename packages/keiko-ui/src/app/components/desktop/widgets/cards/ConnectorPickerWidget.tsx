@@ -48,6 +48,7 @@ import KeikoSelect from "../../KeikoSelect";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import { isReadyCapsule, isReadyCapsuleSet, useKnowledgeCatalog } from "../../knowledge-catalog";
 import { codedMessage } from "@/lib/browser-session-wait";
+import { oneOr } from "@/app/local-knowledge/counted-key";
 
 const CheckIcon = Icons.check;
 
@@ -682,7 +683,7 @@ export function ConnectorPickerWidget({
                   label: lkT("localKnowledge.picker.sectionSets"),
                   options: capsuleSets.map((set) => ({
                     value: `capsule-set:${set.id}`,
-                    label: lkT("localKnowledge.picker.setOption", {
+                    label: lkT(oneOr(set.capsuleCount, "localKnowledge.picker.setOption"), {
                       name: set.displayName,
                       count: String(set.capsuleCount),
                     }),

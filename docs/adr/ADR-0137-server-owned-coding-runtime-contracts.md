@@ -2471,7 +2471,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   offer from the readiness read it already performs before a start: `selectableAgents` (always
   carrying `build`) is computed from the composed tool profile through `openCodeSelectableAgents`,
   and the contract validator refuses an absent, duplicated, unknown or `build`-less list. The
-  composer shows a Build | Plan switch only where that list offers `plan`, keeps it operable
+  composer offers Build and Plan in its one chip for how Keiko works, together with the run's
+  authority (design-system/components.html#composer), only where that list offers `plan`, keeps it operable
   between turns (idle, paused) and fixed while a turn runs, sends the selection with every start,
   retry and follow-up (`build` included, so a follow-up can switch back), and names the plan agent
   in the run status line and information panel. The snapshot of a run its server process started
@@ -2987,10 +2988,27 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   Release requires its own reservation, a qualified process-end receipt for that run, or evidence
   of a kernel restart. Schema 120 also binds a new reservation to the server's direct runtime
   child or supervisor before dispatch. Store its PID and exact kernel start time plus the Darwin
-  fork identity. If the OS cannot identify this direct child, admission returns busy before the
-  shell can start. At startup and on a blocked retry, a matching live owner explains the wait. Two
+  fork identity. On macOS the host is read once for it, and the child's own row is enough: a program
+  that starts or ends during the reading leaves a gap, which is ordinary on a busy host and never
+  another run. If the OS cannot identify this direct child, admission answers `check-unconfirmed`
+  before the shell can start and the model is told to run the command again, never that another run
+  is active. On Windows no process list is read at admission (amended 2027-01-01): it needs
+  PowerShell, which a policy may refuse for good and which can need longer than a server may wait. The
+  reservation takes the exact creation time that the run's own process tracking has recorded;
+  without one it takes the process id that Keiko received at the start, and ten minutes before the
+  run was admitted as the earliest possible creation (`>=` in `owner_started`); the margin covers a
+  clock that is set back in between. Keiko holds that process open,
+  so its id cannot pass to another process while it is tracked. Such a bound never proves that the
+  process is the owner, only that it has gone: every holder of the id, child of it or orphan
+  created since keeps the reservation. At startup and on a blocked retry, a matching live owner explains the wait. Two
   complete host observations must exclude the original instance and any possible surviving branch
-  before the reservation alone is removed. PID reuse grants no right to signal the new holder.
+  before the reservation alone is removed. The same applies to a reservation whose run has ended in
+  this server without a receipt for its tree. Where the host gives no list, the commit is refused as
+  `verification-unreadable`, which names the restart of the computer as the way out; the kernel's
+  start is then read with Windows' own `wevtutil.exe` when PowerShell does not answer. `tasklist.exe`
+  cannot take the place of the list, because it names neither parents nor creation times, and
+  Windows 11 no longer contains `wmic.exe`. A reading with a gap proves no end; it is repeated, three
+  times at most. PID reuse grants no right to signal the new holder.
   A timeout or a durable supervisor receipt alone cannot cover a crash before the receipt is
   written. Legacy rows and inconclusive observations retain the prior recovery rules. Releasing
   this reader produces no passing evidence. An uncertain tree keeps verified commits busy on that checkout. Other
@@ -3346,6 +3364,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   the decision line names which it was (`editRefusal`). After the approval the digests are compared again, and
   an edit whose file differs is refused as `file-changed` and nothing is written. The mapped profile
   keeps its governed changeset approval unchanged.
+- **An edit needs room on the disk before it is let through.** The runtime writes a file in place: it
+  empties it and then fills it. In every mode the server therefore compares the free space of the
+  volume with the old and the added content right before it releases an edit, and refuses it as
+  `disk-full` otherwise (`opencodeNativeEditRoom.ts`). For a recorded turn, Undo stays the way
+  back when another program fills the disk between that look and the write.
 - **A selected private skill reaches every productive dispatch.** The Markdown skill pinned on a
   Coding conversation (#4025) is bound to the run's task turn when the run begins, through the
   conversation store's existing immutable turn binding. The coding gateway route resolves that
@@ -3515,6 +3538,32 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   `POST /api/coding-workbench/runtime/runs/:runId/revert` (`action` `undo` or `restore`; `GET` on
   the same route reads the revert state). A native run confined in Keiko's Windows sandbox
   reports `unavailable: "windows"` after a settled turn whose own edits left files changed.
+  A new standalone Windows run first checks the private Git initialisation budget under
+  `<UI state>/oc`. If it overflows, Keiko may use `%LOCALAPPDATA%\Koc\<installation>`
+  under the OS account's verified local profile. The random marker and canonical UI state
+  location bind the installation. Verify the local volume, account, directory chain, private
+  inheritable ACLs and complete ownership digest before use or orphan removal. Reserve this
+  namespace in the data-folder and checkout guards. The checks run Windows' own programs beside
+  the server's other work and get half of a launch's time at most; launches and the startup sweep
+  take turns. A folder that cannot be proven never stops a run: it then starts in its ordinary
+  place. Each folder is made and taken away under `<installation>.new` and carries its final name
+  only while it is whole, so the next launch or cleanup finishes what an interruption left. A name
+  that belongs to anyone else is passed over untouched. A folder under one of its names that names no owner may hold its runs,
+  so cleanup leaves it, keeps the marker and says that data stays. The run prepares, launches and disposes in
+  the chosen root. Startup sweeps the original bases and this installation with the same
+  retention predicate. Offline repair and state uninstall verify the same binding under the
+  lifecycle guard, with no search across the account; both go on when data stays and name its
+  folder, and uninstall also names data of a folder the person chose with `KEIKO_UI_DATA_DIR`.
+  Retained conversations stay in the configured state folder. Undo and Restore depend on the
+  original live run; a state backup cannot resume that authority.
+  Earlier versions can reopen the durable data without conversion.
+  When Keiko verifies a lasting native edit but the runtime has an empty diff and no index
+  target, settlement keeps a turn-specific reason through process shutdown. The Workbench
+  explains `state-path-too-long` when the Windows snapshot exceeds the path budget and its
+  Git record is absent or still initialising. Other such turns report `turn-not-recorded`.
+  A command or a subagent changes files without an edit of the turn. When no record is possible,
+  the window then gets `state-path-too-long` only once Git says that the turn changed files.
+  Only a proven undo target enables the action.
   The legacy mapped Windows profile reports that reason for the whole system and the window
   shows it after Git reports changed files. For an offered Undo, the coordinator admits it
   like a follow-up (app session,
@@ -3577,10 +3626,18 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   same bounded window without gaining productive authority or becoming successful. Cancelled runs,
   unhealthy runtimes and turns without a usable snapshot still stop as before. This does not add
   durable failed-run retention or interrupted-run restoration (the separate AC1 obligation). While the window is open
+  a person can commit, push and open a pull request in that checkout, in the Git window and in Chat:
+  these write no file of it. Whatever changes its files (a branch switch, a pull) waits for the
+  window to end, and an undo or restore claims the checkout, so it never overlaps such a Git step
+  (`CodingCheckoutUse`). An undo or restore after a commit moves the files, never the commit, and leaves
+  the index as it is. While the
+  window is open
   the coordinator admits undo and restore of the held run, and the counts behind them, under the
   settled snapshot's revision and a one-use request id; the revision advances, the settlement time
   does not. The dispatcher admits them under the current workspace binding
-  (`productionWorkspaceMatches`) in place of the ended run authority and refuses every other
+  (`heldWorkspaceMatches`: identity, branch, and for a managed worktree the head Keiko recorded, while
+  in a Local checkout every head is the person's own and the proof per file decides) in place of the
+  ended run authority and refuses every other
   operation on a held run. When the window closes, an undo left staged is committed with
   `session.revert.commit` (the run is settled and its history captured by then, so no live
   projection depends on the rewound messages), then the runtime is stopped and its session retained

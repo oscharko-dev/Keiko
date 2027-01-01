@@ -112,6 +112,7 @@ import type { ActionFailure } from "./format-error";
 import { PodErrorNotice } from "./pod-error-notice";
 import { pausePodSync, startPodSync, type PodSyncs } from "./pod-sync";
 import { PodSyncNotice } from "./pod-sync-notice";
+import { oneOr } from "./counted-key";
 
 // PascalCase names for the shared glyphs used as JSX components here.
 const { back: BackIcon, chevron: ChevronIcon, plus: PlusIcon } = Icons;
@@ -497,7 +498,11 @@ function SetCountsList({ set }: { readonly set: CapsuleSetListEntry }): ReactNod
   const t = useTranslate();
   const counts = set.knowledgePod?.counts;
   if (counts === undefined) {
-    return <>{t("localKnowledge.set.podCountText", { count: set.capsuleCount })}</>;
+    return (
+      <>
+        {t(oneOr(set.capsuleCount, "localKnowledge.set.podCountText"), { count: set.capsuleCount })}
+      </>
+    );
   }
   const setReadiness = set.knowledgePod?.setReadiness;
   const entries = setCountsEntries(counts, setReadiness);
@@ -961,7 +966,9 @@ function collectionMeta(
     return name === undefined ? [] : [name];
   });
   if (names.length === 0 || names.length !== ids.length || names.length > 3) {
-    return t("localKnowledge.set.podCountBadge", { count: capsuleSet.capsuleCount });
+    return t(oneOr(capsuleSet.capsuleCount, "localKnowledge.set.podCountBadge"), {
+      count: capsuleSet.capsuleCount,
+    });
   }
   return names.join(" + ");
 }

@@ -1190,4 +1190,24 @@ describe("KeikoSelect option removal", () => {
     expect(document.querySelector("[data-option-remove]")).toBeNull();
     expect(screen.getByRole("option", { name: "alpha" })).not.toHaveAttribute("aria-keyshortcuts");
   });
+
+  it("opens a menu of second choices alone on the chosen one, so that two presses change nothing", async () => {
+    const user = userEvent.setup();
+    const onRights = vi.fn();
+    const options = ["ask", "supervised", "full"].map((value) => ({ value, label: value }));
+    render(
+      <KeikoSelect
+        ariaLabel="Rights"
+        value="build"
+        triggerLabel="full"
+        sections={[{ options, choice: { value: "full", onValueChange: onRights } }]}
+        onValueChange={vi.fn()}
+      />,
+    );
+    screen.getByRole("combobox", { name: "Rights" }).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByRole("option", { name: "full" })).toHaveFocus());
+    await user.keyboard("{Enter}");
+    expect(onRights.mock.calls.filter(([value]) => value !== "full")).toEqual([]);
+  });
 });

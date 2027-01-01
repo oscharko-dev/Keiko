@@ -110,7 +110,7 @@ if (process.argv[2] === "producer") {
       const proof = ledger
         .prepare("SELECT owner_pid, owner_started FROM coding_native_checks")
         .get();
-      assert.ok(proof.owner_pid > 0 && /^[1-9]\d{0,19}$/.test(proof.owner_started));
+      assert.ok(proof.owner_pid > 0 && /^(>=)?[1-9]\d{0,19}$/.test(proof.owner_started));
       console.log("process instance durable before kill");
     }
     if (process.env.PROOF_TREE === "1") await rootGone;
@@ -123,8 +123,11 @@ if (process.argv[2] === "producer") {
         const rows = db.prepare("SELECT count(*) AS held FROM coding_native_checks").get();
         assert.equal(rows.held, Number(expected));
         const busy = gate.busy("folder");
+        // On Windows no process list is read before the crash, so the survivor has no exact identity.
         const heldReason =
-          process.env.PROOF_TREE === "1" ? "verification-unconfirmed" : "verification-running";
+          process.env.PROOF_TREE === "1" || process.platform === "win32"
+            ? "verification-unconfirmed"
+            : "verification-running";
         assert.equal(gate.blockReason("folder"), expected ? heldReason : undefined);
         console.log({
           busy,

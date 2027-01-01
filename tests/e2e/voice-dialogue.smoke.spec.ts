@@ -34,6 +34,7 @@ import {
   type ChatMessage,
   type GroundedAnswer,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { pressComposerEntry } from "./support/chat-composer.js";
 import { evidenceScreenshotPath } from "./support/evidence.js";
 import { openReadyChatComposer } from "./support/ready-chat-composer.js";
 import { fakeDictationMediaInit } from "./support/dictation-media.js";
@@ -1305,7 +1306,7 @@ test("voice dialogue @smoke — an oversized attachment list stays staged and th
   await page.goto("/");
 
   const picker = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Attach file", exact: true }).click();
+  await pressComposerEntry(page.locator("body"), "attach");
   await (
     await picker
   ).setFiles(
@@ -1710,7 +1711,7 @@ async function activeComposerControlsFlow(page: Page): Promise<void> {
   await expect(page.getByRole("button", { name: "Leave voice dialogue" })).toHaveCount(0);
   await expect(page.getByRole("combobox", { name: /^Voice profile/u })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Chat message" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Attach file" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Add and more/u })).toHaveCount(0);
   await expect(page.getByRole("combobox", { name: /^(Models$|Chat model: )/u })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Dictate a message" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Mute assistant voice" })).toHaveCount(0);

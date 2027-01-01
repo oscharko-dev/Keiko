@@ -17,7 +17,7 @@ function darwin(include: boolean, parent = "1"): host.VerificationProcesses {
   const rows = include
     ? [server, { pid: 71, uniqueId: "414", parentUniqueId: "41", zombie: false }]
     : [server];
-  return host.darwinOwners(rows, new Map([[71, runtime.started]]));
+  return host.darwinOwners(rows, new Map([[71, runtime.started]]), true);
 }
 
 function ledger(
@@ -46,7 +46,7 @@ it("reconciles at startup and again on retry without touching a later token or c
   expect(restored.busy("other")).toBe(false);
   restored.track?.("same-checkout", 71);
   const release = restored.acquire("folder", "same-checkout");
-  if (release === "busy") throw new Error("Missing reader");
+  if (typeof release === "string") throw new Error("Missing reader");
   probe.mockReturnValue(darwin(false));
   expect(restored.busy("folder")).toBe(true);
   expect(restored.blockReason?.("folder")).toBe("checkout-busy");
@@ -73,7 +73,7 @@ it("retains a reservation across an unavailable host and a conflicting second ob
     .mockReturnValue(undefined);
   const restored = ledger(db);
   expect(restored.busy("folder")).toBe(true);
-  expect(restored.blockReason?.("folder")).toBe("verification-unconfirmed");
+  expect(restored.blockReason?.("folder")).toBe("verification-unreadable");
   probe.mockReturnValue(darwin(false));
   ledger(db);
   expect(db.prepare("SELECT count(*) AS held FROM coding_native_checks").get()).toEqual({
@@ -86,26 +86,30 @@ it("does not mistake the server, a different child or an unobservable runtime fo
   vi.spyOn(host, "verificationProcesses").mockReturnValue(darwin(false));
   runMigrations(db);
   vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
-  expect(ledger(db).acquire("folder", "unbound")).toBe("busy");
+  expect(ledger(db).acquire("folder", "unbound")).toBe("check-unconfirmed");
   expect(ledger(db).busy("folder")).toBe(false);
-  expect(darwin(true).child(process.pid)).toBeUndefined();
-  expect(darwin(true).child(72)).toBeUndefined();
+  expect(darwin(true).child?.(process.pid)).toBeUndefined();
+  expect(darwin(true).child?.(72)).toBeUndefined();
 });
 
 it("distinguishes Darwin pid reuse from a surviving detached branch", () => {
   const server = { pid: process.pid, uniqueId: "91", parentUniqueId: "1", zombie: false };
   const other = { pid: 71, uniqueId: "800", parentUniqueId: "91", zombie: false };
   const starts = new Map([[71, "1777777777000124"]]);
-  expect(host.darwinOwners([server, other], starts).inspect(runtime)).toBe("absent");
-  expect(host.darwinOwners([server, other], starts).inspect({ ...runtime, unique: "800" })).toBe(
-    "uncertain",
-  );
+  expect(host.darwinOwners([server, other], starts, true).inspect(runtime)).toBe("absent");
+  expect(
+    host.darwinOwners([server, other], starts, true).inspect({ ...runtime, unique: "800" }),
+  ).toBe("uncertain");
   expect(darwin(false, "414").inspect(runtime)).toBe("uncertain");
   const zombie = { ...other, uniqueId: runtime.unique, zombie: true };
-  expect(host.darwinOwners([server, zombie], starts).inspect(runtime)).toBe("absent");
+  expect(host.darwinOwners([server, zombie], starts, true).inspect(runtime)).toBe("absent");
   expect(
     host
-      .darwinOwners([server, zombie, { ...other, pid: 72, parentUniqueId: runtime.unique }], starts)
+      .darwinOwners(
+        [server, zombie, { ...other, pid: 72, parentUniqueId: runtime.unique }],
+        starts,
+        true,
+      )
       .inspect(runtime),
   ).toBe("uncertain");
   expect(darwin(false, "500").inspect(runtime)).toBe("uncertain");
@@ -118,7 +122,6 @@ it("matches Windows FILETIME exactly and retains a child or disconnected branch 
   const root = { pid: 71, parentPid: process.pid, createdAt: "133456789000000010" };
   const owner = { pid: 71, started: root.createdAt, unique: null };
   const table = host.windowsOwners([parent, root]);
-  expect(table.child(71)).toEqual(owner);
   expect(table.inspect(owner)).toBe("live");
   expect(table.inspect({ ...owner, started: "133456789000000020" })).toBe("absent");
   const detached = { pid: 72, parentPid: 71, createdAt: "133456789000000020" };
@@ -128,7 +131,6 @@ it("matches Windows FILETIME exactly and retains a child or disconnected branch 
   );
   expect(host.windowsOwners([]).inspect(owner)).toBe("uncertain");
   expect(host.windowsOwners([parent]).inspect(owner)).toBe("absent");
-  expect(table.child(72)).toBeUndefined();
 });
 
 it("remembers a failed capture as unknown, verifies direct parenthood again and forgets the binding on exit", () => {
@@ -141,10 +143,10 @@ it("remembers a failed capture as unknown, verifies direct parenthood again and 
   const owner = ledger(db);
   const exit = owner.track?.("fixture-run", 71);
   vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
-  expect(owner.acquire("old", "fixture-run")).toBe("busy");
+  expect(owner.acquire("old", "fixture-run")).toBe("check-unconfirmed");
   owner.acquire("retry", "fixture-run");
   exit?.();
-  expect(owner.acquire("late", "fixture-run")).toBe("busy");
+  expect(owner.acquire("late", "fixture-run")).toBe("check-unconfirmed");
   expect(probe).toHaveBeenCalledTimes(2);
   probe.mockReturnValue(darwin(false));
   const gate = ledger(db);
@@ -160,6 +162,8 @@ it("retains a missing owner on a second-probe failure and logs the closed diagno
   admitted(db);
   probe.mockReturnValueOnce(darwin(false)).mockReturnValue(undefined);
   expect(ledger(db).busy("folder")).toBe(true);
+  // Only the scope that reads again for a complete table may prove that a process is gone.
+  expect(probe.mock.calls.slice(1).every(([, scope]) => scope === "whole-host")).toBe(true);
   expect(
     trace.mock.calls.map(([line]) => [
       line.op,
@@ -194,8 +198,9 @@ it("passes the exact Windows creation stamp through framed WMI and rejects a par
   const line = `snapshot 1 3|${String(process.pid)} 1 ${stamp}|731 ${String(process.pid)} ${stamp}|732 ${String(process.pid)} ${stamp}|done 1 3\r\n`;
   const frame = decodeFrame(Buffer.from(line), 1, 731);
   if (!frame) throw new Error("Missing host frame");
-  const owner = host.windowsOwners(frame).child(732);
-  if (!owner) throw new Error("Missing WMI owner");
+  const row = frame.find(({ pid }) => pid === 732);
+  if (!row) throw new Error("Missing WMI owner");
+  const owner = { pid: row.pid, started: row.createdAt, unique: null };
   expect(owner.started.endsWith("10")).toBe(true);
   expect(host.windowsOwners(frame).inspect(owner)).toBe("live");
   expect(decodeFrame(Buffer.from(line.slice(0, -2)), 1, 731)).toBeUndefined();

@@ -36,6 +36,7 @@ import { roundElapsed, roundRemaining } from "../run-eta";
 import { spanText } from "../run-span-text";
 import { useRunEstimates, type MeasuredStep } from "../use-run-estimate";
 import styles from "../pod-row.module.css";
+import { oneOr } from "../counted-key";
 
 // PascalCase names for the shared glyphs used as JSX components here.
 const { check: CheckIcon, clock: ClockIcon, files: FilesIcon } = Icons;
@@ -68,10 +69,14 @@ function stepValue(
   const n = (value: number): string => formatCount(value, locale);
   if (step.key === "read") {
     return doc.totalPages === undefined
-      ? t("localKnowledge.run.pages", { count: n(doc.processedPages) })
-      : t("localKnowledge.run.pagesOf", { done: n(doc.processedPages), total: n(doc.totalPages) });
+      ? t(oneOr(doc.processedPages, "localKnowledge.run.pages"), { count: n(doc.processedPages) })
+      : t(oneOr(doc.totalPages, "localKnowledge.run.pagesOf"), {
+          done: n(doc.processedPages),
+          total: n(doc.totalPages),
+        });
   }
-  if (step.key === "split") return t("localKnowledge.run.passages", { count: n(doc.chunkCount) });
+  if (step.key === "split")
+    return t(oneOr(doc.chunkCount, "localKnowledge.run.passages"), { count: n(doc.chunkCount) });
   const ratio = share(doc.embeddedChunkCount, doc.chunkCount) ?? 0;
   return t("localKnowledge.run.searchable", {
     done: n(doc.embeddedChunkCount),

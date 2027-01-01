@@ -623,3 +623,6 @@
     forced-color-adjust: none;
   }
 }
+.cmpControls[hidden] {
+  display: none;
+}

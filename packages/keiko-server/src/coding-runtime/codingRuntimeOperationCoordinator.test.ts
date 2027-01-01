@@ -1707,6 +1707,7 @@ describe("CodingRuntimeOperationCoordinator turn revert", () => {
     ["unsupported", "invalid-intent", "not-possible"],
     ["workspace-changed", "invalid-intent", "files-changed"],
     ["index-changed", "invalid-intent", "index-changed"],
+    ["checkout-busy", "invalid-intent", "checkout-busy"],
     ["not-admitted", "authority-resolution-failed", undefined],
     ["interrupt-failed", "runtime-failed", undefined],
     ["revert-failed", "runtime-failed", undefined],

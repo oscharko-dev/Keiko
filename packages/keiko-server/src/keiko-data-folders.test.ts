@@ -1,9 +1,13 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pathDenialCause, pathDenialCauseAsync } from "./files-deny.js";
-import { announceKeikoDataFolders, keikoDataFolders } from "./keiko-data-folders.js";
+import {
+  announceKeikoDataFolders,
+  keikoDataFolders,
+  windowsUndoParent,
+} from "./keiko-data-folders.js";
 import { isDenied } from "@oscharko-dev/keiko-workspace";
 import {
   holdsKeikoDataFolder,
@@ -55,7 +59,9 @@ describe("Keiko's own data folders (#4847)", () => {
   it("names the runtime state, UI data and memory folders from the environment", () => {
     const { state, uiData, root } = layout();
     vi.stubEnv("KEIKO_MEMORY_DIR", join(root, "memory"));
-    expect(keikoDataFolders()).toEqual([state, uiData, join(root, "memory")]);
+    const expected = [state, uiData, join(root, "memory")];
+    if (process.platform === "win32") expected.push(windowsUndoParent(userInfo().homedir));
+    expect(keikoDataFolders()).toEqual(expected);
   });
 
   it("falls back to <cwd>/.keiko and ~/.keiko when nothing is configured", () => {

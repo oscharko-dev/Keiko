@@ -6028,9 +6028,11 @@ describe("local-knowledge handlers", () => {
       };
 
       const env = openStoreForDeps(deps);
-      const result = await resolveNewCapsuleEmbeddingIdentity(deps, env.store).finally(() => {
-        env.close();
-      });
+      const result = await resolveNewCapsuleEmbeddingIdentity(deps, env.store, undefined).finally(
+        () => {
+          env.close();
+        },
+      );
 
       expect(result.ok).toBe(true);
       expect(seen.length).toBeGreaterThan(0);
@@ -6204,7 +6206,7 @@ describe("local-knowledge handlers", () => {
     try {
       // The first embedding model is the central one when no central model is named: an unhealthy
       // central model refuses, and no other configured embedding model is ever bound in its place.
-      const refused = await resolveNewCapsuleEmbeddingIdentity(deps, env.store);
+      const refused = await resolveNewCapsuleEmbeddingIdentity(deps, env.store, undefined);
       expect(refused.ok).toBe(false);
       expect(new Set(seenModelIds)).toEqual(new Set([unhealthyModelId]));
 
@@ -6216,7 +6218,7 @@ describe("local-knowledge handlers", () => {
         config: { ...base, retrieval: { embeddingModelId: healthyModelId } },
       };
       seenModelIds.length = 0;
-      const result = await resolveNewCapsuleEmbeddingIdentity(central, env.store);
+      const result = await resolveNewCapsuleEmbeddingIdentity(central, env.store, undefined);
       expect(result.ok).toBe(true);
       expect(new Set(seenModelIds)).toEqual(new Set([healthyModelId]));
       if (!result.ok) throw new Error("expected a verified embedding identity");

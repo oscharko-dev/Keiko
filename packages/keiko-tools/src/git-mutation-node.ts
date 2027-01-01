@@ -65,6 +65,7 @@ import {
   readGitRevision,
   readGitTreeDigest,
   readGitHeadState,
+  readGitStagedRows,
   readGitCheckoutBranch,
   readGitBranchRefFacts,
   readGitBaseState,
@@ -91,6 +92,7 @@ import {
   gitStageFilesSupported,
   filterDriversOverridable,
   unstageExactFiles,
+  indexInfoParts,
   gitStagedObjectIdOf,
   gitStagedObjectPortArgvAllowed,
   gitConversionAttributesText,
@@ -120,6 +122,7 @@ import {
   withGitBranchRefLocks,
   withGitIndexTransaction,
   isGitIndexLockHeld,
+  releaseAbandonedGitLocks,
   withGitConversionSandbox,
   GIT_CONVERSION_EMPTY_CONFIG,
 } from "@oscharko-dev/keiko-workspace/internal/git-index";
@@ -196,6 +199,8 @@ export interface NodeGitMutationAdapterDeps {
   readonly onSigningReadFailure?: ((report: GitCommitSigningReadFailureReport) => void) | undefined;
   /** Injected log port for a cleanup the index transaction or the ref locks could not finish. */
   readonly onCleanupIncomplete?: ((report: GitCleanupIncompleteReport) => void) | undefined;
+  /** Injected log port for locks of a dead Keiko process that were released before the operation. */
+  readonly onAbandonedLocksReleased?: ((lockCount: number) => void) | undefined;
   /** Injected log port for an interactive commit that was refused or failed, with its closed cause. */
   readonly onCommitRefused?: ((report: GitCommitRefusedReport) => void) | undefined;
   /** A test seam: removes one path of a cleanup (default: the workspace owner's own removal). */
@@ -559,6 +564,57 @@ function failureFromIndexThrow(error: unknown): GitDeliveryExecutionResult {
   return failureFromThrow(error, 0, 0);
 }
 
+// The person's own unstaging takes back whole rows of the Git window. Git lists a staged rename as one
+// row under its new name, while the index holds two changes: naming only the new file takes back
+// one half (#3012). Every selected row's index entries are written exactly as HEAD holds them, never
+// by pathspec, which would also match the files of a folder that carries a restored file's name.
+// Both names of a rename share one Git process, so no failure leaves half a rename.
+async function execUnstageRows(
+  ctx: RunContext,
+  pathspecs: readonly string[],
+): Promise<GitDeliveryExecutionResult> {
+  let rows: readonly GitStagedRow[] | undefined;
+  try {
+    const staged = await readGitStagedRows(commitReadDeps(ctx));
+    rows = selectGitStagedRows(staged, pathspecs);
+    if (rows === undefined || takesUnselectedEntry(staged, rows)) return failureFromExit(0, 0);
+  } catch (error) {
+    // Nothing was changed. A failed read carries the caller's own cancellation or timeout as cause.
+    const cause = error instanceof GitWorktreeReadFailure ? (error.cause ?? error) : error;
+    return failureFromThrow(cause, 0, 0);
+  }
+  const renameSourceCount = rows.filter(({ source }) => source !== undefined).length;
+  const result = await runIndexInfo(ctx, indexInfoParts(rows.map(headEntriesOf)));
+  const takenBack = result.outcome === "succeeded" && renameSourceCount > 0;
+  return takenBack ? { ...result, renameSourceCount } : result;
+}
+
+// The `update-index --index-info` records that give one row back to HEAD's state.
+function headEntriesOf({ path, source, headMode, headId }: GitStagedRow): string {
+  const removed = `0 ${"0".repeat(headId.length)}\t${path}\0`;
+  if (headMode === NO_FILE_MODE) return removed;
+  const restored = `${headMode} ${headId}\t${source ?? path}\0`;
+  return source === undefined ? restored : `${removed}${restored}`;
+}
+
+async function runIndexInfo(
+  ctx: RunContext,
+  parts: readonly Uint8Array[],
+): Promise<GitDeliveryExecutionResult> {
+  const argv = ["update-index", "-z", "--index-info"];
+  let totalDuration = 0;
+  for (const [stepIndex, part] of parts.entries()) {
+    try {
+      const result = await runOne(ctx, argv, part); // NOSONAR typescript:S9382 -- the parts write one index one after the other
+      totalDuration += result.durationMs;
+      if (result.exitCode !== 0) return failureFromGitExit(result, totalDuration, stepIndex, argv);
+    } catch (error) {
+      return failureFromThrow(error, totalDuration, stepIndex);
+    }
+  }
+  return executionResult("succeeded", totalDuration);
+}
+
 // #3902 AC2 (PR #4064 review): an unstaging reviewed against a head, base and staged tree changes the
 // index only while all three still hold, checked inside the same index transaction as staging and
 // again, together with the run's authority, just before the reviewed index replaces the live one.
@@ -569,8 +625,11 @@ async function execUnstage(
   ctx: RunContext,
   request: GitUnstageExecRequest,
 ): Promise<GitDeliveryExecutionResult> {
-  if (request.verified === undefined) return execPlan(ctx, () => buildUnstageArgv(request));
+  if (request.verified === undefined) return execUnstageRows(ctx, request.pathspecs);
   if (!(await verifiedFactsMatch(ctx, request))) return failureFromExit(0, 0);
+  // Reviewed file by file: a name that by now is also a folder would take that folder's files along.
+  if (takesUnnamedEntry(await readGitStagedRows(commitReadDeps(ctx)), request.pathspecs))
+    return failureFromExit(0, 0);
   if (ctx.signal.aborted || ctx.beforeIndexUpdate?.() === false) return failureFromExit(0, 0);
   try {
     const succeeded = await unstageExactFiles(
@@ -1978,10 +2037,16 @@ export function createGitStagedObjectIdPort(
 export function createNodeGitMutationAdapter(
   deps: NodeGitMutationAdapterDeps,
 ): GitLocalMutationAdapter {
-  const scoped = (): RunContext =>
-    buildRunContext({ ...deps, readSession: deps.readSession ?? createGitReadSession() });
+  // Every operation starts here, whichever lane runs it: Git's own process and Keiko's index
+  // transaction both refuse a checkout whose lock a crashed Keiko left.
+  const scoped = (branches: readonly string[] = []): RunContext => {
+    const fs = deps.metadataFs ?? workspaceFsOf(deps);
+    const lockCount = releaseAbandonedGitLocks(deps.workspace.root, { fs, branches });
+    if (lockCount > 0) deps.onAbandonedLocksReleased?.(lockCount);
+    return buildRunContext({ ...deps, readSession: deps.readSession ?? createGitReadSession() });
+  };
   return {
-    createBranch: (req) => execBranchCreate(scoped(), req),
+    createBranch: (req) => execBranchCreate(scoped([req.branchName]), req),
     switchBranch: (req) => execPlan(scoped(), () => buildBranchSwitchArgv(req)),
     stage: (req) => execStage(scoped(), req),
     unstage: (req) => execUnstage(scoped(), req),
@@ -2008,7 +2073,8 @@ export {
   readGitUntrackedPaths,
   readGitBlobText,
   readGitBlobTextWithin,
-  readGitBlobTextsWithin,
+  readGitBlobBytesWithin,
+  scrubGitBlobText,
   type GitReadFailureReason,
   readGitCommitIdentity,
   readGitRevision,
@@ -2025,6 +2091,7 @@ export {
   type GitStagedChangeEntry,
   readStagedConflictMarkerFileCount,
   readStagedPaths,
+  readGitStagedRows,
   createGitReadSession,
   type NodeGitWorktreeReaderDeps,
   type GitReadSession,
@@ -2135,3 +2202,11 @@ export type {
   GitJourneyFactsResult,
   GitJourneyReadTarget,
 } from "./git-journey-facts.js";
+import {
+  NO_FILE_MODE,
+  selectGitStagedRows,
+  takesUnnamedEntry,
+  takesUnselectedEntry,
+  type GitStagedRow,
+} from "./git-staged-rows.js";
+export { takesUnnamedEntry, withGitStagedRenameSources } from "./git-staged-rows.js";

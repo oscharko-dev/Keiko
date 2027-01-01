@@ -20,6 +20,9 @@
 //     so that the next start begins it again. While either runs, a second thread records a step only when the process did measurable work
 //     (data-upgrade-watch.ts); the record of an upgrade says that it is one.
 //
+//   - A start the process REFUSES leaves its closed reason as the last record (ui-start-refusal.ts),
+//     because a UI process without a console has no other way to tell the person.
+//
 // The record is one fixed-width line in `<stateDir>/ui.starting`, written through one descriptor
 // opened once without following a link. It carries the launch id, a counter and the announced
 // bound: no path, no account, no content. The record can extend the wait for a live process.
@@ -38,6 +41,12 @@ import type { StoredDataWork } from "@oscharko-dev/keiko-security/data-upgrade-n
 import { isKeikoUiLaunchId } from "@oscharko-dev/keiko-contracts/runtime/ui-launch";
 import { watchDataUpgrade } from "./data-upgrade-watch.js";
 import {
+  UI_START_REFUSAL_MARKS,
+  uiStartRefusalMark,
+  uiStartRefusalOfMark,
+  type UiStartRefusal,
+} from "./ui-start-refusal.js";
+import {
   assertRegularSingleLinkFile,
   openPidFileNoFollow,
   UI_STARTUP_PROGRESS_STATE_FILE,
@@ -50,7 +59,10 @@ export const UI_STARTUP_PROGRESS_INTERVAL_MS = 250;
 const COUNTER_WIDTH = 16;
 const HORIZON_WIDTH = 7;
 const RECORD_BYTES = 32 + 1 + COUNTER_WIDTH + 1 + HORIZON_WIDTH + 2;
-const RECORD_PATTERN = /^([0-9a-f]{32}) (\d{16}) (\d{7})([su])\n$/u;
+const RECORD_PATTERN = new RegExp(
+  String.raw`^([0-9a-f]{32}) (\d{16}) (\d{7})([su${UI_START_REFUSAL_MARKS}])\n$`,
+  "u",
+);
 
 export interface UiStartupSign {
   /** Changes with every record; equal tokens are the same record. */
@@ -59,6 +71,8 @@ export interface UiStartupSign {
   readonly horizonMs: number;
   /** An upgrade of stored data is at work: the record is one of the watching thread. */
   readonly upgrading?: boolean | undefined;
+  /** The process refused to start and ended; its last record says why. */
+  readonly refused?: UiStartRefusal | undefined;
 }
 
 export interface UiStartupProgress {
@@ -68,6 +82,8 @@ export interface UiStartupProgress {
   readonly announce: (horizonMs: number) => void;
   /** Long work on stored data begins; the returned function ends its watch. */
   readonly watch: (work: StoredDataWork) => () => void;
+  /** The start is refused: the reporting ends and the reason stays for the launcher. */
+  readonly refuse: (reason: UiStartRefusal) => void;
   /** Ends the reporting and removes the record. Idempotent. */
   readonly stop: () => void;
 }
@@ -100,9 +116,9 @@ function horizonField(horizonMs: number): string {
   return String(horizon).padStart(HORIZON_WIDTH, "0");
 }
 
-function record(launchId: string, counter: number, horizonMs: number): Buffer {
+function record(launchId: string, counter: number, horizonMs: number, mark = "s"): Buffer {
   return Buffer.from(
-    `${launchId} ${String(counter).padStart(COUNTER_WIDTH, "0")} ${horizonField(horizonMs)}s\n`,
+    `${launchId} ${String(counter).padStart(COUNTER_WIDTH, "0")} ${horizonField(horizonMs)}${mark}\n`,
     "ascii",
   );
 }
@@ -137,6 +153,7 @@ const INERT: UiStartupProgress = {
   advance: (): void => undefined,
   announce: (): void => undefined,
   watch: () => (): void => undefined,
+  refuse: (): void => undefined,
   stop: (): void => undefined,
 };
 
@@ -195,12 +212,12 @@ function reporting(input: Reporting): UiStartupProgress {
   const counter = new Int32Array(new SharedArrayBuffer(4));
   let lastWriteAt = Number.NEGATIVE_INFINITY;
   // A record that cannot be written ends the report for this start: the same as no record.
-  const write = (horizonMs: number): void => {
+  const write = (horizonMs: number, mark?: string): void => {
     if (!open) return;
     const token = Atomics.add(counter, 0, 1) + 1;
     lastWriteAt = input.now();
     try {
-      writeSync(input.fd, record(input.launchId, token, horizonMs), 0, RECORD_BYTES, 0);
+      writeSync(input.fd, record(input.launchId, token, horizonMs, mark), 0, RECORD_BYTES, 0);
     } catch {
       open = false;
       recordFailure("write-failed");
@@ -211,18 +228,27 @@ function reporting(input: Reporting): UiStartupProgress {
   };
   write(0);
   const removeLoadHook = input.registerLoadHook(advance);
+  const end = (): void => {
+    open = false;
+    removeLoadHook();
+    closeSync(input.fd);
+  };
   return {
     advance,
-    announce: write,
+    announce: (horizonMs): void => {
+      write(horizonMs);
+    },
     watch: (work): (() => void) => {
       if (!open) return (): void => undefined;
       write(UI_STARTUP_MAX_HORIZON_MS);
       return watched(input, counter, work) ?? ((): void => undefined);
     },
+    refuse: (reason): void => {
+      write(0, uiStartRefusalMark(reason));
+      end();
+    },
     stop: (): void => {
-      open = false;
-      removeLoadHook();
-      closeSync(input.fd);
+      end();
       rmSync(input.path, { force: true });
     },
   };
@@ -261,6 +287,11 @@ function once(progress: UiStartupProgress): UiStartupProgress {
       if (!stopped) progress.announce(horizonMs);
     },
     watch: (work) => (stopped ? (): void => undefined : progress.watch(work)),
+    refuse: (reason): void => {
+      if (stopped) return;
+      stopped = true;
+      progress.refuse(reason);
+    },
     stop: (): void => {
       if (stopped) return;
       stopped = true;
@@ -325,9 +356,11 @@ export function readUiStartupSign(
   const text = readRecord(uiStartupProgressPath(stateDir), recordFailure);
   const match = text === undefined ? null : RECORD_PATTERN.exec(text);
   if (match?.[1] !== launchId) return undefined;
+  const refused = uiStartRefusalOfMark(match[4]);
   return {
     token: match[2] ?? "",
     horizonMs: Math.min(UI_STARTUP_MAX_HORIZON_MS, Number(match[3])),
     ...(match[4] === "u" ? { upgrading: true } : {}),
+    ...(refused === undefined ? {} : { refused }),
   };
 }

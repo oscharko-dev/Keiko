@@ -934,6 +934,77 @@ function npmRunStartEvidence(progress) {
   return { failure, requestId };
 }
 
+const START_OUTPUT_LINES = 12;
+const START_OUTPUT_LINE_CHARS = 200;
+const START_LOG_LINES = 20;
+
+// A path may hold spaces and a credential may follow its name in any shape, so both take the rest of
+// the line with them: too little is said rather than too much.
+const START_OUTPUT_REDACTIONS = Object.freeze([
+  [/\p{Cc}/gu, " "],
+  [/\b(?:bearer|basic)\b.*$/iu, "<credential>"],
+  [
+    /\b[\w-]*(?:password|passwd|secret|token|api[-_]?key|authorization)[\w-]*\s*[=:].*$/iu,
+    "<credential>",
+  ],
+  [/\b[a-z][a-z0-9+.-]*:\/\/\S+/giu, "<url>"],
+  [/(?<![^\s@])[^\s@]+@\S+/gu, "<address>"],
+  [/(?:[A-Za-z]:\\|\\\\|(?<![\w<])~?\/).*/u, "<path>"],
+  [/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/gu, "<host>"],
+  [/\[?\b(?:[0-9a-f]{0,4}:){3,}[0-9a-f]{0,4}\b\]?(?::\d+)?/giu, "<host>"],
+  [/\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?\b/giu, "<host>"],
+  [/\blocalhost(?::\d+)?\b/giu, "<host>"],
+  [/[A-Za-z0-9+_=-]{24,}/gu, "<token>"],
+]);
+
+function redactStartOutputLine(line, secrets) {
+  const known = secrets.reduce((text, secret) => text.replaceAll(secret, "<secret>"), line);
+  return START_OUTPUT_REDACTIONS.reduce(
+    (text, [pattern, replacement]) => text.replace(pattern, replacement),
+    known,
+  ).slice(0, START_OUTPUT_LINE_CHARS);
+}
+
+function startOutputTail(output, secrets) {
+  if (typeof output !== "string") return [];
+  return output
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .slice(-START_OUTPUT_LINES)
+    .map((line) => redactStartOutputLine(line, secrets));
+}
+
+/** Why the installed `keiko start` ended, without paths, addresses or credentials. */
+export function closedNpmStartFailure(error, durationMs, secrets) {
+  return {
+    timedOut: error?.code === "ETIMEDOUT",
+    ...(Number.isSafeInteger(error?.status) ? { exitCode: error.status } : {}),
+    ...(typeof error?.signal === "string" && /^SIG[A-Z0-9]+$/u.test(error.signal)
+      ? { signal: error.signal }
+      : {}),
+    durationMs: Math.max(0, Math.round(durationMs)),
+    stdoutTail: startOutputTail(error?.stdout, secrets),
+    stderrTail: startOutputTail(error?.stderr, secrets),
+  };
+}
+
+function npmStartEvidence({ stage, startFailure }, stateDir) {
+  if (stage !== "server-start") return {};
+  let lines = [];
+  try {
+    lines = activityLogLines(stateDir);
+  } catch {
+    // `activityLog` already says that the log could not be read.
+  }
+  return {
+    ...(startFailure === undefined ? {} : { start: startFailure }),
+    logTail: lines.slice(-START_LOG_LINES).map((line) => ({
+      op: REGISTERED_OPERATIONS.has(line?.op) ? line.op : "[redacted]",
+      ...closedField(line ?? {}, "errorKind", ERROR_KINDS),
+    })),
+  };
+}
+
 function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, progress) {
   const { stage, runId, snapshot } = progress;
   const request = npmFailedRequest(progress);
@@ -948,6 +1019,7 @@ function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, prog
       ? { failedAtLine: progress.failedAtLine }
       : {}),
     ...request?.fields,
+    ...npmStartEvidence(progress, stateDir),
     runState: NPM_FAILURE_RUN_STATES.has(snapshot?.state) ? snapshot.state : "unobserved",
     ...closedField(snapshot ?? {}, "failureCode", NPM_FAILURE_CODES),
     ...readNpmRuntimeFailureActivity(stateDir, runId, request),

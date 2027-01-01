@@ -29,6 +29,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { runDoctorCli } from "./doctor.js";
+import * as undoMaintenance from "./undo-maintenance.js";
 import { runRepairCli, type RepairCliDeps } from "./repair.js";
 import { ATLASSIAN_CREDENTIAL_ARTIFACTS, defaultUiDataDir } from "./state-paths.js";
 import { runLauncherCli } from "./launcher.js";
@@ -384,6 +385,43 @@ describe("runRepairCli — healthy", () => {
     expect(await runRepairCli([], c.io, {}, healthyDeps(root))).toBe(0);
     expect(c.out()).toContain("system is healthy");
     expect(c.out()).toContain("[ok] Install layout");
+  });
+});
+
+describe("runRepairCli — offline Windows Undo", () => {
+  it("plans cleanup, preserves a live run and cleans only with the UI stopped", async () => {
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    const state = join(root, ".keiko");
+    mkdirSync(state, { recursive: true, mode: 0o700 });
+    const sweep = vi.spyOn(undoMaintenance, "maintainWindowsUndo").mockResolvedValue("cleaned");
+    try {
+      const deps = healthyDeps(root);
+      const preview = makeIo();
+      await runRepairCli(["--dry-run"], preview.io, {}, deps);
+      expect(sweep).toHaveBeenCalledWith(state, true, expect.any(String));
+      expect(preview.out()).toContain("Workbench Undo");
+      sweep.mockClear();
+      writeFileSync(join(state, "ui.pid"), "4242\n");
+      await runRepairCli([], makeIo().io, {}, { ...deps, isProcessAlive: () => true });
+      expect(sweep).not.toHaveBeenCalled();
+      await runRepairCli([], makeIo().io, {}, deps);
+      expect(sweep).toHaveBeenLastCalledWith(state, false, expect.any(String));
+      sweep.mockClear();
+      writeFileSync(join(state, "ui.pid"), "");
+      await runRepairCli(["--dry-run"], makeIo().io, {}, deps);
+      expect(sweep).toHaveBeenCalledWith(state, true, expect.any(String));
+      sweep.mockResolvedValue("left");
+      const left = makeIo();
+      await runRepairCli([], left.io, {}, deps);
+      expect(left.out()).toContain(`old run data stays in ${undoMaintenance.WINDOWS_UNDO_FOLDER}`);
+      sweep.mockResolvedValue("none");
+      const none = makeIo();
+      await runRepairCli([], none.io, {}, deps);
+      expect(none.out()).not.toContain("Workbench Undo");
+    } finally {
+      sweep.mockRestore();
+    }
   });
 });
 

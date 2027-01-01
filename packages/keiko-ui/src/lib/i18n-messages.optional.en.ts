@@ -1067,6 +1067,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.nothingToUnstage": "There is nothing staged to unstage.",
   "chat.git.reason.someUnchanged": "Some of these files have no changes to stage.",
   "chat.git.reason.someNotStaged": "Some of these files are not staged.",
+  "chat.git.reason.takesUnnamed":
+    "Git would also unstage other staged changes that you did not name.",
   "chat.git.reason.pathNotFound": "There is no file or folder with this name.",
   "chat.git.reason.messagePolicy":
     "The commit message does not meet this repository's commit rules.",
@@ -2934,11 +2936,14 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.state.connectionMissing": "Connection missing",
   "githubPods.state.updateRequired": "Update required",
   "githubPods.state.tokenExpired": "Token expired",
+  "githubPods.state.tokenRefused": "Renew access",
   "githubPods.hint.connectionMissing":
     "The connection of this Pod was removed. Edit the Pod and choose a connection.",
   "githubPods.hint.updateRequired":
     "The token of this connection was changed. Update the connection before you use this Pod.",
   "githubPods.hint.tokenExpired": "The token has expired. Replace it before you use this Pod.",
+  "githubPods.hint.tokenRefused":
+    "GitHub refused access at the last check. Renew it on GitHub or replace the token before you use this Pod.",
   "githubPods.updateConnection": "Update connection",
   "githubPods.tokenExpires": "Token expires on {time}",
   "githubPods.account": "Signed in as {account} · {baseUrl}",
@@ -3536,6 +3541,15 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Time ran out. The remaining requirements can be drafted in a second run",
   "chat.jira.batch.stopped.tooLarge": "The backlog is larger than one draft can hold",
   "chat.jira.batch.stopped.nothingDrafted": "Nothing was drafted",
+  "damagedData.title.chats": "Your chats and projects could not be read",
+  "damagedData.title.knowledge": "Your Knowledge Pods could not be read",
+  "damagedData.title.memory": "Your memories could not be read",
+  "damagedData.happened": "Keiko found the file damaged on {date} and put it aside.",
+  "damagedData.original": "Nothing was deleted, the original is here:",
+  "damagedData.originals": "Nothing was deleted, the originals are here:",
+  "damagedData.next":
+    "If you have a backup of your Keiko data folder, end Keiko, restore it and start again. Otherwise keep the original and ask your support.",
+  "damagedData.close": "Close message",
   "browserApproval.title": "Connect this browser",
   "browserApproval.close": "Close",
   "browserApproval.notice":
@@ -3663,6 +3677,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "browserApproval.connectToSend": "Connect the browser to send",
   "browserApproval.connectToContinue": "Connect the browser to continue",
   "browserApproval.notConnected": "This browser is not connected.",
+  "chat.answerEnded.connect":
+    "The connection of this browser ran out or was ended. Connect it again, then ask your question once more.",
+  "chat.answerEnded.connected":
+    "The connection of this browser ran out or was ended. It is connected again. Ask your question once more.",
   "chat.draft.title.notSaved": "Draft not saved",
   "chat.draft.title.notLoaded": "Saved draft not loaded",
   "chat.draft.title.conflict": "Choose which draft to keep",
@@ -3798,6 +3816,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.skills.jira.proposalTitle": "Proposed for {issueType} ({count} issues sampled)",
   "chat.skills.jira.error":
     "Jira or the template library could not be read. Check the Pod and try again.",
+  "composer.menu.title": "Add and more",
+  "composer.menu.active": "Add and more. Active: {items}",
   "chat.skills.title": "Skills",
   "chat.skills.chat.title": "Chat skills",
   "chat.skills.sessionRequired":
@@ -4328,7 +4348,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Connect the server in Knowledge Pods and add this repository to a pod.",
   "gitClientWindow.send.checkout-busy.title": "This folder is in use right now",
   "gitClientWindow.send.checkout-busy.body":
-    "Nothing was sent. A Workbench task or another Git step is using it, or a finished task can still be undone. Try again when that is done.",
+    "Nothing was sent. A Workbench task or another Git step is using it, or a finished task's changes are being undone or restored. Try again when that is done.",
   "gitClientWindow.send.switched-off.title": "Pushing from Keiko is switched off here",
   "gitClientWindow.send.switched-off.body":
     "Your administrator can change this. Your commits stay on this computer.",
@@ -6507,7 +6527,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitChangeScope.connect.submit": "Connect",
   "gitChangeScope.connect.cancel": "Cancel",
   "gitChangeScope.connect.openButton": "Connect to Chat",
-  "gitChangeScope.connect.noChats": "No chats are open for this repository yet.",
+  "gitChangeScope.connect.newChat": "New chat for this repository",
+  "gitChangeScope.connect.noChats": "No chat was started in this repository yet.",
+  "gitChangeScope.connect.newChatHint":
+    "Keiko names the chat after the branch. You find it in the chat history.",
   "gitChangeScope.connect.noBaseBranch":
     "Choose a different base branch before connecting this Git change.",
   "gitChangeScope.connect.chatLoadError": "Unable to load chats for this repository.",
@@ -7424,6 +7447,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.diff": "Diff",
   "gitClientWindow.ui.loadingDiff": "Loading diff…",
   "gitClientWindow.ui.noDiff": "No diff content for this change.",
+  "gitClientWindow.ui.noConflictDiff":
+    "This file is still in conflict, but there are no lines to compare: it matches your version, one side deleted it, or it is not a text file. Keep the version you want, then stage the file.",
   "gitClientWindow.ui.selectChange": "Select a change to view its diff.",
   "gitClientWindow.ui.loadingHistory": "Loading history…",
   "gitClientWindow.ui.historyAfterSelect": "Commit history appears after selecting a repository.",
@@ -7689,6 +7714,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The commit was recorded, although Git reported a late error. Check the repository state before you commit again.",
   "gitClientWindow.ui.repositoryBusy":
     "Another Git operation has this repository locked or just changed it, for example in another Workbench. Nothing was changed. Wait until it has finished, then try again.",
+  "gitClientWindow.ui.leftoverLock":
+    "If this message stays and no Git is running any more, a crashed Git left its lock behind. Then delete its lock file and try again: usually index.lock in the repository's .git folder, for a task workspace in that repository's .git/worktrees folder.",
   "gitClientWindow.ui.commitSigningRecovery":
     "Git could not sign this commit. Check this repository's signing key (user.signingKey) and format (gpg.format). Make sure Keiko can run the signing tool (gpg for OpenPGP or ssh-keygen for SSH). Then click Commit again.",
   "figmaJson.ui.qiSource": "QI source",
@@ -7884,6 +7911,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "modelSpeed.gauge.bounds":
     "Green from {fast} tokens/s, amber from {slow}, red below {slow}. Estimated from the text the model streams.",
   "modelSpeed.gauge.last": "Last measured speed: {rate} tokens/s",
+  "modelSpeed.gauge.noneShort": "No measurement yet",
+  "modelSpeed.gauge.unratedShort": "Too few samples",
   "modelSpeed.gauge.none": "No answer measured yet.",
   "modelSpeed.gauge.unrated": "Output received. Too few samples to estimate speed.",
   "modelSpeed.gauge.unratedLabel":

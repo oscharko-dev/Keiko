@@ -1566,3 +1566,9 @@ The tracked reference screenshots come from the earlier Linux capture.
 The late-response labels changed both shared catalogs again. The same producer passed all nine
 Chromium cases on macOS arm64 on 2026-12-29. The three generated records track this revision.
 The Linux reference images still apply to this unchanged updater.
+
+## One-row composer, interrupted undo and missing parts (#5012)
+
+`api.ts` and the message catalogs changed again. The same producer ran on 2027-01-01 on Linux x64
+with Node 26.13.1. All nine Chromium cases passed, including the real BFF outage. The three evidence
+records and captures 11 and 13 changed; the other captures are byte-identical.

@@ -40,6 +40,10 @@ and if no window appears at all, see
 A command that stops at a `.keiko` folder is covered in
 [A command stops at a `.keiko` folder Keiko does not recognise yet](state-folder-not-created-by-keiko.md).
 
+A start that ends because the data folder is in use, full, locked, from a newer version or holds a
+damaged update record is covered in
+[Keiko does not start and names its data folder](data-folder-blocks-the-start.md).
+
 A window that shows “Part of Keiko could not be loaded” in a tab that stayed open across an update
 is covered in [Reload a tab that still runs the previous Keiko version](window-not-loaded-after-update.md).
 
@@ -799,6 +803,13 @@ Knowledge corpus appear empty after a restart, and a sibling file named
 `<db>.corrupt.<timestamp>` plus `<db>.corrupt.<timestamp>.diagnostic.json`
 has appeared next to the database file (for example under `~/.keiko/`).
 
+For each of these stores Keiko also says so in the app, for example “Your chats and projects could not
+be read”, with
+the place of the original file and a button for the error report. The notice stays until a person
+closes it; closing it leaves a `<db>.corrupt.<timestamp>.acknowledged` file beside the original and
+deletes nothing. The Activity Log records `store.quarantined` for the UI database, and `store.damaged-notice-closed`
+once the notice was closed.
+
 **Root Cause**
 
 Each store opens its SQLite database behind a shared corruption classifier
@@ -828,6 +839,7 @@ store was **not** quarantined and the empty state has a different cause
 
 **Resolution**
 
+- A backup of the data folder exists: stop Keiko, put the backup in place and start again.
 - Corruption confirmed (`errcode` 11/26): the quarantined
   `*.corrupt.<timestamp>` file is preserved for forensics; you may attempt
   recovery with `sqlite3 <quarantined> ".recover"` into a new file, then
@@ -1226,6 +1238,7 @@ A verification run whose packages could not be installed or used (`registry-*`,
 - [Task workspace identity rule retired](./task-workspace-identity-rule-retired.md) — the Coding Workbench refuses to bind a previously bound repository because its managed workspace was registered under a retired identity rule; re-register it through the operator-approved repair.
 - [Start a coding run on an npm installation](./coding-workbench-npm-installation-runtime.md) — "Starting a coding run stays unavailable until this installation's coding runtime is confirmed active" on an npm-installed Keiko: install `@oscharko-dev/keiko-coding-runtime-darwin-arm64` or `-darwin-x64` next to Keiko (1.1.2).
 - [Coding Workbench run blocked inside a task workspace](./coding-workbench-task-workspace-run-blocked.md) — every edit refused as out of scope, or every verification failing as `WORKSPACE_TRUST_REQUIRED`/`PROJECT_NOT_FOUND`, inside a managed task worktree; the 2026-09-03 repair and the gateway readiness step. Also: binding a trusted repository failing `PROVISIONING_FAILED` after the worktree was created (script-trust derivation refused the managed root, 2026-09-10), and a run failing `runtime-failed` on its first large edit because the durable history gate refused the sidecar's record of a legitimate changeset (2026-09-10); every `keiko_verification` failing with `PathDeniedError` because the raw status reader's filesystem helpers asked the plain port for a managed worktree below `.keiko` (2026-09-10); every verification failing with a bare `Error` because the repository tracks `.idea/` and the raw status reader treated a deny-listed path as an incomplete snapshot (2026-09-10); a run failing on its first turn after three `invalid-shape` rejections of one tool call because the gateway's correction never named the missing required properties (2026-09-10); and a run ending as `cancelled` that nobody stopped, because the server process shut down under it and the activity log recorded only the shapes that left behind (2026-09-10); and a run ending as failed with `edits-blocked` or `edit-retries-exhausted` after its governed edits were refused with the same reason several times in a row (#3873).
+- [Coding Workbench cannot undo because the data folder path is too long](./coding-workbench-undo-path-too-long.md) — a finished Windows task shows "You can’t undo these changes"; move the data folder to a shorter path without losing it.
 
 For new entries, follow the [troubleshooting entry template](./_template.md).
 

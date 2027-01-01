@@ -199,6 +199,8 @@ describe("the npm copy of a confined Windows step", () => {
     onTestFinished(() => {
       vi.unstubAllEnvs();
     });
+    // Recovery is process wide: without its own start the test depends on an earlier one's home.
+    startTempRecovery(pc.home);
     const directory = required(await pc.copy(pc.run(new WindowsStepNpmStore())));
     expect(dirname(directory)).toBe(pc.parent);
     expect(directory).toContain(`keiko-step-npm-${String(process.pid)}-`);

@@ -201,7 +201,7 @@ export const EN_MESSAGES = {
   "shell.error.body":
     "The desktop failed while rendering, so nothing could be shown. Your projects, chats and files are untouched.",
   "shell.error.hint":
-    "A saved keyboard shortcut override is the usual cause, and it is reapplied on every start. Reset the saved shortcuts to clear it, or reload if you think the failure was one-off.",
+    "Reload Keiko first. If this happens every time, a saved keyboard shortcut override can be the cause. The reset then removes all shortcuts you changed yourself.",
   "shell.error.resetShortcuts": "Reset saved shortcuts and reload",
   "shell.error.reload": "Reload Keiko",
   "shell.error.resetFailed":

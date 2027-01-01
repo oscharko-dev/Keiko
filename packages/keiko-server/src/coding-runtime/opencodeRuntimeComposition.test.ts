@@ -878,6 +878,7 @@ interface StartBridgeControl {
   readonly askHuman?: OpenCodeRuntimeCompositionInput["askHuman"];
   readonly toolIsolation?: "sandbox" | "standalone";
   readonly stateDirectory?: string;
+  readonly chooseStateBase?: "another-folder" | undefined;
   readonly projectScripts?: OpenCodeRuntimeCompositionInput["projectScripts"];
   readonly bindWindowsShell?: ((runId: string) => void) | undefined;
   readonly portableTarget?: "windows-x64";
@@ -1762,6 +1763,18 @@ function stateDirectoryOf(control: StartBridgeControl | undefined): string {
   return control?.stateDirectory ?? "state";
 }
 
+function stateBaseOf(
+  control: StartBridgeControl | undefined,
+  root: string,
+  stateBaseRoot: string,
+): Pick<OpenCodeRuntimeCompositionInput, "stateBaseRoot" | "chooseStateBase"> {
+  if (control?.chooseStateBase === undefined) return { stateBaseRoot };
+  return {
+    stateBaseRoot: join(root, "unused"),
+    chooseStateBase: (): Promise<string> => Promise.resolve(stateBaseRoot),
+  };
+}
+
 async function startBridgeFixture(
   facade: CodingToolFacade,
   toolBridge: { readonly requestDeadlineMs: number; readonly maxInFlight: number } = {
@@ -2066,7 +2079,7 @@ async function startBridgeFixture(
       resourceRoot,
       target: portable.verification.summary.platformTarget,
     },
-    stateBaseRoot,
+    ...stateBaseOf(control, root, stateBaseRoot),
     contextGeometry: fixtureContextGeometry(control),
     capabilities: {
       modelGatewayCapability: MODEL_CAPABILITY,
@@ -6622,6 +6635,44 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
     },
   );
 
+  it.each(["autonomous-delivery", "supervised-coding"] as const)(
+    "refuses an edit the disk has no room for, before the runtime empties the file (%s)",
+    async (mode) => {
+      const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+      const activityLog = createBufferedServerLogSink();
+      const admit = admitWith(CHARGED);
+      const fixture = await startBridgeFixture(facadeWith(admit), undefined, {
+        mode,
+        runtimeEvents,
+        activityLog,
+      });
+      const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+      writeFileSync(join(workspaceRoot, "reviewed.md"), "one\n");
+      try {
+        const ask = JSON.parse(
+          nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+        ) as Record<string, unknown>;
+        const body = { ...ask, resources: ["reviewed.md"], patchBytes: Number.MAX_SAFE_INTEGER };
+        const response = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify(body),
+        });
+        expect(JSON.parse(response.body)).toMatchObject({
+          effect: "deny",
+          message: expect.stringContaining("the disk is full") as string,
+        });
+        expect(admit).not.toHaveBeenCalled();
+        expect(
+          activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided"),
+        ).toMatchObject({ correlationId: FIXTURE_RUN_ID, extra: { outcome: "disk-full" } });
+        expect(JSON.stringify(activityLog.events)).not.toContain("reviewed.md");
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
   it("does not ask about an edit whose file changed before the ask was handled, as after a pause", async () => {
     const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
     const activityLog = createBufferedServerLogSink();
@@ -7895,6 +7946,26 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
     },
   );
 
+  it("makes a run's state in the folder chosen for it, never in the ordinary one", async () => {
+    const afterStart = vi.fn();
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "autonomous-delivery",
+      readToolProfile: () => "native",
+      toolIsolation: "standalone",
+      chooseStateBase: "another-folder",
+      afterStart,
+    });
+    try {
+      expect(afterStart).toHaveBeenCalledExactlyOnceWith(
+        fixture.runtime,
+        join(fixture.stateBaseRoot, openCodeRunStateName(FIXTURE_RUN_ID, true)),
+      );
+      expect(existsSync(join(dirname(fixture.stateBaseRoot), "unused"))).toBe(false);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   // #4491: npm exports a configured registry to every process it starts, so a Keiko started through
   // npx or npm run hands the person's registry to the native run by name, and npm reads that before
   // the run's user config. The launched runtime must name the relay instead, and a run that inherits
@@ -8314,6 +8385,13 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       verificationAdmitted.mockReturnValueOnce("busy");
       const busy = await handleAsk(fixture, shellAsk("call_busy", ["npm test"]));
       expect(JSON.parse(busy.body)).toMatchObject({ effect: "deny" });
+      expect(busy.body).toContain("RUN_ACTIVE");
+      // Nobody else holds the folder: the refusal must not send the model looking for a run.
+      verificationAdmitted.mockReturnValueOnce("check-unconfirmed");
+      const unconfirmed = await handleAsk(fixture, shellAsk("call_unconfirmed", ["npm test"]));
+      expect(JSON.parse(unconfirmed.body)).toMatchObject({ effect: "deny" });
+      expect(unconfirmed.body).toContain("CHECK_NOT_STARTED");
+      expect(unconfirmed.body).not.toContain("RUN_ACTIVE");
       const retry = await handleAsk(fixture, shellAsk("call_retry", ["npm test"]));
       expect(JSON.parse(retry.body)).toMatchObject({ effect: "allow" });
     } finally {
@@ -8642,7 +8720,16 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
     },
   );
 
-  it("says where the runtime's Undo record is when a turn is not recorded", async () => {
+  it.each([
+    { stateDirectory: "state", record: "ready", tree: "tree", reason: "turn-not-recorded" },
+    {
+      stateDirectory: "s".repeat(90),
+      record: "initialising",
+      tree: "tree.init-12-ab",
+      reason: "state-path-too-long",
+    },
+  ] as const)("explains a missing turn with a $record Undo record", async (scenario) => {
+    const { stateDirectory, record, tree, reason } = scenario;
     const activityLog = createBufferedServerLogSink();
     const settled: string[] = [];
     const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
@@ -8656,6 +8743,7 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
       mode: "autonomous-delivery",
       readToolProfile: () => "native",
       toolIsolation: "standalone",
+      stateDirectory,
       activityLog,
       onSseStart: (controller): void => {
         streams.push(controller);
@@ -8680,7 +8768,7 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
         "d",
         "opencode",
       );
-      mkdirSync(join(dataDirectory, "snapshot", "project", "tree"), { recursive: true });
+      mkdirSync(join(dataDirectory, "snapshot", "project", tree), { recursive: true });
       const port = fixture.runtime.runPort;
       await expect(port.submitTask(FIXTURE_RUN_ID, "an edit the diff does not name")).resolves.toBe(
         true,
@@ -8715,12 +8803,17 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
               op: "coding-runtime.revert.refused",
               extra: expect.objectContaining({
                 reason: "turn-not-recorded",
-                undoRecord: "ready",
+                undoRecord: record,
                 dataPathLength: dataDirectory.length,
               }) as unknown,
             }),
           ]),
         );
+      });
+      await expect(port.revertState?.(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        staged: false,
+        fileCount: 0,
+        unavailable: reason,
       });
     } finally {
       await fixture.stop();

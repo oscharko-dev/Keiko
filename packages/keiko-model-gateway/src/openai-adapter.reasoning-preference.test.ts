@@ -705,3 +705,92 @@ describe("OpenAiAdapter reasoningPreference low", () => {
     expect(outcomes(h).at(-1)).not.toBe("held-back");
   });
 });
+
+describe("OpenAiAdapter reasoning decisions per logical call", () => {
+  const LOW: GatewayRequest = { ...REQUEST, reasoningPreference: "low" };
+  const PLAIN: GatewayRequest = { modelId: CONFIG.modelId, messages: REQUEST.messages };
+
+  function reasonedAnswer(): Response {
+    return Response.json({
+      choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      usage: { completion_tokens: 40, completion_tokens_details: { reasoning_tokens: 32 } },
+    });
+  }
+
+  it("keeps a held-back low for the whole call although another answer shows reasoning meanwhile", async () => {
+    const scope = {};
+    const other = harness(() => reasonedAnswer(), scope);
+    const bodies: Record<string, unknown>[] = [];
+    const adapter = new OpenAiAdapter({
+      requestId: "reasoning-preference",
+      costClass: "low",
+      compatibilityMemoScope: scope,
+      fetchImpl: async (_url, init): Promise<Response> => {
+        bodies.push(bodyOf(init));
+        if (bodies.length > 1) return answer(true);
+        await ask(other, PLAIN);
+        return Response.json(
+          { error: { param: "stream_options", code: "unsupported_parameter" } },
+          { status: 400 },
+        );
+      },
+    });
+
+    for await (const chunk of adapter.callStream(LOW, CONFIG)) expect(chunk).toBeDefined();
+
+    expect(bodies.map((body) => body.reasoning_effort)).toEqual([undefined, undefined]);
+  });
+
+  it("does not count an answer to the tool-calling rule's none as the model's default", async () => {
+    const config = { ...CONFIG, modelId: "gpt-5.6" };
+    const h = harness(() => reasonedAnswer());
+    await h.adapter.call(
+      {
+        ...PLAIN,
+        modelId: config.modelId,
+        toolCatalog: gatewayCatalogAdvertisement(Date.now(), ["read_file"]),
+      },
+      config,
+    );
+    await h.adapter.call({ ...LOW, modelId: config.modelId }, config);
+
+    expect(h.bodies.map((body) => body.reasoning_effort)).toEqual(["none", undefined]);
+  });
+
+  it("keeps two endpoint and model pairs apart whose joined text is the same", async () => {
+    const scope = {};
+    const h = harness(
+      (body) => (body.model === "x/chat/completions\ny" ? reasonedAnswer() : answer()),
+      scope,
+    );
+    const seen = { ...CONFIG, modelId: "x/chat/completions\ny" };
+    const unseen = {
+      ...CONFIG,
+      baseUrl: `${CONFIG.baseUrl}/chat/completions\nx`,
+      modelId: "y",
+    };
+    await h.adapter.call({ ...PLAIN, modelId: seen.modelId }, seen);
+    await h.adapter.call({ ...LOW, modelId: unseen.modelId }, unseen);
+
+    expect(h.bodies.map((body) => body.reasoning_effort)).toEqual([undefined, undefined]);
+  });
+
+  it("shows on the log that a stream without usage could not report reasoning", async () => {
+    const h = harness((body) =>
+      "stream_options" in body
+        ? Response.json(
+            { error: { param: "stream_options", code: "unsupported_parameter" } },
+            { status: 400 },
+          )
+        : answer(true),
+    );
+
+    for await (const chunk of h.adapter.callStream(PLAIN, CONFIG)) expect(chunk).toBeDefined();
+
+    const dispatched = h.events.filter((event) => event.op === "chat.request.dispatch").at(-1);
+    expect(dispatched?.extra).toMatchObject({ streamUsageRequested: false });
+    const read = h.events.find((event) => event.op === "chat.response.streamed");
+    expect(read?.extra).not.toHaveProperty("providerReasoningTokens");
+    expect(read?.extra).not.toHaveProperty("providerCompletionTokens");
+  });
+});

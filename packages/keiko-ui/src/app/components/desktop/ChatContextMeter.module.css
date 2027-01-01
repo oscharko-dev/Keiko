@@ -1,6 +1,7 @@
 .cmpRoot {
   position: relative;
-  color: var(--accent);
+  /* The darker green in the light theme: the brand green reads at 2.4:1 there. */
+  color: var(--accent-text);
   flex: 0 0 auto;
 }
 .cmpRoot[data-tone="warning"] {
@@ -15,10 +16,10 @@
 .cmpTrigger {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm, 6px);
-  border: 0;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
   padding: 0;
   color: inherit;
   background: transparent;
@@ -319,4 +320,7 @@
     forced-color-adjust: none;
     outline: 1px solid CanvasText;
   }
+}
+.cmpRoot[hidden] {
+  display: none;
 }

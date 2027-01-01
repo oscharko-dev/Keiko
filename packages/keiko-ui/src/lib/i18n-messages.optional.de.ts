@@ -1123,6 +1123,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.reason.nothingToUnstage": "Es ist nichts vorgemerkt, das zurückgenommen werden kann.",
   "chat.git.reason.someUnchanged": "Einige dieser Dateien haben keine Änderungen zum Vormerken.",
   "chat.git.reason.someNotStaged": "Einige dieser Dateien sind nicht vorgemerkt.",
+  "chat.git.reason.takesUnnamed":
+    "Git würde weitere vorgemerkte Änderungen mit zurücknehmen, die du nicht genannt hast.",
   "chat.git.reason.pathNotFound": "Es gibt keine Datei und keinen Ordner mit diesem Namen.",
   "chat.git.reason.messagePolicy":
     "Die Commit-Nachricht erfüllt die Commit-Regeln dieses Repositorys nicht.",
@@ -3107,12 +3109,15 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.state.connectionMissing": "Verbindung fehlt",
   "githubPods.state.updateRequired": "Aktualisierung nötig",
   "githubPods.state.tokenExpired": "Token abgelaufen",
+  "githubPods.state.tokenRefused": "Zugriff erneuern",
   "githubPods.hint.connectionMissing":
     "Die Verbindung dieses Pods wurde entfernt. Bearbeite den Pod und wähle eine Verbindung.",
   "githubPods.hint.updateRequired":
     "Das Token dieser Verbindung wurde geändert. Aktualisiere die Verbindung, bevor du diesen Pod verwendest.",
   "githubPods.hint.tokenExpired":
     "Das Token ist abgelaufen. Ersetze es, bevor du diesen Pod verwendest.",
+  "githubPods.hint.tokenRefused":
+    "GitHub hat den Zugriff bei der letzten Prüfung abgelehnt. Erneuere ihn auf GitHub oder ersetze das Token, bevor du diesen Pod verwendest.",
   "githubPods.updateConnection": "Verbindung aktualisieren",
   "githubPods.tokenExpires": "Token läuft am {time} ab",
   "githubPods.account": "Angemeldet als {account} · {baseUrl}",
@@ -3734,6 +3739,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Zeit ist abgelaufen. Die übrigen Anforderungen können in einem zweiten Lauf entworfen werden",
   "chat.jira.batch.stopped.tooLarge": "Der Bestand ist größer, als ein Entwurf fassen kann",
   "chat.jira.batch.stopped.nothingDrafted": "Es wurde nichts entworfen",
+  "damagedData.title.chats": "Deine Chats und Projekte waren nicht lesbar",
+  "damagedData.title.knowledge": "Deine Knowledge Pods waren nicht lesbar",
+  "damagedData.title.memory": "Deine Erinnerungen waren nicht lesbar",
+  "damagedData.happened":
+    "Keiko hat die Datei am {date} beschädigt vorgefunden und beiseitegelegt.",
+  "damagedData.original": "Gelöscht wurde nichts, das Original liegt hier:",
+  "damagedData.originals": "Gelöscht wurde nichts, die Originale liegen hier:",
+  "damagedData.next":
+    "Wenn du eine Sicherung deines Keiko-Datenordners hast, beende Keiko, spiele sie zurück und starte neu. Sonst behalte das Original und frage deinen Support.",
+  "damagedData.close": "Meldung schließen",
   "browserApproval.title": "Diesen Browser verbinden",
   "browserApproval.close": "Schließen",
   "browserApproval.notice":
@@ -3867,6 +3882,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "browserApproval.connectToSend": "Browser verbinden, um zu senden",
   "browserApproval.connectToContinue": "Browser verbinden, um fortzufahren",
   "browserApproval.notConnected": "Dieser Browser ist nicht verbunden.",
+  "chat.answerEnded.connect":
+    "Die Verbindung dieses Browsers ist abgelaufen oder wurde beendet. Verbinde ihn neu und stell deine Frage noch einmal.",
+  "chat.answerEnded.connected":
+    "Die Verbindung dieses Browsers ist abgelaufen oder wurde beendet. Er ist jetzt wieder verbunden. Stell deine Frage noch einmal.",
   "chat.draft.title.notSaved": "Entwurf nicht gespeichert",
   "chat.draft.title.notLoaded": "Gespeicherter Entwurf nicht geladen",
   "chat.draft.title.conflict": "Wähle, welchen Entwurf du behältst",
@@ -4011,6 +4030,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.skills.jira.proposalTitle": "Vorschlag für {issueType} ({count} Vorgänge geprüft)",
   "chat.skills.jira.error":
     "Jira oder die Vorlagenbibliothek konnte nicht gelesen werden, die Einhaltung wurde nicht geprüft. Prüfe den Pod und versuche es erneut.",
+  "composer.menu.title": "Hinzufügen und mehr",
+  "composer.menu.active": "Hinzufügen und mehr. Aktiv: {items}",
   "chat.skills.title": "Skills",
   "chat.skills.chat.title": "Chat-Skills",
   "chat.skills.sessionRequired":
@@ -4555,7 +4576,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Verbinde den Server in den Knowledge Pods und nimm das Repository in einen Pod auf.",
   "gitClientWindow.send.checkout-busy.title": "Dieser Ordner wird gerade benutzt",
   "gitClientWindow.send.checkout-busy.body":
-    "Es wurde nichts gesendet. Eine Workbench-Aufgabe oder ein anderer Git-Schritt benutzt ihn, oder eine beendete Aufgabe lässt sich noch rückgängig machen. Versuche es erneut, wenn das erledigt ist.",
+    "Es wurde nichts gesendet. Eine Workbench-Aufgabe oder ein anderer Git-Schritt benutzt ihn, oder Änderungen einer beendeten Aufgabe werden gerade zurückgenommen oder wiederhergestellt. Versuche es erneut, wenn das erledigt ist.",
   "gitClientWindow.send.switched-off.title": "Pushen aus Keiko ist hier abgeschaltet",
   "gitClientWindow.send.switched-off.body":
     "Deine Administration kann das ändern. Deine Commits bleiben auf diesem Computer.",
@@ -6835,7 +6856,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitChangeScope.connect.submit": "Verbinden",
   "gitChangeScope.connect.cancel": "Abbrechen",
   "gitChangeScope.connect.openButton": "Mit Chat verbinden",
-  "gitChangeScope.connect.noChats": "Für dieses Repository sind noch keine Chats geöffnet.",
+  "gitChangeScope.connect.newChat": "Neuer Chat für dieses Repository",
+  "gitChangeScope.connect.noChats": "In diesem Repository wurde noch kein Chat gestartet.",
+  "gitChangeScope.connect.newChatHint":
+    "Keiko benennt den Chat nach dem Branch. Du findest ihn im Chatverlauf.",
   "gitChangeScope.connect.noBaseBranch":
     "Wähle einen anderen Basis-Branch, bevor du diese Git-Änderung verbindest.",
   "gitChangeScope.connect.chatLoadError":
@@ -7781,6 +7805,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.diff": "Diff",
   "gitClientWindow.ui.loadingDiff": "Diff wird geladen…",
   "gitClientWindow.ui.noDiff": "Kein Diff-Inhalt für diese Änderung.",
+  "gitClientWindow.ui.noConflictDiff":
+    "Diese Datei ist noch im Konflikt, aber es gibt keine Zeilen zu vergleichen: Sie gleicht deiner Fassung, eine Seite hat sie gelöscht, oder sie ist keine Textdatei. Behalte die Fassung, die du willst, und merke die Datei dann vor.",
   "gitClientWindow.ui.selectChange": "Wähle eine Änderung, um ihren Diff zu sehen.",
   "gitClientWindow.ui.loadingHistory": "Verlauf wird geladen…",
   "gitClientWindow.ui.historyAfterSelect":
@@ -8058,6 +8084,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Commit wurde aufgezeichnet, obwohl Git einen späten Fehler gemeldet hat. Prüfe den Repository-Zustand, bevor du erneut committest.",
   "gitClientWindow.ui.repositoryBusy":
     "Ein anderer Git-Vorgang hat dieses Repository gerade gesperrt oder verändert, zum Beispiel in einer anderen Workbench. Es wurde nichts geändert. Warte, bis er fertig ist, und versuche es dann erneut.",
+  "gitClientWindow.ui.leftoverLock":
+    "Wenn die Meldung bleibt und kein Git mehr läuft, hat ein abgestürztes Git seine Sperre liegen lassen. Lösche dann die Sperrdatei und versuche es erneut: meist index.lock im Ordner .git des Repositorys, bei einem Arbeitsbereich einer Aufgabe im Ordner .git/worktrees dieses Repositorys.",
   "gitClientWindow.ui.commitSigningRecovery":
     "Git konnte diesen Commit nicht signieren. Prüfe den Signaturschlüssel (user.signingKey) und das Signaturformat (gpg.format) des Repositorys. Stelle sicher, dass Keiko das Signaturprogramm ausführen kann (gpg für OpenPGP oder ssh-keygen für SSH). Klicke danach erneut auf Commit.",
   "figmaJson.ui.qiSource": "QI-Quelle",
@@ -8262,6 +8290,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.gauge.bounds":
     "Grün ab {fast} Token/s, Gelb ab {slow}, Rot unter {slow}. Geschätzt aus dem Text, den das Modell streamt.",
   "modelSpeed.gauge.last": "Zuletzt gemessen: {rate} Token/s",
+  "modelSpeed.gauge.noneShort": "Noch keine Messung",
+  "modelSpeed.gauge.unratedShort": "Zu wenige Messwerte",
   "modelSpeed.gauge.none": "Noch keine Antwort gemessen.",
   "modelSpeed.gauge.unrated": "Ausgabe empfangen. Zu wenige Messwerte für eine Schätzung.",
   "modelSpeed.gauge.unratedLabel":

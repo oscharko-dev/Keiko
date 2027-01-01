@@ -50,9 +50,10 @@ import type { NativeWebSearch } from "./nativeWebSearch.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { windowsUndoParent } from "../keiko-data-folders.js";
 import { keikoDataFolderNames } from "../launch-directory.js";
 import { nativeBuildCacheAdmitted } from "./nativeBuildSettings.js";
-import { homedir, totalmem } from "node:os";
+import { homedir, totalmem, userInfo } from "node:os";
 import { NativeRuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
 import { darwinMemoryPressure } from "./hostMemoryPressure.js";
 import { delimiter, dirname, isAbsolute, join, win32 } from "node:path";
@@ -206,7 +207,17 @@ import {
   type McpOAuthIssuerPort,
   type OpenCodeRuntimeCompositionInput,
 } from "./opencodeRuntimeComposition.js";
-import { openCodeRunRoot, sweepOrphanedOpenCodeRunState } from "./opencodeRunStateSweep.js";
+import { createOpenRevertRecords } from "./interruptedRevert.js";
+import {
+  openCodeRunRoot,
+  recordRunStateBaseFailure,
+  sweepOrphanedOpenCodeRunState,
+} from "./opencodeRunStateSweep.js";
+import {
+  runStateBaseRefusalReason,
+  sweepWindowsRunState,
+  windowsRunStateBase,
+} from "./opencodeWindowsRunState.js";
 import { createOpenCodeRuntimeQuestionPort } from "./productionCodingRuntimeQuestionPort.js";
 import { createOpenCodeRuntimePermissionPort } from "./productionCodingRuntimePermissionPort.js";
 import { createOpenCodeRuntimeTurnPort } from "./productionCodingRuntimePorts.js";
@@ -476,16 +487,31 @@ export function createProductionOpenCodeBackend(
 }
 
 function sweepRunStateDirectories(
-  input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot" | "diagnostics">,
+  input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot" | "diagnostics" | "activityLog">,
   isRetained: (runId: string) => boolean,
 ): void {
+  const root = runtimeStateRootOf(input.runtimeStateRoot);
   for (const directory of [RUN_STATE_DIRECTORY, SHORT_RUN_STATE_DIRECTORY])
     sweepOrphanedOpenCodeRunState({
-      stateBaseRoot: join(runtimeStateRootOf(input.runtimeStateRoot), directory),
+      stateBaseRoot: join(root, directory),
       isRetained,
       diagnostics: input.diagnostics,
     });
+  if (process.platform !== "win32") return;
+  // Windows proves the private folder with its own programs, so the server goes on meanwhile.
+  void sweepWindowsRunState(join(root, SHORT_RUN_STATE_DIRECTORY), isRetained, {
+    signal: AbortSignal.timeout(WINDOWS_RUN_STATE_SWEEP_MS),
+    diagnostics: input.diagnostics,
+    activityLog: input.activityLog,
+  }).catch((error: unknown) => {
+    recordRunStateBaseFailure(input.diagnostics, error, {
+      stage: "startup",
+      reason: runStateBaseRefusalReason(error),
+    });
+  });
 }
+
+const WINDOWS_RUN_STATE_SWEEP_MS = 5 * 60_000;
 
 type HelperCheckOutcome = HelperLaunchProbeOutcome | HelperUnavailable | undefined;
 
@@ -752,11 +778,17 @@ export function grantableWindowsCheckout(
   if (!win32.isAbsolute(root) || win32.parse(root).root === root) return false;
   const profile = (input.processEnv ?? process.env).USERPROFILE ?? homedir();
   const state = input.runtimeStateRoot;
+  const undo = windowsUndoParent(process.platform === "win32" ? userInfo().homedir : profile);
   return (
+    !overlapsWindowsState(root, undo) &&
     !windowsPathContains(root, profile) &&
-    !windowsPathContains(root, state) &&
-    !windowsPathContains(state, root)
+    !windowsPathContains(win32.join(profile, ".keiko"), root) &&
+    !overlapsWindowsState(root, state)
   );
+}
+
+function overlapsWindowsState(root: string, state: string): boolean {
+  return windowsPathContains(root, state) || windowsPathContains(state, root);
 }
 
 /** Whether `child` is `parent` or lies inside it; Windows compares paths case-insensitively. */
@@ -964,7 +996,7 @@ function composeOpenCodeRun(
     ...(input.processEnv === undefined ? {} : { processEnv: input.processEnv }),
     ...runtimeToolInputs(input, run, toolProfile, contextGeometry),
     portable: compositionPortableInput(input),
-    stateBaseRoot: openCodeStateBaseRoot(input.runtimeStateRoot, run),
+    ...openCodeStateBase(input, run),
     contextGeometry,
     capabilities: {
       modelGatewayCapability: run.minted.modelGatewayCapability,
@@ -1873,11 +1905,27 @@ function runtimeStateRootOf(runtimeStateRoot: string): string {
   return realpathSync(runtimeStateRoot);
 }
 
-function openCodeStateBaseRoot(
-  runtimeStateRoot: string,
-  run: Pick<ProductionRuntimeBackendInput, "toolIsolation">,
-): string {
-  return join(runtimeStateRootOf(runtimeStateRoot), runStateDirectory(run));
+/** Where a run's state goes. A deep Windows state folder is left for a private short one (#3897). */
+function openCodeStateBase(
+  input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot" | "diagnostics" | "activityLog">,
+  run: ProductionRuntimeBackendInput,
+): Pick<
+  OpenCodeRuntimeCompositionInput,
+  "stateBaseRoot" | "chooseStateBase" | "openRevertRecords"
+> {
+  const { diagnostics, activityLog } = input;
+  const root = runtimeStateRootOf(input.runtimeStateRoot);
+  const stateBaseRoot = join(root, runStateDirectory(run));
+  // This side only notes its own writes. What a crash left is finished from the folders in `deps.ts`.
+  const openRevertRecords = createOpenRevertRecords(root, activityLog, () => undefined);
+  if (process.platform !== "win32" || run.toolIsolation !== "standalone")
+    return { stateBaseRoot, openRevertRecords };
+  return {
+    openRevertRecords,
+    stateBaseRoot,
+    chooseStateBase: (runId, signal) =>
+      windowsRunStateBase(stateBaseRoot, runId, { signal, diagnostics, activityLog }),
+  };
 }
 
 function runtimeLaunchSafety(

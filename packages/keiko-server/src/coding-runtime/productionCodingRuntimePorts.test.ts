@@ -3296,6 +3296,30 @@ describe("held run admission (#3904 AC3)", () => {
     expect(revertTurn).toHaveBeenCalledTimes(1);
   });
 
+  it("claims the checkout for the undo and refuses it while a person's Git step holds it", async () => {
+    const release = vi.fn();
+    const claim = vi.fn<() => (() => void) | undefined>(() => release);
+    const revertTurn = vi.fn<RevertTurn>(() => {
+      expect(release).not.toHaveBeenCalled();
+      return Promise.resolve(APPLIED);
+    });
+    const record = {
+      ...heldRecord("run-h", { revertTurn }, () => true),
+      claimHeldCheckout: claim,
+    };
+    const dispatcher = createProductionRuntimeTaskDispatcher(new Map([["run-h", record]]));
+
+    await expect(dispatcher.revert?.(request("req-1", 7))).resolves.toEqual(APPLIED);
+    expect(release).toHaveBeenCalledOnce();
+
+    claim.mockReturnValue(undefined);
+    await expect(dispatcher.revert?.(request("req-2", 8))).resolves.toEqual({
+      ok: false,
+      reason: "checkout-busy",
+    });
+    expect(revertTurn).toHaveBeenCalledOnce();
+  });
+
   it("refuses an undo of a held run that carries no workspace check", async () => {
     const revertTurn = vi.fn<RevertTurn>(() => Promise.resolve(APPLIED));
     const dispatcher = createProductionRuntimeTaskDispatcher(

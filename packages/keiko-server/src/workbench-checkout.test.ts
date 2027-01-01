@@ -10,6 +10,7 @@ import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { createCodingRunAdmission } from "./coding-runtime/codingRunAdmission.js";
 import {
   checkoutReservation,
+  claimCheckoutForUndo,
   holdWorkbenchCheckout,
   registerWorkbenchRunCheckouts,
   sameCheckout,
@@ -75,6 +76,25 @@ describe("the run-owned shared-checkout reservation (#4681)", () => {
     expect(reservation("run-peer").reserve()).toBeUndefined();
     claim();
     expect(workbenchCheckoutHeld(checkout)).toBe(false);
+  });
+
+  it("lets an undo and a person's Git step exclude each other", () => {
+    runRoots.set("run-settled", checkout);
+    const undo = claimCheckoutForUndo(checkoutAlias, "correlation-undo");
+    expect(undo).toBeTypeOf("function");
+    expect(claimCheckoutForUndo(checkout, "correlation-undo")).toBeUndefined();
+    expect(holdWorkbenchCheckout(checkout)).toBeUndefined();
+    undo?.();
+    expect(workbenchCheckoutHeld(checkout)).toBe(false);
+  });
+
+  it("hands the use of the checkout to the owner of the runs", () => {
+    unregister?.();
+    unregister = registerWorkbenchRunCheckouts((_root, _run, _branch, use) => !use?.leavesFiles);
+    expect(reservation("").reserve()).toBeUndefined();
+    const claim = reservation("").reserve({ leavesFiles: true });
+    expect(claim).toBeTypeOf("function");
+    claim?.();
   });
 
   it("allows a run in a different checkout", () => {

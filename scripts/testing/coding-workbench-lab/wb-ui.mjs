@@ -223,7 +223,9 @@ async function chooseOptionOnce(page, comboName, optionLabel, settle) {
 // switch per Pod. The run is bound to the Pod whose switch is on, so a Pod that is not listed, or a
 // switch that does not turn on, stops the lab before the run starts instead of running without Jira.
 export async function switchJiraPodOn(page, podName) {
-  await page.locator('button[aria-label^="Connectors"]').last().click();
+  // The plus menu opens it at every width of the row (design-system/components.html#composer).
+  await page.locator("button[data-composer-plus]").last().click();
+  await page.locator('button[data-composer-entry="connectors"]').last().click();
   const panel = page.locator("section[aria-label=Connectors]");
   const toggle = panel
     .locator(

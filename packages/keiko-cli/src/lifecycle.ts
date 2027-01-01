@@ -110,6 +110,7 @@ import {
   writeExclusivePidFile,
   writeBrowserOpenRequest,
   type PidRecord,
+  defaultUiDataDir,
 } from "./state-paths.js";
 import {
   defaultReadProcessCommandLine,
@@ -130,11 +131,18 @@ import { visibleWindowsHelperSpawnOptions } from "./windows-helper-start.js";
 import { LAUNCH_FAILURE_NOTE_ENV, type LaunchFailureReason } from "./launch-failure-note.js";
 import {
   readUiStartupSign,
+  uiStartupProgressPath,
   UI_STARTUP_PROGRESS_INTERVAL_MS,
   UI_STARTUP_MAX_HORIZON_MS,
   type UiStartupProgressFailureRecorder,
   type UiStartupSign,
 } from "./ui-startup-progress.js";
+import {
+  blockedStartFolder,
+  blockedStartFolderSentence,
+  type BlockedStartFolder,
+} from "./start-folder-check.js";
+import { uiStartRefusalSentence, type UiStartRefusal } from "./ui-start-refusal.js";
 
 type LifecycleCommand = "start" | "stop" | "status" | "restart";
 type SpawnFn = (command: string, args: readonly string[], opts: SpawnOptions) => ChildProcess;
@@ -265,6 +273,9 @@ interface RawLifecycleOptions {
 }
 
 export interface LifecycleCliDeps {
+  /** Tries whether the folders of a failed start take a write; a test names the answer. */
+  readonly blockedStartFolder?:
+    ((folders: readonly string[]) => BlockedStartFolder | undefined) | undefined;
   /** The running Node.js version; injected only by tests. */
   readonly nodeVersion?: string | undefined;
   readonly nativeUiRuntime?: NativeUiRuntime | undefined;
@@ -694,6 +705,10 @@ function trackedUiRecord(
   const tracking = lifecycleTracking(path);
   if (tracking.kind === "process") return tracking.record;
   if (tracking.kind === "absent") return undefined;
+  if (tracking.kind === "empty") {
+    rmSync(path, { force: true });
+    return undefined;
+  }
   if (tracking.kind === "starting" && nativeUiAttemptSettled(options.stateDir, tracking.launchId)) {
     removePendingUiLaunch(path, tracking.launchId);
     emitNativeUiOwnership(sink, "cleanup", "acknowledged");
@@ -1656,6 +1671,17 @@ function reportStillStarting(
   return startFailed(deps, "health-timeout");
 }
 
+// A UI process that refused its start has ended, and its last record names the reason.
+function startRefusal(
+  options: LifecycleOptions,
+  deps: Pick<LifecycleRuntimeDeps, "readStartupSign">,
+  launchId: string,
+  startOutcome: EndedStartOutcome,
+): UiStartRefusal | undefined {
+  if (startOutcome !== "process-exited") return undefined;
+  return (deps.readStartupSign ?? readUiStartupSign)(options.stateDir, launchId)?.refused;
+}
+
 async function reportUnhealthyStart(
   options: LifecycleOptions,
   io: CliIo,
@@ -1668,6 +1694,13 @@ async function reportUnhealthyStart(
   // process is confirmed gone. If it survives forced termination, KEEP the pid file so `keiko
   // stop` can still find and finish the orphan (never orphan the port silently).
   const outcome = await terminateAndConfirm(pid, options, deps, undefined, launchId);
+  const refusal = startRefusal(options, deps, launchId, startOutcome);
+  if (refusal !== undefined && outcome.confirmed) {
+    removePidFileIfMatches(pidFile(options), pid, launchId);
+    rmSync(uiStartupProgressPath(options.stateDir), { force: true });
+    io.err(`keiko start: ${uiStartRefusalSentence(refusal)}\n`);
+    return startFailed(deps, refusal);
+  }
   const plain = unhealthyStartSentence(startOutcome);
   if (outcome.confirmed) {
     removePidFileIfMatches(pidFile(options), pid, launchId);
@@ -2562,6 +2595,8 @@ const LAUNCHED_NOTHING: ReadonlySet<LaunchFailureReason> = new Set([
   "state-dir-in-start-folder",
   "stop-failed",
   "lifecycle-busy",
+  "disk-full",
+  "data-folder-not-writable",
 ]);
 
 export async function runLifecycleCli(
@@ -2657,6 +2692,25 @@ interface ShortcutStartContext {
   readonly reservationLogSink: SecurityLogSink | undefined;
 }
 
+/** The options of a command to run, or the exit code of one that ends at its arguments. */
+function admittedOptions(
+  outcome: ParseOutcome,
+  command: LifecycleCommand,
+  io: CliIo,
+  recordFailure: LifecycleCliDeps["recordFailure"],
+): LifecycleOptions | number {
+  if (outcome.kind === "help") {
+    io.out(USAGE);
+    return 0;
+  }
+  if (outcome.kind === "refuse") return refusedAtParse(outcome, io, recordFailure);
+  if (outcome.kind === "usage" || misplacedOrderFlag(command, outcome.value)) {
+    io.err(USAGE);
+    return 2;
+  }
+  return outcome.value;
+}
+
 async function runLifecycle(
   command: LifecycleCommand,
   args: readonly string[],
@@ -2667,22 +2721,21 @@ async function runLifecycle(
   const cwd = deps.cwd ?? process.cwd();
   const home = (deps.homedir ?? defaultHomedir)();
   const outcome = parseWithStateDirGuard(command, args, cwd, env, home);
-  if (outcome.kind === "help") {
-    io.out(USAGE);
-    return 0;
-  }
-  if (outcome.kind === "refuse") {
-    return refusedAtParse(outcome, io, deps.recordFailure);
-  }
-
-  if (outcome.kind === "usage" || misplacedOrderFlag(command, outcome.value)) {
-    io.err(USAGE);
-    return 2;
-  }
-  const options = outcome.value;
+  const options = admittedOptions(outcome, command, io, deps.recordFailure);
+  if (typeof options === "number") return options;
   const log = lifecycleLogContext(command, options.stateDir, home, env, deps);
   const { reservationLogSink, shortcutStartUiDataDir } = log;
-  const fullDeps = runtimeDeps(deps, env, log.securityLogSink, log.correlationId);
+  const failed: { reason?: LaunchFailureReason } = {};
+  const recordFailure = (reason: LaunchFailureReason): void => {
+    failed.reason = reason;
+    deps.recordFailure?.(reason);
+  };
+  const fullDeps = runtimeDeps(
+    { ...deps, recordFailure },
+    env,
+    log.securityLogSink,
+    log.correlationId,
+  );
   const operation =
     shortcutStartUiDataDir !== undefined
       ? (): Promise<LifecycleResult> =>
@@ -2694,6 +2747,7 @@ async function runLifecycle(
     securityLogSink: reservationLogSink,
     shortcutUiDataDir: shortcutStartUiDataDir,
   });
+  if (result === 1) explainBlockedStart(command, failed.reason, options, io, env, deps);
   return finishedOrSwitched(result, {
     args: deps.shortcutArgs ?? args,
     env: childEnv(env),
@@ -2702,6 +2756,47 @@ async function runLifecycle(
     err: io.err,
     spawnFn: deps.spawnFn,
   });
+}
+
+/** Steps that fail when a folder takes no write. Every other reason explains itself. */
+const FOLDER_BOUND_FAILURES: ReadonlySet<LaunchFailureReason | undefined> = new Set([
+  "state-dir",
+  "stale-shutdown-request",
+  "spawn-refused",
+  "missing-child-pid",
+  "pid-publication",
+  "process-exited",
+  "native-ownership",
+]);
+
+function mayBeFolderBound(
+  command: LifecycleCommand,
+  failure: LaunchFailureReason | undefined,
+  shortcut: boolean,
+): boolean {
+  if (command !== "start" && command !== "restart") return false;
+  // A shortcut's folders were refused for where they lie: nothing is written there.
+  if (failure === "state-dir" && shortcut) return false;
+  return FOLDER_BOUND_FAILURES.has(failure);
+}
+
+// The last word of a failed start: a full or locked folder explains the step that stopped it.
+function explainBlockedStart(
+  command: LifecycleCommand,
+  failure: LaunchFailureReason | undefined,
+  options: LifecycleOptions,
+  io: CliIo,
+  env: EnvSource,
+  deps: Pick<LifecycleCliDeps, "recordFailure" | "blockedStartFolder" | "shortcutArgs">,
+): void {
+  if (!mayBeFolderBound(command, failure, deps.shortcutArgs !== undefined)) return;
+  const named = env.KEIKO_UI_DATA_DIR;
+  const dataDir = named === undefined || named === "" ? defaultUiDataDir(options.stateDir) : named;
+  const check = deps.blockedStartFolder ?? blockedStartFolder;
+  const reason = check([options.stateDir, dataDir]);
+  if (reason === undefined) return;
+  io.err(`keiko ${command}: ${blockedStartFolderSentence(reason)}\n`);
+  deps.recordFailure?.(reason);
 }
 
 function lifecycleHandlers(

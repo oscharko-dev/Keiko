@@ -1889,6 +1889,21 @@ function needsPreviewRecovery(db: DatabaseSync): boolean {
   );
 }
 
+// Without it, the cascade from every deleted message scans the bindings of every Coding task.
+const HISTORY_MESSAGE_INDEX_SQL = `CREATE INDEX idx_coding_history_bindings_message
+  ON coding_history_message_bindings(message_id);`;
+
+// V120 gained the index before its first release: a development database may have run it without.
+function needsHistoryMessageIndex(db: DatabaseSync): boolean {
+  return (
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'idx_coding_history_bindings_message'",
+      )
+      .get() === undefined
+  );
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, sql: V1_SQL },
   { version: 2, sql: V2_SQL },
@@ -4121,7 +4136,8 @@ export const MIGRATIONS: readonly Migration[] = [
     // Existing checks have no trusted process instance. Preserve their original recovery rules.
     sql: `ALTER TABLE coding_native_checks ADD COLUMN owner_pid INTEGER;
       ALTER TABLE coding_native_checks ADD COLUMN owner_started TEXT;
-      ALTER TABLE coding_native_checks ADD COLUMN owner_unique TEXT;`,
+      ALTER TABLE coding_native_checks ADD COLUMN owner_unique TEXT;
+      ${HISTORY_MESSAGE_INDEX_SQL}`,
   },
 ];
 
@@ -4169,6 +4185,9 @@ function planPendingMigrations(db: DatabaseSync, start: number): readonly Migrat
       needsPreviewCleanupIntents(db) ? WINDOWS_PATCH_INTENTS_SQL : "",
     ].filter(Boolean);
     if (preview.length > 0) return [{ version: 112, sql: preview.join("\n") }, ...pending];
+  }
+  if (start === 120 && needsHistoryMessageIndex(db)) {
+    return [{ version: 120, sql: HISTORY_MESSAGE_INDEX_SQL }, ...pending];
   }
   if (start >= FRESH_SESSION_REASON_SCHEMA_VERSION) return pending;
   // When both steps are pending, no database has committed the old column. Add the final

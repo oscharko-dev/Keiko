@@ -11,7 +11,10 @@ import { ModelSpeedReadingProvider } from "../../model-speed/ModelSpeedReadingCo
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { isCodingWorkbenchBuiltInAgent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  isCodingWorkbenchBuiltInAgent,
+  type CodingWorkbenchRuntimeRevertState,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   codingWorkbenchRequestDraftId,
   isCodingWorkbenchDraftWindowId,
@@ -39,6 +42,7 @@ import { SupportReportButton } from "../../SupportReportButton";
 import {
   CodingWorkbenchRepositorySelector,
   type WorkbenchExecutionLocation,
+  type WorkspaceWait,
 } from "./CodingWorkbenchRepositorySelector";
 import {
   useRecordedWorkPlace,
@@ -314,7 +318,12 @@ import {
   type TaskBranchMove,
 } from "./codingWorkbenchTaskBranch";
 import { Button } from "../shared/Button";
-import { CodingWorkbenchRevertBar } from "./CodingWorkbenchRevert";
+import { notifyGitRepositoryStateInvalidated } from "../cards/git-repository-state-events";
+import {
+  CodingWorkbenchRevertBar,
+  type CodingWorkbenchRevertBarProps,
+} from "./CodingWorkbenchRevert";
+import { interruptedFilesOpen } from "./CodingWorkbenchInterruptedRevert";
 import { CodingWorkbenchTurnSummary } from "./CodingWorkbenchTurnSummary";
 import { turnGitLineShown } from "./CodingWorkbenchTurnGit";
 import {
@@ -1069,7 +1078,7 @@ interface WorkbenchContextControlsProps {
   readonly runIsActive: boolean;
   readonly runWorkspace: CodingWorkbenchRunWorkspaceBinding;
   readonly activeWorkspace: WorkbenchWorkspaceApi;
-  readonly mutationPending: boolean;
+  readonly wait: WorkspaceWait;
   readonly onSelectRepository: (root: string) => void;
   readonly onSelectBranch: (branch: string, repositoryRoot: string | null) => void;
   readonly onOpenGit: (target: CodingWorkbenchGitTarget) => void;
@@ -1106,7 +1115,7 @@ function WorkbenchContextControls(props: WorkbenchContextControlsProps): ReactNo
       root={repositoryRoot}
       branch={branch}
       locked={runIsActive}
-      busy={props.mutationPending || activeWorkspace.switching}
+      busy={props.wait || activeWorkspace.switching}
       onSelect={(root) => {
         props.requestSelection({ kind: "repository", root });
         props.onSelectRepository(root);
@@ -2699,24 +2708,32 @@ interface WorkbenchCatalogEvidenceState {
   readonly catalogDigest: string;
   readonly selectionDigest: string | undefined;
   readonly held: boolean;
+  /** The person's choice was listed no longer. */
+  readonly refused: boolean;
   readonly key: string;
 }
 
-// A person's choice the server cannot name any more has no digest, and is refused all the same.
-function isChosen(next: WorkbenchCatalogEvidenceState, human: boolean): boolean {
-  return next.selectionDigest !== undefined || human;
+// A held selection is usable again, or the choice that was gone is listed again. After a reload the
+// server could not name that one: there the selection the window takes by itself, no person's pick
+// and no default, is the choice.
+function isRestored(
+  previous: WorkbenchCatalogEvidenceState | undefined,
+  next: WorkbenchCatalogEvidenceState,
+  takenByItself: boolean,
+): boolean {
+  if (previous?.held === true) return previous.selectionDigest === next.selectionDigest;
+  if (previous?.refused !== true || next.selectionDigest === undefined) return false;
+  if (previous.selectionDigest === next.selectionDigest) return true;
+  return previous.selectionDigest === undefined && takenByItself;
 }
 
 function workbenchSelectionOutcome(
   previous: WorkbenchCatalogEvidenceState | undefined,
-  next: WorkbenchCatalogEvidenceState,
-  fresh: boolean,
-  human: boolean,
+  { next, fresh, human, pickedOrElected }: WorkbenchCatalogEvidenceSnapshot,
 ): "held" | "restored" | "fallback" | "refused" | undefined {
   if (next.held) return "held";
-  if (!fresh && isChosen(next, human)) return "refused";
-  if (previous?.held === true && previous.selectionDigest === next.selectionDigest)
-    return "restored";
+  if (next.refused) return "refused";
+  if (isRestored(previous, next, fresh && !pickedOrElected)) return "restored";
   if (previous !== undefined && previous.selectionDigest !== next.selectionDigest && !human)
     return "fallback";
   return undefined;
@@ -2726,17 +2743,25 @@ interface WorkbenchCatalogEvidenceSnapshot {
   readonly next: WorkbenchCatalogEvidenceState;
   readonly fresh: boolean;
   readonly human: boolean;
+  /** A model picked in this window, or a default it elected: neither is a choice coming back. */
+  readonly pickedOrElected: boolean;
   readonly evidence: Pick<
     ClientModelCatalogEvidence,
     "surface" | "source" | "configuredModelCount" | "usableModelCount"
   >;
 }
 
+interface WorkbenchCatalogSelectionFacts {
+  readonly human: boolean;
+  readonly elected: boolean;
+  /** A model picked in this window, unlike `human`, which a choice gone from the list also is. */
+  readonly picked: boolean;
+}
+
 function workbenchCatalogEvidenceSnapshot(
   selectedId: string | null,
   read: NonNullable<ChatSessionCatalog["modelCatalogRead"]>,
-  human: boolean,
-  elected: boolean,
+  { human, elected, picked }: WorkbenchCatalogSelectionFacts,
 ): WorkbenchCatalogEvidenceSnapshot {
   const selected = read.capabilities.find((model) => model.id === selectedId);
   const fresh = isUsableSelectedCodingModel(selected);
@@ -2746,15 +2771,19 @@ function workbenchCatalogEvidenceSnapshot(
   const held = selected !== undefined && !fresh && (!elected || isOfferedOrRenewing(selected));
   const usableModelCount = read.capabilities.filter(isUsableSelectedCodingModel).length;
   const catalogDigest = sha256Hex(JSON.stringify([read.capabilities, usableModelCount]));
+  // A person's choice the server cannot name any more has no digest, and is refused all the same.
+  const chosen = selectionDigest !== undefined || human;
   return {
     next: {
       catalogDigest,
       selectionDigest,
       held,
+      refused: !held && !fresh && chosen,
       key: JSON.stringify([selectionDigest, held, fresh, human]),
     },
     fresh,
     human,
+    pickedOrElected: picked || elected,
     evidence: {
       surface: "coding-workbench",
       source: read.source,
@@ -2764,12 +2793,21 @@ function workbenchCatalogEvidenceSnapshot(
   };
 }
 
+// A choice that came back is the person's own again, though no pick in this window.
+function selectionProvenance(
+  previous: WorkbenchCatalogEvidenceState | undefined,
+  outcome: string,
+  human: boolean,
+): "human" | "elected" {
+  return human || (outcome === "restored" && previous?.refused === true) ? "human" : "elected";
+}
+
 function reportWorkbenchCatalogDecision(
   previous: WorkbenchCatalogEvidenceState | undefined,
   snapshot: WorkbenchCatalogEvidenceSnapshot,
   correlationId: string,
 ): void {
-  const { next, fresh, human, evidence } = snapshot;
+  const { next, human, evidence } = snapshot;
   if (previous?.catalogDigest !== next.catalogDigest)
     reportModelCatalogStage(
       "gateway catalog adoption",
@@ -2779,14 +2817,14 @@ function reportWorkbenchCatalogDecision(
       },
       correlationId,
     );
-  const outcome = workbenchSelectionOutcome(previous, next, fresh, human);
+  const outcome = workbenchSelectionOutcome(previous, snapshot);
   if (previous?.key === next.key || outcome === undefined) return;
   reportModelCatalogStage(
     "model selection availability",
     {
       ...evidence,
       outcome,
-      selectionProvenance: human ? "human" : "elected",
+      selectionProvenance: selectionProvenance(previous, outcome, human),
       ...(next.selectionDigest === undefined ? {} : { selectionDigest: next.selectionDigest }),
     },
     correlationId,
@@ -2802,17 +2840,25 @@ function useWorkbenchCatalogEvidence(
   // never a fallback.
   const human = selection.human || selection.lostChoice !== undefined;
   const selectedId = state.selectedModelId ?? nameOf(selection.lostChoice) ?? null;
-  const { elected } = selection;
+  const { elected, human: picked } = selection;
   const previous = useRef<WorkbenchCatalogEvidenceState | undefined>(undefined);
   const deadline = nextToolProofDeadline(configuredCatalogModels(catalog));
   useEvidenceClock(deadline);
   useEffect(() => {
     const read = catalog?.modelCatalogRead;
     if (state.runtimePreference !== "managed-gateway" || read === undefined) return;
-    const snapshot = workbenchCatalogEvidenceSnapshot(selectedId, read, human, elected);
+    const snapshot = workbenchCatalogEvidenceSnapshot(selectedId, read, { human, elected, picked });
     reportWorkbenchCatalogDecision(previous.current, snapshot, read.correlationId);
     previous.current = snapshot.next;
-  }, [catalog?.modelCatalogRead, deadline, elected, human, selectedId, state.runtimePreference]);
+  }, [
+    catalog?.modelCatalogRead,
+    deadline,
+    elected,
+    human,
+    picked,
+    selectedId,
+    state.runtimePreference,
+  ]);
 }
 
 // Owner decision 2026-12-12: a further Workbench opens beside this one and never waits on this one's
@@ -4026,20 +4072,33 @@ function catalogRefreshOf(locationState: WorkbenchExecutionLocationState): Catal
   };
 }
 
-function locationMutationPending(
-  state: CodingWorkbenchRuntimeState,
-  locationState: WorkbenchExecutionLocationState,
-  bindPending = false,
-): boolean {
-  return state.mutation.status === "pending" || locationState.pending || bindPending;
-}
-
 function canStartAtLocation(
   state: CodingWorkbenchRuntimeState,
   locationState: WorkbenchExecutionLocationState,
   taskBranchMove: TaskBranchMove | null,
 ): boolean {
   return state.canStart && locationState.ready && !locationState.unbound && taskBranchMove === null;
+}
+
+/**
+ * What an undo cut off halfway holds back: a new request would work on half-written files and take
+ * the notice about them away.
+ */
+function undoHold(
+  revert: CodingWorkbenchRuntimeRevertState | null,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  const interrupted = revert?.interrupted;
+  return interrupted !== undefined && interruptedFilesOpen(interrupted)
+    ? t("codingWorkbench.composer.blocked.undoOpen")
+    : undefined;
+}
+
+function withoutRetry(
+  state: CodingWorkbenchRuntimeState,
+  held: boolean,
+): CodingWorkbenchRuntimeState {
+  return held ? { ...state, canRetry: false } : state;
 }
 
 /**
@@ -4296,8 +4355,10 @@ function renderWorkbenchRepositoryControls(
       runIsActive={runIsActive}
       runWorkspace={props.runWorkspace}
       activeWorkspace={props.activeWorkspace}
-      mutationPending={
-        history.draftHeld === true || locationMutationPending(state, locationState, bindPending)
+      wait={
+        history.draftHeld === true || state.mutation.status === "pending"
+          ? "changing"
+          : locationState.pending || bindPending
       }
       onSelectRepository={props.onSelectRepository}
       onSelectBranch={props.onSelectBranch}
@@ -4621,16 +4682,34 @@ function turnWroteFiles(git: ReturnType<typeof useCodingWorkbenchRevert>["git"])
 }
 
 function WorkbenchTurnUndo({
+  root,
   state,
   actions,
   revert,
   inCard,
 }: {
+  readonly root: string | null;
   readonly inCard: boolean;
   readonly state: CodingWorkbenchRuntimeState;
   readonly actions: WorkbenchColumnsProps["actions"];
   readonly revert: ReturnType<typeof useCodingWorkbenchRevert>;
 }): ReactNode {
+  const finishes = revert.revert?.interrupted !== undefined;
+  const onRevert: CodingWorkbenchRevertBarProps["onRevert"] = (action, includePaths) => {
+    const run = state.run.value;
+    if (run?.runId === undefined) return;
+    void actions
+      .revert(action, {
+        runId: run.runId,
+        revision: run.revision,
+        ...(finishes ? { finishes } : {}),
+        ...(includePaths === undefined ? {} : { includePaths }),
+      })
+      .finally(() => {
+        // It wrote files of an ended run, whose revision stands still: nothing else says so.
+        if (finishes) notifyGitRepositoryStateInvalidated(root ?? "");
+      });
+  };
   return (
     <CodingWorkbenchRevertBar
       revert={revert.revert}
@@ -4641,15 +4720,7 @@ function WorkbenchTurnUndo({
       busy={state.mutation.status === "pending" || revert.refreshing}
       applying={state.mutation.kind === "revert" && state.mutation.status === "pending"}
       sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
-      onRevert={(action, includePaths): void => {
-        const run = state.run.value;
-        if (run?.runId !== undefined)
-          void actions.revert(action, {
-            runId: run.runId,
-            revision: run.revision,
-            ...(includePaths === undefined ? {} : { includePaths }),
-          });
-      }}
+      onRevert={onRevert}
     />
   );
 }
@@ -4873,6 +4944,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     revision: state.run.value?.revision,
     changeSignal: changesSignal,
   });
+  const openUndo = undoHold(revert.revert, t);
   // ONE read of the run's changes serves the journey summary and the Changes list below, and it
   // refreshes when a status event, a diff summary or a settled workspace-changing tool says the
   // worktree may have moved (native edits emit no runtime event of their own, #3897), and when an undo or
@@ -4971,7 +5043,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       draftOwner={draftOwner}
       draftSettlement={draftSettlement}
       composerHandle={composerHandle}
-      canStart={canStartAtLocation(state, locationState, taskBranchMove)}
+      canStart={openUndo === undefined && canStartAtLocation(state, locationState, taskBranchMove)}
       startSelection={JSON.stringify([
         props.location,
         props.draftOwner,
@@ -5008,7 +5080,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
       startAwaitsAnswer={state.mutation.unprotectedReason !== undefined}
       startCancellable={pendingMutation === "start"}
-      startBlockedReason={startBlocker}
+      startBlockedReason={openUndo ?? startBlocker}
       onStartBlocked={(): void =>
         reportCodingWorkbenchInteraction({
           interaction: "start-blocked",
@@ -5135,7 +5207,13 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     revert: revert.revert !== null || turnGitLineShown(revert.git),
   });
   const undo = (
-    <WorkbenchTurnUndo state={state} actions={actions} revert={revert} inCard={showsTurnSummary} />
+    <WorkbenchTurnUndo
+      root={liveWorkspaceRoot}
+      state={state}
+      actions={actions}
+      revert={revert}
+      inCard={showsTurnSummary}
+    />
   );
   const scopedActions = [
     summaryTarget !== undefined,
@@ -5222,7 +5300,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                 />
                 <CodingShownRunNote
                   run={{
-                    state: taskBranchMove === null ? state : { ...state, canRetry: false },
+                    state: withoutRetry(state, taskBranchMove !== null || openUndo !== undefined),
                     taskIntent,
                     savedAnswer: savedAnswerOf(props.askHuman),
                     restartChoice: restartChoiceOf(props.askHuman),
@@ -6480,13 +6558,15 @@ function ApprovalReviewBody({
           label={t("codingWorkbench.approval.changes.files")}
           value={String(review.fileCount)}
         />
-        <ApprovalFact
-          label={t("codingWorkbench.approval.changes.lines")}
-          value={t("codingWorkbench.approval.changes.lineCounts", {
-            added: review.addedLines,
-            deleted: review.deletedLines,
-          })}
-        />
+        {review.countsUnavailable === true ? null : (
+          <ApprovalFact
+            label={t("codingWorkbench.approval.changes.lines")}
+            value={t("codingWorkbench.approval.changes.lineCounts", {
+              added: review.addedLines,
+              deleted: review.deletedLines,
+            })}
+          />
+        )}
       </dl>
       <ApprovalRequestedScope review={review} t={t} />
       <ApprovalChangedPaths review={review} t={t} />

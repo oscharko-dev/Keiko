@@ -131,8 +131,8 @@ it("recovers a check from an earlier kernel without expiring a live checkout by 
   }
 });
 
-function assertReader(reader: (() => void) | "busy"): asserts reader is () => void {
-  if (reader === "busy") throw new Error("Missing check reader");
+function assertReader(reader: (() => void) | "check-unconfirmed"): asserts reader is () => void {
+  if (reader === "check-unconfirmed") throw new Error("Missing check reader");
 }
 
 function storeForCheckout(db: DatabaseSync, root: string): boolean | undefined {

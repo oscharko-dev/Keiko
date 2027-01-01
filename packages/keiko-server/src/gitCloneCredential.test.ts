@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rootCertificates } from "node:tls";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { gitConnectorTransportSettings } from "@oscharko-dev/keiko-git";
 import type { UiHandlerDeps } from "./deps.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 
@@ -172,35 +171,41 @@ describe("governed transport for the connected clone", () => {
     } as unknown as UiHandlerDeps;
   }
 
+  const TARGET = "https://git.corp.example";
+
   it("returns nothing without a governed proxy or CA", () => {
-    expect(gitConnectorTransport(egressDeps(undefined, scratch()))).toBeUndefined();
-    expect(gitConnectorTransport(egressDeps({}, scratch()))).toBeUndefined();
+    expect(gitConnectorTransport(egressDeps(undefined, scratch()), TARGET)).toBeUndefined();
+    expect(gitConnectorTransport(egressDeps({}, scratch()), TARGET)).toBeUndefined();
   });
 
-  it("passes the governed proxy and bypass list through", () => {
+  // Git leaves exactly as Keiko's own requests to that host do. curl reads a rule list differently
+  // (no port, no `*.domain`, trailing dots ignored, `[*]` stripped to "every host"), so Git is told
+  // the outcome for its one target and never the rules.
+  it.each([
+    ["internal.test", TARGET, "proxy"],
+    ["corp.example", TARGET, "direct"],
+    ["*.corp.example", TARGET, "direct"],
+    [".CORP.example:0443", TARGET, "direct"],
+    [".corp.example:8443", TARGET, "proxy"],
+    ["corp.example:443", TARGET, "proxy"],
+    ["git.corp.example:443", `${TARGET}/github`, "direct"],
+    ["*", TARGET, "direct"],
+    ["*:443", TARGET, "proxy"],
+    ["[*]", TARGET, "proxy"],
+    ["*.corp.example.", TARGET, "proxy"],
+    ["[*.corp.example]:443", TARGET, "proxy"],
+    ["*.:443", "https://git.corp.example.", "proxy"],
+    ["10.0.0.0/8:443", "https://10.0.0.1", "direct"],
+    ["[.1]:443", "https://10.0.0.1", "proxy"],
+    ["[0:0:0:0:0:0:0:1]:8443", "https://[::1]:8443", "direct"],
+    ["fd00::/8", "https://[fd00::5]", "direct"],
+  ] as const)("with the rule %s Git reaches %s by the way: %s", (rule, target, way) => {
+    const httpsProxy = "http://proxy.corp.test:3128";
     const transport = gitConnectorTransport(
-      egressDeps(
-        { httpsProxy: "http://proxy.corp.test:3128", noProxy: ["internal.test"] },
-        scratch(),
-      ),
+      egressDeps({ httpsProxy, noProxy: [rule] }, scratch()),
+      target,
     );
-    expect(transport).toEqual({
-      httpsProxy: "http://proxy.corp.test:3128",
-      noProxy: ["internal.test"],
-    });
-  });
-
-  it("hands the target to the transport so a host:port bypass rule is kept only for it", () => {
-    const transport = gitConnectorTransport(
-      egressDeps(
-        { httpsProxy: "http://proxy.corp.test:3128", noProxy: ["corp.example:8443"] },
-        scratch(),
-      ),
-      "corr-target",
-      "https://github.corp.example",
-    );
-    expect(transport).toMatchObject({ target: "https://github.corp.example" });
-    expect(gitConnectorTransportSettings(transport)?.env).toEqual({});
+    expect(transport).toEqual(way === "direct" ? { direct: true } : { httpsProxy });
   });
 
   // #4659 review: the gateway sends an HTTPS target through the HTTP proxy when only that one is
@@ -208,6 +213,7 @@ describe("governed transport for the connected clone", () => {
   it("sends Git through the HTTP proxy when no HTTPS proxy is configured, as the gateway does", () => {
     const transport = gitConnectorTransport(
       egressDeps({ httpProxy: "http://proxy.corp.test:3128" }, scratch()),
+      TARGET,
     );
     expect(transport).toEqual({ httpsProxy: "http://proxy.corp.test:3128" });
     expect(
@@ -216,6 +222,7 @@ describe("governed transport for the connected clone", () => {
           { httpProxy: "http://plain.corp.test:3128", httpsProxy: "http://tls.corp.test:3129" },
           scratch(),
         ),
+        TARGET,
       ),
     ).toEqual({ httpsProxy: "http://tls.corp.test:3129" });
   });
@@ -225,7 +232,7 @@ describe("governed transport for the connected clone", () => {
     addedCa.pem = EXTRA_CERTIFICATE.trim();
     try {
       const state = scratch();
-      const transport = gitConnectorTransport(egressDeps({}, state));
+      const transport = gitConnectorTransport(egressDeps({}, state), TARGET);
       const written = transport?.caBundlePath;
       if (written === undefined) throw new Error("no CA file was written");
       expect(written.startsWith(state)).toBe(true);
@@ -240,8 +247,8 @@ describe("governed transport for the connected clone", () => {
     const bundle = join(scratch(), "corp.pem");
     writeFileSync(bundle, EXTRA_CERTIFICATE, "utf8");
     const deps = egressDeps({ caBundlePath: bundle }, state);
-    const first = gitConnectorTransport(deps);
-    const second = gitConnectorTransport(deps);
+    const first = gitConnectorTransport(deps, TARGET);
+    const second = gitConnectorTransport(deps, TARGET);
     const written = first?.caBundlePath;
     if (written === undefined) throw new Error("no CA file was written");
     expect(written).not.toBe(bundle);
@@ -264,7 +271,7 @@ describe("governed transport for the connected clone", () => {
       ...egressDeps({ caBundlePath: bundle }, state),
       diagnostics: { record: (record: ServerDiagnosticRecord): number => records.push(record) },
     };
-    expect(gitConnectorTransport(deps, "clone-correlation")).toEqual({ caBundlePath: "" });
+    expect(gitConnectorTransport(deps, TARGET, "clone-correlation")).toEqual({ caBundlePath: "" });
     expect(records).toEqual([
       expect.objectContaining({
         correlationId: "clone-correlation",
@@ -277,7 +284,10 @@ describe("governed transport for the connected clone", () => {
     expect(JSON.stringify(records)).not.toContain(bundle);
   });
 
-  it("gives the Pod clone runner the governed transport", () => {
+  it.each([
+    ["the proxy", "other.example", { httpsProxy: "http://proxy.corp.test:3128" }],
+    ["the direct way to a host it exempts", "github.com:443", { direct: true }],
+  ] as const)("gives the Pod clone runner %s", (_, rule, expected) => {
     inspection.inspect.mockReturnValue({
       kind: "bound",
       binding: {
@@ -288,7 +298,7 @@ describe("governed transport for the connected clone", () => {
     });
     keikoGit.cloneRunner.mockClear();
     const deps = {
-      egress: { httpsProxy: "http://proxy.corp.test:3128" },
+      egress: { httpsProxy: "http://proxy.corp.test:3128", noProxy: [rule] },
       env: { KEIKO_STATE_DIR: scratch() },
       githubConnections: {
         prepareFetchCredential: () => ({ configArgs: [], wrapSpawn: vi.fn() }),
@@ -298,9 +308,6 @@ describe("governed transport for the connected clone", () => {
     if (plan.kind !== "connection") throw new Error("expected a connection plan");
     plan.runner((runner) => runner);
     expect(keikoGit.cloneRunner).toHaveBeenCalledOnce();
-    expect(keikoGit.cloneRunner.mock.calls[0]?.[2]).toEqual({
-      httpsProxy: "http://proxy.corp.test:3128",
-      target: "https://github.com",
-    });
+    expect(keikoGit.cloneRunner.mock.calls[0]?.[2]).toEqual(expected);
   });
 });

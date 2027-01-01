@@ -5,6 +5,9 @@ import type { GatewayRequest, NormalizedResponse } from "@oscharko-dev/keiko-mod
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { runAgentCli } from "./run.js";
 import type { CliIo } from "./runner.js";
+// runAgentCli loads the server package on demand for the tasks that compact their context. Load it
+// with this file, so that one test's time limit does not also pay for that first load.
+import "@oscharko-dev/keiko-server";
 import {
   FIXTURE_API_KEY,
   PROVIDER_CREDENTIALS_KEY,

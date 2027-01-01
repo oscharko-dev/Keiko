@@ -19,6 +19,7 @@ import type {
 } from "../gitDelivery/runtimeGitService.js";
 import type {
   VerificationAttemptLease,
+  VerificationReserveRefusal,
   VerificationTicketOutcome,
   VerifiedCommitService,
 } from "../gitDelivery/verifiedCommitTypes.js";
@@ -2337,7 +2338,7 @@ type VerificationAttemptScope = VerificationCheckScope & {
 
 function reserveCheck(
   input: ProductionManagedWorktreeToolInput,
-): VerificationAttemptLease | "busy" | undefined {
+): VerificationAttemptLease | VerificationReserveRefusal | undefined {
   return input.verifiedCommitService?.reserveVerification?.(input.workspaceRoot);
 }
 
@@ -2376,7 +2377,7 @@ async function runVerificationAttempt(
   const revoked = (condition: VerificationLivenessRefusal): RefusedAttempt =>
     revokedAttempt(input, condition);
   const lease = reserveCheck(input);
-  if (lease === "busy") return verificationBusy(input);
+  if (typeof lease === "string") return verificationBusy(input);
   try {
     const begun = await beginCandidateVerification(input, lease);
     if (begun?.kind === "busy") return verificationBusy(input);
@@ -3525,7 +3526,7 @@ function nativeVerificationHooks(
           : undefined,
         input.windowsMappedShell,
       ),
-    commitProof: (): CodingToolNativeCommitProof | "busy" | undefined =>
+    commitProof: (): CodingToolNativeCommitProof | VerificationReserveRefusal | undefined =>
       nativeCommitProof(input, checkTargets),
   };
 }
@@ -3541,13 +3542,13 @@ function nativeVerificationHooks(
 function nativeCommitProof(
   input: ProductionManagedWorktreeToolInput,
   checkTargets: ProjectCheckTargets,
-): CodingToolNativeCommitProof | "busy" | undefined {
+): CodingToolNativeCommitProof | VerificationReserveRefusal | undefined {
   if (input.verifiedCommitService === undefined) return undefined;
   const editRevision = input.verificationRevision?.();
   // Taken before the ticket's Git read: the shell line does not wait for it.
   const admittedAtMs = checkOrderNowMs();
   const lease = input.verifiedCommitService.reserveVerification?.(input.workspaceRoot, "native");
-  if (lease === "busy") return "busy";
+  if (typeof lease === "string") return lease;
   const opened = openNativeCommitProof(input, lease);
   return {
     discard: (): void => {

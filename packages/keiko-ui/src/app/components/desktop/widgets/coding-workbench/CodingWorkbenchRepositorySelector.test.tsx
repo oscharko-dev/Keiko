@@ -165,17 +165,14 @@ it.each(["Choose coding repository", "Choose coding branch", "Work in"])(
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(list).toBeVisible();
     expect(document.activeElement).toBe(focused);
-    expect(option).toHaveAttribute("aria-disabled", "true");
     await user.click(option);
-    await user.keyboard("{Enter}");
-    expect(choose).not.toHaveBeenCalled();
-    await user.keyboard("{Escape}");
+    expect(choose).toHaveBeenCalledOnce();
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(trigger).toHaveFocus();
   },
 );
 
-it("holds an open branch menu while reloading the same repository", async () => {
+it("keeps an open branch menu usable while reloading the same repository", async () => {
   const user = userEvent.setup();
   const refresh = deferred<unknown>();
   const root = "/repos/plain-folder";
@@ -193,7 +190,7 @@ it("holds an open branch menu while reloading the same repository", async () => 
   act(() => notifyGitRepositoryStateInvalidated(root));
   expect(trigger).toHaveAttribute("aria-busy", "true");
   expect(screen.getByRole("listbox")).toBeVisible();
-  expect(screen.getByRole("option", { name: "dev" })).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("option", { name: "dev" })).not.toHaveAttribute("aria-disabled");
   expect(document.activeElement).toBe(focused);
 
   await act(async () => refresh.resolve(branchList(["main", "dev"])));
@@ -1049,7 +1046,7 @@ describe("the repository list while Keiko is still reading", () => {
     expect(screen.queryByText("Loading repositories…")).toBeNull();
   });
 
-  it("keeps the open list while the workspace is bound, and holds its rows", async () => {
+  it("keeps the open list while the workspace is bound, and takes a choice at once", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
     selectableRepositories.mockResolvedValue([project(ROOT), project("/repos/other")]);
@@ -1059,15 +1056,9 @@ describe("the repository list while Keiko is still reading", () => {
 
     view.rerender(selector({ placement: "composer", onSelect, busy: true }));
     const other = await screen.findByRole("option", { name: /other/u });
-    expect(screen.getByText("One moment…")).toBeVisible();
-    expect(other).toHaveAttribute("aria-disabled", "true");
     await user.click(other);
-    expect(onSelect).not.toHaveBeenCalled();
-    expect(screen.getByRole("listbox")).toBeVisible();
-
-    view.rerender(selector({ placement: "composer", onSelect }));
-    await user.click(screen.getByRole("option", { name: /other/u }));
-    expect(onSelect).toHaveBeenCalledWith("/repos/other");
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("/repos/other");
+    expect(screen.queryByRole("listbox")).toBeNull();
   });
 
   it("closes the open list when the field is locked, also after a wait", async () => {
@@ -1082,7 +1073,7 @@ describe("the repository list while Keiko is still reading", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
-  it("holds the rows against the keyboard and announces the wait in a region that was there", async () => {
+  it("takes a keyboard choice while the workspace is bound", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
     selectableRepositories.mockResolvedValue([project(ROOT), project("/repos/other")]);
@@ -1090,16 +1081,26 @@ describe("the repository list while Keiko is still reading", () => {
     const view = renderSelector({ placement: "composer", onSelect });
     await user.click(screen.getByRole("combobox", { name: "Choose coding repository" }));
     await screen.findByRole("option", { name: /other/u });
-    const region = screen
-      .getByRole("searchbox")
-      .closest(".ksel-menu")
-      ?.querySelector('[aria-live="polite"]');
-    expect(region).toBeEmptyDOMElement();
-
     view.rerender(selector({ placement: "composer", onSelect, busy: true }));
-    expect(region).toHaveTextContent("One moment…");
     await user.keyboard("other{Enter}");
-    expect(onSelect).not.toHaveBeenCalled();
-    expect(screen.getByRole("listbox")).toBeVisible();
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("/repos/other");
   });
+
+  it.each(["Choose coding repository", "Work in", "Choose coding branch"])(
+    "closes the open list of %s when a change such as a start is under way",
+    async (name) => {
+      const user = userEvent.setup();
+      selectableRepositories.mockResolvedValue([project(ROOT), project("/repos/other")]);
+      listBranches.mockResolvedValue(branchList(["main", "dev"]));
+      const view = renderSelector({ placement: "composer" });
+      const trigger = screen.getByRole("combobox", { name });
+      await waitFor(() => expect(trigger).toBeEnabled());
+      await user.click(trigger);
+      expect(screen.getByRole("listbox")).toBeVisible();
+      view.rerender(selector({ placement: "composer", busy: "changing" }));
+      expect(screen.queryByRole("listbox")).toBeNull();
+      await user.click(trigger);
+      expect(screen.queryByRole("listbox")).toBeNull();
+    },
+  );
 });

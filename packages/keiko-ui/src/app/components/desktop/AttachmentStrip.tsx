@@ -19,10 +19,12 @@ import {
   useState,
   type DragEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Icons } from "./Icons";
 import { ComposerNotice } from "./composer/ComposerShell";
 import composerParts from "./composer/composerParts.module.css";
+import { useComposerControl } from "./composer/ComposerBar";
 import { AttachedFiles } from "./files/FileCard";
 import type { ShownFile } from "./files/file-model";
 import { useFileText } from "./files/file-text";
@@ -40,9 +42,11 @@ import type {
   SentDocumentDisclosure,
 } from "./hooks/useChatSession";
 import type { ModelCapability } from "@/lib/types";
+import { COMPOSER_ICON_CLASS } from "./composer/composerClasses";
 
 // PascalCase alias so the JSX tag itself signals "component", not member access (S6770).
 const PlusIcon = Icons.plus;
+const FileIcon = Icons.file;
 
 // ─── Human-readable rejection messages (AC #2) ────────────────────────────────
 
@@ -231,19 +235,18 @@ interface AttachButtonProps {
   readonly onFiles: (files: readonly File[]) => void;
 }
 
-// The picker offers every file (owner decision 2026-11-29): a document reaches every model as its
-// text, and an image a model cannot see is refused with the reason when it is added.
-export function AttachButton({ model, onFiles }: AttachButtonProps): ReactNode {
-  const t = useTranslate();
+interface FilePicker {
+  readonly ref: RefObject<HTMLInputElement | null>;
+  readonly open: () => void;
+  readonly take: () => void;
+}
+
+function useFilePicker(supportsAny: boolean, onFiles: AttachButtonProps["onFiles"]): FilePicker {
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const supportsAny = model !== undefined;
-
   const handleClick = useCallback(() => {
     if (!supportsAny) return;
     fileInputRef.current?.click();
   }, [supportsAny]);
-
   const handleChange = useCallback(() => {
     const files = Array.from(fileInputRef.current?.files ?? []);
     if (files.length > 0) {
@@ -252,30 +255,55 @@ export function AttachButton({ model, onFiles }: AttachButtonProps): ReactNode {
       if (fileInputRef.current !== null) fileInputRef.current.value = "";
     }
   }, [onFiles]);
+  return { ref: fileInputRef, open: handleClick, take: handleChange };
+}
+
+// The picker offers every file (owner decision 2026-11-29): a document reaches every model as its
+// text, and an image a model cannot see is refused with the reason when it is added.
+export function AttachButton({ model, onFiles }: AttachButtonProps): ReactNode {
+  const t = useTranslate();
+  const supportsAny = model !== undefined;
+  const picker = useFilePicker(supportsAny, onFiles);
+  const { plus } = useComposerControl(
+    supportsAny
+      ? {
+          id: "attach",
+          width: 0,
+          always: true,
+          menu: {
+            label: t("attachment.attachFile"),
+            icon: <FileIcon size={16} />,
+            onSelect: picker.open,
+          },
+        }
+      : null,
+  );
 
   if (!supportsAny) return null;
 
   return (
     <>
-      {/* Hidden file input — triggered imperatively by the button */}
+      {/* Hidden file input — opened by the plus menu's entry, or by the button outside a row */}
       <input
-        ref={fileInputRef}
+        ref={picker.ref}
         type="file"
         multiple
         className="sr-only"
         tabIndex={-1}
         aria-hidden="true"
-        onChange={handleChange}
+        onChange={picker.take}
       />
-      <button
-        type="button"
-        className="cmp-icon cmp-tip-start"
-        aria-label={t("attachment.attachFile")}
-        data-tip={t("attachment.attachFile")}
-        onClick={handleClick}
-      >
-        <PlusIcon size={16} />
-      </button>
+      {plus === undefined ? (
+        <button
+          type="button"
+          className={`${COMPOSER_ICON_CLASS} cmp-tip-start`}
+          aria-label={t("attachment.attachFile")}
+          data-tip={t("attachment.attachFile")}
+          onClick={picker.open}
+        >
+          <PlusIcon size={16} />
+        </button>
+      ) : null}
     </>
   );
 }

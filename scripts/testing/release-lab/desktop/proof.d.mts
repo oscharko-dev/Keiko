@@ -2,7 +2,12 @@ import type { Buffer } from "node:buffer";
 
 export function failureCode(error: unknown): string;
 export function primaryCaseError(error: unknown): unknown;
-export function check(condition: unknown, code: string, options?: ErrorOptions): asserts condition;
+export function check(
+  condition: unknown,
+  code: string,
+  options?: ErrorOptions & { readonly facts?: Readonly<Record<string, string | number>> },
+): asserts condition;
+export function failureFacts(failure: unknown): string;
 export function mustReject(code: string, operation: () => unknown): Promise<void>;
 export function withCaseCleanup<T>(operation: Promise<T>, cleanup: () => unknown): Promise<T>;
 export function settleCaseCleanup(

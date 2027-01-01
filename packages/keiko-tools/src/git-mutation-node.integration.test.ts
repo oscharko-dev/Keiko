@@ -6,6 +6,7 @@
 // identity lane on purpose, against a DISPOSABLE HOME it creates itself — never the developer's.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { leaveAbandonedGitLock } from "@oscharko-dev/keiko-workspace/testing";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import {
   appendFileSync,
@@ -20,7 +21,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import type {
   GitDeliveryRepoPolicyPack,
   GitDeliveryApprovalRequirement,
@@ -41,8 +42,8 @@ import type {
   GitVerifiedCommitPrecondition,
 } from "./git-mutation-adapter.js";
 import {
-  readGitBlobTextsWithin,
-  readGitBlobTextWithin,
+  readGitBlobBytesWithin,
+  scrubGitBlobText,
   readGitIndexTreeDigest,
 } from "./git-worktree-snapshot-node.js";
 import type { GitWorktreeSnapshot } from "./git-mutation-preflight.js";
@@ -994,6 +995,32 @@ describe("node git mutation adapter — the bound commit leaves the repository a
       expect(readFileSync(lock, "utf8")).toBe("other");
     });
 
+    it("commits after a crash left Keiko's own locks, and says how many it released", async () => {
+      const repo = newRepo();
+      seedBase(repo);
+      writeFileSync(join(repo, "a.txt"), "changed\n", "utf8");
+      const released: number[] = [];
+      const ad = adapterFor(repo, true, {
+        onAbandonedLocksReleased: (count) => released.push(count),
+      });
+      const lock = join(repo, ".git", "index.lock");
+
+      // Each operation runs in its own lane: Git's own process, or Keiko's index transaction.
+      leaveAbandonedGitLock(lock);
+      expect((await ad.stage({ pathspecs: ["a.txt"] })).outcome).toBe("succeeded");
+      leaveAbandonedGitLock(lock);
+      expect((await ad.unstage({ pathspecs: ["a.txt"] })).outcome).toBe("succeeded");
+      gitIn(repo, ["add", "a.txt"]);
+      leaveAbandonedGitLock(lock);
+      leaveAbandonedGitLock(join(repo, ".git", "HEAD.lock"));
+      expect((await ad.commit({ message: "after the crash", allowEmpty: false })).outcome).toBe(
+        "succeeded",
+      );
+
+      expect(released).toEqual([1, 1, 2]);
+      expect(gitIn(repo, ["log", "-1", "--format=%s"]).trim()).toBe("after the crash");
+    });
+
     it("keeps commit state that changed after the final proof and reports it", async () => {
       const repo = newRepo();
       seedBase(repo);
@@ -1294,6 +1321,337 @@ describe("node git mutation adapter — successful local mutations", () => {
     expect(git(["diff", "--cached", "--name-only"]).trim()).toBe("");
   });
 
+  // One row of the Git window is one change. Git lists a staged rename as one row under its new
+  // name; taking back only that name left the old name's deletion staged, and the next commit
+  // deleted the file (#3012).
+  describe("a rename is unstaged as one change", () => {
+    const TEXT = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+    const staged = (): string => git(["diff", "--cached", "--no-renames", "--name-status"]).trim();
+    const commitAll = (files: Readonly<Record<string, string>>): void => {
+      for (const [path, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(root, path)), { recursive: true });
+        writeFileSync(join(root, path), text, "utf8");
+      }
+      git(["add", "-A"]);
+      git(["commit", "-qm", "base"]);
+    };
+
+    it.each<[string, () => void, readonly string[]]>([
+      ["a plain rename", (): void => void git(["mv", "old.txt", "new.txt"]), ["new.txt"]],
+      [
+        "a rename with staged and unstaged edits",
+        (): void => {
+          git(["mv", "old.txt", "new.txt"]);
+          appendFileSync(join(root, "new.txt"), "nine\n");
+          git(["add", "new.txt"]);
+          appendFileSync(join(root, "new.txt"), "ten\n");
+        },
+        ["new.txt"],
+      ],
+      [
+        "a rename into another folder with a space and an umlaut",
+        (): void => {
+          mkdirSync(join(root, "Übersicht neu"));
+          git(["mv", "old.txt", "Übersicht neu/alt.txt"]);
+        },
+        ["Übersicht neu/alt.txt"],
+      ],
+      [
+        "a rename whose new file is gone from the folder",
+        (): void => {
+          git(["mv", "old.txt", "new.txt"]);
+          rmSync(join(root, "new.txt"));
+        },
+        ["new.txt"],
+      ],
+      [
+        "several renames beside other changes",
+        (): void => {
+          git(["mv", "old.txt", "new.txt"]);
+          git(["mv", "second.txt", "moved.txt"]);
+          writeFileSync(join(root, "added.txt"), "added\n");
+          git(["add", "added.txt"]);
+          git(["rm", "-q", "third.txt"]);
+        },
+        ["new.txt", "moved.txt", "added.txt", "third.txt"],
+      ],
+    ])("takes %s back whole", async (_name, change, pathspecs) => {
+      commitAll({ "old.txt": TEXT, "second.txt": `second\n${TEXT}`, "third.txt": "third\n" });
+      change();
+      const tree = git(["rev-parse", "HEAD^{tree}"]);
+
+      const result = await adapter().unstage({ pathspecs });
+
+      expect(result).toMatchObject({ outcome: "succeeded" });
+      expect(staged()).toBe("");
+      expect(git(["write-tree"])).toBe(tree);
+    });
+
+    it("leaves every other staged change alone when one rename is taken back", async () => {
+      commitAll({ "old.txt": TEXT, "second.txt": `second\n${TEXT}`, "third.txt": "third\n" });
+      git(["mv", "old.txt", "new.txt"]);
+      git(["mv", "second.txt", "moved.txt"]);
+      git(["rm", "-q", "third.txt"]);
+
+      const result = await adapter().unstage({ pathspecs: ["new.txt"] });
+
+      expect(result).toMatchObject({ outcome: "succeeded", renameSourceCount: 1 });
+      expect(staged().split("\n")).toEqual(["A\tmoved.txt", "D\tsecond.txt", "D\tthird.txt"]);
+      expect(readFileSync(join(root, "new.txt"), "utf8")).toBe(TEXT);
+    });
+
+    // The source of a copy is no part of the copy: it keeps what the person staged on it.
+    it("keeps the staged edit of a copy's source", async () => {
+      git(["config", "status.renames", "copies"]);
+      commitAll({ "old.txt": TEXT });
+      writeFileSync(join(root, "copy.txt"), TEXT);
+      appendFileSync(join(root, "old.txt"), "nine\n");
+      git(["add", "-A"]);
+      expect(git(["status", "--porcelain"])).toContain("C  old.txt -> copy.txt");
+
+      const result = await adapter().unstage({ pathspecs: ["copy.txt"] });
+
+      expect(result).toMatchObject({ outcome: "succeeded" });
+      expect(result.renameSourceCount).toBeUndefined();
+      expect(staged()).toBe("M\told.txt");
+    });
+
+    // One deleted file with two new names: Git lists one as the rename and the other as its copy.
+    it.each([["first.txt"], ["other.txt"]])(
+      "never leaves a deletion without a row when %s of two new names is taken back first",
+      async (first) => {
+        commitAll({ "old.txt": TEXT });
+        git(["mv", "old.txt", "first.txt"]);
+        writeFileSync(join(root, "other.txt"), TEXT);
+        git(["add", "other.txt"]);
+
+        await adapter().unstage({ pathspecs: [first] });
+        await adapter().unstage({
+          pathspecs: [first === "first.txt" ? "other.txt" : "first.txt"],
+        });
+
+        expect(staged()).toBe("");
+      },
+    );
+
+    it("takes back a rename from outside the opened folder", async () => {
+      commitAll({ "old.txt": TEXT, "app/keep.txt": "keep\n" });
+      git(["mv", "old.txt", "app/new.txt"]);
+      const inApp = createNodeGitMutationAdapter({
+        workspace: workspaceInfo(join(root, "app")),
+        processEnv: { PATH: process.env.PATH ?? "" },
+      });
+
+      const result = await inApp.unstage({ pathspecs: ["new.txt"] });
+
+      expect(result).toMatchObject({ outcome: "succeeded", renameSourceCount: 1 });
+      expect(staged()).toBe("");
+    });
+
+    // macOS and Windows: both names are one file on disk, and only the index tells them apart.
+    it("takes back a rename that only changes upper and lower case", async () => {
+      commitAll({ "Readme.txt": TEXT });
+      git(["config", "core.ignorecase", "true"]);
+      git(["mv", "-f", "Readme.txt", "README.txt"]);
+      expect(staged().split("\n").sort()).toEqual(["A\tREADME.txt", "D\tReadme.txt"]);
+
+      const result = await adapter().unstage({ pathspecs: ["README.txt"] });
+
+      expect(result).toMatchObject({ outcome: "succeeded" });
+      expect(staged()).toBe("");
+      expect(git(["ls-files"]).trim()).toBe("Readme.txt");
+    });
+
+    // `status.renames=false` gives each side a row of its own, so each is its own choice.
+    it("leaves the deletion to its own row when Git is set to list no renames", async () => {
+      commitAll({ "old.txt": TEXT });
+      git(["config", "status.renames", "false"]);
+      git(["mv", "old.txt", "new.txt"]);
+
+      await adapter().unstage({ pathspecs: ["new.txt"] });
+
+      expect(staged()).toBe("D\told.txt");
+    });
+
+    // The window's list leaves the person's global settings out; the unstaging has to as well.
+    it.each(["status.renames", "diff.renames"])(
+      "takes a rename back whole although the global %s turns renames off",
+      async (key) => {
+        commitAll({ "old.txt": TEXT });
+        git(["mv", "old.txt", "new.txt"]);
+        const home = join(signingRoot, "renames-off");
+        mkdirSync(home);
+        execFileSync("git", ["config", "--file", join(home, ".gitconfig"), key, "false"]);
+        const personal = createNodeGitMutationAdapter({
+          workspace: info,
+          processEnv: { PATH: process.env.PATH ?? "", HOME: home, USERPROFILE: home },
+        });
+
+        const result = await personal.unstage({ pathspecs: ["new.txt"] });
+
+        expect(result).toMatchObject({ outcome: "succeeded", renameSourceCount: 1 });
+        expect(staged()).toBe("");
+      },
+    );
+
+    it("takes back a file that moved into a folder of its own name", async () => {
+      commitAll({ guide: TEXT, "other.txt": "other\n" });
+      rmSync(join(root, "guide"));
+      mkdirSync(join(root, "guide"));
+      writeFileSync(join(root, "guide", "start.txt"), TEXT);
+      writeFileSync(join(root, "other.txt"), "edited\n");
+      git(["add", "-A"]);
+
+      const result = await adapter().unstage({ pathspecs: ["guide/start.txt", "other.txt"] });
+
+      expect(result).toMatchObject({ outcome: "succeeded", renameSourceCount: 1 });
+      expect(staged()).toBe("");
+      expect(readFileSync(join(root, "guide", "start.txt"), "utf8")).toBe(TEXT);
+    });
+
+    it("changes nothing when the old name is now a folder with other staged files", async () => {
+      commitAll({ guide: TEXT });
+      git(["mv", "guide", "moved.txt"]);
+      mkdirSync(join(root, "guide"));
+      writeFileSync(join(root, "guide", "own.txt"), "own work\n");
+      git(["add", "-A"]);
+      const before = git(["ls-files", "--stage"]);
+
+      const one = await adapter().unstage({ pathspecs: ["moved.txt"] });
+
+      expect(one).toMatchObject({ outcome: "failed", errorCode: "precondition-failed" });
+      expect(git(["ls-files", "--stage"])).toBe(before);
+
+      const all = await adapter().unstage({ pathspecs: ["moved.txt", "guide/own.txt"] });
+
+      expect(all).toMatchObject({ outcome: "succeeded" });
+      expect(staged()).toBe("");
+    });
+
+    it.each([
+      [
+        "a file whose name reads like a credential",
+        `${["AK", "IA"].join("")}${"Q7".repeat(8)}.txt`,
+        [],
+      ],
+      ["a file only marked with git add -N", "own.txt", ["-N"]],
+    ])("keeps %s below the old name's folder", async (_label, name, flags) => {
+      commitAll({ guide: TEXT });
+      git(["mv", "guide", "moved.txt"]);
+      mkdirSync(join(root, "guide"));
+      writeFileSync(join(root, "guide", name), "own work\n");
+      git(["add", ...flags, "guide"]);
+      rmSync(join(root, "guide"), { recursive: true });
+      const before = git(["ls-files", "--stage"]);
+
+      const result = await adapter().unstage({ pathspecs: ["moved.txt"] });
+
+      expect(result).toMatchObject({ outcome: "failed", errorCode: "precondition-failed" });
+      expect(git(["ls-files", "--stage"])).toBe(before);
+    });
+
+    it.skipIf(process.platform !== "linux")(
+      "never writes the stand-in for a name that is not valid UTF-8",
+      async () => {
+        const name = Buffer.from([0x63, 0xe9]);
+        const file = Buffer.concat([Buffer.from(`${root}/`), name]);
+        commitAll({ "plain.txt": "plain\n" });
+        writeFileSync(file, TEXT);
+        git(["add", "-A"]);
+        git(["commit", "--quiet", "-m", "odd name"]);
+        writeFileSync(file, "edited\n");
+        git(["add", "-A"]);
+        const before = git(["ls-files", "--stage"]);
+
+        for (const pathspec of ["c\uFFFD", "."])
+          expect(await adapter().unstage({ pathspecs: [pathspec] })).toMatchObject({
+            outcome: "failed",
+          });
+
+        expect(git(["ls-files", "--stage"])).toBe(before);
+      },
+    );
+
+    it("still unstages other files beside one whose name reads like a credential", async () => {
+      const secret = `${["gh", "p_"].join("")}${"a1B2".repeat(9)}`;
+      commitAll({ [secret]: TEXT, "plain.txt": "plain\n" });
+      writeFileSync(join(root, "plain.txt"), "edited\n");
+      git(["mv", secret, `${secret}.txt`]);
+      git(["add", "plain.txt"]);
+      const before = git(["ls-files", "--stage", "--", secret, `${secret}.txt`]);
+
+      expect(await adapter().unstage({ pathspecs: ["plain.txt"] })).toMatchObject({
+        outcome: "succeeded",
+      });
+      // Which change the withheld name belongs to is unknown, so its half is never taken back alone.
+      expect(await adapter().unstage({ pathspecs: [`${secret}.txt`] })).toMatchObject({
+        outcome: "failed",
+        errorCode: "precondition-failed",
+      });
+      expect(git(["ls-files", "--stage", "--", secret, `${secret}.txt`])).toBe(before);
+    });
+
+    it("takes back more files than one Git process is given", async () => {
+      const names = Array.from({ length: 700 }, (_, index) => `folder/file-${String(index)}.txt`);
+      commitAll(Object.fromEntries(names.map((name) => [name, `${name}\n${TEXT}`])));
+      git(["mv", "folder", "moved"]);
+
+      const result = await adapter().unstage({
+        pathspecs: names.map((name) => name.replace("folder/", "moved/")),
+      });
+
+      expect(result).toMatchObject({ outcome: "succeeded", renameSourceCount: 700 });
+      expect(staged()).toBe("");
+    });
+
+    it("counts no rename while another Git process holds the index", async () => {
+      commitAll({ "old.txt": TEXT });
+      git(["mv", "old.txt", "new.txt"]);
+      const before = git(["ls-files", "--stage"]);
+      writeFileSync(join(root, ".git", "index.lock"), "");
+
+      const result = await adapter().unstage({ pathspecs: ["new.txt"] });
+
+      expect(result).toMatchObject({ outcome: "failed", errorCode: "conflict" });
+      expect(result).not.toHaveProperty("renameSourceCount");
+      expect(git(["ls-files", "--stage"])).toBe(before);
+    });
+
+    it("refuses a file that has nothing staged", async () => {
+      commitAll({ "old.txt": TEXT });
+      const result = await adapter().unstage({ pathspecs: ["old.txt"] });
+      expect(result).toMatchObject({ outcome: "failed", errorCode: "precondition-failed" });
+    });
+
+    it("changes nothing when the list of renames cannot be read", async () => {
+      commitAll({ "old.txt": TEXT });
+      git(["mv", "old.txt", "new.txt"]);
+      const before = git(["ls-files", "--stage"]);
+      const blind = createNodeGitMutationAdapter({
+        workspace: info,
+        processEnv: { PATH: process.env.PATH ?? "" },
+        spawn: (command, args, options) =>
+          nodeSpawnFn(command, args.includes("status") ? ["not-a-command"] : args, options),
+      });
+
+      const result = await blind.unstage({ pathspecs: ["new.txt"] });
+
+      expect(result).toMatchObject({ outcome: "failed", errorCode: "internal-error" });
+      expect(git(["ls-files", "--stage"])).toBe(before);
+    });
+  });
+
+  it("unstages a file before the first commit", async () => {
+    writeFileSync(join(root, "a.txt"), "hello\n", "utf8");
+    git(["add", "a.txt"]);
+
+    const result = await adapter().unstage({ pathspecs: ["a.txt"] });
+
+    expect(result).toMatchObject({ outcome: "succeeded" });
+    expect(git(["ls-files"]).trim()).toBe("");
+    expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("hello\n");
+  });
+
   it("treats pathspec-magic-looking filenames as literal files (#1575)", async (context) => {
     if (process.platform === "win32") {
       context.skip(
@@ -1340,6 +1698,25 @@ describe("node git mutation adapter — verified unstage", () => {
       base: { kind: "born", sha: headSha },
     };
   }
+
+  it("never takes the staged files below a reviewed name along", async () => {
+    const reviewed = await reviewedState();
+    git(["mv", "a.txt", "moved.txt"]);
+    mkdirSync(join(root, "a.txt"));
+    writeFileSync(join(root, "a.txt", "own.txt"), "own work\n");
+    git(["add", "-A"]);
+    const before = git(["ls-files", "--stage"]);
+    const stagedTreeDigest = await readGitIndexTreeDigest({
+      workspace: info,
+      processEnv: { PATH: process.env.PATH ?? "" },
+    });
+    const verified = { ...reviewed, stagedTreeDigest };
+
+    const refused = await adapter().unstage({ pathspecs: ["a.txt", "moved.txt"], verified });
+
+    expect(refused).toMatchObject({ outcome: "failed", errorCode: "precondition-failed" });
+    expect(git(["ls-files", "--stage"])).toBe(before);
+  });
 
   const DRIFTS: Readonly<Record<string, () => void>> = {
     index: () => {
@@ -1684,7 +2061,7 @@ describe("node git mutation adapter — one promisor verdict per operation", () 
   });
 });
 
-describe("many blob texts in a few processes", () => {
+describe("many blobs in a few processes", () => {
   function blob(bytes: Uint8Array): string {
     return execFileSync("git", ["hash-object", "-w", "--stdin"], {
       cwd: root,
@@ -1693,18 +2070,20 @@ describe("many blob texts in a few processes", () => {
     }).trim();
   }
 
-  it("reads exactly what one blob read answers, whatever the bytes are", async () => {
-    const ids = [
-      blob(new TextEncoder().encode("plain\nlines\n")),
-      blob(new TextEncoder().encode("ünïcödé ✓ 😀\n")),
-      blob(Uint8Array.from([0x61, 0xff, 0xfe, 0x62, 0x0a])),
-      blob(Uint8Array.from([0x61, 0x00, 0x62])),
-      blob(new Uint8Array(0)),
-      blob(new TextEncoder().encode("x".repeat(5000))),
+  it("reads the exact bytes of every blob, whatever they are", async () => {
+    const contents = [
+      new TextEncoder().encode("plain\nlines\n"),
+      new TextEncoder().encode("ünïcödé ✓ 😀\n"),
+      Uint8Array.from([0x61, 0xff, 0xfe, 0x62, 0x0a]),
+      Uint8Array.from([0x61, 0x00, 0x62]),
+      new Uint8Array(0),
+      new TextEncoder().encode(`const password = "hunter2hunter2";\n`),
+      new TextEncoder().encode("x".repeat(5000)),
     ];
-    let processes = 0;
+    const ids = contents.map(blob);
+    let batches = 0;
     const spawn: SpawnFn = (command, args, options) => {
-      processes += 1;
+      if (args.includes("--batch")) batches += 1;
       return nodeSpawnFn(command, args, options);
     };
     const deps = {
@@ -1713,14 +2092,16 @@ describe("many blob texts in a few processes", () => {
       spawn,
       readSession: createGitReadSession(),
     };
-    const many = await readGitBlobTextsWithin(deps, ids, 4096);
-    const batched = processes;
-    for (const id of ids)
-      expect(many.get(id), id).toEqual(await readGitBlobTextWithin(deps, id, 4096));
-    expect(many.get(ids[5] ?? "")).toBeUndefined();
-    // The promisor probe, the sizes, the batches halved around the one byte sequence a UTF-8
-    // decoder cannot carry through, and that blob by itself.
-    expect(batched).toBeLessThanOrEqual(10);
+    const many = await readGitBlobBytesWithin(deps, ids, 4096);
+    for (const [at, id] of ids.entries()) {
+      const bytes = contents[at] ?? new Uint8Array(0);
+      const read = many.get(id);
+      expect(read === undefined ? undefined : [...read], id).toEqual(
+        bytes.length > 4096 ? undefined : [...bytes],
+      );
+    }
+    // One batch, however many blobs are not UTF-8.
+    expect(batches).toBe(1);
   });
 
   it("starts the same number of processes for three blobs as for three hundred", async () => {
@@ -1736,16 +2117,16 @@ describe("many blob texts in a few processes", () => {
       return nodeSpawnFn(command, args, options);
     };
     const deps = { workspace: info, processEnv: { PATH: process.env.PATH ?? "" }, spawn };
-    await readGitBlobTextsWithin(deps, few, 4096);
+    await readGitBlobBytesWithin(deps, few, 4096);
     const forFew = processes;
     processes = 0;
-    await readGitBlobTextsWithin(deps, many, 4096);
+    await readGitBlobBytesWithin(deps, many, 4096);
     expect(processes).toBe(forFew);
   });
 
   it("refuses a blob that does not exist as an unreadable read", async () => {
     await expect(
-      readGitBlobTextsWithin(
+      readGitBlobBytesWithin(
         { workspace: info, processEnv: { PATH: process.env.PATH ?? "" } },
         ["a".repeat(40)],
         4096,
@@ -2329,73 +2710,35 @@ describe("node git mutation adapter — signing scopes and branch protection", (
   });
 });
 
-// A blob a UTF-8 decoder cannot carry through (a binary file) cannot be told from its batch answer,
-// so the batch is halved around it. That isolation is paid from a budget: a selection of nothing but
-// binaries must cost no more than the one-by-one read always did.
-describe("blob texts of binary selections", () => {
-  function counting(): {
-    readonly deps: Parameters<typeof readGitBlobTextsWithin>[0];
-    readonly argvs: string[][];
-  } {
+describe("the batches of a large blob selection", () => {
+  it("asks for the sizes of many blobs in runs the stdin bound carries", async () => {
+    const ids = Array.from({ length: 450 }, (_, at) =>
+      execFileSync("git", ["hash-object", "-w", "--stdin"], {
+        cwd: root,
+        input: `text ${String(at)}\n`,
+        encoding: "utf8",
+      }).trim(),
+    );
     const argvs: string[][] = [];
     const spawn: SpawnFn = (command, args, options) => {
       argvs.push([...args]);
       return nodeSpawnFn(command, args, options);
     };
-    return {
-      deps: {
-        workspace: info,
-        processEnv: { PATH: process.env.PATH ?? "" },
-        spawn,
-        readSession: createGitReadSession(),
-      },
-      argvs,
-    };
-  }
-
-  function binary(seed: number): string {
-    return execFileSync("git", ["hash-object", "-w", "--stdin"], {
-      cwd: root,
-      input: Uint8Array.from([0x89, 0x50, 0xff, 0xfe, seed % 256, Math.floor(seed / 256)]),
-      encoding: "utf8",
-    }).trim();
-  }
-
-  function text(seed: number): string {
-    return execFileSync("git", ["hash-object", "-w", "--stdin"], {
-      cwd: root,
-      input: `text ${String(seed)}\n`,
-      encoding: "utf8",
-    }).trim();
-  }
-
-  it.each([1, 2, 3, 20])(
-    "never costs more for %i binary blobs than reading them one by one",
-    async (count) => {
-      const ids = Array.from({ length: count }, (_, at) => binary(at));
-      const old = counting();
-      for (const id of ids) await readGitBlobTextWithin(old.deps, id, 4096);
-      const oldProcesses = old.argvs.length;
-      const batched = counting();
-      const texts = await readGitBlobTextsWithin(batched.deps, ids, 4096);
-      expect(batched.argvs.length).toBeLessThanOrEqual(oldProcesses);
-      for (const id of ids)
-        expect(texts.get(id), id).toBe(await readGitBlobTextWithin(old.deps, id, 4096));
-    },
-  );
-
-  it("isolates a few binary blobs among many texts without a process per blob", async () => {
-    const ids = Array.from({ length: 60 }, (_, at) => (at % 20 === 7 ? binary(at) : text(at)));
-    const { deps, argvs } = counting();
-    const texts = await readGitBlobTextsWithin(deps, ids, 4096);
-    expect(texts.size).toBe(60);
-    expect(argvs.length).toBeLessThan(60);
-  });
-
-  it("asks for the sizes of many blobs in runs the stdin bound carries", async () => {
-    const ids = Array.from({ length: 450 }, (_, at) => text(at));
-    const { deps, argvs } = counting();
-    await readGitBlobTextsWithin(deps, ids, 4096);
+    const deps = { workspace: info, processEnv: { PATH: process.env.PATH ?? "" }, spawn };
+    const blobs = await readGitBlobBytesWithin(deps, ids, 4096);
+    expect(blobs.size).toBe(450);
     expect(argvs.filter((argv) => argv.includes("--batch-check"))).toHaveLength(2);
+  });
+});
+
+describe("the text of a blob that is shown", () => {
+  it("masks credentials and environment values and keeps every line in place", () => {
+    const text =
+      'class A {\n  String password = """\n  x\n  """;\n  int a;\n}\nordinary-host-value\n' +
+      "-----BEGIN PRIVATE KEY-----\nkey-line-one\nkey-line-two\r\nkey-line-three\n";
+    const shown = scrubGitBlobText(text, { HOST_CONTEXT: "ordinary-host-value" });
+    expect(shown).not.toContain("ordinary-host-value");
+    expect(shown).not.toContain("key-line");
+    expect(shown.split("\n")).toHaveLength(text.split("\n").length);
   });
 });

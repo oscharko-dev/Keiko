@@ -76,7 +76,7 @@ describe("CodingWorkbenchMcpServers (#3903 AC3)", () => {
   it("names an unreadable channel with a retry and keeps an empty run silent", async () => {
     const state = mcp({ status: "unavailable", servers: [] });
     render(<McpServersView mcp={state} />);
-    expect(screen.getByRole("note")).toHaveTextContent("The MCP servers could not be read.");
+    expect(screen.getByRole("status")).toHaveTextContent("The MCP servers could not be read.");
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(state.retry).toHaveBeenCalledOnce();
     const { container } = render(<McpServersView mcp={mcp({ servers: [] })} />);

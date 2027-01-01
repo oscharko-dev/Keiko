@@ -255,6 +255,31 @@ async function checkTouchTargets(page: Page): Promise<void> {
   assert.equal(await playback.getAttribute("data-state"), "playing");
 }
 
+async function kept(name: string, evidence: Promise<unknown>): Promise<void> {
+  await evidence.catch((error: unknown) => {
+    process.stderr.write(`evidence not kept: ${name}: ${String(error)}\n`);
+  });
+}
+
+/**
+ * Runs the check and, when it fails, leaves a trace and a picture of the page in `test-results/`,
+ * which the workflow keeps. A failure that only a busy runner shows can then be read afterwards.
+ */
+async function withEvidence(page: Page, name: string, check: () => Promise<void>): Promise<void> {
+  const { tracing } = page.context();
+  await tracing.start({ screenshots: true, snapshots: true });
+  try {
+    await check();
+  } catch (error) {
+    const path = join("test-results", "site", name);
+    // A page too broken for its own picture still fails with the check's error, not with that one.
+    await kept(name, page.screenshot({ path: `${path}.png` }));
+    await kept(name, tracing.stop({ path: `${path}.zip` }));
+    throw error;
+  }
+  await tracing.stop();
+}
+
 await test("the publication keeps navigation and actions reachable at narrow widths", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "keiko-responsive-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -270,7 +295,9 @@ await test("the publication keeps navigation and actions reachable at narrow wid
     });
     page.setDefaultTimeout(5000);
     await visit(page, directory, "index");
-    await t.test(colorScheme + " product disclosure", () => checkDisclosure(page));
+    await t.test(colorScheme + " product disclosure", () =>
+      withEvidence(page, `disclosure-${colorScheme}`, () => checkDisclosure(page)),
+    );
     await t.test(colorScheme + " demo controls", () => checkTouchTargets(page));
     await t.test(colorScheme + " primary actions", () => checkPrimaryActions(page));
     await t.test(colorScheme + " publication layout", () => checkPublication(page, directory));

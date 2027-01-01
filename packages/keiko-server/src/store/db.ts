@@ -3,6 +3,7 @@ import { assertQuickCheckOk } from "@oscharko-dev/keiko-security/data-upgrade-no
 import { ASK_HUMAN_PRODUCT_ENABLED } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import { createUiAskHumanStore } from "../ask-human/store.js";
 import { chatToolTranscriptSize, updateChatToolTranscript } from "./chatToolTranscript.js";
+import { resumeChatTextScrub, eraseChats } from "./chatErasure.js";
 import { readTurnImages, recordTurnImages, type ChatTurnImage } from "./chatTurnImages.js";
 import { readContinuityCheckpoint, writeContinuityCheckpoint } from "./chatContinuity.js";
 import { createChatToolMutationStore } from "./chatToolMutations.js";
@@ -35,7 +36,7 @@ import {
   detachWorkspaceSelectionsForRepository,
   publishWorkspacePointerChanges,
 } from "../task-workspace/active-store.js";
-import { existsSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { statSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -54,7 +55,7 @@ import {
 // dependency direction — there is no boundary here to protect, and a third near-duplicate
 // interface in the same package would be pure duplication (AGENTS.md §5).
 import type { ServerLogEvent, ServerLogSink } from "../observability/index.js";
-import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
+import { putDatabaseAside } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 // Shared fs-hardening owner [GEN-MAINT-COUPLING-005]: the single 0o700/0o600 hardening pair.
 import {
   assertSqliteStatePath,
@@ -177,6 +178,7 @@ import {
 } from "./github-issue-reader-authorization.js";
 import { deriveRepositoryId } from "../task-workspace/naming.js";
 import { invalidRequest, projectInMultiRootWorkspace, UiStoreError } from "./errors.js";
+import { createChatTurnSettlements } from "./chatTurnSettlement.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { logTaskWorkspaceRootIdentityReleased } from "../deps-activity.js";
 
@@ -209,6 +211,28 @@ const STORE_OPENED_OPERATION = defineActivityLogOperation({
   analyzerProjection: "capability",
   failureClasses: ["ui-store-open"],
   proofIds: ["store.opened.identity"],
+  releaseImpact: "patch",
+});
+
+// A damaged database is put aside and a new, empty one takes its place. The person reads it in the
+// app (damaged-data.ts); this line lets a report say when it happened and why.
+const STORE_QUARANTINED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "store.quarantined",
+  category: "diagnostic",
+  owner: "keiko-server",
+  emitter: "store.db.emitUiStoreQuarantined",
+  fields: {
+    store: { type: "string", dataClass: "closed-enum", required: true, values: ["ui"] },
+    sidecars: { type: "integer", dataClass: "count", required: true },
+    reopened: { type: "boolean", dataClass: "closed-enum", required: true },
+  },
+  causal: "none",
+  lifecycle: "failure",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["ui-store-corruption"],
+  proofIds: ["store.quarantined.recovery"],
   releaseImpact: "patch",
 });
 
@@ -569,12 +593,20 @@ function deleteProjectAssociations(
   }
 }
 
+function projectChatIds(db: DatabaseSync, projectPath: string): readonly string[] {
+  return db
+    .prepare("SELECT id FROM chats WHERE project_path = ?")
+    .all(projectPath)
+    .map((row) => String(row.id));
+}
+
 function deleteProjectRecord(
   db: DatabaseSync,
   options: ResolvedFactoryOptions,
   path: string,
   beforeDelete?: () => (() => void) | undefined,
   cleanup?: ProjectRemovalCleanup,
+  correlationId?: string,
 ): void {
   const normalized = validateProjectPath(path, { mustExist: false });
   const rootCount = workspaceManifestRootCountForProject(db, normalized);
@@ -582,17 +614,18 @@ function deleteProjectRecord(
     throw projectInMultiRootWorkspace();
   }
   const afterDelete = beforeDelete?.();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    deleteSingletonWorkspaceManifestForProject(db, normalized);
-    sqlDeleteProject(db, normalized);
-    deleteOrphanedTaskDrafts(db);
-    deleteProjectAssociations(db, options, cleanup);
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  // The project takes its chats and Coding tasks with it.
+  eraseChats(
+    db,
+    projectChatIds(db, normalized),
+    () => {
+      deleteSingletonWorkspaceManifestForProject(db, normalized);
+      sqlDeleteProject(db, normalized);
+      deleteOrphanedTaskDrafts(db);
+      deleteProjectAssociations(db, options, cleanup);
+    },
+    correlationId,
+  );
   if (cleanup?.ownsTaskWorkspaceRepositoryRoot !== undefined) publishWorkspacePointerChanges(db);
   afterDelete?.();
 }
@@ -864,7 +897,7 @@ function failChatTurnRecord(
   chatId: string,
   clientTurnId: string,
   terminalState: "failed" | "cancelled",
-): string {
+): void {
   validateClientTurnId(clientTurnId);
   const storedTurnId = storedClientTurnId(chatId, clientTurnId);
   withImmediateTransaction(db, () => {
@@ -883,7 +916,6 @@ function failChatTurnRecord(
     ).run(chatId, chatId, storedTurnId);
     restoreDisplacedChatDraft(db, chatId);
   });
-  return storedTurnId;
 }
 
 function interruptionOwnsUser(
@@ -903,6 +935,7 @@ function retainInterruptedChatAnswerRecord(
   options: ResolvedFactoryOptions,
   staged: StagedTurnAssistants,
   answer: InterruptedChatAnswer,
+  endedAt: number,
 ): ChatMessage | undefined {
   const { chatId, userMessageId, clientTurnId, state, content } = answer;
   if (content === "") return undefined;
@@ -926,7 +959,7 @@ function retainInterruptedChatAnswerRecord(
         chatId,
         role: "assistant",
         content,
-        timestamp: options.now(),
+        timestamp: endedAt,
         runId: undefined,
         workflowId: undefined,
         workflowStatus: undefined,
@@ -1022,6 +1055,11 @@ function messageBatchWriter(
 // eslint-disable-next-line max-lines-per-function
 function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore {
   const stagedTurnAssistants: StagedTurnAssistants = new Map();
+  const settlements = createChatTurnSettlements(db);
+  const endTurn = (chatId: string, clientTurnId: string, state: "failed" | "cancelled"): void => {
+    failChatTurnRecord(db, chatId, clientTurnId, state);
+    dropStagedChatTurn(stagedTurnAssistants, storedClientTurnId(chatId, clientTurnId));
+  };
   const store: UiStore = {
     ...(ASK_HUMAN_PRODUCT_ENABLED ? { askHuman: createUiAskHumanStore(db) } : {}),
     patchCleanup: createPatchCleanupStore(db),
@@ -1042,8 +1080,10 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       path: string,
       beforeDelete?: () => (() => void) | undefined,
       cleanup?: ProjectRemovalCleanup,
+      correlationId?: string,
     ): void => {
-      deleteProjectRecord(db, options, path, beforeDelete, cleanup);
+      deleteProjectRecord(db, options, path, beforeDelete, cleanup, correlationId);
+      settlements.forgetMissing((chatId) => sqlFindChatById(db, chatId) !== undefined);
     },
     listChats: (projectPath: string, limit?: number, ...extra: unknown[]) => {
       if (extra.length > 0) throw invalidRequest("Use listChatHistory for pagination.");
@@ -1064,7 +1104,11 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       assertChatProjectAvailable(db, canonical.projectPath);
       return replayChatCreationIntent(db, canonical);
     },
-    readChatDraft: (id) => readChatDraft(db, id),
+    readChatDraft: (id) => {
+      // A failed question gives its text back to the draft, so its ending comes first.
+      settlements.recover(id);
+      return readChatDraft(db, id);
+    },
     updateChatDraft: (id, update) => updateChatDraft(db, id, update),
     readGitCommitDraft: (owner) => readGitCommitDraft(db, owner),
     updateGitCommitDraft: (owner, update) => updateGitCommitDraft(db, owner, update),
@@ -1095,16 +1139,24 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       id: string,
       mutate: (current: readonly ChatGitChangeScope[]) => readonly ChatGitChangeScope[],
     ): Chat => sqlMutateGitChangeScopes(db, id, mutate, options.now()),
-    deleteChat: (id: string): void => {
-      sqlDeleteChat(db, id);
+    deleteChat: (id: string, correlationId?: string): void => {
+      sqlDeleteChat(db, id, correlationId);
+      settlements.forgetMissing((chatId) => sqlFindChatById(db, chatId) !== undefined);
     },
-    listMessages: (chatId: string, limit?: number): readonly ChatMessage[] =>
-      limit === undefined ? sqlListMessages(db, chatId) : sqlListMessagesLimited(db, chatId, limit),
+    listMessages: (chatId: string, limit?: number): readonly ChatMessage[] => {
+      settlements.recover(chatId);
+      return limit === undefined
+        ? sqlListMessages(db, chatId)
+        : sqlListMessagesLimited(db, chatId, limit);
+    },
     listMessagePage: (
       chatId: string,
       limit: number,
       beforeId?: string,
-    ): ChatMessagePage | undefined => sqlListMessagePage(db, chatId, limit, beforeId),
+    ): ChatMessagePage | undefined => {
+      settlements.recover(chatId);
+      return sqlListMessagePage(db, chatId, limit, beforeId);
+    },
     listCutQuestions: (chatId: string, beforeId: string): readonly CutQuestion[] =>
       sqlListCutQuestions(db, chatId, beforeId),
     listMessagesPrefix: (chatId: string, limit: number): readonly ChatMessage[] =>
@@ -1158,20 +1210,38 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       chatId: string,
       clientTurnId: string,
       userContent: string,
-    ): ChatTurnInspection => inspectChatTurnRecord(db, chatId, clientTurnId, userContent),
+    ): ChatTurnInspection => {
+      settlements.recoverBeforeSend(chatId);
+      return inspectChatTurnRecord(db, chatId, clientTurnId, userContent);
+    },
     admitChatTurn: (
       clientTurnId: string,
       userMessage: NewChatMessage,
       admissionOptions?: Parameters<UiStore["admitChatTurn"]>[2],
-    ): ChatTurnAdmission =>
-      admitChatTurnRecord(db, options, clientTurnId, userMessage, admissionOptions),
+    ): ChatTurnAdmission => {
+      settlements.recoverBeforeSend(userMessage.chatId);
+      const admission = admitChatTurnRecord(
+        db,
+        options,
+        clientTurnId,
+        userMessage,
+        admissionOptions,
+      );
+      if (admission.kind === "admitted") {
+        settlements.began(
+          storedClientTurnId(userMessage.chatId, clientTurnId),
+          admissionOptions?.correlationId,
+        );
+      }
+      return admission;
+    },
     completeChatTurn: (
       chatId: string,
       clientTurnId: string,
       userContent: string,
       assistantMessageId: string,
-    ): ChatTurnCompletion =>
-      completeChatTurnRecord(
+    ): ChatTurnCompletion => {
+      const completion = completeChatTurnRecord(
         db,
         options,
         stagedTurnAssistants,
@@ -1179,12 +1249,38 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
         clientTurnId,
         userContent,
         assistantMessageId,
-      ),
-    retainInterruptedChatAnswer: (answer): ChatMessage | undefined =>
-      retainInterruptedChatAnswerRecord(db, options, stagedTurnAssistants, answer),
-    failChatTurn: (chatId: string, clientTurnId: string, terminalState = "failed"): void => {
-      const storedTurnId = failChatTurnRecord(db, chatId, clientTurnId, terminalState);
-      dropStagedChatTurn(stagedTurnAssistants, storedTurnId);
+      );
+      if (completion.kind === "completed") {
+        settlements.completed(storedClientTurnId(chatId, clientTurnId));
+      }
+      return completion;
+    },
+    retainInterruptedChatAnswer: (answer): ChatMessage | undefined => {
+      const { chatId, clientTurnId, state } = answer;
+      const endedAt = options.now();
+      const write = (): ChatMessage | undefined =>
+        retainInterruptedChatAnswerRecord(db, options, stagedTurnAssistants, answer, endedAt);
+      // Only a turn with an id is stored as running, so only that one can stay open.
+      if (clientTurnId === undefined) return write();
+      return settlements.settle({
+        chatId,
+        storedTurnId: storedClientTurnId(chatId, clientTurnId),
+        state,
+        write,
+        writeWithoutText: () => {
+          endTurn(chatId, clientTurnId, state);
+        },
+      });
+    },
+    failChatTurn: (chatId: string, clientTurnId: string, state = "failed"): void => {
+      settlements.settle({
+        chatId,
+        storedTurnId: storedClientTurnId(chatId, clientTurnId),
+        state,
+        write: () => {
+          endTurn(chatId, clientTurnId, state);
+        },
+      });
     },
     recordTurnImages: (
       messageId: string,
@@ -1272,18 +1368,9 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
   return isolateCodingHistory(store, createCodingHistoryStore(db, store, options.now));
 }
 
-function quarantineCorruptDb(target: string, cause?: unknown): void {
-  const ts = new Date().toISOString().replace(/[:.]/g, "-");
-  const quarantinedPath = `${target}.corrupt.${ts}`;
-  atomicPublishRename(target, quarantinedPath, { rename: renameSync });
-  const sidecarQuarantinePaths: string[] = [];
-  for (const sidecar of [`${target}-wal`, `${target}-shm`]) {
-    if (existsSync(sidecar)) {
-      const sidecarQuarantinePath = `${sidecar}.corrupt.${ts}`;
-      atomicPublishRename(sidecar, sidecarQuarantinePath, { rename: renameSync });
-      sidecarQuarantinePaths.push(sidecarQuarantinePath);
-    }
-  }
+/** Puts the damaged file and what belongs to it aside, and answers how many files belonged to it. */
+function quarantineCorruptDb(target: string, cause?: unknown): number {
+  const { quarantinedPath, sidecarQuarantinePaths } = putDatabaseAside(target);
   writeFileSync(
     `${quarantinedPath}.diagnostic.json`,
     `${JSON.stringify(
@@ -1301,6 +1388,7 @@ function quarantineCorruptDb(target: string, cause?: unknown): void {
     )}\n`,
     { mode: FILE_MODE },
   );
+  return sidecarQuarantinePaths.length;
 }
 
 // ─── UI store schema version (Wave 4a, epic #3233 §8) ─────────────────────────────────────────
@@ -1365,7 +1453,7 @@ function buildUiStoreOpenedEvent(db: DatabaseSync, durationMs: number): ServerLo
   );
 }
 
-function emitUiStoreOpenedEvent(sink: ServerLogSink | undefined, event: ServerLogEvent): void {
+function emitUiStoreEvent(sink: ServerLogSink | undefined, event: ServerLogEvent): void {
   if (sink === undefined) return;
   try {
     sink.write(event);
@@ -1392,6 +1480,8 @@ function preparedDatabase(target: string, sink?: ServerLogSink): DatabaseSync {
   if (target !== ":memory:") assertSqliteStatePath(target, { store: "ui", sink });
   const db = new DatabaseSync(target);
   db.exec("PRAGMA foreign_keys = ON");
+  // What is deleted is overwritten in the file, not only unlinked.
+  db.exec("PRAGMA secure_delete = ON");
   db.exec(`PRAGMA busy_timeout = ${String(UI_DB_BUSY_TIMEOUT_MS)}`);
   return db;
 }
@@ -1442,33 +1532,68 @@ function recoverInterruptedChatDrafts(db: DatabaseSync): void {
   });
 }
 
-export function openNodeUiDatabase(dbPath: string, sink?: ServerLogSink): DatabaseSync {
-  const elapsed = startUiStoreOpenTimer();
-  assertSqliteStatePath(dbPath, { store: "ui", sink });
-  ensureDirHardened(dirname(dbPath));
-  assertSqliteStatePath(dbPath, { store: "ui", sink });
-  let db = preparedDatabase(dbPath, sink);
+function openSettledDatabase(dbPath: string, sink?: ServerLogSink): DatabaseSync {
+  const db = preparedDatabase(dbPath, sink);
   try {
     db.exec("PRAGMA journal_mode = WAL");
     assertQuickCheckOk(db);
     runMigrations(db, sink);
     recoverInterruptedChatDrafts(db);
+    return db;
   } catch (error) {
     db.close();
-    if (!isSqliteCorruptionError(error)) {
-      throw error;
-    }
-    quarantineCorruptDb(dbPath, error);
-    db = preparedDatabase(dbPath, sink);
-    db.exec("PRAGMA journal_mode = WAL");
-    assertQuickCheckOk(db);
-    runMigrations(db, sink);
-    recoverInterruptedChatDrafts(db);
+    throw error;
   }
+}
+
+function emitUiStoreQuarantined(
+  sink: ServerLogSink | undefined,
+  sidecars: number,
+  reopened: boolean,
+): void {
+  emitUiStoreEvent(
+    sink,
+    activityLogEvent(
+      STORE_QUARANTINED_OPERATION,
+      { level: "error", errorKind: "read-failed" },
+      { store: "ui", sidecars, reopened },
+    ),
+  );
+}
+
+function reopenedAfterQuarantine(
+  dbPath: string,
+  cause: unknown,
+  sink: ServerLogSink | undefined,
+): DatabaseSync {
+  const sidecars = quarantineCorruptDb(dbPath, cause);
+  let reopened = false;
+  try {
+    const db = openSettledDatabase(dbPath, sink);
+    reopened = true;
+    return db;
+  } finally {
+    emitUiStoreQuarantined(sink, sidecars, reopened);
+  }
+}
+
+export function openNodeUiDatabase(dbPath: string, sink?: ServerLogSink): DatabaseSync {
+  const elapsed = startUiStoreOpenTimer();
+  assertSqliteStatePath(dbPath, { store: "ui", sink });
+  ensureDirHardened(dirname(dbPath));
+  assertSqliteStatePath(dbPath, { store: "ui", sink });
+  let db: DatabaseSync;
+  try {
+    db = openSettledDatabase(dbPath, sink);
+  } catch (error) {
+    if (!isSqliteCorruptionError(error)) throw error;
+    db = reopenedAfterQuarantine(dbPath, error, sink);
+  }
+  resumeChatTextScrub(db);
   chmodIfPresent(dbPath, FILE_MODE);
   chmodIfPresent(`${dbPath}-wal`, FILE_MODE);
   chmodIfPresent(`${dbPath}-shm`, FILE_MODE);
-  emitUiStoreOpenedEvent(sink, buildUiStoreOpenedEvent(db, elapsed()));
+  emitUiStoreEvent(sink, buildUiStoreOpenedEvent(db, elapsed()));
   return db;
 }
 

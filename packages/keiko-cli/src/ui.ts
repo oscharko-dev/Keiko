@@ -68,6 +68,11 @@ import { currentNodeSupport } from "./node-support.js";
 import { holdLaunchWitness, launchWitnessAddress } from "./ui-launch-witness.js";
 import { beginUiStartupProgress, type UiStartupProgress } from "./ui-startup-progress.js";
 import {
+  uiStartRefusalOf,
+  uiStartRefusalSentence,
+  type UiStartRefusal,
+} from "./ui-start-refusal.js";
+import {
   processExitingActivityLogEvent,
   processFatalActivityLogEvent,
   type ProcessExitReason,
@@ -1192,7 +1197,7 @@ async function buildHandlerDepsOrReport(
       }),
     });
   } catch (error) {
-    if (error instanceof UiStoreError) {
+    if (error instanceof UiStoreError && uiStartRefusalOf(error) === undefined) {
       io.err(uiStoreRefusal(error));
       return 2;
     }
@@ -2136,6 +2141,32 @@ async function resolveUiLauncherSecretEnv(
   });
 }
 
+async function reExecutedForSqlite(
+  env: EnvSource,
+  deps: UiCliDeps,
+  cwd: string,
+  nativeOwner: boolean,
+  io: CliIo,
+): Promise<number | undefined> {
+  const reExec = await maybeReExecForSqlite(env, deps, cwd, nativeOwner);
+  if (reExec !== undefined && nativeOwner)
+    io.err("Native runtime requires built-in SQLite support.\n");
+  return reExec;
+}
+
+function cspHashesFile(deps: UiCliDeps, staticRoot: string): string {
+  return deps.hashesFile ?? join(staticRoot, "..", "csp-hashes.json");
+}
+
+/** Ends a start the person can do something about; any other error goes on. */
+function refusedStart(error: unknown, io: CliIo): number | undefined {
+  const refusal = uiStartRefusalOf(error);
+  if (refusal === undefined) return undefined;
+  endStartupProgress(refusal);
+  io.err(`keiko ui: ${uiStartRefusalSentence(refusal)}\n`);
+  return 2;
+}
+
 export async function runUiCli(
   args: readonly string[],
   io: CliIo,
@@ -2147,11 +2178,8 @@ export async function runUiCli(
   if (typeof parsed === "number") return parsed;
   const localEnv = admittedLocalEnv(parsed, cwd, env, io);
   if (localEnv === undefined) return 1;
-  const reExec = await maybeReExecForSqlite(localEnv, deps, cwd, parsed.runtimeOwner === true);
-  if (reExec !== undefined) {
-    if (parsed.runtimeOwner === true) io.err("Native runtime requires built-in SQLite support.\n");
-    return reExec;
-  }
+  const reExec = await reExecutedForSqlite(localEnv, deps, cwd, parsed.runtimeOwner === true, io);
+  if (reExec !== undefined) return reExec;
   // Only after a re-exec decision: the re-executed child inherits standard input and reads the
   // launcher's pairing secret itself (ADR-0141 D2). The secret then lives in this in-memory view,
   // never in `process.env`, so no process this one starts inherits it.
@@ -2167,11 +2195,7 @@ export async function runUiCli(
     endStartupProgress();
     return 1;
   }
-  const cspRuntime = await createLiveCspSource(
-    staticRoot,
-    deps.hashesFile ?? join(staticRoot, "..", "csp-hashes.json"),
-    io,
-  );
+  const cspRuntime = await createLiveCspSource(staticRoot, cspHashesFile(deps, staticRoot), io);
   // The finally now covers the deps-build error paths too: previously an early
   // return there leaked the csp-hashes file watcher for the process lifetime.
   try {
@@ -2187,6 +2211,10 @@ export async function runUiCli(
       io,
       deps,
     );
+  } catch (error) {
+    const refused = refusedStart(error, io);
+    if (refused === undefined) throw error;
+    return refused;
   } finally {
     cspRuntime.dispose();
     endStartupProgress();
@@ -2232,11 +2260,12 @@ function advanceStartupProgress(): void {
   startupProgress?.advance();
 }
 
-function endStartupProgress(): void {
+function endStartupProgress(refusal?: UiStartRefusal): void {
   const progress = startupProgress;
   if (progress === undefined) return;
   startupProgress = undefined;
-  progress.stop();
+  if (refusal === undefined) progress.stop();
+  else progress.refuse(refusal);
   void loadSecurity().then(({ setStoredDataObserver, setWindowsProgramObserver }) => {
     setStoredDataObserver(undefined);
     setWindowsProgramObserver(undefined);

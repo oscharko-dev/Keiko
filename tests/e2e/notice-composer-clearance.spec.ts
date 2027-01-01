@@ -88,13 +88,16 @@ async function seedMaximizedChat(page: Page, chat: { id: string; title: string }
   );
 }
 
-/** Every sampled point of the element is the element itself or its own content: nothing lies on it. */
+/** Every sampled point of the element is the element itself or its own content: nothing lies on it.
+ * The points near a corner keep 4 px from the side: at 5 % they lay half a pixel inside the rounded
+ * outline of a scaled Send button, and WebKit's whole-pixel hit test found the bar behind it. */
 async function uncovered(target: Locator): Promise<readonly string[]> {
   return target.evaluate((element) => {
     const box = element.getBoundingClientRect();
     const covered = new Set<string>();
-    for (const fx of [0.05, 0.25, 0.5, 0.75, 0.95]) {
-      for (const fy of [0.15, 0.5, 0.85]) {
+    for (const fy of [0.15, 0.5, 0.85]) {
+      const edge = fy === 0.5 ? 0.05 : Math.max(0.05, 4 / box.width);
+      for (const fx of [edge, 0.25, 0.5, 0.75, 1 - edge]) {
         const top = document.elementFromPoint(box.left + box.width * fx, box.top + box.height * fy);
         if (top === null) covered.add("outside the viewport");
         else if (!element.contains(top))

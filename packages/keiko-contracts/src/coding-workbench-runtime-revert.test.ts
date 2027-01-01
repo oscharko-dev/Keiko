@@ -5,6 +5,7 @@ import {
   CODING_WORKBENCH_RUNTIME_REVERT_MAX_COUNT,
   CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES,
   CODING_WORKBENCH_RUNTIME_REVERT_MAX_PATH_CHARS,
+  isCodingWorkbenchRuntimeInterruptedRevertAction,
   isCodingWorkbenchRuntimeRevertAction,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
   validateCodingWorkbenchRuntimeRevertChannelPayload,
@@ -36,6 +37,8 @@ describe("turn revert contract (B3, S04)", () => {
       { session: "active", revert: { ...STATE, fileCount: 0, indexIncomplete: true } },
       { session: "active", revert: { ...STATE, index: "index-flags-changed" } },
       { session: "active", revert: { ...STATE, fileCount: 0, unavailable: "windows" } },
+      { session: "active", revert: { ...STATE, fileCount: 0, unavailable: "state-path-too-long" } },
+      { session: "active", revert: { ...STATE, fileCount: 0, unavailable: "turn-not-recorded" } },
       { session: "active", revert: { ...STATE, files: [] } },
       { session: "active", revert: { ...STATE, unattributed: { count: 1, paths: [] } } },
       { session: "active", revert: { ...STATE, unattributed: { count: 2, paths: ["a.ts"] } } },
@@ -90,6 +93,7 @@ describe("turn revert contract (B3, S04)", () => {
       "a non-boolean incomplete-index flag",
       { session: "active", revert: { ...STATE, indexIncomplete: 1 } },
     ],
+    ["a turn reason at system scope", { session: "active", unavailable: "state-path-too-long" }],
     [
       "an unknown unavailable reason",
       { session: "active", revert: { ...STATE, unavailable: "mac" } },
@@ -238,5 +242,47 @@ describe("revert channel payload where the system has no Undo", () => {
         unavailable: "C:/somewhere",
       }).ok,
     ).toBe(false);
+  });
+});
+
+describe("a cut-off undo on the revert channel", () => {
+  it("knows one more answer than an undo does", () => {
+    expect(
+      ["undo", "restore", "dismiss"].every(isCodingWorkbenchRuntimeInterruptedRevertAction),
+    ).toBe(true);
+    expect(isCodingWorkbenchRuntimeRevertAction("dismiss")).toBe(false);
+  });
+
+  const LEFT = {
+    action: "undo",
+    written: { count: 30, paths: ["a.txt"] },
+    outstanding: { count: 60, paths: [] },
+    byHand: { count: 2, paths: ["b.txt"] },
+    unclear: { count: 0, paths: [] },
+  };
+  const valid = (interrupted: unknown): boolean =>
+    validateCodingWorkbenchRuntimeRevertChannelPayload({
+      session: "active",
+      revert: { ...STATE, interrupted },
+    }).ok;
+
+  it("carries what is left, by what each file shows", () => {
+    expect(valid(LEFT)).toBe(true);
+    expect(valid({ ...LEFT, action: "restore", staged: true })).toBe(true);
+  });
+
+  it.each([
+    ["no object", 1],
+    ["a foreign action", { ...LEFT, action: "commit" }],
+    ["an unknown field", { ...LEFT, root: "/home" }],
+    ["a missing list", { ...LEFT, unclear: undefined }],
+    ["more names than files", { ...LEFT, written: { count: 0, paths: ["a.txt"] } }],
+    ["a path that hides something", { ...LEFT, written: { count: 1, paths: ["a\u202e.txt"] } }],
+    ["an unknown field in a list", { ...LEFT, written: { count: 1, paths: [], patch: "" } }],
+    ["no list of names", { ...LEFT, written: { count: 1, paths: "a.txt" } }],
+    ["no list for the person", { ...LEFT, byHand: undefined }],
+    ["a staged flag that says no", { ...LEFT, staged: false }],
+  ])("refuses %s", (_name, interrupted) => {
+    expect(valid(interrupted)).toBe(false);
   });
 });

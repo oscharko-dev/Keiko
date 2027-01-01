@@ -4,6 +4,9 @@ const INDEXES = [
   { name: "chat_history_fragments", tokenizer: "trigram" },
 ] as const;
 
+/** Every index that holds the text of chat messages. */
+export const CHAT_HISTORY_SEARCH_INDEXES: readonly string[] = INDEXES.map(({ name }) => name);
+
 function indexWrites(command: "insert" | "delete", row: "new" | "old"): string {
   return INDEXES.map(({ name }) =>
     command === "insert"

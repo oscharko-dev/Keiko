@@ -13,28 +13,28 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 
 describe("update runtime activity event", () => {
-  it.each(["written", "busy", "failed"] as const)(
-    "resolves the body-free aggregate publication proof for %s",
-    (state) => {
-      const event = updateRuntimeStateWriteEvent("state-write-proof", "write-proof-1", state);
-      const persisted = expectActivityLogProof(
-        "update.runtime.state-write.exclusive",
-        formatActivityLogProofLine(event),
-      );
-      expect(persisted).toMatchObject({
-        op: "update.runtime.state-write",
-        correlationId: "state-write-proof",
-        writeId: "write-proof-1",
-        state,
-        completeness: "complete",
-        loss: "none",
-      });
-      expect(event.level).toBe(state === "written" ? "info" : "warn");
-      expect(event.errorKind).toBe(
-        state === "written" ? undefined : state === "busy" ? "conflict" : "write-failed",
-      );
-    },
-  );
+  it.each([
+    ["written", undefined],
+    ["busy", "conflict"],
+    ["failed", "write-failed"],
+    ["damaged-put-aside", "read-failed"],
+  ] as const)("resolves the body-free aggregate publication proof for %s", (state, errorKind) => {
+    const event = updateRuntimeStateWriteEvent("state-write-proof", "write-proof-1", state);
+    const persisted = expectActivityLogProof(
+      "update.runtime.state-write.exclusive",
+      formatActivityLogProofLine(event),
+    );
+    expect(persisted).toMatchObject({
+      op: "update.runtime.state-write",
+      correlationId: "state-write-proof",
+      writeId: "write-proof-1",
+      state,
+      completeness: "complete",
+      loss: "none",
+    });
+    expect(event.level).toBe(state === "written" ? "info" : "warn");
+    expect(event.errorKind).toBe(errorKind);
+  });
 
   it("resolves the body-free exclusive remediation lease proof", () => {
     const event = updateRemediationLeaseEvent("remediation-lease-proof", {

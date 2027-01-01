@@ -149,6 +149,9 @@ function admitHumanSession(deps: AuthorityDeps, req: IncomingMessage): Admission
       req,
       () => isSessionLive(session.sessionId, session.rotationCount),
       session.sessionId,
+      () =>
+        deps.codingAppSessionChannel?.sessionRanOut?.(session.sessionId, session.rotationCount) ===
+        true,
     );
   }
   return "admitted";

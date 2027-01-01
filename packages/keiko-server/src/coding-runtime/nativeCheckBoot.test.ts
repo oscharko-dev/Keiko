@@ -13,6 +13,8 @@ vi.mock("node:fs", async (original) => ({
 vi.mock("@oscharko-dev/keiko-security", async (original) => ({
   ...(await original<typeof import("@oscharko-dev/keiko-security")>()),
   resolveWindowsSystemDirectory: (): string => String.raw`C:\Windows`,
+  resolveWindowsSystemBinary: (name: string): string =>
+    String.raw`C:\Windows\System32` + "\\" + name,
   resolveWindowsPowerShellExecutable: (): string =>
     String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
 }));
@@ -46,7 +48,68 @@ it.each([
   if (valid) expect(result).toMatch(/^[a-f0-9]{64}$/u);
   else expect(result).toBeNull();
   expect(probe.nativeCheckBootDigest()).toBe(result);
-  expect(spawnSync).toHaveBeenCalledTimes(1);
+  // Windows has a second source for the same record, for a machine that refuses PowerShell.
+  expect(spawnSync).toHaveBeenCalledTimes(platform === "win32" && !valid ? 2 : 1);
+});
+
+const START = "56789/639342981421234567";
+function bootEvent(time = "2026-12-31T07:15:42.1234567Z", id = "12", name = "General"): string {
+  return (
+    "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System>" +
+    `<Provider Name='Microsoft-Windows-Kernel-${name}' Guid='{a68ca8b7}'/><EventID>${id}</EventID>` +
+    `<TimeCreated SystemTime='${time}'/><EventRecordID>56789</EventRecordID></System>` +
+    "<EventData><Data Name='StartTime'>2026-12-31T07:15:41.5000000Z</Data></EventData></Event>"
+  );
+}
+
+async function windowsDigest(powershell: string, event: string): Promise<string | null> {
+  vi.resetModules();
+  vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  const answer = (stdout: string): object => ({ status: stdout === "" ? 1 : 0, stdout });
+  vi.mocked(spawnSync).mockImplementation(
+    (file) => answer(file.endsWith("wevtutil.exe") ? event : powershell) as never,
+  );
+  return (await import("./nativeCheckBoot.js")).nativeCheckBootDigest();
+}
+
+it("names the same start of Windows with and without PowerShell", async () => {
+  const withPowerShell = await windowsDigest(START, "");
+  expect(withPowerShell).toMatch(/^[a-f0-9]{64}$/u);
+  expect(await windowsDigest("", bootEvent())).toBe(withPowerShell);
+  // Some versions of Windows print the same time with nine digits.
+  expect(await windowsDigest("", bootEvent("2026-12-31T07:15:42.123456700Z"))).toBe(withPowerShell);
+  expect(await windowsDigest("", bootEvent("2026-12-31T07:15:42.1234568Z"))).not.toBe(
+    withPowerShell,
+  );
+});
+
+it("starts no PowerShell that is known not to answer, and still names the start", async () => {
+  const withPowerShell = await windowsDigest(START, "");
+  vi.resetModules();
+  const security = await import("@oscharko-dev/keiko-security");
+  security
+    .windowsPowerShellHost(security.resolveWindowsPowerShellExecutable())
+    .endedWithoutAnswer();
+  vi.mocked(spawnSync).mockClear();
+  const probe = await import("./nativeCheckBoot.js");
+  vi.mocked(spawnSync).mockReturnValue({ status: 0, stdout: bootEvent() } as never);
+  expect(probe.nativeCheckBootDigest()).toBe(withPowerShell);
+  expect(vi.mocked(spawnSync).mock.calls.map(([file]) => file.split("\\").at(-1))).toEqual([
+    "wevtutil.exe",
+  ]);
+});
+
+it.each([
+  ["a time with lost digits", bootEvent("2026-12-31T07:15:42.123Z")],
+  ["a time more exact than PowerShell's", bootEvent("2026-12-31T07:15:42.123456789Z")],
+  ["a time that is none", bootEvent("2026-13-31T07:15:42.1234567Z")],
+  ["another event", bootEvent(undefined, "13")],
+  ["another source", bootEvent(undefined, "12", "Boot")],
+  ["a cut reply", bootEvent().slice(0, 200)],
+  ["a message in its place", "Blocked by your organization"],
+  ["nothing", ""],
+])("never makes a start of Windows out of %s", async (_case, reply) => {
+  expect(await windowsDigest("", reply)).toBeNull();
 });
 
 it("keeps reservations when the kernel identity is unavailable", async () => {

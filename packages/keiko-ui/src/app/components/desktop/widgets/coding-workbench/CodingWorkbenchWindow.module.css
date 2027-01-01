@@ -458,6 +458,12 @@
   background: transparent;
 }
 
+/* The line with project, location and branch adds its height to the dock's half. The input grows by
+   that half, so a long draft of a new task would otherwise push the line out of view. */
+.session:has([data-place-open="true"]) {
+  --workbench-dock-share: calc(50% + var(--control-height) + var(--space-3));
+}
+
 /* The run stands still until the person decides, so the decision card may take more of the window. */
 .session:has(.cmpDockNotices[data-decision="true"]) {
   --workbench-dock-share: 75%;
@@ -886,34 +892,47 @@ output.helpText {
   min-width: 0;
 }
 
-/* In the composer every chip shares one row: each starts short and grows to its whole name while
-   the row has room, the branch first, and only a tight row shortens a name or wraps. */
-.cmpComposerConfiguration {
-  /* No basis of its own: long names never push the send button onto a row of its own. */
-  flex: 1 1 0;
-  min-width: min(100%, 20rem);
-}
-
-.cmpComposerConfiguration > .cmpRepositorySelector {
+/* The three choices of the place. They are laid out by the selector itself, save above the composer,
+   where they keep one line of their own. */
+.cmpRepositorySelectorPlace {
   display: contents;
 }
 
-.cmpComposerConfiguration .cmpRepositorySelectorChip {
-  flex: 1 1 7.5rem;
-  max-width: max-content;
-}
-
-.cmpComposerConfiguration .cmpRepositorySelectorChip[data-chip="branch"] {
-  flex-grow: 3;
-}
-
-.cmpComposerConfiguration .cmpRepositorySelectorChip > [role="combobox"] {
+/* Above the composer's card the place of a new task takes one line: a long name is shortened inside
+   its chip, the branch before the project. A message about the place takes the line below. */
+[data-place-open] > .cmpRepositorySelector {
+  --border-subtle: var(--border-strong);
   width: auto;
+  gap: 6px;
+}
+
+[data-place-open] .cmpRepositorySelectorPlace {
+  display: flex;
+  min-width: 0;
+  flex: 1 0 100%;
+  gap: 6px;
+  margin-block: var(--space-1) var(--space-2);
+}
+
+[data-place-open] .cmpRepositorySelectorChip {
+  flex: 0 1 auto;
   max-width: 22rem;
 }
 
-.cmpComposerConfiguration .cmpRepositorySelectorNotice {
-  order: 1;
+[data-place-open] .cmpRepositorySelectorChip > [role="combobox"] {
+  width: 100%;
+  min-width: 0;
+  gap: var(--space-4);
+  color: var(--text-primary);
+}
+
+[data-place-open] .cmpRepositorySelectorNotice:not(:empty) {
+  flex: 1 0 100%;
+}
+
+/* A begun conversation has its place: the plus brings the line back. A message stays in view. */
+[data-place-open="false"] .cmpRepositorySelectorPlace {
+  display: none;
 }
 
 .cmpSetupSelector {
@@ -1027,32 +1046,9 @@ output.helpText {
   font-size: var(--text-caption);
 }
 
-/* The reasoning chip, like the model chip (composer/composerParts.module.css), shows its whole
-   label instead of the select's default ellipsis bound. */
-.reasoningControl :global(.cmp-model-select) {
-  max-width: none;
-}
-
 .sourceControl {
   flex: 0 1 7.5rem;
   max-width: 7.5rem;
-}
-
-.reasoningControl {
-  flex: 0 1 8.5rem;
-  max-width: 8.5rem;
-}
-
-/* The run authority is never cut to "Full a…": it is the one chip that states what Keiko may do.
-   The shared chip trigger is `width: 100%; max-width: 100%`, a cyclic percentage that sized this
-   content-sized chip below its own label; the trigger takes its content width here instead. */
-.authorityControl {
-  flex: 0 0 auto;
-}
-
-.authorityControl > .cmpAuthorityTrigger {
-  width: auto;
-  max-width: none;
 }
 
 .inlineActions,
@@ -2959,37 +2955,6 @@ fieldset.questionOptions {
         )
       );
   }
-
-  .cmpComposerConfiguration {
-    /* Contains the hidden labels of its chips: otherwise they add height to the dock, which then
-       follows an end nobody sees and scrolls the draft away. */
-    position: relative;
-    /* Leave room for an additional line of translated composer guidance. */
-    max-block-size: max(
-      var(--control-height),
-      calc(var(--workbench-wrapped-room, var(--control-height)) - var(--space-7))
-    );
-    overflow-y: auto;
-    /* The covers scroll away from an edge exactly while more controls lie beyond it. */
-    --chip-cover: color-mix(in oklch, var(--card-surface) 92%, var(--surface-overlay));
-    background-image:
-      linear-gradient(
-        to bottom,
-        var(--chip-cover, var(--card-surface)),
-        var(--chip-cover, var(--card-surface))
-      ),
-      linear-gradient(
-        to top,
-        var(--chip-cover, var(--card-surface)),
-        var(--chip-cover, var(--card-surface))
-      ),
-      linear-gradient(to bottom, var(--border-strong), transparent),
-      linear-gradient(to top, var(--border-strong), transparent);
-    background-size: 100% var(--space-2);
-    background-position: top, bottom, top, bottom;
-    background-repeat: no-repeat;
-    background-attachment: local, local, scroll, scroll;
-  }
 }
 
 @container (max-width: 720px) {
@@ -3065,6 +3030,33 @@ fieldset.questionOptions {
   .changesFileList,
   .changesDiffPane .changesDiff {
     max-height: 32rem;
+  }
+}
+
+/* Narrow: the location says itself with its icon, and the names get the room of the carets. Both
+   keep their whole text in the tooltip and the accessible name. */
+@container (max-width: 520px) {
+  [data-place-open] .cmpRepositorySelectorChip .cmpPlaceChipCaret,
+  [data-place-open] .cmpRepositorySelectorChip[data-chip="location"] .cmpPlaceChipCopy {
+    display: none;
+  }
+
+  [data-place-open] .cmpRepositorySelectorChip > [role="combobox"] {
+    padding-inline: var(--space-3);
+  }
+
+  [data-place-open] .cmpRepositorySelectorChip[data-chip="location"] {
+    flex: none;
+  }
+
+  /* The project keeps its whole name up to nearly half the line; the branch takes the rest. */
+  [data-place-open] .cmpRepositorySelectorChip:not([data-chip]) {
+    max-width: 45%;
+    flex: none;
+  }
+
+  [data-place-open] .cmpRepositorySelectorChip[data-chip="branch"] {
+    flex-shrink: 1;
   }
 }
 

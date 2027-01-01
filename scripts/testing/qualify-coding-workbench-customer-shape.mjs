@@ -44,6 +44,7 @@ import {
   assertCustomerShapeModelActivation,
   assertNpmReleaseTarball,
   assertNpmRuntimeAdmission,
+  closedNpmStartFailure,
   assertNpmRuntimeReadiness,
   assertNpmRuntimeRunStart,
   completedTurnEvidence,
@@ -972,7 +973,16 @@ async function qualifyNpmInstall(project, stateDir, target, runtime, progress, d
   deferCleanup("server-stop", () => {
     if (needsStop) cli("stop");
   });
-  cli("start");
+  const startedAt = performance.now();
+  try {
+    cli("start");
+  } catch (error) {
+    progress.startFailure = closedNpmStartFailure(error, performance.now() - startedAt, [
+      pairingSecret,
+      CUSTOMER_SHAPE_API_KEY,
+    ]);
+    throw error;
+  }
 
   const runId = await admitNpmRuntime(
     port,

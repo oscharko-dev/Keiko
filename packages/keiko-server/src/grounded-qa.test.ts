@@ -2683,6 +2683,26 @@ describe("handleGroundedAsk", () => {
     expect(serializationEntries).toBe(2);
   });
 
+  it("admits a grounded question under the correlation of its request", async () => {
+    const { chatId } = await setupChatWithoutScope();
+    connectTestScope(chatId);
+    const admit = vi.spyOn(store, "admitChatTurn");
+    const body = JSON.stringify({
+      chatId,
+      content: "grounded question",
+      clientTurnId: "grounded-correlated",
+      modelId: CHAT_MODEL,
+    });
+
+    await handleGroundedAsk(
+      { ...ctx(body), correlationId: "grounded-request" },
+      deps(fakeModel("answer", [])),
+      () => Promise.resolve({ pack: emptyPack(), assistantContent: "answer", elapsedMs: 1 }),
+    );
+
+    expect(admit.mock.lastCall?.[2]?.correlationId).toBe("grounded-request");
+  });
+
   it("rejects replaying a completed plain turn through the grounded route", async () => {
     const { chatId, projectPath } = await setupChatWithoutScope();
     const content = "same canonical question";

@@ -1181,6 +1181,7 @@ describe("visibleAlert mutation failures (F-09a)", () => {
   it.each([
     ["files-changed", "can't be sure", "nicht sicher weiß"],
     ["index-changed", "Git index", "Git-Index"],
+    ["checkout-busy", "for example your commit or push", "zum Beispiel dein Commit oder Push"],
     ["nothing-left", "no longer applies", "passt nicht mehr"],
     ["not-possible", "can't undo", "nicht zurücknehmen"],
     [undefined, "changed in the meantime", "inzwischen geändert"],

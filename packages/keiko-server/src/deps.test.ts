@@ -29,6 +29,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { withGitIndexTransaction } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WorkspaceFs, WorkspaceInfo, WorkspaceStat } from "@oscharko-dev/keiko-workspace";
@@ -146,6 +147,9 @@ import { createUpdateLocalStateManager } from "./update-local-state.js";
 import { strictRedactor } from "./content-redactor.js";
 import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import * as mcpNativeProcessOwner from "./mcpNativeProcessOwner.js";
+import * as keikoTools from "@oscharko-dev/keiko-tools";
+import { processServerLogSink } from "./process-log-sink.js";
+import { signalGitTree } from "@oscharko-dev/keiko-git";
 
 const OCTO_REPO_DIGEST = githubOriginDigest(githubComOrigin("octo/repo"));
 
@@ -319,6 +323,8 @@ describe("portable updater startup recovery composition", () => {
     const stateDir = tmp("keiko-update-recovery-composition-");
     mkdirSync(join(stateDir, "updates"), { recursive: true });
     writeFileSync(join(stateDir, "updates", "runtime-state.json"), raw, "utf8");
+    // The trace of an unfinished update: without one a damaged record counts as missing.
+    writeFileSync(join(stateDir, "updates", "update-session.lock"), "", "utf8");
 
     const deps = buildUiHandlerDeps({
       configPath: undefined,
@@ -368,6 +374,77 @@ it("starts the BFF and inspects MCP without attesting a native stdio owner", asy
     }
   } finally {
     discover.mockRestore();
+  }
+});
+
+it("ends an abandoned Git transfer on Windows with the verified tree kill", async () => {
+  const ended: unknown[] = [];
+  const kill = vi.spyOn(keikoTools, "nodeWindowsTreeKill").mockImplementation((pid) => {
+    ended.push(pid);
+    return ended.length === 1 ? "succeeded" : "failed";
+  });
+  const logged = vi.spyOn(processServerLogSink(), "write").mockImplementation(() => undefined);
+  const deps = buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: tmp("git-tree-evidence-"),
+    env: { KEIKO_UI_DATA_DIR: tmp("git-tree-state-") },
+    store: createInMemoryUiStore(),
+  });
+  try {
+    const child = { pid: 4242, kill: vi.fn() };
+    signalGitTree(
+      child as unknown as Parameters<typeof signalGitTree>[0],
+      "SIGTERM",
+      "timeout",
+      "win32",
+    );
+    expect(ended).toEqual([4242]);
+    expect(child.kill).not.toHaveBeenCalled();
+    const terminated = (): unknown[] =>
+      logged.mock.calls.map(([event]) => event).filter(({ op }) => op === "command.terminated");
+    expect(terminated()).toEqual([]);
+
+    // A transfer that could not be ended keeps running: that is said, and the child still signalled.
+    signalGitTree(
+      child as unknown as Parameters<typeof signalGitTree>[0],
+      "SIGKILL",
+      "timeout",
+      "win32",
+    );
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+    expect(terminated()).toMatchObject([
+      { extra: { reason: "timeout", childPid: 4242, windowsTreeKill: "failed" } },
+    ]);
+  } finally {
+    logged.mockRestore();
+    kill.mockRestore();
+    await deps.dispose?.();
+  }
+});
+
+it("signs the Git locks Keiko takes with records in its own state folder", async () => {
+  const stateDir = tmp("git-lock-state-");
+  const repository = tmp("git-lock-repository-");
+  execFileSync("git", ["init", "-q", repository]);
+  const deps = buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: tmp("git-lock-evidence-"),
+    env: { KEIKO_UI_DATA_DIR: stateDir, KEIKO_STATE_DIR: stateDir },
+    store: createInMemoryUiStore(),
+  });
+  try {
+    const held = await withGitIndexTransaction(
+      repository,
+      () =>
+        Promise.resolve({
+          lock: readFileSync(join(repository, ".git", "index.lock"), "utf8"),
+          records: readdirSync(join(stateDir, "git-locks")),
+        }),
+      () => false,
+    );
+    expect(held.records).toEqual([held.lock.split(" ")[2]]);
+  } finally {
+    await deps.dispose?.();
   }
 });
 

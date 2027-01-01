@@ -154,9 +154,18 @@ export interface VerificationAttemptLease {
   readonly release: () => void;
 }
 
+/**
+ * `busy`: another holder has the checkout. `check-unconfirmed`: nobody has, but the host could not
+ * name the run's own process just now; the same check can be asked for again at once.
+ */
+export type VerificationReserveRefusal = "busy" | "check-unconfirmed";
+
 export interface VerifiedCommitService {
   /** Acquire before dispatch, release after reporting or proven termination. */
-  reserveVerification?(root: string, origin?: "native"): VerificationAttemptLease | "busy";
+  reserveVerification?(
+    root: string,
+    origin?: "native",
+  ): VerificationAttemptLease | VerificationReserveRefusal;
   beginVerification(): Promise<VerificationTicketOutcome>;
   completeVerification(
     ticket: object,

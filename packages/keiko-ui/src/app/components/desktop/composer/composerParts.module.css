@@ -1,13 +1,6 @@
 /* Parts every composer shares, in Chat and in the Coding Workbench alike. The input stack and the
    bar come from ComposerShell; a surface adds only its own controls. */
 
-/* Keep the action group intact on the next line when both groups cannot fit. The control
-   widths vary with the run state, text size, language, and available connectors. */
-.cmpComposerFooter .cmpComposerWrap {
-  flex-wrap: wrap;
-  max-inline-size: 100%;
-}
-
 /* ComposerShell sits directly inside the Workbench card and inside Chat's normal layer. */
 div:has(> .cmpComposerInputStack):not([data-composer-layer]),
 div:has(> [data-composer-layer="normal"]:not([aria-hidden="true"]) > .cmpComposerInputStack) {
@@ -58,11 +51,15 @@ div:has(> .cmpComposerInputStack) {
   }
 }
 
+/* Input and row are one card: room parts them, no rule. */
 .cmpComposerFooter.cmpComposerFooter {
-  padding-block-start: var(--space-1);
+  padding-block-start: 0;
+  border-block-start: 0;
 }
 
 .cmpComposerFooter .cmpComposerSend {
+  box-sizing: border-box;
+  flex: none;
   inline-size: var(--control-height);
   block-size: var(--control-height);
   border-radius: var(--radius-control);
@@ -84,6 +81,13 @@ div:has(> .cmpComposerInputStack) {
   color: var(--button-secondary-text);
   background: var(--button-secondary-surface-hover);
   transform: none;
+}
+
+/* Stop looks the same wherever it stands: beside a filled Send, set apart from the outlined row. */
+.cmpComposerFooter :is(.cmpComposerCancel, .cmpComposerStop):not(:hover) {
+  border-color: var(--border-strong);
+  background: var(--surface-elevated);
+  box-shadow: none;
 }
 
 /* Both composers start from one visible line and grow with their content. */
@@ -177,11 +181,54 @@ div:has(> .cmpComposerInputStack) {
    the model identifier up to a readable bound and ellipsizes only beyond it; its title and
    accessible name always carry the full identifier. The doubled class outranks the global
    `.cmp-model { min-width: 0 }` and a surface's `.row > div { min-width: 0 }`, whatever the load
-   order. */
+   order. In a narrow row its name is the first to be shortened, down to the 110 px that
+   ComposerBar.tsx plans for it. */
 .cmpModelChip.cmpModelChip {
-  flex: 0 1 auto;
-  min-width: min(9rem, 100%);
+  flex: 0 100 auto;
+  min-width: 110px;
   max-width: min(22rem, 100%);
+}
+
+/* The one chip that names how Keiko works and what it may do. */
+.cmpModeChip.cmpModeChip {
+  flex: none;
+}
+
+/* The shared trigger is `width: 100%`, a cyclic percentage inside a chip sized by its content. */
+.cmpModeChip.cmpModeChip > .cmpModeChipSelect {
+  width: auto;
+  max-width: none;
+}
+
+/* A narrow row: what Keiko does above what it may do, both words in the chip's own height. */
+.cmpModeChip.cmpModeChip[data-stacked] {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.cmpModeChip.cmpModeChip[data-stacked] > .cmpModeChipSelect {
+  max-width: 100%;
+  block-size: var(--control-height);
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+}
+
+.cmpModeLines {
+  display: grid;
+  font-size: var(--text-caption);
+  line-height: 1.2;
+}
+
+.cmpModeLines > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Planning is recognisable without its colour too: the chip always reads "Plan". */
+.cmpModeChip.cmpModeChip[data-agent]:not([data-agent="build"]) .cmpModeChipSelect {
+  border-color: var(--accent);
+  color: var(--accent-on-tint);
 }
 
 .cmpModelChip.cmpModelChip .cmpModelChipSelect {

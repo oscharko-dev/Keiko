@@ -2069,16 +2069,22 @@ export interface EditorHotExitReadResponse {
 export async function writeEditorHotExitContent(
   snapshot: EditorHotExitSnapshotV1,
 ): Promise<EditorHotExitWriteResponse> {
+  const body = JSON.stringify({ snapshot });
   return fetchJson("/api/editor/hot-exit/write", {
     method: "POST",
-    body: JSON.stringify({ snapshot }),
+    body,
+    // Lets the text arrive after the page has ended; a larger body exceeds what a browser accepts
+    // for that and goes as an ordinary request.
+    keepalive: new Blob([body]).size <= 60 * 1024,
   });
 }
 
+// Without a reference the server takes the file's own: a page that ended before the answer to its
+// write arrived never learned it.
 export async function readEditorHotExitContent(input: {
   readonly workspaceRoot: string;
   readonly relativePath: string;
-  readonly snapshotRef: string;
+  readonly snapshotRef?: string;
 }): Promise<EditorHotExitReadResponse> {
   return fetchJson("/api/editor/hot-exit/read", {
     method: "POST",
@@ -2089,7 +2095,7 @@ export async function readEditorHotExitContent(input: {
 export async function deleteEditorHotExitContent(input: {
   readonly workspaceRoot: string;
   readonly relativePath: string;
-  readonly snapshotRef: string;
+  readonly snapshotRef?: string;
 }): Promise<void> {
   await fetchJson<void>("/api/editor/hot-exit/delete", {
     method: "POST",
@@ -3350,23 +3356,29 @@ type DeferredGitDelivery =
 
 type DeferredFn<K extends DeferredGitDelivery> = (
   input: Parameters<GitWorkbenchApi[K]>[1],
-  signal?: AbortSignal,
+  signal?: Parameters<GitWorkbenchApi[K]>[2],
+  correlationId?: Parameters<GitWorkbenchApi[K]>[3],
 ) => ReturnType<GitWorkbenchApi[K]>;
 
 // Delivery bodies share the lazy Git owner. The command is snapshotted before the asynchronous
 // module load so caller changes cannot alter the reviewed command, and an aborted load is refused
 // before the HTTP port is invoked.
 function deferGitDelivery<K extends DeferredGitDelivery>(name: K): DeferredFn<K> {
-  return (async (input: Parameters<GitWorkbenchApi[K]>[1], signal?: AbortSignal) => {
+  return (async (
+    input: Parameters<GitWorkbenchApi[K]>[1],
+    signal?: AbortSignal,
+    correlationId?: string,
+  ) => {
     const command = structuredClone(input);
-    const api = await loadGitWorkbenchApi();
+    const api = await loadGitWorkbenchApi("git-sync", correlationId);
     signal?.throwIfAborted();
     const call = api[name] as (
       fetchJson: Parameters<GitWorkbenchApi[K]>[0],
       command: unknown,
       signal?: AbortSignal,
+      correlationId?: string,
     ) => unknown;
-    return call(fetchJson, command, signal);
+    return call(fetchJson, command, signal, correlationId);
   }) as DeferredFn<K>;
 }
 

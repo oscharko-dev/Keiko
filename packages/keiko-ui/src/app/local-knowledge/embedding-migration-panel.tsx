@@ -26,6 +26,7 @@ import type {
   EmbeddingMigrationStatusResponse,
   EmbeddingMigrationTargetModel,
 } from "@oscharko-dev/keiko-contracts";
+import { oneOr } from "./counted-key";
 import { SearchModelSettingsContext } from "./search-model-settings-context";
 import { useFocusFallback } from "@/app/components/desktop/useFocusFallback";
 import { useDialogTabTrap } from "@/app/components/desktop/hooks/useDialogTabTrap";
@@ -326,7 +327,7 @@ function podStateText(
   if (isCurrentPod(pod, view.mode)) return currentPodText(pod, view, t);
   if (pod.choice === "leave") return leftPodText(pod, view, t);
   if (pod.state === "reindexing") {
-    return t("localKnowledge.migration.state.reindexing", {
+    return t(oneOr(pod.chunkCount, "localKnowledge.migration.state.reindexing"), {
       embedded: (pod.embeddedCount ?? 0).toString(),
       total: pod.chunkCount.toString(),
     });
@@ -474,8 +475,8 @@ function changeBannerText(status: EmbeddingMigrationStatusResponse, t: I18nTrans
       total: status.pods.length.toString(),
     };
     return configured
-      ? t("localKnowledge.migration.failedSummary", counts)
-      : t("localKnowledge.migration.failedSummaryUnconfigured", counts);
+      ? t(oneOr(status.pods.length, "localKnowledge.migration.failedSummary"), counts)
+      : t(oneOr(status.pods.length, "localKnowledge.migration.failedSummaryUnconfigured"), counts);
   }
   return configured
     ? t("localKnowledge.migration.needed", values)

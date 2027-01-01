@@ -3,6 +3,9 @@ import {
   readGitRawChangesAtHead,
   readGitStageCandidate,
   readGitStagedChangesAtHead,
+  readGitStagedRows,
+  takesUnnamedEntry,
+  withGitStagedRenameSources,
   readGitStageSupport,
   readStagedPaths,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
@@ -113,10 +116,15 @@ export async function readChatGitCommitIndex(
  * kind (`nothing-selected`), only some do (`partly-selected`; the request is refused whole, like
  * every selection), the changes were too many or too large to judge the request against
  * (`output-truncated`), or the repository holds a file name the status read cannot represent, so
- * whether that file changed is unknown (`unrepresentable-path`).
+ * whether that file changed is unknown (`unrepresentable-path`), or Git would take staged changes
+ * with it that the request does not name (`takes-unnamed-changes`).
  */
 export type ChatGitStageRefusal =
-  "nothing-selected" | "partly-selected" | "output-truncated" | "unrepresentable-path";
+  | "nothing-selected"
+  | "partly-selected"
+  | "output-truncated"
+  | "unrepresentable-path"
+  | "takes-unnamed-changes";
 
 // A refused selection is refused whole; whether any one of its paths alone would have been taken
 // tells "nothing to do" apart from "only some of these".
@@ -135,6 +143,31 @@ function truncationRefusal(raw: RawChangesRead): "output-truncated" | "unreprese
   return raw.unrepresentablePathCount > 0 ? "unrepresentable-path" : "output-truncated";
 }
 
+// Chat's status shows a staged rename as one change under its new name, while the change list this
+// selection is judged against holds both names. The old name joins the request, so its deletion is
+// never left staged for the next commit (#3012). An old name the person may not see refuses the request,
+// and so does a name that is by now a folder with other staged files, which Git would take as well.
+async function admitWholeUnstage(
+  context: ChatGitStageOptions["context"],
+  execution: ChatGitStageOptions["execution"],
+  requested: readonly string[],
+  raw?: RawChangesRead,
+): ReturnType<typeof admitUnstageSelection> {
+  const staged = await readGitStagedRows(runtimeGitReadDeps(context, execution));
+  const whole = withGitStagedRenameSources(staged, requested);
+  return admitUnstageSelection(context, execution, whole, raw);
+}
+
+async function unstageCommand(
+  { context, execution }: ChatGitStageOptions,
+  pathspecs: readonly string[],
+  verified: NonNullable<GitUnstageCommand["verified"]>,
+): Promise<GitUnstageCommand | "takes-unnamed-changes"> {
+  const staged = await readGitStagedRows(runtimeGitReadDeps(context, execution));
+  if (takesUnnamedEntry(staged, pathspecs)) return "takes-unnamed-changes";
+  return { kind: "unstage", pathspecs, verified };
+}
+
 export async function planChatGitStage(
   options: ChatGitStageOptions,
   kind: "stage" | "unstage",
@@ -147,13 +180,13 @@ export async function planChatGitStage(
   logLargeFilesStreamed(execution, context.correlationId, "status", raw);
   if (!current() || !isSafeGitRefName(raw.branch)) return undefined;
   if (raw.truncated) return truncationRefusal(raw);
-  const admit = kind === "stage" ? admitStageSelection : admitUnstageSelection;
+  const admit = kind === "stage" ? admitStageSelection : admitWholeUnstage;
   const selected = await admit(context, execution, requested, raw);
   if (!current()) return undefined;
   if (selected === undefined) return refusedSelection(options, admit, requested, raw);
   const pathspecs = selected.map(({ path }) => path);
   const verified = verifiedIndexPrecondition(raw);
-  if (kind === "unstage") return { kind, pathspecs, verified };
+  if (kind === "unstage") return unstageCommand(options, pathspecs, verified);
   const worktreeDigest = await candidateDigest(options, pathspecs);
   return worktreeDigest === undefined
     ? undefined

@@ -11,11 +11,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { validateCodingWorkbenchRuntimeRevertChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
+import { openCodeRunRoot } from "./opencodeRunStateSweep.js";
+import { sweepWindowsRunState, windowsRunStateBase } from "./opencodeWindowsRunState.js";
+import { openCodeDataDirectory } from "./opencodeLaunchProfile.js";
+import { undoRecordFacts } from "./opencodeUndoRecordState.js";
 import { deferred } from "../_support.js";
 import { runHumanWorkspaceWrite } from "./nativeWriteGate.js";
 
@@ -184,6 +188,7 @@ interface Subject {
 function subject(
   input: {
     readonly root?: string;
+    readonly dataDirectory?: string;
     readonly files?: readonly OpenCodeV2FileDiff[];
     readonly staged?: readonly OpenCodeV2FileDiff[];
     readonly messages?: readonly Readonly<Record<string, unknown>>[];
@@ -251,6 +256,7 @@ function subject(
   const run: OpenCodeRevertRun = {
     runId: RUN_ID,
     workspaceRoot: input.root ?? workspace({ "a.txt": "turn result\n" }),
+    dataDirectory: input.dataDirectory,
     sessionId: SESSION_ID,
     client,
   };
@@ -263,6 +269,7 @@ function subject(
     readyRun: (runId) => (runId === RUN_ID && available ? run : undefined),
     abortTask,
     activityLog: log,
+    openRecords: undefined,
     ...(input.sandboxed === true ? { undoUnavailable: "windows" as const } : {}),
   });
   // The turn settled before the test begins: the composition records its image at that moment.
@@ -1110,6 +1117,23 @@ describe("undo of the newest turn", () => {
     expect(log.events.some((event) => event.extra?.reason === "revert-failed")).toBe(true);
   });
 
+  it("cannot revive Undo or Restore from a state backup without the original run", async () => {
+    const prior = subject();
+    await expect(
+      prior.port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"]),
+    ).resolves.toMatchObject({ ok: true });
+    const reopened = subject({ root: prior.run.workspaceRoot, available: false, image: false });
+    await expect(reopened.port.revertState(RUN_ID)).resolves.toBeUndefined();
+    for (const action of ["undo", "restore"] as const) {
+      await expect(reopened.port.revertTurn(RUN_ID, action)).resolves.toMatchObject({
+        ok: false,
+        reason: "run-unavailable",
+      });
+    }
+    expect(reopened.client.stageRevert).not.toHaveBeenCalled();
+    expect(reopened.client.clearRevert).not.toHaveBeenCalled();
+  });
+
   it("undoes, restores and undoes again while the files stay as the turn left them", async () => {
     const { port, client } = subject();
 
@@ -1640,6 +1664,26 @@ describe("revert state", () => {
     expect(log.events).toEqual([]);
   });
 
+  // A command or a subagent changes files without an edit of the turn, so Git decides what is shown.
+  it.each([
+    ["too deep and without a record", true, [], "no-record-possible"],
+    ["too deep with a record half made", true, ["project/tree.init-12-ab"], "no-record-possible"],
+    ["too deep with a finished record", true, ["project/tree"], undefined],
+    ["deep enough", false, [], undefined],
+  ] as const)(
+    "says for a turn without edits whether a record is possible: %s",
+    async (_, tooDeep, records, unavailable) => {
+      const data = workspace();
+      for (const name of records)
+        mkdirSync(join(data, "snapshot", ...name.split("/")), { recursive: true });
+      const { run, port } = subject({ image: false, files: [] });
+      Object.assign(run, { dataDirectory: data, undoRecordTooDeep: tooDeep });
+      beginOpenCodeTurnImages(run);
+
+      expect((await port.revertState(RUN_ID))?.unavailable).toBe(unavailable);
+    },
+  );
+
   // The runtime's diff can be empty although the turn edited; the line says how far its record got.
   it.each([
     ["no record", [], "absent"],
@@ -1652,7 +1696,7 @@ describe("revert state", () => {
       const data = workspace();
       for (const name of records)
         mkdirSync(join(data, "snapshot", ...name.split("/")), { recursive: true });
-      const { run, log } = subject({
+      const { run, log, port } = subject({
         root,
         image: false,
         files: [],
@@ -1667,10 +1711,14 @@ describe("revert state", () => {
       writeFileSync(join(root, "lost.txt"), "after\n");
       recordOpenCodeEditSettled(run, key, undefined);
 
-      recordOpenCodeTurnImage({ ...run, dataDirectory: data }, log);
-      await vi.waitFor(() => {
-        expect(log.events).toHaveLength(1);
+      Object.assign(run, { dataDirectory: data });
+      recordOpenCodeTurnImage(run, log);
+      // The window reads immediately, while the witness and disk scan are still pending.
+      await expect(port.revertState(RUN_ID)).resolves.toMatchObject({
+        fileCount: 0,
+        unavailable: "turn-not-recorded",
       });
+      expect(log.events).toHaveLength(1);
 
       expect(log.events[0]).toMatchObject({
         op: "coding-runtime.revert.refused",
@@ -1686,6 +1734,15 @@ describe("revert state", () => {
         },
       });
       expect(JSON.stringify(log.events)).not.toContain(data);
+
+      // The same turn settles again after a continuation that put the file back.
+      writeFileSync(join(root, "lost.txt"), "before\n");
+      recordOpenCodeEditSettled(run, key, undefined);
+      recordOpenCodeTurnImage(run, log);
+      await expect(port.revertState(RUN_ID)).resolves.not.toHaveProperty("unavailable");
+
+      beginOpenCodeTurnImages(run);
+      await expect(port.revertState(RUN_ID)).resolves.not.toHaveProperty("unavailable");
     },
   );
 
@@ -1954,6 +2011,71 @@ function gitIn(root: string, ...args: string[]): string {
   if (run.status !== 0) throw new Error(`fixture git ${args[0] ?? ""} failed`);
   return run.stdout;
 }
+
+// On a two-drive Windows host TEMP is on the project drive. Git owns the index and object
+// writes in the private tree. Only the producer's HTTP boundary is substituted.
+function snapshotClient(project: string, dataDirectory: string): Subject {
+  const snapshot = join(dataDirectory, "snapshot", "p".repeat(40), "w".repeat(40));
+  const git = (...args: string[]): string =>
+    gitIn(project, "--git-dir", snapshot, "--work-tree", project, ...args);
+  mkdirSync(snapshot, { recursive: true });
+  git("init", "--quiet");
+  git("config", "core.autocrlf", "false");
+  const file = join(project, "a.txt");
+  function save(content: string): string {
+    writeFileSync(file, content);
+    git("add", "a.txt");
+    return git("write-tree").trim();
+  }
+  function apply(tree: string): void {
+    git("read-tree", tree);
+    git("checkout-index", "-f", "--", "a.txt");
+  }
+  const before = save("before\n");
+  const after = save("edited\n");
+  const made = subject({ root: project, dataDirectory });
+  made.client.stageRevert.mockImplementationOnce((_session, messageId) => {
+    apply(before);
+    return Promise.resolve({ messageId, files: [diff("a.txt")] });
+  });
+  made.client.clearRevert.mockImplementationOnce(() => {
+    apply(after);
+    return Promise.resolve();
+  });
+  return made;
+}
+
+it.skipIf(process.platform !== "win32" || process.env.KEIKO_UNDO_TWO_DRIVES !== "1")(
+  "undoes and restores on a separate project drive with a real private Git snapshot",
+  async () => {
+    const project = workspace();
+    const local = join(workspace(), "project".repeat(12), ".keiko", "ui", "oc");
+    mkdirSync(local, { recursive: true });
+    const id = "run-340282366920938463463374607431768211455";
+    const signal = AbortSignal.timeout(60_000);
+    const base = await windowsRunStateBase(local, id, { signal });
+    try {
+      expect(base).not.toBe(local);
+      const data = openCodeDataDirectory(openCodeRunRoot(base, id, true), "standalone");
+      expect(win32.parse(data).root.toLowerCase()).not.toBe(
+        win32.parse(project).root.toLowerCase(),
+      );
+      const { port, settled } = snapshotClient(project, data);
+      await settled;
+      expect(await undoRecordFacts(data)).toMatchObject({ undoRecord: "ready" });
+      const file = join(project, "a.txt");
+      await expect(port.revertTurn(RUN_ID, "undo", undefined, ["a.txt"])).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(readFileSync(file, "utf8")).toBe("before\n");
+      await expect(port.revertTurn(RUN_ID, "restore")).resolves.toMatchObject({ ok: true });
+      expect(readFileSync(file, "utf8")).toBe("edited\n");
+    } finally {
+      await sweepWindowsRunState(local, () => false, { signal });
+    }
+  },
+  120_000,
+);
 
 /** What governed staging records after its mutation: the entry the index now holds per path. */
 async function noteGoverned(root: string, paths: readonly string[]): Promise<void> {
@@ -2276,7 +2398,7 @@ describe("undo and the Git index (U-34b)", () => {
     await expect(port.revertState(RUN_ID)).resolves.toMatchObject({ staged: true });
   });
 
-  it("refuses Restore changes with its own reason, and leaves the index alone, when HEAD moved since the Undo", async () => {
+  it("brings the turn's files back and leaves the index alone when the person committed after the Undo", async () => {
     const { port, root, log } = await undoneIndexOnlyTurn();
     gitIn(
       root,
@@ -2293,16 +2415,16 @@ describe("undo and the Git index (U-34b)", () => {
       "moved",
     );
 
-    await expect(port.revertTurn(RUN_ID, "restore", CORRELATION_ID)).resolves.toEqual({
-      ok: false,
-      reason: "index-changed",
+    await expect(port.revertTurn(RUN_ID, "restore", CORRELATION_ID)).resolves.toMatchObject({
+      ok: true,
     });
 
     expect(gitIn(root, "diff", "--cached", "--name-only")).toBe("");
     expect(log.events.at(-1)).toMatchObject({
-      op: "coding-runtime.revert.refused",
-      extra: { operation: "restore", reason: "index-changed" },
+      op: "coding-runtime.revert.applied",
+      extra: { action: "restore", indexOutcome: "head-moved" },
     });
+    await expect(port.revertState(RUN_ID)).resolves.toMatchObject({ staged: false });
   });
 
   it("classifies an index that cannot be changed as unavailable, not as a conflict", async () => {

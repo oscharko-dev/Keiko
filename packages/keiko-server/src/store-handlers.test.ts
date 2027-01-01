@@ -2452,44 +2452,48 @@ describe("DELETE /api/projects", () => {
         removeRepository: runtimeLane(),
         pruneRetainedSessions: vi.fn(source === "session-prune" ? fail : (): number => 0),
       } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+      ...(source === "open-revert-prune" ? { pruneOpenReverts: fail } : {}),
     };
   }
 
-  it.each(["workspace-cleanup", "binding-read", "binding-detach", "session-prune"])(
-    "removes the repository when its %s step fails, and says so",
-    async (source) => {
-      store.createProject(projDir);
-      const records: { readonly source?: unknown; readonly correlationId?: unknown }[] = [];
-      const correlationId = "6c2d8e10-3f4a-4b5c-8d9e-0a1b2c3d4e5f";
-      const sink = createBufferedServerLogSink();
-      setServerLogger(createServerLogger({ sink, level: "info" }));
-      try {
-        const result = await handleDeleteProject(
-          {
-            ...directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
-            correlationId,
+  it.each([
+    "workspace-cleanup",
+    "binding-read",
+    "binding-detach",
+    "session-prune",
+    "open-revert-prune",
+  ])("removes the repository when its %s step fails, and says so", async (source) => {
+    store.createProject(projDir);
+    const records: { readonly source?: unknown; readonly correlationId?: unknown }[] = [];
+    const correlationId = "6c2d8e10-3f4a-4b5c-8d9e-0a1b2c3d4e5f";
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const result = await handleDeleteProject(
+        {
+          ...directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+          correlationId,
+        },
+        deps({
+          ...failingCleanupDeps(source),
+          diagnostics: {
+            record: (record: (typeof records)[number]): number => records.push(record),
           },
-          deps({
-            ...failingCleanupDeps(source),
-            diagnostics: {
-              record: (record: (typeof records)[number]): number => records.push(record),
-            },
-          }),
-        );
-        expect(result).toMatchObject({ status: 204 });
-        expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
-          outcome: "removed",
-          completeness: "partial",
-        });
-      } finally {
-        resetServerLogger();
-      }
-      expect(store.listProjects()).toHaveLength(0);
-      expect(records).toEqual([
-        expect.objectContaining({ source: `store-handlers.${source}`, correlationId }),
-      ]);
-    },
-  );
+        }),
+      );
+      expect(result).toMatchObject({ status: 204 });
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        outcome: "removed",
+        completeness: "partial",
+      });
+    } finally {
+      resetServerLogger();
+    }
+    expect(store.listProjects()).toHaveLength(0);
+    expect(records).toEqual([
+      expect.objectContaining({ source: `store-handlers.${source}`, correlationId }),
+    ]);
+  });
 
   it("records the plain refusal of a repository with Coding tasks under the request's correlation", async () => {
     store.createProject(projDir);

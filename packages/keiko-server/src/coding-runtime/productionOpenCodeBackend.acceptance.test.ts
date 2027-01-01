@@ -242,6 +242,8 @@ interface AcceptanceObservation {
   readonly editLanded: boolean;
   readonly confinement: readonly ConfinementFacts[];
   readonly verificationSummaries: readonly string[];
+  /** The run's verification and diagnostic lines as `op:state`, in order, for a failed case. */
+  readonly verificationTrace: readonly string[];
   /** The states of the run's verification continuations, in order; a skip carries its reason. */
   readonly continuations: readonly string[];
   /** The `coding-runtime.native-build-settings.admitted` dispositions of the run, in order. */
@@ -488,14 +490,17 @@ const ACCEPTANCE_CASES: readonly AcceptanceExpectation[] = [
         expectVerifiedInMode(observed, mode, 1);
         // The governed check ran and failed before the edit: no verification line, and the
         // project itself counted all three checks (expectEveryCase), the governed one included.
-        expect(observed.governedVerifications).toEqual([]);
-        expect(observed.verificationSummaries).toEqual([
+        const context = JSON.stringify(observed);
+        expect(observed.governedVerifications, context).toEqual([]);
+        expect(observed.verificationSummaries, context).toEqual([
           "test:failed",
           "test:failed",
           "test:passed",
         ]);
-        expect(observed.runCheckCount).toBe(3);
-        expect(observed.dependencyBootstraps).toEqual(["host-shell:installed:-:refused=0"]);
+        expect(observed.runCheckCount, context).toBe(3);
+        expect(observed.dependencyBootstraps, context).toEqual([
+          "host-shell:installed:-:refused=0",
+        ]);
       },
     })),
   ),
@@ -1605,6 +1610,7 @@ function settledFacts(
   | "buildSettings"
   | "relayLines"
   | "governedVerifications"
+  | "verificationTrace"
   | "dependencyBootstraps"
 > {
   const settled = log.events.find(
@@ -1629,6 +1635,16 @@ function settledFacts(
         ? [`${String(event.extra.verifierId)}:${String(event.extra.verificationStatus)}`]
         : [],
     ),
+    verificationTrace: log.events
+      .filter(
+        (event) =>
+          (event.correlationId === runId || event.extra?.runId === runId) &&
+          /verification|diagnostic/u.test(event.op),
+      )
+      .map((event) => {
+        const state = event.extra?.state;
+        return `${event.op}:${typeof state === "string" ? state : (event.errorKind ?? "")}`;
+      }),
     continuations: log.events.flatMap((event) =>
       event.op === "coding-runtime.run.verification-continuation" && event.extra?.runId === runId
         ? [continuationWord(event.extra.state, event.extra.skipReason)]

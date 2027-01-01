@@ -19,6 +19,8 @@ import {
   readProductionWorkspaceHead,
   type ProductionWorkspaceGitState,
 } from "../coding-runtime/productionWorkspaceHeadReader.js";
+import { releaseAbandonedLocksBefore } from "../gitDelivery/abandonedGitLocks.js";
+import { processServerLogSink } from "../process-log-sink.js";
 import type { ActiveWorkspacePointerStore } from "./active-store.js";
 import { buildBinding } from "./binding.js";
 import {
@@ -171,7 +173,11 @@ function gitOutput(
 function gitSwitch(
   root: string,
   target: string,
-  options: { readonly detached?: boolean; readonly beforeSpawn?: () => void } = {},
+  options: {
+    readonly detached?: boolean;
+    readonly beforeSpawn?: () => void;
+    readonly correlationId?: string | undefined;
+  } = {},
 ): void {
   const env = gitEnv();
   const executable = trustedGitExecutable(root, env);
@@ -184,6 +190,12 @@ function gitSwitch(
     target,
   ]);
   options.beforeSpawn?.();
+  releaseAbandonedLocksBefore(
+    "branch-selection",
+    root,
+    processServerLogSink(),
+    options.correlationId,
+  );
   execFileSync(executable, args, { env, timeout: 0, stdio: "ignore", windowsHide: true });
 }
 
@@ -494,7 +506,7 @@ function switchLocalBranch(
   if (live?.gitDir !== prior.gitDir || live.head !== prior.head || live.branch !== prior.branch)
     throw new TaskWorkspaceError("POINTER_DRIFT", "The local checkout changed during selection.");
   try {
-    gitSwitch(root, branch, { beforeSpawn });
+    gitSwitch(root, branch, { beforeSpawn, correlationId: request.correlationId });
   } catch (error) {
     throw new TaskWorkspaceError(
       "BRANCH_CONFLICT",

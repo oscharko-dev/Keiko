@@ -2,8 +2,10 @@ import type { RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
 import {
   recoverCheckOwners,
   verificationRoots,
+  type WindowsRunRoot,
   type RecoveryReason,
 } from "./nativeCheckRecovery.js";
+import { startedNotBefore } from "./nativeCheckOwner.js";
 import { nativeCheckBootDigest } from "./nativeCheckBoot.js";
 import { randomUUID } from "node:crypto";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
@@ -307,7 +309,8 @@ export interface ClosedInterruptedRun {
 export interface NativeVerificationStore {
   readonly track?: (runId: string, pid: number) => () => void;
   readonly blockReason?: (checkout: string) => RecoveryReason | "checkout-busy" | undefined;
-  readonly acquire: (checkout: string, runId: string) => (() => void) | "busy";
+  /** `check-unconfirmed`: the host could not name the run's own process; no other run holds it. */
+  readonly acquire: (checkout: string, runId: string) => (() => void) | "check-unconfirmed";
   /** Only a supervisor or trusted restart reconciliation with complete end evidence. */
   readonly reaped: (runId: string) => void;
   readonly busy: (checkout: string) => boolean;
@@ -530,16 +533,19 @@ export function codingRunExecutes(run: RunEnd | undefined): boolean {
 const openQuestions = new Map<string, Set<string>>();
 const MAX_RUNS_WITH_OPEN_QUESTIONS = 256;
 
-export function noteRunQuestion(runId: string, callId: string, open: boolean): void {
+/** Returns whether this opened or closed the question, so a repeated report is told apart. */
+export function noteRunQuestion(runId: string, callId: string, open: boolean): boolean {
   const calls = openQuestions.get(runId) ?? new Set<string>();
+  const changed = calls.has(callId) !== open;
   if (open) calls.add(callId);
   else calls.delete(callId);
   openQuestions.delete(runId);
-  if (calls.size === 0) return;
+  if (calls.size === 0) return changed;
   openQuestions.set(runId, calls);
   const oldest = openQuestions.keys().next();
   if (openQuestions.size > MAX_RUNS_WITH_OPEN_QUESTIONS && oldest.done !== true)
     openQuestions.delete(oldest.value);
+  return changed;
 }
 
 const CHILD_QUESTION_PREFIX = "child:";
@@ -714,11 +720,30 @@ function recoverNativeChecks(db: DatabaseSync, context?: RuntimeCleanupContext):
   });
 }
 
+// The run's own process tracking stores the exact creation time as soon as PowerShell has given a list.
+// Until then, and where that never happens, the time the run was admitted is the earliest possible one.
+// A ledger without that run still has a bound: no child is older than this server.
+function windowsRootOwner(db: DatabaseSync): WindowsRunRoot {
+  const admitted = db.prepare("SELECT created_at FROM coding_runtime_snapshots WHERE run_id = ?");
+  const root = db.prepare(
+    `SELECT pid, created_at FROM coding_windows_runtime_recovery
+     WHERE run_id = ? AND pid IS NOT NULL AND created_at IS NOT NULL AND cleanup IS NULL`,
+  );
+  return (runId, pid) => {
+    const row = root.get(runId);
+    const recorded = row && checkedWindowsRoot(row.pid, row.created_at, undefined);
+    if (recorded?.pid === pid && recorded.createdAt !== undefined)
+      return { pid, started: recorded.createdAt, unique: null };
+    const since = Date.parse(String(admitted.get(runId)?.created_at));
+    return startedNotBefore(pid, Number.isNaN(since) ? performance.timeOrigin : since);
+  };
+}
+
 function nativeVerificationStore(
   db: DatabaseSync,
   context?: RuntimeCleanupContext,
 ): NativeVerificationStore {
-  const owners = verificationRoots(context);
+  const owners = verificationRoots(windowsRootOwner(db), context);
   const marker = db.prepare(
     `INSERT INTO coding_native_checks (checkout_digest, reservation, run_id, host_uptime, boot_digest,
       owner_pid, owner_started, owner_unique) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -729,7 +754,7 @@ function nativeVerificationStore(
   const held = db.prepare("SELECT 1 FROM coding_native_checks WHERE checkout_digest = ? LIMIT 1");
   const clear = db.prepare("DELETE FROM coding_native_checks WHERE run_id = ?");
   recoverNativeChecks(db, context);
-  const reconcile = recoverCheckOwners(db, context);
+  const reconcile = recoverCheckOwners(db, owners.ended, context);
   function blockReason(checkout: string): RecoveryReason | "checkout-busy" | undefined {
     const digest = sha256Hex(checkout);
     const reason = reconcile(digest);
@@ -741,11 +766,11 @@ function nativeVerificationStore(
     reaped: (runId): void => {
       clear.run(runId);
     },
-    acquire: (checkout, runId): (() => void) | "busy" => {
+    acquire: (checkout, runId): (() => void) | "check-unconfirmed" => {
       const digest = sha256Hex(checkout);
       const token = randomUUID();
       const owner = owners.lookup(runId);
-      if (owner === "busy") return "busy";
+      if (owner === "check-unconfirmed") return owner;
       marker.run(
         digest,
         token,

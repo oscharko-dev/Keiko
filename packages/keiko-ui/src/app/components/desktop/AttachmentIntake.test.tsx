@@ -11,6 +11,7 @@
 //   - Static top-level imports from "@/lib/types" only.
 //   - All session deps injected via ChatSessionProvider.
 
+import { openComposerMenu } from "./composer/_composerMenuTestSupport";
 import {
   act,
   fireEvent,
@@ -203,7 +204,7 @@ describe("AC #1 — text-only model blocks image upload", () => {
 
     renderWindow(session);
 
-    expect(screen.getByRole("button", { name: "Attach file" })).toBeEnabled();
+    expect(openComposerMenu().getByRole("button", { name: "Attach file" })).toBeEnabled();
     const input = document.querySelector('input[type="file"]');
     expect(input).toBeInTheDocument();
     expect(input).not.toHaveAttribute("accept");
@@ -216,7 +217,7 @@ describe("AC #1 — text-only model blocks image upload", () => {
 
     renderWindow(session);
 
-    const attachBtn = screen.getByRole("button", { name: "Attach file" });
+    const attachBtn = openComposerMenu().getByRole("button", { name: "Attach file" });
     expect(attachBtn).not.toHaveAttribute("aria-disabled", "true");
   });
 });
@@ -871,11 +872,11 @@ describe("AC #4 — no absolute paths leaked in chip display", () => {
 // ─── Accessibility checks ─────────────────────────────────────────────────────
 
 describe("Accessibility", () => {
-  it("attach button has aria-label='Attach file'", () => {
+  it("the plus menu offers 'Attach file'", () => {
     const session = makeSession();
     renderWindow(session);
 
-    expect(screen.getByRole("button", { name: "Attach file" })).toBeInTheDocument();
+    expect(openComposerMenu().getByRole("button", { name: "Attach file" })).toBeInTheDocument();
   });
 
   it("drop zone is decorative and hidden until a file drag is active (uiux-fix F040 C207/C320)", () => {

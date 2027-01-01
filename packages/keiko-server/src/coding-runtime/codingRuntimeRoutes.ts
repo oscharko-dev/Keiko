@@ -47,7 +47,7 @@ import {
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import { codingUndoUnavailable } from "./codingRuntimeRevert.js";
+import { codingUndoUnavailable, publicRevertState } from "./codingRuntimeRevert.js";
 import { unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { unpairedCodingWorkbenchRuntimeQuestionsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import { unpairedCodingWorkbenchRuntimeMcpChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
@@ -1196,12 +1196,16 @@ export const handleCodingRuntimeInbox = runChannelProjection(
  */
 export const handleCodingRuntimeRevertState = runChannelProjection(
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
-  async ({ operations, runId }, _ctx, deps) => ({
-    revert: await operations.revertState(runId),
-    git: await settledTurnGit(operations, deps, runId),
-    // LEGACY-WINDOWS-TOOLS: only the direct profile supplies a route-wide Undo reason.
-    unavailable: codingUndoUnavailable(process.platform, productionOpenCodeToolProfile()),
-  }),
+  async ({ operations, runId }, _ctx, deps) => {
+    const state = await operations.revertState(runId);
+    const git = await settledTurnGit(operations, deps, runId);
+    return {
+      revert: publicRevertState(state, git),
+      git,
+      // LEGACY-WINDOWS-TOOLS: only the direct profile supplies a route-wide Undo reason.
+      unavailable: codingUndoUnavailable(process.platform, productionOpenCodeToolProfile()),
+    };
+  },
 );
 
 /**

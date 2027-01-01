@@ -23,6 +23,7 @@ import type {
   RealtimeVoicePhase,
 } from "./hooks/useRealtimeVoice";
 import type { ConversationMemoryActionWire } from "@/lib/types";
+import { COMPOSER_ICON_CLASS } from "./composer/composerClasses";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const CloseIcon = Icons.close;
@@ -72,7 +73,7 @@ export function VoiceRealtimeButton({
     <button
       type="button"
       ref={buttonRef}
-      className={`cmp-icon cmp-voice ui-tip${compact ? " cmp-mode-compact" : ""}`}
+      className={`${COMPOSER_ICON_CLASS} cmp-voice ui-tip${compact ? " cmp-mode-compact" : ""}`}
       data-recording={connected || negotiating ? "true" : "false"}
       data-tip={label}
       aria-label={label}

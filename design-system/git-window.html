@@ -1272,7 +1272,9 @@
           count and Show Keiko files above the list, even when the project count is zero. Show the
           count as a lower bound if Git stopped early. Hide Keiko files restores the project view.
           Stage all follows the displayed list. Keep staged files and conflicts visible in both
-          views.
+          views. The diff of a file in conflict shows both sides between Git's own markers. When the
+          file has no lines to compare, the empty diff says why it can be so and names the next
+          step: keep the version you want, then stage the file.
         </p>
         <p class="lead">
           If Git takes too long to read status, branches, remotes, history, a diff or sync details,
@@ -2129,53 +2131,6 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             This repository has no server yet. Add a Git remote named origin, then try again.
           </p>
         </div>
-        <h3 id="initialize-folder">An ordinary folder</h3>
-        <p>
-          The Changes tab says that the folder is not a Git repository and offers one action.
-          Nothing is created before the person confirms.
-        </p>
-        <div class="gw-ask-pair">
-          <section class="gw-ask" lang="en" aria-label="This folder is not a Git repository.">
-            <p>This folder is not a Git repository.</p>
-            <div><button class="c-btn">Initialize Git repository</button></div>
-          </section>
-          <section
-            class="gw-ask"
-            lang="en"
-            aria-label="Initialize this folder as a Git repository?"
-          >
-            <h3>Initialize this folder as a Git repository?</h3>
-            <p>
-              Keiko creates a local Git repository with the branch main in this folder. Your files
-              stay unchanged and nothing is committed or uploaded.
-            </p>
-            <p>/Users/sam/Projects/notes</p>
-            <div class="gw-ask-f">
-              <button class="c-btn">Cancel</button
-              ><button class="c-btn c-btn--primary">Initialize Git repository</button>
-            </div>
-          </section>
-          <section class="gw-ask" lang="de" aria-label="Dieser Ordner ist kein Git-Repository.">
-            <p>Dieser Ordner ist kein Git-Repository.</p>
-            <div><button class="c-btn">Git-Repository anlegen</button></div>
-          </section>
-          <section
-            class="gw-ask"
-            lang="de"
-            aria-label="In diesem Ordner ein Git-Repository anlegen?"
-          >
-            <h3>In diesem Ordner ein Git-Repository anlegen?</h3>
-            <p>
-              Keiko legt in diesem Ordner ein lokales Git-Repository mit dem Branch main an. Deine
-              Dateien bleiben unverändert, und es wird nichts committet oder hochgeladen.
-            </p>
-            <p>/Users/sam/Projects/notes</p>
-            <div class="gw-ask-f">
-              <button class="c-btn">Abbrechen</button
-              ><button class="c-btn c-btn--primary">Git-Repository anlegen</button>
-            </div>
-          </section>
-        </div>
         <p>
           Push, Publish upstream and Create pull request ask once before anything leaves the
           computer. Each dialog names the repository, server, branch and head commit. A push shows
@@ -2410,7 +2365,7 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <div class="c-msg-tt">This folder is in use right now</div>
                 <p class="c-msg-tx">
                   Nothing was sent. A Workbench task or another Git step is using it, or a finished
-                  task can still be undone. Try again when that is done.
+                  task's changes are being undone or restored. Try again when that is done.
                 </p>
               </div>
             </div>
@@ -2498,8 +2453,8 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <div class="c-msg-tt">Dieser Ordner wird gerade benutzt</div>
                 <p class="c-msg-tx">
                   Es wurde nichts gesendet. Eine Workbench-Aufgabe oder ein anderer Git-Schritt
-                  benutzt ihn, oder eine beendete Aufgabe lässt sich noch rückgängig machen.
-                  Versuche es erneut, wenn das erledigt ist.
+                  benutzt ihn, oder Änderungen einer beendeten Aufgabe werden gerade zurückgenommen
+                  oder wiederhergestellt. Versuche es erneut, wenn das erledigt ist.
                 </p>
               </div>
             </div>
@@ -3170,6 +3125,50 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
               </tr>
             </tbody>
           </table>
+        </div>
+        <p>
+          A stage, unstage, commit or branch step that meets a locked repository says that nothing
+          was changed and that waiting helps. Keiko removes a lock only when a crash of its own left
+          it. For any other lock it also names the file a person can delete once no Git is running.
+        </p>
+        <div class="gw-ask-pair">
+          <div class="gw-ask-says" lang="en">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Commit: Recovery required</div>
+                <p class="c-msg-tx">
+                  Another Git operation has this repository locked or just changed it, for example
+                  in another Workbench. Nothing was changed. Wait until it has finished, then try
+                  again. If this message stays and no Git is running any more, a crashed Git left
+                  its lock behind. Then delete its lock file and try again: usually index.lock in
+                  the repository's .git folder, for a task workspace in that repository's
+                  .git/worktrees folder.
+                </p>
+              </div>
+            </div>
+          </div>
+          <div class="gw-ask-says" lang="de">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Commit: Wiederherstellung erforderlich</div>
+                <p class="c-msg-tx">
+                  Ein anderer Git-Vorgang hat dieses Repository gerade gesperrt oder verändert, zum
+                  Beispiel in einer anderen Workbench. Es wurde nichts geändert. Warte, bis er
+                  fertig ist, und versuche es dann erneut. Wenn die Meldung bleibt und kein Git mehr
+                  läuft, hat ein abgestürztes Git seine Sperre liegen lassen. Lösche dann die
+                  Sperrdatei und versuche es erneut: meist index.lock im Ordner .git des
+                  Repositorys, bei einem Arbeitsbereich einer Aufgabe im Ordner .git/worktrees
+                  dieses Repositorys.
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 

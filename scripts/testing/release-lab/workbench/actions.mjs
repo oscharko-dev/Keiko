@@ -462,14 +462,30 @@ function agentSelectionResponse(response, baseURL) {
   );
 }
 
-async function clickWorkbenchAgent(session, selected, other) {
-  await expect(selected).toBeEnabled();
+/** The one chip for how Keiko works: Build, Plan or an own agent, and the rights. */
+function modeChip(frame) {
+  return frame.getByRole("combobox", { name: "Run authority", exact: true });
+}
+
+async function openAgents(frame) {
+  const chip = modeChip(frame);
+  await expect(chip).toBeEnabled();
+  if ((await chip.getAttribute("aria-expanded")) !== "true") await chip.click();
+}
+
+function agentOption(page, name) {
+  return page.getByRole("option", { name: new RegExp("^" + name + "(?:$| )", "u") });
+}
+
+async function clickWorkbenchAgent(session, frame, selected, other) {
+  const { page } = session;
+  await openAgents(frame);
+  await expect(agentOption(page, other)).toHaveAttribute("aria-selected", "true");
   const [response] = await Promise.all([
-    session.page.waitForResponse((response) => agentSelectionResponse(response, session.baseURL)),
-    selected.click(),
+    page.waitForResponse((response) => agentSelectionResponse(response, session.baseURL)),
+    agentOption(page, selected).click(),
   ]);
-  await expect(selected).toHaveAttribute("aria-pressed", "true");
-  await expect(other).toHaveAttribute("aria-pressed", "false");
+  await expect(modeChip(frame)).toContainText(selected);
   const request = response.request();
   const upload = agentSelectionUpload(request);
   const { documentRef, codingWorkbenchInteraction: interaction } = upload;
@@ -516,15 +532,11 @@ function assertWorkbenchAgentSelectionPair(first, second, count) {
 
 export async function observeWorkbenchAgentSelection(session, label) {
   const frame = await openWorkbench(session, label);
-  const agents = frame.getByRole("group", { name: "Agent", exact: true });
-  const build = agents.getByRole("button", { name: "Build", exact: true });
-  const plan = agents.getByRole("button", { name: "Plan", exact: true });
   await expect(frame).toHaveAttribute("data-state", "idle");
-  await expect(build).toHaveAttribute("aria-pressed", "true");
-  await expect(plan).toHaveAttribute("aria-pressed", "false");
+  await expect(modeChip(frame)).toContainText("Build");
 
-  const planProof = await clickWorkbenchAgent(session, plan, build);
-  const buildProof = await clickWorkbenchAgent(session, build, plan);
+  const planProof = await clickWorkbenchAgent(session, frame, "Plan", "Build");
+  const buildProof = await clickWorkbenchAgent(session, frame, "Build", "Plan");
   await expect(frame).toHaveAttribute("data-state", "idle");
   const rows = workbenchAgentSelectionEvents(await observeWorkbenchAgentJournal(session.stateDir));
   const first = assertWorkbenchAgentSelection("plan", planProof, rows);
@@ -696,19 +708,19 @@ export async function observeWorkbenchCustomAgentSelection(session, label) {
   const frame = await openWorkbench(session, label);
   const turn = session.provider.turn(true);
   const fixture = seedWorkbenchCustomAgent(await customAgentWorkspace(session, label), turn);
-  const agents = frame.getByRole("group", { name: "Agent", exact: true });
-  const build = agents.getByRole("button", { name: "Build", exact: true });
-  const custom = agents.getByRole("button", { name: fixture.name, exact: true });
-  await expect(custom).toHaveCount(0);
-  await expect(build).toHaveAttribute("aria-pressed", "true");
+  await openAgents(frame);
+  await expect(agentOption(session.page, "Build")).toHaveAttribute("aria-selected", "true");
+  await expect(agentOption(session.page, fixture.name)).toHaveCount(0);
+  await session.page.keyboard.press("Escape");
   holdDiagnosticSecret(turn.task);
   const runId = await startFixtureRun(frame, turn);
   await expect(frame).toHaveAttribute("data-state", "running");
   await expect.poll(() => turn.attempts).toBe(1);
   await pauseWorkbenchForCustomAgent(session, frame, runId, fixture);
-  await expect(custom).toBeVisible();
-  const proof = await clickWorkbenchAgent(session, custom, build);
-  const buildProof = await clickWorkbenchAgent(session, build, custom);
+  await openAgents(frame);
+  await expect(agentOption(session.page, fixture.name)).toBeVisible();
+  const proof = await clickWorkbenchAgent(session, frame, fixture.name, "Build");
+  const buildProof = await clickWorkbenchAgent(session, frame, "Build", fixture.name);
   await expect(frame).toHaveAttribute("data-state", "paused");
   check(turn.attempts === 1 && !turn.closed, "workbench-agent-paused-turn");
   const rows = await observeWorkbenchAgentJournal(session.stateDir);

@@ -17,6 +17,43 @@
   overscroll-behavior: contain;
 }
 
+/* Two choices in one menu: each names its own chosen option, and the first heading keeps the room
+   that a menu's title bar would give it. */
+.cmpViewportMenuScroll[data-two-choices] {
+  padding: var(--space-2);
+}
+
+.cmpViewportMenuScroll[data-two-choices] .cmpPairedLabel {
+  padding: var(--space-2) var(--space-2) var(--space-2);
+}
+
+/* Both chosen options look alike; the keyboard's place is an outline and no third colour. */
+.cmpViewportMenuScroll[data-two-choices] .cmpPairedOption[aria-selected="true"] {
+  border-color: color-mix(in oklch, var(--accent) 34%, var(--border-default));
+  background: color-mix(in oklch, var(--accent) 14%, transparent);
+}
+
+.cmpViewportMenuScroll[data-two-choices] .cmpPairedOption[aria-selected="false"] {
+  border-color: transparent;
+  background: transparent;
+}
+
+.cmpViewportMenuScroll[data-two-choices]
+  .cmpPairedOption[aria-selected="false"]:hover:not([data-disabled="true"]) {
+  background: color-mix(in oklch, var(--accent) 6%, transparent);
+}
+
+.cmpViewportMenuScroll[data-two-choices] .cmpPairedOption:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.cmpChosen {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--accent-on-tint);
+}
+
 .cmpMenuSearch {
   padding: var(--space-2) var(--space-3);
   flex: none;

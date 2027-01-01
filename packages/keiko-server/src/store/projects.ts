@@ -1,6 +1,7 @@
 // ADR-0013 — projects CRUD. All SQL is module-scope constants; no string-interpolation into SQL.
 
 import type { DatabaseSync } from "node:sqlite";
+import { ERASED_OWNER } from "./chatErasure.js";
 import type { Project, UpdateProjectPatch } from "./types.js";
 import { notFound } from "./errors.js";
 
@@ -23,7 +24,8 @@ function rowToProject(row: ProjectRow): Project {
 }
 
 const SQL_LIST =
-  "SELECT path, name, favorite, created_at, last_opened_at FROM projects ORDER BY path";
+  "SELECT path, name, favorite, created_at, last_opened_at FROM projects " +
+  `WHERE path <> '${ERASED_OWNER}' ORDER BY path`;
 const SQL_GET =
   "SELECT path, name, favorite, created_at, last_opened_at FROM projects WHERE path = ?";
 // UPSERT: if path already exists, bump last_opened_at; createdAt is preserved by ON CONFLICT DO UPDATE.

@@ -17,9 +17,13 @@ import {
 } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
+import { Icons } from "../../Icons";
+import { Button } from "../shared/Button";
+import { InlineMessage } from "../shared/InlineMessage";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 
+const ErrorIcon = Icons.error;
 const MCP_LABEL_ID = "coding-workbench-mcp-label";
 
 const STATUS_LABELS: Readonly<Record<CodingWorkbenchMcpServerStatus, CodingWorkbenchMessageKey>> = {
@@ -67,12 +71,18 @@ export function McpServersView({ mcp }: { readonly mcp: UseCodingWorkbenchMcpRes
   if (held) return null;
   if (mcp.status === "unavailable") {
     return (
-      <p className={styles["cmp-skills-unavailable"]} role="note">
-        {t("codingWorkbench.mcp.unavailable")}{" "}
-        <button type="button" onClick={mcp.retry}>
-          {t("codingWorkbench.mcp.retry")}
-        </button>
-      </p>
+      <InlineMessage
+        compact
+        announce
+        tone="danger"
+        icon={<ErrorIcon size={16} />}
+        title={t("codingWorkbench.mcp.unavailable")}
+        actions={
+          <Button size="sm" onClick={mcp.retry}>
+            {t("codingWorkbench.mcp.retry")}
+          </Button>
+        }
+      />
     );
   }
   if (mcp.servers.length === 0) return null;

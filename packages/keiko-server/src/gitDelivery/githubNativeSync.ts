@@ -296,7 +296,7 @@ async function scopedFetch(
       remoteUrl: connectedFetchUrl(binding),
       credential,
       scratchRoot: deps.githubConnections?.nativeFetchScratch,
-      transport: gitConnectorTransport(deps, correlationId, binding.endpoints.webUrl),
+      transport: gitConnectorTransport(deps, binding.endpoints.webUrl, correlationId),
       fetchIsCurrent: current,
       joinIsCurrent: () => joinMayStart(options, binding),
       reviewed: invocation.reviewed,

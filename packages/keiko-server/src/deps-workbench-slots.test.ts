@@ -1,12 +1,21 @@
 import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as runtimeControl from "./coding-runtime/codingRuntimeControlPlane.js";
 import { CodingRunAdmissionWindow } from "./coding-runtime/codingRunAdmissionWindow.js";
+import { createOpenRevertRecords } from "./coding-runtime/interruptedRevert.js";
 import { CodingRuntimeOrchestrator } from "./coding-runtime/codingRuntimeOrchestrator.js";
 import type { CodingRuntimeManager } from "./coding-runtime/codingRuntimeManager.js";
 import type { CodingRuntimeTaskOutcome } from "./coding-runtime/productionCodingRuntimeHost.js";
@@ -141,15 +150,42 @@ function completeHistoryTask(
   );
 }
 
-async function seedInterruptedWorkbench(uiDbPath: string, runId: string): Promise<string> {
-  const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "5" }, false, uiDbPath);
-  const root = tmp("recovery-workspace-");
-  deps.store.createProject(root);
+function boundWorkbench(
+  deps: UiHandlerDeps,
+  root: string,
+): {
+  readonly bound: ReturnType<
+    NonNullable<NonNullable<UiHandlerDeps["workspaceLifecycle"]>["selectFolder"]>
+  >;
+  readonly snapshots: NonNullable<UiHandlerDeps["codingRuntimeSnapshotStore"]>;
+} {
   const view = deps.workbenchSelection?.(4);
   const bound = view?.workspaceLifecycle?.selectFolder?.({ root, requestedBy: "test-operator" });
   const snapshots = view?.codingRuntimeSnapshotStore;
   if (bound === undefined || snapshots === undefined) throw new Error("Expected a bound workspace");
+  return { bound, snapshots };
+}
+
+async function seedInterruptedWorkbench(
+  uiDbPath: string,
+  runId: string,
+  root = tmp("recovery-workspace-"),
+): Promise<string> {
+  const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "5" }, false, uiDbPath);
+  deps.store.createProject(root);
+  const { bound, snapshots } = boundWorkbench(deps, root);
   snapshots.create({ ...liveRun(runId), ...runtimeWorkspaceBindingFacts(bound) });
+  deps.store.codingHistory?.begin({
+    projectPath: root,
+    title: "Interrupted task",
+    modelId: "coding",
+    workspaceId: bound.instance.workspaceId,
+    taskId: `task-${runId}`,
+    branch: "main",
+    operatorDigest: createHash("sha256").update("test-operator").digest("hex"),
+    runId,
+    intent: "Change the files",
+  });
   await deps.dispose?.();
   return bound.instance.workspaceId;
 }
@@ -714,6 +750,7 @@ interface RetainedRetryUndoState {
   readonly root: string;
   readonly restarted: UiHandlerDeps;
   readonly prior: CodingRunOperations;
+  readonly unrelated: string;
   readonly unrelatedRunId: string;
 }
 
@@ -750,7 +787,15 @@ async function prepareRetainedRetryUndoState(
     expect(control.scheduledWakeHost().blocked()).toBe("undo-window");
   });
   expect(stop).not.toHaveBeenCalled();
-  return { root, restarted, prior, unrelatedRunId: started.snapshot.runId };
+  return { root, restarted, prior, unrelated, unrelatedRunId: started.snapshot.runId };
+}
+
+function expectOnlyCommitsBesideUndo(state: RetainedRetryUndoState): void {
+  const reserve = state.restarted.reserveCodingCheckoutMutation;
+  expect(reserve?.(state.unrelated)).toBeUndefined();
+  const release = reserve?.(state.unrelated, { leavesFiles: true });
+  expect(release).toBeTypeOf("function");
+  release?.();
 }
 
 async function assertRetainedRetrySuccessor(
@@ -769,6 +814,16 @@ async function assertRetainedRetrySuccessor(
   expect(
     state.restarted.workbenchWorkspaceHold?.(heldWorkspace, undefined, { ignoreUndoWindow: true }),
   ).toBeUndefined();
+  // A person commits and pushes a finished run's work now; what changes files waits for the Undo.
+  expectOnlyCommitsBesideUndo(state);
+  // While the window closes, its last write may still come: a commit waits as well.
+  const closing = vi.fn();
+  stop.mockImplementationOnce(() => {
+    closing(
+      state.restarted.reserveCodingCheckoutMutation?.(state.unrelated, { leavesFiles: true }),
+    );
+    return Promise.resolve({ ok: true, status: "stopped" });
+  });
   const result = await state.prior.retry(RETIRED_LOCAL_RUN, {
     requestId: "retry-retained-from-undo",
     taskIntent: "Continue interrupted task",
@@ -781,6 +836,7 @@ async function assertRetainedRetrySuccessor(
   );
   expect(result.snapshot.startSelection).toEqual(retainedRetryAdmission(state.root).startSelection);
   expect(stop).toHaveBeenCalledWith(state.unrelatedRunId, "succeeded");
+  expect(closing).toHaveBeenCalledExactlyOnceWith(undefined);
 }
 
 async function verifyClosedActivitySlotKeepsRunOwnership(uiDbPath: string): Promise<void> {
@@ -1250,6 +1306,7 @@ describe("parallel Coding Workbench slots", () => {
       expect(
         deps.workbenchWorkspaceHold?.(workspaceId, undefined, { ignoreUndoWindow: true }),
       ).toMatchObject({ cause: "run-executing" });
+      expect(deps.reserveCodingCheckoutMutation?.(heldRoot, { leavesFiles: true })).toBeUndefined();
     } finally {
       launch.resolve(undefined);
       await held;
@@ -1460,6 +1517,84 @@ describe("parallel Coding Workbench slots", () => {
     await verifyClosedActivitySlotKeepsRunOwnership(
       join(tmp("ui-workbench-slots-lowered-"), "keiko-ui.db"),
     );
+  });
+
+  it("tells what a crash left of an undo of a detached run, and drops it when dismissed", async () => {
+    const directory = tmp("keiko-interrupted-undo-");
+    const uiDbPath = join(directory, "keiko-ui.db");
+    const runId = "run-interrupted-undo";
+    const project = tmp("keiko-interrupted-undo-project-");
+    await seedInterruptedWorkbench(uiDbPath, runId, project);
+    const content = "back\n";
+    createOpenRevertRecords(directory, undefined, () => undefined).open({
+      runId,
+      workspaceRoot: project,
+      action: "undo",
+      files: [
+        {
+          path: "gone.txt",
+          before: "absent",
+          after: `sha256:${createHash("sha256").update(content).digest("hex")}`,
+          patch: `--- /dev/null\n+++ b/gone.txt\n@@ -0,0 +1 @@\n+${content}`,
+        },
+        { path: "by-hand.txt", before: "absent" },
+      ],
+      staged: false,
+    });
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "1" }, false, uiDbPath);
+    try {
+      const operations = requireRunOperations(deps, runId);
+      await expect(operations.revertState(runId)).resolves.toMatchObject({
+        interrupted: {
+          action: "undo",
+          outstanding: { paths: ["gone.txt"] },
+          byHand: { paths: ["by-hand.txt"] },
+        },
+      });
+      const revision = (await operations.getSnapshot(runId))?.revision ?? -1;
+      await expect(
+        operations.submitRevert(runId, {
+          requestId: "request-dismiss",
+          expectedRevision: revision,
+          action: "dismiss",
+        }),
+      ).resolves.toMatchObject({ ok: true });
+      expect((await operations.revertState(runId))?.interrupted).toBeUndefined();
+    } finally {
+      await disposeComposedWorkbenches();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("lets what a crash left of an undo go with its project", async () => {
+    const directory = tmp("keiko-removed-undo-");
+    const uiDbPath = join(directory, "keiko-ui.db");
+    const runId = "run-removed-undo";
+    const project = tmp("keiko-removed-undo-project-");
+    await seedInterruptedWorkbench(uiDbPath, runId, project);
+    createOpenRevertRecords(directory, undefined, () => undefined).open({
+      runId,
+      workspaceRoot: project,
+      action: "undo",
+      files: [{ path: "private.txt", before: "absent" }],
+      staged: false,
+    });
+    const records = (): readonly string[] =>
+      readdirSync(join(directory, "coding-runtime", "open-reverts"));
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "1" }, false, uiDbPath);
+    try {
+      // A folder that is away for now says nothing about its task.
+      renameSync(project, `${project}-away`);
+      deps.pruneOpenReverts?.();
+      expect(records()).toEqual([`${runId}.json`]);
+      renameSync(`${project}-away`, project);
+      deps.store.deleteProject(project);
+      deps.pruneOpenReverts?.();
+      expect(records()).toEqual([]);
+    } finally {
+      await disposeComposedWorkbenches();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("answers a detached run without calling the primary controller", async () => {

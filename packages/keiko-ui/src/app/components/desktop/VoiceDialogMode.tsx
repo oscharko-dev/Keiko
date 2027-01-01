@@ -26,6 +26,7 @@ import {
   voiceDialogStateIsLive,
   type VoiceDialogState,
 } from "./hooks/voice-dialog-state";
+import { COMPOSER_ICON_CLASS } from "./composer/composerClasses";
 
 // Display label per persona, for every surface that offers one. Content-free: the label describes the
 // product persona the user picks, never an underlying voice id (which the server resolves and the
@@ -73,7 +74,7 @@ export function VoiceDialogModeSwitch({
       data-tip={label}
       data-active={active ? "true" : "false"}
       disabled={disabled}
-      className={`cmp-icon cmp-voice cmp-voice-dialog-logo ui-tip${compact ? " cmp-mode-compact" : ""}`}
+      className={`${COMPOSER_ICON_CLASS} cmp-voice cmp-voice-dialog-logo ui-tip${compact ? " cmp-mode-compact" : ""}`}
       onClick={onToggle}
     >
       <KeikoLogoGlyph />
@@ -124,7 +125,7 @@ export function VoiceDialogInterruptButton({
   return (
     <button
       type="button"
-      className={iconOnly ? "cmp-icon ui-tip" : "cmp-voice-btn"}
+      className={iconOnly ? `${COMPOSER_ICON_CLASS} ui-tip` : "cmp-voice-btn"}
       data-tip={t("voiceDialog.interrupt.action")}
       aria-label={t("voiceDialog.interrupt.ariaLabel")}
       // GEN-UI-A11Y-013: aria-disabled + guarded onClick keep the control focusable and its
@@ -269,12 +270,7 @@ export function VoiceDialogControls({
         onSelect={onSelectPersona}
         compact={compact}
       />
-      <VoicePlaybackMuteButton
-        muted={muted}
-        onToggle={onToggleMute}
-        buttonRef={muteButtonRef}
-        compact={compact}
-      />
+      <VoicePlaybackMuteButton muted={muted} onToggle={onToggleMute} buttonRef={muteButtonRef} />
       {onInterrupt !== undefined ? (
         <VoiceDialogInterruptButton canInterrupt={canInterrupt} onInterrupt={onInterrupt} />
       ) : null}

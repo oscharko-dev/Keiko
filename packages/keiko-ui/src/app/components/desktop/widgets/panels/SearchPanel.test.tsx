@@ -18,6 +18,7 @@ import {
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
 import { SearchPanel } from "./SearchPanel";
+import { requestWorkspaceSearchFocus } from "./searchPanelEvents";
 import {
   useRegisterWorkspaceReplaceBuffer,
   WorkspaceReplaceBufferProvider,
@@ -248,6 +249,22 @@ describe("SearchPanel", () => {
   afterEach((): void => {
     resetClientDiagnosticWriter();
     vi.clearAllMocks();
+  });
+
+  it("takes the keyboard it was asked for before it had loaded", () => {
+    requestWorkspaceSearchFocus();
+    render(<SearchPanel root="/repo" />);
+    expect(screen.getByRole("searchbox", { name: "Search files and symbols" })).toHaveFocus();
+  });
+
+  it("takes the keyboard once there is a workspace to search", () => {
+    requestWorkspaceSearchFocus();
+    const view = render(<SearchPanel />);
+    const field = (): HTMLElement =>
+      screen.getByRole("searchbox", { name: "Search files and symbols" });
+    expect(field()).not.toHaveFocus();
+    view.rerender(<SearchPanel root="/repo" />);
+    expect(field()).toHaveFocus();
   });
 
   it("renders an interactive searchbox instead of the previous placeholder", (): void => {

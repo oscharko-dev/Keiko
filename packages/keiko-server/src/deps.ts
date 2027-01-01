@@ -1,3 +1,4 @@
+import { keepGitLockRecordsIn } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import {
   createRunTurnGitLedger,
   type TurnGitOutcomeLedger,
@@ -311,7 +312,11 @@ import {
   keikoDataFolderNames,
   uiDatabaseFolder,
 } from "./launch-directory.js";
-import { containsPath } from "@oscharko-dev/keiko-git";
+import {
+  containsPath,
+  endGitProcessTreesWith,
+  type GitRunEndReason,
+} from "@oscharko-dev/keiko-git";
 import { announceKeikoDataFolders } from "./keiko-data-folders.js";
 import type { CodexSubscriptionProfileCoordinator } from "./coding-codex-subscription.js";
 import {
@@ -322,6 +327,8 @@ import {
   validateProjectPath,
   type UiStore,
   type WorkspaceManifestRecordRow,
+  holdDataFolder,
+  type DataFolderHold,
 } from "./store/index.js";
 import { createTerminalExecutionManager, type TerminalExecutionManager } from "./terminal.js";
 import { createCommandRunnerManager, type CommandRunnerManager } from "./command-runner.js";
@@ -397,7 +404,11 @@ import {
   createContainerRunnerManager,
   type ContainerRunnerManager,
 } from "./runtime/containerRunner.js";
-import { createBrowserSessionManager, type BrowserSessionManager } from "@oscharko-dev/keiko-tools";
+import {
+  createBrowserSessionManager,
+  nodeWindowsTreeKill,
+  type BrowserSessionManager,
+} from "@oscharko-dev/keiko-tools";
 import { MemoryStorageError, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { MemoryReadinessSnapshot } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
@@ -462,6 +473,24 @@ function logWorktreeTermination(
   return (evidence: CommandTerminationEvidence): void => {
     logCommandTermination(processServerLogSink(), correlationId, evidence);
   };
+}
+
+// Ends a Git run and its helpers on Windows. A kill that did not succeed leaves a transfer running
+// that the person has cancelled, so its disposition is logged. The leaf runner knows no operation,
+// so the line carries none: it stands beside the ended run's own line by its time.
+function endAbandonedGitTree(
+  pid: number,
+  env: NodeJS.ProcessEnv,
+  reason: GitRunEndReason,
+): boolean {
+  const windowsTreeKill = nodeWindowsTreeKill(pid, env);
+  if (windowsTreeKill !== "succeeded")
+    logCommandTermination(processServerLogSink(), UNKNOWN_CORRELATION_ID, {
+      reason,
+      childPid: pid,
+      windowsTreeKill,
+    });
+  return windowsTreeKill === "succeeded";
 }
 
 function createGitWorktreeAdapterFactory(
@@ -620,6 +649,10 @@ import {
   type ResolvedCodingRun,
   type RunResolver,
 } from "./coding-runtime/codingRunHost.js";
+import {
+  createOpenRevertRecords,
+  type OpenRevertRecords,
+} from "./coding-runtime/interruptedRevert.js";
 import {
   CodingScheduledWakes,
   codingWakeCapacityBlock,
@@ -1068,6 +1101,8 @@ interface CodingWorkbenchRunDependencies {
   readonly codingRunHost?: CodingRunHost | undefined;
   /** Exact owner and durable scope of a coding run. */
   readonly resolveCodingRun?: RunResolver | undefined;
+  /** Drops what a crash left of an undo whose Coding task no longer exists. */
+  readonly pruneOpenReverts?: (() => void) | undefined;
   /** What Git held around each run's newest turn; it outlives the run's actor. */
   readonly codingTurnGit?: TurnGitOutcomeLedger | undefined;
   readonly codingHistory?: ReturnType<CodingWorkbenchRuntimeControl["getHistory"]>;
@@ -5169,6 +5204,8 @@ function composePersistenceTaskWorkspaceServices(
     Pick<PersistenceBundle, "workbenchSlot" | "managedTaskWorkspaceRoot">;
 } {
   const workspaceScriptTrust = composedWorkspaceScriptTrust(options, persistence, resolvedUiDbPath);
+  keepGitLockRecordsIn(join(dirname(resolvedUiDbPath), "git-locks"));
+  endGitProcessTreesWith(endAbandonedGitTree);
   const mutex = createWorkspaceMutexRegistry();
   const services = composeTaskWorkspaceServices({
     options,
@@ -5827,6 +5864,7 @@ interface UiHandlerRuntimeServices {
     ReturnType<typeof createCodingRuntimeControlPlane> | undefined;
   readonly codingAppSessionChannel: ReturnType<typeof createCodingAppSessionChannel>;
   readonly resolveCodingRun: RunResolver | undefined;
+  readonly pruneOpenReverts: () => void;
   readonly codingTurnGit: TurnGitOutcomeLedger;
   readonly runControls: WorkbenchSlotSharedServices["runControls"];
   readonly admission: CodingRunAdmission;
@@ -6109,9 +6147,12 @@ function codingRuntimeRunGuards(
     boundInstance,
     getInstance: deps.workspaceProvisioning?.getInstance,
   };
-  const matchesCheckout: WorkbenchCheckoutUse = (root, exceptRunId, branch) =>
-    matchingWorkspaceHold(input, { ...checkoutHoldTarget(root, branch, input), exceptRunId }) !==
-    undefined;
+  const matchesCheckout: WorkbenchCheckoutUse = (root, exceptRunId, branch, use) =>
+    matchingWorkspaceHold(input, {
+      ...checkoutHoldTarget(root, branch, input),
+      exceptRunId,
+      leavesFiles: use?.leavesFiles,
+    }) !== undefined;
   return {
     codingHistoryCompletionBlocked: (taskId): boolean => {
       if (services.admission.owner(taskId) !== undefined) return true;
@@ -6206,6 +6247,8 @@ interface WorkspaceHoldTarget {
   readonly liveWorkspaceId?: string | undefined;
   /** A settled run's Undo window holds no workspace against being opened or verified (#3904). */
   readonly ignoreUndoWindow?: boolean | undefined;
+  /** An Undo that is only offered holds nothing against an operation that writes no file. */
+  readonly leavesFiles?: boolean | undefined;
 }
 
 const WORKSPACE_HOLD_PRIORITY = {
@@ -6216,6 +6259,11 @@ const WORKSPACE_HOLD_PRIORITY = {
 
 function isUndoWindow(block: WorkspaceSelectionBlock): boolean {
   return block.undoWindowOpen === true || block.undoWindowClosing === true;
+}
+
+function offeredUndoAllows(target: WorkspaceHoldTarget, block: WorkspaceSelectionBlock): boolean {
+  if (target.ignoreUndoWindow === true) return isUndoWindow(block);
+  return target.leavesFiles === true && block.undoWindowOpen === true;
 }
 
 function exactWorkspaceBlock(
@@ -6251,7 +6299,7 @@ function matchingWorkspaceHold(
   let hold = admissionHold(input.admission, matchesInstance, exceptRunId);
   for (const { record, block } of input.checkoutHolds()) {
     if (record.runId === exceptRunId) continue;
-    if (target.ignoreUndoWindow === true && isUndoWindow(block)) continue;
+    if (offeredUndoAllows(target, block)) continue;
     const instance = input.boundInstance(record);
     const matches = instance === undefined ? matchesUnbound?.(record) : matchesInstance(instance);
     if (matches !== true) continue;
@@ -6610,6 +6658,7 @@ type CodingRunWindowFields = Pick<
   | "codingAppSessionChannel"
   | "admission"
   | "resolveCodingRun"
+  | "pruneOpenReverts"
   | "codingTurnGit"
   | "runControls"
   | "workspaceLifecycle"
@@ -6628,8 +6677,10 @@ function codingRunWindowFields(
   const workbenchSlots = buildAdditionalWorkbenchViews(args, shared, bootstrap);
   shared.channel.workProbes.push(processWorkProbe(shared, [primary, ...workbenchSlots]));
   const content = codingAppSessionChannelFor(args, shared.channel, runProjection);
+  const openReverts = openRevertsOf(args);
   const resolveCodingRun = buildRunResolver(
     args,
+    openReverts.records,
     bootstrap,
     shared,
     [primary, ...workbenchSlots],
@@ -6647,6 +6698,7 @@ function codingRunWindowFields(
     codingAppSessionChannel: primary.codingAppSessionChannel,
     admission: shared.admission,
     resolveCodingRun,
+    pruneOpenReverts: openReverts.prune,
     codingTurnGit: shared.turnGit,
     runControls: shared.runControls,
     workspaceLifecycle: primary.workspaceLifecycle,
@@ -7578,8 +7630,8 @@ function reserveOutsideCodingRun(
   // An operation outside a run cannot adopt the new HEAD on its behalf, so every owner blocks it.
   return guard === undefined
     ? undefined
-    : (workspaceRoot): ReturnType<ReserveCodingCheckout> =>
-        checkoutReservation({ ...guard, runId: "", workspaceRoot }).reserve();
+    : (workspaceRoot, use): ReturnType<ReserveCodingCheckout> =>
+        checkoutReservation({ ...guard, runId: "", workspaceRoot }).reserve(use);
 }
 
 type BaseUiHandlerDeps = ReturnType<typeof gatewayConfigFields> &
@@ -7636,6 +7688,7 @@ type RuntimeUiHandlerDeps = ReturnType<typeof codingSidecarGatewayModelSourceFie
     | "codingAppSessionChannel"
     | "resolveCodingRun"
     | "codingTurnGit"
+    | "pruneOpenReverts"
     | "codingHistory"
     | "hasLiveCodingRun"
     | "memoryHeldByLiveCodingRun"
@@ -7665,6 +7718,7 @@ function buildRuntimeUiHandlerDeps(
     codingAppSessionChannel: services.codingAppSessionChannel,
     resolveCodingRun: services.resolveCodingRun,
     codingTurnGit: services.codingTurnGit,
+    pruneOpenReverts: services.pruneOpenReverts,
     codingHistory: services.codingRuntimeControlPlane?.orchestrator.getHistory(),
     hasLiveCodingRun: () => hasLiveCodingRun(services, args.bundle.codingRuntimeRunStore),
     memoryHeldByLiveCodingRun: (memoryIds) =>
@@ -7717,8 +7771,33 @@ function hasLiveCodingRun(
   });
 }
 
+/** What a crash left of an undo belongs to a Coding task, and goes when the task does. */
+function openRevertsOf({ bundle, resolvedUiDbPath }: UiHandlerRuntimeAssemblyArgs): {
+  readonly records: OpenRevertRecords;
+  readonly prune: () => void;
+} {
+  const records = createOpenRevertRecords(
+    dirname(resolvedUiDbPath),
+    processServerLogSink(),
+    (runId) => readRunWorkspace(bundle, runId)?.binding.activeRoot,
+  );
+  // Every run that writes such a record has a task; without the history nothing says it is gone.
+  const known = (runId: string): boolean => {
+    const history = bundle.uiStore.codingHistory;
+    return history === undefined || history.forRun(runId) !== undefined;
+  };
+  records.reconcile(known);
+  return {
+    records,
+    prune: (): void => {
+      records.prune(known);
+    },
+  };
+}
+
 function buildRunResolver(
   args: UiHandlerRuntimeAssemblyArgs,
+  interruptedRevert: OpenRevertRecords,
   plane: WorkbenchSlotServices["codingRuntimeControlPlane"],
   shared: WorkbenchSlotSharedServices,
   windows: readonly WorkbenchSlotServices[],
@@ -7743,6 +7822,7 @@ function buildRunResolver(
       retry: (...invocation) =>
         retryRetainedRun(windows, ledger.workbenchSlotOf?.(runId), invocation),
       purge: (id) => runProjection?.purge(id, "stop"),
+      interruptedRevert,
       memoriesUsed: shared.projectMemory?.memoriesUsedInRun,
     });
     return { record, content, host: { operations, events } };
@@ -8269,6 +8349,8 @@ function runtimeShutdownStartState(
     openSseStreamCount: currentOpenSseStreamCount(),
     activeRunCount:
       readOwnedActiveRunCount?.() ??
+      // Without a ledger of its own to count, a live run is asked for and not only an executing one:
+      // it includes a run that is still starting.
       codingRunWindows(services).filter(
         (window) =>
           (
@@ -9349,7 +9431,55 @@ function runStartupSteps(...args: Parameters<typeof restoreRememberedActivations
 
 export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerDeps {
   const bootstrapCorrelationId = newCorrelationId();
-  const { resolvedUiDbPath, runtimeConfigPath } = runtimePathFields(options);
+  const paths = runtimePathFields(options);
+  const hold = holdComposedDataFolder(options, paths.resolvedUiDbPath, bootstrapCorrelationId);
+  if (hold === undefined) return composeUiHandlerDeps(options, paths, bootstrapCorrelationId);
+  try {
+    return releasedAfterDispose(composeUiHandlerDeps(options, paths, bootstrapCorrelationId), hold);
+  } catch (error) {
+    hold.release();
+    throw error;
+  }
+}
+
+// Before anything reads or settles the stored data. An injected store has no data folder of its own.
+function holdComposedDataFolder(
+  options: BuildHandlerDepsOptions,
+  resolvedUiDbPath: string,
+  bootstrapCorrelationId: string,
+): DataFolderHold | undefined {
+  if (options.store !== undefined) return undefined;
+  try {
+    return holdDataFolder(resolvedUiDbPath, processServerLogSinkFor(bootstrapCorrelationId));
+  } catch (error) {
+    emitCompositionDiagnostic(
+      options.diagnostics,
+      "deps.holdDataFolder",
+      DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      error,
+    );
+    throw error;
+  }
+}
+
+function releasedAfterDispose(deps: UiHandlerDeps, hold: DataFolderHold): UiHandlerDeps {
+  const disposeServices = deps.dispose;
+  return Object.assign(deps, {
+    dispose: async (): Promise<UiTeardownReport | undefined> => {
+      try {
+        return (await disposeServices?.()) ?? undefined;
+      } finally {
+        hold.release();
+      }
+    },
+  });
+}
+
+function composeUiHandlerDeps(
+  options: BuildHandlerDepsOptions,
+  { resolvedUiDbPath, runtimeConfigPath }: ReturnType<typeof runtimePathFields>,
+  bootstrapCorrelationId: string,
+): UiHandlerDeps {
   const resolvedEvidenceDir = resolveEvidenceDirAndEnforceRetention(options);
   const gateway = buildInitialGatewayState(
     options,

@@ -32,8 +32,10 @@ import {
   resolveWindowsPowerShellExecutable,
   resolveWindowsSystemBinary,
   resolveWindowsSystemDirectory,
+  windowsPowerShellHost,
 } from "@oscharko-dev/keiko-security";
 import { correlationIdOrUnknown } from "../correlation.js";
+import { bootSessionFromEvent } from "./windowsBootEvent.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION,
@@ -703,6 +705,9 @@ function knownParents(
 
 export function readWindowsBootSession(): string | undefined {
   const root = resolveWindowsSystemDirectory();
+  const executable = resolveWindowsPowerShellExecutable();
+  // Where PowerShell is known not to answer, another start could only open another message window.
+  if (windowsPowerShellHost(executable).refusal !== undefined) return undefined;
   // The trusted system start record survives wall-clock corrections during a boot. Only
   // its numeric identity and UTC ticks leave the fixed query. No event body is requested.
   const program = [
@@ -715,7 +720,7 @@ export function readWindowsBootSession(): string | undefined {
     "[string]$start.RecordId + '/' + [string]$start.TimeCreated.ToUniversalTime().Ticks }",
   ].join("\n");
   const result = spawnSync(
-    resolveWindowsPowerShellExecutable(),
+    executable,
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-Command", program],
     {
       encoding: "utf8",
@@ -729,6 +734,30 @@ export function readWindowsBootSession(): string | undefined {
   if (result.status !== 0) return undefined;
   const stamp = result.stdout.trim();
   return /^[1-9]\d{0,19}\/[1-9]\d{17,18}$/u.test(stamp) ? stamp : undefined;
+}
+
+const KERNEL_START =
+  "*[System[Provider[@Name='Microsoft-Windows-Kernel-General'] and (EventID=12)]]";
+const MAX_BOOT_EVENT_BYTES = 16 * 1024;
+
+/** For a machine whose PowerShell is refused or too slow; undefined when Windows gives no answer. */
+export function readWindowsBootEvent(): string | undefined {
+  const root = resolveWindowsSystemDirectory();
+  const result = spawnSync(
+    resolveWindowsSystemBinary("wevtutil.exe"),
+    ["qe", "System", `/q:${KERNEL_START}`, "/c:1", "/rd:true", "/f:xml"],
+    {
+      encoding: "latin1",
+      windowsHide: true,
+      timeout: 3000,
+      maxBuffer: MAX_BOOT_EVENT_BYTES,
+      cwd: root,
+      env: { SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2) },
+    },
+  );
+  return result.status === 0 && result.error === undefined
+    ? bootSessionFromEvent(result.stdout)
+    : undefined;
 }
 
 function startProcessTableReader(

@@ -24,12 +24,21 @@ export {
   createGitProcessRunner,
   defaultGitProcessRunner,
   defaultGitNetworkProcessRunner,
+  endGitProcessTreesWith,
+  GIT_CHILD_DETACHED,
+  ownGitProcessGroup,
+  signalGitTree,
   gitFileOnlySyncRunner,
   gitWorktreeWriteRunner,
   gitConnectorTransportSettings,
   gitSubcommand,
 } from "./runner.js";
-export type { GitConnectorTransport, GitConnectorTransportSettings } from "./runner.js";
+export type {
+  GitConnectorTransport,
+  GitConnectorTransportSettings,
+  GitProcessSpawn,
+  GitRunEndReason,
+} from "./runner.js";
 export type {
   GitProcessOptions,
   GitProcessResult,

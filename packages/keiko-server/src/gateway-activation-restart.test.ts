@@ -37,8 +37,12 @@ describe("activated models across a server restart", () => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-activation-restart-")));
     vi.stubGlobal("fetch", fetchDouble);
   });
-  afterEach(async () => {
+  async function endAll(): Promise<void> {
     for (const deps of compositions.splice(0)) await deps.dispose?.();
+  }
+
+  afterEach(async () => {
+    await endAll();
     vi.unstubAllGlobals();
     resetServerLogger();
     fetchDouble.mockClear();
@@ -344,13 +348,15 @@ describe("activated models across a server restart", () => {
         }
       });
 
-      it("never throws from a frozen, cause-bearing or non-Error original, and still records it", () => {
+      it("never throws from a frozen, cause-bearing or non-Error original, and still records it", async () => {
         const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
         try {
           const frozen = Object.freeze(new Error("frozen failure"));
           const caused = new Error("caused failure", { cause: "earlier" });
           expect(failingChange(frozen)).toBe(frozen);
+          await endAll();
           expect(failingChange(caused)).toBe(caused);
+          await endAll();
           expect(caused.cause).toBe("earlier");
           expect(failingChange("a thrown string")).toBe("a thrown string");
           expect(

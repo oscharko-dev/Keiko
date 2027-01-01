@@ -175,7 +175,8 @@ describe("the parts of the security mutation scope", () => {
       "gateway-1": [],
       "gateway-2": [],
       "stores-1": [],
-      "stores-2": [
+      "stores-2": [],
+      "stores-3": [
         codingRuntime,
         `${server}/editor/dap/**/*.test.ts`,
         `${server}/editor/lsp/lspFrameCodec.test.ts`,

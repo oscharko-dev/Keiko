@@ -11,6 +11,11 @@ import {
   writeEditorHotExitSnapshot,
 } from "./editorHotExitStore";
 import {
+  editorHotExitLocatorHash,
+  isEditorHotExitPending,
+  markEditorHotExitPending,
+} from "./editorHotExitPending";
+import {
   deleteEditorHotExitContent,
   readEditorHotExitContent,
   writeEditorHotExitContent,
@@ -686,5 +691,72 @@ describe("editorHotExitStore", () => {
     await expect(readEditorHotExitSnapshot("/repo", "src/target.ts", 5_003)).resolves.toEqual(
       replacement,
     );
+  });
+
+  describe("text that was on its way when the page ended", () => {
+    const HASH = editorHotExitLocatorHash("/repo", "src/app.ts");
+    const file = { workspaceRoot: "/repo", relativePath: "src/app.ts" };
+
+    it("is asked for by its file, because no reference was learned", async () => {
+      const sent = snapshot({ content: "typed just now" });
+      markEditorHotExitPending(HASH);
+      hotExitApi.read.mockResolvedValueOnce({
+        found: true,
+        snapshot: { ...sent, contentSizeBytes: 14 },
+      });
+      const recovered = await readEditorHotExitSnapshot("/repo", "src/app.ts");
+      expect(recovered?.content).toBe("typed just now");
+      expect(readEditorHotExitContent).toHaveBeenLastCalledWith(file);
+
+      await deleteEditorHotExitSnapshot("/repo", "src/app.ts");
+      expect(deleteEditorHotExitContent).toHaveBeenLastCalledWith(file);
+      expect(isEditorHotExitPending(HASH)).toBe(false);
+    });
+
+    it("is asked for once when it never arrived, and other files not at all", async () => {
+      vi.mocked(readEditorHotExitContent).mockClear();
+      markEditorHotExitPending(HASH);
+      for (const path of ["src/app.ts", "src/app.ts", "src/other.ts"]) {
+        await expect(readEditorHotExitSnapshot("/repo", path)).resolves.toBeNull();
+      }
+      expect(readEditorHotExitContent).toHaveBeenCalledTimes(1);
+    });
+
+    it("is not offered once it was given up behind a running write", async () => {
+      markEditorHotExitPending(HASH);
+      const writing = writeEditorHotExitSnapshot(snapshot());
+      const givingUp = deleteEditorHotExitSnapshot("/repo", "src/app.ts");
+      await expect(readEditorHotExitSnapshot("/repo", "src/app.ts")).resolves.toBeNull();
+      await Promise.all([writing, givingUp]);
+    });
+
+    // Requests that change something have no deadline: one that stalls must not hold up any file.
+    it("lets every other file open while a write for one file stalls", async () => {
+      let answer: () => void = () => undefined;
+      const stored = await writeEditorHotExitContent(snapshot());
+      vi.mocked(writeEditorHotExitContent).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = (): void => {
+              resolve(stored);
+            };
+          }),
+      );
+      const stalled = writeEditorHotExitSnapshot(snapshot());
+      const givenUp = deleteEditorHotExitSnapshot("/repo", "src/given-up.ts");
+      await expect(readEditorHotExitSnapshot("/repo", "src/other.ts")).resolves.toBeNull();
+      await expect(readEditorHotExitSnapshot("/repo", "src/given-up.ts")).resolves.toBeNull();
+      await vi.waitFor(() => {
+        expect(writeEditorHotExitContent).toHaveBeenCalled();
+      });
+      answer();
+      await Promise.all([stalled, givenUp]);
+    });
+
+    it("has its index as soon as the write is answered", async () => {
+      markEditorHotExitPending(HASH);
+      await writeEditorHotExitSnapshot(snapshot());
+      expect(isEditorHotExitPending(HASH)).toBe(false);
+    });
   });
 });

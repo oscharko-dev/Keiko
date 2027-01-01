@@ -1,3 +1,4 @@
+import { openComposerConnectors } from "./chat-composer.js";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -8,7 +9,6 @@ import { settleAnimations } from "./settle-animations.js";
 import {
   closeConnectors,
   connectorsPanel,
-  connectorsTrigger,
   counts,
   createAndConnect,
   fixture,
@@ -386,18 +386,16 @@ async function connectorsEvidence(
   pod: string,
 ): Promise<void> {
   const { page, locale } = session;
-  const trigger = connectorsTrigger(region, locale);
   const panel = connectorsPanel(page, locale);
   const prepare = async (): Promise<void> => {
-    if ((await trigger.getAttribute("aria-expanded")) !== "true") await keyboardActivate(trigger);
-    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    if (!(await panel.isVisible())) await openComposerConnectors(region, keyboardActivate);
     await expect(panel.getByRole("switch", { name: pod, exact: true })).toHaveAttribute(
       "aria-checked",
       "true",
     );
   };
   await captureMatrix(session, panel, "confirmed-chat-binding", { window: region, prepare });
-  await closeConnectors(region, locale);
+  await closeConnectors(region);
 }
 
 async function readEvidence(session: EvidenceSession, region: Locator): Promise<void> {

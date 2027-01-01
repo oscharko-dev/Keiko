@@ -18,6 +18,8 @@
 import { useEffect, useRef, type ReactNode, type Ref, type RefObject } from "react";
 import { useVoiceTranslate as useTranslate, type I18nTranslate } from "./voice-i18n";
 import { ComposerNotice } from "./composer/ComposerShell";
+import { COMPOSER_ICON_WIDTH } from "./composer/composerBarPlan";
+import { useComposerControl } from "./composer/ComposerBar";
 import { Icons } from "./Icons";
 import { NATIVE_FIELDSET_STYLE } from "./native-element-styles";
 import styles from "./VoiceDictation.module.css";
@@ -27,6 +29,7 @@ import type {
   DictationErrorReason,
   DictationPhase,
 } from "./hooks/useDictation";
+import { COMPOSER_ICON_CLASS } from "./composer/composerClasses";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const MicIcon = Icons.mic;
@@ -60,8 +63,40 @@ interface VoiceDictationButtonProps {
   readonly onStart: () => void;
   readonly onStop: () => void;
   readonly buttonRef?: Ref<HTMLButtonElement> | undefined;
-  readonly compact?: boolean | undefined;
   readonly insertionPending?: boolean | undefined;
+}
+
+/** The transient states: announced, but there is nothing to press. */
+function dictationBusy(phase: VoiceDictationButtonProps["phase"]): boolean {
+  return phase === "requesting" || phase === "finalizing" || phase === "transcribing";
+}
+
+function pressHandler(
+  busy: boolean,
+  recording: boolean,
+  onStart: () => void,
+  onStop: () => void,
+): () => void {
+  return (): void => {
+    if (busy) return;
+    if (recording) onStop();
+    else onStart();
+  };
+}
+
+/** Only a microphone at rest may move behind the plus; a recording keeps its Stop in the row. */
+function useMicrophonePlace(
+  label: string,
+  inUse: readonly boolean[],
+  onStart: () => void,
+  privacy: string,
+): boolean {
+  return useComposerControl({
+    id: "dictation",
+    width: COMPOSER_ICON_WIDTH,
+    pinned: inUse.includes(true),
+    menu: { label, icon: <MicIcon size={16} />, help: privacy, onSelect: onStart },
+  }).reduced;
 }
 
 export function VoiceDictationButton({
@@ -69,7 +104,6 @@ export function VoiceDictationButton({
   onStart,
   onStop,
   buttonRef,
-  compact = false,
   insertionPending = false,
 }: VoiceDictationButtonProps): ReactNode {
   const t = useTranslate();
@@ -77,13 +111,15 @@ export function VoiceDictationButton({
   const live = recording || phase === "finalizing";
   // Interactive only when there is a clear action: start from idle/preview/error, stop while
   // recording. The transient requesting / transcribing states are announced but not clickable.
-  const busy = phase === "requesting" || phase === "finalizing" || phase === "transcribing";
+  const busy = dictationBusy(phase);
   const label = insertionPending ? t("voice.dictation.insertAria") : micLabel(phase, t);
-  return (
+  const privacy = t("voice.dictation.privacy");
+  const reduced = useMicrophonePlace(label, [live, busy, insertionPending], onStart, privacy);
+  return reduced ? null : (
     <button
       type="button"
       ref={buttonRef}
-      className={`cmp-icon cmp-voice ui-tip${compact ? " cmp-mode-compact" : ""}`}
+      className={`${COMPOSER_ICON_CLASS} cmp-voice ui-tip`}
       data-recording={live ? "true" : "false"}
       data-tip={label}
       aria-label={label}
@@ -95,18 +131,11 @@ export function VoiceDictationButton({
       // a native `disabled` would blur the just-clicked control. This matches the composer's existing
       // focusable-but-inert send button. The onClick guard below enforces the inert behaviour.
       aria-disabled={busy}
-      onClick={() => {
-        if (busy) return;
-        if (recording) {
-          onStop();
-        } else {
-          onStart();
-        }
-      }}
+      onClick={pressHandler(busy, recording, onStart, onStop)}
     >
       {live ? <span className={styles.cmpStop} aria-hidden="true" /> : <MicIcon size={16} />}
       <span id={VOICE_PRIVACY_HINT_ID} className="sr-only">
-        {t("voice.dictation.privacy")}
+        {privacy}
       </span>
     </button>
   );

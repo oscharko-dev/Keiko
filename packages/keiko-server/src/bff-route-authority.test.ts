@@ -17,6 +17,11 @@ import { UI_HOST } from "./server.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { closeUiTestServer, startUiTestServer } from "./ui-test-server/_support.js";
 import { API_ROUTES } from "./routes.js";
+import {
+  isRequestAuthorityEnded,
+  requestAuthorityRanOut,
+  shareRequestStreamAuthority,
+} from "./sse-write.js";
 
 const CORRELATION_ID = "bff-session-refusal";
 
@@ -125,6 +130,29 @@ describe("BFF route authority", () => {
     now = 2_000;
     expect(checkBffRouteAuthority(deps, req, route)).toBe(false);
   });
+
+  it.each(["its time ran out", "a sign-out"])(
+    "lets an admitted request, and its double, know when %s ended its session",
+    (end) => {
+      let now = 1_000;
+      const { channel, cookie } = createPairedBrowserFixture({ now: () => now, idleTtlMs: 1_000 });
+      const deps = { codingAppSessionChannel: channel, activityLog: createBufferedServerLogSink() };
+      const req = new IncomingMessage(new Socket());
+      req.headers = { cookie };
+      const double = new IncomingMessage(new Socket());
+      expect(checkBffRouteAuthority(deps, req, { authority: "human", pattern: "/api/test" })).toBe(
+        true,
+      );
+      shareRequestStreamAuthority(req, double);
+      expect(requestAuthorityRanOut(double)).toBe(false);
+      if (end === "a sign-out") channel.signOut(cookie.split("=")[1]);
+      else now = 2_000;
+      for (const request of [req, double]) {
+        expect(isRequestAuthorityEnded(request)).toBe(true);
+        expect(requestAuthorityRanOut(request)).toBe(end !== "a sign-out");
+      }
+    },
+  );
 
   it.each([
     { authority: "human", reason: "authorization-header-on-human-route" },

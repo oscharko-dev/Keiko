@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openComposerConnectors } from "./support/chat-composer.js";
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 import { skipUnlessMemoriaVivaOffered } from "./support/memory-enablement.js";
@@ -96,8 +97,7 @@ test("starts a Coding run with only the Knowledge Pods switched on @smoke", asyn
   );
   await fixture.open();
 
-  await fixture.workbench.getByRole("button", { name: /^Connectors(?::|$)/u }).click();
-  const panel = page.getByRole("region", { name: "Connectors", exact: true });
+  const panel = await openComposerConnectors(fixture.workbench);
   const pods = panel.getByRole("region", { name: "Knowledge Pods", exact: true });
   await expect(pods.getByRole("switch", { name: /Meeting notes/u })).toBeDisabled();
   await pods.getByRole("switch", { name: /Product specs/u }).click();

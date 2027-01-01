@@ -34,7 +34,7 @@ async function observe(page) {
     for (const kind of ["run-started", "run-completed", "run-cancelled", "run-failed"]) {
       source.addEventListener("verification:" + kind, ({ data }) => {
         const { runId, kind: observed } = JSON.parse(data);
-        events.push({ runId, kind: observed });
+        events.push({ runId, kind: observed, at: Date.now() });
       });
     }
     return new Promise((resolve, reject) => {
@@ -55,6 +55,47 @@ async function terminal(page, id) {
   return matching[1].kind;
 }
 
+async function refusal(reply) {
+  try {
+    return (await reply.json()).error?.code ?? "none";
+  } catch {
+    return "no-json";
+  }
+}
+
+/**
+ * Asks Keiko to stop a run. A refusal names its HTTP status, its error code, the run's age when the
+ * request left, how long the answer took, and the run's end with its age as the page saw it, or
+ * `unseen`. An end before the request left means that this program asked too late. All ages use
+ * this computer's clock.
+ */
+export async function cancelRun(page, runId, startedAt, now = Date.now) {
+  const sent = now();
+  const reply = await page.request.delete(route + "/runs/" + encodeURIComponent(runId), {
+    headers,
+  });
+  const answered = now();
+  if (reply.status() === 200 && (await reply.json()).ok === true) return;
+  const code = reply.status() === 200 ? "not-ok" : await refusal(reply);
+  const ended = await page.evaluate(
+    (id) =>
+      globalThis.verificationProof.events.find(
+        (row) => row.runId === id && row.kind !== "run-started",
+      ),
+    runId,
+  );
+  check(false, "cancel-refused", {
+    facts: {
+      status: reply.status(),
+      code,
+      sentMs: sent - startedAt,
+      answerMs: answered - sent,
+      ended: ended?.kind ?? "unseen",
+      endedMs: ended === undefined ? "unseen" : ended.at - startedAt,
+    },
+  });
+}
+
 async function verify(page, projectId, kinds, during) {
   const response = await page.request.post(route + "/runs", {
     headers,
@@ -64,12 +105,8 @@ async function verify(page, projectId, kinds, during) {
   check(response.status() === 200 && correlation, "start-verification");
   const { runId } = await response.json();
   check(typeof runId === "string" && runId.length > 0, "missing-run");
-  const cancel = async () => {
-    const reply = await page.request.delete(route + "/runs/" + encodeURIComponent(runId), {
-      headers,
-    });
-    check(reply.status() === 200 && (await reply.json()).ok === true, "cancel-refused");
-  };
+  const startedAt = Date.now();
+  const cancel = () => cancelRun(page, runId, startedAt);
   const observations = await during?.(cancel);
   const outcome = await terminal(page, runId);
   return { correlation, observations, terminal: outcome, ended: performance.now() };

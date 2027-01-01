@@ -34,11 +34,16 @@ test("reference comparisons reflow without squeezing their labels or losing keyb
   await t.test("the composer rules keep each column name at 320 pixels", async () => {
     await page.setViewportSize({ width: 320, height: 844 });
     await open("components");
-    const cells = page.locator("#composer td[data-th=Part]");
-    const rows = await page.locator("#composer table tbody tr").count();
-    assert.ok(rows > 0);
-    assert.equal(await cells.count(), rows);
-    assert.equal(await cells.first().evaluate((node) => getComputedStyle(node).display), "block");
+    // The rules of the parts, then the order in which the narrow row gives way.
+    for (const [index, column] of ["Part", "Step"].entries()) {
+      const table = page.locator("#composer table").nth(index);
+      const cells = table.locator("td[data-th=" + column + "]");
+      const rows = await table.locator("tbody tr").count();
+      assert.ok(rows > 0);
+      assert.equal(await cells.count(), rows);
+      assert.equal(await cells.first().evaluate((node) => getComputedStyle(node).display), "block");
+    }
+    assert.equal(await page.locator("#composer table").count(), 2);
   });
   await t.test("palette names and verdict values remain readable", async () => {
     await open("foundations");

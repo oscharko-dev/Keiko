@@ -406,6 +406,7 @@ function projectedBranch(
 export function productionWorkspaceMatches(
   input: ProductionWorkspaceAuthorityInput,
   context: CodingRuntimeTrustedContext,
+  headMatches: typeof trustedHeadMatches = trustedHeadMatches,
 ): boolean {
   try {
     const active = input.workspaceLifecycle.getBoundWorkspace?.(context.workspaceId, context.runId);
@@ -420,11 +421,28 @@ export function productionWorkspaceMatches(
     return (
       trustedIdentityMatches(active.instance, context) &&
       trustedBranchMatches(input, active.instance, context) &&
-      trustedHeadMatches(input, active.instance, context, head)
+      headMatches(input, active.instance, context, head)
     );
   } catch {
     return false;
   }
+}
+
+/**
+ * The check an undo of a settled, held run is admitted under. The person may have committed since:
+ * the head then is no longer the run's. A managed worktree must still stand on the head Keiko recorded
+ * for it; a Local checkout is the person's own, its recorded head is its live one, so any commit of
+ * theirs is admitted. What an undo may write is proven per file, never by the head.
+ */
+export function heldWorkspaceMatches(
+  input: ProductionWorkspaceAuthorityInput,
+  context: CodingRuntimeTrustedContext,
+): boolean {
+  return productionWorkspaceMatches(
+    input,
+    context,
+    (_input, instance, _context, head) => head !== undefined && instance.lastVerifiedHead === head,
+  );
 }
 
 function trustedIdentityMatches(

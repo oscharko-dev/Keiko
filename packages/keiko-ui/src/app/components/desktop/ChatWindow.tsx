@@ -122,6 +122,11 @@ import {
   type ChatMarkdownSkill,
 } from "./hooks/useChatMarkdownSkill";
 import { MarkdownSkillControl, MarkdownSkillNotice } from "./skills/MarkdownSkillControl";
+import {
+  COMPOSER_ACTIONS_CLASS,
+  COMPOSER_MODEL_GROUP_CLASS,
+  COMPOSER_SELECT_CLASS,
+} from "./composer/composerClasses";
 import composerParts from "./composer/composerParts.module.css";
 import { ContextStatusPanel } from "./ContextStatusPanel";
 import { Icons } from "./Icons";
@@ -210,6 +215,7 @@ import { dictationCaptureSupported } from "./hooks/dictation-recorder";
 import { realtimeVoiceTransportSupported } from "./hooks/voice-rtc-transport";
 import { VoiceDictationButton, VoiceDictationComposerStatus } from "./VoiceDictation";
 import { VoiceDictationWaveform } from "./VoiceDictationWaveform";
+import { ComposerBar, useModelPlace } from "./composer/ComposerBar";
 import { useAssistantSpeech } from "./hooks/useAssistantSpeech";
 import { VoicePlaybackMuteButton } from "./VoicePlayback";
 import { useVoiceDialogMode } from "./hooks/useVoiceDialogMode";
@@ -259,7 +265,6 @@ import { useFollowNewest } from "@/lib/useFollowNewest";
 import {
   COMPOSER_BOX_CLASS,
   COMPOSER_SEND_CLASS,
-  COMPOSER_WRAP_CLASS,
   ComposerNotice,
   ComposerShell,
   composerEnterSubmits,
@@ -320,7 +325,7 @@ import { latestRegenerableAssistantId } from "./chat-regenerate-eligibility";
 import { useMemoryAllowed } from "./hooks/useMemoryAllowed";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
-const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
+const MODEL_CHIP_SELECT_CLASS = `${COMPOSER_SELECT_CLASS} ${composerParts.cmpModelChipSelect ?? ""}`;
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const ChevronIcon = Icons.chevron;
@@ -341,7 +346,6 @@ interface ChatWindowProps {
   readonly minimalChat?: boolean;
   readonly compact?: boolean;
   readonly controlsNarrow?: boolean;
-  readonly barCompact?: boolean;
   readonly workflowCompact?: boolean;
   readonly linkedRoot?: string | null;
   readonly linkedRoots?: readonly string[];
@@ -2493,8 +2497,6 @@ interface ComposerBarProps {
   readonly ready: boolean;
   readonly selectedModelCapability: ModelCapability | undefined;
   readonly onAttachFiles: (files: readonly File[]) => void;
-  readonly controlsNarrow?: boolean;
-  readonly barCompact?: boolean;
   // Issue #495 — capability-gated dictation. The mic affordance renders only when
   // `voiceDictationVisible` is true (STT advertised + browser can capture). `dictation` is the
   // composer-local state machine and `micButtonRef` lets the preview return focus to the button.
@@ -2544,7 +2546,6 @@ interface ComposerContextControlsProps {
   readonly session: ChatSessionApi;
   readonly selectedModelCapability: ModelCapability | undefined;
   readonly onAttachFiles: (files: readonly File[]) => void;
-  readonly controlsNarrow: boolean | undefined;
 }
 
 interface VoiceDialogMicMuteButtonProps {
@@ -2621,16 +2622,14 @@ function composerModelCatalogReady(status: ChatSessionApi["modelCatalogStatus"])
   return status === undefined || status === "ready";
 }
 
-// The compact chip shows only its icon, so its accessible name and tip carry the selected model
-// (#4883), as the Coding Workbench chip does.
+// The chip shortens the name or shows only its icon, so its accessible name and tip always carry the
+// selected model (#4883), as the Coding Workbench chip does.
 function composerModelNaming(
   status: string | undefined,
   selected: string | undefined,
-  compact: boolean,
   t: I18nTranslate,
 ): { readonly modelName: string; readonly modelTip: string | undefined } {
   const menu = t("chat.model.menuTitle");
-  if (!compact) return { modelName: menu, modelTip: undefined };
   if (status !== undefined) return { modelName: menu, modelTip: status };
   if (selected === undefined) return { modelName: menu, modelTip: t("chat.model.change") };
   const named = t("chat.model.selected", { model: selected });
@@ -2656,53 +2655,58 @@ function ComposerContextControls({
   session,
   selectedModelCapability,
   onAttachFiles,
-  controlsNarrow = false,
 }: ComposerContextControlsProps): ReactNode {
   const t = useTranslate();
   const { models, selectedModel, setSelectedModel, noEligibleModels, loading } = session;
   const status = composerModelStatus(session, t);
   const selectDescribedBy = noEligibleModels ? NO_MODEL_ALERT_ID : undefined;
   const selectValue = composerModelValue(status, selectedModel);
-  const { modelName, modelTip } = composerModelNaming(status, selectedModel, controlsNarrow, t);
+  const { iconOnly, inMenu } = useModelPlace(
+    status ?? selectedModel ?? t("chat.model.menuTitle"),
+    t("chat.model.menuTitle"),
+  );
+  const { modelName, modelTip } = composerModelNaming(status, selectedModel, t);
 
   return (
-    <div className={`cmp-bar-model ${COMPOSER_WRAP_CLASS}`}>
+    <div className={COMPOSER_MODEL_GROUP_CLASS}>
       <AttachButton model={selectedModelCapability} onFiles={onAttachFiles} />
-      <div
-        className={`cmp-model mono ui-tip ${controlsNarrow ? "cmp-model-compact cmp-tip-start" : (composerParts.cmpModelChip ?? "")}`}
-        data-tip={modelTip}
-      >
-        <KeikoSelect
-          triggerClassName={MODEL_CHIP_SELECT_CLASS}
-          value={selectValue}
-          ariaLabel={modelName}
-          ariaDescribedBy={selectDescribedBy}
-          disabled={loading}
-          placeholder={status ?? t("chat.model.menuTitle")}
-          leadingVisual={<CubeIcon size={controlsNarrow ? 16 : 14} />}
-          menuTitle={t("chat.model.menuTitle")}
-          menuPlacement="up"
-          attached={false}
-          menuPopoverMinWidth={300}
-          searchPlaceholder={composerModelSearch(models, t)}
-          searchEmptyLabel={t("chat.model.searchEmpty")}
-          menuClassName="cmp-model-menu"
-          menuMinWidth={controlsNarrow ? 118 : 280}
-          mono
-          onOpen={() => {
-            refreshComposerModels(session.modelCatalogStatus);
-          }}
-          sections={[
-            {
-              options: composerModelOptions(status, models),
-            },
-          ]}
-          onValueChange={(next) => {
-            if (status !== undefined) return;
-            setSelectedModel(next);
-          }}
-        />
-      </div>
+      {inMenu ? null : (
+        <div
+          className={`cmp-model mono ${iconOnly ? "cmp-model-compact" : (composerParts.cmpModelChip ?? "")}`}
+        >
+          <KeikoSelect
+            triggerClassName={MODEL_CHIP_SELECT_CLASS}
+            value={selectValue}
+            ariaLabel={modelName}
+            triggerTitle={modelTip}
+            ariaDescribedBy={selectDescribedBy}
+            disabled={loading}
+            placeholder={status ?? t("chat.model.menuTitle")}
+            leadingVisual={<CubeIcon size={iconOnly ? 16 : 14} />}
+            menuTitle={t("chat.model.menuTitle")}
+            menuPlacement="up"
+            attached={false}
+            menuPopoverMinWidth={300}
+            searchPlaceholder={composerModelSearch(models, t)}
+            searchEmptyLabel={t("chat.model.searchEmpty")}
+            menuClassName="cmp-model-menu"
+            menuMinWidth={iconOnly ? 118 : 280}
+            mono
+            onOpen={() => {
+              refreshComposerModels(session.modelCatalogStatus);
+            }}
+            sections={[
+              {
+                options: composerModelOptions(status, models),
+              },
+            ]}
+            onValueChange={(next) => {
+              if (status !== undefined) return;
+              setSelectedModel(next);
+            }}
+          />
+        </div>
+      )}
       <ModelSpeedGauge />
       <ChatContextMeterContainer session={session} />
       <ChatSkillControl session={session} />
@@ -3040,13 +3044,11 @@ function skillSendHint(skill: ChatMarkdownSkill | undefined, t: I18nTranslate): 
   return t(skill?.busy === true ? "chat.skills.loading" : "chat.skills.sendBlocked");
 }
 
-function ComposerBar({
+function ChatComposerBar({
   session,
   ready,
   selectedModelCapability,
   onAttachFiles,
-  controlsNarrow = false,
-  barCompact = false,
   voiceDictationVisible,
   dictation,
   micButtonRef,
@@ -3083,7 +3085,7 @@ function ComposerBar({
   );
 
   return (
-    <div className={`cmp-bar ${COMPOSER_WRAP_CLASS}${barCompact ? " cmp-bar-compact" : ""}`}>
+    <ComposerBar actions={1 + Number(sending) + Number(voiceDialogAvailable)}>
       {/* Issue #147: real AttachButton replaces the placeholder "Attach (coming soon)" button.
           uiux-fix F040 C207 — tell the button whether ANY configured model can attach, so its
           sr-only hint does not suggest a model switch that cannot succeed. */}
@@ -3091,10 +3093,9 @@ function ComposerBar({
         session={session}
         selectedModelCapability={selectedModelCapability}
         onAttachFiles={onAttachFiles}
-        controlsNarrow={controlsNarrow}
       />
       <VoiceDictationWaveform controller={dictation} visible={voiceDictationVisible} />
-      <div className={`cmp-bar-main ${COMPOSER_WRAP_CLASS}`}>
+      <div className={COMPOSER_ACTIONS_CLASS}>
         {/* Issue #495 — capability-gated dictation. Rendered only when the deployment advertises
             speech-to-text and the browser can capture audio; a no-voice deployment shows no mic at
             all so the composer stays clean and fully text-capable (AC1). The button is STT dictation
@@ -3106,7 +3107,6 @@ function ComposerBar({
             onStart={dictation.start}
             onStop={dictation.stop}
             buttonRef={micButtonRef}
-            compact={controlsNarrow}
           />
         ) : null}
         {/* Issue #1559/#1560 — capability-gated voice dialogue switch. Rendered only when the deployment
@@ -3118,7 +3118,6 @@ function ComposerBar({
             active={voiceDialogActive}
             onToggle={onToggleVoiceDialog}
             buttonRef={voiceDialogButtonRef}
-            compact={controlsNarrow}
           />
         ) : null}
         {/* Issue #501 — capability-gated assistant speech-output mute toggle. Rendered only when the
@@ -3129,7 +3128,6 @@ function ComposerBar({
             muted={voiceMuted}
             onToggle={onToggleVoiceMute}
             buttonRef={playbackButtonRef}
-            compact={controlsNarrow}
           />
         ) : null}
         <ComposerSendButton
@@ -3155,7 +3153,7 @@ function ComposerBar({
           {t("chat.send.hint")}
         </span>
       ) : null}
-    </div>
+    </ComposerBar>
   );
 }
 
@@ -3389,7 +3387,6 @@ interface ComposerCoreProps {
   readonly minimal?: boolean;
   readonly compact?: boolean;
   readonly controlsNarrow?: boolean;
-  readonly barCompact?: boolean;
   /** The added files still being read; a typed message waits for them. */
   readonly reading: ReadingFiles;
   readonly sendAfterFiles: FilesBeforeSend["send"];
@@ -3927,7 +3924,6 @@ function ComposerCoreImpl({
   minimal = false,
   compact = false,
   controlsNarrow = false,
-  barCompact = false,
 }: ComposerCoreProps): ReactNode {
   const t = useTranslate();
   // GEN-PERF-CHAT-014 — the settled slice: identical to the full session API minus the
@@ -4626,13 +4622,11 @@ function ComposerCoreImpl({
             </>
           }
           footer={
-            <ComposerBar
+            <ChatComposerBar
               session={session}
               ready={ready}
               selectedModelCapability={selectedModelCapability}
               onAttachFiles={intake.add}
-              controlsNarrow={controlsNarrow}
-              barCompact={barCompact}
               voiceDictationVisible={voiceDictationVisible}
               dictation={dictation}
               micButtonRef={micButtonRef}
@@ -6288,16 +6282,13 @@ function composerFooterEffectiveFlags(
   minimalChat: boolean,
   controlsNarrow: boolean,
   workflowCompact: boolean,
-  barCompact: boolean,
 ): {
   readonly effectiveCompact: boolean;
   readonly effectiveControlsNarrow: boolean;
-  readonly effectiveBarCompact: boolean;
 } {
   return {
     effectiveCompact: compact || mini,
     effectiveControlsNarrow: controlsNarrow || mini || minimalChat || workflowCompact,
-    effectiveBarCompact: barCompact || minimalChat,
   };
 }
 
@@ -6697,7 +6688,6 @@ function ChatWindowComposerFooter({
   effectiveCompact,
   effectiveMinimal,
   effectiveControlsNarrow,
-  effectiveBarCompact,
   ready,
   loading,
   sendTypedMessage,
@@ -6725,7 +6715,6 @@ function ChatWindowComposerFooter({
   readonly effectiveCompact: boolean;
   readonly effectiveMinimal: boolean;
   readonly effectiveControlsNarrow: boolean;
-  readonly effectiveBarCompact: boolean;
   readonly ready: boolean;
   readonly loading: boolean;
   readonly sendTypedMessage: (text: string) => void;
@@ -6766,7 +6755,6 @@ function ChatWindowComposerFooter({
               minimal={effectiveMinimal}
               compact={effectiveCompact}
               controlsNarrow={effectiveControlsNarrow}
-              barCompact={effectiveBarCompact}
             />
             <FilesBeingReadNotice shown={files.held} />
             <SendAttachmentWarning warning={attachmentWarning} />
@@ -6810,7 +6798,6 @@ export function ChatWindow({
   minimalChat = false,
   compact = false,
   controlsNarrow = false,
-  barCompact = false,
   workflowCompact = false,
   linkedRoot = null,
   linkedRoots = [],
@@ -6945,15 +6932,13 @@ export function ChatWindow({
     prevSendingRef.current = sending;
   }, [followNewest, sending]);
   const effectiveMinimal = minimalChat;
-  const { effectiveCompact, effectiveControlsNarrow, effectiveBarCompact } =
-    composerFooterEffectiveFlags(
-      compact,
-      mini,
-      minimalChat,
-      controlsNarrow,
-      workflowCompact,
-      barCompact,
-    );
+  const { effectiveCompact, effectiveControlsNarrow } = composerFooterEffectiveFlags(
+    compact,
+    mini,
+    minimalChat,
+    controlsNarrow,
+    workflowCompact,
+  );
   const memoryAllowed = useMemoryAllowed();
   const memoryDisclosure = useMemoryDisclosureState(latestMemory, memoryAllowed);
   // GEN-PERF-CHAT-014 — a JSX literal in the header prop would hand ChatScopeHeader a
@@ -7126,7 +7111,6 @@ export function ChatWindow({
             effectiveCompact={effectiveCompact}
             effectiveMinimal={effectiveMinimal}
             effectiveControlsNarrow={effectiveControlsNarrow}
-            effectiveBarCompact={effectiveBarCompact}
             ready={ready}
             loading={loading}
             sendTypedMessage={sendTypedMessage}

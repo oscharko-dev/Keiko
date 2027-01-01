@@ -131,7 +131,7 @@ it("hands off the checkout to the store and accepts a later tree receipt", () =>
   });
   bindVerificationFixture(runtime.snapshots.nativeVerification, owner);
   const reservation = service.reserveVerification?.(root, "native");
-  if (!reservation || reservation === "busy") throw new Error("Missing native check");
+  if (!reservation || typeof reservation === "string") throw new Error("Missing native check");
   const ledger = runtime.snapshots.nativeVerification;
   expect(ledger?.busy(gateKey(root))).toBe(true);
   ledger?.reaped(owner);

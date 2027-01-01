@@ -23,7 +23,8 @@ import { Icons } from "./Icons";
 
 const SearchIcon = Icons.search;
 const CloseIcon = Icons.close;
-import { viewportOverlayPosition } from "./viewport-overlay";
+const CheckIcon = Icons.check;
+import { viewportOverlayPosition, windowBounds } from "./viewport-overlay";
 
 type KeikoSelectOption = {
   readonly value: string;
@@ -35,14 +36,23 @@ type KeikoSelectOption = {
   readonly removeLabel?: string;
 };
 
-type KeikoSelectSection = {
+export type KeikoSelectSection = {
   readonly label?: string;
   readonly options: readonly KeikoSelectOption[];
+  /**
+   * A second choice in the same menu, with its own value and its own handler: the thinking effort
+   * below the models, the rights below Build and Plan. The trigger keeps naming the main choice.
+   */
+  readonly choice?: {
+    readonly value: string;
+    readonly onValueChange: (next: string) => void;
+  };
 };
 
 type FlatOption = KeikoSelectOption & {
   readonly key: string;
   readonly sectionLabel?: string | undefined;
+  readonly choice?: KeikoSelectSection["choice"];
 };
 
 export interface KeikoSelectProps {
@@ -65,14 +75,18 @@ export interface KeikoSelectProps {
    */
   readonly busy?: boolean;
   /**
-   * An open menu stays open while `busy`: its rows are held until the wait is over. For a wait that
-   * passes by itself, which must not take the list away from under the person. `disabled` still
-   * closes the menu.
+   * An open menu stays open while `busy`, and a choice in it counts at once. For a read that passes
+   * by itself, which must neither take the list away from under the person nor lose the choice: the
+   * owner of the value has to take a new one at any time. `disabled` still closes the menu.
    */
   readonly stayOpenWhileBusy?: boolean;
   /** A polite line in the open menu that says what is being awaited. */
   readonly menuStatus?: string | undefined;
   readonly placeholder?: string | undefined;
+  /** A surface's own classes on the trigger's words and its caret, for its rules in a tight row. */
+  readonly triggerPartClassNames?: { readonly copy: string; readonly caret: string } | undefined;
+  /** What the trigger reads in place of the chosen option's label. */
+  readonly triggerLabel?: ReactNode;
   readonly ariaLabel?: string | undefined;
   readonly ariaDescribedBy?: string | undefined;
   readonly ariaLabelledBy?: string | undefined;
@@ -313,12 +327,10 @@ function OptionRemoveControl({
 // The trigger takes the focus first, so a confirmation the caller opens gives it back there.
 function optionRemoval(
   onRemoveOption: ((value: string) => void) | undefined,
-  held: boolean,
   returnToTrigger: () => void,
 ): ((value: string) => void) | undefined {
   if (onRemoveOption === undefined) return undefined;
   return (removed): void => {
-    if (held) return;
     returnToTrigger();
     onRemoveOption(removed);
   };
@@ -347,7 +359,6 @@ function withOptionRemoval(
 
 // Keep a removable unavailable option focusable for Delete. It cannot be selected.
 function optionAvailability(
-  held: boolean,
   removable: boolean,
   disabled: boolean | undefined,
 ): {
@@ -357,16 +368,21 @@ function optionAvailability(
 } {
   const unavailable = disabled === true;
   return {
-    "aria-disabled": held || (removable && unavailable) ? true : undefined,
-    "data-disabled": held || unavailable ? "true" : undefined,
+    "aria-disabled": removable && unavailable ? true : undefined,
+    "data-disabled": unavailable ? "true" : undefined,
     disabled: !removable && disabled,
   };
 }
 
+function optionClass(active: boolean, marked: boolean): string {
+  const own = active ? "ksel-option ksel-option-active" : "ksel-option";
+  return marked ? `${own} ${styles.cmpPairedOption ?? ""}` : own;
+}
+
 function OverflowOptionButton({
   active,
-  held,
   index,
+  marked,
   onCommit,
   onOptionKeyDown,
   option,
@@ -375,7 +391,8 @@ function OverflowOptionButton({
   setOptionRef,
 }: {
   readonly active: boolean;
-  readonly held: boolean;
+  /** The menu holds two choices, so each chosen option carries a check of its own. */
+  readonly marked: boolean;
   readonly removable: boolean;
   readonly index: number;
   readonly onCommit: (option: FlatOption) => void;
@@ -436,8 +453,8 @@ function OverflowOptionButton({
       aria-label={optionAccessibleName(option)}
       aria-selected={selected}
       aria-keyshortcuts={removable ? "Delete" : undefined}
-      className={`ksel-option${active ? " ksel-option-active" : ""}`}
-      {...optionAvailability(held, removable, option.disabled)}
+      className={optionClass(active, marked)}
+      {...optionAvailability(removable, option.disabled)}
       onBlur={clearTooltip}
       onClick={() => onCommit(option)}
       onFocus={scheduleTooltip}
@@ -458,6 +475,7 @@ function OverflowOptionButton({
       {option.badge !== undefined ? (
         <span className="ksel-option-badge"> {option.badge}</span>
       ) : null}
+      {marked && selected ? <CheckIcon size={14} className={styles.cmpChosen ?? ""} /> : null}
       {tooltipPosition !== null
         ? createPortal(
             <div
@@ -481,7 +499,7 @@ function OverflowOptionButton({
 function KeikoSelectMenuSection({
   activeIndex,
   flatOptions,
-  held,
+  marked,
   menuId,
   onCommit,
   onOptionKeyDown,
@@ -493,7 +511,7 @@ function KeikoSelectMenuSection({
 }: {
   readonly activeIndex: number;
   readonly flatOptions: readonly FlatOption[];
-  readonly held: boolean;
+  readonly marked: boolean;
   readonly menuId: string;
   readonly onCommit: (option: FlatOption) => void;
   readonly onOptionKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => void;
@@ -516,7 +534,10 @@ function KeikoSelectMenuSection({
       aria-labelledby={sectionLabelId}
     >
       {section.label !== undefined ? (
-        <div className="ksel-section-label" id={sectionLabelId}>
+        <div
+          className={partClass("ksel-section-label", marked ? styles.cmpPairedLabel : undefined)}
+          id={sectionLabelId}
+        >
           {section.label}
         </div>
       ) : null}
@@ -532,14 +553,18 @@ function KeikoSelectMenuSection({
         const row = (
           <OverflowOptionButton
             active={active}
-            held={held}
             index={index}
             key={key}
+            marked={marked}
             onCommit={onCommit}
             onOptionKeyDown={onOptionKeyDown}
             option={flatOption}
             removable={removable}
-            selected={index === selectedIndex}
+            selected={
+              section.choice === undefined
+                ? index === selectedIndex
+                : option.value === section.choice.value
+            }
             setOptionRef={setOptionRef}
           />
         );
@@ -622,7 +647,6 @@ interface KeikoSelectMenuProps {
   readonly activeIndex: number;
   readonly ariaLabel: string | undefined;
   readonly flatOptions: readonly FlatOption[];
-  readonly held: boolean;
   readonly status: string | undefined;
   readonly announces: boolean;
   readonly menuClassName: string | undefined;
@@ -645,9 +669,42 @@ interface KeikoSelectMenuProps {
   readonly showMenuHeader: boolean;
 }
 
-function KeikoSelectMenu(props: KeikoSelectMenuProps): ReactNode {
+/** A composer's menu may be wider than its chip; it stays inside the window it belongs to. */
+function upwardMenuBounds(
+  trigger: Element,
+  placement: KeikoSelectProps["menuPlacement"],
+): ReturnType<typeof windowBounds> {
+  return placement === "up" ? windowBounds(trigger) : undefined;
+}
+
+function KeikoSelectMenuHead({
+  ariaLabel,
+  flatOptions,
+  menuCountLabel,
+  menuTitle,
+  placeholder,
+}: Pick<
+  KeikoSelectMenuProps,
+  "ariaLabel" | "flatOptions" | "menuCountLabel" | "menuTitle" | "placeholder"
+>): ReactNode {
   const t = useTranslate();
+  // The title names the main choice, so a second one is not part of its number.
+  const main = flatOptions.filter((option) => option.choice === undefined);
+  const count = (main.length === 0 ? flatOptions : main).length;
+  return (
+    <div className="ksel-menu-head">
+      <div className="ksel-menu-title">{menuTitle ?? ariaLabel ?? placeholder}</div>
+      <div className="ksel-menu-note">
+        {menuCountLabel ??
+          t(count === 1 ? "select.optionCount.one" : "select.optionCount.other", { count })}
+      </div>
+    </div>
+  );
+}
+
+function KeikoSelectMenu(props: KeikoSelectMenuProps): ReactNode {
   const { position, sections, flatOptions, search } = props;
+  const twoChoices = sections.some((section) => section.choice !== undefined);
   return createPortal(
     <div
       ref={props.menuRef}
@@ -675,32 +732,30 @@ function KeikoSelectMenu(props: KeikoSelectMenuProps): ReactNode {
       }}
     >
       {props.showMenuHeader ? (
-        <div className="ksel-menu-head">
-          <div className="ksel-menu-title">
-            {props.menuTitle ?? props.ariaLabel ?? props.placeholder}
-          </div>
-          <div className="ksel-menu-note">
-            {props.menuCountLabel ??
-              t(flatOptions.length === 1 ? "select.optionCount.one" : "select.optionCount.other", {
-                count: flatOptions.length,
-              })}
-          </div>
-        </div>
+        <KeikoSelectMenuHead
+          ariaLabel={props.ariaLabel}
+          flatOptions={flatOptions}
+          menuCountLabel={props.menuCountLabel}
+          menuTitle={props.menuTitle}
+          placeholder={props.placeholder}
+        />
       ) : null}
       <KeikoSelectSearchField search={search} />
       <KeikoSelectStatus announces={props.announces} status={props.status} />
       <div
         className={`ksel-menu-scroll ${styles.cmpViewportMenuScroll}`}
+        data-two-choices={twoChoices ? "" : undefined}
         role="listbox"
         id={props.menuId}
         aria-label={props.menuLabel}
+        aria-multiselectable={twoChoices ? true : undefined}
         style={{ maxHeight: `${position.maxHeight.toString()}px` }}
       >
         {sections.map((section, sectionIndex) => (
           <KeikoSelectMenuSection
             activeIndex={props.activeIndex}
             flatOptions={flatOptions}
-            held={props.held}
+            marked={twoChoices}
             key={`${section.label ?? "section"}-${sectionIndex.toString()}`}
             menuId={props.menuId}
             onCommit={props.onCommit}
@@ -719,19 +774,27 @@ function KeikoSelectMenu(props: KeikoSelectMenuProps): ReactNode {
   );
 }
 
+function partClass(own: string, added: string | undefined): string {
+  return added === undefined ? own : `${own} ${added}`;
+}
+
 function SelectTriggerCopy({
+  parts,
+  label,
   selected,
   placeholder,
   showDescription,
 }: {
+  readonly parts: KeikoSelectProps["triggerPartClassNames"];
+  readonly label: ReactNode;
   readonly selected: KeikoSelectOption | undefined;
   readonly placeholder: string;
   readonly showDescription: boolean;
 }): ReactNode {
-  const visibleLabel = selected?.label ?? placeholder;
+  const visibleLabel = label ?? selected?.label ?? placeholder;
   const visibleDescription = showDescription ? (selected?.description ?? null) : null;
   return (
-    <span className="ksel-trigger-copy">
+    <span className={partClass("ksel-trigger-copy", parts?.copy)}>
       <span className="ksel-trigger-label">{visibleLabel}</span>
       {visibleDescription !== null ? (
         <span className="ksel-trigger-desc">{visibleDescription}</span>
@@ -740,11 +803,20 @@ function SelectTriggerCopy({
   );
 }
 
-function SelectChevron({ open }: { readonly open: boolean }): ReactNode {
+function SelectChevron({
+  parts,
+  open,
+}: {
+  readonly parts: KeikoSelectProps["triggerPartClassNames"];
+  readonly open: boolean;
+}): ReactNode {
   return (
     <span
       aria-hidden="true"
-      className={`ksel-trigger-caret${open ? " ksel-trigger-caret-open" : ""}`}
+      className={partClass(
+        `ksel-trigger-caret${open ? " ksel-trigger-caret-open" : ""}`,
+        parts?.caret,
+      )}
     >
       <svg fill="none" height="12" viewBox="0 0 12 12" width="12">
         <path
@@ -815,11 +887,15 @@ function SelectTrigger(props: SelectTriggerProps): ReactNode {
         <span className="ksel-trigger-leading">{options.leadingVisual}</span>
       ) : null}
       <SelectTriggerCopy
+        parts={options.triggerPartClassNames}
+        label={options.triggerLabel}
         selected={props.selectedOption}
         placeholder={props.resolvedPlaceholder}
         showDescription={options.showTriggerDescription !== false}
       />
-      {options.showChevron !== false ? <SelectChevron open={open} /> : null}
+      {options.showChevron !== false ? (
+        <SelectChevron parts={options.triggerPartClassNames} open={open} />
+      ) : null}
     </button>
   );
 }
@@ -832,14 +908,12 @@ function selectInteraction({
   readonly disabled: boolean;
   readonly busy: boolean;
   readonly stayOpenWhileBusy: boolean;
-  readonly held: boolean;
   readonly locks: boolean;
 } {
   return {
     disabled,
     busy,
     stayOpenWhileBusy,
-    held: busy && stayOpenWhileBusy,
     locks: stayOpenWhileBusy ? disabled : busy,
   };
 }
@@ -908,13 +982,22 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
           ...option,
           key: `${section.label ?? "section"}-${sectionIndex.toString()}-${option.value}-${optionIndex.toString()}`,
           sectionLabel: section.label,
+          choice: section.choice,
         })),
       ),
     [visibleSections],
   );
 
-  const selectedIndex = flatOptions.findIndex((option) => option.value === value);
+  const selectedIndex = flatOptions.findIndex(
+    (option) => option.choice === undefined && option.value === value,
+  );
+  // Without a main choice the menu opens on what the second choice has, never on another value.
+  const openingIndex =
+    selectedIndex >= 0
+      ? selectedIndex
+      : flatOptions.findIndex((option) => option.choice?.value === option.value);
   const selectedOption = sections
+    .filter((section) => section.choice === undefined)
     .flatMap((section) => section.options)
     .find((option) => option.value === value);
   const resolvedPlaceholder = placeholder ?? t("select.placeholder");
@@ -927,10 +1010,10 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
     setSearchQuery("");
   }, []);
 
-  // A wait closes an open menu, which would still commit a choice. A menu that outlasts waits holds
-  // its rows instead and closes only for a lock. Other menus keep theirs through `disabled`: some
+  // A wait closes an open menu, which would still commit a choice. A menu that outlasts waits
+  // stays usable and closes only for a lock. Other menus keep theirs through `disabled`: some
   // turn disabled from their own opening (the chat's grounding picker, while it refreshes).
-  const { disabled, busy, stayOpenWhileBusy, held, locks } = selectInteraction(props);
+  const { disabled, busy, stayOpenWhileBusy, locks } = selectInteraction(props);
   useEffect(() => {
     if (!locks) return;
     const focusInMenu = menuRef.current?.contains(document.activeElement) === true;
@@ -941,7 +1024,7 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
 
   const openMenu = (preferredIndex?: number): void => {
     if (disabled || busy || flatOptions.length === 0) return;
-    const fallbackIndex = resolveOpenMenuIndex(flatOptions, preferredIndex, selectedIndex);
+    const fallbackIndex = resolveOpenMenuIndex(flatOptions, preferredIndex, openingIndex);
     window.dispatchEvent(new Event(SELECT_OPEN_EVENT));
     setOpen(true);
     setActiveIndex(fallbackIndex);
@@ -993,22 +1076,22 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
       const rect = trigger.getBoundingClientRect();
       const width = menuWidth(rect, sizing);
       const menuAttached = attached && Math.abs(width - rect.width) < 1;
-      const menuGap = menuAttached ? -1 : 6;
       const geometry = viewportOverlayPosition({
         anchor: rect,
         width,
         height: (sizing.menuPopoverMaxHeight ?? 380) + sizing.chromeReserve,
         viewportWidth: window.innerWidth,
         viewportHeight: window.innerHeight,
-        gap: menuGap,
+        gap: menuAttached ? -1 : 6,
         preferUp: menuPlacement === "up",
+        bounds: upwardMenuBounds(trigger, menuPlacement),
       });
       setOpenUp(geometry.openUp);
       const maxHeight = Math.max(0, geometry.maxHeight - sizing.chromeReserve);
       const computed = window.getComputedStyle(trigger);
       setPosition({
         left: geometry.left,
-        width,
+        width: menuPlacement === "up" ? geometry.width : width,
         top: geometry.top,
         optionHeight: Math.max(28, Math.min(rect.height, 30)),
         maxHeight,
@@ -1074,13 +1157,13 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
   }, [menuReady, activeIndex, searchPlaceholder]);
 
   function commit(next: FlatOption): void {
-    if (next.disabled || held) return;
-    onValueChange(next.value);
+    if (next.disabled) return;
+    (next.choice?.onValueChange ?? onValueChange)(next.value);
     closeMenu();
     triggerRef.current?.focus();
   }
 
-  const removeOption = optionRemoval(onRemoveOption, held, () => {
+  const removeOption = optionRemoval(onRemoveOption, () => {
     closeMenu();
     triggerRef.current?.focus();
   });
@@ -1113,7 +1196,7 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
     if (disabled || busy) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      openMenu(selectedIndex >= 0 ? selectedIndex : firstEnabledIndex(flatOptions));
+      openMenu(openingIndex >= 0 ? openingIndex : firstEnabledIndex(flatOptions));
       return;
     }
     if (event.key === "Enter" || event.key === " ") {
@@ -1197,14 +1280,14 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
       if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
         if (isTextEntryTarget(event.target)) return;
         const query = event.key.toLowerCase();
-        const start = resolveTypeaheadStartIndex(activeIndex, selectedIndex);
+        const start = resolveTypeaheadStartIndex(activeIndex, openingIndex);
         const matchIndex = findTypeaheadIndex(flatOptions, start, query);
         if (matchIndex !== -1) setActiveIndex(matchIndex);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, activeIndex, closeMenu, flatOptions, selectedIndex]);
+  }, [open, activeIndex, closeMenu, flatOptions, openingIndex]);
 
   const noChoices = !open && flatOptions.length === 0;
   const popup = menuReady ? (
@@ -1212,7 +1295,6 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
       activeIndex={activeIndex}
       ariaLabel={ariaLabel}
       flatOptions={flatOptions}
-      held={held}
       status={menuStatus}
       announces={stayOpenWhileBusy}
       menuClassName={menuClassName}

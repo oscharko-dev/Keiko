@@ -137,6 +137,7 @@ function fileResponse(over?: Partial<FilesContentResponse>): FilesContentRespons
 }
 
 let encodeSpy: MockInstance<typeof TextEncoder.prototype.encode> | null = null;
+let digestSpy: MockInstance<typeof crypto.subtle.digest> | null = null;
 
 beforeEach(() => {
   vi.mocked(fetchGitStatus).mockResolvedValue({
@@ -159,17 +160,22 @@ beforeEach(() => {
   vi.mocked(fetchFilesContent).mockResolvedValue(fileResponse());
   // Call-through: the real encoded bytes still have to reach crypto.subtle.digest, this only counts.
   encodeSpy = vi.spyOn(TextEncoder.prototype, "encode");
+  digestSpy = vi.spyOn(crypto.subtle, "digest");
 });
 
 afterEach(() => {
   surface.props = null;
   encodeSpy?.mockRestore();
   encodeSpy = null;
+  digestSpy?.mockRestore();
+  digestSpy = null;
   vi.useRealTimers();
   vi.clearAllMocks();
 });
 
-const encodes = (): number => encodeSpy?.mock.calls.length ?? -1;
+/** Encodes of the file's text; the recovery store also hashes the short name of the file. */
+const encodes = (): number =>
+  encodeSpy?.mock.calls.filter(([text]) => text?.startsWith(DISK_CONTENT)).length ?? -1;
 
 describe("EditorRuntimeWidget's own content-size encode debouncing, host-only (KEIKO-0819)", () => {
   it("does not ALSO re-run a full UTF-8 encode synchronously per simulated onContentChange call, only once per settled debounce window", async () => {
@@ -211,6 +217,12 @@ describe("EditorRuntimeWidget's own content-size encode debouncing, host-only (K
       await vi.advanceTimersByTimeAsync(1);
     });
     expect(encodes()).toBe(1);
+    // The browser hashes outside the virtual clock, long before the recovery store writes.
+    await act(async () => {
+      await Promise.all(
+        digestSpy?.mock.results.map((result) => result.value as Promise<unknown>) ?? [],
+      );
+    });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(250);
     });

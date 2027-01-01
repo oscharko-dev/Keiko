@@ -149,10 +149,22 @@ export function parseProcessTable(output: string): ProcessTable {
   };
 }
 
-/** One bounded snapshot for synchronous restart reconciliation of durable verification owners. */
+export interface DarwinVerificationReading {
+  readonly table: ProcessTable;
+  /** Kernel start times. A row that may stand in for an ended process has none and proves nothing. */
+  readonly starts: ReadonlyMap<number, string>;
+  /** Every process the listing named is identified: only then does a missing process mean its end. */
+  readonly complete: boolean;
+}
+
+/**
+ * One bounded reading for the durable verification owners. Processes start and end on every host
+ * while it is taken, so a reading with such a gap is an ordinary result. It still identifies the
+ * rows it holds; `complete` says whether it also proves that a process is gone.
+ */
 export function darwinVerificationProcesses(
   exec: (file: string, args: readonly string[], options: Parameters<ProcessTableExec>[2]) => string,
-): { readonly table: ProcessTable; readonly starts: ReadonlyMap<number, string> } {
+): DarwinVerificationReading {
   const output = exec(PERL_PATH, ["-e", TABLE_SCRIPT, "timestamps"], {
     encoding: "utf8",
     env: {},
@@ -171,15 +183,12 @@ export function darwinVerificationProcesses(
     },
   );
   const table = parseProcessTable(records);
-  if (
-    !table.records.length ||
-    table.records.length !== starts.size ||
-    table.unidentifiedCount ||
-    table.lateCount ||
-    table.goneCount
-  )
+  if (!table.records.length || table.records.length !== starts.size)
     throw new TypeError("incomplete-verification-table");
-  return { table, starts };
+  const mark = markOf(records.split("\n"));
+  for (const row of table.records) if (BigInt(row.uniqueId) > mark) starts.delete(row.pid);
+  const complete = !table.unidentifiedCount && !table.lateCount && !table.goneCount;
+  return { table, starts, complete };
 }
 
 /** Reads this host's process table outside every sandbox, through the given `execFile`. */

@@ -6,12 +6,12 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 32px;
-  min-width: 32px;
+  height: 34px;
+  min-width: 34px;
   padding: 0 8px;
-  border: 0;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
-  color: var(--fg-muted);
+  color: var(--fg);
   background: transparent;
   cursor: pointer;
 }
@@ -282,4 +282,7 @@
     color: HighlightText;
     background: Highlight;
   }
+}
+.cmpRoot[hidden] {
+  display: none;
 }

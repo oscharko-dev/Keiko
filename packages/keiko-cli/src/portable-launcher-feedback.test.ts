@@ -172,6 +172,18 @@ describe("the Windows launcher's failure box", () => {
       "Keiko is just being started, stopped or updated.\r\n\r\nWait a moment and open Keiko again.",
       "Keiko wird gerade gestartet, beendet oder aktualisiert.\r\n\r\nWarte einen Moment und öffne Keiko erneut.",
     ],
+    KEIKO_FAILURE_DATA_IN_USE: [
+      "Keiko is already running with the same data.\r\n\r\nUse the Keiko window that is open, or end that Keiko and start again. Nothing was changed.",
+      "Keiko läuft bereits mit denselben Daten.\r\n\r\nBenutze das offene Keiko-Fenster oder beende das laufende Keiko und starte neu. Es wurde nichts geändert.",
+    ],
+    KEIKO_FAILURE_DATA_NEWER: [
+      "Your data was last opened with a newer Keiko version, and this older version can't read it.\r\n\r\nInstall the newer version again to continue. Nothing was changed.",
+      "Deine Daten wurden zuletzt mit einer neueren Keiko-Version geöffnet, und diese ältere Version kann sie nicht lesen.\r\n\r\nInstalliere wieder die neuere Version, um weiterzuarbeiten. Es wurde nichts geändert.",
+    ],
+    KEIKO_FAILURE_UPDATE_RECORD: [
+      "An update was not finished, and its record can't be read. Your chats and settings are still there.\r\n\r\nInstall the current Keiko version again. If that does not help, contact support.",
+      "Eine Aktualisierung wurde nicht beendet, und ihr Protokoll ist nicht lesbar. Deine Chats und Einstellungen sind noch da.\r\n\r\nInstalliere die aktuelle Keiko-Version neu. Hilft das nicht, wende dich an den Support.",
+    ],
     KEIKO_FAILURE_INSTALLED_LAUNCHER: [
       "The installed Keiko launcher is unavailable or the installation is damaged.\r\n\r\nReinstall Keiko from the current package.",
       "Der installierte Keiko-Starter ist nicht verfügbar oder die Installation ist beschädigt.\r\n\r\nInstalliere Keiko mit dem aktuellen Paket neu.",
@@ -194,6 +206,11 @@ describe("the Windows launcher's failure box", () => {
       "port-in-use",
       "setup-busy",
       "lifecycle-busy",
+      "data-folder-in-use",
+      "data-from-newer-version",
+      "update-record-damaged",
+      "disk-full",
+      "data-folder-not-writable",
       "installed-launcher-unavailable",
     ]);
     for (const token of tokens) {

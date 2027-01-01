@@ -84,7 +84,7 @@ export function openCodeRepositoryInstructionsPath(stateRoot: string): string {
  * The pinned runtime's own data: `<data home>/opencode`. The home is the run's private one. A run
  * with an isolation is a Windows run and keeps the data in `d` below its state directory: the
  * runtime's Undo record is a Git directory below it, and Git for Windows cannot create one whose
- * path passes 260 characters. `core.longpaths` does not help there, `git init` is not bound by it.
+ * initialisation paths exceed the Windows limits. Git can need those paths before loading config.
  */
 export function openCodeDataDirectory(
   stateRoot: string,
@@ -99,8 +99,8 @@ function openCodeDataHome(stateRoot: string, isolation: OpenCodeToolIsolation | 
     : join(stateRoot, "d");
 }
 
-// Git for Windows creates no file of 260 characters or more and no directory of 248, whatever
-// `core.longpaths` says. The pinned runtime makes its Undo record with `git init` in
+// Budget for Git for Windows before long-path configuration is available. The pinned runtime
+// makes its Undo record with `git init` in
 // `snapshot/<project: 40>/<worktree: 40>.init-<process id>-<up to 12 characters>`.
 const UNDO_RECORD = `snapshot/${"p".repeat(40)}/${"w".repeat(40)}.init-1234567-${"r".repeat(12)}`;
 const UNDO_RECORD_FILE_LENGTH = `/${UNDO_RECORD}/hooks/fsmonitor-watchman.sample`.length;

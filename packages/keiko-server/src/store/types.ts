@@ -232,6 +232,7 @@ export interface UiStore {
     path: string,
     beforeDelete?: () => (() => void) | undefined,
     cleanup?: ProjectRemovalCleanup,
+    correlationId?: string,
   ) => void;
 
   readonly listChats: (projectPath: string, limit?: number) => readonly Chat[];
@@ -278,7 +279,8 @@ export interface UiStore {
     id: string,
     mutate: (current: readonly ChatGitChangeScope[]) => readonly ChatGitChangeScope[],
   ) => Chat;
-  readonly deleteChat: (id: string) => void;
+  /** The chat is gone when this returns; its text leaves the store files in the background. */
+  readonly deleteChat: (id: string, correlationId?: string) => void;
 
   readonly listMessages: (chatId: string, limit?: number) => readonly ChatMessage[];
   /** One page, oldest row first; undefined when `beforeId` names no row of this chat. */
@@ -358,6 +360,8 @@ export interface UiStore {
     options?: {
       readonly identityContent: string;
       readonly draftSubmission?: ChatDraftSubmission | undefined;
+      /** The request the turn belongs to; a settlement recovered later is logged under it. */
+      readonly correlationId?: string | undefined;
     },
   ) => ChatTurnAdmission;
   readonly completeChatTurn: (

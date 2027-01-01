@@ -110,6 +110,8 @@ export class PersonSendFixture {
   /** Which checkouts a run holds, and which the person's send holds right now. */
   readonly held = new Set<string>();
   reservations = 0;
+  /** A settled run offers its Undo in the checkout: only what writes no file is let through. */
+  undoOffered = false;
   now = 1_700_000_000_000;
   approvals: GitDeliveryApprovalStore = createInMemoryGitDeliveryApprovalStore();
   /** Runs while the recorded push is on its way. */
@@ -217,8 +219,9 @@ export class PersonSendFixture {
       modelPortFactory: () => undefined,
       store: this.store,
       codingAppSessionChannel: this.browser.channel,
-      reserveCodingCheckoutMutation: (path: string): (() => void) | undefined => {
-        if (this.held.has(path)) return undefined;
+      reserveCodingCheckoutMutation: (path, use): (() => void) | undefined => {
+        if (this.held.has(path) || (this.undoOffered && use?.leavesFiles !== true))
+          return undefined;
         this.held.add(path);
         this.reservations += 1;
         return (): void => {

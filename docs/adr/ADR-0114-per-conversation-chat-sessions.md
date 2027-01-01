@@ -337,6 +337,8 @@ chat IDs while autonomy-mode changes still propagate globally.
 When an authorized Chat stream stops after publishing part of an answer, Chat atomically
 records the redacted prefix and the user turn's terminal state. The browser replaces its
 provisional interrupted answer with the saved interrupted row. The row stays outside
-completed-answer context, regeneration and delivery settlement. An ended browser
-session follows the existing session-revocation settlement. A turn that ends before
+completed-answer context, regeneration and delivery settlement. A browser session whose
+time ran out ends the stream and keeps the published prefix the same way. A sign-out or a
+withdrawn approval is a decision: it follows the existing session-revocation settlement,
+which keeps nothing. A turn that ends before
 publishing text keeps its original cancellation or failure behavior.

@@ -1,6 +1,7 @@
 import type { ChatDraft, CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { windowClosePreparation } from "../../windows/chatWindowActivity";
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
+import { openComposerMenu, unboundComposerControls } from "../../composer/_composerMenuTestSupport";
 import { draftDeliveryReview, draftDeliverySnapshot } from "./_draftDeliveryTestSupport";
 import {
   loadSavedCodingModel,
@@ -893,6 +894,10 @@ beforeEach(async () => {
   });
 });
 
+function openComposerConnectors(): void {
+  fireEvent.click(openComposerMenu().getByRole("button", { name: /^Connectors/u }));
+}
+
 describe("CodingWorkbenchWindow", () => {
   it("offers central MCP management from the connector menu before a fresh task starts", async () => {
     runtimeHookMock.mockReturnValue({
@@ -907,7 +912,7 @@ describe("CodingWorkbenchWindow", () => {
     );
     expect(screen.queryByRole("button", { name: "Manage MCP servers" })).toBeNull();
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: /^Connectors/u }));
+    openComposerConnectors();
     const servers = screen.getByRole("region", { name: "MCP servers" });
     await user.click(within(servers).getByRole("button", { name: "MCP servers: Manage" }));
     expect(manage.manageServers).toHaveBeenCalledOnce();
@@ -1052,6 +1057,19 @@ describe("CodingWorkbenchWindow", () => {
 
   // Review of #4923: a draft held for another task locked the shown run's own controls and blamed "a
   // runtime action" for it.
+  it.each(["starting", "running", "paused", "succeeded"] as const)(
+    "gives every control of the composer's row its class while a run is %s",
+    (state) => {
+      renderWorkbench(
+        liveState({
+          run: { status: "ready", error: null, value: snapshot({ state, runId: "run-1" }) },
+        }),
+      );
+      expect(screen.getByRole("button", { name: /^Add and more/u })).toBeVisible();
+      expect(unboundComposerControls()).toEqual([]);
+    },
+  );
+
   it("keeps Pause working while a draft is held for another task, and names the hold", async () => {
     const user = userEvent.setup();
     const callbacks = actions();
@@ -2057,8 +2075,11 @@ describe("CodingWorkbenchWindow", () => {
       };
       runtimeHookMock.mockReturnValue({ state: states[prior], actions: liveActions });
       const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-      const initialLabel = prior === "implicit readiness" ? "Connectors: 2 selected" : "Connectors";
-      await user.click(screen.getByRole("button", { name: initialLabel }));
+      if (prior === "implicit readiness") {
+        await user.click(screen.getByRole("button", { name: "Connectors: 2 selected" }));
+      } else {
+        openComposerConnectors();
+      }
       if (prior === "pending readiness") {
         const pendingWiki = screen.getByRole("switch", { name: /^wiki/u });
         expect(pendingWiki).toHaveAttribute("aria-disabled", "true");
@@ -2131,7 +2152,7 @@ describe("CodingWorkbenchWindow", () => {
             },
       );
       renderWorkbench(state);
-      await user.click(screen.getByRole("button", { name: "Connectors" }));
+      openComposerConnectors();
       const mcp = within(screen.getByRole("region", { name: "MCP servers" }));
       expect(mcp.getByRole("status")).toHaveTextContent("Coding runtime unavailable");
       expect(mcp.queryByText(/Checking/u)).toBeNull();
@@ -2273,6 +2294,47 @@ describe("CodingWorkbenchWindow", () => {
       });
     },
   );
+
+  // The list stays open when Keiko starts to read the workspace again. A Start pressed right after
+  // the choice waits for that read and must run where the person just said.
+  it("starts at the place chosen while the workspace was being read", async () => {
+    const user = userEvent.setup();
+    const places: (string | undefined)[] = [];
+    const start = vi.fn(() => {
+      places.push(locationInputs.at(-1)?.location);
+      return Promise.resolve();
+    });
+    const liveActions = { ...actions(), start };
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+    let rerenderWindow = (): void => undefined;
+    function Host(): ReactElement {
+      const [location, setLocation] = useState<"local" | "worktree">("local");
+      const [, render] = useState(0);
+      rerenderWindow = (): void => render((count) => count + 1);
+      return (
+        <CodingWorkbenchWindow
+          selectedRoot="/repo"
+          selectedLocation={location}
+          onSelectLocation={setLocation}
+        />
+      );
+    }
+    render(<Host />);
+    await user.type(screen.getByRole("textbox", { name: "Task instructions" }), "Fix it");
+    await user.click(screen.getByRole("combobox", { name: "Work in" }));
+    readingLocation.current = true;
+    act(() => rerenderWindow());
+    await user.click(screen.getByRole("option", { name: "New local worktree" }));
+    expect(screen.getByRole("combobox", { name: "Work in" })).toHaveTextContent(
+      "New local worktree",
+    );
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(liveActions.start).not.toHaveBeenCalled();
+
+    await settleLocationRead(() => rerenderWindow());
+    expect(liveActions.start).toHaveBeenCalledOnce();
+    expect(places).toEqual(["worktree"]);
+  });
 
   it("keeps a deferred Start when the effort only arrives after the press", async () => {
     const user = userEvent.setup();
@@ -7152,7 +7214,9 @@ describe("CodingWorkbenchWindow", () => {
     renderWorkbench(editApprovalState());
 
     const changes = screen.getByRole("group", { name: "Files this change would write" });
-    expect(changes).toHaveTextContent("Line counts are unavailable because a file is too large");
+    expect(changes).toHaveTextContent("Exact line counts are not available");
+    // No number at all: "+0 -0" beside that sentence would still read as a count.
+    expect(within(changes).queryByText("Lines")).not.toBeInTheDocument();
   });
 
   it("#2802: marks a truncated file list instead of understating the blast radius", () => {
@@ -11263,7 +11327,8 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     const state = liveState({ selectedModelId: "model-b", reasoningEffort: "high" });
     runtimeHookMock.mockReturnValue({ state, actions: actions() });
     render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    expect(screen.getByRole("combobox", { name: /reasoning/iu })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("combobox", { name: /^Coding model: model-b/u }));
+    expect(screen.getByRole("option", { name: "High" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("takes the saved choice back that could not be read before", async () => {
@@ -11335,7 +11400,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     expect(liveActions.setReasoningEffort).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent("model-b did not pass");
     const user = userEvent.setup();
-    const picker = screen.getByRole("combobox", { name: "Coding model: model-b" });
+    const picker = screen.getByRole("combobox", { name: /^Coding model: model-b/u });
     expect(picker).toHaveTextContent("model-b");
     await user.click(picker);
     expect(screen.getByRole("option", { name: "model-a" })).toBeInTheDocument();
@@ -13352,11 +13417,11 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
         expect(screen.getByText(HINT)).toBeInTheDocument();
         expect(adoptedModels(liveActions)).toEqual([]);
-        const outcomes = writer.mock.calls
-          .map(([, meta]) => meta?.stageReport?.modelCatalog)
-          .filter((catalog) => catalog?.selectionProvenance !== undefined);
-        resetClientDiagnosticWriter();
-        expect(outcomes).toEqual([
+        const outcomes = (): readonly unknown[] =>
+          writer.mock.calls
+            .map(([, meta]) => meta?.stageReport?.modelCatalog)
+            .filter((catalog) => catalog?.selectionProvenance !== undefined);
+        expect(outcomes()).toEqual([
           expect.objectContaining({ outcome: "refused", selectionProvenance: "human" }),
         ]);
         // The window's own first read is answered before the model comes back.
@@ -13370,6 +13435,11 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
         expect(adoptedModels(liveActions)).toEqual(["model-b"]);
         expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+        // The log says the choice came back, as the person's own and not as a fallback.
+        expect(outcomes().slice(1)).toEqual([
+          expect.objectContaining({ outcome: "restored", selectionProvenance: "human" }),
+        ]);
+        resetClientDiagnosticWriter();
       });
 
       it("offers no pick while the composer holds another task's draft", async () => {
@@ -13515,6 +13585,11 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         expect(outcomes).toEqual([
           expect.objectContaining({
             outcome: "refused",
+            selectionProvenance: "human",
+            selectionDigest: sha256Hex("model-b"),
+          }),
+          expect.objectContaining({
+            outcome: "restored",
             selectionProvenance: "human",
             selectionDigest: sha256Hex("model-b"),
           }),
@@ -13877,6 +13952,19 @@ describe("CodingWorkbenchWindow finished answers", () => {
 
 // #3897: the Build | Plan switch, as in standalone OpenCode's primary agent switch.
 describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
+  /** The one chip for what Keiko does and what it may do. */
+  function modeChip(): HTMLElement {
+    return within(screen.getByTestId("coding-workbench-mode")).getByRole("combobox");
+  }
+
+  // The chip itself is locked once neither choice can change; an open menu tells it per option.
+  function agentOptionDisabled(name: string): boolean {
+    const chip = modeChip();
+    if (chip.hasAttribute("disabled") || chip.getAttribute("aria-disabled") === "true") return true;
+    fireEvent.click(chip);
+    const option = screen.getByRole("option", { name: new RegExp(`^${name},`, "u") });
+    return option.getAttribute("aria-disabled") === "true" || option.hasAttribute("disabled");
+  }
   afterEach(() => {
     cleanup();
     resetClientDiagnosticWriter();
@@ -13896,8 +13984,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
 
   it("offers no agent switch while the server offers only the default agent", () => {
     renderWorkbench(liveState());
-    expect(screen.queryByRole("group", { name: "Agent" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Plan" })).not.toBeInTheDocument();
+    expect(modeChip()).not.toHaveTextContent("Plan");
     expect(screen.queryByTestId("coding-runtime-agent")).not.toBeInTheDocument();
   });
 
@@ -13914,7 +14001,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
         "The agent can edit files when the selected mode allows it. Available project checks depend on the runner. Plan is unavailable.",
       ),
     ).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Plan" })).not.toBeInTheDocument();
+    expect(modeChip()).not.toHaveTextContent("Plan");
     await user.keyboard("{Escape}");
     expect(dialog).not.toBeInTheDocument();
     expect(liveActions.setAgent).not.toHaveBeenCalled();
@@ -13947,7 +14034,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
             <CodingWorkbenchWindow selectedRoot="/repo" />
           </I18nProvider>,
         );
-        expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
+        expect(modeChip()).toHaveTextContent(new RegExp(`^${name} · `, "u"));
         await user.click(screen.getByRole("button", { name: label.menu }));
         await user.click(screen.getByRole("menuitem", { name: label.item }));
         const panel = screen.getByRole("dialog");
@@ -13981,9 +14068,10 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
       }
     });
     const liveActions = renderWorkbench(planOffered(), actions());
-    expect(screen.getByRole("button", { name: "Build" })).toHaveAttribute("aria-pressed", "true");
+    expect(modeChip()).toHaveTextContent(/^Build · /u);
 
-    await user.click(screen.getByRole("button", { name: "Plan" }));
+    await user.click(modeChip());
+    await user.click(screen.getByRole("option", { name: /^Plan,/u }));
 
     expect(liveActions.setAgent).toHaveBeenCalledExactlyOnceWith("plan");
     expect(reports).toContainEqual({ interaction: "agent-selected", agent: "plan" });
@@ -13991,7 +14079,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
 
   it("names the plan agent in the status line and the information panel while it is selected", () => {
     renderWorkbench(planOffered({ agent: "plan", run: runIn("succeeded") }));
-    expect(screen.getByRole("button", { name: "Plan" })).toHaveAttribute("aria-pressed", "true");
+    expect(modeChip()).toHaveTextContent(/^Plan · /u);
     expect(screen.getByTestId("coding-runtime-agent")).toHaveTextContent("Plan agent");
     const dialog = openWorkbenchInformation();
     expect(within(dialog).getByText("Agent")).toBeInTheDocument();
@@ -14008,8 +14096,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
     "disables the switch while the run is %s",
     (state) => {
       renderWorkbench(planOffered({ run: runIn(state) }));
-      expect(screen.getByRole("button", { name: "Build" })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Plan" })).toBeDisabled();
+      expect(agentOptionDisabled("Plan")).toBe(true);
     },
   );
 
@@ -14017,8 +14104,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
     "keeps the switch operable between turns, while the run is %s",
     (state) => {
       renderWorkbench(planOffered({ run: runIn(state) }));
-      expect(screen.getByRole("button", { name: "Build" })).toBeEnabled();
-      expect(screen.getByRole("button", { name: "Plan" })).toBeEnabled();
+      expect(agentOptionDisabled("Plan")).toBe(false);
     },
   );
 
@@ -14029,7 +14115,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
         mutation: { status: "pending", kind: "follow-up", requestId: "request-1", error: null },
       }),
     );
-    expect(screen.getByRole("button", { name: "Plan" })).toBeDisabled();
+    expect(agentOptionDisabled("Plan")).toBe(true);
   });
 
   it("has no accessibility violations with the switch and the plan label shown", async () => {
@@ -14049,9 +14135,10 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
           <CodingWorkbenchWindow selectedRoot="/repo" />
         </I18nProvider>,
       );
-      expect(screen.getByRole("group", { name: "Agent" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Bauen" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Planen" })).toBeInTheDocument();
+      fireEvent.click(modeChip());
+      expect(screen.getByRole("group", { name: "Was Keiko tut" })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /^Bauen,/u })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /^Planen,/u })).toBeInTheDocument();
     } finally {
       window.localStorage.removeItem(I18N_STORAGE_KEY);
       resetLoadedMessageCatalogs();
@@ -14178,6 +14265,103 @@ describe("turn revert (B3, S04)", () => {
 
     expect(screen.getAllByText("Undo isn't available on Windows.")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Undo last turn" })).not.toBeInTheDocument();
+  });
+
+  it("finishes an undo Keiko's own end cut off on the ended run, and has the files read again", async () => {
+    const invalidated = vi.fn();
+    window.addEventListener("keiko:git-repository-state-invalidated", invalidated);
+    try {
+      revertHookMock.mockReturnValue({
+        revert: {
+          staged: false,
+          fileCount: 0,
+          additions: 0,
+          deletions: 0,
+          interrupted: {
+            action: "undo",
+            written: { count: 1, paths: ["a.txt"] },
+            outstanding: { count: 2, paths: ["b.txt", "c.txt"] },
+            byHand: { count: 0, paths: [] },
+            unclear: { count: 0, paths: [] },
+          },
+        },
+      });
+      const liveActions = renderWorkbench(
+        liveState({
+          run: {
+            status: "ready",
+            value: snapshot({ state: "recovery-required", runId: "run-1" }),
+            error: null,
+          },
+          canStart: true,
+          canRetry: true,
+        }),
+        actions(),
+        undefined,
+        activeWorkspaceWithBinding("/repo", "/repo-task"),
+      );
+
+      expect(screen.getAllByText("Undo not finished")).toHaveLength(1);
+      // A new request would work on half-written files and take this notice away.
+      await userEvent.type(screen.getByRole("textbox", { name: /task|message|follow/iu }), "Go on");
+      expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeDisabled();
+      await userEvent.keyboard("{Enter}");
+      expect(liveActions.start).not.toHaveBeenCalled();
+      expect(
+        screen.getByText("An undo or restore is not finished. Finish it, or close its notice."),
+      ).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Finish undo" }));
+
+      expect(liveActions.revert).toHaveBeenCalledExactlyOnceWith(
+        "undo",
+        expect.objectContaining({ runId: "run-1", finishes: true }),
+      );
+      await waitFor(() => {
+        expect(invalidated).toHaveBeenCalled();
+      });
+    } finally {
+      window.removeEventListener("keiko:git-repository-state-invalidated", invalidated);
+    }
+  });
+
+  it("lets a new request start when only Git's staging is left to check", async () => {
+    const none = { count: 0, paths: [] };
+    revertHookMock.mockReturnValue({
+      revert: {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        interrupted: {
+          action: "undo",
+          written: { count: 1, paths: ["a.txt"] },
+          outstanding: none,
+          byHand: none,
+          unclear: none,
+          staged: true,
+        },
+      },
+    });
+    const liveActions = renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          value: snapshot({ state: "recovery-required", runId: "run-1" }),
+          error: null,
+        },
+        canStart: true,
+        canRetry: true,
+      }),
+      actions(),
+      undefined,
+      activeWorkspaceWithBinding("/repo", "/repo-task"),
+    );
+
+    expect(screen.getByText("Undo done, check Git")).toBeVisible();
+    await userEvent.type(screen.getByLabelText("Task instructions"), "Go on");
+    expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(liveActions.start).toHaveBeenCalledOnce();
   });
 
   it("offers Restore while an undo is staged and restores through the same action", async () => {

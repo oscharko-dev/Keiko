@@ -11,6 +11,7 @@ import {
   type ConfirmRunProtection,
   UnguardedChoiceRequiredError,
 } from "./unguardedRunChoice.js";
+import { retainedCodingRunOperations, type CodingRunOperations } from "./codingRunHost.js";
 import type { CodingSafeActivityContent } from "./codingSafeActivityProjection.js";
 import { bindApprovalRequest } from "./approvalRequest.js";
 import { buildUiStoreOverDatabase, createInMemoryUiStore } from "../store/index.js";
@@ -16279,16 +16280,21 @@ describe("post-completion undo window", () => {
       .map((event) => event.extra);
   }
 
-  it.each(["succeeded", "failed"] as const)(
-    "settles a %s run that offers no Undo like any other and keeps saying so",
-    async (outcome) => {
+  it.each([
+    ["succeeded", "windows"],
+    ["failed", "windows"],
+    ["succeeded", "state-path-too-long"],
+    ["failed", "turn-not-recorded"],
+  ] as const)(
+    "retains the reason a %s run offers no Undo after shutdown (%s)",
+    async (outcome, unavailable) => {
       const run = heldRun(0);
       const withheld = {
         staged: false,
         fileCount: 0,
         additions: 0,
         deletions: 0,
-        unavailable: "windows",
+        unavailable,
       } as const;
       Object.assign(run.f.taskDispatcher, {
         revertState: vi.fn(() => Promise.resolve(withheld)),
@@ -16302,6 +16308,20 @@ describe("post-completion undo window", () => {
       expect(windowLines(run)).toEqual([]);
       expect(run.f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
       await expect(run.f.orchestrator.revertState("run-1")).resolves.toEqual(withheld);
+      // The run's control retires with it, so the window reads the settled run without one.
+      const retained = (read: () => CodingRuntimeSnapshot | undefined): CodingRunOperations =>
+        retainedCodingRunOperations({
+          runId: "run-1",
+          read,
+          records: run.f.orchestrator.retainedRunRecords(),
+          retry: vi.fn(),
+          interruptedRevert: undefined,
+        });
+      const settledRun = retained(() => run.f.rows.get("run-1"));
+      await expect(settledRun.revertState("run-1")).resolves.toEqual(withheld);
+      await expect(settledRun.revertState("run-2")).resolves.toBeUndefined();
+      // Another control claimed the run in the meantime: its own answer counts, not this record.
+      await expect(retained(() => undefined).revertState("run-1")).resolves.toBeUndefined();
     },
   );
 

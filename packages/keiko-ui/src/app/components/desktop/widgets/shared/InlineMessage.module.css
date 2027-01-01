@@ -8,6 +8,8 @@
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
   background: var(--surface-primary);
+  /* The words stand beside the icon, also in a place that centers its text. */
+  text-align: start;
 }
 
 .cmpMessage[data-tone="info"] {

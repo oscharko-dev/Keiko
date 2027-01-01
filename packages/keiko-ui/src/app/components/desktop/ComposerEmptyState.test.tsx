@@ -170,7 +170,7 @@ describe("AC #2 — disabled controls aria-describedby", () => {
         activeChat: makeChat(),
       }),
     );
-    const combobox = screen.getByRole("combobox", { name: "Models" });
+    const combobox = screen.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u });
     expect(combobox).not.toHaveAttribute("disabled");
     const describedById = combobox.getAttribute("aria-describedby");
     expect(describedById).toBeTruthy();
@@ -296,7 +296,9 @@ describe("AC #3 — loading state", () => {
 
   it("renders a 'Loading models…' option in the select while loading", () => {
     renderWindow(makeSession({ loading: true, activeChat: makeChat() }));
-    expect(screen.getByRole("combobox", { name: "Models" })).toHaveTextContent(/loading models/i);
+    expect(screen.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u })).toHaveTextContent(
+      /loading models/i,
+    );
   });
 
   it("announces no status text once loading is false (lifecycle region stays mounted, empty)", () => {
@@ -432,12 +434,13 @@ describe("AC #4 — keyboard and screen-reader preservation", () => {
     await user.tab();
     // Next is a button (attach), then mode button, then model picker.
     let iterations = 0;
-    while (document.activeElement?.getAttribute("aria-label") !== "Models" && iterations < 10) {
+    const picker = "Chat model: example-chat-model";
+    while (document.activeElement?.getAttribute("aria-label") !== picker && iterations < 10) {
       await user.tab();
       iterations++;
     }
     expect(document.activeElement).toHaveAttribute("role", "combobox");
-    expect(document.activeElement).toHaveAttribute("aria-label", "Models");
+    expect(document.activeElement).toHaveAttribute("aria-label", picker);
 
     // After the select the send button is the next interactive element.
     await user.tab();

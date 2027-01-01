@@ -172,7 +172,7 @@ describe("CodingWorkbenchRevertBar", () => {
 
   it.each([
     ["changed-after-turn", "because the staging changed after the request"],
-    ["head-moved", "because the request made a commit"],
+    ["head-moved", "because a commit was made since"],
   ] as const)(
     "says an index-only undo took nothing back when the outcome is %s",
     (index, reason) => {
@@ -315,6 +315,9 @@ describe("CodingWorkbenchRevertBar", () => {
     it("asks as before when Keiko's own edits explain every file", async () => {
       const group = await askFor(NEWEST);
       expect(group).toHaveTextContent("You can restore the changes until your next request");
+      expect(group).toHaveTextContent(
+        "Once you close Keiko, you can no longer undo or restore these changes here. This also applies if you restore a backup of .keiko.",
+      );
       expect(group).not.toHaveTextContent("Look at these files first");
       expect(group).not.toHaveAttribute("aria-describedby");
     });
@@ -506,7 +509,7 @@ describe("CodingWorkbenchRevertBar", () => {
     const { rerender } = render(bar(NEWEST));
     await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
     expect(screen.getByRole("group")).toHaveAccessibleName(
-      "3 files return to the state before your last request. You can restore the changes until your next request, for at most 30 minutes after the run.",
+      "3 files return to the state before your last request. You can restore the changes until your next request, for at most 30 minutes after the run. Once you close Keiko, you can no longer undo or restore these changes here. This also applies if you restore a backup of .keiko.",
     );
     rerender(bar(STAGED));
     expect(screen.getByRole("status")).toHaveTextContent("until your next request");
@@ -706,6 +709,49 @@ describe("CodingWorkbenchRevertBar where the system has no Undo", () => {
     expect(await axe(view.container)).toHaveNoViolations();
   });
 
+  it("explains an unrecorded turn without offering a destructive action", async () => {
+    const { view } = renderBar({
+      staged: false,
+      fileCount: 0,
+      additions: 0,
+      deletions: 0,
+      unavailable: "state-path-too-long",
+    });
+
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("You can’t undo these changes");
+    expect(notice).toHaveTextContent(
+      "The path of Keiko’s data folder is too long to save the previous file versions.",
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("addresses the person directly in the German notice", () => {
+    expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.unavailable.title"]).toBe(
+      "Du kannst diese Änderungen nicht rückgängig machen",
+    );
+    expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.sessionOnly"]).toContain(
+      "Wenn du Keiko schließt",
+    );
+  });
+
+  it("explains missing snapshots without assuming the operating system", () => {
+    renderBar({
+      staged: false,
+      fileCount: 0,
+      additions: 0,
+      deletions: 0,
+      unavailable: "turn-not-recorded",
+    });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Keiko couldn’t record the changes for this request.",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("says the same for a run whose own state withholds Undo", () => {
     renderBar({
       staged: false,
@@ -729,5 +775,101 @@ describe("CodingWorkbenchRevertBar where the system has no Undo", () => {
     const view = render(<CodingWorkbenchRevertBar revert={null} busy={false} onRevert={vi.fn()} />);
 
     expect(view.container).toBeEmptyDOMElement();
+  });
+});
+
+describe("CodingWorkbenchRevertBar after Keiko ended inside an undo", () => {
+  const left = (
+    change: Partial<NonNullable<CodingWorkbenchRuntimeRevertState["interrupted"]>> = {},
+  ): CodingWorkbenchRuntimeRevertState => ({
+    staged: false,
+    fileCount: 0,
+    additions: 0,
+    deletions: 0,
+    interrupted: {
+      action: "undo",
+      written: { count: 30, paths: ["alt/back.txt"] },
+      outstanding: { count: 60, paths: ["alt/open.txt"] },
+      byHand: { count: 0, paths: [] },
+      unclear: { count: 0, paths: [] },
+      ...change,
+    },
+  });
+
+  it("says how far the undo came and finishes it with one button", async () => {
+    const onRevert = renderBar(left(), { settled: true });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Undo not finishedThis undo stopped halfway. Files with the state before your last request: 30 of 90.",
+    );
+    expect(screen.queryByText(/neither state/u)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Finish undo" }));
+    expect(onRevert).toHaveBeenCalledExactlyOnceWith("undo");
+  });
+
+  it("folds the files and names them by what they show", async () => {
+    const { view } = renderBar(
+      left({ unclear: { count: 1, paths: ["alt/half.txt"] }, staged: true }),
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("Files in neither state: 1.");
+    expect(screen.getByRole("status")).toHaveTextContent("may still be staged.");
+    expect(screen.getByText("open.txt")).not.toBeVisible();
+    await userEvent.click(screen.getByText("Show files"));
+    expect(screen.getByText("open.txt")).toBeVisible();
+    expect(screen.getByText("Still to write: 60")).toBeVisible();
+    expect(screen.getByText("Check yourself: 1")).toBeVisible();
+    expect(screen.getByText("Already written: 30")).toBeVisible();
+    expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it.each([
+    ["undo", "Undo done, check GitAll files have the state before your last request.", "still be"],
+    ["restore", "Restore done, check GitAll files have the changes again.", "no longer be"],
+  ] as const)("sends the person to Git when only %s's staging is left", (action, text, staging) => {
+    renderBar(left({ action, outstanding: { count: 0, paths: [] }, staged: true }));
+
+    expect(screen.getByRole("status")).toHaveTextContent(text);
+    expect(screen.getByRole("status")).toHaveTextContent(`may ${staging} staged.`);
+    expect(screen.queryByText(/halfway/u)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Finish/u })).toBeNull();
+  });
+
+  it("speaks of no files when the undo only changed Git's staging", () => {
+    const none = { count: 0, paths: [] };
+    renderBar(left({ written: none, outstanding: none, staged: true }));
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Undo done, check GitWhat the request staged in Git may still be staged.",
+    );
+    expect(screen.queryByText("Show files")).toBeNull();
+  });
+
+  it("offers no button for a rest Keiko cannot write, and says what to do", () => {
+    renderBar(
+      left({
+        outstanding: { count: 0, paths: [] },
+        byHand: { count: 60, paths: ["alt/open.txt"] },
+      }),
+    );
+
+    expect(screen.queryByRole("button", { name: "Finish undo" })).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Files Keiko can't write itself: 60. Bring them back with Git or in the Editor.",
+    );
+  });
+
+  it("goes away when the person closes it", async () => {
+    const onRevert = renderBar(left());
+    await userEvent.click(screen.getByRole("button", { name: "Close and don't show again" }));
+    expect(onRevert).toHaveBeenCalledExactlyOnceWith("dismiss");
+  });
+
+  it("names a restore as one and waits while it is finished", async () => {
+    const onRevert = renderBar(left({ action: "restore" }), { busy: true });
+
+    expect(screen.getByText("Restore not finished")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Applying…" }));
+    expect(onRevert).not.toHaveBeenCalled();
   });
 });

@@ -580,6 +580,27 @@ describe("production draft delivery dependencies", () => {
       expect(f.readJson).not.toHaveBeenCalled();
     },
   );
+  it.each(["remote-drift", "approval-invalid"] as const)(
+    "names %s, not withdrawn authority, for a target its dispatch context holds back",
+    async (cause) => {
+      const f = await fixture();
+      const context = {
+        ...f.context,
+        stillAuthorized: (): boolean => false,
+        heldBackBy: (): typeof cause => cause,
+      };
+
+      expect(await f.factory.resolveTarget(context)).toEqual({
+        ok: false,
+        reason: "authority-denied",
+      });
+      expect(f.events.at(-1)).toMatchObject({
+        op: "git.draft-target.resolved",
+        errorKind: "conflict",
+        extra: { state: "blocked", reason: cause },
+      });
+    },
+  );
   it("classifies an upstream outage separately from an issue change", async () => {
     const f = await fixture();
     f.readJson.mockRejectedValue(new Error("private provider error"));

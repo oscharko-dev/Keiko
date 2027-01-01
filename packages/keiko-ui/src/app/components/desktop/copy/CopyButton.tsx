@@ -58,6 +58,7 @@ const REPORTED: Readonly<Record<CopySubject, (error?: unknown) => void>> = {
   source: reportRefused("source"),
   message: reportRefused("message"),
   table: reportRefused("table"),
+  location: reportRefused("location"),
 };
 
 function CopyFeedbackEvidence(): null {

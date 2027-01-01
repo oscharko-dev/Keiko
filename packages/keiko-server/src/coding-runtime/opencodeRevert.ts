@@ -13,8 +13,17 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import {
+  recordInterruptedRevertFailure,
+  type OpenRevertFile,
+  type OpenRevertRecord,
+  type OpenRevertRecords,
+} from "./interruptedRevert.js";
+import {
+  fileRevertPlans,
+  finishingPatch,
   selectiveRevert,
   writeSelection,
+  type FileRevertPlan,
   type SelectiveRevert,
 } from "./opencodeSelectiveRevert.js";
 import { correlationIdOrUnknown } from "../correlation.js";
@@ -251,6 +260,8 @@ export interface OpenCodeStagedRevert extends CodingRuntimeRevertCounts {
   indexMoves?: TurnIndexMoves | undefined;
   /** The files as the turn left them, which a Restore writes back: what its write must produce. */
   redo?: ReadonlyMap<string, string> | undefined;
+  /** How Keiko could finish a write of its own end, per file it can prove (`interruptedRevert`). */
+  plans?: ReadonlyMap<string, FileRevertPlan> | undefined;
   /**
    * The runtime's write ended in a state the files cannot settle. The record claims nothing: a later
    * Undo, Restore or the undo window's end read the files again and settle it when they now show a
@@ -280,6 +291,8 @@ export interface UncertainRevert {
 export interface OpenCodeAgentImages {
   /** The admitted edit calls' targets, until the runtime reports the call settled or failed. */
   readonly pending: Map<string, readonly string[]>;
+  /** A settled edit survived outside the runtime's empty turn diff. */
+  undoUnavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
   /** Each file's fingerprint as the turn's own newest edit of it left it. */
   readonly files: Map<string, string>;
   /**
@@ -343,6 +356,8 @@ export interface OpenCodeRevertRun extends OpenCodeAgentImageRun {
     "active" | "clearRevert" | "commitRevert" | "messages" | "sessionDiff" | "stageRevert"
   >;
   revert?: OpenCodeStagedRevert | undefined;
+  /** Removes the durable record of the write in progress; kept while its outcome is uncertain. */
+  closeRevertRecord?: (() => boolean) | undefined;
   /**
    * Counts the run's interrupts (`abortTask`): it advances when one begins and again when it ends,
    * so an odd value means a stop is interrupting the session now. A state read that fails while it
@@ -358,6 +373,8 @@ export interface OpenCodeRevertRun extends OpenCodeAgentImageRun {
   turnIndex?: TurnIndexRecord | undefined;
   /** The runtime's data directory, which holds its Undo record; only its state is ever logged. */
   readonly dataDirectory?: string | undefined;
+  /** The Windows launch exceeded the snapshot path budget. */
+  readonly undoRecordTooDeep?: boolean | undefined;
 }
 
 /** What the record-settling helpers need of the ports: only the log. */
@@ -368,6 +385,8 @@ export interface OpenCodeRevertPorts {
   /** Interrupts the turn in flight and resolves once the session is idle (`abortTask`). */
   readonly abortTask: (runId: string) => Promise<boolean>;
   readonly activityLog: ServerLogSink | undefined;
+  /** Where a write is noted before its first file, so that a crash cannot hide a half one. */
+  readonly openRecords: Pick<OpenRevertRecords, "open"> | undefined;
   /** Set for a run confined in Keiko's sandbox on Windows: it offers no Undo and no Restore. */
   readonly undoUnavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
 }
@@ -420,11 +439,13 @@ async function commitStagedRevert(
       // `unsettled` outcome reports as a warning.
       return "unsettled";
     }
+    closeSettledRecord(run);
     if (run.revert === undefined) return "none";
   }
   try {
     await run.client.commitRevert(run.sessionId);
     run.revert = undefined;
+    closeSettledRecord(run);
     recordRevertApplied(
       ports.activityLog,
       runId,
@@ -488,8 +509,84 @@ async function revertTurn(
       return recordRevertRefusal(ports, runId, action, "run-unavailable", correlationId);
     return recordRevertRefusal(ports, runId, action, "revert-failed", correlationId, error);
   } finally {
+    closeSettledRecord(run);
     finish();
   }
+}
+
+/**
+ * The files settled the write, one way or the other, so its record has nothing left to tell. One
+ * that cannot be taken away is tried again at the next occasion.
+ */
+function closeSettledRecord(run: OpenCodeRevertRun): void {
+  if (run.revert?.uncertain !== undefined) return;
+  if (run.closeRevertRecord?.() !== false) run.closeRevertRecord = undefined;
+}
+
+/**
+ * Notes the write on disk before its files are proven for the last time, so nothing stands between
+ * that proof and the write. A record that cannot be written refuses the revert with every file
+ * untouched: what cannot even be noted could not be told after a crash.
+ */
+function openRevertRecord(
+  ports: OpenCodeRevertPorts,
+  run: OpenCodeRevertRun,
+  record: Omit<OpenRevertRecord, "runId" | "workspaceRoot">,
+): void {
+  const { runId, workspaceRoot } = run;
+  const close = ports.openRecords?.open({ runId, workspaceRoot, ...record });
+  if (close !== undefined) run.closeRevertRecord = close;
+}
+
+/**
+ * The plans an undo of whole files needs for its record. The undo itself does not: when they cannot
+ * be read, it goes on, and a crash in it is still named, only without a way to finish.
+ */
+async function turnPlans(
+  ports: OpenCodeRevertPorts,
+  run: OpenCodeRevertRun,
+  turn: SelectedTurn & { readonly range: TurnRange | undefined; readonly correlationId: string },
+): Promise<ReadonlyMap<string, FileRevertPlan>> {
+  if (turn.selective !== undefined) return turn.selective.plans;
+  if (ports.openRecords === undefined) return new Map();
+  try {
+    const wanted = new Set(turn.files);
+    const { from, to } = turn.range ?? {};
+    const diffs = await run.client.sessionDiff(run.sessionId, undefined, from, to, wanted);
+    const starts = run.agentImages?.turnStart;
+    return fileRevertPlans(run.workspaceRoot, diffs, turn.proven, starts);
+  } catch (error) {
+    const { runId } = run;
+    recordInterruptedRevertFailure(ports.activityLog, runId, "plan", error, turn.correlationId);
+    return new Map();
+  }
+}
+
+function undoRecordFile(
+  run: OpenCodeRevertRun,
+  turn: SelectedTurn,
+  path: string,
+  before: string,
+  plan: FileRevertPlan | undefined,
+): OpenRevertFile {
+  const start = run.agentImages?.turnStart.get(path);
+  const after = turn.selective?.expected.get(path) ?? (start === START_UNKNOWN ? undefined : start);
+  const patch = after === plan?.expected ? finishingPatch(plan, "undo", before) : undefined;
+  return { path, before, after, patch };
+}
+
+function restoreRecordFiles(staged: OpenCodeStagedRevert): readonly OpenRevertFile[] {
+  return [...(staged.witness ?? [])].map(([path, before]) => {
+    const after = staged.redo?.get(path);
+    const plan = staged.plans?.get(path);
+    const proven = after !== undefined && plan?.expected === before;
+    return {
+      path,
+      before,
+      after,
+      patch: proven ? finishingPatch(plan, "restore", before) : undefined,
+    };
+  });
 }
 
 interface AppliedRevert extends CodingRuntimeRevertCounts {
@@ -682,6 +779,14 @@ async function stageTurnRevert(
   },
 ): Promise<RevertOutcome> {
   const { boundary } = turn;
+  const plans = await turnPlans(ports, run, turn);
+  openRevertRecord(ports, run, {
+    action: "undo",
+    files: [...turn.proven].map(([path, before]) =>
+      undoRecordFile(run, turn, path, before, plans.get(path)),
+    ),
+    staged: (await indexPathCount(ports, run)) > 0,
+  });
   // The sidecar only knows a whole-turn file switch. With exclusions it rewinds
   // history alone. Both the native and the scoped writer use the same gate.
   const guarded = await guardedNativeWrite({
@@ -700,7 +805,7 @@ async function stageTurnRevert(
       reason: "unexpected-content",
       error: undefined,
     });
-  return recordStagedTurn(ports, run, guarded.result, {
+  const outcome = await recordStagedTurn(ports, run, guarded.result, {
     ...turn,
     landed: guarded.landed,
     expected,
@@ -710,6 +815,8 @@ async function stageTurnRevert(
         .filter((file) => run.agentImages?.turnStart.get(file) === START_UNKNOWN),
     ),
   });
+  if (run.revert !== undefined) run.revert.plans = plans;
+  return outcome;
 }
 
 /**
@@ -981,9 +1088,28 @@ async function restoreUndo(
   if (!(await witnessHolds(run.workspaceRoot, staged.files, staged.witness))) {
     return { ok: false, reason: "workspace-changed" };
   }
+  openRevertRecord(ports, run, {
+    action: "restore",
+    files: restoreRecordFiles(staged),
+    // Git's index is put back after this line, so an end in between loses what was staged.
+    staged: (staged.indexMoves?.entries.length ?? 0) > 0,
+  });
+  return putBack(ports, run, staged, correlationId);
+}
+
+/** The write itself, once its record stands: Git's index first, then the turn's files. */
+async function putBack(
+  ports: OpenCodeRevertPorts,
+  run: OpenCodeRevertRun,
+  staged: OpenCodeStagedRevert,
+  correlationId: string,
+): Promise<RevertOutcome> {
   const moved = await reapplyIndexMoves(run, staged, correlationId);
   if (moved === "changed") return { ok: false, reason: "index-changed" };
   if (moved === "failed") return { ok: false, reason: "revert-failed" };
+  // A commit made since, for example of the person's own work, has the index as it is now: it stays,
+  // and the turn's files come back without it.
+  if (moved === "head-moved") staged.indexMoves = undefined;
   const cleared = await clearOrRollBack(ports, run, staged, moved, correlationId);
   if (!cleared.ok) return cleared;
   run.revert = undefined;
@@ -1002,11 +1128,12 @@ async function restoreUndo(
  * result never reads as a complete restore of an index that may mix the turn's and the person's.
  */
 function restoredIndex(
-  moved: "restored" | "none",
+  moved: "restored" | "none" | "head-moved",
   staged: OpenCodeStagedRevert,
 ): Pick<AppliedRevert, "index" | "indexPathCount"> {
   if (moved === "restored" && staged.indexMoves !== undefined)
     return { index: "restored", indexPathCount: staged.indexMoves.entries.length };
+  if (moved === "head-moved") return { index: moved };
   const kept = staged.index;
   return kept === "changed-after-turn" || kept === "unavailable" || kept === "index-flags-changed"
     ? { index: kept }
@@ -1051,7 +1178,7 @@ async function clearOrRollBack(
   ports: OpenCodeRevertPorts,
   run: OpenCodeRevertRun,
   staged: OpenCodeStagedRevert,
-  moved: "restored" | "none",
+  moved: "restored" | "none" | "head-moved",
   correlationId: string,
 ): Promise<{ readonly ok: true; readonly settlement: RevertSettlement } | RefusedRevert> {
   const guarded = await guardedNativeWrite({
@@ -1227,8 +1354,12 @@ export async function settleUncertainRevertOnTurn(
   correlationId: string,
 ): Promise<void> {
   const uncertain = run.revert?.uncertain;
-  if (uncertain === undefined) return;
+  if (uncertain === undefined) {
+    closeSettledRecord(run);
+    return;
+  }
   const settled = await settleUncertainRevert({ activityLog }, run, correlationId);
+  closeSettledRecord(run);
   if (settled !== "unknown") return;
   writeRefusal(activityLog, run.runId, "submit", "outcome-uncertain", correlationId, undefined, {
     uncertainReason: uncertain.reason,
@@ -1245,11 +1376,11 @@ async function reapplyIndexMoves(
   run: OpenCodeRevertRun,
   staged: OpenCodeStagedRevert,
   correlationId: string,
-): Promise<"restored" | "none" | "changed" | "failed"> {
+): Promise<"restored" | "none" | "head-moved" | "changed" | "failed"> {
   const moves = staged.indexMoves;
   if (moves === undefined || moves.entries.length === 0) return "none";
   const result = await reapplyTurnIndexMoves(run.workspaceRoot, moves, correlationId);
-  if (result === "restored") return "restored";
+  if (result === "restored" || result === "head-moved") return result;
   return result === "changed-after-turn" || result === "index-flags-changed" ? "changed" : "failed";
 }
 
@@ -1272,7 +1403,7 @@ async function rollBackIndex(
   try {
     const result = await reapplyInverse(run.workspaceRoot, moves, correlationId);
     if (result === "restored") return;
-    staged.index = result === "unavailable" ? "unavailable" : result;
+    staged.index = result === "head-moved" ? "changed-after-turn" : result;
     staged.indexMoves = undefined;
     recordRevertRefused(ports.activityLog, {
       runId: run.runId,
@@ -1301,7 +1432,7 @@ async function reapplyInverse(
   root: string,
   moves: TurnIndexMoves,
   correlationId: string,
-): Promise<"restored" | "changed-after-turn" | "index-flags-changed" | "unavailable"> {
+): Promise<Awaited<ReturnType<typeof reapplyTurnIndexMoves>>> {
   const inverse = {
     headSha: moves.headSha,
     entries: moves.entries.map(({ path, from, to }) => ({ path, from: to, to: from })),
@@ -1373,6 +1504,27 @@ function namedTurnFiles(
   return { files, unattributed: { count: others.length, paths: listedPaths(others) } };
 }
 
+// Settlement checks the turn's own writes against the snapshot. Let it finish before the
+// undo window discards the runtime. Only a turn with no usable target needs a reason.
+async function missingTurnNotice(
+  run: OpenCodeRevertRun,
+  images: OpenCodeAgentImages | undefined,
+): Promise<Pick<CodingRuntimeRevertState, "unavailable">> {
+  if (images === undefined) return {};
+  await run.turnImage;
+  if (images.undoUnavailable !== undefined) return { unavailable: images.undoUnavailable };
+  return (await noRecordPossible(run)) ? { unavailable: "no-record-possible" } : {};
+}
+
+async function noRecordPossible(run: OpenCodeRevertRun): Promise<boolean> {
+  if (run.undoRecordTooDeep !== true) return false;
+  return unfinishedRecord(await undoRecordFacts(run.dataDirectory));
+}
+
+function unfinishedRecord(facts: Pick<TurnNotRecordedFacts, "undoRecord">): boolean {
+  return facts.undoRecord === "absent" || facts.undoRecord === "initialising";
+}
+
 async function inspectedRevertState(
   ports: OpenCodeRevertPorts,
   run: OpenCodeRevertRun,
@@ -1386,10 +1538,13 @@ async function inspectedRevertState(
   const indexPaths = await indexPathCount(ports, run);
   // An incomplete index keeps Undo offered, even when it cannot name or restore an index path.
   const incomplete = await turnIndexIncomplete(turnIndex, governedIndexRecord(run.runId));
+  const empty = diffs.length === 0 && indexPaths === 0 && !incomplete;
+  const notice = empty ? await missingTurnNotice(run, images) : {};
   if (overtaken() || images?.work !== attribution) return undefined;
   return {
     staged: false,
     ...diffCounts(diffs),
+    ...notice,
     ...namedTurnFiles(run, diffs),
     ...(indexPaths > 0 ? { indexPathCount: indexPaths } : {}),
     ...(incomplete ? { indexIncomplete: true } : {}),
@@ -1410,9 +1565,9 @@ async function revertState(
   const turnIndex = run.turnIndex;
   const overtaken = (): boolean =>
     readOvertaken(ports, run, interrupts, ended) ||
-    (unavailable !== undefined
-      ? run.turnImage !== turnImage
-      : run.agentImages !== images || run.turnIndex !== turnIndex || run.revert !== undefined);
+    run.turnImage !== turnImage ||
+    (unavailable === undefined &&
+      (run.agentImages !== images || run.turnIndex !== turnIndex || run.revert !== undefined));
   try {
     if (unavailable !== undefined) {
       const state = await withheldRevertState(run, unavailable);
@@ -1818,6 +1973,8 @@ export function recordOpenCodeTurnImage(
   if (!closed && run.turnIndex !== undefined) settleTurnIndex(run.workspaceRoot, run.turnIndex);
   endOpenCodeTurn(run);
   if (closed) return;
+  // A continuation settles the same turn again, and only its newest end counts.
+  if (run.agentImages !== undefined) run.agentImages.undoUnavailable = undefined;
   const recordImageFailure = (error: unknown): void => {
     if (revertClientClosed(run)) return;
     recordRevertRefused(activityLog, {
@@ -1836,6 +1993,15 @@ export function recordOpenCodeTurnImage(
 
 function revertClientClosed(run: OpenCodeAgentImageRun): boolean {
   return run.revertReady === false;
+}
+
+function missingTurnReason(
+  run: OpenCodeRevertRun,
+  facts: Pick<TurnNotRecordedFacts, "undoRecord">,
+): CodingWorkbenchRuntimeRevertUnavailable {
+  return run.undoRecordTooDeep === true && unfinishedRecord(facts)
+    ? "state-path-too-long"
+    : "turn-not-recorded";
 }
 
 async function turnImage(
@@ -1863,17 +2029,25 @@ async function turnImage(
     },
   );
   if (revertClientClosed(run)) return undefined;
-  if (missing > 0) {
-    const facts = await undoRecordFacts(run.dataDirectory);
-    if (revertClientClosed(run)) return undefined;
-    recordTurnNotRecorded(activityLog, run.runId, {
+  if (missing > 0)
+    await noteMissingTurn(run, activityLog, {
       missingFileCount: missing,
       diffFileCount: files.length,
       snapshotStepCount: snapshotStepCount(messages, range?.from),
-      ...facts,
     });
-  }
-  return witness;
+  return revertClientClosed(run) ? undefined : witness;
+}
+
+async function noteMissingTurn(
+  run: OpenCodeRevertRun,
+  activityLog: ServerLogSink | undefined,
+  counts: Omit<TurnNotRecordedFacts, "undoRecord" | "dataPathLength">,
+): Promise<void> {
+  const facts = await undoRecordFacts(run.dataDirectory);
+  if (revertClientClosed(run)) return;
+  if (run.agentImages !== undefined && counts.diffFileCount === 0)
+    run.agentImages.undoUnavailable = missingTurnReason(run, facts);
+  recordTurnNotRecorded(activityLog, run.runId, { ...counts, ...facts });
 }
 
 /**

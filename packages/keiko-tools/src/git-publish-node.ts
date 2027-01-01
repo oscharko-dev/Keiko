@@ -699,7 +699,7 @@ function privateRunContext(
   transportEnv: Readonly<Record<string, string>> = {},
 ): RunContext {
   const policy = ctx.runDeps.policy;
-  // The connection's transport (its proxy bypass list) comes before the private metadata pins, so
+  // The connection's transport (whether it bypasses the proxy) comes before the private metadata pins, so
   // it can never move the push to another repository or object store.
   const pinnedEnv = {
     ...policy.pinnedEnv,

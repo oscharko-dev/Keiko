@@ -23,6 +23,27 @@ describe("viewport overlay geometry", () => {
     expect(result.top + result.maxHeight).toBeLessThanOrEqual(344);
   });
 
+  it("stays inside the window it belongs to, and gets narrower where the window is", () => {
+    const input = {
+      anchor: { left: 230, top: 600, bottom: 634 },
+      width: 320,
+      height: 200,
+      viewportWidth: 1100,
+      viewportHeight: 700,
+      gap: 8,
+      preferUp: true,
+    };
+    expect(viewportOverlayPosition({ ...input, bounds: { left: 100, right: 430 } })).toMatchObject({
+      left: 108,
+      width: 314,
+    });
+    expect(viewportOverlayPosition({ ...input, bounds: { left: 100, right: 900 } })).toMatchObject({
+      left: 230,
+      width: 320,
+    });
+    expect(viewportOverlayPosition(input).left).toBe(230);
+  });
+
   it("opens above a bottom composer and falls below a top anchor", () => {
     const input = {
       width: 300,

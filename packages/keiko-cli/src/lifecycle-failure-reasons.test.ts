@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
@@ -6,6 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SecurityLogEvent } from "@oscharko-dev/keiko-security";
 import { runLifecycleCli } from "./lifecycle.js";
 import type { LaunchFailureReason } from "./launch-failure-note.js";
+import { KEIKO_UI_LAUNCH_ID_ENV } from "./state-paths.js";
+import { blockedStartFolderSentence } from "./start-folder-check.js";
+import { uiStartRefusalSentence } from "./ui-start-refusal.js";
+import { beginUiStartupProgress } from "./ui-startup-progress.js";
 
 // #4358: every way `keiko start` can end non-zero records one closed reason for the caller (the
 // portable launch turns it into the launcher's failure note and one activity-log line). Each row of
@@ -309,6 +313,83 @@ describe("every non-zero exit of a start records its closed reason", () => {
     expect(result.err).toContain("Wait a moment and open Keiko again");
     expect(result.err).toContain("UI did not become healthy (process-exited)");
   });
+
+  it("starts over an empty process record, which a full disk or a power cut left behind", async () => {
+    const root = makeRoot();
+    mkdirSync(join(root, ".keiko"));
+    writeFileSync(join(root, ".keiko", "ui.pid"), "");
+    const spawnFn = vi.fn((): never => {
+      throw new Error("the start got as far as the UI process");
+    });
+    const result = await start(root, [], { spawnFn });
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    expect(result.reasons).toEqual(["spawn-refused"]);
+  });
+
+  it("asks no folder about a start that failed for a reason of its own", async () => {
+    const blockedStartFolder = vi.fn(() => "disk-full" as const);
+    const result = await start(makeRoot(), [], {
+      isPortAvailable: () => Promise.resolve(false),
+      blockedStartFolder,
+    });
+    expect(result.reasons).toEqual(["port-in-use"]);
+    expect(blockedStartFolder).not.toHaveBeenCalled();
+  });
+
+  it.each(["disk-full", "data-folder-not-writable"] as const)(
+    "%s: names the folder's state after whichever step stopped the start",
+    async (reason) => {
+      const root = makeRoot();
+      const dataDir = makeRoot();
+      const checked: (readonly string[])[] = [];
+      const child = { pid: 24680, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;
+      const result = await start(
+        root,
+        ["--start-timeout", "1"],
+        {
+          spawnFn: vi.fn(() => child),
+          isProcessAlive: () => false,
+          fetchImpl: () => Promise.reject(new Error("refused")),
+          blockedStartFolder: (folders) => {
+            checked.push(folders);
+            return reason;
+          },
+        },
+        { KEIKO_UI_DATA_DIR: dataDir },
+      );
+      expect(result.code).toBe(1);
+      expect(result.reasons.at(-1)).toBe(reason);
+      expect(result.err).toContain(blockedStartFolderSentence(reason));
+      expect(checked).toEqual([[expect.any(String), dataDir]]);
+    },
+  );
+
+  it.each(["data-folder-in-use", "data-from-newer-version", "update-record-damaged"] as const)(
+    "%s: the UI process refused to start and left its reason",
+    async (reason) => {
+      const root = makeRoot();
+      const child = { pid: 24680, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;
+
+      const result = await start(root, ["--start-timeout", "1"], {
+        spawnFn: (_command, _args, options) => {
+          beginUiStartupProgress(
+            join(root, ".keiko"),
+            options.env?.[KEIKO_UI_LAUNCH_ID_ENV] ?? "",
+          ).refuse(reason);
+          return child;
+        },
+        fetchImpl: () => Promise.reject(new Error("connection refused")),
+        isProcessAlive: () => false,
+        killProcess: vi.fn(),
+      });
+
+      expect(result.code).toBe(1);
+      expect(result.reasons).toEqual([reason]);
+      expect(result.err).toBe(`keiko start: ${uiStartRefusalSentence(reason)}\n`);
+      expect(readdirSync(join(root, ".keiko"))).not.toContain("ui.starting");
+      expect(readdirSync(join(root, ".keiko"))).not.toContain("ui.pid");
+    },
+  );
 
   it("health-timeout: the UI process never answered in time", async () => {
     const child = { pid: 24680, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;

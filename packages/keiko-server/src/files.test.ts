@@ -18,7 +18,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
@@ -852,6 +852,29 @@ describe("desktop files browser", () => {
     expect(saved.content).toBe('export const value = "changed";\n');
     const roundTrip = await readFilesContent(store, root, "src/app.ts");
     expect(roundTrip.content).toBe('export const value = "changed";\n');
+  });
+
+  it("keeps the byte order mark a file has through consecutive saves, and adds none", async () => {
+    const save = async (name: string, content: string): Promise<string> => {
+      const { session } = await readFilesContent(store, root, name);
+      const baseVersion = session.version;
+      await writeFilesContent({ store, rootInput: root, pathInput: name, content, baseVersion });
+      return readFileSync(join(root, name)).toString("utf8");
+    };
+    writeFileSync(join(root, "src", "marked.txt"), "\uFEFFeins\r\nzwei\r\n");
+    expect((await readFilesContent(store, root, "src/marked.txt")).content).toBe(
+      "eins\r\nzwei\r\n",
+    );
+    await expect(save("src/marked.txt", "einsX\r\nzwei\r\n")).resolves.toBe(
+      "\uFEFFeinsX\r\nzwei\r\n",
+    );
+    await expect(save("src/marked.txt", "")).resolves.toBe("\uFEFF");
+    await expect(save("src/marked.txt", "\uFEFFneu")).resolves.toBe("\uFEFFneu");
+    await expect(save("src/app.ts", "ohne\n")).resolves.toBe("ohne\n");
+    // The mark counts: a file the editor could not open again is never written.
+    await expect(save("src/marked.txt", "x".repeat(1_000_000))).rejects.toMatchObject({
+      code: "FILE_TOO_LARGE",
+    });
   });
 
   it("lands a save made during a runtime revert write after that write, so the person's edit wins", async () => {

@@ -324,8 +324,11 @@ describe("a scrub the migrating open could not finish is finished by a later ope
     } finally {
       record.mockRestore();
     }
-    expect(records).toHaveLength(1);
-    expect(records[0]?.source).toBe("store.grounded-memory-purge.read-owed-scrub");
+    // Two scrubs keep what they owe in this table, and each names its own failed read.
+    expect(records.map((entry) => entry.source)).toEqual([
+      "store.grounded-memory-purge.read-owed-scrub",
+      "store.chat-erasure.resume",
+    ]);
   });
 
   it("reports a completed scrub as complete when only emptying the log afterwards fails", () => {

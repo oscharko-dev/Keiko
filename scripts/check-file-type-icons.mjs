@@ -36,6 +36,7 @@ const SECOND_SETS = ["packages/keiko-ui/public/assets/icons", "design-system/ass
 
 /** Where the plain line icon means an action or a kind of source, not one file. */
 export const GENERIC_FILE_ICON_USES = Object.freeze({
+  [`${UI}/app/components/desktop/AttachmentStrip.tsx`]: "the Attach file action",
   [`${UI}/app/components/desktop/skills/MarkdownSkillAuthor.tsx`]: "write a skill as text",
   [`${UI}/app/components/desktop/skills/SkillLibraryPane.tsx`]: "a skill, not a file",
   [`${UI}/app/components/desktop/widgets/cards/FilesWidget.tsx`]: "the New file action",

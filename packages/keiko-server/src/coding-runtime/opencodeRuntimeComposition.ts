@@ -249,6 +249,7 @@ import {
   type OpenCodeCommandPresentation,
   type OpenCodeCommandsRunPort,
 } from "./opencodeCommands.js";
+import type { OpenRevertRecords } from "./interruptedRevert.js";
 import {
   beginOpenCodeTurnImages,
   createOpenCodeRevertRunPort,
@@ -329,6 +330,7 @@ import {
   verifyNativeEditArrival,
   type OpenCodeNativeEditMismatch,
 } from "./opencodeNativeEditBase.js";
+import { nativeEditHasRoom } from "./opencodeNativeEditRoom.js";
 import { withWorkspaceNames } from "./opencodeNativeSessionDirectory.js";
 import {
   mcpServersNeedingIssuerValidation,
@@ -897,6 +899,10 @@ export interface OpenCodeRuntimeCompositionInput {
   readonly mcpPlatform?: NodeJS.Platform | undefined;
   readonly portable: VerifiedPortableInput;
   readonly stateBaseRoot: string;
+  /** Where an Undo or Restore is noted before it writes; absent, a crash in one goes untold. */
+  readonly openRevertRecords: Pick<OpenRevertRecords, "open"> | undefined;
+  /** Picks another folder for a run's state before it is made; it answers with one in every case. */
+  readonly chooseStateBase?: ((runId: string, signal: AbortSignal) => Promise<string>) | undefined;
   /**
    * How a run's state directory is kept private to this account (#4068): the directory itself, and
    * a resumed run's database copy, which then inherits from it. Absent, the Windows default applies
@@ -1259,6 +1265,7 @@ interface PreparedRun {
   turnIndex?: OpenCodeRevertRun["turnIndex"];
   /** The runtime's data directory (`openCodeDataDirectory`), which holds its Undo record. */
   dataDirectory?: string | undefined;
+  undoRecordTooDeep?: boolean | undefined;
   /** Cuts the wait for the turn's index start when Stop arrives (`armAndPostTurn`). */
   turnStartStop?: AbortController | undefined;
   /** The first prompt's wait for the admitted MCP servers ended (`awaitFirstTurnMcp`). */
@@ -1364,6 +1371,7 @@ function runPortProfile(
     askHuman: input.askHuman,
     mcpRecovery: input.mcpRecovery,
     ...undoProfile(toolProfile, input.toolIsolation),
+    openRevertRecords: input.openRevertRecords,
     mcpAuthorization: toolProfile === "native",
     mappedMcpStatus: toolProfile === "direct" && hasRuntimeMcp(input),
     mcpCredentials: input.mcpCredentials,
@@ -1554,15 +1562,20 @@ function undoProfile(
 // Only a runtime that records snapshots offers a turn revert.
 function revertPorts(
   profile: RunPortProfile,
-  ports: Parameters<typeof createOpenCodeRevertRunPort>[0],
+  ports: Omit<Parameters<typeof createOpenCodeRevertRunPort>[0], "openRecords">,
 ): Partial<OpenCodeRevertRunPort> {
   return profile.snapshots
-    ? createOpenCodeRevertRunPort({ ...ports, undoUnavailable: profile.undoUnavailable })
+    ? createOpenCodeRevertRunPort({
+        ...ports,
+        undoUnavailable: profile.undoUnavailable,
+        openRecords: profile.openRevertRecords,
+      })
     : {};
 }
 
 /** What the tool profile decides about a run's port. */
 interface RunPortProfile {
+  readonly openRevertRecords: Pick<OpenRevertRecords, "open"> | undefined;
   readonly askHuman?: WorkbenchAskHumanRun | undefined;
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
   readonly mcpRecovery: (runId: string) => Promise<void>;
@@ -1753,7 +1766,11 @@ function createRunPort(
     ...runMcpPorts(readyRun, activityLog, profile),
     ...deliveryPorts,
     abortTask,
-    ...revertPorts(profile, { readyRun: revertRun, abortTask, activityLog }),
+    ...revertPorts(profile, {
+      readyRun: revertRun,
+      abortTask,
+      activityLog,
+    }),
     waitForTerminal: nativeWaitForTerminal(readyRun, profile, diagnostics, activityLog),
     turnWaitExpired: (runId) => readyRun(runId)?.runtimeAdapter.turnWaitExpired?.() === true,
     listSchedules: (runId) => liveRunSchedules(runs.get(runId)),
@@ -3067,10 +3084,14 @@ function createRunState(
   input: OpenCodeRuntimeCompositionInput,
   request: OpenCodeLifecyclePrepareRequest,
   runRoot: string,
-): void {
+): Pick<PreparedRun, "dataDirectory" | "undoRecordTooDeep"> {
   createPrivateState(runRoot, runStateAccessOf(input).protectRoot);
-  recordUndoRecordPlace(input.activityLog, request, runRoot, input.toolIsolation);
+  const dataDirectory = openCodeDataDirectory(runRoot, input.toolIsolation);
+  const undoRecordTooDeep =
+    input.toolIsolation !== undefined && !openCodeUndoRecordFits(dataDirectory);
+  if (undoRecordTooDeep) recordUndoRecordPlace(input.activityLog, request, dataDirectory);
   if (input.ripgrepVerified === false) refuseRipgrepDownload(runRoot, input.toolIsolation);
+  return { dataDirectory, undoRecordTooDeep };
 }
 
 async function materializePrepare(
@@ -3080,7 +3101,7 @@ async function materializePrepare(
   request: OpenCodeLifecyclePrepareRequest,
   runRoot: string,
 ): Promise<OpenCodeLifecyclePrepareResult> {
-  createRunState(input, request, runRoot);
+  const undoRecord = createRunState(input, request, runRoot);
   const continuation = seedRun(input, request, runRoot);
   await bridge.start();
   const mcpChecks = await nativeMcpChecks(input, request);
@@ -3111,7 +3132,7 @@ async function materializePrepare(
     continuation,
     mcp,
     mappedMcp: input.mappedMcp,
-    dataDirectory: openCodeDataDirectory(runRoot, input.toolIsolation),
+    ...undoRecord,
     ...preparedFacts(input, agentModels, leftOut),
   });
   recordNativeFormatterBound(
@@ -3750,12 +3771,8 @@ function recordNativeMcpLocalOutsideSandbox(
 function recordUndoRecordPlace(
   activityLog: ServerLogSink | undefined,
   request: OpenCodeLifecyclePrepareRequest,
-  runRoot: string,
-  isolation: OpenCodeToolIsolation | undefined,
+  dataDirectory: string,
 ): void {
-  if (isolation === undefined) return;
-  const dataDirectory = openCodeDataDirectory(runRoot, isolation);
-  if (openCodeUndoRecordFits(dataDirectory)) return;
   (activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       UNDO_RECORD_UNAVAILABLE_OPERATION,
@@ -3815,6 +3832,7 @@ function persistPreparedRun(
     readonly media?: PromptMediaInputs | undefined;
     readonly refusedAgentModels?: OpenCodeRefusedAgentModels | undefined;
     readonly dataDirectory?: string | undefined;
+    readonly undoRecordTooDeep?: boolean | undefined;
     readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
   } = {},
 ): void {
@@ -3840,6 +3858,7 @@ function persistPreparedRun(
   if (media !== undefined) run.media = media;
   run.refusedAgentModels = refusedAgentModels;
   run.dataDirectory = extras.dataDirectory;
+  run.undoRecordTooDeep = extras.undoRecordTooDeep;
   run.refusedProjectAgents = extras.refusedProjectAgents;
   runs.set(request.runId, run);
 }
@@ -3869,8 +3888,13 @@ async function prepare(
   if (!distinctCapabilities(input.capabilities)) {
     return { ok: false, reason: "capability-binding-failed" };
   }
+  // Half the time at most: a run whose folder cannot be proven in time still starts.
+  const stateBaseRoot = await input.chooseStateBase?.(
+    request.runId,
+    prepareSignal(request, request.timeoutMs / 2),
+  );
   const runRoot = openCodeRunRoot(
-    input.stateBaseRoot,
+    stateBaseRoot ?? input.stateBaseRoot,
     request.runId,
     input.toolIsolation !== undefined,
   );
@@ -3886,12 +3910,18 @@ async function prepare(
       runRoot,
       request.runId,
       input.diagnostics,
-      request.signal === undefined
-        ? AbortSignal.timeout(request.timeoutMs)
-        : AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)]),
+      prepareSignal(request),
     );
     return { ok: false, reason: prepareFailureReason(error) };
   }
+}
+
+function prepareSignal(
+  request: OpenCodeLifecyclePrepareRequest,
+  timeoutMs = request.timeoutMs,
+): AbortSignal {
+  const timeout = AbortSignal.timeout(Math.ceil(timeoutMs));
+  return request.signal === undefined ? timeout : AbortSignal.any([request.signal, timeout]);
 }
 
 function prepareFailureReason(error: unknown): string {
@@ -6355,6 +6385,13 @@ function nativeWriteRefusal(admission: NativeWriteAdmission): NativePolicySettle
       outcome: admission,
       refusal: "RUN_ACTIVE: another Coding run holds a conflicting workspace write.",
     };
+  if (admission === "check-unconfirmed")
+    return {
+      outcome: admission,
+      refusal:
+        "CHECK_NOT_STARTED: Keiko could not prepare this check just now, so it did not run. " +
+        "No other run is in the way. Run the same command again.",
+    };
   return { outcome: admission };
 }
 
@@ -6396,9 +6433,9 @@ async function settleNativePolicyOutcome(
   if (decision.effect === "deny") return { outcome: decision.reason };
   if (!hasRequiredMcpIdentity(decision.classification, request))
     return { outcome: "authority-refused", authority: { reason: "unavailable" } };
-  const decided = await humanDecidedOutcome(run, decision, request, signal, deps, context);
+  const human = await humanDecidedOutcome(run, decision, request, signal, deps, context);
+  const decided = await outcomeWithRoom(human, run, request, deps);
   if (!admittedNativeOutcome(decided.outcome)) return decided;
-  const { outcome } = decided;
   const admission = nativeEffectAdmission(
     deps,
     decision.classification.actionClass,
@@ -6426,8 +6463,24 @@ async function settleNativePolicyOutcome(
     deps,
     sessionRelation,
   });
-  return { outcome, authority: { charge: admission.charge }, ...carried };
+  return { outcome: decided.outcome, authority: { charge: admission.charge }, ...carried };
 }
+
+/** Asked in every mode, right before the runtime may write: a cut-off file helps nobody. */
+async function outcomeWithRoom(
+  decided: NativePolicySettlement,
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  deps: ToolBridgeExecutionDeps,
+): Promise<NativePolicySettlement> {
+  if (request.permission !== "edit" || !admittedNativeOutcome(decided.outcome)) return decided;
+  const log = { diagnostics: deps.diagnostics, correlationId: run.runId };
+  if (await nativeEditHasRoom(request, run.workspaceRoot, log)) return decided;
+  return { outcome: "disk-full", refusal: NATIVE_EDIT_DISK_FULL };
+}
+
+const NATIVE_EDIT_DISK_FULL =
+  "Keiko refused this action: the disk is full. Writing the file now could cut off its existing content, so nothing was written. Tell the person that the disk is full and that they need to free some space, and repeat the edit afterwards.";
 
 /** At most this many approved external directories wait for their call's read at once. */
 const APPROVED_EXTERNAL_CALLS_MAX = 32;
@@ -6834,7 +6887,7 @@ function noteAdmittedVerification(
     kind,
     request.resources,
   );
-  if (check === "busy") return "workspace-busy";
+  if (check !== undefined) return check === "busy" ? "workspace-busy" : check;
   run.verificationCalls ??= new Set();
   rememberKey(
     run.verificationCalls,

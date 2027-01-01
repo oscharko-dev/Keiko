@@ -3337,7 +3337,9 @@ export const CODING_RUNTIME_NATIVE_POLICY_DECIDED_OPERATION = defineActivityLogO
         "authority-refused",
         "template-refused",
         "workspace-busy",
+        "check-unconfirmed",
         "file-changed",
+        "disk-full",
       ],
     },
     // O-13: which native tool the decision was about, so a log tells a bash call from an edit.
@@ -3446,7 +3448,9 @@ export type OpenCodeNativePolicyOutcome =
   | "authority-refused"
   | "template-refused"
   | "workspace-busy"
-  | "file-changed";
+  | "check-unconfirmed"
+  | "file-changed"
+  | "disk-full";
 
 /** The native session that asked: the run's own session or an admitted child session (#3897). */
 export type OpenCodeNativeSessionRelation = "primary" | "child";

@@ -28,6 +28,8 @@ export const VERIFIED_COMMIT_REASONS = [
   "checkout-busy",
   "verification-running",
   "verification-unconfirmed",
+  // The host gives no process list: only a restart of the computer can prove that the check ended.
+  "verification-unreadable",
   "verification-missing",
   // #3610: part of the change is still unstaged, so no verification can prove the commit yet; the
   // model must stage it and verify the staged change — never re-verify the unstaged working tree.
@@ -138,6 +140,7 @@ const STATUS_REASONS: Readonly<Record<VerifiedCommitStatus, readonly VerifiedCom
     "checkout-busy",
     "verification-running",
     "verification-unconfirmed",
+    "verification-unreadable",
     "message-policy",
     "review-incomplete",
     "issue-directive",

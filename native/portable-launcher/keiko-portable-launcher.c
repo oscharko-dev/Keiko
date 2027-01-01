@@ -422,11 +422,51 @@ typedef struct {
   L"Der installierte Keiko-Starter ist nicht verf\x00fc" L"gbar oder die Installation ist besch\x00e4" L"digt.\r\n\r\n" \
   L"Installiere Keiko mit dem aktuellen Paket neu."
 
+#define KEIKO_FAILURE_DATA_IN_USE_EN \
+  L"Keiko is already running with the same data.\r\n\r\n" \
+  L"Use the Keiko window that is open, or end that Keiko and start again. Nothing was changed."
+#define KEIKO_FAILURE_DATA_IN_USE_DE \
+  L"Keiko l\x00e4" L"uft bereits mit denselben Daten.\r\n\r\n" \
+  L"Benutze das offene Keiko-Fenster oder beende das laufende Keiko und starte neu. Es wurde nichts ge\x00e4" L"ndert."
+
+#define KEIKO_FAILURE_DATA_NEWER_EN \
+  L"Your data was last opened with a newer Keiko version, and this older version can't read it.\r\n\r\n" \
+  L"Install the newer version again to continue. Nothing was changed."
+#define KEIKO_FAILURE_DATA_NEWER_DE \
+  L"Deine Daten wurden zuletzt mit einer neueren Keiko-Version ge\x00f6" L"ffnet, und diese \x00e4" L"ltere Version kann sie nicht lesen.\r\n\r\n" \
+  L"Installiere wieder die neuere Version, um weiterzuarbeiten. Es wurde nichts ge\x00e4" L"ndert."
+
+#define KEIKO_FAILURE_DISK_FULL_EN \
+  L"The disk with your Keiko data is full, so Keiko can't start. Your chats and settings are still there.\r\n\r\n" \
+  L"Free some space and start Keiko again."
+#define KEIKO_FAILURE_DISK_FULL_DE \
+  L"Der Datentr\x00e4" L"ger mit deinen Keiko-Daten ist voll, deshalb kann Keiko nicht starten. Deine Chats und Einstellungen sind noch da.\r\n\r\n" \
+  L"Gib Speicherplatz frei und starte Keiko neu."
+
+#define KEIKO_FAILURE_NOT_WRITABLE_EN \
+  L"Keiko is not allowed to write to its data folder, so it can't start. Your chats and settings are still there.\r\n\r\n" \
+  L"Allow your account to write to that folder and start Keiko again."
+#define KEIKO_FAILURE_NOT_WRITABLE_DE \
+  L"Keiko darf nicht in seinen Datenordner schreiben und kann deshalb nicht starten. Deine Chats und Einstellungen sind noch da.\r\n\r\n" \
+  L"Erlaube deinem Konto das Schreiben in diesen Ordner und starte Keiko neu."
+
+#define KEIKO_FAILURE_UPDATE_RECORD_EN \
+  L"An update was not finished, and its record can't be read. Your chats and settings are still there.\r\n\r\n" \
+  L"Install the current Keiko version again. If that does not help, contact support."
+#define KEIKO_FAILURE_UPDATE_RECORD_DE \
+  L"Eine Aktualisierung wurde nicht beendet, und ihr Protokoll ist nicht lesbar. Deine Chats und Einstellungen sind noch da.\r\n\r\n" \
+  L"Installiere die aktuelle Keiko-Version neu. Hilft das nicht, wende dich an den Support."
+
 static const keiko_failure_text KEIKO_FAILURE_TEXTS[] = {
   {"health-timeout", KEIKO_FAILURE_HEALTH_TIMEOUT_EN, KEIKO_FAILURE_HEALTH_TIMEOUT_DE},
   {"port-in-use", KEIKO_FAILURE_PORT_IN_USE_EN, KEIKO_FAILURE_PORT_IN_USE_DE},
   {"setup-busy", KEIKO_FAILURE_SETUP_BUSY_EN, KEIKO_FAILURE_SETUP_BUSY_DE},
   {"lifecycle-busy", KEIKO_FAILURE_LIFECYCLE_BUSY_EN, KEIKO_FAILURE_LIFECYCLE_BUSY_DE},
+  {"data-folder-in-use", KEIKO_FAILURE_DATA_IN_USE_EN, KEIKO_FAILURE_DATA_IN_USE_DE},
+  {"data-from-newer-version", KEIKO_FAILURE_DATA_NEWER_EN, KEIKO_FAILURE_DATA_NEWER_DE},
+  {"update-record-damaged", KEIKO_FAILURE_UPDATE_RECORD_EN, KEIKO_FAILURE_UPDATE_RECORD_DE},
+  {"disk-full", KEIKO_FAILURE_DISK_FULL_EN, KEIKO_FAILURE_DISK_FULL_DE},
+  {"data-folder-not-writable", KEIKO_FAILURE_NOT_WRITABLE_EN, KEIKO_FAILURE_NOT_WRITABLE_DE},
   {"installed-launcher-unavailable", KEIKO_FAILURE_INSTALLED_LAUNCHER_EN, KEIKO_FAILURE_INSTALLED_LAUNCHER_DE},
 };
 

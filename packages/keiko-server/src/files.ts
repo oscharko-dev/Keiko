@@ -2194,6 +2194,8 @@ export interface FileWriteTestControl {
 // writeResolvedFilesContent stays within its function-length bound.
 async function verifyThenWrite(args: {
   readonly target: ResolvedTarget;
+  /** The byte order mark the file starts with, or nothing. */
+  readonly mark: string;
   readonly content: string;
   readonly expectedModifiedAt?: number | undefined;
   readonly baseVersion?: EditorDocumentVersion | undefined;
@@ -2238,8 +2240,26 @@ async function verifyThenWrite(args: {
   }
   return {
     localHistoryProtection: protection,
-    updatedStats: await writeExistingResolvedFile(args.target, args.content),
+    updatedStats: await writeExistingResolvedFile(args.target, args.mark + args.content),
   };
+}
+
+// The byte order mark is the file's encoding signature, not text: reading strips it, so the person
+// never sees it and cannot mean to remove it. A save keeps the mark the file has, as a patch does.
+const BYTE_ORDER_MARK = "\uFEFF";
+const BYTE_ORDER_MARK_BYTES = Buffer.from(BYTE_ORDER_MARK, "utf8");
+function byteOrderMarkToKeep(current: Buffer, content: string): string {
+  const marked = current.subarray(0, BYTE_ORDER_MARK_BYTES.length).equals(BYTE_ORDER_MARK_BYTES);
+  return marked && !content.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : "";
+}
+
+function assertEditableSize(text: string): void {
+  if (Buffer.byteLength(text, "utf8") <= MAX_TEXT_PREVIEW_BYTES) return;
+  throw new FilesError(
+    413,
+    "FILE_TOO_LARGE",
+    `This file is too large to edit here (limit ${String(MAX_TEXT_PREVIEW_BYTES)} bytes).`,
+  );
 }
 
 async function writeResolvedFilesContent(args: {
@@ -2268,13 +2288,8 @@ async function writeResolvedFilesContent(args: {
   ) {
     throw new FilesError(400, "UNSUPPORTED_FILE", "This file cannot be edited in the workspace.");
   }
-  if (Buffer.byteLength(args.content, "utf8") > MAX_TEXT_PREVIEW_BYTES) {
-    throw new FilesError(
-      413,
-      "FILE_TOO_LARGE",
-      `This file is too large to edit here (limit ${String(MAX_TEXT_PREVIEW_BYTES)} bytes).`,
-    );
-  }
+  const mark = byteOrderMarkToKeep(prefix.buffer, args.content);
+  assertEditableSize(mark + args.content);
   // KEIKO-0495: verify-then-write is a check-then-act. Two saves carrying the same baseVersion
   // could both clear assertNoWriteConflict and the second would silently overwrite the first, with
   // no STALE_SESSION for the loser. Serialising the whole verify→write region per file makes the
@@ -2286,7 +2301,10 @@ async function writeResolvedFilesContent(args: {
   // so the person's edit is the newer one (`nativeWriteGate.ts`).
   const { localHistoryProtection, updatedStats } = await runHumanWriteOrBusy(
     args.target.realRoot,
-    () => fileWriteMutex.runExclusive(fileWriteKeys(args.target.path), () => verifyThenWrite(args)),
+    () =>
+      fileWriteMutex.runExclusive(fileWriteKeys(args.target.path), () =>
+        verifyThenWrite({ ...args, mark }),
+      ),
     args.correlationId,
   );
   return {

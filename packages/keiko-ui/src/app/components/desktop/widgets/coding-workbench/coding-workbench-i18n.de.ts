@@ -214,9 +214,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.missedWhy.conflicts": "In Dateien stehen noch Merge-Konflikte.",
   "codingWorkbench.turnSummary.missedWhy.failed": "Git hat einen Fehler gemeldet.",
   "codingWorkbench.turnSummary.missedWhy.verification-unconfirmed":
-    "Nach dem Neustart konnte Keiko das Ende aller Prüfprozesse noch nicht bestätigen. Der Checkout bleibt bis dahin gesperrt. Versuche den Commit erneut, damit Keiko noch einmal nachsieht.",
+    "Keiko konnte noch nicht bestätigen, dass alle Prozesse einer früheren Prüfung beendet sind. So lange wartet der Commit. Versuche ihn erneut. Hilft das nicht, starte den Rechner neu.",
+  "codingWorkbench.turnSummary.missedWhy.verification-unreadable":
+    "Eine frühere Prüfung wurde unterbrochen, und dieser Rechner sagt Keiko nicht, ob sie beendet ist, weil die Liste der laufenden Programme nicht verfügbar ist. Versuche den Commit erneut. Hilft das nicht, wähle am Rechner „Neu starten“, nicht „Herunterfahren“.",
   "codingWorkbench.turnSummary.missedWhy.verification-running":
-    "Nach dem Neustart lief noch eine Prüfung. Warte, bis sie fertig ist, und versuche den Commit erneut.",
+    "In diesem Ordner läuft noch eine frühere Prüfung. Warte, bis sie fertig ist, und versuche den Commit dann erneut.",
   "codingWorkbench.turnSummary.missedWhy.git-busy":
     "Ein anderer Lauf oder Git-Schritt hat diesen Ordner gerade benutzt.",
   "codingWorkbench.turnSummary.missedWhy.git-refused":
@@ -683,15 +685,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.mode.governed-assist.short":
     "Liest und sucht. Änderungen und Projektprüfungen brauchen Genehmigung.",
   "codingWorkbench.mode.governed-assist.description":
-    "Der Agent liest und sucht im Rahmen der Aufgabenbefugnis. Keiko fragt vor Dateiänderungen und Projektprüfungen. Commit, Push und Pull Request brauchen jeweils eine separate Genehmigung. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff des Agenten geschützt.",
+    "Keiko liest und sucht im Rahmen der Aufgabenbefugnis und fragt vor Dateiänderungen und Projektprüfungen. Commit, Push und Pull Request brauchen jeweils eine separate Genehmigung. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff von Keiko geschützt.",
   "codingWorkbench.mode.supervised-coding.short":
-    "Routineänderungen und vorgesehene Projektprüfungen sind möglich",
+    "Routineänderungen und vorgesehene Projektprüfungen sind möglich.",
   "codingWorkbench.mode.supervised-coding.description":
-    "Der Agent kann im Rahmen der Aufgabenbefugnis Routineänderungen vornehmen und vorgesehene Projektprüfungen anfordern. Bei anderen Aktionen kann Keiko um Genehmigung bitten. Commit, Push und Pull Request brauchen jeweils eine separate Genehmigung. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff des Agenten geschützt.",
+    "Keiko kann im Rahmen der Aufgabenbefugnis Routineänderungen vornehmen und vorgesehene Projektprüfungen anfordern. Bei anderen Aktionen kann Keiko um Genehmigung bitten. Commit, Push und Pull Request brauchen jeweils eine separate Genehmigung. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff von Keiko geschützt.",
   "codingWorkbench.mode.autonomous-delivery.short":
-    "Arbeitet ohne Rückfrage im Rahmen der Aufgabenbefugnis",
+    "Arbeitet ohne Rückfrage im Rahmen der Aufgabenbefugnis.",
   "codingWorkbench.mode.autonomous-delivery.description":
-    "Der Agent kann im Rahmen der bestätigten Aufgabenbefugnis ohne Rückfrage arbeiten. Das gilt auch für erlaubte Netzwerkzugriffe. Für eine angenommene Coding-Aufgabe kann Keiko im selben Rahmen committen, pushen und einen Pull-Request-Entwurf öffnen. Für einen Merge ist eine separate Genehmigung erforderlich. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff des Agenten geschützt.",
+    "Keiko kann im Rahmen der bestätigten Aufgabenbefugnis ohne Rückfrage arbeiten. Das gilt auch für erlaubte Netzwerkzugriffe. Für eine angenommene Coding-Aufgabe kann Keiko im selben Rahmen committen, pushen und einen Pull-Request-Entwurf öffnen. Für einen Merge ist eine separate Genehmigung erforderlich. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff von Keiko geschützt.",
   "codingWorkbench.task.eyebrow": "Aufgabe",
   "codingWorkbench.task.title": "Begrenzte Coding-Aufgabe beschreiben",
   "codingWorkbench.task.instructions": "Aufgabenanweisungen",
@@ -788,27 +790,28 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.source.label": "Modellquelle",
   "codingWorkbench.composer.source.menu": "Modellquelle auswählen",
   "codingWorkbench.composer.effort.label": "Reasoning-Stufe",
-  "codingWorkbench.composer.effort.menu": "Reasoning-Stufe auswählen",
   "codingWorkbench.composer.effort.minimal": "Minimal",
   "codingWorkbench.composer.effort.low": "Niedrig",
   "codingWorkbench.composer.effort.medium": "Mittel",
   "codingWorkbench.composer.effort.high": "Hoch",
   "codingWorkbench.composer.effort.xhigh": "Extra hoch",
   "codingWorkbench.composer.authority.label": "Rechte für diesen Lauf",
-  "codingWorkbench.composer.authority.menu": "Rechte auswählen",
   "codingWorkbench.composer.authority.ceiling":
     "{requested} liegt über der Berechtigungsgrenze dieser Installation, daher starten Läufe mit {ceiling}.",
   "codingWorkbench.composer.authority.error.hydrate":
     "Die Rechte konnten nicht geladen werden. „Um Genehmigung bitten“ bleibt ausgewählt.",
   "codingWorkbench.composer.authority.error.persist":
     "Die Rechte konnten nicht gespeichert werden. Die vorherige Auswahl bleibt aktiv.",
-  "codingWorkbench.composer.agent.label": "Agent",
+  "codingWorkbench.composer.place.fromBranch": "von {branch}",
+  "codingWorkbench.composer.place.show": "Projekt, Ort und Branch zeigen",
+  "codingWorkbench.composer.place.hide": "Projekt, Ort und Branch ausblenden",
+  "codingWorkbench.composer.agent.label": "Was Keiko tut",
   "codingWorkbench.composer.agent.build": "Bauen",
   "codingWorkbench.composer.agent.plan": "Planen",
   "codingWorkbench.composer.agent.build.description":
-    "Der Agent ändert Dateien und führt Befehle im gewählten Modus aus.",
+    "Keiko ändert Dateien und führt Befehle im gewählten Modus aus.",
   "codingWorkbench.composer.agent.plan.description":
-    "Der Agent soll das Projekt analysieren und einen Plan vorschlagen. Die gewählten Rechte gelten weiterhin.",
+    "Keiko soll das Projekt analysieren und einen Plan vorschlagen. Die gewählten Rechte gelten weiterhin.",
   "codingWorkbench.composer.agent.custom.description":
     "Ein Primär-Agent, den dieses Repository definiert; er arbeitet im gewählten Modus.",
   "codingWorkbench.composer.enterIgnored":
@@ -847,6 +850,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Dieser Lauf behält die Autorität des Arbeitsbereichs, in dem er gestartet wurde; dieser ist nicht mehr der aktive. Das Informationspanel und der Laufstatus beschreiben weiterhin diesen Lauf. Wechsle über die Workspace-Auswahl oben zurück, um seine Dateien zu prüfen oder zu bearbeiten.",
   "codingWorkbench.composer.blocked.busy": "Keiko verarbeitet gerade eine Runtime-Aktion.",
   "codingWorkbench.composer.blocked.emptyStart": "Beschreibe zuerst, was Keiko tun soll.",
+  "codingWorkbench.composer.blocked.undoOpen":
+    "Ein Rückgängig oder Wiederherstellen ist nicht abgeschlossen. Schließe es ab oder schließe den Hinweis dazu.",
   "codingWorkbench.composer.blocked.emptyFollowUp": "Schreibe zuerst eine Rückfrage.",
   "codingWorkbench.composer.blocked.commandsLoading":
     "Keiko lädt noch die Befehle dieser Aufgabe. Sende gleich noch einmal.",
@@ -1003,7 +1008,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.noBranchMatches": "Keine passenden Branches.",
   "codingWorkbench.repository.noBranch": "Kein Branch",
   "codingWorkbench.repository.loading": "Repositories werden geladen…",
-  "codingWorkbench.repository.wait": "Einen Moment…",
   "codingWorkbench.repository.none": "Repository auswählen",
   "codingWorkbench.repository.noProject": "Noch kein Projekt gewählt: Wähle einen Ordner.",
   "codingWorkbench.repository.chooseFolder": "Ordner wählen",
@@ -1660,9 +1664,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.reason.authority-denied":
     "Die aktuelle Berechtigung erlaubt diesen Commit nicht.",
   "codingWorkbench.commitResult.reason.verification-unconfirmed":
-    "Nach dem Neustart konnte Keiko das Ende aller Prüfprozesse noch nicht bestätigen. Der Checkout bleibt bis dahin gesperrt. Versuche den Commit erneut, damit Keiko noch einmal nachsieht.",
+    "Keiko konnte noch nicht bestätigen, dass alle Prozesse einer früheren Prüfung beendet sind. So lange wartet der Commit. Versuche ihn erneut. Hilft das nicht, starte den Rechner neu.",
+  "codingWorkbench.commitResult.reason.verification-unreadable":
+    "Eine frühere Prüfung wurde unterbrochen, und dieser Rechner sagt Keiko nicht, ob sie beendet ist, weil die Liste der laufenden Programme nicht verfügbar ist. Versuche den Commit erneut. Hilft das nicht, wähle am Rechner „Neu starten“, nicht „Herunterfahren“.",
   "codingWorkbench.commitResult.reason.verification-running":
-    "In diesem Checkout läuft noch eine Prüfung aus der Zeit vor dem Neustart. Warte, bis sie fertig ist, und versuche den Commit erneut.",
+    "In diesem Ordner läuft noch eine frühere Prüfung. Warte, bis sie fertig ist, und versuche den Commit dann erneut.",
   "codingWorkbench.commitResult.reason.checkout-busy":
     "Ein anderer Coding-Lauf oder Git-Vorgang verwendet diesen Checkout. Warte, bis er fertig ist, und versuche denselben Commit erneut.",
   "codingWorkbench.commitResult.reason.verification-missing":
@@ -1781,7 +1787,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.changes.scope": "Umfang: {scope}",
   "codingWorkbench.approval.changes.scopeWorkspace": "Umfang: gesamter Arbeitsbereich (.)",
   "codingWorkbench.approval.changes.countsUnavailable":
-    "Die Zeilenzahlen sind nicht verfügbar, weil eine Datei zu groß zum Zählen ist.",
+    "Genaue Zeilenzahlen sind für diese Änderung nicht verfügbar.",
   "codingWorkbench.approval.changes.loading": "Geänderte Dateien werden geladen …",
   "codingWorkbench.approval.changes.unavailable":
     "Geänderte Dateien nicht abrufbar. Ist dieser Browser nicht verbunden, wähle „Browser verbinden“, um sie vor der Entscheidung zu sehen.",
@@ -2759,11 +2765,18 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Stelle die Änderungen wieder her oder halte den Lauf an, um das Rückgängigmachen beizubehalten. Bis dahin startet in diesem Lauf keine neue Aufgabe.",
   "codingWorkbench.revert.staged.settled":
     "Bis zu deiner nächsten Anfrage kannst du die Änderungen wiederherstellen, höchstens 30 Minuten nach dem Lauf.",
+  "codingWorkbench.revert.sessionOnly":
+    "Wenn du Keiko schließt, kannst du diese Änderungen hier nicht mehr rückgängig machen oder wiederherstellen. Das gilt auch, wenn du eine Sicherung von .keiko einspielst.",
   "codingWorkbench.revert.staged.restoreUnavailable":
     "Das Rückgängigmachen ist vorgemerkt. Keiko konnte den für die Wiederherstellung nötigen Dateizustand nicht bestätigen.",
   "codingWorkbench.revert.staged.keepUndo":
     "Halte den Lauf an, um das Rückgängigmachen beizubehalten.",
   "codingWorkbench.revert.unavailable.windows": "Unter Windows gibt es kein Rückgängig.",
+  "codingWorkbench.revert.unavailable.title": "Du kannst diese Änderungen nicht rückgängig machen",
+  "codingWorkbench.revert.unavailable.state-path-too-long":
+    "Der Pfad von Keikos Datenordner ist zu lang, um die früheren Dateiversionen zu speichern.",
+  "codingWorkbench.revert.unavailable.turn-not-recorded":
+    "Keiko konnte die Änderungen für diese Anfrage nicht aufzeichnen.",
   "codingWorkbench.revert.undo": "Letzte Anfrage rückgängig machen",
   "codingWorkbench.revert.undo.short": "Rückgängig machen",
   "codingWorkbench.revert.undo.confirm":
@@ -2786,6 +2799,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Dateien erhalten wieder den Inhalt, den Keiko geschrieben hat. Hast du eine von ihnen seit dem Rückgängigmachen bearbeitet, wird nichts überschrieben und alles bleibt, wie es ist.",
   "codingWorkbench.revert.restore.confirmAction": "Jetzt wiederherstellen",
   "codingWorkbench.revert.cancel": "Abbrechen",
+  "codingWorkbench.revert.refused.checkout-busy":
+    "Ein anderer Git-Schritt läuft gerade in diesem Ordner, zum Beispiel dein Commit oder Push. Es wurde nichts geändert. Versuche es gleich noch einmal.",
   "codingWorkbench.revert.refused.files-changed":
     "Keiko hat keine Datei geändert, weil es nicht sicher weiß, ob seitdem eine davon geändert wurde, zum Beispiel durch dich, einen Befehl oder einen anderen Lauf. Sieh dir die Änderungen an und passe von Hand an, was du brauchst.",
   "codingWorkbench.revert.refused.index-changed":
@@ -2800,6 +2815,35 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.unsettled.sendRefused": "Senden ist gesperrt, bis das geklärt ist.",
   "codingWorkbench.revert.unsettled":
     "Das Rückgängigmachen ist nicht abgeschlossen: Die Dateien zeigen weder den Stand vor noch nach deiner letzten Anfrage, deshalb hält Keiko neue Nachrichten zurück. Stelle einen der beiden Stände wieder her und sende erneut, oder halte den Lauf an, um weiterzuarbeiten.",
+  "codingWorkbench.revert.interrupted.undo.title": "Rückgängig nicht abgeschlossen",
+  "codingWorkbench.revert.interrupted.restore.title": "Wiederherstellen nicht abgeschlossen",
+  "codingWorkbench.revert.interrupted.undo.text":
+    "Dieses Rückgängig blieb auf halbem Weg stehen. Dateien mit dem Stand vor deiner letzten Anfrage: {written} von {total}.",
+  "codingWorkbench.revert.interrupted.restore.text":
+    "Das Wiederherstellen blieb auf halbem Weg stehen. Dateien, die die Änderungen wieder haben: {written} von {total}.",
+  "codingWorkbench.revert.interrupted.unclear":
+    "Dateien mit keinem der beiden Stände: {count}. Diese Dateien können halb geschrieben oder seitdem geändert worden sein. Keiko lässt sie, wie sie sind; sieh sie dir in Git oder im Editor an.",
+  "codingWorkbench.revert.interrupted.byHand":
+    "Dateien, die Keiko nicht selbst schreiben kann: {count}. Hole sie mit Git oder im Editor zurück.",
+  "codingWorkbench.revert.interrupted.close": "Schließen und nicht mehr zeigen",
+  "codingWorkbench.revert.interrupted.undo.staged":
+    "Was die Anfrage in Git vorgemerkt hat, ist vielleicht noch vorgemerkt. Sieh im Git-Fenster nach.",
+  "codingWorkbench.revert.interrupted.restore.staged":
+    "Was die Anfrage in Git vorgemerkt hatte, ist vielleicht nicht mehr vorgemerkt. Sieh im Git-Fenster nach.",
+  "codingWorkbench.revert.interrupted.undo.filesDone.title": "Rückgängig fertig, Git prüfen",
+  "codingWorkbench.revert.interrupted.restore.filesDone.title":
+    "Wiederherstellen fertig, Git prüfen",
+  "codingWorkbench.revert.interrupted.undo.filesDone.text":
+    "Alle Dateien haben den Stand vor deiner letzten Anfrage.",
+  "codingWorkbench.revert.interrupted.restore.filesDone.text":
+    "Alle Dateien haben die Änderungen wieder.",
+  "codingWorkbench.revert.interrupted.undo.finish": "Rückgängig abschließen",
+  "codingWorkbench.revert.interrupted.restore.finish": "Wiederherstellen abschließen",
+  "codingWorkbench.revert.interrupted.files": "Dateien zeigen",
+  "codingWorkbench.revert.interrupted.files.outstanding": "Noch zu schreiben: {count}",
+  "codingWorkbench.revert.interrupted.files.byHand": "Selbst zurückholen: {count}",
+  "codingWorkbench.revert.interrupted.files.unclear": "Selbst prüfen: {count}",
+  "codingWorkbench.revert.interrupted.files.written": "Schon geschrieben: {count}",
   "codingWorkbench.revert.index.restored":
     "Was sie vorgemerkt hat, ist wieder nicht vorgemerkt, wie zuvor.",
   "codingWorkbench.revert.index.partial":
@@ -2807,7 +2851,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.index.changed-after-turn":
     "Die vorgemerkten Änderungen blieben, wie sie sind, weil sich die Vormerkung nach der Anfrage geändert hat. Prüfe das Git-Fenster, bevor du committest: Dateien können noch vorgemerkt sein.",
   "codingWorkbench.revert.index.head-moved":
-    "Die vorgemerkten Änderungen blieben, wie sie sind, weil bei der Anfrage ein Commit entstanden ist. Prüfe das Git-Fenster, bevor du pushst.",
+    "Die vorgemerkten Änderungen blieben, wie sie sind, weil seitdem ein Commit entstanden ist. Prüfe das Git-Fenster, bevor du pushst.",
   "codingWorkbench.revert.index.index-flags-changed":
     "Git-Einstellungen einer Datei (zum Beispiel skip-worktree) haben sich nach der Anfrage geändert, deshalb hat Keiko ihre Vormerkung nicht angefasst. Prüfe das Git-Fenster, bevor du committest.",
   "codingWorkbench.revert.index.unavailable":

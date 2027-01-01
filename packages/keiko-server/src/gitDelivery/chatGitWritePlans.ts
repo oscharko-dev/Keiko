@@ -142,6 +142,7 @@ export const CHAT_GIT_PLAN_REASONS = [
   "rebase-in-progress",
   "revert-in-progress",
   "start-point-not-found",
+  "takes-unnamed-changes",
   "some-paths-not-staged",
   "some-paths-unchanged",
   "turn-aborted",
@@ -443,8 +444,7 @@ async function planIndex(
   );
   if (command === "nothing-selected" || command === "partly-selected")
     return selectionRefused(context, operation, requested, command);
-  if (command === "output-truncated" || command === "unrepresentable-path")
-    return { refused: "blocked", reason: command };
+  if (typeof command === "string") return { refused: "blocked", reason: command };
   if (command === undefined || command.pathspecs.some((path) => deps.redactor(path) !== path))
     return INVALID;
   const paths = command.pathspecs;

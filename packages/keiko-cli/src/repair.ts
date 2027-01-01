@@ -1,4 +1,9 @@
 import { randomUUID } from "node:crypto";
+import {
+  maintainWindowsUndo,
+  WINDOWS_UNDO_FOLDER,
+  WINDOWS_UNDO_GUIDE,
+} from "./undo-maintenance.js";
 import { withUiLifecycleGuard } from "./ui-lifecycle-guard.js";
 import { RENEW_SHORTCUT, RENEW_WINDOWS_SCRIPT_SHORTCUT } from "./launcher-location.js";
 import { nativeUiGenerationReaped } from "./native-ui-reap.js";
@@ -89,6 +94,7 @@ import {
   defaultUiDataDir,
   defaultIsProcessAlive,
   inspectStateRoot,
+  readUiLifecycleTracking,
   resolveStateDir,
   scanRuntimeState,
   type RetainedNode,
@@ -127,7 +133,7 @@ const USAGE = `Usage:
   keiko repair [--state-dir PATH] [--config PATH] [--dry-run]
 
 Runs an offline diagnostic-and-repair pass over the local Keiko install:
-  - removes a stale UI pid file left by an unclean shutdown
+  - removes a stale UI pid file and cleans private Windows Undo runs while Keiko is stopped
   - tightens the .keiko state directory permissions to 0o700
   - tightens known Keiko-owned runtime artifacts (DBs, Evidence/QI, credential
     vaults, sidecars) to owner-only 0o700/0o600 without touching customer files
@@ -1208,6 +1214,8 @@ interface ResolvedRepairDeps {
   readonly homedir: () => string;
   readonly isProcessAlive: (pid: number) => boolean;
   readonly securityLogSinkFactory?: CliSecurityLogSinkFactory | undefined;
+  /** One id for every line this command writes. */
+  readonly correlationId: string;
 }
 
 function resolveDeps(deps: RepairCliDeps): ResolvedRepairDeps {
@@ -1217,6 +1225,7 @@ function resolveDeps(deps: RepairCliDeps): ResolvedRepairDeps {
     homedir: deps.homedir ?? defaultHomedir,
     isProcessAlive: deps.isProcessAlive ?? defaultIsProcessAlive,
     securityLogSinkFactory: deps.securityLogSinkFactory,
+    correlationId: randomUUID(),
   };
 }
 
@@ -1250,7 +1259,7 @@ function checkStateDir(
   resolved: ResolvedRepairDeps,
 ): readonly CheckResult[] {
   writeInstallLayoutOverrideEvidenceWithFactory(resolved.securityLogSinkFactory, stateDir, env);
-  const correlationId = randomUUID();
+  const { correlationId } = resolved;
   const securityLogSink = createCliSecurityLogSink(
     stateDir,
     resolved.securityLogSinkFactory,
@@ -1330,6 +1339,32 @@ function credentialResults(
     : checkCredentialStorage(args, env, outside, vault);
 }
 
+async function checkOfflineUndo(
+  stateDir: string,
+  parsed: RepairOptions,
+  correlationId: string,
+): Promise<readonly CheckResult[]> {
+  if (inspectStateRoot(stateDir).status !== "directory") return [];
+  // An empty file is what a write on a full disk left behind: no Keiko runs behind it.
+  const tracking = readUiLifecycleTracking(join(stateDir, "ui.pid")).kind;
+  if (tracking !== "absent" && tracking !== "empty") return [];
+  const found = await maintainWindowsUndo(stateDir, parsed.dryRun, correlationId);
+  if (found === "none") return [];
+  const label = "Workbench Undo";
+  if (found === "left")
+    return [
+      action(
+        label,
+        `old run data stays in ${WINDOWS_UNDO_FOLDER}; run \`keiko repair\` again later. Leave the folder in place, because other Keiko installations keep data there too. If it stays, see ${WINDOWS_UNDO_GUIDE}`,
+      ),
+    ];
+  return [
+    parsed.dryRun
+      ? fixable(label, "offline Windows run data can be removed")
+      : fixed(label, "removed offline Windows run data"),
+  ];
+}
+
 export async function runRepairCli(
   args: readonly string[],
   io: CliIo,
@@ -1355,8 +1390,10 @@ export async function runRepairCli(
   try {
     const vault = await loadCredentialVault();
     const stateDir = resolveStateDir(resolved.cwd, env, parsed.stateDirArg);
-    const operation = (): Promise<readonly CheckResult[]> =>
-      Promise.resolve(collectRepairResults(args, io, env, parsed, resolved, vault));
+    const operation = async (): Promise<readonly CheckResult[]> => [
+      ...collectRepairResults(args, io, env, parsed, resolved, vault),
+      ...(await checkOfflineUndo(stateDir, parsed, resolved.correlationId)),
+    ];
     const guarded = parsed.dryRun
       ? { kind: "complete" as const, value: await operation() }
       : await withUiLifecycleGuard(stateDir, true, operation, resolved.homedir());

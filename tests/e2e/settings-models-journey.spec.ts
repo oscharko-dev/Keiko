@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { watchPageErrors } from "./support/page-errors.js";
 import { alternateModelCatalog, readinessFor } from "./support/settings-model-responses.js";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
 
@@ -21,8 +22,7 @@ test.use({
 test.setTimeout(120_000);
 
 function collectPageErrors(page: Page): () => void {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = watchPageErrors(page);
   return () => {
     expect(errors).toEqual([]);
   };

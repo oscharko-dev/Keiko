@@ -315,6 +315,8 @@ export interface StartAtlassianSyncInput {
   // How this run was admitted (Issue #2244). Absent means a direct human-triggered BFF call,
   // which is human-approved by construction and records `allowed` + `human-initiated`.
   readonly governance?: AtlassianSyncGovernance | undefined;
+  /** The request that started the run, when a request did. */
+  readonly correlationId?: string | undefined;
   readonly now?: (() => number) | undefined;
 }
 
@@ -406,7 +408,7 @@ async function prepareInitialTarget(
   store: KnowledgeStore,
   input: StartAtlassianSyncInput,
 ): Promise<PreparedSyncTarget> {
-  const identity = await resolveNewCapsuleEmbeddingIdentity(deps, store);
+  const identity = await resolveNewCapsuleEmbeddingIdentity(deps, store, input.correlationId);
   if (!identity.ok) {
     throw new AtlassianSyncRequestError(
       409,
@@ -622,8 +624,8 @@ async function applyCompletedOutcome(
   }
   // A pod left on an older search model is moved by the sync, as a folder pod is by processing it
   // (#4885): indexing on with its own model would leave it at "needs processing".
-  const model = await resolveProcessingModel(context.deps, store, capsule, "refreshing");
   const { job } = context;
+  const model = await resolveProcessingModel(context.deps, store, capsule, "refreshing", job.jobId);
   const signal = job.controller.signal;
   if (signal.aborted)
     return recordUnappliedRun(context, store, { outcome: "cancelled", reason: undefined });

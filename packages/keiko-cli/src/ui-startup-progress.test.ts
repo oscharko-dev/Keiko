@@ -213,3 +213,24 @@ describe("UI startup progress", () => {
     },
   );
 });
+
+describe("a refused start", () => {
+  it.each(["data-folder-in-use", "data-from-newer-version", "update-record-damaged"] as const)(
+    "leaves %s for its own launcher only, and later steps or a stop do not remove it",
+    (reason) => {
+      const progress = begin();
+      progress.refuse(reason);
+      progress.refuse("data-folder-in-use");
+      clock += UI_STARTUP_PROGRESS_INTERVAL_MS;
+      progress.advance();
+      progress.stop();
+      expect(loadHookRemoved).toBe(true);
+      expect(readUiStartupSign(stateDir, LAUNCH_ID)).toMatchObject({ refused: reason });
+      expect(readUiStartupSign(stateDir, OTHER_LAUNCH_ID)).toBeUndefined();
+      expect(readFileSync(uiStartupProgressPath(stateDir), "utf8")).toHaveLength(59);
+      // The next start replaces it.
+      begin(OTHER_LAUNCH_ID);
+      expect(readUiStartupSign(stateDir, LAUNCH_ID)).toBeUndefined();
+    },
+  );
+});

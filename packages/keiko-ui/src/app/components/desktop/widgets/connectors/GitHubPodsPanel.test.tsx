@@ -125,10 +125,13 @@ const LABELS = {
     replace: "Replace token",
     newToken: "New access token",
     saveToken: "Save token",
+    cancel: "Cancel",
     update: "Update connection",
     updateChip: "Update required",
     missing: "Connection missing",
     expired: "Token expired",
+    refused: "Renew access",
+    refusedHint: /GitHub refused access at the last check\./u,
     account: "Signed in as synthetic-github · https://github.com",
     loadFailed: "GitHub Pods could not be loaded.",
     connectionsFailed: "GitHub connections could not be loaded.",
@@ -167,10 +170,13 @@ const LABELS = {
     replace: "Token ersetzen",
     newToken: "Neues Zugriffstoken",
     saveToken: "Token speichern",
+    cancel: "Abbrechen",
     update: "Verbindung aktualisieren",
     updateChip: "Aktualisierung nötig",
     missing: "Verbindung fehlt",
     expired: "Token abgelaufen",
+    refused: "Zugriff erneuern",
+    refusedHint: /GitHub hat den Zugriff bei der letzten Prüfung abgelehnt\./u,
     account: "Angemeldet als synthetic-github · https://github.com",
     loadFailed: "GitHub-Pods konnten nicht geladen werden.",
     connectionsFailed: "GitHub-Verbindungen konnten nicht geladen werden.",
@@ -533,6 +539,75 @@ describe("GitHub Pods hub", () => {
 
 describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
   const labels = LABELS[locale];
+
+  // The row stayed green ("Connected") beside GitHub's own refusal, and offered Use in chat.
+  it.each([
+    { status: "failed", reason: "invalid-or-expired-token" },
+    { status: "failed", reason: "missing-permission", permissions: ["contents"] },
+    { status: "failed", reason: "access-forbidden" },
+    { status: "failed", reason: "sso-authorization-required" },
+  ] as const)("does not call a Pod connected after a refusal: $reason", async (refusal) => {
+    vi.mocked(verifyGitHubConnection).mockResolvedValue(refusal);
+    const user = userEvent.setup();
+    await showPods(locale, { pods: [POD] });
+    const card = within(await choose(user, labels.more, labels.verify));
+    expect(await card.findByRole("alert")).toBeVisible();
+    expect(card.getByTestId("github-pod-state")).toHaveTextContent(labels.refused);
+    expect(card.queryByText(labels.refusedHint)).not.toBeInTheDocument();
+    expect(card.queryByRole("button", { name: labels.useInChat })).not.toBeInTheDocument();
+
+    // Neither a panel that opens and closes nor a refused new token makes the old one good again.
+    vi.mocked(rotateGitHubToken).mockResolvedValue({
+      status: "failed",
+      reason: "invalid-or-expired-token",
+    });
+    await user.click(card.getByRole("button", { name: nextName(labels.replace) }));
+    expect(card.getByText(labels.refusedHint)).toBeVisible();
+    await user.type(card.getByLabelText(labels.newToken), "synthetic-token");
+    await user.click(card.getByRole("button", { name: labels.saveToken }));
+    expect(await card.findByRole("alert")).toBeVisible();
+    expect(card.getByTestId("github-pod-state")).toHaveTextContent(labels.refused);
+    await user.click(card.getByRole("button", { name: labels.cancel }));
+
+    // A later check that does not reach GitHub leaves the refusal, and its next step, in place.
+    vi.mocked(verifyGitHubConnection).mockResolvedValue({
+      status: "failed",
+      reason: "unreachable",
+    });
+    await choose(user, labels.more, labels.verify);
+    expect(await card.findByRole("alert")).toBeVisible();
+    expect(card.getByText(labels.refusedHint)).toBeVisible();
+
+    // GitHub accepts it again, for example once the person renewed the access there.
+    vi.mocked(verifyGitHubConnection).mockResolvedValue({
+      status: "saved",
+      connection: CONNECTION,
+    });
+    await choose(user, labels.more, labels.verify);
+    expect(await card.findByText(labels.verified)).toBeVisible();
+    expect(card.queryByTestId("github-pod-state")).not.toBeInTheDocument();
+  });
+
+  it("keeps a Pod connected after a check that did not reach GitHub, or a refused new token", async () => {
+    const user = userEvent.setup();
+    await showPods(locale, { pods: [POD] });
+    vi.mocked(verifyGitHubConnection).mockResolvedValue({
+      status: "failed",
+      reason: "unreachable",
+    });
+    const card = within(await choose(user, labels.more, labels.verify));
+    expect(await card.findByRole("alert")).toBeVisible();
+    expect(card.queryByTestId("github-pod-state")).not.toBeInTheDocument();
+    vi.mocked(rotateGitHubToken).mockResolvedValue({
+      status: "failed",
+      reason: "invalid-or-expired-token",
+    });
+    await choose(user, labels.more, labels.replace);
+    await user.type(card.getByLabelText(labels.newToken), "synthetic-token");
+    await user.click(card.getByRole("button", { name: labels.saveToken }));
+    expect(await card.findByRole("alert")).toBeVisible();
+    expect(card.queryByTestId("github-pod-state")).not.toBeInTheDocument();
+  });
 
   it("shows one visible action and one menu per Pod and retains an accessible Hub", async () => {
     const user = userEvent.setup();

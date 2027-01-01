@@ -417,6 +417,13 @@ function diffScopeNormalizer(change: GitChangedFile): (current: GitDiffScope) =>
   return (current: GitDiffScope): GitDiffScope => normalizeDiffScopeForChange(current, change);
 }
 
+function isConflictedChange(
+  status: GitRepositoryStatusResponse | null,
+  path: string | null,
+): boolean {
+  return status?.changes.find((change) => change.path === path)?.conflicted === true;
+}
+
 function selectedChangeResolver(
   changes: readonly GitChangedFile[],
   setDiffScope: Dispatch<SetStateAction<GitDiffScope>>,
@@ -3461,6 +3468,10 @@ export function GitClientWindow({
                         revealRequestId={revealRequestId}
                         onRevealFile={revealEditorFile}
                         revision={statusRevision + diffRevision}
+                        conflicted={
+                          diffScope === "worktree" &&
+                          isConflictedChange(activeStatus, selectedChangePath)
+                        }
                       />
                     )}
                   </div>
@@ -3527,6 +3538,7 @@ export function GitClientWindow({
           baseBranchName={inferredBaseBranch}
           baseBranchChoices={activeBranches.map((branch) => branch.name)}
           onClose={() => setConnectToChatOpen(false)}
+          canStartChat={!lockedToActiveRoot}
         />
       ) : null}
     </div>

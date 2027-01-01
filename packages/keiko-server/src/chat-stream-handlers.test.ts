@@ -5589,6 +5589,7 @@ describe("desktop chat SSE streaming handler", () => {
           full();
         },
       };
+      const admit = vi.spyOn(store, "admitChatTurn");
       const retain = vi.spyOn(store, "retainInterruptedChatAnswer").mockImplementation(full);
       const fail = vi.spyOn(store, "failChatTurn").mockImplementation(full);
       const records: { source: string }[] = [];
@@ -5601,11 +5602,13 @@ describe("desktop chat SSE streaming handler", () => {
         clientTurnId: "turn-full-disk-0001",
       };
       await handleSendDesktopChatStream(
-        routeContext(makeReq(body), res.res),
+        { ...routeContext(makeReq(body), res.res), correlationId: "full-disk-request" },
         deps(model, { diagnostics: { record: (record) => records.push(record) } }),
       );
       expect(retain).toHaveBeenCalledTimes(moment === "after some text" ? 1 : 0);
       expect(fail).toHaveBeenCalled();
+      // The store logs a refused ending under the request that asked the question.
+      expect(admit.mock.lastCall?.[2]?.correlationId).toBe("full-disk-request");
       expect(records.map((record) => record.source)).toContain("chat.stream.settle");
       const error = parseSse(res.writes).find((record) => record.event === "error");
       expect(error?.data).toMatchObject({
@@ -5895,14 +5898,22 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
-  it("does not retain emitted text when the browser session is revoked between deltas", async () => {
+  it.each([
+    { ended: "revoked", ranOut: false },
+    { ended: "past its time", ranOut: true },
+  ])("keeps emitted text only of a session that ran out ($ended)", async ({ ranOut }) => {
     const chatId = seedChat();
-    const clientTurnId = "revoked-between-deltas";
+    const clientTurnId = "ended-between-deltas";
     const req = makeReq({ chatId, projectPath: projectDir, content: "Question", clientTurnId });
     const captured = captureResWithEvents();
     let live = true;
     Object.assign(captured.res, { req });
-    bindRequestStreamAuthority(req, () => live);
+    bindRequestStreamAuthority(
+      req,
+      () => live,
+      "session",
+      () => ranOut,
+    );
     const sink = createBufferedServerLogSink();
     const model: ModelPort = {
       call: () => Promise.resolve(normalizedResponse("Buffered answer")),
@@ -5923,9 +5934,58 @@ describe("desktop chat SSE streaming handler", () => {
     expect(captured.destroyed).toBe(true);
     expect(captured.writes.join("")).toContain("Visible text.");
     expect(captured.writes.join("")).not.toContain("More text");
-    expect(store.listMessages(chatId)).toMatchObject([{ role: "user", turnState: "cancelled" }]);
-    expect(sink.events.some((event) => event.op === "chat.stream.answer-retained")).toBe(false);
+    expect(store.listMessages(chatId)).toMatchObject([
+      { role: "user", turnState: "cancelled" },
+      ...(ranOut
+        ? [{ role: "assistant", turnState: "cancelled", content: "Visible text.\n\n" }]
+        : []),
+    ]);
+    expect(sink.events.some((event) => event.op === "chat.stream.answer-retained")).toBe(ranOut);
   });
+
+  it.each([false, true])(
+    "settles a refused next attempt by whether the session ran out (%s)",
+    async (ranOut) => {
+      const chatId = seedChat();
+      const req = makeReq({
+        chatId,
+        projectPath: projectDir,
+        content: "Question",
+        clientTurnId: "ended-between-attempts",
+      });
+      const captured = captureResWithEvents();
+      let live = true;
+      bindRequestStreamAuthority(
+        req,
+        () => live,
+        "session",
+        () => ranOut,
+      );
+      const model: ModelPort = {
+        call: () => Promise.resolve(normalizedResponse("Buffered answer")),
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          yield await Promise.resolve({ type: "delta" as const, token: "Visible text.\n\n" });
+          live = false;
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          yield { type: "delta", token: "More text" };
+        },
+      };
+
+      await handleSendDesktopChatStream(
+        routeContext(req, captured.res),
+        deps(model, { chatTurnBrowserSessionEnded: () => !live }),
+      );
+
+      expect(captured.writes.join("")).not.toContain("More text");
+      expect(store.listMessages(chatId)).toMatchObject([
+        { role: "user", turnState: "cancelled" },
+        ...(ranOut
+          ? [{ role: "assistant", turnState: "cancelled", content: "Visible text.\n\n" }]
+          : []),
+      ]);
+    },
+  );
 
   it("keeps the original partial answer on a matching retry of the interrupted turn", async () => {
     const chatId = seedChat();

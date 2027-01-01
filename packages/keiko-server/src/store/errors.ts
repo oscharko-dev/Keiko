@@ -9,6 +9,7 @@ export type UiStoreErrorCode =
   | "PROJECT_IN_MULTI_ROOT_WORKSPACE"
   | "PROJECT_LOCATION_UNREADABLE"
   | "PROJECT_IDENTITY_CHANGED"
+  | "DATA_FOLDER_IN_USE"
   | "GROUNDING_SCOPE_CHANGED"
   | "NOT_FOUND"
   | "INVALID_REQUEST"
@@ -109,6 +110,15 @@ export function projectIdentityChanged(): UiStoreError {
   return new UiStoreError(
     "PROJECT_IDENTITY_CHANGED",
     "The registered project identity changed. Reconnect the project before continuing.",
+    409,
+  );
+}
+
+/** Another Keiko works with the same data; a second one would interrupt what the first is doing. */
+export function dataFolderInUse(): UiStoreError {
+  return new UiStoreError(
+    "DATA_FOLDER_IN_USE",
+    "Keiko is already running with this data folder.",
     409,
   );
 }

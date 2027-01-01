@@ -2,6 +2,7 @@ import { buildTextPdf } from "../../packages/keiko-local-knowledge/src/parsers/p
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { pairedBrowserStorageState } from "./support/paired-browser-config.js";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { watchPageErrors } from "./support/page-errors.js";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
@@ -191,8 +192,7 @@ interface CorpusPaths {
 }
 
 function collectPageErrors(page: Page): () => void {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = watchPageErrors(page);
   page.on("console", (message) => {
     if (message.type() === "error") errors.push(message.text());
   });

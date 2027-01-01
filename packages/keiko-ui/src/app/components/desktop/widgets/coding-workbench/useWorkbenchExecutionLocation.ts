@@ -407,20 +407,68 @@ function ownFolderAfter(target: WorkspaceSelectionTarget, chosen: string | null)
 function useSelectionIntents(
   owner: WorkspaceSelectionScope,
   key: string,
+  carried: WorkspaceSelectionIntent | undefined,
 ): (target: WorkspaceSelectionTarget) => WorkspaceSelectionIntent {
   const ownFolder = useRef<string | null>(null);
-  // Another workspace opened: the choice was used, or the person went on from there.
-  useLayoutEffect(
-    () => (): void => {
-      ownFolder.current = null;
-    },
-    [owner],
-  );
+  const scope = useRef(owner);
+  // Another workspace opened: the choice was used, or the person went on from there. Only a choice
+  // that moved on to this workspace still waits.
+  useLayoutEffect(() => {
+    if (scope.current === owner) return;
+    scope.current = owner;
+    const waits = carried?.owner === owner && carried.ownFolder;
+    ownFolder.current = waits ? carried.target.root : null;
+  }, [owner, carried]);
   return (target) => {
     ownFolder.current = ownFolderAfter(target, ownFolder.current);
     const chosen = target.root !== null && ownFolder.current === target.root;
     return { owner, target, previousKey: key, ownFolder: chosen };
   };
+}
+
+/**
+ * A read that was already running when the person chose may bring another workspace. It answers an
+ * older request, so a choice that is not placed yet moves on to that workspace. A workspace that
+ * opens without such a read is somebody's newer act, and ends the choice.
+ */
+function movesOn(intent: WorkspaceSelectionIntent, owner: WorkspaceSelectionScope): boolean {
+  return (
+    intent.owner !== owner &&
+    intent.owner.workbenchSlot === owner.workbenchSlot &&
+    intent.owner.redemptions === owner.redemptions
+  );
+}
+
+/** The folder a choice of Local asked for is open already: that choice is answered. */
+function opensOwnFolder({ activeInstance }: LocationInput, root: string | null): boolean {
+  return activeInstance?.repositoryRoot === root && activeInstance?.executionLocation === "local";
+}
+
+/** The person's choice, kept while the window still shows it. */
+function useChosenIntent(
+  input: LocationInput,
+  owner: WorkspaceSelectionScope,
+): {
+  readonly intent: WorkspaceSelectionIntent | undefined;
+  readonly matched: boolean;
+  readonly setIntent: Dispatch<SetStateAction<WorkspaceSelectionIntent | undefined>>;
+  readonly placed: WorkspaceSelectionChoice["placed"];
+} {
+  const [intent, setIntent] = useState<WorkspaceSelectionIntent | undefined>(undefined);
+  // The choice that belongs to the workspace it stands in: a request carries it, or no read is left.
+  const [placed, setPlaced] = useState<WorkspaceSelectionIntent | undefined>(undefined);
+  const key = locationSelectionKey(input);
+  const matched = intent !== undefined && matchesWorkspaceSelection(intent.target, input);
+  const shown = matched || intent?.previousKey === key;
+  // Moved on while rendering: an effect would let the window bind once without the choice.
+  if (intent !== undefined && intent !== placed && shown && movesOn(intent, owner)) {
+    const ownFolder = intent.ownFolder && !opensOwnFolder(input, intent.target.root);
+    setIntent({ ...intent, owner, ownFolder });
+  }
+  useLayoutEffect(() => {
+    if (intent !== undefined && (intent.owner !== owner || !shown)) setIntent(undefined);
+  }, [intent, owner, shown]);
+  return { intent, matched, setIntent, placed: setPlaced };
 }
 
 interface WorkspaceSelectionChoice {
@@ -430,6 +478,20 @@ interface WorkspaceSelectionChoice {
   readonly requestRetry: (failedIntent: WorkspaceSelectionIntent | undefined) => boolean;
   readonly requestFreshWorktree: () => void;
   readonly settled: (intent: WorkspaceSelectionIntent) => void;
+  readonly placed: (intent: WorkspaceSelectionIntent | undefined) => void;
+}
+
+// Once no older request or read runs, nothing can bring the workspace such a choice has to follow.
+function useEndOfReads(
+  choice: WorkspaceSelectionChoice,
+  sending: boolean,
+  workspaceLoading: boolean,
+): void {
+  const reading = sending || workspaceLoading;
+  const { selectionIntent, placed } = choice;
+  useLayoutEffect(() => {
+    if (!reading) placed(selectionIntent);
+  }, [placed, reading, selectionIntent]);
 }
 
 function useWorkspaceSelectionIntent(
@@ -443,30 +505,24 @@ function useWorkspaceSelectionIntent(
     [workbenchSlot, redemptions, workspaceId],
   );
   const currentOwner = useRef<WorkspaceSelectionScope | null>(null);
-  const [intent, setIntent] = useState<WorkspaceSelectionIntent | undefined>(undefined);
+  const { intent, matched, setIntent, placed } = useChosenIntent(input, owner);
   const key = locationSelectionKey(input);
-  const matched = intent !== undefined && matchesWorkspaceSelection(intent.target, input);
   useLayoutEffect(() => {
     currentOwner.current = owner;
     return (): void => {
       currentOwner.current = null;
     };
   }, [owner]);
-  const intentFor = useSelectionIntents(owner, key);
-  useLayoutEffect(() => {
-    if (
-      intent !== undefined &&
-      (intent.owner !== owner || (!matched && intent.previousKey !== key))
-    )
-      setIntent(undefined);
-  }, [intent, key, matched, owner]);
-
-  const settled = useCallback((finished: WorkspaceSelectionIntent): void => {
-    setIntent((current) => (current === finished ? undefined : current));
-  }, []);
+  const intentFor = useSelectionIntents(owner, key, intent);
+  const settled = useCallback(
+    (finished: WorkspaceSelectionIntent): void => {
+      setIntent((current) => (current === finished ? undefined : current));
+    },
+    [setIntent],
+  );
   return {
     owner,
-    selectionIntent: matched && intent.owner === owner ? intent : undefined,
+    selectionIntent: matched && intent?.owner === owner ? intent : undefined,
     requestSelection: (target): void => {
       if (currentOwner.current === owner && !matchesWorkspaceSelection(target, input))
         setIntent(intentFor(target));
@@ -481,6 +537,7 @@ function useWorkspaceSelectionIntent(
       setIntent(intentFor({ kind: "fresh-worktree", root: input.root, key }));
     },
     settled,
+    placed,
   };
 }
 
@@ -926,6 +983,8 @@ async function runBindingAttempt(attempt: BindingAttempt, root: string): Promise
 
 interface BindingAttemptState {
   readonly pending: boolean;
+  /** A request is under way, also one for a selection the person has left since. */
+  readonly sending: boolean;
   readonly failure: BindingFailure | null;
   readonly handled: boolean;
   readonly isCurrent: () => boolean;
@@ -968,6 +1027,7 @@ interface BindingAttemptStepState {
   readonly latest: BindingAttempt["latest"];
   readonly previouslyObserved: RefObject<BindingAttemptOwner | null>;
   readonly settleIntent: BindingAttempt["settleIntent"];
+  readonly placeIntent: WorkspaceSelectionChoice["placed"];
   readonly activationTrigger: BindingAttempt["activationTrigger"];
 }
 
@@ -978,8 +1038,8 @@ function useRunBindingAttempt(
 ): void {
   const { owner, input } = selection;
   const { observed, ready } = readiness;
-  const { attempt, setAttempt, latest, previouslyObserved, settleIntent, activationTrigger } =
-    state;
+  const { attempt, setAttempt, latest, previouslyObserved, activationTrigger } = state;
+  const { settleIntent, placeIntent } = state;
   const inFlight = useRef(false);
   useEffect(() => {
     if (observed) {
@@ -993,6 +1053,7 @@ function useRunBindingAttempt(
     const wasObserved = matchesObservedBinding(previouslyObserved.current, owner);
     if (!selectionStillNeedsAttempt(progress, input, wasObserved)) return;
     inFlight.current = true;
+    placeIntent(input.selectionIntent);
     setAttempt({
       ...progress,
       owner,
@@ -1014,6 +1075,7 @@ function useRunBindingAttempt(
     latest,
     previouslyObserved,
     settleIntent,
+    placeIntent,
     activationTrigger,
   ]);
 }
@@ -1022,13 +1084,13 @@ function useBindingAttempt(
   input: LocationInput,
   readiness: BindingReadiness,
   owner: BindingAttemptOwner,
-  settleIntent: BindingAttempt["settleIntent"],
+  choice: Pick<WorkspaceSelectionChoice, "settled" | "placed">,
 ): BindingAttemptState {
   const stableInput = useStableLocationInput(input);
   const [attempt, setAttempt] = useState(IDLE_BINDING_ATTEMPT);
   const previouslyObserved = useRef<BindingAttemptOwner | null>(null);
   const latest = useRef<ShownSelection | null>(null);
-  const { onPlaceRefused } = input;
+  const { refresh, workspaceError, branchError, activationTrigger, onPlaceRefused } = input;
   useLayoutEffect(() => {
     latest.current = { owner, input: stableInput, onPlaceRefused };
     return (): void => {
@@ -1036,13 +1098,13 @@ function useBindingAttempt(
     };
   }, [owner, stableInput, onPlaceRefused]);
   const progress = attempt.owner === owner ? attempt : IDLE_BINDING_ATTEMPT;
-  const { refresh, workspaceError, branchError, activationTrigger } = input;
   useRunBindingAttempt({ owner, input: stableInput }, readiness, {
     attempt,
     setAttempt,
     latest,
     previouslyObserved,
-    settleIntent,
+    settleIntent: choice.settled,
+    placeIntent: choice.placed,
     activationTrigger,
   });
   const isCurrent = useCallback((): boolean => latest.current?.owner === owner, [owner]);
@@ -1060,6 +1122,7 @@ function useBindingAttempt(
     pending:
       progress.pending ||
       (!readiness.observed && selectionStillNeedsAttempt(progress, stableInput, wasObserved)),
+    sending: attempt.pending,
     failure: currentBindingFailure(progress.failure, stableInput),
     handled: progress.handled || wasObserved,
     isCurrent,
@@ -1310,7 +1373,8 @@ export function useWorkbenchExecutionLocation(
   );
   const readiness = bindingReadiness(input);
   const { ready } = readiness;
-  const attempt = useBindingAttempt(input, readiness, owner, choice.settled);
+  const attempt = useBindingAttempt(input, readiness, owner, choice);
+  useEndOfReads(choice, attempt.sending, rawInput.workspaceLoading);
   const pending =
     attempt.pending ||
     input.locationsPending === true ||

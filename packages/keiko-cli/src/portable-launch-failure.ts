@@ -40,6 +40,11 @@ const PORTABLE_LAUNCH_FAILED_OPERATION = defineActivityLogOperation({
         "spawn-refused",
         "health-timeout",
         "process-exited",
+        "data-folder-in-use",
+        "data-from-newer-version",
+        "update-record-damaged",
+        "disk-full",
+        "data-folder-not-writable",
         "identity-mismatch",
         "stop-failed",
         "browser-handoff",
@@ -82,12 +87,24 @@ const PORTABLE_LAUNCH_FAILED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const CONFLICT_REASONS: ReadonlySet<LaunchFailureReason> = new Set([
+  "port-in-use",
+  "setup-busy",
+  "identity-mismatch",
+  "data-folder-in-use",
+  "data-from-newer-version",
+]);
+
+const DENIED_REASONS: ReadonlySet<LaunchFailureReason> = new Set([
+  "state-dir",
+  "state-dir-in-start-folder",
+  "data-folder-not-writable",
+]);
+
 function errorKindFor(reason: LaunchFailureReason): ActivityLogErrorKind {
   if (reason === "health-timeout") return "timeout";
-  if (reason === "port-in-use" || reason === "setup-busy" || reason === "identity-mismatch") {
-    return "conflict";
-  }
-  if (reason === "state-dir" || reason === "state-dir-in-start-folder") return "permission-denied";
+  if (CONFLICT_REASONS.has(reason)) return "conflict";
+  if (DENIED_REASONS.has(reason)) return "permission-denied";
   return "unavailable";
 }
 
@@ -107,12 +124,18 @@ export function emitPortableLaunchFailed(
   );
 }
 
+/** What a failed start finds out about its folders last: it explains the step that failed first. */
+const FOLDER_CAUSES: ReadonlySet<LaunchFailureReason> = new Set([
+  "disk-full",
+  "data-folder-not-writable",
+]);
+
 /** The first reason a start recorded: the earliest cause is the most specific one. */
 export class LaunchFailureRecorder {
   private first: LaunchFailureReason | undefined;
 
   public record(reason: LaunchFailureReason): void {
-    this.first ??= reason;
+    if (this.first === undefined || FOLDER_CAUSES.has(reason)) this.first = reason;
   }
 
   public get reason(): LaunchFailureReason | undefined {

@@ -29,6 +29,13 @@ import {
   sonarExclusionMatchers,
   sonarWildcardMatcher,
 } from "./sonar-analysis-scope.mjs";
+import {
+  KEIKO_SONAR_PLUGIN,
+  KEIKO_SONAR_PREFIX,
+  STARTS_ENDS_RULE,
+  keikoSonarPlugin,
+  onAddedLines,
+} from "./sonar-starts-ends-rule.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LINTABLE = /\.(?:ts|tsx|mjs|cjs|js|jsx)$/u;
@@ -75,6 +82,7 @@ export function isNamedTestFile(path) {
 export const RULE_ENGINE_FILES = Object.freeze([
   "scripts/check-sonar-rules.mjs",
   "scripts/sonar-quality-profile.json",
+  "scripts/sonar-starts-ends-rule.mjs",
 ]);
 export const RULE_ENGINE_PACKAGES = Object.freeze([
   "eslint",
@@ -136,13 +144,17 @@ function suppressedLines(result, readSource) {
   );
 }
 
+function isSonarRule(rule) {
+  return rule.startsWith("sonarjs/") || rule.startsWith(KEIKO_SONAR_PREFIX);
+}
+
 export function summarise(results, readSource = (path) => readFileSync(path, "utf8")) {
   const findings = [];
   for (const result of results) {
     // A file the engine could not parse (or type) was not analysed at all; passing it would hide
     // every finding it holds, so it fails like a finding.
     const sonarMessages = result.messages.filter(
-      (message) => message.fatal === true || String(message.ruleId ?? "").startsWith("sonarjs/"),
+      (message) => message.fatal === true || isSonarRule(String(message.ruleId ?? "")),
     );
     if (sonarMessages.length === 0) continue;
     // A fatal message is never suppressed, and a file that did not parse has no comment tokens.
@@ -256,6 +268,11 @@ const testFilesOf = (extensions) => ["test", "spec"].map((kind) => `**/*.${kind}
 // Sonar analyses a test only with its test-file rules, so the main profile never reaches one.
 const NAMED_TEST_FILES = [...testFilesOf("ts,tsx,mts,cts"), ...testFilesOf("js,jsx,mjs,cjs")];
 
+/** S6557 while the given profile language activates it, like every other rule of this gate. */
+export function startsEndsRules(language, profile = QUALITY_PROFILE) {
+  return profile[language].includes("S6557") ? { [STARTS_ENDS_RULE]: "error" } : {};
+}
+
 /** The test-file-only rules the given profile language activates. */
 export function testFileRules(language, plugin = sonarjs, profile = QUALITY_PROFILE) {
   const rule = plugin.rules[TEST_FILE_RULE.slice("sonarjs/".length)];
@@ -270,6 +287,23 @@ export function testFileRules(language, plugin = sonarjs, profile = QUALITY_PROF
 /** A TypeScript file under the UI package, whose own ESLint config carries no type information. */
 export function isUiTypeScriptFile(path) {
   return path.startsWith(UI_ROOT + sep) && /\.tsx?$/u.test(path);
+}
+
+function startsEndsConfigs() {
+  return [
+    {
+      files: TYPESCRIPT_FILES,
+      ignores: NAMED_TEST_FILES,
+      plugins: { [KEIKO_SONAR_PLUGIN]: keikoSonarPlugin },
+      rules: startsEndsRules("typescript"),
+    },
+    {
+      files: JAVASCRIPT_FILES,
+      ignores: NAMED_TEST_FILES,
+      plugins: { [KEIKO_SONAR_PLUGIN]: keikoSonarPlugin },
+      rules: startsEndsRules("javascript"),
+    },
+  ];
 }
 
 // The repository's own flat configs still apply; these rules are layered on top, so parsing and
@@ -303,6 +337,7 @@ export function createEngine() {
         plugins: { sonarjs },
         rules: testFileRules("javascript"),
       },
+      ...startsEndsConfigs(),
       {
         // No tsconfig includes a JSX file outside the UI (the design-system icon specification), so
         // the project service cannot open it and the file failed as unparseable. It is parsed like
@@ -453,7 +488,8 @@ export async function evaluate({
   if (input.failure !== undefined) return { failures: [input.failure], ok: false };
   const { scope, base } = input;
   const { files, whole, timingFiles } = filesToLint({ run, base, exists, analysed, scope });
-  const sonar = await checkFiles(files, whole, scope, lint, ignored);
+  const diffOf = (path) => run(["diff", "-U0", `${base}..HEAD`, "--", path]);
+  const sonar = await checkFiles({ files, whole, scope, lint, ignored, diffOf });
   // Core quality runs the changed scope. Keep timing diagnostics independent of the
   // SonarCloud profile and its issue exclusions, including when both checks fail.
   const timing = changedUiTimingFailures(timingFiles, run);
@@ -461,9 +497,10 @@ export async function evaluate({
   return { failures: [...timing, ...sonar.failures], ok: false };
 }
 
-async function checkFiles(files, whole, scope, lint, ignored) {
+async function checkFiles({ files, whole, scope, lint, ignored, diffOf }) {
   if (files.length === 0) return { failures: [], ok: true, summary: emptySummary(scope) };
-  const findings = summarise(await lint(files)).filter((finding) => !ignored(finding));
+  const reported = summarise(await lint(files)).filter((finding) => !ignored(finding));
+  const findings = onAddedLines(reported, diffOf);
   return verdictFor(findings, files.length, whole);
 }
 

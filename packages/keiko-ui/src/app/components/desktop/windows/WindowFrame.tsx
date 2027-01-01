@@ -336,7 +336,6 @@ function selectBody({
   const typedCfg = cfg as WindowCfgByType[typeof type];
   if (type === "chat") {
     const compact = ew < 640;
-    const barCompact = ew < 520;
     const minimalChat = ew < 360 || eh < 320;
     const footerControlsCompact = ew < 520;
     const controlsNarrow = footerControlsCompact;
@@ -351,7 +350,6 @@ function selectBody({
         minimalChat,
         compact,
         controlsNarrow,
-        barCompact,
         workflowCompact,
         ...linked,
         selectedRoot,
@@ -395,7 +393,7 @@ function selectBody({
 }
 
 // GEN-PERF-RENDER-003 — selectBody only ever branches on DISCRETE breakpoint flags
-// derived from the continuous ew/eh (chat: compact<640, barCompact/footer<520,
+// derived from the continuous ew/eh (chat: compact<640, footerCompact<520,
 // minimalChat<360||<320, mini<CHAT_MINI_W; generic: tiny<def.tiny.w||<def.tiny.h).
 // Keying the body memo on raw ew/eh rebuilt the whole body subtree every resize
 // frame; this signature changes ONLY when a breakpoint is actually crossed, so the
@@ -403,10 +401,10 @@ function selectBody({
 function bodyBreakpointSignature(type: WindowType, ew: number, eh: number): string {
   if (type === "chat") {
     const compact = ew < 640 ? 1 : 0;
-    const barCompact = ew < 520 ? 1 : 0;
+    const footerCompact = ew < 520 ? 1 : 0;
     const minimalChat = ew < 360 || eh < 320 ? 1 : 0;
     const mini = ew < CHAT_MINI_W ? 1 : 0;
-    return `chat:${String(compact)}${String(barCompact)}${String(minimalChat)}${String(mini)}`;
+    return `chat:${String(compact)}${String(footerCompact)}${String(minimalChat)}${String(mini)}`;
   }
   const def = WIN_TYPES[type];
   const tiny = ew < def.tiny.w || eh < def.tiny.h ? 1 : 0;
@@ -1060,6 +1058,11 @@ function windowBodyViewport(
   return { width, height, zoom, overflow: ownsScroll ? "hidden" : undefined };
 }
 
+/** WebKit alone: Chromium's own user agent also names AppleWebKit, but beside Chrome. */
+function leavesSkippedContentBlank(userAgent: string = globalThis.navigator.userAgent): boolean {
+  return userAgent.includes("AppleWebKit/") && !/Chrom(?:e|ium)\//u.test(userAgent);
+}
+
 function windowBodyStyle(
   enableContentVisibility: boolean,
   width: number,
@@ -1602,7 +1605,10 @@ function WindowFrameImpl({
   // window box prevents any placeholder jump when a window scrolls back into view.
   // content-visibility is limited to full-mode windows (mini/tiny are already
   // cheap) and skipped for the editor so an off-screen Monaco never mis-measures.
-  const enableContentVisibility = bodyMode === "full" && win.type !== "editor";
+  // WebKit never gets it: there a freshly opened window can stay skipped although it is in view, an
+  // empty frame whose content is neither painted nor told its size.
+  const enableContentVisibility =
+    bodyMode === "full" && win.type !== "editor" && !leavesSkippedContentBlank();
   const {
     overflow: bodyOverflow,
     width: viewWidth,

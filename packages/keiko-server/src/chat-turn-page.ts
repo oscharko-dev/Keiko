@@ -38,10 +38,9 @@ import { STREAMING } from "./route-outcome.js";
 import type { HandlerOutcome, RouteContext, RouteDefinition, RouteResult } from "./routes.js";
 import { openSseResponse, startSseHeartbeat } from "./sse.js";
 import {
-  bindRequestStreamAuthority,
   isRequestAuthorityEnded,
-  requestStreamAuthority,
   requestStreamOwner,
+  shareRequestStreamAuthority,
 } from "./sse-write.js";
 
 /** Turns one page carries at once: every Chat at the largest limit, plus a queued one each. */
@@ -323,9 +322,7 @@ function turnRequest(
   });
   // A body its route stops reading (too large, malformed) is reported by that route.
   double.on("error", () => undefined);
-  const live = requestStreamAuthority(req);
-  if (live !== undefined)
-    bindRequestStreamAuthority(double as unknown as IncomingMessage, live, requestStreamOwner(req));
+  shareRequestStreamAuthority(req, double as unknown as IncomingMessage);
   req.pipe(double);
   return double;
 }

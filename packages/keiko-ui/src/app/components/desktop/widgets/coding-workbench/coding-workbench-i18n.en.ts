@@ -197,9 +197,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.missedWhy.conflicts": "Files still hold merge conflicts.",
   "codingWorkbench.turnSummary.missedWhy.failed": "Git reported an error.",
   "codingWorkbench.turnSummary.missedWhy.verification-unconfirmed":
-    "Keiko could not confirm that all verification processes stopped after the restart. This checkout stays locked until Keiko can confirm they have finished. Retry the commit to check again.",
+    "Keiko could not confirm that all processes of an earlier check have ended. The commit waits until it can. Try it again. If that does not help, restart the computer.",
+  "codingWorkbench.turnSummary.missedWhy.verification-unreadable":
+    "An earlier check was interrupted, and this computer does not tell Keiko whether it has ended, because the list of running programs is not available. Try the commit again. If that does not help, choose Restart on the computer, not Shut down.",
   "codingWorkbench.turnSummary.missedWhy.verification-running":
-    "A verification process was still running after the restart. Wait for it to finish, then retry the commit.",
+    "An earlier check is still running in this folder. Wait for it to finish, then try the commit again.",
   "codingWorkbench.turnSummary.missedWhy.git-busy":
     "Another run or Git step was using this folder.",
   "codingWorkbench.turnSummary.missedWhy.git-refused":
@@ -630,16 +632,17 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.mode.eyebrow": "Autonomy",
   "codingWorkbench.mode.unconfirmed": "Awaiting server confirmation",
   "codingWorkbench.mode.governed-assist.short":
-    "Reads and searches, with approval for edits and project checks",
+    "Reads and searches. Edits and project checks need approval.",
   "codingWorkbench.mode.governed-assist.description":
-    "The agent reads and searches within the task’s authority. Keiko asks before file edits and project checks. Commit, push, and pull request each require separate approval. .env and private keys stay protected from the agent’s direct file access.",
-  "codingWorkbench.mode.supervised-coding.short": "Routine edits and vetted project checks can run",
+    "Keiko reads and searches within the task’s authority and asks before file edits and project checks. Commit, push, and pull request each require separate approval. .env and private keys stay protected from Keiko’s direct file access.",
+  "codingWorkbench.mode.supervised-coding.short":
+    "Routine edits and vetted project checks can run.",
   "codingWorkbench.mode.supervised-coding.description":
-    "The agent can make routine edits and request vetted project checks within the task’s authority. Keiko may ask for approval for other actions. Commit, push, and pull request each require separate approval. .env and private keys stay protected from the agent’s direct file access.",
+    "Keiko can make routine edits and request vetted project checks within the task’s authority. Keiko may ask for approval for other actions. Commit, push, and pull request each require separate approval. .env and private keys stay protected from Keiko’s direct file access.",
   "codingWorkbench.mode.autonomous-delivery.short":
-    "Works without asking within the task’s authority",
+    "Works without asking within the task’s authority.",
   "codingWorkbench.mode.autonomous-delivery.description":
-    "The agent can act without asking within the task’s validated authority, including any network access that authority allows. For an accepted coding task, Keiko can commit, push, and open a draft pull request within that authority. Merge requires separate approval. .env and private keys stay protected from the agent’s direct file access.",
+    "Keiko can act without asking within the task’s validated authority, including any network access that authority allows. For an accepted coding task, Keiko can commit, push, and open a draft pull request within that authority. Merge requires separate approval. .env and private keys stay protected from Keiko’s direct file access.",
   "codingWorkbench.task.eyebrow": "Task",
   "codingWorkbench.task.title": "Describe the bounded coding task",
   "codingWorkbench.task.instructions": "Task instructions",
@@ -734,27 +737,28 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.source.label": "Model source",
   "codingWorkbench.composer.source.menu": "Choose model source",
   "codingWorkbench.composer.effort.label": "Reasoning effort",
-  "codingWorkbench.composer.effort.menu": "Choose reasoning effort",
   "codingWorkbench.composer.effort.minimal": "Minimal",
   "codingWorkbench.composer.effort.low": "Low",
   "codingWorkbench.composer.effort.medium": "Medium",
   "codingWorkbench.composer.effort.high": "High",
   "codingWorkbench.composer.effort.xhigh": "Extra high",
   "codingWorkbench.composer.authority.label": "Run authority",
-  "codingWorkbench.composer.authority.menu": "Choose authority",
   "codingWorkbench.composer.authority.ceiling":
     "{requested} is above this installation's authority limit, so runs start with {ceiling}.",
   "codingWorkbench.composer.authority.error.hydrate":
     "Run authority could not be loaded. Ask for approval remains selected.",
   "codingWorkbench.composer.authority.error.persist":
     "Run authority could not be saved. The previous authority remains active.",
-  "codingWorkbench.composer.agent.label": "Agent",
+  "codingWorkbench.composer.place.fromBranch": "from {branch}",
+  "codingWorkbench.composer.place.show": "Show project, location and branch",
+  "codingWorkbench.composer.place.hide": "Hide project, location and branch",
+  "codingWorkbench.composer.agent.label": "What Keiko does",
   "codingWorkbench.composer.agent.build": "Build",
   "codingWorkbench.composer.agent.plan": "Plan",
   "codingWorkbench.composer.agent.build.description":
-    "The agent changes files and runs commands within the selected mode.",
+    "Keiko changes files and runs commands within the selected mode.",
   "codingWorkbench.composer.agent.plan.description":
-    "The agent is instructed to analyze the project and propose a plan. The selected permissions still apply.",
+    "Keiko is instructed to analyze the project and propose a plan. The selected permissions still apply.",
   "codingWorkbench.composer.agent.custom.description":
     "A primary agent this repository defines; it works within the selected mode.",
   "codingWorkbench.composer.enterIgnored":
@@ -794,6 +798,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This run keeps the authority of the workspace it started in, which is no longer the active one. The information panel and run status keep describing that run; switch back through the header workspace selector to review or edit its files.",
   "codingWorkbench.composer.blocked.busy": "Keiko is already processing a runtime action.",
   "codingWorkbench.composer.blocked.emptyStart": "Describe what Keiko should do first.",
+  "codingWorkbench.composer.blocked.undoOpen":
+    "An undo or restore is not finished. Finish it, or close its notice.",
   "codingWorkbench.composer.blocked.emptyFollowUp": "Write a follow-up first.",
   "codingWorkbench.composer.blocked.commandsLoading":
     "Keiko is still loading this task's commands. Send again in a moment.",
@@ -946,7 +952,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.noBranchMatches": "No matching branches.",
   "codingWorkbench.repository.noBranch": "No branch",
   "codingWorkbench.repository.loading": "Loading repositories…",
-  "codingWorkbench.repository.wait": "One moment…",
   "codingWorkbench.repository.none": "Select a repository",
   "codingWorkbench.repository.noProject": "No project chosen yet: choose a folder.",
   "codingWorkbench.repository.chooseFolder": "Choose folder",
@@ -1591,9 +1596,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.reason.authority-denied":
     "Current authority does not permit this commit.",
   "codingWorkbench.commitResult.reason.verification-unconfirmed":
-    "Keiko could not confirm that all verification processes stopped after the restart. This checkout stays locked until Keiko can confirm they have finished. Retry the commit to check again.",
+    "Keiko could not confirm that all processes of an earlier check have ended. The commit waits until it can. Try it again. If that does not help, restart the computer.",
+  "codingWorkbench.commitResult.reason.verification-unreadable":
+    "An earlier check was interrupted, and this computer does not tell Keiko whether it has ended, because the list of running programs is not available. Try the commit again. If that does not help, choose Restart on the computer, not Shut down.",
   "codingWorkbench.commitResult.reason.verification-running":
-    "A verification process from before the restart is still running in this checkout. Wait for it to finish, then retry the commit.",
+    "An earlier check is still running in this folder. Wait for it to finish, then try the commit again.",
   "codingWorkbench.commitResult.reason.checkout-busy":
     "Another Coding run or Git operation is using this checkout. Wait until it is finished, then try the same commit again.",
   "codingWorkbench.commitResult.reason.verification-missing":
@@ -1708,7 +1715,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.changes.scope": "Scope: {scope}",
   "codingWorkbench.approval.changes.scopeWorkspace": "Scope: entire workspace (.)",
   "codingWorkbench.approval.changes.countsUnavailable":
-    "Line counts are unavailable because a file is too large to count.",
+    "Exact line counts are not available for this change.",
   "codingWorkbench.approval.changes.loading": "Loading the changed files…",
   "codingWorkbench.approval.changes.unavailable":
     "Changed files unavailable. If this browser is not connected, choose Connect browser to see them before deciding.",
@@ -2656,10 +2663,17 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Restore the changes, or stop the run to keep the undo. Until then no new task starts in this run.",
   "codingWorkbench.revert.staged.settled":
     "You can restore the changes until your next request, for at most 30 minutes after the run.",
+  "codingWorkbench.revert.sessionOnly":
+    "Once you close Keiko, you can no longer undo or restore these changes here. This also applies if you restore a backup of .keiko.",
   "codingWorkbench.revert.staged.restoreUnavailable":
     "Undo is staged. Keiko could not verify the file state needed to restore the changes.",
   "codingWorkbench.revert.staged.keepUndo": "Stop the run to keep the undo.",
   "codingWorkbench.revert.unavailable.windows": "Undo isn't available on Windows.",
+  "codingWorkbench.revert.unavailable.title": "You can’t undo these changes",
+  "codingWorkbench.revert.unavailable.state-path-too-long":
+    "The path of Keiko’s data folder is too long to save the previous file versions.",
+  "codingWorkbench.revert.unavailable.turn-not-recorded":
+    "Keiko couldn’t record the changes for this request.",
   "codingWorkbench.revert.undo": "Undo last request",
   "codingWorkbench.revert.undo.short": "Undo",
   "codingWorkbench.revert.undo.confirm":
@@ -2682,6 +2696,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The files get back the content Keiko wrote. If you edited one of them since the undo, nothing is overwritten and everything stays as it is.",
   "codingWorkbench.revert.restore.confirmAction": "Restore now",
   "codingWorkbench.revert.cancel": "Cancel",
+  "codingWorkbench.revert.refused.checkout-busy":
+    "Another Git step is running in this folder right now, for example your commit or push. Nothing was changed. Try again in a moment.",
   "codingWorkbench.revert.refused.files-changed":
     "Keiko changed no file, because it can't be sure that none of them has changed since, for example by you, a command or another run. Review the changes and adjust by hand what you need.",
   "codingWorkbench.revert.refused.index-changed":
@@ -2696,13 +2712,40 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.unsettled.sendRefused": "Sending is blocked until this undo is settled.",
   "codingWorkbench.revert.unsettled":
     "The undo is not finished: the files show neither the state before nor after your last request, so Keiko holds new messages back. Restore one of the two states and send again, or stop the run to continue.",
+  "codingWorkbench.revert.interrupted.undo.title": "Undo not finished",
+  "codingWorkbench.revert.interrupted.restore.title": "Restore not finished",
+  "codingWorkbench.revert.interrupted.undo.text":
+    "This undo stopped halfway. Files with the state before your last request: {written} of {total}.",
+  "codingWorkbench.revert.interrupted.restore.text":
+    "Restoring the changes stopped halfway. Files that have them again: {written} of {total}.",
+  "codingWorkbench.revert.interrupted.unclear":
+    "Files in neither state: {count}. They may be half written or changed since. Keiko leaves them as they are; check them in Git or in the Editor.",
+  "codingWorkbench.revert.interrupted.byHand":
+    "Files Keiko can't write itself: {count}. Bring them back with Git or in the Editor.",
+  "codingWorkbench.revert.interrupted.close": "Close and don't show again",
+  "codingWorkbench.revert.interrupted.undo.staged":
+    "What the request staged in Git may still be staged. Check it in the Git window.",
+  "codingWorkbench.revert.interrupted.restore.staged":
+    "What the request had staged in Git may no longer be staged. Check it in the Git window.",
+  "codingWorkbench.revert.interrupted.undo.filesDone.title": "Undo done, check Git",
+  "codingWorkbench.revert.interrupted.restore.filesDone.title": "Restore done, check Git",
+  "codingWorkbench.revert.interrupted.undo.filesDone.text":
+    "All files have the state before your last request.",
+  "codingWorkbench.revert.interrupted.restore.filesDone.text": "All files have the changes again.",
+  "codingWorkbench.revert.interrupted.undo.finish": "Finish undo",
+  "codingWorkbench.revert.interrupted.restore.finish": "Finish restoring",
+  "codingWorkbench.revert.interrupted.files": "Show files",
+  "codingWorkbench.revert.interrupted.files.outstanding": "Still to write: {count}",
+  "codingWorkbench.revert.interrupted.files.byHand": "Bring back yourself: {count}",
+  "codingWorkbench.revert.interrupted.files.unclear": "Check yourself: {count}",
+  "codingWorkbench.revert.interrupted.files.written": "Already written: {count}",
   "codingWorkbench.revert.index.restored": "What it staged is unstaged again, as before.",
   "codingWorkbench.revert.index.partial":
     "Some staged changes were left in place: they may be yours or Keiko's, and Keiko could not tell which. Check the Git window before you commit.",
   "codingWorkbench.revert.index.changed-after-turn":
     "The staged changes were left as they are because the staging changed after the request. Check the Git window before you commit: files may still be staged.",
   "codingWorkbench.revert.index.head-moved":
-    "The staged changes were left as they are because the request made a commit. Check the Git window before you push.",
+    "The staged changes were left as they are because a commit was made since. Check the Git window before you push.",
   "codingWorkbench.revert.index.index-flags-changed":
     "Git settings of a file (for example skip-worktree) changed after the request, so Keiko left its staging as it is. Check the Git window before you commit.",
   "codingWorkbench.revert.index.unavailable":

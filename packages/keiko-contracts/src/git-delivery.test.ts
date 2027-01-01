@@ -336,6 +336,17 @@ describe("git-delivery approval / policy-decision / evidence / execution-result 
       expect(isGitDeliveryExecutionResult({ ...base, completionNote: unknown })).toBe(false);
   });
 
+  it("isGitDeliveryExecutionResult accepts only a count of rename sources", () => {
+    const base = {
+      schemaVersion: GIT_DELIVERY_SCHEMA_VERSION,
+      outcome: "succeeded",
+      durationMs: 5,
+    };
+    expect(isGitDeliveryExecutionResult({ ...base, renameSourceCount: 2 })).toBe(true);
+    for (const wrong of [-1, 1.5, "2", null, ["old.txt"]])
+      expect(isGitDeliveryExecutionResult({ ...base, renameSourceCount: wrong })).toBe(false);
+  });
+
   it("isGitDeliveryExecutionResult validates outcome, errorCode, and partialDetail", () => {
     expect(
       isGitDeliveryExecutionResult({

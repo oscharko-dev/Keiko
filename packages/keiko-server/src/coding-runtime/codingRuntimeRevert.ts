@@ -5,7 +5,10 @@ import type {
 import {
   CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES,
   isCodingWorkbenchTurnFilePath,
+  type CodingWorkbenchRuntimeGitOutcome,
+  type CodingWorkbenchRuntimeInterruptedRevert,
   type CodingWorkbenchRuntimeRevertIndexOutcome,
+  type CodingWorkbenchRuntimeRevertState,
   type CodingWorkbenchRuntimeRevertUnavailable,
   type CodingWorkbenchRuntimeTurnFile,
   type CodingWorkbenchRuntimeUnattributedFiles,
@@ -26,6 +29,7 @@ import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
  */
 export const CODING_RUNTIME_REVERT_REFUSALS = [
   "already-staged",
+  "checkout-busy",
   "index-changed",
   "interrupt-failed",
   "not-admitted",
@@ -67,6 +71,14 @@ export interface CodingRuntimeRevertCounts {
   readonly deletions: number;
 }
 
+/**
+ * `no-record-possible`: the run's folder is too deep for any record of the runtime, and no edit of
+ * the turn proves a change. Whether a command or a subagent changed files is Git's word, so the
+ * window is told only once Git said so (`publicRevertState`).
+ */
+export type CodingRuntimeUndoUnavailable =
+  CodingWorkbenchRuntimeRevertUnavailable | "no-record-possible";
+
 export interface CodingRuntimeRevertState extends CodingRuntimeRevertCounts {
   readonly staged: boolean;
   /** A staged Undo whose file witness cannot support Restore. */
@@ -83,8 +95,27 @@ export interface CodingRuntimeRevertState extends CodingRuntimeRevertCounts {
   readonly indexIncomplete?: boolean | undefined;
   /** An Undo or Restore the files could not settle holds the next turn back; absent otherwise. */
   readonly unsettled?: boolean | undefined;
+  /** What a crash left of this run's last Undo or Restore; absent when none was cut off. */
+  readonly interrupted?: CodingWorkbenchRuntimeInterruptedRevert | undefined;
   /** The newest turn changed files and the run offers no Undo for them; absent otherwise. */
-  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
+  readonly unavailable?: CodingRuntimeUndoUnavailable | undefined;
+}
+
+/** The state as the window gets it. */
+export function publicRevertState(
+  state: CodingRuntimeRevertState | undefined,
+  git: CodingWorkbenchRuntimeGitOutcome | undefined,
+): CodingWorkbenchRuntimeRevertState | undefined {
+  if (state === undefined) return undefined;
+  const { unavailable, ...counts } = state;
+  if (unavailable === undefined) return counts;
+  if (unavailable !== "no-record-possible") return { ...counts, unavailable };
+  return turnChangedFiles(git) ? { ...counts, unavailable: "state-path-too-long" } : counts;
+}
+
+function turnChangedFiles(git: CodingWorkbenchRuntimeGitOutcome | undefined): boolean {
+  if (git?.state === "uncounted") return git.commit !== undefined;
+  return git?.state === "read" && git.changed;
 }
 
 /** The files of a turn as the browser lists them: bounded, and none whose path hides something. */
@@ -125,6 +156,7 @@ type RevertFailureCode = Extract<
  */
 const REVERT_REFUSAL_FAILURE_CODES = {
   "already-staged": "invalid-intent",
+  "checkout-busy": "invalid-intent",
   "interrupt-failed": "runtime-failed",
   "not-admitted": "authority-resolution-failed",
   "nothing-staged": "invalid-intent",
@@ -149,6 +181,7 @@ export function revertRefusalFailureCode(reason: CodingRuntimeRevertRefusal): Re
 /** What the person is told for each refusal answered with `invalid-intent`; `null` for the rest. */
 const REVERT_REFUSAL_REASONS = {
   "already-staged": "nothing-left",
+  "checkout-busy": "checkout-busy",
   "interrupt-failed": null,
   "not-admitted": null,
   "nothing-staged": "nothing-left",
@@ -177,6 +210,6 @@ export function revertRefusalReason(
 export function codingUndoUnavailable(
   platform: NodeJS.Platform,
   profile: OpenCodeToolProfile,
-): CodingWorkbenchRuntimeRevertUnavailable | undefined {
+): "windows" | undefined {
   return platform === "win32" && profile === "direct" ? "windows" : undefined;
 }

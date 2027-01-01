@@ -82,7 +82,7 @@ import {
   type EditorDirtyByPane,
 } from "./editorDirtyState";
 import { EditorEmptyState } from "./EditorEmptyState";
-import { deleteEditorHotExitSnapshot } from "./editorHotExitStore";
+import { discardEditorHotExitSnapshot } from "./editorHotExitSchedule";
 import {
   sameEditorOutlineSnapshot,
   type EditorOutlineRevealRequest,
@@ -985,7 +985,7 @@ export function EditorWidget({
       // widget's own clean-delete effect cannot be relied on here: applying the close unmounts that
       // widget in the same React commit as the dirty flag is cleared, so the effect never runs.
       // Deletion is scoped to the still-current workspace root (apply() may switch roots afterward).
-      void deleteEditorHotExitSnapshot(workspaceRoot, path);
+      void discardEditorHotExitSnapshot(workspaceRoot, path);
     }
     pendingClose.apply();
     setPendingClose(null);
@@ -1143,7 +1143,7 @@ export function EditorWidget({
   const dropHotExitSnapshotForMutatedPath = useCallback(
     (path: string): void => {
       if (dirtyFilesUnderPath(dirtyByPane, path).length > 0) return;
-      void deleteEditorHotExitSnapshot(workspaceRoot, path);
+      void discardEditorHotExitSnapshot(workspaceRoot, path);
     },
     [dirtyByPane, workspaceRoot],
   );

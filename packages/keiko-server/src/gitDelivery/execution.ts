@@ -61,6 +61,7 @@ import { invalidateGitSummaryCache } from "../gitRepositoryReads.js";
 import { withWorkbenchCheckoutClaim } from "../workbench-checkout.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { logGitCommitRefused } from "./commitRefusalLog.js";
+import { logAbandonedGitLocksReleased } from "./abandonedGitLocks.js";
 import { logGitIndexCleanupIncomplete } from "./indexCleanupLog.js";
 import { logWorkspaceLifecycleFailure } from "../task-workspace/activity-log.js";
 import { asRepositoryUnreachable, TaskWorkspaceError } from "../task-workspace/errors.js";
@@ -196,6 +197,14 @@ export function commitSigningReadFailureOf(
     : undefined;
 }
 
+function renameSourceCountOf(outcome: GitMutationLifecycleResult["outcome"]): {
+  readonly renameSourceCount?: number;
+} {
+  const count =
+    "executionResult" in outcome ? outcome.executionResult.renameSourceCount : undefined;
+  return count === undefined ? {} : { renameSourceCount: count };
+}
+
 const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -235,6 +244,8 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
     preflightFindingCount: { type: "integer", dataClass: "count", required: true },
     preflightBlockingCount: { type: "integer", dataClass: "count", required: true },
     requiredApproverCount: { type: "integer", dataClass: "count", required: true },
+    // Staged renames an unstage took back, each with its old name.
+    renameSourceCount: { type: "integer", dataClass: "count", required: false },
     // A branch that starts at a commit or detached HEAD rather than at a local branch (#4615).
     startPointKind: {
       type: "string",
@@ -1110,6 +1121,26 @@ async function signatureRequirementOfVerifiedBranch(
   return signatureAnswerAt(workspace, branchName, aliases, seams, correlationId);
 }
 
+function gitLockLogPorts(
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+): Pick<
+  Parameters<typeof createNodeGitMutationAdapter>[0],
+  "onAbandonedLocksReleased" | "onCleanupIncomplete"
+> {
+  const log = seams.activityLog ?? processServerLogSink();
+  return {
+    onAbandonedLocksReleased: (lockCount): void => {
+      logAbandonedGitLocksReleased(log, { caller: "git-mutation", lockCount }, correlationId);
+    },
+    // A transaction whose cleanup left a quarantine, private index or lock behind: the settled
+    // result stands, and this line makes the leftover visible (counts and flags only).
+    onCleanupIncomplete: (report): void => {
+      logGitIndexCleanupIncomplete(log, report, correlationId);
+    },
+  };
+}
+
 function adapterFor(
   workspace: WorkspaceInfo,
   seams: GitDeliveryExecutionSeams,
@@ -1151,15 +1182,7 @@ function adapterFor(
         correlationId,
       );
     },
-    // A transaction whose cleanup left a quarantine, private index or lock behind: the settled
-    // result stands, and this line makes the leftover visible (counts and flags only).
-    onCleanupIncomplete: (report): void => {
-      logGitIndexCleanupIncomplete(
-        seams.activityLog ?? processServerLogSink(),
-        report,
-        correlationId,
-      );
-    },
+    ...gitLockLogPorts(seams, correlationId),
     // A refused or failed interactive commit: one closed cause per refusal (body-free).
     onCommitRefused: (report): void => {
       logGitCommitRefused(seams.activityLog ?? processServerLogSink(), report, correlationId);
@@ -1648,9 +1671,10 @@ function reserveMutation(
   command: GitMutationCommand,
   deps: GitDeliveryMutationDeps,
 ): GitDeliveryMutationDeps["reserveCodingCheckoutMutation"] {
-  return command.kind === "commit" || gitCommandMovesCheckoutHead(command)
-    ? deps.reserveCodingCheckoutMutation
-    : undefined;
+  const reserve = deps.reserveCodingCheckoutMutation;
+  if (gitCommandMovesCheckoutHead(command)) return reserve;
+  if (command.kind !== "commit" || reserve === undefined) return undefined;
+  return (root) => reserve(root, { leavesFiles: true });
 }
 
 type RedeemGitDeliveryApproval = () => GitDeliveryApprovalRequirement | undefined;
@@ -1977,6 +2001,7 @@ export function logGitDeliveryMutation(
         requiredApproverCount:
           outcome.status === "approval-required" ? outcome.requiredApprovers.length : 0,
         ...branchStartPointOf(envelope),
+        ...renameSourceCountOf(outcome),
         ...(blockReason === undefined ? {} : { blockReason }),
         ...(executionErrorCode === undefined ? {} : { executionErrorCode }),
         ...(signing === undefined ? {} : { signing }),

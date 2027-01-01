@@ -87,6 +87,14 @@ function readChangesDraftOwner(
   return entry.holds.size > 0 && remote.revision > 0 && previousText === remote.text;
 }
 
+/**
+ * An unchanged revision is this window's own last save. While a send holds the text, the base keeps
+ * the sent words although the server has already taken them out of the draft.
+ */
+function changedElsewhere({ base }: DraftEntry, remote: ChatDraft): boolean {
+  return remote.revision !== base?.revision && remote.text !== base?.text;
+}
+
 /** A saved draft that is not shown yet keeps the entry open until it has joined the text. */
 function settledPhase(entry: DraftEntry): DraftPhase {
   return dirty(entry) || entry.behind !== undefined ? "unsaved" : "saved";
@@ -188,7 +196,7 @@ export class ChatDraftActions {
     const unseen =
       !entry.conflict && (entry.base === undefined || entry.behind === entry.base.text);
     if (!unseen) {
-      if (remote.text !== entry.base?.text) entry.conflict = true;
+      entry.conflict ||= changedElsewhere(entry, remote);
       return;
     }
     // Two commit messages each have their own subject. Joining them would silently turn one
@@ -290,12 +298,39 @@ export class ChatDraftActions {
     entry.phase = "saving";
     this.state.changed();
     try {
-      await this.writeComposer(chatId, entry, entry.base.revision);
+      await this.writeOverSameText(chatId, entry, entry.base.revision);
     } catch (error) {
       if (entry.disposed) return;
       reportDraftFailure(this.state.surface, entry, error, "save");
     } finally {
       this.settled(chatId, entry);
+    }
+  }
+
+  /**
+   * A refused revision says that the saved draft changed, not that it differs. After a failed turn
+   * the server gives the question back under a new revision, and this window puts the same question
+   * back into the composer: there is nothing to choose between. The saved text is therefore read
+   * once, and what the composer holds now is written over it, so that this window owns the draft
+   * again.
+   */
+  private async writeOverSameText(
+    chatId: string,
+    entry: DraftEntry,
+    revision: number,
+  ): Promise<void> {
+    const refused = durableText(entry);
+    try {
+      await this.writeComposer(chatId, entry, revision);
+    } catch (error) {
+      // A send whose outcome is still open may take exactly this text back, so the same words saved
+      // by another window stay a choice until then.
+      const settled = (): boolean => !entry.disposed && entry.holds.size === 0;
+      if (!settled() || failurePhase(error, "save") !== "conflict") throw error;
+      const saved = await this.transport.read(chatId);
+      if (!settled() || saved.text !== refused) throw error;
+      entry.base = saved;
+      await this.writeComposer(chatId, entry, saved.revision);
     }
   }
 

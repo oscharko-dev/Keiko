@@ -1591,6 +1591,13 @@ function diffPathArgs(path: string | undefined, exact: boolean): readonly string
   return args;
 }
 
+// Between two files Git notes a file in conflict as `* Unmerged path …`. That is no part of a diff,
+// and a reader took it for a broken line of the file above. A diff's own lines never start with `*`.
+function withoutUnmergedNotes(result: GitProcessResult): GitProcessResult {
+  if (!result.stdout.includes("* Unmerged path ")) return result;
+  return { ...result, stdout: result.stdout.replace(/^\* Unmerged path .*\n?/gmu, "") };
+}
+
 async function runDiff(
   repo: RepositoryContext,
   options: NormalizedGitRouteOptions,
@@ -1608,14 +1615,19 @@ async function runDiff(
     "--no-ext-diff",
     "--no-textconv",
     "--no-color",
-    ...(staged ? ["--cached"] : []),
+    // A file in conflict has no staged version. Without a side to compare with, Git answers with its
+    // three-column form, which no reader here shows; against "ours" the conflict is an ordinary
+    // change that names both sides. A file without a conflict is compared as before.
+    staged ? "--cached" : "--ours",
     ...diffPathArgs(relativePath, bounds.exactPath === true),
   ];
   const result = byteCapCutAsBoundedDiff(
-    await options.runner(args, {
-      ...gitProcessOptions(repo, options, maxBytes),
-      expectedTruncation: true,
-    }),
+    withoutUnmergedNotes(
+      await options.runner(args, {
+        ...gitProcessOptions(repo, options, maxBytes),
+        expectedTruncation: true,
+      }),
+    ),
   );
   if (
     staged ||

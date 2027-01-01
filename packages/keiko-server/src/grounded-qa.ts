@@ -3242,6 +3242,7 @@ function admitGroundedUser(
   const admission = deps.store.admitChatTurn(commitTurnId, newUserMessage, {
     identityContent: frozenGroundedTurnIdentity(prepared),
     draftSubmission: prepared.input.draftSubmission,
+    correlationId: prepared.correlationId,
   });
   if (admission.kind === "admitted") {
     prepared.onAdmitted?.(admission.userMessage);

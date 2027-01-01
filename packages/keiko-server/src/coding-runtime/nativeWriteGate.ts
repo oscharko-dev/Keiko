@@ -235,7 +235,8 @@ function proposedToolPaths(
   return hasPeerTargets(run, [...requested]) ? undefined : combined;
 }
 
-export type NativeWriteAdmission = "admitted" | "workspace-busy" | "authority-refused";
+export type NativeWriteAdmission =
+  "admitted" | "workspace-busy" | "check-unconfirmed" | "authority-refused";
 
 /** Reserve the write before preparing its receipt. A refused preparation releases its claim. */
 export function reserveNativeToolWrite(

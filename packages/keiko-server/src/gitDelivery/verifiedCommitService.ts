@@ -88,6 +88,7 @@ import {
   type VerificationCheckScope,
 } from "./openFailedChecks.js";
 import type {
+  VerificationReserveRefusal,
   VerificationTicketOutcome,
   VerificationAttemptLease,
   VerifiedCommitFacts,
@@ -106,6 +107,7 @@ const VERIFIED_COMMIT_RESULT_REASONS = [
   "checkout-busy",
   "verification-running",
   "verification-unconfirmed",
+  "verification-unreadable",
   "verification-missing",
   "candidate-not-staged",
   "buffers-dirty",
@@ -861,7 +863,10 @@ class VerifiedCommitController implements VerifiedCommitService {
     return readVerifiedCommitFacts(context, this.options.execution ?? {});
   }
 
-  public reserveVerification(root: string, origin?: "native"): VerificationAttemptLease | "busy" {
+  public reserveVerification(
+    root: string,
+    origin?: "native",
+  ): VerificationAttemptLease | VerificationReserveRefusal {
     const key = gateKey(root);
     const release = this.openFailures.admitCheck(key);
     if (release === undefined) return "busy";
@@ -870,7 +875,7 @@ class VerifiedCommitController implements VerifiedCommitService {
       // Hand off synchronously under the shared writer gate. A later tree receipt can
       // retire the durable reservation even if the original run has already been disposed.
       if (retire !== undefined) release();
-      if (retire === "busy") return "busy";
+      if (typeof retire === "string") return retire;
       return {
         begin: () => this.issueTicket(root),
         release: retire ?? release,
@@ -881,7 +886,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     }
   }
 
-  private reserveNativeCheck(key: string): (() => void) | "busy" | undefined {
+  private reserveNativeCheck(key: string): (() => void) | VerificationReserveRefusal | undefined {
     const ledger = this.options.snapshots.nativeVerification;
     if (ledger === undefined) return undefined;
     const owner = this.options.context()?.runId;
@@ -901,7 +906,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     const run = this.options.context();
     if (run === undefined) return { kind: "unavailable" };
     const check = this.reserveVerification(run.workspace.root);
-    if (check === "busy") return { kind: "busy" };
+    if (typeof check === "string") return { kind: "busy" };
     try {
       const outcome = await check.begin();
       if (outcome.kind === "ticket") this.checkReleases.set(outcome.ticket, check.release);

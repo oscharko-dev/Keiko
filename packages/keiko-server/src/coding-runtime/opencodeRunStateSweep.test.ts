@@ -15,7 +15,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import { plantDirectoryRedirect } from "../../../../tests/support/symlink-fixture.js";
 import { openCodeDataDirectory, openCodeUndoRecordFits } from "./opencodeLaunchProfile.js";
-import { openCodeRunStateName, sweepOrphanedOpenCodeRunState } from "./opencodeRunStateSweep.js";
+import {
+  openCodeRunStateName,
+  recordRunStateBaseFailure,
+  sweepOrphanedOpenCodeRunState,
+} from "./opencodeRunStateSweep.js";
 
 const roots: string[] = [];
 
@@ -47,6 +51,32 @@ function records(): {
 // Audit finding 8: a crash, or a disposal that failed, left a run's OpenCode database and
 // configuration under the owned state directory for good.
 describe("orphaned OpenCode run state sweep", () => {
+  it("reports a refused launch base without the private location", () => {
+    const diagnostics = records();
+    const runId = "run-340282366920938463463374607431768211455";
+    recordRunStateBaseFailure(diagnostics.sink, new Error("PRIVATE_LOCATION"), {
+      stage: "launch",
+      reason: "names-taken",
+      correlationId: runId,
+    });
+    expect(diagnostics.seen[0]).toMatchObject({
+      operation: "coding-runtime.run-state",
+      correlationId: runId,
+      code: "stage=launch:reason=run-state-base-names-taken",
+    });
+    expect(JSON.stringify(diagnostics.seen)).not.toContain("PRIVATE_LOCATION");
+  });
+
+  it("still sanitizes a launch id shorter than eight characters", () => {
+    const diagnostics = records();
+    recordRunStateBaseFailure(diagnostics.sink, new Error("refused"), {
+      stage: "launch",
+      reason: "access-unproven",
+      correlationId: "run-1",
+    });
+    expect(diagnostics.seen[0]?.correlationId).toBe("invalid-correlation-id");
+  });
+
   it("removes the state of runs that are neither live nor recoverable and keeps the rest", () => {
     const base = join(scratch(), "coding-runtime", "opencode");
     const orphan = runDirectory(base, "run-100");

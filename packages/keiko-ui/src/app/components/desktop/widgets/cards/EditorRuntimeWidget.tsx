@@ -261,10 +261,12 @@ import type { DebugSessionState, EditorDebugSessionHostProps } from "./EditorDeb
 import type { EditorFileHistoryPanelProps } from "./EditorFileHistoryPanel";
 import { EditorGitHunkPeek } from "./EditorGitHunkPeek";
 import {
-  deleteEditorHotExitSnapshot,
-  readEditorHotExitSnapshot,
-  writeEditorHotExitSnapshot,
-} from "./editorHotExitStore";
+  discardEditorHotExitSnapshot,
+  provideEditorHotExitDigest,
+  recoverEditorHotExitSnapshot,
+  scheduleEditorHotExitSnapshot,
+  type EditorHotExitDraft,
+} from "./editorHotExitSchedule";
 import {
   buildEditorOutlineTree,
   findContainingOutlinePath,
@@ -447,7 +449,6 @@ function monacoDocumentUri(
 // Per-window session-cache cap (Issue 2.8). Open tabs + recently-visited files stay cached for instant
 // switching; the LRU evicts older clean/closed entries beyond this, never a saving/dirty/active one.
 const SESSION_CACHE_CAPACITY = 16;
-const HOT_EXIT_WRITE_DEBOUNCE_MS = 400;
 const CONTENT_HASH_DEBOUNCE_MS = 150;
 const FORMAT_ON_SAVE_DEADLINE_MS = 5_000;
 /**
@@ -718,19 +719,24 @@ function inferEditorLanguage(path: string): EditorLanguageId {
   return isSupportedEditorLanguage(language) ? language : "plaintext";
 }
 
-function dropHotExitPersistenceFailure(operation: Promise<unknown>): void {
-  void operation.catch(() => {
-    // Hot-exit persistence is best-effort recovery storage; a vault outage must not surface as an
-    // unhandled editor error or block normal file editing.
-  });
-}
-
-async function deleteHotExitSnapshotBestEffort(root: string, file: string): Promise<void> {
-  try {
-    await deleteEditorHotExitSnapshot(root, file);
-  } catch {
-    // Keep file save semantics independent from best-effort recovery cleanup.
-  }
+function hotExitSnapshotOf(buffer: {
+  readonly root: string;
+  readonly file: string;
+  readonly content: string;
+  readonly version: EditorDocumentVersion | null;
+  readonly paneId: string | undefined;
+  readonly windowId: string | undefined;
+}): EditorHotExitDraft["snapshot"] {
+  return {
+    schemaVersion: EDITOR_HOT_EXIT_SCHEMA_VERSION,
+    workspaceRoot: buffer.root,
+    relativePath: buffer.file,
+    content: buffer.content,
+    baseVersion: buffer.version,
+    savedContentHash: buffer.version?.contentHash ?? null,
+    paneId: buffer.paneId ?? "pane-1",
+    windowId: buffer.windowId ?? "editor",
+  };
 }
 
 async function sha256HexBytes(bytes: Uint8Array, fallbackText: string): Promise<string> {
@@ -2416,54 +2422,18 @@ function EditorRuntimeWidget({
     if (!dirty) {
       if (lastHotExitSnapshotKeyRef.current === snapshotKey) {
         lastHotExitSnapshotKeyRef.current = null;
-        dropHotExitPersistenceFailure(deleteEditorHotExitSnapshot(root, file));
+        void discardEditorHotExitSnapshot(root, file);
       }
       return;
     }
-    // KEIKO-0819: readyContentDigest is null until the debounced hash/size effect above has settled
-    // for this exact content, exactly as activeContentHash === null used to gate this write alone —
-    // the size check below is byte-exact for the CURRENT content whenever it runs, never stale or
-    // estimated, since content.length is never used here (see freshContentDigest).
-    if (readyContentDigest === null) return;
-    if (maxBytes !== null && readyContentDigest.sizeBytes > maxBytes) return;
-    // KEIKO-0819: readyContentDigest.hash is byte-exact for the current content and non-null by
-    // the guard above; activeContentHash is a wider `string | null` derived through activeDigestHash
-    // and does not narrow across the guard, so read the hash off the settled digest object directly.
-    const readyContentHash = readyContentDigest.hash;
-    const flushHotExitSnapshot = (): void => {
-      const snapshot: EditorHotExitSnapshotV1 = {
-        schemaVersion: EDITOR_HOT_EXIT_SCHEMA_VERSION,
-        workspaceRoot: root,
-        relativePath: file,
-        content,
-        baseVersion: version,
-        contentHash: readyContentHash,
-        savedContentHash: version?.contentHash ?? null,
-        updatedAt: Date.now(),
-        paneId: paneId ?? "pane-1",
-        windowId: windowId ?? "editor",
-      };
-      lastHotExitSnapshotKeyRef.current = snapshotKey;
-      dropHotExitPersistenceFailure(writeEditorHotExitSnapshot(snapshot));
-    };
-    const timer = window.setTimeout(flushHotExitSnapshot, HOT_EXIT_WRITE_DEBOUNCE_MS);
-    // KEIKO-0337: a graceful tab close/refresh fires `pagehide`, not the debounce timer above, so
-    // the last <400ms of edits would otherwise never reach the hot-exit store. Clear the pending
-    // timer and flush synchronously — fire-and-forget, since `writeEditorHotExitSnapshot` is
-    // IndexedDB + async-hash based and pagehide handlers cannot await. `pagehide`, not
-    // `beforeunload`, is the correct modern event: it never blocks navigation or triggers a
-    // confirm-close prompt.
-    const handlePageHide = (): void => {
-      window.clearTimeout(timer);
-      flushHotExitSnapshot();
-    };
-    window.addEventListener("pagehide", handlePageHide);
-    return (): void => {
-      window.clearTimeout(timer);
-      window.removeEventListener("pagehide", handlePageHide);
-    };
+    // Handed over at once: the wait for a pause in typing, the byte limit and the end of the page
+    // belong to the schedule, which outlives this component and the file it shows.
+    lastHotExitSnapshotKeyRef.current = snapshotKey;
+    scheduleEditorHotExitSnapshot({
+      snapshot: hotExitSnapshotOf({ root, file, content, version, paneId, windowId }),
+      maxBytes,
+    });
   }, [
-    activeContentHash,
     content,
     dirty,
     file,
@@ -2471,11 +2441,14 @@ function EditorRuntimeWidget({
     hasTarget,
     maxBytes,
     paneId,
-    readyContentDigest,
     root,
     version,
     windowId,
   ]);
+  useEffect(() => {
+    if (root === undefined || file === undefined || readyContentDigest === null) return;
+    provideEditorHotExitDigest(root, file, content, readyContentDigest);
+  }, [content, file, readyContentDigest, root]);
   useEffect(() => {
     if (
       !hasTarget ||
@@ -2687,7 +2660,7 @@ function EditorRuntimeWidget({
       try {
         const response = await fetchFilesContent(root, file, requestCorrelationId);
         if (!isCurrent()) return;
-        const snapshot = await readEditorHotExitSnapshot(root, file);
+        const snapshot = await recoverEditorHotExitSnapshot(root, file);
         if (!isCurrent()) return;
         if (options.preserveDirty === true && dirtyRef.current) {
           reconcilePreservedDirtyBuffer(response, file);
@@ -2785,7 +2758,7 @@ function EditorRuntimeWidget({
     // recovery. Serialized store mutations keep this delete ordered ahead of the reload's snapshot read.
     if (root !== undefined && file !== undefined) {
       confirmBufferClean(root, file);
-      dropHotExitPersistenceFailure(deleteEditorHotExitSnapshot(root, file));
+      void discardEditorHotExitSnapshot(root, file);
     }
     reload();
   }, [confirmBufferClean, reload, root, file]);
@@ -2929,8 +2902,10 @@ function EditorRuntimeWidget({
           ? {}
           : { localHistoryProtection: response.localHistoryProtection }),
       });
-      if (cachedContent === textToSave) confirmBufferClean(targetRoot, targetFile);
-      await deleteHotExitSnapshotBestEffort(targetRoot, targetFile);
+      // Text typed after this save began is still unsaved, so its recovery copy stays.
+      if (cachedContent !== textToSave) return;
+      confirmBufferClean(targetRoot, targetFile);
+      await discardEditorHotExitSnapshot(targetRoot, targetFile);
     },
     [confirmBufferClean],
   );
@@ -2953,12 +2928,13 @@ function EditorRuntimeWidget({
           model === null ? model : editorFileModelReducer(model, { type: "saved" }),
         );
         setSaveStatus((status) => saveStatusReducer(status, { type: "succeeded" }));
+        await discardEditorHotExitSnapshot(targetRoot, targetFile);
       } else {
         setSaveStatus((status) =>
           saveStatusReducer(saveStatusReducer(status, { type: "succeeded" }), { type: "edited" }),
         );
+        // The later text is still unsaved, so its recovery copy stays, also if the window closes now.
       }
-      await deleteHotExitSnapshotBestEffort(targetRoot, targetFile);
       setGitGutterRefreshNonce((value) => value + 1);
     },
     [confirmBufferClean],
@@ -3214,7 +3190,7 @@ function EditorRuntimeWidget({
   const discardRecovery = useCallback((): void => {
     if (root !== undefined && file !== undefined) {
       confirmBufferClean(root, file);
-      dropHotExitPersistenceFailure(deleteEditorHotExitSnapshot(root, file));
+      void discardEditorHotExitSnapshot(root, file);
     }
     setRecoverySnapshot(null);
     setRecoveryDiskBaseline(null);

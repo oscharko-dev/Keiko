@@ -1294,7 +1294,7 @@ export function admitDesktopChatTurn(
   prepared: PreparedDesktopChatSend,
   correlationId: string | undefined,
 ): DesktopChatTurnAdmission {
-  const admission = admitQuestion(deps, prepared);
+  const admission = admitQuestion(deps, prepared, correlationId);
   if (admission.kind !== "admitted") return admission;
   try {
     recordAskedTurnImages(deps, prepared.request, admission.userMessage.id, correlationId);
@@ -1309,6 +1309,7 @@ export function admitDesktopChatTurn(
 function admitQuestion(
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatSend,
+  correlationId: string | undefined,
 ): DesktopChatTurnAdmission {
   const { request, chat, turnIdentityContent } = prepared;
   if (request.clientTurnId === undefined) {
@@ -1333,7 +1334,11 @@ function admitQuestion(
       shortResult: undefined,
       taskType: undefined,
     },
-    { identityContent: turnIdentityContent, draftSubmission: request.draftSubmission },
+    {
+      identityContent: turnIdentityContent,
+      draftSubmission: request.draftSubmission,
+      correlationId,
+    },
   );
   if (admission.kind === "admitted") return admission;
   if (admission.kind === "replay") {

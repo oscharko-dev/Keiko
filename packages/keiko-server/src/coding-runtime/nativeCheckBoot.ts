@@ -5,10 +5,10 @@ import {
 import { readFileSync } from "node:fs";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import { readDarwinBootSession } from "./hostMemoryPressure.js";
-import { readWindowsBootSession } from "./windowsUnguardedRuntime.js";
+import { readWindowsBootEvent, readWindowsBootSession } from "./windowsUnguardedRuntime.js";
 
 function kernelIdentity(): string | undefined {
-  if (process.platform === "win32") return readWindowsBootSession();
+  if (process.platform === "win32") return readWindowsBootSession() ?? readWindowsBootEvent();
   if (process.platform === "linux")
     return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
   return process.platform === "darwin" ? readDarwinBootSession() : undefined;

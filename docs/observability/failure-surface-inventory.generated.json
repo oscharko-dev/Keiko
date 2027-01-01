@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3aaec69c9ed8d7d319f7e31aa680768fb7308ab9e7d57f17c342f7a2c8ff2395"
+    "catalogDigest": "c46c3d79a808667d70ae406144aa84e77dc74174f0a151a84a85085502c40a73"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 921,
-    "proofCount": 955,
-    "resolvedProofCount": 955,
-    "failureClassCount": 470,
+    "operationCount": 933,
+    "proofCount": 967,
+    "resolvedProofCount": 967,
+    "failureClassCount": 471,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -165,6 +165,8 @@
         "chat.turn.carried",
         "chat.turn.image.read",
         "chat.turn.page-refused",
+        "chat.turn.settlement-recovered",
+        "chat.turn.settlement-refused",
         "chat.turn.started",
         "coding-runtime.workbench-checkout.refused",
         "coding-runtime.workbench-slot.refused",
@@ -257,9 +259,12 @@
         "skills.workflow.attached",
         "sse.run-events.resume",
         "sse.stream.closed",
+        "store.chat-text.scrubbed",
+        "store.damaged-notice-closed",
         "store.grounded-memory.purged",
         "store.journey-outcomes.migration",
         "store.opened",
+        "store.quarantined",
         "store.workspace-manifest.repaired",
         "store.workspace-places.recorded",
         "support.report.ui.completed",
@@ -504,6 +509,7 @@
         "coding-runtime.authority.mint-failed",
         "coding-runtime.authority.minted",
         "coding-runtime.authority.revalidation-refused",
+        "coding-runtime.change-review.observed",
         "coding-runtime.commands.listed",
         "coding-runtime.compaction",
         "coding-runtime.context-usage.observed",
@@ -577,8 +583,11 @@
         "coding-runtime.repository-rerank",
         "coding-runtime.revert.applied",
         "coding-runtime.revert.dispatch-failed",
+        "coding-runtime.revert.interrupted",
+        "coding-runtime.revert.interrupted-failed",
         "coding-runtime.revert.refused",
         "coding-runtime.ripgrep.resolved",
+        "coding-runtime.run-state-base",
         "coding-runtime.run.delivery-continuation-refused",
         "coding-runtime.run.delivery-continued",
         "coding-runtime.run.delivery-evidence-unreadable",
@@ -697,7 +706,9 @@
         "consolidation.summary.fallback",
         "embedding-migration.cancelled",
         "embedding-migration.cut-over",
+        "embedding-migration.model-adopted",
         "embedding-migration.pod-settled",
+        "embedding-migration.pod-started",
         "embedding-migration.refused",
         "embedding-migration.round",
         "embedding-migration.run-failed",
@@ -921,6 +932,7 @@
         "git.journey-readiness.refreshed",
         "git.large-files-streamed",
         "git.last-sync.omitted",
+        "git.leftover-lock.released",
         "git.path.containment-unverified",
         "git.pr-description",
         "git.pr-description.receipt",
@@ -1172,7 +1184,7 @@
     "atlassian-credential-custody": ["bff.rejection"],
     "chat-history-visibility": ["bff.dependency-failure"],
     "chat-admission": ["bff.rejection"],
-    "chat-turn": ["bff.dependency-failure"],
+    "chat-turn": ["bff.rejection"],
     "cli-audit": ["runtime-packages.dependency-failure"],
     "cli-gateway-service": ["runtime-packages.dependency-failure"],
     "cli-verify-not-verified": ["tools-workflows.dependency-failure"],
@@ -1560,6 +1572,7 @@
     "ui-process-stop-request": ["ui.crash"],
     "ui-store-migration": ["bff.dependency-failure"],
     "sqlite-state-path": ["runtime-packages.rejection"],
+    "ui-store-corruption": ["bff.dependency-failure"],
     "ui-store-open": ["bff.dependency-failure"],
     "update-candidate-authority": ["runtime-packages.rejection"],
     "update-package": ["runtime-packages.dependency-failure"],
@@ -1867,6 +1880,12 @@
       "packages/keiko-server/src/chat-turn-image-route.test.ts"
     ],
     "chat.turn.page-refused.line": ["packages/keiko-server/src/chat-turn-page.test.ts"],
+    "chat.turn.settlement-recovered.line": [
+      "packages/keiko-server/src/store/chatTurnSettlement.test.ts"
+    ],
+    "chat.turn.settlement-refused.line": [
+      "packages/keiko-server/src/store/chatTurnSettlement.test.ts"
+    ],
     "chat.turn.started.shape": ["packages/keiko-server/src/chat-activity.test.ts"],
     "cli.audit.completed.real-sink-line": ["packages/keiko-cli/src/audit.test.ts"],
     "cli.audit.failed.real-sink-line": ["packages/keiko-cli/src/audit.test.ts"],
@@ -2171,6 +2190,9 @@
     "coding-runtime.authority.revalidation-refused.emitted-line": [
       "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.test.ts"
     ],
+    "coding-runtime.change-review.observed.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.test.ts"
+    ],
     "coding-runtime.commands.listed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeCommands.test.ts"
     ],
@@ -2405,11 +2427,20 @@
     "coding-runtime.revert.dispatch-failed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOperationCoordinator.test.ts"
     ],
+    "coding-runtime.revert.interrupted.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/interruptedRevert.test.ts"
+    ],
+    "coding-runtime.revert.interrupted-failed.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/interruptedRevert.test.ts"
+    ],
     "coding-runtime.revert.refused.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeRevert.test.ts"
     ],
     "coding-runtime.ripgrep.resolved.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeRipgrepLaunch.test.ts"
+    ],
+    "coding-runtime.run-state-base.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/opencodeWindowsRunState.test.ts"
     ],
     "coding-runtime.run.delivery-continuation-refused.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
@@ -2703,7 +2734,13 @@
     "embedding-migration.cut-over.line": [
       "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
     ],
+    "embedding-migration.model-adopted.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
     "embedding-migration.pod-settled.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
+    "embedding-migration.pod-started.line": [
       "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
     ],
     "embedding-migration.refused.line": [
@@ -3212,6 +3249,9 @@
       "packages/keiko-server/src/gitDelivery/verifiedCommitService.test.ts"
     ],
     "git.last-sync.omitted.emitted-line": ["packages/keiko-server/src/gitRepositoryReads.test.ts"],
+    "git.leftover-lock.released.emitted-line": [
+      "packages/keiko-server/src/gitDelivery/abandonedGitLocks.test.ts"
+    ],
     "git.path.containment-unverified.emitted-line": ["packages/keiko-server/src/gitRoutes.test.ts"],
     "git.pr-description.emitted-line": [
       "packages/keiko-server/src/gitDelivery/prDescriptionProjection.test.ts",
@@ -4154,6 +4194,8 @@
     ],
     "sse.run-events.resume.line": ["packages/keiko-server/src/run-handlers-sse-resume.test.ts"],
     "sse.stream.closed.line": ["packages/keiko-server/src/sse-write.test.ts"],
+    "store.chat-text.scrubbed.outcome": ["packages/keiko-server/src/store/chatErasure.test.ts"],
+    "store.damaged-notice-closed.line": ["packages/keiko-server/src/damaged-data.test.ts"],
     "store.encryption-checkpoint-degraded.state": [
       "packages/keiko-local-knowledge/src/store-content-encryption.test.ts"
     ],
@@ -4168,6 +4210,7 @@
       "packages/keiko-server/src/store/journeyOutcomeMigration.test.ts"
     ],
     "store.opened.identity": ["packages/keiko-server/src/store/db.test.ts"],
+    "store.quarantined.recovery": ["packages/keiko-server/src/store/db.test.ts"],
     "store.workspace-manifest.repaired.count": [
       "packages/keiko-server/src/store/workspaceManifests.test.ts"
     ],

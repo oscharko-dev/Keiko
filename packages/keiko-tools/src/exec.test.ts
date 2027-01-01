@@ -2626,6 +2626,30 @@ describe("runCommand — outputScrub: credentials-only", () => {
     expect(await run(shaped, "machine-metadata")).not.toContain(shaped);
   });
 
+  // Comparing content needs the exact bytes; the result every other consumer sees stays scrubbed.
+  it("hands the exact stdout bytes to a comparing reader and never a truncated run's", async () => {
+    const secret = "deploy-tok3n-value-9";
+    const received: string[] = [];
+    const run = (maxOutputBytes: number): ReturnType<typeof runCommand> => {
+      const deps = echoDeps({ PATH: process.env.PATH ?? "", MY_DEPLOY_TOKEN: secret }, false);
+      return runCommand(
+        {
+          command: "node",
+          args: ["-e", echo(secret)],
+          cwd: undefined,
+          timeoutMs: undefined,
+          signal: controller().signal,
+          onStdoutBytes: (bytes) => received.push(Buffer.from(bytes).toString("utf8")),
+        },
+        { ...deps, policy: { ...deps.policy, maxOutputBytes } },
+      );
+    };
+    expect((await run(1024)).stdout).toBe("[REDACTED]");
+    expect(received).toEqual([secret]);
+    expect((await run(4)).truncated).toBe(true);
+    expect(received).toHaveLength(1);
+  });
+
   // The contrast that makes the mode necessary: the default policy scrubs the context value too.
   it("is the only mode that lets the context value through", async () => {
     const result = await runCommand(

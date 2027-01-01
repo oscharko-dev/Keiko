@@ -252,6 +252,8 @@ export interface CodingAppSessionChannel {
    * generation, whether that proof was not rotated since; never refreshes it.
    */
   readonly isSessionLive?: (sessionId: string, rotationCount?: number) => boolean;
+  /** Whether this exact proof ended because its time ran out, never by a sign-out or withdrawal. */
+  readonly sessionRanOut?: (sessionId: string, rotationCount: number) => boolean;
   readonly subscribe: (
     cookieToken: string | undefined,
     listener: (snapshot: CodingAppSessionChannelSnapshot) => boolean,
@@ -654,9 +656,12 @@ function signOut(
 ): boolean {
   const session = registry.verify(cookieToken, observation);
   if (session === undefined) {
-    // Signing out after the idle end still ends the window's right to renew.
+    // Signing out after the idle end still ends the window's right to renew, and counts as the
+    // person's decision for a stream that has yet to settle.
     const ended = registry.provenSessionId(cookieToken);
-    if (ended !== undefined) approval?.endWindow(ended);
+    if (ended === undefined) return false;
+    registry.revoke(ended);
+    approval?.endWindow(ended);
     return false;
   }
   registry.revoke(session.sessionId);
@@ -863,6 +868,7 @@ export function createCodingAppSessionChannel(
         (rotationCount === undefined || session.rotationCount === rotationCount)
       );
     },
+    sessionRanOut: registry.ranOut,
     beginOperation: (cookieToken, observation): (() => void) | undefined =>
       beginOperation(registry, deps.browserApproval, cookieToken, observation),
     observeAdmissionAuthority: registry.observeAdmissionAuthority,

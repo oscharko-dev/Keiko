@@ -1505,7 +1505,6 @@ function BoundChatBody({
       minimalChat={ctx.minimalChat === true}
       compact={ctx.compact === true}
       controlsNarrow={ctx.controlsNarrow === true}
-      barCompact={ctx.barCompact === true}
       workflowCompact={ctx.workflowCompact === true}
       linkedRoot={ctx.activeRoot ?? ctx.linkedRoot}
       linkedRoots={ctx.linkedRoots}

@@ -6,6 +6,7 @@
 import * as repoSearchScan from "./repoSearchScan.js";
 
 export { memFs } from "./_memfs.js";
+export { leaveAbandonedGitLock } from "./_abandonedGitLock.js";
 
 // Downstream producer tests measure the real safe-classification phase through this sanctioned
 // test boundary. This is the existing implementation, not a replacement classifier or raw read.

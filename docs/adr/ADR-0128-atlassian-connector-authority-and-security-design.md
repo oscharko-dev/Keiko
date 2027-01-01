@@ -198,7 +198,8 @@ checkout filters convert files exactly as their ordinary pull does.
 **Governed proxy and CA for connected transfers.** A connected clone, fetch and push run with no
 global Git configuration, so the person's own `http.proxy` and `http.sslCAInfo` never reach them.
 Keiko hands them the same egress configuration its GitHub API calls use (ADR-0038) as explicit
-`-c http.proxy` and `-c http.sslCAInfo` values and a pinned `NO_PROXY`. Git's `http.sslCAInfo`
+`-c http.proxy` and `-c http.sslCAInfo` values; for a host the configuration exempts, Git gets no
+proxy and `NO_PROXY=*` instead of the rules. Git's `http.sslCAInfo`
 replaces Git's own roots, while the gateway adds a configured bundle to Node's roots, so Keiko writes
 one combined bundle to `<stateDir>/git-trust/ca-<sha256>.pem` (mode 0600, written atomically and
 reused). A value Git cannot be given safely (a CA bundle that cannot be written, a control character)

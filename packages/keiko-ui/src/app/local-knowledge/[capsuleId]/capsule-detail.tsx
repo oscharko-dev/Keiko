@@ -120,6 +120,7 @@ import { processedAtText } from "../processed-at";
 import { SourceRebindControl } from "./source-rebind-control";
 import detailStyles from "../capsule-detail.module.css";
 import { Explainable } from "../detail-help";
+import { oneOr } from "../counted-key";
 
 // PascalCase names for the shared glyphs used as JSX components here.
 const { chevronR: ChevronRIcon } = Icons;
@@ -330,20 +331,25 @@ function MoreRowsButton({
   showAll,
   onToggle,
   noun,
+  oneLabel,
   t,
 }: {
   readonly hiddenCount: number;
   readonly showAll: boolean;
   readonly onToggle: () => void;
   readonly noun: string;
+  /** The whole label for one hidden row: in German it agrees with the noun's gender. */
+  readonly oneLabel: LocalKnowledgeMessageKey;
   readonly t: I18nTranslate;
 }): ReactNode {
   if (!showAll && hiddenCount <= 0) return null;
+  const showMore =
+    hiddenCount === 1
+      ? t(oneLabel)
+      : t("localKnowledge.detail.rows.showMore", { count: hiddenCount, noun });
   return (
     <Button type="button" variant="ghost" onClick={onToggle}>
-      {showAll
-        ? t("localKnowledge.detail.rows.showFewer", { noun })
-        : t("localKnowledge.detail.rows.showMore", { count: hiddenCount, noun })}
+      {showAll ? t("localKnowledge.detail.rows.showFewer", { noun }) : showMore}
     </Button>
   );
 }
@@ -444,13 +450,17 @@ function partialIndexMessage(
   const embeddingStoppedCodes = new Set<string>(INDEXING_EMBEDDING_STOPPED_ERROR_CODES);
   if (job?.lastError !== undefined && embeddingStoppedCodes.has(job.lastError.code)) {
     messages.push(
-      t("localKnowledge.detail.index.embeddingStopped", {
+      t(oneOr(missingVectors, "localKnowledge.detail.index.embeddingStopped"), {
         message: runErrorText(job.lastError.code, t),
         count: missingVectors,
       }),
     );
   } else if (missingVectors > 0) {
-    messages.push(t("localKnowledge.detail.index.missingVectors", { count: missingVectors }));
+    messages.push(
+      t(oneOr(missingVectors, "localKnowledge.detail.index.missingVectors"), {
+        count: missingVectors,
+      }),
+    );
   }
   if (data.health.unsupportedDocuments > 0) {
     messages.push(
@@ -562,7 +572,9 @@ function indexedDocumentsTone(data: CapsuleDetailData): StatusTone {
 
 function missingVectorsMetaLabel(missingVectors: number, t: I18nTranslate): string {
   if (missingVectors > 0) {
-    return t("localKnowledge.detail.index.chunksMissingVectors", { count: missingVectors });
+    return t(oneOr(missingVectors, "localKnowledge.detail.index.chunksMissingVectors"), {
+      count: missingVectors,
+    });
   }
   return t("localKnowledge.detail.index.allChunksEmbedded");
 }
@@ -1581,6 +1593,7 @@ function HealthDiagnosticsSection({
           <MoreRowsButton
             hiddenCount={hiddenCount}
             noun={t("localKnowledge.detail.rows.diagnostics")}
+            oneLabel="localKnowledge.detail.rows.showMore.diagnostic"
             showAll={showAll}
             onToggle={() => setShowAll(!showAll)}
             t={t}
@@ -1744,6 +1757,7 @@ function IndexingJobsSection({ jobs }: { readonly jobs: readonly IndexingJobReco
           <MoreRowsButton
             hiddenCount={hiddenCount}
             noun={t("localKnowledge.detail.rows.jobs")}
+            oneLabel="localKnowledge.detail.rows.showMore.job"
             showAll={showAll}
             onToggle={() => setShowAll(!showAll)}
             t={t}
@@ -1863,9 +1877,11 @@ function LargeDocumentRow({
             : t("localKnowledge.detail.large.coverage", { coverage: progress.coverage })}
         </span>
         {" · "}
-        {t("localKnowledge.detail.large.pages", { count: progress.processedPages })}
+        {t(oneOr(progress.processedPages, "localKnowledge.detail.large.pages"), {
+          count: progress.processedPages,
+        })}
         {" · "}
-        {t("localKnowledge.detail.large.chunksEmbedded", {
+        {t(oneOr(progress.chunkCount, "localKnowledge.detail.large.chunksEmbedded"), {
           embedded: progress.embeddedChunkCount,
           chunks: progress.chunkCount,
         })}

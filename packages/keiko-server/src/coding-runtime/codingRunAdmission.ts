@@ -43,7 +43,17 @@ export interface CodingRunAdmission {
 }
 
 export type CodingCheckoutRelease = (() => void) & { readonly canonicalRoot?: string | undefined };
-export type ReserveCodingCheckout = (workspaceRoot: string) => CodingCheckoutRelease | undefined;
+/**
+ * `leavesFiles`: the operation (a commit, a push, a new pull request) writes no file of the checkout.
+ * A settled run whose Undo is only offered does not refuse it; everything else that uses it does.
+ */
+export interface CodingCheckoutUse {
+  readonly leavesFiles?: boolean | undefined;
+}
+export type ReserveCodingCheckout = (
+  workspaceRoot: string,
+  use?: CodingCheckoutUse,
+) => CodingCheckoutRelease | undefined;
 
 /** Keeps the checkout reservation until the effect and its adoption or rollback have settled. */
 export async function withReservedCodingCheckout<Result>(

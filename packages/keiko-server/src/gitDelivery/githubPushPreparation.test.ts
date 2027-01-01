@@ -110,7 +110,15 @@ describe("connected GitHub push preparation", () => {
     },
   );
 
-  it("sends the connected push through the governed proxy", async () => {
+  it.each([
+    [
+      "through the governed proxy",
+      "intranet.example",
+      ["-c", "http.proxy=http://proxy.example:3128"],
+      {},
+    ],
+    ["directly to a host it exempts", "*.example:8443", [], { NO_PROXY: "*", no_proxy: "*" }],
+  ] as const)("sends the connected push %s", async (_, rule, proxyArgs, pinnedEnv) => {
     const webUrl = "https://forge.example:8443/github";
     const { deps } = fixture(webUrl);
     vi.mocked(readGitPushRemoteUrls).mockResolvedValue([`${webUrl}/team/project`]);
@@ -119,22 +127,17 @@ describe("connected GitHub push preparation", () => {
       {
         ...deps,
         env: {},
-        egress: { httpsProxy: "http://proxy.example:3128", noProxy: ["intranet.example"] },
+        egress: { httpsProxy: "http://proxy.example:3128", noProxy: [rule] },
       },
       { workspace: WORKSPACE },
     );
-    await expect(prepare("origin", new AbortController().signal)).resolves.toMatchObject({
-      kind: "connected",
-      credential: {
-        configArgs: [
-          "-c",
-          "http.proxy=http://proxy.example:3128",
-          "-c",
-          "credential.helper=synthetic",
-        ],
-        pinnedEnv: { NO_PROXY: "intranet.example", no_proxy: "intranet.example" },
-      },
-    });
+    const prepared = await prepare("origin", new AbortController().signal);
+    if (prepared.kind !== "connected") throw new Error(`push was ${prepared.kind}`);
+    expect(prepared.credential.configArgs).toEqual([
+      ...proxyArgs,
+      ...["-c", "credential.helper=synthetic"],
+    ]);
+    expect(prepared.credential.pinnedEnv).toEqual(pinnedEnv);
   });
 
   it("stops a push whose governed transport is unusable before it attaches the credential", async () => {
@@ -147,10 +150,7 @@ describe("connected GitHub push preparation", () => {
       {
         ...deps,
         env: {},
-        egress: {
-          httpsProxy: "http://proxy.example:3128",
-          noProxy: ["intranet.example\nproxy.example"],
-        },
+        egress: { httpsProxy: "socks5://proxy.example:3128" },
         activityLog: activity.sink,
       },
       { workspace: WORKSPACE, correlationId: "fixture-push-transport" },

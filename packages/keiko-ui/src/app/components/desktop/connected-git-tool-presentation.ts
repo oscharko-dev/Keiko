@@ -149,6 +149,7 @@ const REASON_GROUPS = {
   "chat.git.reason.nothingToUnstage": ["nothing-staged-to-unstage"],
   "chat.git.reason.someUnchanged": ["some-paths-unchanged"],
   "chat.git.reason.someNotStaged": ["some-paths-not-staged"],
+  "chat.git.reason.takesUnnamed": ["takes-unnamed-changes"],
   "chat.git.reason.pathNotFound": ["path-not-found"],
   "chat.git.reason.messagePolicy": ["message-policy"],
   "chat.git.reason.conflictMarkers": ["unresolved-conflict-markers"],

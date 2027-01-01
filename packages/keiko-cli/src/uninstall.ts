@@ -1,3 +1,9 @@
+import {
+  maintainWindowsUndo,
+  WINDOWS_UNDO_FOLDER,
+  windowsUndoOfOwnFolder,
+  type WindowsUndoMaintenance,
+} from "./undo-maintenance.js";
 import { withUiLifecycleGuard } from "./ui-lifecycle-guard.js";
 import { nativeUiGenerationReaped } from "./native-ui-reap.js";
 // `keiko uninstall` — reverses the runtime artifacts Keiko creates on a machine so a
@@ -105,8 +111,8 @@ const USAGE = `Usage:
 Reverses the runtime artifacts Keiko creates on this machine:
   --launchers  remove the user-local OS shortcut(s) (\`keiko launcher install\`)
   --scripts    remove the keiko:start / keiko:stop scripts from package.json
-  --state      remove Keiko-owned runtime state under .keiko: lifecycle/launcher files,
-               UI / Memory / Local-Knowledge databases and their WAL/SHM sidecars,
+  --state      remove private Windows Undo runs and Keiko-owned runtime state under .keiko:
+               lifecycle/launcher files, UI / Memory / Local-Knowledge databases and sidecars,
                Evidence and Quality-Intelligence records, the sealed credential vaults,
                and any attested portable-managed install + user-local registration
 
@@ -752,6 +758,7 @@ type PreparedUninstallActivity =
       readonly kind: "ready";
       readonly sink: SecurityLogSink | undefined;
       readonly activityStateDir: string;
+      readonly correlationId: string | undefined;
       readonly targetSha256: string;
       readonly packageTargetSha256: string;
     }
@@ -1048,6 +1055,7 @@ function openUninstallActivity(
   emitUninstallStarted(sink, opts, context);
   return {
     kind: "ready",
+    correlationId: context.correlationId,
     sink,
     activityStateDir: context.activityStateDir,
     targetSha256: context.targetSha256,
@@ -1303,7 +1311,7 @@ const MAX_KEPT_NAMES = 5;
 function printKeptSummary(
   io: CliIo,
   opts: UninstallOptions,
-  state: StateRemovalOutcome,
+  state: StateRemovalOutcome & UndoStepOutcome,
   stateDir: string,
   activity: Extract<PreparedUninstallActivity, { readonly kind: "ready" }>,
 ): void {
@@ -1317,6 +1325,14 @@ function printKeptSummary(
       `${String(state.retainedNames.length)} entries in ${stateDir} that Keiko left in place (${shown}${moreText})`,
     );
   }
+  if (state.undo === "left")
+    kept.push(
+      `Workbench Undo data in ${WINDOWS_UNDO_FOLDER} that could not be removed (other Keiko installations keep data there too)`,
+    );
+  if (state.ownFolder)
+    kept.push(
+      `Workbench Undo data in ${WINDOWS_UNDO_FOLDER} for the data folder you set with KEIKO_UI_DATA_DIR`,
+    );
   if (activity.sink !== undefined) {
     kept.push(`the activity log of this command in ${activity.activityStateDir}`);
   }
@@ -1325,6 +1341,32 @@ function printKeptSummary(
       ? "keiko uninstall: nothing of Keiko's was kept.\n"
       : `keiko uninstall: kept ${kept.join("; and ")}.\n`,
   );
+}
+
+interface UndoStepOutcome {
+  readonly undo: WindowsUndoMaintenance;
+  /** Undo data that belongs to a data folder the person chose, which this command leaves alone. */
+  readonly ownFolder: boolean;
+}
+
+// It never stops the uninstall: what stays is named with its folder in the last line.
+async function removeUndoStep(
+  opts: UninstallOptions,
+  stateDir: string,
+  io: CliIo,
+  env: EnvSource,
+  correlationId: string | undefined,
+): Promise<UndoStepOutcome> {
+  if (!opts.scopes.state) return { undo: "none", ownFolder: false };
+  const undo = await maintainWindowsUndo(stateDir, opts.dryRun, correlationId);
+  if (undo === "cleaned")
+    io.out(
+      opts.dryRun
+        ? "Would remove private Windows Undo data.\n"
+        : "Removed private Windows Undo data.\n",
+    );
+  const own = env.KEIKO_UI_DATA_DIR;
+  return { undo, ownFolder: await windowsUndoOfOwnFolder(stateDir, own, correlationId) };
 }
 
 async function executeUninstall(
@@ -1353,6 +1395,7 @@ async function executeUninstall(
     emitUninstallFailure(activity, "UninstallStateInUseError", "server-stop-refused");
     return 1;
   }
+  const undo = await removeUndoStep(opts, stateDir, io, env, activity.correlationId);
   const gatewayServiceRetention = opts.scopes.state
     ? reportWindowsGatewayServiceRetention({ platform: deps.platform, env, io })
     : undefined;
@@ -1365,7 +1408,7 @@ async function executeUninstall(
   }
   const stateOutcome = removeStateStep(opts, io, stateDir, managed.held);
   printPackageGuidance(io, deps, planned.kind === "ready");
-  printKeptSummary(io, opts, stateOutcome, stateDir, activity);
+  printKeptSummary(io, opts, { ...stateOutcome, ...undo }, stateDir, activity);
   if (launcherRefused > 0) {
     emitUninstallFailure(activity, "LauncherRemovalRefused", "launcher-removal-refused");
     return 1;

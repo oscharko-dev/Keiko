@@ -154,6 +154,34 @@ describe("AppShellBoundary", () => {
     }
   });
 
+  it("names a part that could not be loaded and never offers to remove the shortcuts for it", () => {
+    const diagnostic = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    const reload = vi.fn();
+    const MissingPart = (): ReactNode => {
+      throw Object.assign(new Error("Loading chunk 7 failed."), { name: "ChunkLoadError" });
+    };
+    const { warnSpy } = withBoundaryNoise("Loading chunk", () =>
+      renderBoundary(<MissingPart />, { reload }),
+    );
+    try {
+      const alert = screen.getByRole("alert");
+      expect(alert.textContent).toContain("Part of Keiko could not be loaded");
+      expect(alert.textContent).not.toMatch(/shortcut/iu);
+      expect(screen.queryByRole("button", { name: /Reset/u })).toBeNull();
+      // The report's code went with the missing part, so a button for it could only fail.
+      expect(screen.getAllByRole("button")).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "Reload Keiko" }));
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(diagnostic).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ renderFailure: "shell", errorKind: "unavailable" }),
+      );
+    } finally {
+      diagnostic.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
   it("translates the recovery surface into the active locale", async () => {
     window.localStorage.setItem("keiko.locale", "de");
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);

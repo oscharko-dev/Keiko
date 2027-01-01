@@ -61,7 +61,10 @@ Shorten the configuration or use your package manager in a configured terminal.
    credential.
 4. **Proxy and certificate authority:** set `KEIKO_HTTPS_PROXY`, `KEIKO_NO_PROXY` and
    `KEIKO_CA_BUNDLE_PATH` ([administrator controls](administrator-controls.md)). Put the gateway's
-   host in `KEIKO_NO_PROXY` when the computers reach it directly. If the gateway is reached through
+   host in `KEIKO_NO_PROXY` when the computers reach it directly. A `KEIKO_NO_PROXY` rule
+   without a port, written as `domain`, `.domain` or `*.domain`, exempts that name and all its
+   subdomains. `host:port` applies to that host and port only; `.domain:port` and `*.domain:port`
+   also cover the subdomains on that port. `*` exempts everything, but only without a port. If the gateway is reached through
    the proxy and the computers cannot resolve public host names, confirm in the gateway
    configuration file that your proxy applies Keiko's blocked-address policy
    (`egress.acknowledgeProxiedHostnamePolicy: true`). The proxy may be an `http://` or `https://`

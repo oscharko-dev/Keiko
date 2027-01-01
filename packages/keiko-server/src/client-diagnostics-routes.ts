@@ -563,6 +563,7 @@ const CLIENT_DIAGNOSTIC_OPERATION = defineActivityLogOperation({
         "unknown",
         "unsafe-repository",
         "git-error",
+        "timeout",
       ],
     },
     // Only ever alongside a failed repository addition: the closed refusal it met (#4616).
@@ -694,6 +695,7 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "chat-window-limit",
   "workbench-window-limit",
   "workbench-pane-resize",
+  "damaged-data-notice",
   "diagnostic-readiness-notice",
 ] as const;
 

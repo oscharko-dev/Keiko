@@ -10,8 +10,10 @@ import {
   type RefObject,
 } from "react";
 import type {
+  CodingWorkbenchRuntimeInterruptedRevertAction,
   CodingWorkbenchRuntimeRevertAction,
   CodingWorkbenchRuntimeRevertState,
+  CodingWorkbenchRuntimeRevertUnavailable,
   CodingWorkbenchRuntimeUnattributedFiles,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
@@ -28,6 +30,7 @@ import {
   type TurnChanges,
   type TurnFileSelection,
 } from "./CodingWorkbenchTurnFiles";
+import { InterruptedRevertNotice } from "./CodingWorkbenchInterruptedRevert";
 import styles from "./CodingWorkbenchRevert.module.css";
 
 export interface CodingWorkbenchRevertBarProps {
@@ -47,7 +50,7 @@ export interface CodingWorkbenchRevertBarProps {
    */
   readonly applying?: boolean;
   readonly onRevert: (
-    action: CodingWorkbenchRuntimeRevertAction,
+    action: CodingWorkbenchRuntimeInterruptedRevertAction,
     includePaths?: readonly string[],
   ) => void;
   /** The last send was refused as an invalid intent; while a revert is unsettled this is why. */
@@ -237,8 +240,11 @@ function UnsettledNotice({ sendRefused }: { readonly sendRefused: boolean }): Re
   );
 }
 
-// Where the system has no Undo (design-system/messages.html#mapping).
-function UndoUnavailableNotice(): ReactNode {
+function UndoUnavailableNotice({
+  reason,
+}: {
+  readonly reason: CodingWorkbenchRuntimeRevertUnavailable;
+}): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const InfoIcon = Icons.info;
   return (
@@ -252,10 +258,22 @@ function UndoUnavailableNotice(): ReactNode {
         compact
         announce
         icon={<InfoIcon size={18} />}
-        title={t("codingWorkbench.revert.unavailable.windows")}
+        title={t(
+          reason === "windows"
+            ? "codingWorkbench.revert.unavailable.windows"
+            : "codingWorkbench.revert.unavailable.title",
+        )}
+        body={reason === "windows" ? undefined : t(`codingWorkbench.revert.unavailable.${reason}`)}
       />
     </section>
   );
+}
+
+function undoUnavailableReason(
+  revert: CodingWorkbenchRuntimeRevertState | null,
+  unavailable: boolean | undefined,
+): CodingWorkbenchRuntimeRevertUnavailable | undefined {
+  return revert === null && unavailable === true ? "windows" : revert?.unavailable;
 }
 
 /**
@@ -270,9 +288,16 @@ export function CodingWorkbenchRevertBar({
   unavailable,
   ...row
 }: CodingWorkbenchRevertBarProps): ReactNode {
-  // One fact, one notice: the run's own state says it, or the system offers no Undo for any run.
-  if (row.revert?.unavailable === "windows" || (row.revert === null && unavailable === true))
-    return <UndoUnavailableNotice />;
+  const reason = undoUnavailableReason(row.revert, unavailable);
+  if (reason !== undefined) return <UndoUnavailableNotice reason={reason} />;
+  if (row.revert?.interrupted !== undefined)
+    return (
+      <InterruptedRevertNotice
+        interrupted={row.revert.interrupted}
+        busy={row.busy}
+        onAnswer={row.onRevert}
+      />
+    );
   // Nothing is offered while the files settle neither state: the notice names the two ways out.
   return row.revert?.unsettled === true ? (
     <UnsettledNotice sendRefused={sendRefused === true} />
@@ -535,7 +560,7 @@ function RevertConfirmation({
       onKeyDown={onKeyDown}
     >
       <p id={textId} className={styles.cmpRevertConfirmText}>
-        {text}
+        {text} {action === "undo" ? t("codingWorkbench.revert.sessionOnly") : null}
       </p>
       {named ? (
         <UnattributedFiles

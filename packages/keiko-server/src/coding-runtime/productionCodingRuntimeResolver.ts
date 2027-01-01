@@ -10,6 +10,7 @@ import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import {
   checkoutReservation,
   type ProductionCheckoutMutationGuard,
+  claimCheckoutForUndo,
 } from "../workbench-checkout.js";
 import {
   CodingRuntimeAgentUnsupportedError,
@@ -168,7 +169,7 @@ import type { OpenCodeOptionalToolName } from "./opencodeLaunchProfile.js";
 import { workspaceReadForRun } from "./secureWorkspaceTextRead.js";
 import {
   productionRuntimeAuthorityFacts,
-  productionWorkspaceMatches,
+  heldWorkspaceMatches,
   resolveProductionRuntimeContext,
   trustedManagedWorkspaceRoot,
   type ProductionWorkspaceAuthorityInput,
@@ -1308,7 +1309,8 @@ function repositoryRuntimeBinding(
         });
   return {
     runId,
-    reserveCheckoutMutation: checkout?.reserve,
+    reserveCheckoutMutation:
+      checkout && ((): ReturnType<typeof checkout.reserve> => checkout.reserve()),
     envelopeDigest: minted.authorityRef.envelopeDigest,
     context,
     signal,
@@ -1662,7 +1664,9 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
     ),
     // #3904 AC3: an undo of a settled, held run is admitted while the workspace is still the one the
     // run was bound to; its own authority ended with the run.
-    heldAdmission: () => productionWorkspaceMatches(input.workspaceAuthority, context),
+    heldAdmission: () => heldWorkspaceMatches(input.workspaceAuthority, context),
+    claimHeldCheckout: (correlationId) =>
+      claimCheckoutForUndo(context.workspaceRoot, correlationId),
     waitForPendingMutations: (signal) => surface.leases.waitForIdle(signal),
     ...(backend.questionPort ? { questionPort: backend.questionPort } : {}),
     ...(backend.permissionPort ? { permissionPort: backend.permissionPort } : {}),

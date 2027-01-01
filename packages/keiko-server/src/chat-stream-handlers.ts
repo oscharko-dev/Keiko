@@ -58,6 +58,7 @@ import {
 import { retainDeliveredTurnImages } from "./chat-turn-images.js";
 import {
   endSseStreamIfAuthorityEnded,
+  requestAuthorityRanOut,
   recordSseStreamFrame,
   whenSseWritable,
   writeSseFrame,
@@ -509,7 +510,7 @@ function failCancelledStreamTurn(
   termination: StreamTermination,
   controller: AbortController,
 ): void {
-  if (settleStreamWithEndedBrowserSession(ctx, deps, turn, controller)) return;
+  if (settleStreamWithEndedBrowserSession(ctx, deps, turn, termination, controller)) return;
   const failure = authenticationStreamFailure(ctx, deps, controller.signal);
   const state = failure === undefined && !termination.backpressure ? "cancelled" : "failed";
   guardStreamSettlement(ctx, deps, () => {
@@ -1061,7 +1062,7 @@ function writeStreamFailure(
     !termination.backpressure;
   guardStreamSettlement(ctx, deps, () => {
     if (
-      !settleStreamWithEndedBrowserSession(ctx, deps, turn, controller) &&
+      !settleStreamWithEndedBrowserSession(ctx, deps, turn, termination, controller) &&
       !settlePromptPreparationRejection(deps, turn.prepared, turn.admitted, error)
     ) {
       settleInterruptedStream(ctx, deps, turn, termination, cancelled ? "cancelled" : "failed");
@@ -1268,6 +1269,7 @@ function settleStreamWithEndedBrowserSession(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   turn: AdmittedDesktopChatStream,
+  termination: StreamTermination,
   controller: AbortController,
 ): boolean {
   if (!sessionEndedStreams.has(controller)) {
@@ -1275,7 +1277,11 @@ function settleStreamWithEndedBrowserSession(
     if (deps.chatTurnBrowserSessionEnded?.() !== true) return false;
     chatTurnBrowserSessionRefusal(deps, ctx.correlationId, STREAM_OP);
   }
-  settleBrowserSessionEndedTurn(deps, turn.prepared, turn.admitted);
+  // A session whose time ran out ends the stream (ADR-0141 D5), not the answer the person was
+  // reading. A sign-out or a withdrawn approval is a decision, so it still keeps nothing.
+  if (termination.published.length > 0 && requestAuthorityRanOut(ctx.req))
+    settleInterruptedStream(ctx, deps, turn, termination, "cancelled");
+  else settleBrowserSessionEndedTurn(deps, turn.prepared, turn.admitted);
   return true;
 }
 

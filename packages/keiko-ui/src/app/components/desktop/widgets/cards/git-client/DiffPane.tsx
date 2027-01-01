@@ -77,6 +77,8 @@ interface DiffPaneProps {
   readonly onRevealFile?: ((path: string, line: number) => void) | undefined;
   /** Bumped after a staging/commit mutation so the visible diff reloads. */
   readonly revision: number;
+  /** Whether the selected change is an unresolved conflict; an empty diff then says why. */
+  readonly conflicted?: boolean | undefined;
 }
 
 function failedDiff(error: unknown): DiffState {
@@ -112,6 +114,7 @@ export function DiffPane({
   revealRequestId = 0,
   onRevealFile,
   revision,
+  conflicted = false,
 }: DiffPaneProps): ReactNode {
   const t = useTranslate();
   const [state, setState] = useState<DiffState>(EMPTY_DIFF);
@@ -218,6 +221,7 @@ export function DiffPane({
         tabIndex={0}
       >
         <DiffBody
+          conflicted={conflicted}
           selectedChangePath={selectedChangePath}
           selectedCommit={selectedCommit}
           state={state}
@@ -299,12 +303,25 @@ function DiffReadFailure({
   );
 }
 
+function NoDiff({ conflicted }: { readonly conflicted: boolean }): ReactNode {
+  const t = useTranslate();
+  return (
+    <div className="rv-empty">
+      <p className="rv-empty-p">
+        {t(conflicted ? "gitClientWindow.ui.noConflictDiff" : "gitClientWindow.ui.noDiff")}
+      </p>
+    </div>
+  );
+}
+
 function DiffBody({
+  conflicted,
   selectedChangePath,
   selectedCommit,
   state,
   onRetry,
 }: {
+  readonly conflicted: boolean;
   readonly onRetry: () => void;
   readonly selectedChangePath: string | null;
   readonly selectedCommit: GitHistoryEntry | null;
@@ -332,11 +349,7 @@ function DiffBody({
     );
   }
   if (state.response === null || state.response.files.length === 0) {
-    return (
-      <div className="rv-empty">
-        <p className="rv-empty-p">{t("gitClientWindow.ui.noDiff")}</p>
-      </div>
-    );
+    return <NoDiff conflicted={conflicted} />;
   }
   return (
     <div className="rv-body">

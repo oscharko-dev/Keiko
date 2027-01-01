@@ -246,7 +246,7 @@ function seedExistingPod(
   try {
     // Current Pod creation pins the model before writing the first source. Old stores predate it.
     if (origin === "managed") {
-      expect(newPodEmbeddingProvider(config, opened.store)).toMatchObject({
+      expect(newPodEmbeddingProvider(config, opened.store, undefined)).toMatchObject({
         ok: true,
         provider: { modelId: BEFORE },
       });

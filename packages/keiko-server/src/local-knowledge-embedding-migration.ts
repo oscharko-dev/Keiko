@@ -70,6 +70,7 @@ import {
   activeCentralEmbeddingModel,
   capsuleLogDigest,
   centralEmbeddingModel,
+  centralModelDigest,
   configuredEmbeddingProviders,
   localKnowledgeEmbeddingAdapterForProvider,
   openStoreForDeps,
@@ -142,6 +143,21 @@ type PodErrorKind = (typeof POD_ERROR_KINDS)[number];
 function podErrorKind(code: string): PodErrorKind {
   return POD_ERROR_KINDS.find((kind) => kind === code) ?? "unknown";
 }
+
+const MIGRATION_POD_STARTED_OPERATION = defineActivityLogOperation({
+  ...MIGRATION_OPERATION_BASE,
+  op: "embedding-migration.pod-started",
+  emitter: "local-knowledge-embedding-migration.logPodStarted",
+  fields: {
+    capsuleIdDigest: DIGEST_FIELD,
+    // A pod created while the change ran joins it without having been part of the start.
+    joinedDuringRun: { type: "boolean", dataClass: "closed-enum", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  proofIds: ["embedding-migration.pod-started.line"],
+});
 
 const MIGRATION_POD_SETTLED_OPERATION = defineActivityLogOperation({
   ...MIGRATION_OPERATION_BASE,
@@ -280,10 +296,6 @@ const MIGRATION_RUN_FAILED_OPERATION = defineActivityLogOperation({
 
 const BODY_FREE = { completeness: "complete", loss: "none" } as const;
 
-function modelDigest(modelId: string): string {
-  return createHash("sha256").update(modelId).digest("hex").slice(0, 16);
-}
-
 // The correlation of a line about a change. A request that ends or settles a change it did not start
 // names the start as its parent, so the timeline of the start holds that line too. A start that is
 // unknown, or is this very request, is no link.
@@ -314,6 +326,20 @@ function refuse(
     ),
   );
   return response;
+}
+
+function logPodStarted(
+  correlationId: string,
+  capsuleId: KnowledgeCapsuleId,
+  joinedDuringRun: boolean,
+): void {
+  getServerLogger().info(
+    activityLogEvent(
+      MIGRATION_POD_STARTED_OPERATION,
+      { correlationId },
+      { capsuleIdDigest: capsuleLogDigest(capsuleId), joinedDuringRun, ...BODY_FREE },
+    ),
+  );
 }
 
 function logPodSettled(
@@ -525,15 +551,17 @@ function overtaken(store: KnowledgeStore, runId: string): boolean {
 
 // Returns false when the verified target is no longer the configured endpoint: the run stops, its
 // open pods are settled with that reason, and a new start verifies the endpoint again.
-async function reembedPendingPods(
-  deps: UiHandlerDeps,
-  store: KnowledgeStore,
-  identity: { readonly modelId: string; readonly provider: string },
-  attempted: Set<string>,
-  signal: AbortSignal,
-  correlationId: string,
-  runId: string,
-): Promise<boolean> {
+async function reembedPendingPods(run: {
+  readonly deps: UiHandlerDeps;
+  readonly store: KnowledgeStore;
+  readonly identity: { readonly modelId: string; readonly provider: string };
+  readonly attempted: Set<string>;
+  readonly signal: AbortSignal;
+  readonly correlationId: string;
+  readonly runId: string;
+  readonly enrolledAtStart: ReadonlySet<string>;
+}): Promise<boolean> {
+  const { deps, store, identity, attempted, signal, correlationId, runId, enrolledAtStart } = run;
   // Re-listed after every pod: a pod created meanwhile joins the migration and is embedded too.
   for (;;) {
     const pod = nextPendingPod(store, attempted);
@@ -554,6 +582,7 @@ async function reembedPendingPods(
       return false;
     }
     attempted.add(String(pod.capsuleId));
+    logPodStarted(correlationId, pod.capsuleId, !enrolledAtStart.has(String(pod.capsuleId)));
     const settled =
       await /* NOSONAR typescript:S9382 -- one verified pod at a time. */ reembedPodIntoShadow(
         store,
@@ -590,7 +619,7 @@ function cutOver(
       MIGRATION_CUT_OVER_OPERATION,
       changeCorrelation(correlationId, startCorrelationId),
       {
-        activeModelDigest: modelDigest(result.active.modelId),
+        activeModelDigest: centralModelDigest(result.active.modelId),
         movedPodCount: result.movedPodCount,
         leftPodCount: result.leftPodCount,
         ...BODY_FREE,
@@ -641,8 +670,11 @@ async function reembedAndCutOver(
   const isAborted = (): boolean => signal.aborted;
   // Each attempt stays recorded until an observed change reopens that Pod.
   const attempted = new Set<string>();
+  const enrolledAtStart = new Set(
+    listEmbeddingMigrationPods(store).map((pod) => String(pod.capsuleId)),
+  );
   for (;;) {
-    const reachable = await reembedPendingPods(
+    const reachable = await reembedPendingPods({
       deps,
       store,
       identity,
@@ -650,7 +682,8 @@ async function reembedAndCutOver(
       signal,
       correlationId,
       runId,
-    );
+      enrolledAtStart,
+    });
     if (!reachable) return "target-changed";
     if (isAborted()) return undefined;
     // An overtaken run starts no new wait and reopens no pod of the other change.
@@ -964,7 +997,7 @@ export function embeddingMigrationStatus(
 }
 
 function targetRevision(target: CentralEmbeddingModel): string {
-  return modelDigest(JSON.stringify([target.modelId, target.provider]));
+  return centralModelDigest(JSON.stringify([target.modelId, target.provider]));
 }
 
 export async function handleGetEmbeddingMigration(
@@ -1062,7 +1095,7 @@ function logStarted(
       MIGRATION_STARTED_OPERATION,
       { correlationId },
       {
-        targetModelDigest: modelDigest(targetModelId),
+        targetModelDigest: centralModelDigest(targetModelId),
         reindexPodCount: countOf("reindex"),
         deletePodCount: countOf("delete"),
         leavePodCount: countOf("leave"),
@@ -1226,7 +1259,7 @@ async function startMigration(
     logStarted(correlationId, checked.provider.modelId, choices);
     const { identity } = verified;
     // Pin the original model before a confirmed choice can change which model most Pods use.
-    activeCentralEmbeddingModel(currentGatewayConfig(deps), env.store, "manage");
+    activeCentralEmbeddingModel(currentGatewayConfig(deps), env.store, { correlationId });
     const notDeleted = applyChoices(
       deps,
       correlationId,
