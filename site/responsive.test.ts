@@ -255,6 +255,24 @@ async function checkTouchTargets(page: Page): Promise<void> {
   assert.equal(await playback.getAttribute("data-state"), "playing");
 }
 
+/**
+ * Runs the check and, when it fails, leaves a trace and a picture of the page in `test-results/`,
+ * which the workflow keeps. A failure that only a busy runner shows can then be read afterwards.
+ */
+async function withEvidence(page: Page, name: string, check: () => Promise<void>): Promise<void> {
+  const { tracing } = page.context();
+  await tracing.start({ screenshots: true, snapshots: true });
+  try {
+    await check();
+  } catch (error) {
+    const path = join("test-results", "site", name);
+    await page.screenshot({ path: `${path}.png` });
+    await tracing.stop({ path: `${path}.zip` });
+    throw error;
+  }
+  await tracing.stop();
+}
+
 await test("the publication keeps navigation and actions reachable at narrow widths", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "keiko-responsive-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -270,7 +288,9 @@ await test("the publication keeps navigation and actions reachable at narrow wid
     });
     page.setDefaultTimeout(5000);
     await visit(page, directory, "index");
-    await t.test(colorScheme + " product disclosure", () => checkDisclosure(page));
+    await t.test(colorScheme + " product disclosure", () =>
+      withEvidence(page, `disclosure-${colorScheme}`, () => checkDisclosure(page)),
+    );
     await t.test(colorScheme + " demo controls", () => checkTouchTargets(page));
     await t.test(colorScheme + " primary actions", () => checkPrimaryActions(page));
     await t.test(colorScheme + " publication layout", () => checkPublication(page, directory));
