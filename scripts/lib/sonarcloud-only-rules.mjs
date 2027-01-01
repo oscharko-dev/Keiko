@@ -4,7 +4,7 @@
 // measured against the findings of pull request 5059. It reads one file at a time.
 import ts from "typescript";
 
-export const POWERSHELL_COMPLEXITY_LIMIT = 15;
+const POWERSHELL_COMPLEXITY_LIMIT = 15;
 
 // What PowerShell reads as text, not code: block comment, both here-strings, both quotes, comment.
 const POWERSHELL_TEXT = new RegExp(
@@ -22,7 +22,7 @@ const POWERSHELL_TEXT = new RegExp(
 );
 
 // Blanks comments and string contents but keeps every line, so that only code is judged.
-export function powershellCode(source) {
+function powershellCode(source) {
   const blank = (text) => text.replace(/[^\n]/gu, " ");
   return source.replace(POWERSHELL_TEXT, blank);
 }

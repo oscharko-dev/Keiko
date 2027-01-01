@@ -117,7 +117,8 @@ async function checkDisclosure(page: Page): Promise<void> {
     assert.ok(await summary.evaluate((trigger) => trigger.matches(":focus")));
     assert.equal(await repository.isVisible(), false);
     await page.keyboard.press("Space");
-    assert.ok(await repository.isVisible());
+    // The menu opens with the next frame: wait for the link instead of reading it at once.
+    await repository.waitFor({ state: "visible" });
     await summary.tap();
   }
   await page.setViewportSize({ width: 609, height: 640 });

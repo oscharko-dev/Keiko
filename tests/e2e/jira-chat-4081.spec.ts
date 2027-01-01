@@ -260,7 +260,10 @@ test("GitHub Pod verifies, changes repositories and token, and retires its last 
     .getByLabel("New access token", { exact: true })
     .fill("synthetic-github-browser-replacement");
   await row.getByRole("button", { name: "Save token", exact: true }).click();
-  await expect(row.getByText("GitHub connection verified.", { exact: true })).toBeVisible();
+  // The announcement names its Pod, so that it can be told apart beside other Pods.
+  await expect(row.getByTestId("github-pod-verified")).toHaveText(
+    "GitHub documentation fixture: GitHub connection verified.",
+  );
   await expect
     .poll(async () => (await api(page, GITHUB_CONNECTIONS_PATH)).body)
     .toMatchObject({ connections: [{ accountLogin: "keiko-fixture-user" }] });
