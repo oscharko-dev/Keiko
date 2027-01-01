@@ -1426,9 +1426,8 @@ jobs:
           retention-days: 7
   sbom-provenance:
     name: Attest trusted SBOM provenance
-    # A comparison branch attests nothing.
-    if: ${{ false }}
-    needs: [secret-scan, build-scan-sbom-smoke, ui]
+    if: ${{ github.event_name == 'push' }}
+    needs: [build-scan-sbom-smoke, ui]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1541,9 +1540,10 @@ jobs:
       - name: Require every result, including provenance on push
         env:
           RESULTS: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
           HOSTED_MAC: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && github.base_ref != 'dev' || github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || github.ref == 'refs/heads/epic/updater-reliability') }}
         run: |
-          jq -e --arg event "comparison" '
+          jq -e --arg event "$EVENT_NAME" '
             length == 15 and
             ([.["mac-hosted-secure-read", "mac-hosted-smoke"].result] | all(. == (if env.HOSTED_MAC == "true" then "success" else "skipped" end))) and
             (.["sbom-provenance"].result == (if $event == "push" then "success" else "skipped" end)) and
