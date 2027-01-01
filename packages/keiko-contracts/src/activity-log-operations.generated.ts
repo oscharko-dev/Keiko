@@ -37446,6 +37446,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: true,
       },
+      totalsAvailable: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: true,
+      },
       shownBytes: {
         type: "integer",
         dataClass: "count",

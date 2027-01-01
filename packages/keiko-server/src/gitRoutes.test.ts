@@ -2084,15 +2084,19 @@ describe("GET /api/git/diff", () => {
     expect(JSON.stringify(diagnostics)).not.toContain(root);
   });
 
+  // Keep the mock inside this route fixture's 64-byte cap. A *second* cut that
+  // removes its only hunk can legitimately mask the entire file during redaction.
+  const statisticsCut = cutRun({ stdout: cutPrefix.replaceAll("a.ts", "f") });
+
   it.each([
-    ["binary", "-\t-\ta.ts\0"],
+    ["binary", "-\t-\tf\0"],
     ["mismatched path", "6000\t6000\tb.ts\0"],
-    ["incomplete stats", "6000\t6000\ta.ts"],
+    ["incomplete stats", "6000\t6000\tf"],
   ])("keeps a clipped patch without claiming totals for %s", async (_reason, output) => {
     const runner = vi
       .fn<GitProcessRunner>()
       .mockResolvedValueOnce(ok(`${root}\n`))
-      .mockResolvedValueOnce(cutRun({}))
+      .mockResolvedValueOnce(statisticsCut)
       .mockResolvedValueOnce(ok(output));
     const response = await handleGitDiff(
       ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree`),
@@ -2106,8 +2110,8 @@ describe("GET /api/git/diff", () => {
     const runner = vi
       .fn<GitProcessRunner>()
       .mockResolvedValueOnce(ok(root + "\n"))
-      .mockResolvedValueOnce(cutRun({}))
-      .mockResolvedValueOnce(ok("6000\t6000\ta.ts\0"));
+      .mockResolvedValueOnce(statisticsCut)
+      .mockResolvedValueOnce(ok("6000\t6000\tf\0"));
     const response = await handleGitDiff(
       ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree`),
       deps(runner),

@@ -43087,6 +43087,12 @@
               "required": true
             },
             {
+              "name": "totalsAvailable",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
               "name": "truncated",
               "type": "boolean",
               "dataClass": "closed-enum",
