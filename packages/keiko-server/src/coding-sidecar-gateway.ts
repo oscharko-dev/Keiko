@@ -6,7 +6,11 @@ import {
   type WorkbenchGatewayDisposition,
 } from "./ask-human/workbench-gateway.js";
 import { ASK_HUMAN_GUIDANCE } from "./ask-human/model-guidance.js";
-import { WORKBENCH_ASK_HUMAN_ACTION, isolateWorkbenchAskHuman } from "./ask-human/workbench-run.js";
+import {
+  WORKBENCH_ASK_HUMAN_ACTION,
+  isolateWorkbenchAskHuman,
+  nativeWorkbenchRun,
+} from "./ask-human/workbench-run.js";
 import { protectWorkbenchReceipt } from "./ask-human/workbench-delivery.js";
 import { MAX_TIMER_DELAY_MS } from "./abort-race.js";
 import {
@@ -2278,6 +2282,21 @@ function newOfferedToolCorrector(
   return offer === undefined ? (): undefined => undefined : toolCallCorrector(offer, Date.now);
 }
 
+// Native OpenCode binds the managed server to the live session instead of mapping MCP aliases.
+function workbenchAskHumanBound(
+  deps: UiHandlerDeps,
+  authentication: AuthenticatedGatewayRequest,
+): boolean {
+  const binding = gatewayToolBinding(gatewayReadinessRegistry(deps), authentication);
+  if (binding.toolProfile !== "native")
+    return binding.mappedMcpTools?.has(WORKBENCH_ASK_HUMAN_ACTION) === true;
+  const product = productAskHuman(deps);
+  return (
+    product?.isEnabled() === true &&
+    nativeWorkbenchRun(product, authentication.runId)?.current() === true
+  );
+}
+
 /** Bind the instruction to this round's actual MCP offer before estimating the prompt. */
 function withWorkbenchInformationGuidance(
   deps: UiHandlerDeps,
@@ -2286,8 +2305,7 @@ function withWorkbenchInformationGuidance(
 ): readonly CodingSidecarGatewayChatMessage[] {
   const { messages, tools } = parsed;
   if (!tools?.some(({ name }) => name === WORKBENCH_ASK_HUMAN_ACTION)) return messages;
-  const binding = gatewayToolBinding(gatewayReadinessRegistry(deps), authentication);
-  if (!binding.mappedMcpTools?.has(WORKBENCH_ASK_HUMAN_ACTION)) return messages;
+  if (!workbenchAskHumanBound(deps, authentication)) return messages;
   const last = messages.map(({ role }) => role).lastIndexOf("system");
   if (last < 0) return [{ role: "system", content: ASK_HUMAN_GUIDANCE }, ...messages];
   return messages.map((message, index) =>

@@ -1,5 +1,11 @@
 import { ASK_HUMAN_GUIDANCE } from "./ask-human/model-guidance.js";
-import { WORKBENCH_ASK_HUMAN_ACTION } from "./ask-human/workbench-run.js";
+import * as askHumanProduct from "./ask-human/product.js";
+import { createUiAskHumanStore } from "./ask-human/store.js";
+import { openNodeUiDatabase } from "./store/db.js";
+import {
+  WORKBENCH_ASK_HUMAN_ACTION,
+  createWorkbenchAskHumanRun,
+} from "./ask-human/workbench-run.js";
 import * as askHumanGateway from "./ask-human/workbench-gateway.js";
 import { MODEL_MISTAKE_ROUND_BOUND } from "./coding-sidecar-model-mistakes.js";
 import {
@@ -11739,6 +11745,90 @@ describe("mapped OpenCode MCP offers", () => {
     expect(request).not.toHaveProperty("tools");
     expect(catalog?.projection.profile.id).toBe("opencode");
     expect(catalog?.runtimeMcpTools?.tools.map(({ name }) => name)).toEqual([ALIAS]);
+  });
+
+  it("guides only a live native Workbench run offering its own Ask Human action", async () => {
+    const sink = captureServerLog("info");
+    onTestFinished(resetServerLogger);
+    const db = openNodeUiDatabase(":memory:");
+    onTestFinished(() => {
+      db.close();
+    });
+    const product = askHumanProduct.createProductAskHuman({
+      store: createUiAskHumanStore(db),
+      log: createBufferedServerLogSink(),
+      secrets: () => [],
+    });
+    const lookup = vi.spyOn(askHumanProduct, "productAskHuman").mockReturnValue(product);
+    onTestFinished(() => {
+      lookup.mockRestore();
+    });
+    const run = createWorkbenchAskHumanRun(
+      product,
+      { surface: "workbench", runId: RUN, scopeId: RUN, correlationId: RUN },
+      { runId: RUN, currentScopes: () => [] },
+    );
+    onTestFinished(() => run.close());
+    const chat = vi.fn((request: GatewayRequest) =>
+      Promise.resolve(assistantResponse(request.modelId)),
+    );
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: RUN } }),
+      () => chat,
+      createOpenCodeGatewayReadinessRegistry("native"),
+    );
+    const send = async (name: string, expected = "Rules", system = true): Promise<void> => {
+      const before = chat.mock.calls.length;
+      const request = authenticatedContext({
+        model: "coding",
+        messages: [
+          ...(system
+            ? [
+                { role: "system", content: "Agent" },
+                { role: "system", content: "Rules" },
+              ]
+            : []),
+          { role: "user", content: "continue" },
+        ],
+        tools: modelVisibleTools([{ ...DEFINITION, name }]),
+      });
+      expect(await handleCodingSidecarGatewayChatCompletions(request, deps)).toMatchObject({
+        status: 200,
+      });
+      expect(chat).toHaveBeenCalledTimes(before + 1);
+      expect(chat.mock.calls[before]?.[0].messages).toEqual([
+        ...(system ? [{ role: "system", content: "Agent" }] : []),
+        { role: "system", content: expected },
+        { role: "user", content: "continue" },
+      ]);
+    };
+    const ask = WORKBENCH_ASK_HUMAN_ACTION;
+    await send(ask);
+    let current = true;
+    run.bind({
+      sessionId: "ses_fixture",
+      current: () => current,
+      client: {
+        recentMessages: () => Promise.resolve({ messages: [], truncated: false }),
+        active: () => Promise.resolve({}),
+      },
+    });
+    const instruction =
+      "After checking the available sources, if a required fact can only be obtained from a source you cannot access, call ask_human before giving a partial answer or declaring missing evidence. Ask only for that fact. Never use ask_human for clarification, choices, approval or secrets.";
+    await send(ask, `Rules ${instruction}`);
+    await send(ask, `Rules ${instruction}`);
+    const rounds = sink.events.filter(
+      (event) => event.op === "coding-sidecar.gateway.request-validated",
+    );
+    expect(rounds.at(-1)?.extra).toMatchObject({ inputMessageCount: 3, offeredToolCount: 1 });
+    expect(JSON.stringify(rounds)).not.toContain(ASK_HUMAN_GUIDANCE);
+    await send(ask, instruction, false);
+    await send(ask + "_status");
+    current = false;
+    await send(ask);
+    current = true;
+    expect(product.setEnabled(false, RUN, () => true)).toBe(true);
+    await send(ask);
   });
 
   it("guides the Workbench only in a round offering the bound Ask Human action", async () => {
