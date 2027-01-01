@@ -119,7 +119,7 @@ The text files are a snapshot. A path starts a group. Numbers are one-based sour
 Open [Start here](index.html) locally. Follow the guide to the affected entry, change appearance, try compact density and use Tab through the relevant example. Run the following with the repository dependencies and Playwright Chromium installed.
 
 ```sh
-node --test design-system/reference.test.js
+node design-system/run-tests.js chromium
 npx playwright test --config tests/e2e/config/playwright.config.ts --project=chromium tests/e2e/workbench-frame-4876.spec.ts --grep "the frame prototype"
 ```
 
