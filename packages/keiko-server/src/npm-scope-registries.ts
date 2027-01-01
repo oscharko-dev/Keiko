@@ -1,9 +1,12 @@
+import { registryLoginObserver, type RegistryNoticeSource } from "./registry-login-notice.js";
+import { registryLoginTransport, type RegistryLoginObserver } from "@oscharko-dev/keiko-security";
 import {
   proxyForTarget,
   type OutboundHttpEgressConfig,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import {
   UNUSABLE_SCOPE_REGISTRY,
+  HTTPS_REQUIRED_SCOPE_REGISTRY,
   type ScopedDependencyRegistry,
 } from "@oscharko-dev/keiko-verification";
 import {
@@ -17,26 +20,49 @@ import type { RepositoryCredential } from "./repository-relay/repositoryRelayTar
 /** A registry of the verifier's install: its address, login and way through Keiko's proxy. */
 export interface RegistryRouteResolution {
   readonly url: string;
+  readonly onLogin?: RegistryLoginObserver;
   readonly credential?: RepositoryCredential;
   readonly upstreamProxy?: string;
 }
 
 /**
- * How the install reaches one configured registry, or undefined when it must not: a plain-http
- * registry's credential would cross the forward proxy in clear text; Keiko's gateway refuses
- * credential headers to a plaintext target through a proxy, and so does the install.
+ * Reject a known refusal before writing npm's user configuration. A direct host name still
+ * needs the socket's DNS answers at each login in registryEgress.ts.
  */
 export function registryRouteResolution(
   url: string,
   credential: RepositoryCredential | undefined,
   egress: OutboundHttpEgressConfig | undefined,
+  notices?: RegistryNoticeSource,
+  scoped = false,
 ): RegistryRouteResolution | undefined {
   const registry = new URL(url);
   const upstreamProxy = proxyForTarget(registry, egress);
-  if (registry.protocol === "http:" && credential !== undefined && upstreamProxy !== undefined)
+  const observe =
+    notices !== undefined && registry.protocol === "http:"
+      ? registryLoginObserver(notices, url)
+      : undefined;
+  if (
+    credential !== undefined &&
+    registryLoginTransport(registry, upstreamProxy !== undefined) === "https-required"
+  ) {
+    if (scoped && observe !== undefined)
+      return { url: HTTPS_REQUIRED_SCOPE_REGISTRY, onLogin: observe };
+    observe?.("https-required");
     return undefined;
+  }
+  return resolvedRoute(url, observe, credential, upstreamProxy);
+}
+
+function resolvedRoute(
+  url: string,
+  observe: RegistryLoginObserver | undefined,
+  credential: RepositoryCredential | undefined,
+  upstreamProxy: string | undefined,
+): RegistryRouteResolution {
   return {
     url,
+    ...(observe === undefined ? {} : { onLogin: observe }),
     ...(credential === undefined ? {} : { credential }),
     ...(upstreamProxy === undefined ? {} : { upstreamProxy }),
   };
@@ -52,6 +78,7 @@ export function npmScopeRegistries(
   text: string,
   env: PackageSourceEnv,
   egress: OutboundHttpEgressConfig | undefined,
+  notices?: RegistryNoticeSource,
 ): readonly ScopedDependencyRegistry[] {
   const { repositories } = resolveNpmRegistries(text, env);
   return declaredNpmScopes(text, env).map((scope) => {
@@ -61,7 +88,7 @@ export function npmScopeRegistries(
       // Spellings that name different addresses: npm would ask each its own, so none is certain.
       found === undefined || new Set(declared.values()).size > 1
         ? undefined
-        : registryRouteResolution(found.url, found.credential, egress);
+        : registryRouteResolution(found.url, found.credential, egress, notices, true);
     const spellings = [...declared.keys()].filter((name) => name !== scope);
     return {
       scope,

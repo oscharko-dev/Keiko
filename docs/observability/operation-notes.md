@@ -3846,3 +3846,12 @@ request that may change something is never sent again: it fails and the person d
 `coding-sidecar.gateway.readiness-insufficient` records `probeMode=cooldown` while a settled,
 inconclusive Workbench check holds another attempt. The profile returns the remaining milliseconds
 for the selected deployment. The log carries only the mode and the existing shortfall facts.
+
+## Package registry sign-in
+
+`workspace.registry-login` records a sign-in decision once while a notice is pending. The closed
+`kind` distinguishes a direct internal HTTP sign-in (`internal-http`), a refusal
+(`https-required`) and a failed installation marker (`storage-unavailable`). The correlation
+identifies the deciding operation. A failed marker leaves the notice remembered for the server
+session. The failed write carries a closed error kind, safe frames and a cause chain.
+Registry names, addresses, hashes, logins and request data stay out.

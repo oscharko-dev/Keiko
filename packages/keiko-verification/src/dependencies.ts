@@ -67,6 +67,7 @@ import {
   registryEgressEnv,
   type DependencyRegistry,
   startRegistryEgressProxy,
+  HTTPS_REQUIRED_SCOPE_REGISTRY,
   UNUSABLE_SCOPE_REGISTRY,
   type RegistryEgressWatch,
   type RegistryRoute,
@@ -138,7 +139,7 @@ interface ApprovedOrigins {
   /** npm fetches an address on its public registry there (`keepsPublicAddresses`). */
   readonly publicKept: boolean;
   readonly unscoped: ReadonlySet<string>;
-  readonly scopes: ReadonlyMap<string, string | undefined>;
+  readonly scopes: ReadonlyMap<string, string | DependencyRegistry["onLogin"]>;
 }
 
 function registryOrigins(
@@ -151,16 +152,24 @@ function registryOrigins(
     publicKept: keepsPublicAddresses(registry, root, fs),
     unscoped: new Set([PUBLIC_REGISTRY_ORIGIN, new URL(registry.url).origin]),
     scopes: new Map(
-      (registry.scopes ?? []).map(({ scope, url }) => [
+      (registry.scopes ?? []).map(({ scope, url, onLogin }) => [
         scope,
-        url === UNUSABLE_SCOPE_REGISTRY ? undefined : new URL(url).origin,
+        url === HTTPS_REQUIRED_SCOPE_REGISTRY ? onLogin : routeOrigin(url),
       ]),
     ),
   };
 }
 
+function routeOrigin(url: string): string | undefined {
+  return unusableScope(url) ? undefined : new URL(url).origin;
+}
+
+function unusableScope(url: string): boolean {
+  return url === UNUSABLE_SCOPE_REGISTRY || url === HTTPS_REQUIRED_SCOPE_REGISTRY;
+}
+
 function usableScopes(registry: DependencyRegistry): readonly ScopedDependencyRegistry[] {
-  return (registry.scopes ?? []).filter(({ url }) => url !== UNUSABLE_SCOPE_REGISTRY);
+  return (registry.scopes ?? []).filter(({ url }) => !unusableScope(url));
 }
 
 /**
@@ -476,6 +485,11 @@ function packageScope(location: string, entry: Readonly<Record<string, unknown>>
   return name.startsWith("@") ? name.slice(0, name.indexOf("/")).toLowerCase() : "";
 }
 
+function refuseRegistryScope(onLogin: DependencyRegistry["onLogin"]): LockfileEntryVerdict {
+  onLogin?.("https-required");
+  return "registry-scope-unusable";
+}
+
 function registrySourceVerdict(
   location: string,
   entry: Readonly<Record<string, unknown>>,
@@ -484,7 +498,7 @@ function registrySourceVerdict(
   const scope = packageScope(location, entry);
   const own = approvedOrigins.scopes.has(scope);
   const origin = approvedOrigins.scopes.get(scope);
-  if (own && origin === undefined) return "registry-scope-unusable";
+  if (own && typeof origin !== "string") return refuseRegistryScope(origin);
   if (entry.resolved === undefined) return "approved";
   const source = sourceOrigin(entry.resolved);
   if (source === undefined) return "unapproved-source";
@@ -1634,12 +1648,13 @@ function withRegistryFailure(
 }
 
 function registryRoute(
-  { url, upstreamProxy }: Pick<DependencyRegistry, "url" | "upstreamProxy">,
+  { url, upstreamProxy, onLogin }: Pick<DependencyRegistry, "url" | "upstreamProxy" | "onLogin">,
   extraCaFile: string | undefined,
 ): RegistryRoute {
-  if (upstreamProxy === undefined) return { registry: url };
+  if (upstreamProxy === undefined) return { registry: url, onLogin };
   return {
     registry: url,
+    onLogin,
     connectUpstream: proxiedUpstreamConnector(upstreamProxy, extraCaFile),
     forwardUpstream: proxiedPlainForwarder(upstreamProxy, extraCaFile),
   };
@@ -1655,6 +1670,8 @@ function approvedRegistryProxy(
       ...watch,
       ...registryRoute(registry, extraCaFile),
       extraCaFile,
+      onUnusableLogin: registry.scopes?.find((scope) => scope.url === HTTPS_REQUIRED_SCOPE_REGISTRY)
+        ?.onLogin,
       scopedRoutes: usableScopes(registry).map((scoped) => registryRoute(scoped, extraCaFile)),
     });
 }

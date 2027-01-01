@@ -496,6 +496,7 @@ import { handleDownloadSupportReport } from "./support-report-download.js";
 import { handleCreateSupportReport } from "./support-report-routes.js";
 import { handleClientDiagnosticIngest } from "./client-diagnostics-routes.js";
 import { handleGetCodingModelChoice, handlePutCodingModelChoice } from "./model-choice-handlers.js";
+import { claimRegistryLoginNotice } from "./registry-login-notice.js";
 import { closeDamagedDataNotice, readDamagedData } from "./damaged-data.js";
 import { createProtectionNoticeHandlers } from "./protection-notice.js";
 import { handlePutUnprotectedChoice } from "./unprotected-choice.js";
@@ -1987,6 +1988,11 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     method: "PUT",
     pattern: "/api/coding-workbench/model-choice",
     handler: handlePutCodingModelChoice,
+  },
+  {
+    method: "PUT",
+    pattern: "/api/workspace/registry-login-notice",
+    handler: claimRegistryLoginNotice,
   },
   // Databases Keiko could not read and put aside: shown until the person closes the message.
   { method: "GET", pattern: "/api/workspace/damaged-data", handler: readDamagedData },

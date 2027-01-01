@@ -1,3 +1,4 @@
+import type { RegistryNoticeSource } from "./registry-login-notice.js";
 import { homedir } from "node:os";
 import { CommandDeniedError } from "@oscharko-dev/keiko-security/errors/tools";
 import type { OutboundHttpEgressConfig } from "@oscharko-dev/keiko-model-gateway/internal/http";
@@ -257,18 +258,23 @@ function pythonProxyEnvironment(
 export function verifierDependencyRegistry(
   env: PackageSourceEnv,
   egress: OutboundHttpEgressConfig | undefined,
-  options: UpdatePackageSourceOptions = {},
+  options: UpdatePackageSourceOptions & { readonly registryNotices?: RegistryNoticeSource } = {},
 ): DependencyRegistryResolution | undefined {
   const text = mergedNpmText(env, npmFiles(env, options));
   if (text === undefined) return "unusable";
   const source = verifierSource(text, env);
   if (source.status === "refused") return "unusable";
   const credential = source.status === "configured" ? source.credential : undefined;
-  const route = registryRouteResolution(source.registryUrl, credential, egress);
+  const route = registryRouteResolution(
+    source.registryUrl,
+    credential,
+    egress,
+    options.registryNotices,
+  );
   if (route === undefined) return "unusable";
   // npm's own user configuration is replaced for this install, so its `cafile` is carried over.
   const extraCaFile = npmExtraCaFile(env, egress, { ...options, npmConfig: text });
-  const scopes = npmScopeRegistries(text, env, egress);
+  const scopes = npmScopeRegistries(text, env, egress, options.registryNotices);
   const registry = {
     ...route,
     ...(extraCaFile === undefined ? {} : { extraCaFile }),

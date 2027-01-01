@@ -1,3 +1,4 @@
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, win32 } from "node:path";
@@ -648,6 +649,51 @@ describe("verifierDependencyRegistry (#4877)", () => {
 
   // Review of the combined #4878/#4877 PR: the credential of a plain-http registry crossed the
   // forward proxy in clear text.
+  it("shows a sign-in refusal only when a configured registry is needed", () => {
+    const activityLog = createBufferedServerLogSink();
+    const login = `http://192.0.2.5/
+//192.0.2.5/:_authToken=${TOKEN}`;
+    const resolve = (text: string): ReturnType<typeof verifierDependencyRegistry> =>
+      verifierDependencyRegistry({}, undefined, {
+        ...options(text),
+        registryNotices: { activityLog },
+      });
+    expect(resolve(`registry=${login}`)).toBe("unusable");
+    expect(activityLog.events[0]?.extra?.kind).toBe("https-required");
+  });
+
+  it("only reports the rejected scope when that scope is needed", () => {
+    const activityLog = createBufferedServerLogSink();
+    const registry = verifierDependencyRegistry({}, undefined, {
+      ...options(`@corp:registry=http://192.0.2.5/
+//192.0.2.5/:_authToken=${TOKEN}`),
+      registryNotices: { activityLog },
+    });
+    expect(activityLog.events).toHaveLength(0);
+    if (registry === undefined || registry === "unusable") throw new Error("Missing scope");
+    expect(registry.scopes?.[0]?.credential).toBeUndefined();
+    expect(registry.scopes?.[0]?.url).toBe("https://https-required-scope-registry.invalid/");
+    registry.scopes?.[0]?.onLogin?.("https-required");
+    expect(activityLog.events[0]?.extra?.kind).toBe("https-required");
+  });
+
+  it("refuses a public HTTP login on the default route even without a proxy", () => {
+    const config = `registry=http://192.0.2.5/
+//192.0.2.5/:_authToken=${TOKEN}`;
+    expect(verifierDependencyRegistry({}, undefined, options(config))).toBe("unusable");
+  });
+
+  it("accepts a direct internal literal on a proxy exemption and refuses a public exemption", () => {
+    const source = (host: string): unknown =>
+      verifierDependencyRegistry(
+        {},
+        { httpProxy: "http://proxy.test:3128", noProxy: ["*"] },
+        options(`registry=http://${host}/\n//${host}/:_authToken=${TOKEN}`),
+      );
+    expect(source("10.0.0.1")).toMatchObject({ url: "http://10.0.0.1/" });
+    expect(source("192.0.2.1")).toBe("unusable");
+  });
+
   it("calls a plain-http registry with a credential unusable behind Keiko's forward proxy", () => {
     const npmrc = `registry=http://nexus.example.test/npm/\n//nexus.example.test/npm/:_authToken=${TOKEN}`;
     const proxy = { httpProxy: "http://proxy.example.test:3128" };
@@ -978,6 +1024,7 @@ describe("the registries of npm scopes (#4885)", () => {
     };
     expect(scoped("@corp:registry=https://${HOST}/npm/")).toMatchObject(nowhere);
     const login = `@corp:registry=http://corp.example.test/\n//corp.example.test/:_authToken=${TOKEN}`;
+    expect(scoped(login.replaceAll("corp.example.test", "192.0.2.5"))).toMatchObject(nowhere);
     expect(scoped(login, { httpProxy: "http://proxy.example.test:3128" })).toMatchObject(nowhere);
   });
 });

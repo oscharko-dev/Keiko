@@ -1,3 +1,5 @@
+import { registryLoginObserver } from "../registry-login-notice.js";
+import { RegistryLoginRefusal } from "@oscharko-dev/keiko-security";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
@@ -191,6 +193,7 @@ export interface RepositoryCredentialRelay {
 }
 
 export interface RepositoryRelayUpstreamRequest {
+  readonly loginRegistry?: string | undefined;
   readonly method: RepositoryRelayMethod;
   readonly headers: Readonly<Record<string, string>>;
   readonly signal: AbortSignal;
@@ -219,6 +222,7 @@ export type RepositoryRelayUpstream = (
 export function egressRepositoryRelayUpstream(
   egress: () => OutboundHttpEgressConfig | undefined,
   log: ServerLogSink,
+  uiDbPath?: string,
 ): RepositoryRelayUpstream {
   return (url, request) =>
     gatewayFetch(url, {
@@ -226,6 +230,15 @@ export function egressRepositoryRelayUpstream(
       headers: request.headers,
       egress: {
         ...egress(),
+        ...(request.loginRegistry === undefined || !url.startsWith("http:")
+          ? {}
+          : {
+              registryLogin: registryLoginObserver(
+                { uiDbPath, activityLog: log },
+                request.loginRegistry,
+                request.correlationId,
+              ),
+            }),
         allowPrivateNetwork: request.allowPrivateNetwork,
         denyLoopback: !request.allowLoopback,
         pinProxiedConnectTarget: true,
@@ -483,6 +496,7 @@ const STATUS_OF: Readonly<Record<RepositoryRelayReason, number>> = {
   "secret-invalid": 400,
   "secret-too-short": 400,
   "credential-unusable": 401,
+  "registry-https-required": 403,
   "bindings-exhausted": 503,
   "run-aborted": 409,
   "own-origin-invalid": 400,
@@ -745,20 +759,27 @@ async function sendHop(
 ): Promise<Response> {
   const { target } = context.admission;
   const send = target.upstream ?? context.options.upstream;
-  const headers =
-    hop.credential && target.authorization !== undefined
-      ? { ...base, authorization: target.authorization }
-      : base;
+  const authorization = hop.credential ? target.authorization : undefined;
+  const headers = authorization === undefined ? base : { ...base, authorization };
   try {
     return await send(hop.url.href, {
       method: context.method,
       headers,
+      ...(target.ecosystem !== "pypi" && authorization !== undefined
+        ? { loginRegistry: target.baseUrl }
+        : {}),
       signal: context.signal,
       deniedLoopbackPorts: ownPorts(target.ownOrigin),
       correlationId: target.runId,
       ...hop.network,
     });
   } catch (error) {
+    if (error instanceof RegistryLoginRefusal)
+      throw new RelayRefusal(
+        STATUS_OF["registry-https-required"],
+        "registry-https-required",
+        error.message,
+      );
     if (
       error instanceof OutboundHttpEgressError &&
       error.code === "PROXY_BLOCKED_BY_POLICY" &&

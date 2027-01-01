@@ -1494,6 +1494,39 @@ describe("gatewayFetch DNS-rebinding pinning (AUDIT-SEC-001)", () => {
     }
   });
 
+  it("checks all pinned registry answers on every dispatch, including a change behind a pooled origin", async () => {
+    const origin = createHttpServer((_request, response) => response.writeHead(200).end("ok"));
+    const port = await listen(origin);
+    const lookup = vi
+      .fn()
+      .mockResolvedValueOnce([{ address: "127.0.0.1", family: 4 }])
+      .mockResolvedValueOnce([
+        { address: "127.0.0.1", family: 4 },
+        { address: "192.0.2.77", family: 4 },
+      ])
+      .mockResolvedValueOnce([{ address: "169.254.169.254", family: 4 }]);
+    vi.resetModules();
+    vi.doMock("node:dns/promises", () => ({ lookup }));
+    try {
+      const { unloggedGatewayFetch: read } = await import("./__fixtures__/unloggedGatewayFetch.js");
+      const events: string[] = [];
+      const run = (): Promise<Response> =>
+        read(`http://pinned-target.invalid:${String(port)}/`, {
+          headers: { authorization: "Bearer fixture" },
+          egress: { allowPrivateNetwork: true, registryLogin: (kind) => events.push(kind) },
+        });
+      expect(await (await run()).text()).toBe("ok");
+      await expect(run()).rejects.toThrow("HTTPS");
+      await expect(run()).rejects.toThrow("HTTPS");
+      expect(events).toEqual(["internal-http", "https-required", "https-required"]);
+      expect(lookup).toHaveBeenCalledTimes(3);
+    } finally {
+      await close(origin);
+      vi.doUnmock("node:dns/promises");
+      vi.resetModules();
+    }
+  });
+
   it("still refuses the request when the policy-validated address is blocked (e.g. metadata)", async () => {
     // Simulates a resolver answer that rebinds a previously-approved hostname to the cloud
     // metadata address: the pinned address itself must still go through the same address

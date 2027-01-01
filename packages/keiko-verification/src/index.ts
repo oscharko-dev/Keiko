@@ -94,6 +94,7 @@ export type {
 } from "./summary.js";
 export { npmTrustedCertificates, npmTrustEnvironment } from "./npmTrust.js";
 export {
+  HTTPS_REQUIRED_SCOPE_REGISTRY,
   UNUSABLE_SCOPE_REGISTRY,
   type DependencyRegistry,
   type ScopedDependencyRegistry,
