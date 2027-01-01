@@ -1046,6 +1046,10 @@ describe("Fix 4 — dense desktop text clarity", () => {
     }
   });
 
+  it("leaves the empty workspace mark to the avatar scene", () => {
+    expect(css).not.toMatch(/empty-workspace-blob|emptyWorkspaceBlobPulse/u);
+  });
+
   it("keeps Files root controls above the micro-text floor", () => {
     expect(css).toContain(".files {\n  --files-root-action-reserve: 92px");
 
