@@ -1050,12 +1050,22 @@ function returnToPreviousVersion(
   const previous = state.restoreSnapshots.get(key);
   if (previous === undefined) {
     if (reason !== "failed") {
+      const moved = podIsMoved(state);
+      if (!moved) {
+        // An uncommitted first reading has no previous version. Read it again on discovery.
+        updateDocumentStatusRow(
+          state.options.store._internal.db,
+          state.capsule.id,
+          documentId,
+          "pending",
+        );
+      }
       emitIndexingActivity(state.options.logSink, {
         op: "indexing.document.restored",
         context: documentLogContext(state, documentId),
         reason,
         restoredVectorCount: 0,
-        outcome: "no-snapshot",
+        outcome: moved ? "skipped-model-moved" : "no-snapshot",
       });
     }
     takeRestoreSnapshot(state, documentId);
@@ -1861,6 +1871,9 @@ async function prepareDocumentEmbedding(
 // kept, each document is still finalized on its own (events, counters, snapshot restore), and a
 // document whose shared flush failed deterministically is retried alone, so it fails alone.
 interface PendingEmbeddingDocument {
+  // Published or failed entries have released their restore snapshot. Cleanup must never
+  // mistake them for an abandoned first reading if a later entry or job write throws.
+  settled?: true;
   readonly result: ExtractionResult;
   readonly documentId: DocumentId;
   /** The passages the search model is asked for. */
@@ -2105,7 +2118,7 @@ function* finalizeEmbeddedDocument(
   // A cancellation-only result settles nothing: the document gets its pre-run state back, as a
   // document cancelled before its embedding does (audit of #4831).
   if (isCancellationOnlyEmbedResult(state, embedResult)) {
-    restoreSnapshotOnCancellation(state, documentId);
+    returnToPreviousVersion(state, documentId, "cancelled");
     return;
   }
   const handling = applyEmbedResult(state, result, documentId, [], embedResult);
@@ -2179,11 +2192,15 @@ function settleEntry(
   try {
     const { reusedVectorCount } = entry;
     const settled = { ...result, reusedVectorCount };
-    return [...finalizeEmbeddedDocument(state, entry.result, entry.documentId, settled)];
+    const events = [...finalizeEmbeddedDocument(state, entry.result, entry.documentId, settled)];
+    entry.settled = true;
+    return events;
   } catch (cause) {
     const { sourceId, relativePath } = entry.result;
     const document = { sourceId, documentId: entry.documentId, relativePath };
-    return recordContainedError(state, document, cause);
+    const events = recordContainedError(state, document, cause);
+    entry.settled = true;
+    return events;
   }
 }
 
@@ -2247,7 +2264,10 @@ async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingE
       }
     }
   } finally {
-    abandonPendingEmbedding(state, unsettled);
+    abandonPendingEmbedding(
+      state,
+      unsettled.filter((entry) => entry.settled !== true),
+    );
   }
 }
 
@@ -2414,7 +2434,7 @@ function failExtractedDocument(
 function preservedChunkCount(state: RunState, documentId: DocumentId): number {
   const { db } = state.options.store._internal;
   const kept = countChunksForDocument(db, state.capsule.id, documentId);
-  if (kept > 0) return kept;
+  if (kept > 0 || !state.restoreSnapshots.has(String(documentId))) return kept;
   returnToPreviousVersion(state, documentId, "stopped");
   return countChunksForDocument(db, state.capsule.id, documentId);
 }

@@ -4010,6 +4010,7 @@ describe("runIndexingJob — activity log", () => {
         "DISCOVERY_FAILED:READ_FAILED",
       );
 
+      expect(log.ops()).not.toContain("indexing.document.restored");
       const line = requireLine(log, "indexing.document.extraction-failed");
       expect(line.level).toBe("warn");
       expect(line.category).toBe("indexing");

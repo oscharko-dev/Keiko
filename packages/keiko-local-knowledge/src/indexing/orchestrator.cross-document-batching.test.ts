@@ -81,10 +81,12 @@ interface Run {
   readonly logs: readonly KnowledgeLogEvent[];
   readonly vectorCount: number;
   readonly vectorsOf: (relativePath: string) => number;
+  readonly statuses: readonly string[];
   readonly failedInJobRow: number;
 }
 
 interface RunShape {
+  readonly rejectProgress?: boolean;
   /** Files indexed by a complete earlier run of the same pod. */
   readonly previous?: Readonly<Record<string, string>>;
   /** Closes the iterator right after the first event this returns true for. */
@@ -143,6 +145,13 @@ async function indexFiles(
     });
   try {
     if (shape.previous !== undefined) await collect(jobFor(shape.previous));
+    if (shape.rejectProgress === true) {
+      store._internal.db.exec(`
+        CREATE TEMP TRIGGER reject_progress AFTER UPDATE OF processed_documents ON indexing_jobs
+        WHEN NEW.processed_documents > 0 AND NEW.status = 'running'
+        BEGIN SELECT RAISE(ABORT, 'progress refused'); END;
+      `);
+    }
     const events = await collect(jobFor(files), shape.closeAfter);
     const db = store._internal.db;
     const vectorsByPath = new Map(
@@ -158,6 +167,10 @@ async function indexFiles(
     const jobId = events.find((event) => event.kind === "job-started")?.jobId;
     const jobRow = jobId === undefined ? undefined : selectJobById(db, jobId);
     return {
+      statuses: db
+        .prepare("SELECT status FROM documents ORDER BY id")
+        .all()
+        .map((row) => String(row.status)),
       failedInJobRow: jobRow?.failed_documents ?? -1,
       events,
       logs,
@@ -200,6 +213,21 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
       { kind: "document-skipped", documentId: idOf("b.txt") },
       { kind: "document-embedded", documentId: idOf("a.txt") },
     ]);
+  });
+
+  it("keeps a published group when its subsequent progress write fails", async () => {
+    const run = await indexFiles(
+      shortFiles(2),
+      recordingAdapter().adapter,
+      {},
+      {
+        rejectProgress: true,
+      },
+    );
+    expect(run.events.at(-1)?.kind).toBe("job-failed");
+    expect(run.vectorCount).toBe(2);
+    expect(run.statuses).toEqual(["extracted", "extracted"]);
+    expect(run.logs.some((line) => line.op === "indexing.document.restored")).toBe(false);
   });
 
   it("embeds many short documents in shared calls and keeps their order", async () => {
@@ -604,6 +632,7 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(recorded.calls).toEqual([3, 1, 1]);
     expect(run.vectorsOf("a.txt")).toBe(1);
     expect(run.vectorsOf("c.txt")).toBe(0);
+    expect([...run.statuses].sort()).toEqual(["extracted", "pending", "pending"]);
     expect(run.events.at(-1)?.kind).toBe("job-cancelled");
   });
 
