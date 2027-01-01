@@ -1018,22 +1018,20 @@ describe("memory learning passes", () => {
   });
 
   it("learns what was said in one Chat when the person opens another", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const deps = makeDeps({ env: { KEIKO_MEMORY_LEARNING_IDLE_MS: "3600000" } });
     const first = makeChat(deps);
     const runtime = memoryLearningRuntime(deps);
     runtime.noteChatOpened(first.chatId, undefined);
     writeTurn(deps, first, "I prefer tables for numbers.");
     runtime.noteChatOpened(first.chatId, undefined);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await vi.advanceTimersByTimeAsync(20);
     expect(bodies(deps, first)).toEqual([]);
     runtime.noteChatOpened("another-chat", undefined);
-    // A Chat change waits a second, so a quick switch back and forth starts no pass.
-    await vi.waitFor(
-      () => {
-        expect(bodies(deps, first)).toEqual(["I prefer tables for numbers."]);
-      },
-      { timeout: 5_000 },
-    );
+    await vi.advanceTimersByTimeAsync(999);
+    expect(bodies(deps, first)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(bodies(deps, first)).toEqual(["I prefer tables for numbers."]);
   });
 
   it("never learns a turn written with memory off, even after memory is switched on", async () => {
@@ -2183,19 +2181,16 @@ describe("memory learning passes", () => {
     store = openStore();
     deps = makeDeps({ store, memoryVault: vault });
     // The restart learns the leftover once, without the first fact twice.
-    // A restart waits a fixed five seconds before its first pass, so this test outlives the
-    // default five-second test timeout by design; its own bound is the wait below.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     memoryLearningRuntime(deps).start();
-    await vi.waitFor(
-      () => {
-        expect(bodies(deps, chat)).toEqual([
-          "I drink tea.",
-          "I live in Hamburg.",
-          "I write Atlas in Rust.",
-        ]);
-      },
-      { timeout: 10_000 },
-    );
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(bodies(deps, chat)).toEqual([
+      "I drink tea.",
+      "I live in Hamburg.",
+      "I write Atlas in Rust.",
+    ]);
     expect(learned(deps, chat)).toHaveLength(3);
     store.close();
   }, 20_000);
