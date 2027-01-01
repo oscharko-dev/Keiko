@@ -2,6 +2,7 @@
 // Uses vitest + React Testing Library (jsdom) matching the existing test pattern.
 // jest-axe WCAG check at the end per GroundedAnswer.a11y.test.tsx pattern.
 
+import detailStyles from "./capsule-detail.module.css";
 import {
   act,
   createEvent,
@@ -1018,6 +1019,26 @@ describe("ConnectorGraph — with capsules", () => {
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Back to all Knowledge Pods" })).toBeNull();
     expect(fetchCapsules).toHaveBeenCalledTimes(2);
+  });
+
+  it("warns about a changed search model in the Pod button name and metadata", async () => {
+    const capsule = makeCapsule({
+      knowledgePod: {
+        readiness: "degraded",
+        reindexRecommended: true,
+        queryEmbeddingAllowed: false,
+        guidance: { code: "embedding-mismatch", scope: "pod", tone: "warning" },
+      },
+    });
+    render(<ConnectorGraph fetchCapsulesImpl={fetchWith([capsule])} />);
+    const button = await screen.findByRole("button", {
+      name: /Open Knowledge Pod My Capsule.*search model changed/iu,
+    });
+    expect(screen.getByRole("button", { name: "More for My Capsule" })).toBeVisible();
+    const warning = within(button).getByText("search model changed");
+    expect(warning).toBeVisible();
+    expect(warning).toHaveClass(detailStyles.cmpPodModelChanged);
+    expect(button).toHaveAccessibleName(expect.stringContaining("search model changed"));
   });
 
   it.each([

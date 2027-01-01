@@ -17,6 +17,11 @@
   gap: 28px;
 }
 
+.cmpPodModelChanged {
+  color: var(--feedback-warning);
+  font-weight: var(--weight-semibold);
+}
+
 .cmpJobWithFileErrors {
   color: var(--feedback-warning);
 }

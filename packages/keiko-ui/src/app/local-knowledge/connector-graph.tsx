@@ -565,7 +565,7 @@ function capsuleMeta(
   remainingMs: number | undefined,
   locale: string,
   t: I18nTranslate,
-): string {
+): ReactNode {
   if (capsule.sourceCount === 0) return t("localKnowledge.pod.meta.empty");
   const documents = documentCountText(capsule, t);
   const run = rowRunMeta(
@@ -581,9 +581,15 @@ function capsuleMeta(
     t,
   );
   if (run !== undefined) return run;
-  return capsuleNeedsNewSearchModel(capsule)
-    ? `${documents} · ${t("localKnowledge.pod.meta.modelChanged")}`
-    : documents;
+  if (!capsuleNeedsNewSearchModel(capsule)) return documents;
+  return (
+    <>
+      {documents} ·{" "}
+      <span className={detailStyles.cmpPodModelChanged}>
+        {t("localKnowledge.pod.meta.modelChanged")}
+      </span>
+    </>
+  );
 }
 
 /** The step of a processing pod's large document that an estimate can be made for, per pod. */
@@ -732,6 +738,22 @@ function useCapsuleMenuItems(props: RowActionProps): readonly ActionsMenuItem[] 
   ];
 }
 
+function capsuleIdentity(
+  { capsule, remainingMs }: RowActionProps,
+  state: PodRowState,
+  locale: string,
+  t: I18nTranslate,
+): { name: string; label: string; meta: ReactNode } {
+  const name = capsule.displayName;
+  const meta = capsuleMeta(capsule, state, remainingMs, locale, t);
+  const openLabel = t("localKnowledge.row.openPod", { name });
+  const label =
+    typeof meta === "string"
+      ? openLabel
+      : `${openLabel} · ${t("localKnowledge.pod.meta.modelChanged")}`;
+  return { name, label, meta };
+}
+
 function CapsuleRow(props: RowActionProps): ReactNode {
   const { capsule, busy } = props;
   const t = useTranslate();
@@ -739,11 +761,11 @@ function CapsuleRow(props: RowActionProps): ReactNode {
   const manualRefreshHeadingId = useId();
   const state = props.busyKind === "delete" ? deletingPodRowState : capsuleRowState(capsule);
   const menuItems = useCapsuleMenuItems(props);
-  const name = capsule.displayName;
+  const identity = capsuleIdentity(props, state, locale, t);
   return (
     <>
       <article
-        aria-label={t("localKnowledge.row.article", { name })}
+        aria-label={t("localKnowledge.row.article", { name: identity.name })}
         aria-busy={busy}
         className="lk-capsule-row"
       >
@@ -751,10 +773,8 @@ function CapsuleRow(props: RowActionProps): ReactNode {
           identity={
             <PodDragHandle
               payload={capsulePayload(capsule)}
-              name={name}
-              meta={capsuleMeta(capsule, state, props.remainingMs, locale, t)}
+              {...identity}
               progress={rowRunProgress(state.kind, capsule.latestRun)}
-              label={t("localKnowledge.row.openPod", { name })}
               title={t("localKnowledge.row.openPodTitle")}
               disabled={busy}
               onOpen={() => props.handlers.onOpen(capsule.id)}
@@ -764,13 +784,13 @@ function CapsuleRow(props: RowActionProps): ReactNode {
           next={capsuleNextAction(state.next, props, t)}
           trash={
             <PodTrashButton
-              label={t("localKnowledge.pod.action.delete", { name })}
+              label={t("localKnowledge.pod.action.delete", { name: identity.name })}
               title={t("common.delete")}
               disabled={busy || state.kind === "deleting"}
               onClick={() => props.handlers.onDelete(capsule)}
             />
           }
-          menuLabel={t("localKnowledge.pod.action.more", { name })}
+          menuLabel={t("localKnowledge.pod.action.more", { name: identity.name })}
           menuItems={menuItems}
           busy={busy}
         />
