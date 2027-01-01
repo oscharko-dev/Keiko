@@ -17,6 +17,14 @@ const PUBLISHING_ENVIRONMENTS = new Map([
   ["coding-runtime-publish.yml#publish", "npm-runtime-publish"],
 ]);
 
+const NON_PUBLISHING_ENVIRONMENTS = new Map([
+  ["npm-folder-publish.yml#reserve-tag", "release-tagging"],
+  ["promote-latest.yml#promote", "release-tagging"],
+  ["release-candidate.yml#tag", "release-tagging"],
+  ["release.yml#request", "release-tagging"],
+  ["secret-scanning-queue.yml#triage-queue", "secret-scanning-read"],
+]);
+
 const STABLE_TAG_ONLY_ENVIRONMENT =
   "${{ github.event_name == 'push' && 'portable-release-signing' || '' }}";
 
@@ -38,8 +46,10 @@ describe("workflow deployment records", () => {
   const jobs = environmentJobs();
 
   it("finds every environment-bound job (vacuity guard)", () => {
-    expect(jobs.length).toBeGreaterThanOrEqual(PUBLISHING_ENVIRONMENTS.size + 4);
-    for (const key of PUBLISHING_ENVIRONMENTS.keys()) {
+    expect(jobs.length).toBeGreaterThanOrEqual(
+      PUBLISHING_ENVIRONMENTS.size + NON_PUBLISHING_ENVIRONMENTS.size + 1,
+    );
+    for (const key of [...PUBLISHING_ENVIRONMENTS.keys(), ...NON_PUBLISHING_ENVIRONMENTS.keys()]) {
       expect(jobs.map((job) => job.key)).toContain(key);
     }
   });
@@ -56,12 +66,9 @@ describe("workflow deployment records", () => {
         // Linux release job recorded until #4851; a dispatch and a dev rehearsal record none.
         expect(environment, key).toBe(STABLE_TAG_ONLY_ENVIRONMENT);
       } else {
-        expect(environment, `${key}: set deployment: false or list it as publishing`).toMatchObject(
-          {
-            deployment: false,
-          },
-        );
-        expect(typeof environment.name, key).toBe("string");
+        const name = NON_PUBLISHING_ENVIRONMENTS.get(key);
+        expect(name, key).toBeDefined();
+        expect(environment, key).toMatchObject({ name, deployment: false });
       }
     }
   });
