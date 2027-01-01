@@ -655,7 +655,10 @@ The Editor's Git Retry records an attempt and settlement for each failed read it
 request shares the attempt correlation. The staged and unstaged diff requests share one diff retry
 correlation. Blame is retried only for a requested annotation. An unavailable structured diff or
 blame response carries an HTTP marker beside its schema-valid zero-value body, so the retry settles
-as `retry-failed` with `errorKind: unavailable`. A clean empty result settles as `retry-recovered`.
+as `retry-failed` with `errorKind: unavailable`.
+A retry of a Git read that returns an unavailable reply with reason `timeout` keeps that reason
+in `gitClientOperationReason` under the same correlation id. A clean empty result settles as
+`retry-recovered`.
 When the workspace refuses a Files preview's Editor handoff, the preview stays open and reports
 an unavailable client diagnostic under its own correlation. The event carries the digest of
 `Files preview Editor handoff refused.` without a root, a path, or the workspace's refusal text.

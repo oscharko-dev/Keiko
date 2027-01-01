@@ -779,7 +779,7 @@ describe("Knowledge Pod", () => {
   it("creates a pod and adds its documents through the file dialog", async () => {
     const { page, log } = fakePage();
     await ui.seedPod(page, { name: "Lab pod", documents: 3 });
-    expect(has(log, "textbox:Knowledge Pod display name = Lab pod")).toBe(true);
+    expect(has(log, "textbox:^(Name|Knowledge Pod display name)$ = Lab pod")).toBe(true);
     expect(has(log, "click menuitem:Files…")).toBe(true);
     expect(has(log, "text:^Ready · 3 documents")).toBe(true);
   });

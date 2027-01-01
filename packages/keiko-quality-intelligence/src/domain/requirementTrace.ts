@@ -200,12 +200,22 @@ export function requirementTrace(
   redactor: (text: string) => string = redact,
 ): RequirementTrace {
   const labels = new Set<string>([REQUIREMENT_TRACE_MARKER_LABEL]);
+  const whole = new Set<string>();
+  const refined = new Set<string>();
   for (const { unit, criterion } of resolved) {
     labels.add(documentLabel(unit.entry.documentScope));
     labels.add(requirementLabel(unit.entry.id));
     labels.add(revisionLabel(unit.entry.digest));
-    if (criterion !== undefined)
+    if (criterion === undefined) whole.add(unit.entry.id);
+    else {
+      refined.add(unit.entry.id);
       labels.add(`${JIRA_REQUIREMENT_CRITERION_LABEL_PREFIX}${criterion.id.replace("/", "-")}`);
+    }
+  }
+  // Criterion labels also carry the parent label. Only a mixed trace needs a disambiguator.
+  for (const id of whole) {
+    if (!refined.has(id)) continue;
+    labels.add(`${JIRA_REQUIREMENT_CRITERION_LABEL_PREFIX}${id.replace("/", "-")}-all`);
   }
   const groups = resolved.map((item) => footerGroup(item, redactor).join("\n"));
   return {

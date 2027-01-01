@@ -1259,30 +1259,8 @@
         <div class="ey">Patterns · Git</div>
         <h1>Git window</h1>
         <p class="lead">
-          Review changes, stage files and prepare commits in Changes. Open History to inspect an
-          earlier commit. The examples below show the <a href="MIGRATION.md">migration target</a>.
-        </p>
-        <p class="lead">
-          The shipped Connect panel shows a branch icon, a separate row of actions and a hint below
-          Recent. The proposed Empty view brings the instructions and actions together in one
-          compact hint above Recent.
-        </p>
-        <p class="lead">
-          Changes shows the project count on the tab. When the list hides Keiko files, place their
-          count and Show Keiko files above the list, even when the project count is zero. Show the
-          count as a lower bound if Git stopped early. Hide Keiko files restores the project view.
-          Stage all follows the displayed list. Keep staged files and conflicts visible in both
-          views. The diff of a file in conflict shows both sides between Git's own markers. When the
-          file has no lines to compare, the empty diff says why it can be so and names the next
-          step: keep the version you want, then stage the file.
-        </p>
-        <p class="lead">
-          If Git takes too long to read status, branches, remotes, history, a diff or sync details,
-          show a calm message and Retry beside the affected read. Any other failed read of them says
-          that it failed and also offers Retry. Dismissing the initialization question leaves the
-          request running. If the person reopens the question while the request is pending and it
-          fails, a quiet status says that initialization did not complete. A question opened after
-          settlement starts fresh.
+          Stage files in Changes or inspect a commit in History. Empty shows how to connect a
+          repository. The preview uses fictional data.
         </p>
       </header>
 
@@ -1290,10 +1268,6 @@
         <div class="sec-head">
           <div class="num">01 — SHOWCASE</div>
           <h2>The window, in three states</h2>
-          <p>
-            Select a file to compare changes or open History to inspect a commit. Empty shows how to
-            connect a repository. The examples use fictional data.
-          </p>
         </div>
         <fieldset class="gw-states" aria-label="Preview state">
           <button type="button" data-go="changes" class="on" aria-pressed="true">Changes</button>
@@ -1982,6 +1956,24 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           </div>
         </div>
         <details>
+          <summary class="c-disclosure">Changes and connection states</summary>
+          <p>The examples show the <a href="MIGRATION.md">migration target</a>.</p>
+          <p>
+            The shipped Connect panel shows a branch icon, a separate row of actions and a hint
+            below Recent. The proposed Empty view brings the instructions and actions together in
+            one compact hint above Recent.
+          </p>
+          <p>
+            Changes shows the project count on the tab. When the list hides Keiko files, place their
+            count and Show Keiko files above the list, even when the project count is zero. Show the
+            count as a lower bound if Git stopped early. Hide Keiko files restores the project view.
+            Stage all follows the displayed list. Keep staged files and conflicts visible in both
+            views. The diff of a file in conflict shows both sides between Git's own markers. When
+            the file has no lines to compare, the empty diff says why it can be so and names the
+            next step: keep the version you want, then stage the file.
+          </p>
+        </details>
+        <details>
           <summary class="c-disclosure">Keyboard shortcuts and preview behaviour</summary>
           <p>
             Select a file in Changes to compare the index with HEAD (staged) or the working tree
@@ -2058,6 +2050,13 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
 
       <section class="sec" id="reads">
         <h2>A read that failed</h2>
+        <p>
+          If Git takes too long, show the timeout and Retry together, aligned at the start of the
+          message. Omit the Changes count until Git reports the status. Dismissing the
+          initialization question leaves the request running. If the person reopens the question
+          during the request and it fails, announce the failure there. A question opened after
+          settlement starts fresh.
+        </p>
         <p>
           The message stands where the answer should have been and says how to get it. A failed read
           is an error. A read that ran out of time is a calm hint (see the table on the messages

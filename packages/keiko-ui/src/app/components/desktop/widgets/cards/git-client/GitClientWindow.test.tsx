@@ -4302,6 +4302,8 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
 
       const message = "Git took too long, so Keiko stopped.";
       expect((await screen.findByText(message)).closest('output, [role="status"]')).not.toBeNull();
+      if (operation === "status")
+        expect(screen.getByRole("tab", { name: "Changes" })).toHaveTextContent(/^Changes$/u);
       await user.click(screen.getByRole("button", { name: /^Retry/ }));
       await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
       expect(screen.queryByRole("button", { name: /^Retry/ })).not.toBeInTheDocument();

@@ -301,7 +301,7 @@ describe("ConnectorGraph — empty state", () => {
     await user.click(screen.getByRole("button", { name: /create your first Knowledge Pod/i }));
 
     expect(promptSpy).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: /create Knowledge Pod/i })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: /new Knowledge Pod/i })).toBeInTheDocument();
     promptSpy.mockRestore();
   });
 
@@ -319,16 +319,14 @@ describe("ConnectorGraph — empty state", () => {
     });
     await user.click(createButton);
 
-    const dialog = await screen.findByRole("dialog", { name: "Knowledge Pod erstellen" });
+    const dialog = await screen.findByRole("dialog", { name: "Neuer Knowledge Pod" });
     await waitFor(() => {
       expect(within(dialog).getByText(/Benenne diesen Knowledge Pod/i)).toBeInTheDocument();
     });
-    expect(within(dialog).getByLabelText(/Anzeigename des Knowledge Pod/i)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/^Name$/u)).toBeInTheDocument();
     expect(within(dialog).queryByRole("radiogroup")).toBeNull();
     expect(screen.queryByRole("button", { name: "HTML-Handbuch hinzufügen" })).toBeNull();
-    expect(
-      within(dialog).getByRole("button", { name: "Knowledge Pod erstellen" }),
-    ).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Pod erstellen" })).toBeInTheDocument();
   });
 });
 
@@ -620,7 +618,7 @@ describe("ConnectorGraph — focus when the empty state leaves", () => {
       render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} />);
       await focusCreateFirst();
       await user.keyboard("{Enter}");
-      const dialog = screen.getByRole("dialog", { name: "Create Knowledge Pod" });
+      const dialog = screen.getByRole("dialog", { name: "New Knowledge Pod" });
       connectorList(kind).read.mockRejectedValue(new Error("offline"));
       await refreshConnectorLists();
       await emptyStateLeft();
@@ -765,7 +763,7 @@ describe("ConnectorGraph — with capsules", () => {
     const user = userEvent.setup();
     render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} />);
     await chooseFromMenu(user, "Create pod", /^Documents/);
-    expect(screen.getByRole("dialog", { name: "Create Knowledge Pod" })).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "New Knowledge Pod" })).toBeVisible();
   });
 
   it("opens the Jira create form from the Create pod menu", async () => {
@@ -1769,9 +1767,9 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
       />,
     );
     await chooseFromMenu(user, "Create pod", /^Documents/);
-    const dialog = screen.getByRole("dialog", { name: "Create Knowledge Pod" });
-    await user.type(within(dialog).getByLabelText("Knowledge Pod display name"), "Created Pod");
-    await user.click(within(dialog).getByRole("button", { name: "Create Knowledge Pod" }));
+    const dialog = screen.getByRole("dialog", { name: "New Knowledge Pod" });
+    await user.type(within(dialog).getByLabelText("Name"), "Created Pod");
+    await user.click(within(dialog).getByRole("button", { name: "Create pod" }));
     await waitFor(() =>
       expect(diagnostic).toHaveBeenCalledWith(
         "Knowledge Pod opening failed.",
@@ -1785,7 +1783,7 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
       diagnostic.mock.calls.some(([message]) => message === "Knowledge Pod creation failed."),
     ).toBe(false);
     expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("PRIVATE opening failure");
-    expect(screen.queryByRole("dialog", { name: "Create Knowledge Pod" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "New Knowledge Pod" })).toBeNull();
   });
 
   it("setup regression: opens the newly created pod instead of leaving setup on an existing pod", async () => {
@@ -1801,9 +1799,9 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
       />,
     );
     await chooseFromMenu(user, "Create pod", /^Documents/);
-    const dialog = screen.getByRole("dialog", { name: "Create Knowledge Pod" });
-    await user.type(within(dialog).getByLabelText("Knowledge Pod display name"), "Migration");
-    await user.click(within(dialog).getByRole("button", { name: "Create Knowledge Pod" }));
+    const dialog = screen.getByRole("dialog", { name: "New Knowledge Pod" });
+    await user.type(within(dialog).getByLabelText("Name"), "Migration");
+    await user.click(within(dialog).getByRole("button", { name: "Create pod" }));
     await waitFor(() => expect(onOpenCapsule).toHaveBeenCalledExactlyOnceWith(createdId));
   });
 
@@ -1860,10 +1858,10 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     );
 
     await chooseFromMenu(user, "Create pod", /^Documents/);
-    await user.type(screen.getByLabelText(/pod display name/i), "  Treasury Docs  ");
+    await user.type(screen.getByLabelText(/^Name$/u), "  Treasury Docs  ");
     await user.click(
-      within(screen.getByRole("dialog", { name: /create Knowledge Pod/i })).getByRole("button", {
-        name: /^create Knowledge Pod$/i,
+      within(screen.getByRole("dialog", { name: /new Knowledge Pod/i })).getByRole("button", {
+        name: "Create pod",
       }),
     );
 
@@ -1875,25 +1873,19 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
   });
 
   it.each([
-    [
-      "en",
-      "Create pod",
-      "Documents",
-      "Create Knowledge Pod",
-      "Knowledge Pod display name",
-      "Cancel",
-    ],
+    ["en", "Create pod", "Documents", "New Knowledge Pod", "Name", "Create pod", "Cancel"],
     [
       "de",
       "Pod erstellen",
       "Dokumente",
-      "Knowledge Pod erstellen",
-      "Anzeigename des Knowledge Pod",
+      "Neuer Knowledge Pod",
+      "Name",
+      "Pod erstellen",
       "Abbrechen",
     ],
   ] as const)(
     "asks only for a name in %s",
-    async (locale, menu, kind, createLabel, nameLabel, cancelLabel) => {
+    async (locale, menu, kind, createLabel, nameLabel, submitLabel, cancelLabel) => {
       window.localStorage.setItem(I18N_STORAGE_KEY, locale);
       const user = userEvent.setup();
       render(
@@ -1910,6 +1902,7 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
       expect(within(dialog).queryByRole("radiogroup")).toBeNull();
       expect(within(dialog).queryByRole("radio")).toBeNull();
       expect(within(dialog).getAllByRole("button")).toHaveLength(2);
+      expect(within(dialog).getByRole("button", { name: submitLabel })).toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: cancelLabel })).toBeEnabled();
     },
   );
@@ -1919,9 +1912,9 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     const user = userEvent.setup();
     render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} createCapsuleImpl={createCapsuleImpl} />);
     await chooseFromMenu(user, "Create pod", /^Documents/);
-    const dialog = screen.getByRole("dialog", { name: /create Knowledge Pod/i });
-    await user.type(within(dialog).getByLabelText(/pod display name/i), "   ");
-    await user.click(within(dialog).getByRole("button", { name: /^create Knowledge Pod$/i }));
+    const dialog = screen.getByRole("dialog", { name: /new Knowledge Pod/i });
+    await user.type(within(dialog).getByLabelText(/^Name$/u), "   ");
+    await user.click(within(dialog).getByRole("button", { name: "Create pod" }));
     expect(within(dialog).getByRole("alert")).toHaveTextContent("Pod display name is required.");
     expect(within(dialog).getByRole("alert")).toHaveAttribute("data-tone", "warn");
     expect(createCapsuleImpl).not.toHaveBeenCalled();
@@ -1932,13 +1925,13 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     const user = userEvent.setup();
     render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} createCapsuleImpl={createCapsuleImpl} />);
     await chooseFromMenu(user, "Create pod", /^Documents/);
-    const dialog = screen.getByRole("dialog", { name: /create Knowledge Pod/i });
-    await user.type(within(dialog).getByLabelText(/pod display name/i), "Retry Docs");
-    await user.click(within(dialog).getByRole("button", { name: /^create Knowledge Pod$/i }));
+    const dialog = screen.getByRole("dialog", { name: /new Knowledge Pod/i });
+    await user.type(within(dialog).getByLabelText(/^Name$/u), "Retry Docs");
+    await user.click(within(dialog).getByRole("button", { name: "Create pod" }));
     await waitFor(() =>
-      expect(screen.getByRole("dialog", { name: /create Knowledge Pod/i })).toBeVisible(),
+      expect(screen.getByRole("dialog", { name: /new Knowledge Pod/i })).toBeVisible(),
     );
-    expect(within(dialog).getByLabelText(/pod display name/i)).toHaveValue("Retry Docs");
+    expect(within(dialog).getByLabelText(/^Name$/u)).toHaveValue("Retry Docs");
     expect(within(dialog).getByRole("alert")).toBeVisible();
   });
 
@@ -2780,44 +2773,42 @@ describe("ConnectorGraph — CreateCapsuleDialog focus management (test-plan #26
     trigger.focus();
     await user.click(trigger);
     await user.click(screen.getByRole("menuitem", { name: /^Documents/ }));
-    await screen.findByRole("dialog", { name: /create Knowledge Pod/i });
+    await screen.findByRole("dialog", { name: /new Knowledge Pod/i });
     return { user, trigger };
   }
 
   it("moves focus into the dialog (the name input) on open", async () => {
     await openCreateDialog();
     await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByLabelText(/pod display name/i));
+      expect(document.activeElement).toBe(screen.getByLabelText(/^Name$/u));
     });
   });
 
   it("traps Tab within the dialog, wrapping last -> first", async () => {
     await openCreateDialog();
-    const dialog = screen.getByRole("dialog", { name: /create Knowledge Pod/i });
-    const submitBtn = within(dialog).getByRole("button", { name: /^create Knowledge Pod$/i });
+    const dialog = screen.getByRole("dialog", { name: /new Knowledge Pod/i });
+    const submitBtn = within(dialog).getByRole("button", { name: "Create pod" });
     submitBtn.focus();
     // Tab off the last focusable wraps back to the first (the input).
     fireEvent.keyDown(dialog, { key: "Tab" });
-    expect(document.activeElement).toBe(within(dialog).getByLabelText(/pod display name/i));
+    expect(document.activeElement).toBe(within(dialog).getByLabelText(/^Name$/u));
   });
 
   it("traps Shift+Tab within the dialog, wrapping first -> last", async () => {
     await openCreateDialog();
-    const dialog = screen.getByRole("dialog", { name: /create Knowledge Pod/i });
-    const input = within(dialog).getByLabelText(/pod display name/i);
+    const dialog = screen.getByRole("dialog", { name: /new Knowledge Pod/i });
+    const input = within(dialog).getByLabelText(/^Name$/u);
     input.focus();
     fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
-    expect(document.activeElement).toBe(
-      within(dialog).getByRole("button", { name: /^create Knowledge Pod$/i }),
-    );
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Create pod" }));
   });
 
   it("closes on Escape and restores focus to the trigger", async () => {
     const { trigger } = await openCreateDialog();
-    const dialog = screen.getByRole("dialog", { name: /create Knowledge Pod/i });
+    const dialog = screen.getByRole("dialog", { name: /new Knowledge Pod/i });
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => {
-      expect(screen.queryByRole("dialog", { name: /create Knowledge Pod/i })).toBeNull();
+      expect(screen.queryByRole("dialog", { name: /new Knowledge Pod/i })).toBeNull();
     });
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });

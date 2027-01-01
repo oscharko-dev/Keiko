@@ -15,11 +15,56 @@ function filled(text) {
   );
 }
 
+test("selected modified marks and operators retain 4.5:1 on the actual Git rows", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const tab = await browser.newPage();
+  await tab.goto(page);
+  await tab.addScriptTag({ url: new globalThis.URL("a11y-measure.js", import.meta.url).href });
+  await tab.emulateMedia({ reducedMotion: "reduce" });
+  for (const theme of ["light", "dark"]) {
+    await tab.evaluate((name) => {
+      // Match the theme control so WebKit samples the settled palette during the switch.
+      document.documentElement.dataset.paletteSwitch = "";
+      document.documentElement.dataset.theme = name;
+    }, theme);
+    for (const selector of [".gw-file.sel .gw-status.M", ".gw-drow.del .t-op"]) {
+      const ratio = await tab
+        .locator(selector)
+        .first()
+        .evaluate((element) => {
+          const style = getComputedStyle(element);
+          const row = element.closest(".gw-drow");
+          const background = getComputedStyle(row ?? element).backgroundColor;
+          const active = document.documentElement.dataset.theme;
+          if (!active) throw new Error("Missing Git preview theme");
+          return window.KeikoA11y.measure({
+            fg: style.color,
+            bg: background,
+            base: row ? "var(--ed-bg)" : "var(--surface)",
+            min: 4.5,
+          }).ratios[active];
+        });
+      assert.ok(
+        typeof ratio === "number" && ratio >= 4.5,
+        `${selector} in ${theme} has contrast ${ratio}`,
+      );
+    }
+  }
+});
+
 test("the refusal tables, confirmations and folder question use the product's words", async () => {
   const browser = await chromium.launch();
   try {
     const tab = await browser.newPage();
     await tab.goto(page);
+    assert.equal(await tab.locator("header.phero .lead").count(), 1);
+    assert.equal(await tab.locator(".gw-states + .gw-frame").count(), 1);
+    assert.deepEqual(await tab.locator(".gw-states button").allTextContents(), [
+      "Changes",
+      "History",
+      "Empty",
+    ]);
     const catalogs = { en: optionalWidgetMessages("en"), de: optionalWidgetMessages("de") };
     /** @type {Record<string, number>} */
     const rows = {};

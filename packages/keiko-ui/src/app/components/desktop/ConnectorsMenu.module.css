@@ -45,7 +45,8 @@
   color: var(--fg);
   background: var(--surface-overlay);
   box-shadow: 0 8px 30px #0003;
-  font-size: var(--text-body-sm);
+  /* The small body size follows the reading setting, including the recovery line. */
+  font-size: 0.8125rem;
   line-height: 1.4;
 }
 .cmpSection {
@@ -181,7 +182,7 @@
 .cmpEmpty {
   margin: 0;
   padding: 4px 8px 8px;
-  font-size: var(--text-body-sm);
+  font-size: 0.8125rem;
   color: var(--fg-muted);
 }
 .cmpModes {
@@ -224,7 +225,7 @@
   gap: 4px 8px;
   margin: 0;
   padding: 4px 8px 8px;
-  font-size: var(--text-body-sm);
+  font-size: 0.8125rem;
   color: var(--fg-muted);
 }
 .cmpStatus .cmpManage {
@@ -237,7 +238,7 @@
 .cmpError {
   margin: 0;
   padding: 6px 8px;
-  font-size: var(--text-body-sm);
+  font-size: 0.8125rem;
   color: var(--feedback-danger);
 }
 @media (prefers-reduced-motion: reduce) {

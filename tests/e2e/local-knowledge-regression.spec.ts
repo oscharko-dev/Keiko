@@ -903,21 +903,21 @@ async function captureGroundingCatalogEvidence(
 async function uiCreateCapsule(page: Page, displayName: string): Promise<KnowledgeCapsule> {
   await page.getByRole("button", { name: "Create pod", exact: true }).click();
   await page.getByRole("menuitem", { name: /^Documents/u }).click();
-  const createDialog = page.getByRole("dialog", { name: "Create Knowledge Pod" });
+  const createDialog = page.getByRole("dialog", { name: "New Knowledge Pod" });
   await expect(createDialog.getByRole("textbox")).toHaveCount(1);
   await expect(createDialog.getByRole("radio")).toHaveCount(0);
   await expect(createDialog.getByRole("checkbox")).toHaveCount(0);
   await expect(createDialog.getByRole("combobox")).toHaveCount(0);
   await expect(createDialog.getByRole("group")).toHaveCount(0);
-  await createDialog.getByRole("button", { name: "Create Knowledge Pod" }).click();
+  await createDialog.getByRole("button", { name: "Create pod", exact: true }).click();
   await expect(createDialog.getByRole("alert")).toHaveText("Pod display name is required.");
-  await createDialog.getByLabel("Knowledge Pod display name").fill(displayName);
+  await createDialog.getByLabel("Name", { exact: true }).fill(displayName);
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
       new URL(response.url()).pathname === "/api/local-knowledge/capsules",
   );
-  await createDialog.getByRole("button", { name: "Create Knowledge Pod" }).click();
+  await createDialog.getByRole("button", { name: "Create pod", exact: true }).click();
   const response = await responsePromise;
   expect(response.status()).toBe(201);
   expect(response.request().postDataJSON()).toEqual({ displayName: displayName.trim() });

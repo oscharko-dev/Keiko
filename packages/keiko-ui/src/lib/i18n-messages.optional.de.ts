@@ -3574,6 +3574,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.failed": "Nicht gespeichert. Bitte erneut versuchen.",
   "atlassianConnectors.live.title": "Jira Live-Pods",
   "atlassianConnectors.connect.title": "Jira verbinden",
+  "atlassianConnectors.live.connect": "Verbinden",
   "atlassianConnectors.live.add": "Jira Pod erstellen",
   "chat.mcp.tool": "MCP-Aktion",
   "chat.mcp.writeApproval.title": "MCP-Aktion freigeben",

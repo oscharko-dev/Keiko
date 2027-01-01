@@ -421,7 +421,8 @@ describe("live UI journey wiring", () => {
   it("uses real UI controls for all setup mutations and shares the real browser turn owner", () => {
     const setup = read("browser-rules-knowledge-setup.mjs");
     for (const control of [
-      "Create Knowledge Pod",
+      "New Knowledge Pod",
+      "Create pod",
       "Process only specific documents",
       "Process now: this Knowledge Pod",
       "Use in this chat",

@@ -3386,6 +3386,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.connectors.failed": "Not saved. Try again.",
   "atlassianConnectors.live.title": "Jira Live Pods",
   "atlassianConnectors.connect.title": "Connect Jira",
+  "atlassianConnectors.live.connect": "Connect",
   "atlassianConnectors.live.add": "Create Jira Pod",
   "chat.mcp.tool": "MCP action",
   "chat.mcp.writeApproval.title": "Approve MCP action",

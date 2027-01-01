@@ -91,7 +91,7 @@ export function isGitWireUnavailableReason(value: unknown): value is GitWireUnav
   return typeof value === "string" && GIT_WIRE_UNAVAILABLE_REASONS.has(value);
 }
 
-/** Read responses distinguish a spent deadline without widening the sync or diagnostic contract. */
+/** Read responses and retry diagnostics distinguish a deadline. Sync keeps its own reasons. */
 export type GitReadUnavailableReason = GitWireUnavailableReason | "timeout";
 
 export function isGitReadUnavailableReason(value: unknown): value is GitReadUnavailableReason {

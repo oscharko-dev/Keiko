@@ -317,13 +317,13 @@ async function openedBrowserKnowledgePod(page, name, capsuleId, checkpoint) {
   }
   await page.getByRole("button", { name: "Create pod", exact: true }).click();
   await page.getByRole("menuitem", { name: /^Documents/u }).click();
-  const dialog = page.getByRole("dialog", { name: "Create Knowledge Pod", exact: true });
+  const dialog = page.getByRole("dialog", { name: "New Knowledge Pod", exact: true });
   await expect(dialog.getByRole("textbox")).toHaveCount(1);
   for (const role of ["radio", "checkbox", "combobox"])
     await expect(dialog.getByRole(role)).toHaveCount(0);
-  await dialog.getByLabel("Knowledge Pod display name", { exact: true }).fill(name);
+  await dialog.getByLabel("Name", { exact: true }).fill(name);
   const created = await responseAfter(page, "POST", "/api/local-knowledge/capsules", () =>
-    dialog.getByRole("button", { name: "Create Knowledge Pod", exact: true }).click(),
+    dialog.getByRole("button", { name: "Create pod", exact: true }).click(),
   );
   assert.equal(created.status(), 201);
   assert.deepEqual(created.request().postDataJSON(), { displayName: name });
