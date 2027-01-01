@@ -16,7 +16,7 @@ export function leaveOutPart(
   return (): null => null;
 }
 
-// Written to the Activity Log only, never shown.
+// Diagnostic records, never shown in the interface.
 const PART_FAILURE_RECORD = {
   setup: "Model setup could not load.",
   optional: "Optional desktop module could not load.",
