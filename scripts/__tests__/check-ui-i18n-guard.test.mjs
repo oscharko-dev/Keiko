@@ -281,6 +281,9 @@ test("recognizes user-facing JSX, a11y attributes, and return strings", () => {
 });
 
 test.each([
+  'return ok ? "already saved" : "try later";',
+  'return ok ? t("ok.done") : "try later";',
+  'return ok ? "already saved" : t("ok.failed");',
   'return "Saved";',
   'return "Loading…";',
   'return ok ? "Saved" : "Failed";',
@@ -298,6 +301,8 @@ test.each([
 });
 
 test.each([
+  'const sample = \'return ok ? "already saved" : "try later"\';',
+  'return ok ? "idle" : "var(--opacity-disabled, 0.6)";',
   'return "idle";',
   'return ok ? "ready" : "blocked";',
   'return "POST";',
@@ -2871,4 +2876,11 @@ test("pruning the literal ledger only drops literals and files that are gone, ne
   });
   expect(pruneLiteralBaseline(recorded, recorded)).toEqual(recorded);
   expect(pruneLiteralBaseline({}, current)).toEqual({});
+});
+
+test("preserves direct returns after a regexp and scopes conditional phrases to value branches", () => {
+  expect(hasUserFacingTextLine(`if (/'/.test(name)) return "please retry";`)).toBe(true);
+  expect(hasUserFacingTextLine('return ok ? ok : { key: "left right" };')).toBe(false);
+  expect(hasUserFacingTextLine('    ? "already saved"')).toBe(true);
+  expect(hasUserFacingTextLine('    : "try later";')).toBe(true);
 });

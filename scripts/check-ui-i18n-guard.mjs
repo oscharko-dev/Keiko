@@ -214,6 +214,37 @@ function isCopyWord(value) {
   );
 }
 
+function hasReturnPhrase(expression) {
+  const value = unwrapTransparent(expression);
+  if (ts.isConditionalExpression(value)) {
+    return hasReturnPhrase(value.whenTrue) || hasReturnPhrase(value.whenFalse);
+  }
+  return (
+    ts.isStringLiteralLike(value) &&
+    WHITESPACE_LETTER_PIVOT_PATTERN.test(value.text) &&
+    isTranslatableCopy(value.text) &&
+    !MACHINE_VALUE_PATTERNS.some((pattern) => pattern.test(value.text))
+  );
+}
+
+// Parse only candidate lines. A property colon inside a returned object is not a branch.
+// Supply the missing condition for a wrapped branch that starts on its own line.
+function hasConditionalReturnPhrase(line) {
+  const part = line.trimStart();
+  if (!line.includes("?") && !part.startsWith(":")) return false;
+  if (!WHITESPACE_LETTER_PIVOT_PATTERN.test(line)) return false;
+  let source = line;
+  if (part.startsWith("?")) source = "return condition " + part;
+  else if (part.startsWith(":")) source = "return condition ? value " + part;
+  else if (!/\breturn\b/u.test(line)) return false;
+  const file = ts.createSourceFile("line.tsx", source, ts.ScriptTarget.Latest);
+  function visit(node) {
+    if (ts.isReturnStatement(node) && node.expression) return hasReturnPhrase(node.expression);
+    return ts.forEachChild(node, visit) === true;
+  }
+  return visit(file);
+}
+
 function hasCapitalisedCopyValue(line) {
   return literalsWithContext(line).some(
     (literal) => isValuePosition(literal.before) && isCopyWord(literal.value),
@@ -747,6 +778,7 @@ export function hasUserFacingTextLine(line) {
     hasUserFacingJsxText(line) ||
     hasUserFacingAttribute(line) ||
     hasUserFacingStringReturn(line) ||
+    hasConditionalReturnPhrase(line) ||
     hasCapitalisedCopyValue(line)
   );
 }
