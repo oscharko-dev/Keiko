@@ -265,7 +265,7 @@ rules as on macOS apply. The run does not consult the project choice or probe th
 Old preferences and chat history are readable by older stores and have no effect on new runs.
 One information message per installation explains the rights and approvals. Run details retain
 the explanation. The installation's user preferences hold the display marker. Keiko's own check
-step of such a task follows the same decision (2027-01-01): where Windows does not start the
+step of such a task follows the same decision, applied on 2027-01-01: where Windows does not start the
 supervisor or the step Node.js, it goes on without the sandbox and asks nobody. Trust in the
 project's scripts is still asked for. Windows project checks outside the Workbench keep their own
 protection rules.
@@ -1750,8 +1750,8 @@ changes neither the relay nor which servers and tools a task may use.
 The Workbench verifies the sidecar, approval and declared native pins before deciding whether
 Windows can use its optional supervisor. On Windows x64, a missing or policy-refused supervisor
 leaves no executable binding for that image. If the private copy cannot be created or started
-for the same reasons, the Workbench asks the person, and only their yes selects the same governed
-plain-child path (1.25 of 2026-12-24). This includes
+for the same reasons, the Workbench selects the same governed plain-child path without a question
+(1.28; from 1.25 to 1.27 only the person's yes did). This includes
 a prerequisite volume or owner inspection whose PowerShell host never identified itself with
 Keiko's start marker (ADR-0182 D7). The runtime and Workbench checks share this rule. Neither may
 execute the unverified copy. A refusal, a malformed answer or a timeout after that marker still
@@ -2046,8 +2046,7 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   input. A slow start is no refusal: no caller receives a verdict, and no run goes
   on without its guard, until the program has answered or has stayed silent for 60 seconds. A
   program silent that long is treated like the message program application control puts in its
-  place: Keiko asks the person first (1.25 of 2026-12-24), after a yes the run takes the governed plain-child
-  path, and later callers are told at once. Asked again after a refusal, it gets 5 seconds
+  place: a Workbench check goes on without the sandbox (1.28), and later callers are told at once. Asked again after a refusal, it gets 5 seconds
   before that refusal answers. Keiko keeps watching that one program and accepts a
   late reply for later runs after rechecking the installed file. The time each verdict took is
   recorded (`runtime.windows-start-check.completed`). A project check waits for the same verdict:

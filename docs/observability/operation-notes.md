@@ -2286,10 +2286,10 @@ supervisor never authorizes switching to the host. The rest of this paragraph is
 Workbench check. A launch probe that failed for
 another reason than Windows, the program or its silence leaves the isolated backend selected, and
 `editor.verification.workspace` records `probe-failed` on that correlation. A supervisor that is
-refused, answers wrongly, exits without its answer or stays silent for 60 seconds leads to the
-person's question (`runtime.process-guard.choice-asked`, subject `check`) unless they have already
-allowed it. After a yes the same line records `windows-workbench-host`, and
-`runtime.process-guard.unavailable` names the reason.
+refused, answers wrongly, exits without its answer or stays silent for 60 seconds lets the check go
+on without the sandbox. The same line then records `windows-workbench-host`, and
+`runtime.process-guard.unavailable` names the reason. Nobody is asked; up to Keiko 1.15 a question
+(`runtime.process-guard.choice-asked`, subject `check`) came first.
 
 `editor.verification.windows-step-toolchain-roots` records `omittedCount` when the launcher
 leaves out admitted toolchain directories or narrows the grants after an access refusal.

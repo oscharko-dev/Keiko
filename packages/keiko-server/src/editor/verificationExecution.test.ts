@@ -1794,8 +1794,14 @@ describe("Windows Workbench step availability", () => {
         report: { results: [{ status: "skipped" }] },
       });
       expect(notify).not.toHaveBeenCalled();
-      await expect(run([])).resolves.toBeDefined();
+      // One skipped step excuses no other one.
+      const [step] = plan.steps;
+      if (step === undefined) throw new Error("expected a skipped step");
+      const { skipReason: _skipped, ...runnable } = step;
+      await run([step, runnable]);
       expect(notify).toHaveBeenCalledOnce();
+      await run([runnable, step]);
+      expect(notify).toHaveBeenCalledTimes(2);
     } finally {
       platform.mockRestore();
       await rm(root, { recursive: true, force: true });

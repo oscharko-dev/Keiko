@@ -1033,7 +1033,7 @@ function canProbeWorkbench(args: ExecuteVerificationArgs, probe: NetworkIsolatio
 // backend and distinguish verified absence from a missing or invalid attestation.
 type WorkbenchBackend = "none" | "isolated" | "probed" | "host";
 
-// A plan whose every step is already skipped starts nothing, so there is nothing to ask about.
+// A plan whose every step is already skipped starts nothing, so no host is chosen or logged.
 function startsNothing({ steps }: VerificationPlan): boolean {
   return steps.length > 0 && steps.every((step) => step.skipReason !== undefined);
 }
@@ -1190,7 +1190,6 @@ async function disposeStepNode(
 
 interface StepNodeRun {
   targetRefusal?: string | undefined;
-  /** A step could only have gone on without its sandbox, which the person has not allowed. */
   workbench: WorkbenchBackend;
   readonly args: ExecuteVerificationArgs;
   readonly timed: TimedNetworkIsolationProbe;
@@ -1287,8 +1286,8 @@ async function settleStepNodeStart(
   await disposeStepNode(args, node);
   const reason = node.startReason;
   // Application control may put a program in place of the step Node.js that stays open and never
-  // identifies itself. Like a refused start, that leaves this check without its boundary, and the
-  // person is asked. The probe keeps watching: a slow but genuine start serves the next check.
+  // identifies itself. Like a refused start, that leaves this check without its boundary, and it
+  // goes on without the sandbox. The probe keeps watching: a slow but genuine start serves the next check.
   const fallback = canUseWorkbenchHost && reason !== "probe-failed";
   const failure = reportStepNodeStart(args, reason, fallback);
   if (fallback) return { supervisor: undefined, node: undefined, startRefusal: reason };

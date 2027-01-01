@@ -20,9 +20,9 @@ rights, and the host's network and application control policy applies. Modes, to
 Undo and the audit trail are the same as on macOS. One notice per installation explains this, and
 the run details keep it. Starting a task asks no question about protection and offers no choice.
 
-A project check inside a task can still ask. Without a container runtime and without a usable
-process supervisor, the check asks **Run without sandbox** or **Don’t run**. A check outside a
-Workbench task never asks; it is refused instead.
+Keiko's own project check inside a task follows the same rule. Without a container runtime and
+without a usable process supervisor it goes on without the sandbox and records why. It asks only
+whether you trust the project's scripts. A check outside a Workbench task is refused instead.
 
 ## Diagnostic steps
 
@@ -31,7 +31,8 @@ Workbench task never asks; it is refused instead.
 2. Check runtime availability in the Workbench. A failed sidecar or native image verification
    blocks startup. A missing runtime and an optional helper that could not start have different
    remedies.
-3. If a project check inside a task waits for an answer, `runtime.process-guard.choice-asked` names
+3. In a report from Keiko 1.15 or earlier, a project check can wait for an answer about the
+   sandbox: `runtime.process-guard.choice-asked` names
    the reason (`blocked` or `unanswered`) and `runtime.process-guard.choice-answered` the decision,
    `withdrawn` when Windows started the supervisor before anyone answered, or `superseded` when more
    than 32 starts waited and this was the oldest.
@@ -98,8 +99,7 @@ not appear as error messages in the Workbench.
 Choose a regular project checkout. If the Workbench reports a missing or damaged runtime,
 restore the approved package using the installation method for that machine. In a managed
 installation, contact the team that supplies the package. Keep application control enabled.
-The notice that commands run without a sandbox needs no action. A project check that asks first
-needs an answer: **Run without sandbox**, or **Don’t run** until the IT team allows the supervisor.
+The notice that commands run without a sandbox needs no action.
 
 An interrupted run blocks nothing. Open its task in Coding History and check the saved work.
 
