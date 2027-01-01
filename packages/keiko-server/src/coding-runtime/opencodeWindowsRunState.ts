@@ -248,6 +248,8 @@ async function allocateBase(place: Place, ports: WindowsRunStatePorts): Promise<
   return base;
 }
 
+const busyCodes: readonly string[] = WINDOWS_ATOMIC_RENAME_RETRY_CODES;
+
 // A virus scanner or the search indexer may hold a folder that was just written, for moments.
 function moveFolder(from: string, to: string, ports: WindowsRunStatePorts): void {
   try {
@@ -256,7 +258,7 @@ function moveFolder(from: string, to: string, ports: WindowsRunStatePorts): void
     });
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
-    if (WINDOWS_ATOMIC_RENAME_RETRY_CODES.some((busy) => busy === code)) refused("in-use");
+    if (code !== undefined && busyCodes.includes(code)) refused("in-use");
     throw error;
   }
 }

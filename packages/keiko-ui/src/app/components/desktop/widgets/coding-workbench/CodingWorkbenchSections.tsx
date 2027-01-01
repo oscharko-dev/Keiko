@@ -1646,7 +1646,8 @@ function agentSections(
 function modeTitle({ agent, shownMode }: ModeChip, t: CodingWorkbenchTranslate): string {
   const authority = t(`codingWorkbench.mode.${shownMode}.label`);
   const description = t(`codingWorkbench.mode.${shownMode}.description`);
-  return `${agent === undefined ? "" : `${agent.label} · `}${authority}. ${description}`;
+  const own = agent === undefined ? "" : `${agent.label} · `;
+  return `${own}${authority}. ${description}`;
 }
 
 function ConfirmedMode({ id, label }: { readonly id: string; readonly label: string }): ReactNode {

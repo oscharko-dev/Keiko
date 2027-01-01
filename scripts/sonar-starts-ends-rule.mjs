@@ -2,7 +2,10 @@
 // fixed text. `eslint-plugin-sonarjs` does not ship that rule, so the local Sonar check passed a
 // line SonarCloud rejected. This covers the regular-expression form of it.
 const LITERAL_CHARACTER = String.raw`(?:[^\\^$.*+?()[\]{}|]|\\[^\dA-Za-z])`;
-const ANCHORED_TEXT = new RegExp(`^(?:\\^${LITERAL_CHARACTER}+|${LITERAL_CHARACTER}+\\$)$`, "u");
+const ANCHORED_TEXT = new RegExp(
+  String.raw`^(?:\^${LITERAL_CHARACTER}+|${LITERAL_CHARACTER}+\$)$`,
+  "u",
+);
 
 export function anchorsFixedText(regex) {
   return regex !== undefined && !/[imy]/u.test(regex.flags) && ANCHORED_TEXT.test(regex.pattern);

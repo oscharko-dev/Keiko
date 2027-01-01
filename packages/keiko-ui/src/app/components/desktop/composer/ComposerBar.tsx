@@ -362,7 +362,7 @@ function moveByArrow(event: KeyboardEvent, panel: HTMLElement | null): void {
   if (panel === null || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
   event.preventDefault();
   const rows = [...panel.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-  const at = rows.findIndex((row) => row === event.target);
+  const at = event.target instanceof HTMLButtonElement ? rows.indexOf(event.target) : -1;
   const step = event.key === "ArrowDown" ? 1 : -1;
   const from = at === -1 && step === -1 ? 0 : at;
   rows.at((from + step + rows.length) % rows.length)?.focus();

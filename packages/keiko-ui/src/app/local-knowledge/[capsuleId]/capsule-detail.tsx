@@ -343,13 +343,13 @@ function MoreRowsButton({
   readonly t: I18nTranslate;
 }): ReactNode {
   if (!showAll && hiddenCount <= 0) return null;
+  const showMore =
+    hiddenCount === 1
+      ? t(oneLabel)
+      : t("localKnowledge.detail.rows.showMore", { count: hiddenCount, noun });
   return (
     <Button type="button" variant="ghost" onClick={onToggle}>
-      {showAll
-        ? t("localKnowledge.detail.rows.showFewer", { noun })
-        : hiddenCount === 1
-          ? t(oneLabel)
-          : t("localKnowledge.detail.rows.showMore", { count: hiddenCount, noun })}
+      {showAll ? t("localKnowledge.detail.rows.showFewer", { noun }) : showMore}
     </Button>
   );
 }

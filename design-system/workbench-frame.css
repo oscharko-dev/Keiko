@@ -1285,10 +1285,6 @@
   display: none;
   margin-left: auto;
 }
-.wf-composers .wf-box {
-  grid-template-columns: minmax(0, 1fr);
-  container-type: inline-size;
-}
 .wf-skill {
   min-width: 0;
   max-width: 200px;
@@ -1330,9 +1326,6 @@
 .wf-composers .wf-side {
   height: auto;
   padding: 12px;
-}
-.wf-composers .ph {
-  margin: 0;
 }
 .wf-where {
   display: flex;
@@ -1438,11 +1431,14 @@
   fill: currentColor;
 }
 .wf-composers .wf-box {
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
   padding: 8px;
   border-color: var(--fg-muted);
   border-radius: 16px;
 }
 .wf-composers .ph {
+  margin: 0;
   padding: 3px 4px;
   font-size: 15px;
 }
