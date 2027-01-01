@@ -321,6 +321,22 @@ function NoDiff({ conflicted }: { readonly conflicted: boolean }): ReactNode {
   );
 }
 
+function SelectDiffFile(): ReactNode {
+  const t = useTranslate();
+  return (
+    <div className="rv-empty" aria-label={t("gitClientWindow.ui.diff")}>
+      <h2 className="rv-empty-h">{t("gitClientWindow.ui.diff")}</h2>
+      <p className="rv-empty-p">{t("gitClientWindow.ui.selectChange")}</p>
+    </div>
+  );
+}
+
+function hasPreview(
+  response: DiffState["response"],
+): response is NonNullable<DiffState["response"]> {
+  return response !== null && (response.files.length > 0 || response.truncated);
+}
+
 function DiffBody({
   conflicted,
   selectedChangePath,
@@ -337,14 +353,7 @@ function DiffBody({
   const t = useTranslate();
   const number = new Intl.NumberFormat(useLocale());
   if (selectedCommit !== null) return <CommitDetailMeta entry={selectedCommit} />;
-  if (selectedChangePath === null) {
-    return (
-      <div className="rv-empty" aria-label={t("gitClientWindow.ui.diff")}>
-        <h2 className="rv-empty-h">{t("gitClientWindow.ui.diff")}</h2>
-        <p className="rv-empty-p">{t("gitClientWindow.ui.selectChange")}</p>
-      </div>
-    );
-  }
+  if (selectedChangePath === null) return <SelectDiffFile />;
   if (state.timedOut === true || state.unavailable === true || state.error !== null) {
     return <DiffReadFailure state={state} onRetry={onRetry} />;
   }
@@ -355,12 +364,11 @@ function DiffBody({
       </output>
     );
   }
-  if (state.response === null || (state.response.files.length === 0 && !state.response.truncated)) {
-    return <NoDiff conflicted={conflicted} />;
-  }
+  if (!hasPreview(state.response)) return <NoDiff conflicted={conflicted} />;
+  const { truncated, files } = state.response;
   return (
     <div className="rv-body">
-      {state.response.truncated ? (
+      {truncated ? (
         <output className={`${styles.cmpText} ${styles.cmpTruncated}`}>
           {t("gitClientWindow.diff.truncated", {
             bytes: number.format(state.response.maxBytes),
@@ -368,9 +376,9 @@ function DiffBody({
           })}
         </output>
       ) : null}
-      {state.response.files.map((file, index) => (
+      {files.map((file, index) => (
         <DiffFileSection
-          showFileTruncated={!state.response?.truncated}
+          showFileTruncated={!truncated}
           key={file.path}
           file={file}
           index={index}

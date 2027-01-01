@@ -897,10 +897,11 @@ function DiffContent({
       />
     );
   }
-  if (changes.diffTruncated && (changes.diff === null || changes.diff.files.length === 0))
-    return <ChangesMessage role="status" text={t("codingWorkbench.changes.diff.truncated")} />;
   if (changes.diffStatus === "empty" || changes.diff === null) {
-    return <ChangesMessage text={t("codingWorkbench.changes.diff.empty")} />;
+    const key = changes.diffTruncated
+      ? "codingWorkbench.changes.diff.truncated"
+      : "codingWorkbench.changes.diff.empty";
+    return <ChangesMessage text={t(key)} />;
   }
   return (
     <div className="rv-body">

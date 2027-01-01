@@ -340,10 +340,12 @@ function handleHunkHeaderLine(line: string, state: ParserState): boolean {
   state.current ??= mutableFile(UNKNOWN_PATH);
   flushHunk(state);
   const pos = parseHunkHeader(line);
-  const oldStart = pos?.oldStart ?? 1;
-  const newStart = pos?.newStart ?? 1;
-  const oldCount = pos?.oldCount ?? 1;
-  const newCount = pos?.newCount ?? 1;
+  const { oldStart, newStart, oldCount, newCount } = pos ?? {
+    oldStart: 1,
+    newStart: 1,
+    oldCount: 1,
+    newCount: 1,
+  };
   state.oldLine = oldStart;
   state.newLine = newStart;
   state.currentHunk = {
@@ -413,20 +415,23 @@ function finishPreview(
   options: DiffParseOptions,
 ): void {
   const last = state.current;
-  // A quoted or redacted header can disappear from the UI grammar. Fail closed if its
-  // sections do not correspond one-to-one with the files we were able to retain.
-  const sections = options.lineTotals ? input.match(/^diff --git /gmu)?.length : undefined;
-  const nextFile = byteTruncated && raw.startsWith("diff --git ", input.length);
-  const clipped = byteTruncated || options.sourceTruncated === true;
-  if (byteTruncated && options.sourceTruncated !== true && last && !last.binary)
+  if (byteTruncated && options.sourceTruncated !== true && last !== null && !last.binary)
     countRemainingChanges(raw, input.length, state);
   flushFile(state);
-  if (clipped && !nextFile && last === state.files.at(-1)) {
-    markLastFileTruncated(
-      last,
-      !byteTruncated && sections === state.files.length ? options.lineTotals : undefined,
-    );
-  }
+  if (!byteTruncated && options.sourceTruncated !== true) return;
+  if (last !== state.files.at(-1) || raw.startsWith("diff --git ", input.length)) return;
+  markLastFileTruncated(last, matchingTotals(options, input, byteTruncated, state.files.length));
+}
+
+function matchingTotals(
+  options: DiffParseOptions,
+  input: string,
+  byteTruncated: boolean,
+  retained: number,
+): DiffFile["lineTotals"] {
+  if (byteTruncated || options.lineTotals === undefined) return undefined;
+  // A quoted or redacted header may disappear from the UI grammar. Reject ambiguous sections.
+  return input.match(/^diff --git /gmu)?.length === retained ? options.lineTotals : undefined;
 }
 
 // --- main parser ------------------------------------------------------------

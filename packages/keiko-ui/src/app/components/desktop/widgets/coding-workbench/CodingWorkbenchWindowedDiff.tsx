@@ -70,15 +70,7 @@ function targetsFor(
   return unnamed?.has(file) === true ? NO_DIFF_TARGETS : targets;
 }
 
-export function CodingWorkbenchDiffFiles({
-  surface,
-  files,
-  idPrefix,
-  labels,
-  unnamed,
-  readOnly = false,
-  incomplete = false,
-}: {
+interface WorkbenchFilesProps {
   /** Which Workbench surface shows the diff, for the one-time windowing report. */
   readonly surface: ClientCodingWorkbenchDiffSurface;
   readonly files: readonly GitEditorDiffFile[];
@@ -88,8 +80,20 @@ export function CodingWorkbenchDiffFiles({
   readonly unnamed?: ReadonlySet<GitEditorDiffFile>;
   readonly readOnly?: boolean;
   readonly incomplete?: boolean;
-}): ReactNode {
+}
+
+function IncompleteDiffNotice(): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  return (
+    <output className={`rv-truncated ${styles.changesMessage ?? ""}`} data-tone="info">
+      <Icons.info size={16} aria-hidden="true" />
+      {t("codingWorkbench.changes.diff.truncated")}
+    </output>
+  );
+}
+
+export function CodingWorkbenchDiffFiles(props: WorkbenchFilesProps): ReactNode {
+  const { surface, files, idPrefix, labels, unnamed, readOnly = false, incomplete = false } = props;
   const windowed = useMemo(() => isWindowedDiff(files), [files]);
   const contextualTargets = useDiffTargets(surface);
   const targets = readOnly ? NO_DIFF_TARGETS : contextualTargets;
@@ -100,12 +104,7 @@ export function CodingWorkbenchDiffFiles({
         files.some((file) => !unnamed?.has(file) && file.addedLines + file.removedLines > 0)
       }
     >
-      {incomplete ? (
-        <output className={`rv-truncated ${styles.changesMessage ?? ""}`} data-tone="info">
-          <Icons.info size={16} aria-hidden="true" />
-          {t("codingWorkbench.changes.diff.truncated")}
-        </output>
-      ) : null}
+      {incomplete ? <IncompleteDiffNotice /> : null}
       {windowed ? (
         <WindowedDiff
           incomplete={incomplete}
@@ -220,15 +219,8 @@ interface WindowedDiffProps {
   readonly targets: DiffTargets;
 }
 
-function WindowedDiff({
-  incomplete,
-  surface,
-  files,
-  idPrefix,
-  labels,
-  unnamed,
-  targets,
-}: WindowedDiffProps): ReactNode {
+function WindowedDiff(props: WindowedDiffProps): ReactNode {
+  const { incomplete, surface, files, idPrefix, labels, unnamed, targets } = props;
   const t = useCodingWorkbenchTranslate();
   const formatNumber = useNumberFormat();
   const { fileIndex, file, view, selectFile, selectPage } = useDiffWindowState(surface, files);
