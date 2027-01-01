@@ -17,7 +17,7 @@
     },
     {
       "path": "design-system/keiko-editor-tokens.css",
-      "sha256": "d700a53897ed52060f66b917e55c88b7d77c5dd9b76ab4583635e1f436637494"
+      "sha256": "edf2c4201200c23411ed59a2bd8f7e8054708cdf76ff47dec810b45c2452f63c"
     },
     {
       "path": "design-system/keiko-inputs.css",
@@ -149,11 +149,11 @@
   "referenceFileSha256": {
     "keiko-tokens.css": "2828e1262d313f177c6fcc1560823b44a05b3f2e305a161be72a4c1a1de3660b",
     "keiko-semantic-tokens.css": "c1abbbc51b4ed8a5f6984131708076352e246db970c8e0f4feae555fcc752f90",
-    "keiko-editor-tokens.css": "d700a53897ed52060f66b917e55c88b7d77c5dd9b76ab4583635e1f436637494"
+    "keiko-editor-tokens.css": "edf2c4201200c23411ed59a2bd8f7e8054708cdf76ff47dec810b45c2452f63c"
   },
   "run": {
-    "generatedAt": "2027-01-01T08:49:18.926Z",
-    "repoHeadSha": "d610ea8f525fbea92446753bdcc349f17f81ac15"
+    "generatedAt": "2027-01-01T10:08:08.079Z",
+    "repoHeadSha": "c13b417d222cd3ae2a2d014c2997b79623bb51fe"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "tokenFidelity": {

@@ -1577,4 +1577,5 @@ records and captures 11 and 13 changed; the other captures are byte-identical.
 
 The editor's shared token sheet and `globals.css` changed for forced colours. The same producer ran on
 2027-01-01 on Linux x64 with Node 26.13.1. All nine Chromium cases passed, including the real BFF
-outage. The three evidence records bind the new sources.
+outage. The three evidence records bind the new sources. Captures 11 and 13 changed slightly; the
+others are byte-identical.

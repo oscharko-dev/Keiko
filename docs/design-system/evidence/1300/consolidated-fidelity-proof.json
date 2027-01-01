@@ -16,7 +16,7 @@
     },
     {
       "path": "design-system/keiko-editor-tokens.css",
-      "sha256": "d700a53897ed52060f66b917e55c88b7d77c5dd9b76ab4583635e1f436637494"
+      "sha256": "edf2c4201200c23411ed59a2bd8f7e8054708cdf76ff47dec810b45c2452f63c"
     },
     {
       "path": "design-system/keiko-inputs.css",
@@ -159,9 +159,9 @@
     "keiko-nav.css": "00d067ece7d3b8707f920d18954b6851ea4d69ab1098e6bd70dd45349c8e99c4"
   },
   "run": {
-    "startedAt": "2027-01-01T08:43:54.541Z",
-    "generatedAt": "2027-01-01T08:44:01.228Z",
-    "repoHeadSha": "d610ea8f525fbea92446753bdcc349f17f81ac15"
+    "startedAt": "2027-01-01T10:02:51.577Z",
+    "generatedAt": "2027-01-01T10:02:58.124Z",
+    "repoHeadSha": "3b24ed8b9d22aa8ad6cc0deaa4e94347448b6136"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "groupR": {
@@ -415,7 +415,7 @@
   "boundedRowSmoke": {
     "ok": true,
     "rowCount": 250,
-    "durationMs": 0.09999999962747097,
+    "durationMs": 1,
     "afterScrollTop": 8613,
     "scrollHeight": 9033,
     "clientHeight": 420,
