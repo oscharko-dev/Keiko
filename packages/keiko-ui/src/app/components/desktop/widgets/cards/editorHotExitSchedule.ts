@@ -79,7 +79,7 @@ function flush(key: string): Promise<void> {
 // request with the text therefore leaves at once; the ordinary write follows in case the page stays,
 // which it does when the person answers the browser's question that way.
 function flushAllBeforePageEnds(): void {
-  for (const key of [...pending.keys()]) {
+  for (const key of pending.keys()) {
     const snapshot = takeSnapshot(key);
     if (snapshot === null) continue;
     void settled(writeEditorHotExitContent(snapshot));

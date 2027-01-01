@@ -106,11 +106,15 @@ export interface ConnectToChatDialogProps {
   readonly listChats?: typeof fetchChats;
   readonly connect?: typeof connectGitChangeToChat;
   readonly createChat?: typeof createDesktopChat;
+  /** False for a managed task folder: the chat history leaves its chats out, so none starts there. */
+  readonly canStartChat?: boolean;
 }
 
 interface ChatCatalog {
   /** Takes in a chat this dialog started, so that it stays chosen when connecting is refused. */
   readonly add: (chat: Chat) => void;
+  /** Whether the picker offers a new chat; the one this dialog started is enough. */
+  readonly offersNew: boolean;
   readonly chats: readonly Chat[];
   readonly loading: boolean;
   readonly error: string | null;
@@ -119,8 +123,10 @@ interface ChatCatalog {
 function useChatCatalog(
   projectId: string,
   listChats: typeof fetchChats,
+  canStartChat: boolean,
   t: I18nTranslate,
 ): ChatCatalog {
+  const [started, setStarted] = useState(false);
   const [chats, setChats] = useState<readonly Chat[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -145,9 +151,10 @@ function useChatCatalog(
     };
   }, [projectId, listChats, t]);
   const add = useCallback((chat: Chat): void => {
+    setStarted(true);
     setChats((current) => [chat, ...current]);
   }, []);
-  return { chats, loading, error, add };
+  return { chats, loading, error, add, offersNew: canStartChat && !started };
 }
 
 function buildConnectInput(
@@ -201,10 +208,12 @@ function ChatField({
   readonly catalog: ChatCatalog;
   readonly t: I18nTranslate;
 }): ReactNode {
-  const { chats, loading, error } = catalog;
+  const { chats, loading, error, offersNew } = catalog;
   // A chat reads the repository it was started in. Every chat a person starts elsewhere belongs to
   // another one, so without this entry a repository added later could never be connected.
-  const startNew = { value: NEW_CHAT, label: t("gitChangeScope.connect.newChat") };
+  const startNew = offersNew
+    ? [{ value: NEW_CHAT, label: t("gitChangeScope.connect.newChat") }]
+    : [];
   const empty = !loading && error === null && chats.length === 0;
   return (
     <label style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
@@ -214,9 +223,11 @@ function ChatField({
         ariaLabel={t("gitChangeScope.connect.chatLabel")}
         menuTitle={t("gitChangeScope.connect.chatLabel")}
         placeholder={t("gitChangeScope.connect.chatPlaceholder")}
-        disabled={loading}
+        disabled={loading || (empty && !offersNew)}
         sections={[
-          { options: [startNew, ...chats.map((chat) => ({ value: chat.id, label: chat.title }))] },
+          {
+            options: [...startNew, ...chats.map((chat) => ({ value: chat.id, label: chat.title }))],
+          },
         ]}
         onValueChange={onChatIdChange}
       />
@@ -225,7 +236,12 @@ function ChatField({
           {error}
         </span>
       ) : null}
-      {empty ? <span style={SUBTLE_TEXT_STYLE}>{t("gitChangeScope.connect.noChats")}</span> : null}
+      {chatId === NEW_CHAT ? (
+        <span style={SUBTLE_TEXT_STYLE}>{t("gitChangeScope.connect.newChatHint")}</span>
+      ) : null}
+      {empty && chatId !== NEW_CHAT ? (
+        <span style={SUBTLE_TEXT_STYLE}>{t("gitChangeScope.connect.noChats")}</span>
+      ) : null}
     </label>
   );
 }
@@ -674,9 +690,10 @@ export function ConnectToChatDialog({
   listChats = fetchChats,
   connect = connectGitChangeToChat,
   createChat = createDesktopChat,
+  canStartChat = true,
 }: ConnectToChatDialogProps): ReactNode {
   const t = useTranslate();
-  const catalog = useChatCatalog(projectId, listChats, t);
+  const catalog = useChatCatalog(projectId, listChats, canStartChat, t);
   const baseChoices = useMemo(
     () => usableBaseBranchChoices(currentBranch, baseBranchChoices),
     [baseBranchChoices, currentBranch],

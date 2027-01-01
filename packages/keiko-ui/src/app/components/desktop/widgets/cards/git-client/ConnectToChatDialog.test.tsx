@@ -223,6 +223,7 @@ describe("ConnectToChatDialog", () => {
     expect(screen.getByRole("button", { name: "Connect" })).toBeDisabled();
     await user.click(screen.getByRole("combobox", { name: "Chat" }));
     await user.click(await screen.findByRole("option", { name: "New chat for this repository" }));
+    expect(screen.getByText(/You find it in the chat history\./u)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
     expect(createChat).toHaveBeenCalledExactlyOnceWith({
@@ -258,6 +259,21 @@ describe("ConnectToChatDialog", () => {
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
     expect(createChat).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("combobox", { name: "Chat" }));
+    expect(await screen.findAllByRole("option")).toHaveLength(1);
+  });
+
+  // The chat history leaves out chats of managed task folders, so one started there would be lost.
+  it("starts no chat in a managed task folder", async () => {
+    render(
+      <ConnectToChatDialog
+        {...baseProps()}
+        canStartChat={false}
+        listChats={vi.fn(async (): Promise<ChatsResponse> => ({ chats: [] }))}
+      />,
+    );
+    expect(await screen.findByText("No chat was started in this repository yet.")).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Chat" })).toBeDisabled();
   });
 
   it("keeps Connect disabled while there is no current branch to compare from", async () => {

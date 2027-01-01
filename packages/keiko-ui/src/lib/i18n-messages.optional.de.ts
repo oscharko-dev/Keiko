@@ -6853,8 +6853,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitChangeScope.connect.cancel": "Abbrechen",
   "gitChangeScope.connect.openButton": "Mit Chat verbinden",
   "gitChangeScope.connect.newChat": "Neuer Chat für dieses Repository",
-  "gitChangeScope.connect.noChats":
-    "In diesem Repository wurde noch kein Chat gestartet. Wähle „Neuer Chat für dieses Repository“; du findest ihn im Chatverlauf.",
+  "gitChangeScope.connect.noChats": "In diesem Repository wurde noch kein Chat gestartet.",
+  "gitChangeScope.connect.newChatHint":
+    "Keiko benennt den Chat nach dem Branch. Du findest ihn im Chatverlauf.",
   "gitChangeScope.connect.noBaseBranch":
     "Wähle einen anderen Basis-Branch, bevor du diese Git-Änderung verbindest.",
   "gitChangeScope.connect.chatLoadError":

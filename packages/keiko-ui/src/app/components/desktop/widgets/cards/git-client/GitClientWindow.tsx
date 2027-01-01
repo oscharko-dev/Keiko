@@ -3538,6 +3538,7 @@ export function GitClientWindow({
           baseBranchName={inferredBaseBranch}
           baseBranchChoices={activeBranches.map((branch) => branch.name)}
           onClose={() => setConnectToChatOpen(false)}
+          canStartChat={!lockedToActiveRoot}
         />
       ) : null}
     </div>
