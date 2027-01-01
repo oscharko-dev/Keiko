@@ -48,10 +48,9 @@ function git(args) {
   });
 }
 
-// Which files a run answers for (#4667). A whole-tree analysis after a rule engine change takes far
-// longer than Core quality's bound leaves once lint has run, so CI splits the two answers: `changed`
-// is the diff alone (Core quality), `engine` is every source file and only when the rule engine
-// changed (its own job). A local run, with neither, gives both answers at once.
+// On pull requests Core quality checks the diff (changed). A change to the rule engine
+// also triggers analysis of every source file in sonar-rules-engine (engine). Repository lint
+// runs in separate shards. A local run defaults to full, combining both Sonar scopes.
 export const SONAR_RULES_SCOPES = Object.freeze(["changed", "engine", "full"]);
 
 /** The requested scope, `full` when none is named, or undefined for a name this gate does not know. */
@@ -498,7 +497,7 @@ export async function evaluate({
 }
 
 async function checkFiles({ files, whole, scope, lint, ignored, diffOf }) {
-  if (files.length === 0) return { failures: [], ok: true, summary: emptySummary(scope) };
+  if (files.length === 0) return { failures: [], ok: true, summary: emptySummary(scope, whole) };
   const reported = summarise(await lint(files)).filter((finding) => !ignored(finding));
   const findings = onAddedLines(reported, diffOf);
   return verdictFor(findings, files.length, whole);
@@ -532,7 +531,9 @@ function mergeBase(run, baseRef) {
   }
 }
 
-function emptySummary(scope) {
+function emptySummary(scope, whole) {
+  if (whole)
+    return "sonar-rules: PASS — the rule engine changed but no source files are in Sonar's main scope.";
   return scope === "engine"
     ? "sonar-rules: PASS — the rule engine did not change, so no file needs the whole-tree check."
     : "sonar-rules: PASS — no changed source files in Sonar's main scope.";
@@ -607,7 +608,7 @@ export function existsInTree(path) {
 // raises its own heap instead of its npm script line, which design evidence pins byte for byte.
 // A whole-tree group peaked at 7.8 GB on a workstation, close to the former 8 GB (#4667). The
 // groups run one after another, so one process at a time holds this heap on the 16 GB runner, as
-// Core quality's lint step holds the same 12 GB.
+// each Repository lint shard uses the same 12 GB.
 export const SONAR_RULES_HEAP_MB = 12288;
 
 export function needsLargerHeap(heapLimitBytes = getHeapStatistics().heap_size_limit) {
