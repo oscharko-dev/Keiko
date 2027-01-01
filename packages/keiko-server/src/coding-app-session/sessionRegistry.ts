@@ -215,6 +215,7 @@ interface IssuedSession {
    * eviction. An id opened again keeps it: a stream of the earlier proof may still have to settle.
    */
   readonly ranOutRotation?: number;
+  readonly ranOutApprovalId?: string;
 }
 
 interface RegistryState {
@@ -478,7 +479,10 @@ function expireStoredSession(state: RegistryState, stored: StoredSession, nowMs:
     return expireApprovalSessions(state, nowMs);
   const expired = endSession(state, stored.sessionId) ? 1 : 0;
   const reason = expiryReason(state, stored, nowMs);
-  if (expired > 0 && reason !== "invalid-clock") rememberRunOut(state, stored.sessionId);
+  // A backwards observation still ends authority. It is not a sign-out:
+  // the existing reader can keep text, never admit another operation.
+  if (expired > 0 && Number.isSafeInteger(nowMs) && nowMs >= 0)
+    rememberRunOut(state, stored.sessionId, stored.approval);
   recordObservedExpiry(state, expired, reason);
   return expired;
 }
@@ -650,28 +654,43 @@ function verifyForCookieRepair(
 
 function rememberIssuedSession(state: RegistryState, stored: StoredSession): void {
   const { sessionId, rotationCount, secretHash } = stored;
-  const ranOutRotation = state.issuedSessionIds.get(sessionId)?.ranOutRotation;
+  const previous = state.issuedSessionIds.get(sessionId);
   state.issuedSessionIds.delete(sessionId);
   state.issuedSessionIds.set(sessionId, {
     rotationCount,
     secretHash,
-    ...(ranOutRotation === undefined ? {} : { ranOutRotation }),
+    ...(previous?.ranOutRotation === undefined ? {} : { ranOutRotation: previous.ranOutRotation }),
+    ...(previous?.ranOutApprovalId === undefined
+      ? {}
+      : { ranOutApprovalId: previous.ranOutApprovalId }),
   });
   if (state.issuedSessionIds.size <= MAX_REMEMBERED_SESSION_IDS) return;
   const oldest = state.issuedSessionIds.keys().next();
   if (oldest.done !== true) state.issuedSessionIds.delete(oldest.value);
 }
 
-function rememberRunOut(state: RegistryState, sessionId: string): void {
+function rememberRunOut(
+  state: RegistryState,
+  sessionId: string,
+  approval: StoredSession["approval"],
+): void {
   const issued = state.issuedSessionIds.get(sessionId);
   // A changed entry keeps its place, so remembering this never prolongs how long an id is known.
   if (issued !== undefined)
-    state.issuedSessionIds.set(sessionId, { ...issued, ranOutRotation: issued.rotationCount });
+    state.issuedSessionIds.set(sessionId, {
+      ...issued,
+      ranOutRotation: issued.rotationCount,
+      ...(approval === undefined ? {} : { ranOutApprovalId: approval.approvalId }),
+    });
 }
 
 // A sign-out is a decision, also when the time had already run out: nothing is kept after it.
 function revokeSession(state: RegistryState, sessionId: string): void {
   endSession(state, sessionId);
+  clearRunOut(state, sessionId);
+}
+
+function clearRunOut(state: RegistryState, sessionId: string): void {
   const issued = state.issuedSessionIds.get(sessionId);
   if (issued?.ranOutRotation === undefined) return;
   const { rotationCount, secretHash } = issued;
@@ -911,7 +930,7 @@ function expireApprovalSessions(state: RegistryState, observedAtMs: number): num
   for (const session of state.sessions.values()) {
     if (session.approval === undefined || observedAtMs < session.approval.expiresAtMs) continue;
     endSession(state, session.sessionId);
-    rememberRunOut(state, session.sessionId);
+    rememberRunOut(state, session.sessionId, session.approval);
     expired += 1;
   }
   recordObservedExpiry(state, expired, "approval");
@@ -920,6 +939,10 @@ function expireApprovalSessions(state: RegistryState, observedAtMs: number): num
 }
 
 function revokeApprovalSessions(state: RegistryState, approvalId: string): number {
+  // A grant can be withdrawn after the matching stream has already closed.
+  for (const [id, issued] of state.issuedSessionIds) {
+    if (issued.ranOutApprovalId === approvalId) clearRunOut(state, id);
+  }
   let revoked = 0;
   for (const session of state.sessions.values()) {
     if (session.approval?.approvalId !== approvalId) continue;

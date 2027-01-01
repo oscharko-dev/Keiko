@@ -150,6 +150,18 @@ describe("requirement trace labels and footer (#4179 review, defect 7 and 11)", 
     expect(traceA.labels[1]).not.toBe(traceB.labels[1]);
   });
 
+  it("preserves a whole requirement beside its criterion in either order", () => {
+    const units = unitsOf(entries("doc:a"));
+    const ids = ["LH-001", "LH-001/AC2"];
+    for (const order of [ids, [...ids].reverse()]) {
+      const resolved = resolveRequirementReferences(order, units);
+      if (!resolved.ok) throw new Error("expected resolution");
+      expect(requirementTrace(resolved.resolved).labels).toEqual(
+        expect.arrayContaining(["keiko-req-LH-001", "keiko-ac-LH-001-AC2", "keiko-ac-LH-001-all"]),
+      );
+    }
+  });
+
   it("labels several requirements and a criterion of one item", () => {
     const units = unitsOf(entries("doc:a"));
     const resolved = resolveRequirementReferences(["LH-001/AC2", "LH-002"], units);

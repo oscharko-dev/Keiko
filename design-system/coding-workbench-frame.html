@@ -1226,10 +1226,12 @@
             The Workbench has no skill choice of its own; a skill is called there by typing /.
           </li>
           <li>
-            No status line while nothing runs. In a window below 600 px height the composer folds to
-            its input line while a decision waits; a Stop button then stands in the status line. A
-            click or Tab into the field opens the row again; digits typed there stay text, they
-            answer only while the card has the focus.
+            No visible idle sentence while nothing runs. Announce the return to “No active coding
+            run” in the same live region, for screen readers alone. Keep run states and any
+            readiness problems visible. In a window below 600 px height the composer folds to its
+            input line while a decision waits; a Stop button then stands in the status line. A click
+            or Tab into the field opens the row again; digits typed there stay text, they answer
+            only while the card has the focus.
           </li>
         </ul>
         <!-- /composer -->
@@ -5103,10 +5105,15 @@ received &quot;1.0 s&quot;</pre>
                 >
               </td>
               <td>
-                Check again; What to do: Check the package source in Settings. Then check again.<br /><span
-                  lang="de"
-                  >Erneut prüfen; Was tun?: Prüfe die Paketquelle in den Einstellungen. Dann prüfe
-                  erneut.</span
+                Check again; What to do: Check the package source in Settings. On macOS outside
+                Docker or Podman, Keiko keeps your existing node_modules, even from another
+                platform. Without them, it skips Yarn or pnpm projects and projects that need
+                install scripts or binding.gyp.<br /><span lang="de"
+                  >Erneut prüfen; Was tun?: Prüfe die Paketquelle in den Einstellungen. Unter macOS
+                  außerhalb von Docker oder Podman lässt Keiko deine vorhandenen node_modules
+                  unverändert, auch von anderen Plattformen. Bei einer Neuinstallation überspringt
+                  Keiko Prüfungen, wenn das Projekt Installationsskripte oder binding.gyp braucht
+                  oder Yarn oder pnpm verwendet.</span
                 >
               </td>
               <td>Amber</td>

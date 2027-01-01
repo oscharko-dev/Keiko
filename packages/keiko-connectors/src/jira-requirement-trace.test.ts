@@ -290,9 +290,6 @@ describe("compareJiraTraceSources", () => {
 
 describe("labels against footers", () => {
   type Named = readonly [requirement: string, criterion: number];
-  /** Labels cannot say that a requirement is also meant as a whole beside its own criteria. */
-  const sayable = (named: readonly Named[]): readonly Named[] =>
-    named.filter(([id, ac]) => ac > 0 || !named.some(([other, one]) => other === id && one > 0));
   const reference = ([id, ac]: Named): string => (ac === 0 ? id : `${id}/AC${String(ac)}`);
   const footerOf = (named: readonly Named[]): string => {
     const groups = named.map(([id, ac]) =>
@@ -303,15 +300,40 @@ describe("labels against footers", () => {
     return `${START}\n${groups.join("\n\n")}\n${END}`;
   };
   const labelsOf = (named: readonly Named[]): readonly string[] =>
-    named.flatMap(([id, ac]) => [
-      `keiko-req-${id}`,
-      ...(ac === 0 ? [] : [`keiko-ac-${reference([id, ac]).replace("/", "-")}`]),
-    ]);
+    named.flatMap(([id, ac]) => {
+      const both = ac === 0 && named.some(([other, part]) => other === id && part > 0);
+      const labels = [`keiko-req-${id}`];
+      if (both) labels.push(`keiko-ac-${id.replace("/", "-")}-all`);
+      if (ac > 0) labels.push(`keiko-ac-${reference([id, ac]).replace("/", "-")}`);
+      return labels;
+    });
+
+  it("distinguishes a mixed trace from a legacy criterion-only trace", () => {
+    const mixed = jiraTraceSource(null, ["keiko-req-R1", "keiko-ac-R1-all", "keiko-ac-R1-AC1"]);
+    const legacy = jiraTraceSource(null, ["keiko-req-R1", "keiko-ac-R1-AC1"]);
+    expect(compareJiraTraceSources(mixed, legacy)).toBe("overlapping");
+    expect(compareJiraTraceSources(mixed, declaredJiraTraceSource(["R1/AC1", "R1"]))).toBe("same");
+  });
+
+  it("retains a whole reference in a legacy mixed footer when the other issue has labels alone", () => {
+    const pair = [
+      ["R1", 0],
+      ["R1", 1],
+    ] as const;
+    const legacy = labelsOf([["R1", 1]]);
+    const issue = jiraTraceSource(footerOf(pair), legacy);
+    const criterion = jiraTraceSource(undefined, legacy);
+    const mixed = jiraTraceSource(undefined, labelsOf(pair));
+    expect(compareJiraTraceSources(issue, criterion)).toBe("overlapping");
+    expect(compareJiraTraceSources(criterion, issue)).toBe("overlapping");
+    expect(compareJiraTraceSources(issue, mixed)).toBe("same");
+    expect(compareJiraTraceSources(mixed, issue)).toBe("same");
+  });
 
   it("say the same about two items (property)", async () => {
     const named = arrayOf(
       (random: Random): Named => [
-        random.pick(["R1", "R10", "R-1", "R/1"]),
+        random.pick(["R1", "R10", "R-1", "R_1"]),
         random.pick([0, 0, 1, 2, 10, 12, 123]),
       ],
       1,
@@ -321,13 +343,18 @@ describe("labels against footers", () => {
     await checkProperty<readonly [Named[], Named[]]>({
       name: "jira labels compare as footers",
       generate: (random) => [named(random), named(random)],
-      property: ([one, other]) => {
-        const [left, right] = [sayable(one), sayable(other)];
+      property: ([left, right]) => {
         const byFooter = compareJiraTraceSources(
           jiraTraceSource(footerOf(left), []),
           jiraTraceSource(footerOf(right), []),
         );
         outcomes.add(byFooter);
+        expect(
+          compareJiraTraceSources(
+            declaredJiraTraceSource(left.map(reference)),
+            jiraTraceSource(footerOf(right), []),
+          ),
+        ).toBe(byFooter);
         expect(
           compareJiraTraceSources(
             jiraTraceSource(null, labelsOf(left)),

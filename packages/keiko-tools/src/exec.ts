@@ -57,7 +57,12 @@ import {
   type WorkspaceInfo,
 } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
-import { CommandCancelledError, CommandDeniedError, CommandTimeoutError } from "./errors.js";
+import {
+  CommandCancelledError,
+  CommandDeniedError,
+  CommandTimeoutError,
+  ExecutableNotFoundError,
+} from "./errors.js";
 import {
   buildChildEnv,
   collectCredentialEnvValues,
@@ -1254,7 +1259,7 @@ export function defaultResolveExecutable(command: string, deps: ExecutableResolv
       return candidate.real;
     }
   }
-  throw new CommandDeniedError(`executable not found on PATH: ${command}`, command);
+  throw new ExecutableNotFoundError(`executable not found on PATH: ${command}`, command);
 }
 
 // The command/args/attestation actually handed to spawn. For an inherited-network run this is the

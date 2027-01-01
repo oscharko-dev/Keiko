@@ -1,7 +1,7 @@
 import { bffFetchJson } from "./http";
 
 const DAMAGED_DATA_PATH = "/api/workspace/damaged-data";
-const DAMAGED_DATA_STORES = ["chats", "knowledge", "memory"] as const;
+const DAMAGED_DATA_STORES = ["chats", "knowledge", "memory", "editor"] as const;
 
 export type DamagedDataStore = (typeof DAMAGED_DATA_STORES)[number];
 

@@ -103,6 +103,12 @@ test("speed gauge examples use the Lift glyph stroke", () => {
     /\.c-speed svg\s*\{[^}]*stroke-width: ([0-9.]+);/u,
   )?.[1];
   assert.equal(width, stroke);
+  const gauges = read("components.html").matchAll(
+    /<svg\b[^>]*stroke-width="([0-9.]+)"[^>]*>\s*<path class="dial"/gu,
+  );
+  const widths = Array.from(gauges, (match) => match[1]);
+  assert.ok(widths.length > 0);
+  for (const inline of widths) assert.equal(inline, stroke);
 });
 
 test("speed gauge track uses readable secondary ink", () => {
@@ -195,6 +201,12 @@ test("the catalogue distinguishes deployed names from reference-only proposals",
     seen.add(name);
   }
   assert.deepEqual(seen, new Set([...deployed, ...scoped, ...documented]));
+  const additions = seen.size - deployed.size - scoped.size;
+  assert.ok(
+    read("AUDIT.md").includes(
+      `The current catalogue lists ${seen.size} names across ${deployed.size} compiled bindings, ${scoped.size} component names and ${additions} reference additions.`,
+    ),
+  );
 });
 
 test("surface inventory includes every window and presentation file exactly once", () => {
@@ -719,6 +731,27 @@ async function gaugeBounds(page) {
       3,
     );
     for (const width of [320, 390, 900, 901, 980, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      const offsets = await speed.locator(".sp-tl").evaluateAll((titles) =>
+        titles.map((title) => {
+          const tile = title.closest(".sp-tile");
+          if (!tile) throw new Error("Missing speed tile");
+          const rect = title.getBoundingClientRect();
+          return rect.top + rect.height / 2 - tile.getBoundingClientRect().top;
+        }),
+      );
+      assert.equal(offsets.length, 4);
+      assert.ok(Math.max(...offsets) - Math.min(...offsets) <= 1, lang + " at " + width);
+      for (const stage of await speed.locator(".sp-stage").all()) {
+        const blank = await stage.evaluate((node) => {
+          const bar = node.querySelector(".sp-comp");
+          if (!bar) throw new Error("Missing composer");
+          const frame = node.getBoundingClientRect();
+          const composer = bar.getBoundingClientRect();
+          return composer.top - frame.top - (frame.bottom - composer.bottom);
+        });
+        assert.ok(blank <= 1, "Closed gauge reserves no extra space above the composer");
+      }
       await gaugeEdges(page, width);
       await page.setViewportSize({ width, height: 900 });
       for (const face of await page.locator(".c-speed-face").all()) {
@@ -865,6 +898,13 @@ async function primaryHover(page, name) {
 
 /** @param {import("@playwright/test").Page} page */
 async function guideNavigation(page) {
+  await page.goto(new globalThis.URL("guide.html", import.meta.url).href);
+  assert.ok(await page.locator("#foundation[open]").isVisible());
+  const jump = page.getByRole("navigation", { name: "Surface groups" });
+  const legend = page.locator("#main > .stack:has(+ .jump) > .box");
+  const box = await legend.boundingBox();
+  const links = await jump.boundingBox();
+  assert.ok(box && links && links.y > box.y + box.height, "Space below the guide legend");
   const pods = new globalThis.URL("guide.html#pods", import.meta.url).href;
   await page.goto(pods);
   const link = page.getByRole("link", { name: "Review choices and confirmation" });

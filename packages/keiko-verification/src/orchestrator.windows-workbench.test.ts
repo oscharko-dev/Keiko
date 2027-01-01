@@ -1,3 +1,4 @@
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 // The server owns the Windows helper decision. The verifier still checks every script approval
 // against the copy the command receives, including after the command's Windows capacity wait.
 import { realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -537,6 +538,14 @@ describe("explicit Windows Workbench verification", () => {
     const report = await runVerification(plan, { ...deps, ...overrides });
     expect(report.results[0]?.status).toBe("denied");
     expect(rec.calls()).toHaveLength(0);
+  });
+
+  it("binds the private script through the copy filesystem after preparation", async () => {
+    const { plan, deps, rec } = fixture();
+    const sourceFs = { ...nodeWorkspaceFs, realPath: vi.fn(() => deps.workspace.root) };
+    const report = await runVerification(plan, { ...deps, fs: sourceFs, stepFs: nodeWorkspaceFs });
+    expect(report.results[0]?.status).toBe("passed");
+    expect(rec.calls()).toHaveLength(1);
   });
 
   it("refuses the live project even when the scripts match", async () => {

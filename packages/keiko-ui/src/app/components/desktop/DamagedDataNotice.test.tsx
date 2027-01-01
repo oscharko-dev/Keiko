@@ -6,6 +6,7 @@ import {
   loadOptionalWidgetMessages,
   resetLoadedOptionalWidgetMessages,
 } from "@/lib/optional-widget-i18n";
+import { EditorShellActionsProvider } from "./EditorShellActionsContext";
 import { DamagedDataNotice } from "./DamagedDataNotice";
 import { HEALTH_POLL_INTERVAL_MS } from "./hooks/useBackendHealth";
 
@@ -113,6 +114,28 @@ describe("DamagedDataNotice", () => {
     });
     expect(message).toHaveTextContent("Gelöscht wurde nichts, das Original liegt hier:");
     expect(message).toHaveTextContent(/Wenn du eine Sicherung/u);
+  });
+
+  it("explains how to change the editor settings again and names the saved original", async () => {
+    const file = {
+      ...LATE,
+      store: "editor",
+      path: "/data/ui/editor-settings-user.json.corrupt.2026-12-31T08-41-02-003Z",
+    };
+    request.mockImplementation(() => answer([file]));
+    const openEditorSettings = vi.fn();
+    render(
+      <I18nProvider>
+        <EditorShellActionsProvider value={{ openEditorSettings, openCommands: vi.fn() }}>
+          <DamagedDataNotice />
+        </EditorShellActionsProvider>
+      </I18nProvider>,
+    );
+    const message = await screen.findByRole("region", { name: /Editor · Settings/u });
+    expect(message).toHaveTextContent("file damaged");
+    expect(message).toHaveTextContent(file.path);
+    fireEvent.click(within(message).getByRole("button", { name: "Open Editor settings" }));
+    expect(openEditorSettings).toHaveBeenCalledTimes(1);
   });
 
   it("closes one message at once, for the file it showed, and leaves the others", async () => {

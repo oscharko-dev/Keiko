@@ -282,6 +282,8 @@ const EXPECTED_TABLES = new Set([
   "chat_draft_fallbacks",
   // Which answers the model cut at its length limit: a fingerprint and a closed reason (#4885).
   "chat_answer_cuts",
+  // Redacted answer text, owned by a pending question until settlement or deletion.
+  "chat_answer_chunks",
   "coding_workbench_drafts",
   // V62 (#4213): how far each Chat has been learned, as a message position; no text.
   "chat_memory_learning",

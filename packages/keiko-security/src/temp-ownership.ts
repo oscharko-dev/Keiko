@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { assertSafeArtifactAncestors } from "./fs-hardening.js";
+import { assertSafeArtifactAncestors, isRedirectedEntry } from "./fs-hardening.js";
 import { unwiredSecurityLogSink } from "./log-port.js";
 import {
   inspectWindowsOwnerPrivateFiles,
@@ -69,7 +69,7 @@ function privateEntry(path: string, directory: boolean): string {
 function directoryId(path: string): string {
   assertSafeArtifactAncestors(path, "manifest");
   const id = privateEntry(path, true);
-  if (process.platform === "win32" && relative(realpathSync.native(path), resolve(path)) !== "")
+  if (process.platform === "win32" && isRedirectedEntry(resolve(path)))
     throw new Error("Unexpected temporary directory redirection");
   return id;
 }
@@ -162,10 +162,7 @@ function emptyDirectory(root: string, device: bigint): void {
       unlinkSync(path);
       continue;
     }
-    if (
-      entry.dev !== device ||
-      (process.platform === "win32" && relative(realpathSync.native(path), path) !== "")
-    )
+    if (entry.dev !== device || (process.platform === "win32" && isRedirectedEntry(path)))
       throw new Error("Temporary storage crosses a filesystem boundary");
     emptyDirectory(path, device);
   }

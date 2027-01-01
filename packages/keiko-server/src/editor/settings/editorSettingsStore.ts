@@ -1,5 +1,16 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import {
+  type Stats,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import type {
@@ -13,8 +24,16 @@ import {
   EDITOR_M7_SCHEMA_VERSION,
   parseEditorM7SettingPatch,
 } from "@oscharko-dev/keiko-contracts/runtime/editor-m7";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { containsPath } from "@oscharko-dev/keiko-git";
 
+import { newCorrelationId } from "../../correlation.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "../../diagnostics-log.js";
+import type { ServerLogSink } from "../../observability/index.js";
+import { processServerLogSink } from "../../process-log-sink.js";
 import { assertNoSymlinkedPathSegments, savePrivateJson } from "../../private-json.js";
 import { inspectWorkspaceRootIdentity } from "../../workspace-root-identity.js";
 
@@ -487,6 +506,102 @@ function loadJson(path: string, options: EditorSettingsStoreOptions): JsonLoadRe
     kind: "value",
     value: JSON.parse(options.read?.(path) ?? readFileSync(path, "utf8")) as unknown,
   };
+}
+
+const SETTINGS_PUT_ASIDE_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "editor.settings.put-aside",
+  category: "diagnostic",
+  owner: "keiko-server",
+  emitter: "editor.editorSettingsStore.recoverTruncatedEditorSettings",
+  fields: {
+    byteCount: { type: "integer", dataClass: "count", required: true },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["ui-store-corruption"],
+  proofIds: ["editor.settings.put-aside.line"],
+  releaseImpact: "patch",
+});
+
+// Only proven syntax damage on the first read. A newer schema, an oversized record,
+// or a refused read must continue to prevent writes.
+// Returns the size of the file it put aside, or `undefined` when it left the file where it was.
+function putTruncatedSettingsAside(path: string): number | undefined {
+  if (!safeUserRecordPath(path) || !existsSync(path)) return undefined;
+  const before = lstatSync(path);
+  if (!before.isFile() || before.size > MAX_RECORD_BYTES) return undefined;
+  const bytes = readFileSync(path);
+  try {
+    JSON.parse(bytes.toString("utf8"));
+    return undefined;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  const stamp = new Date().toISOString().replaceAll(/[:.]/gu, "-");
+  const backup = `${path}.corrupt.${stamp}`;
+  backUpAndRemove(path, before, backup, bytes);
+  return bytes.byteLength;
+}
+
+function backUpAndRemove(path: string, before: Stats, backup: string, bytes: Buffer): void {
+  const descriptor = openSync(backup, "wx", 0o600);
+  try {
+    try {
+      writeFileSync(descriptor, bytes);
+      fsyncSync(descriptor);
+    } finally {
+      closeSync(descriptor);
+    }
+    removeSavedSource(path, before);
+  } catch (error) {
+    unlinkSync(backup);
+    throw error;
+  }
+}
+
+function removeSavedSource(path: string, before: Stats): void {
+  assertNoSymlinkedPathSegments(path);
+  const current = lstatSync(path);
+  if (
+    before.ino !== current.ino ||
+    before.dev !== current.dev ||
+    before.ctimeMs !== current.ctimeMs
+  )
+    throw new Error("Editor settings changed while the backup was being created.");
+  unlinkSync(path);
+}
+
+export function recoverTruncatedEditorSettings(
+  stateDir: string,
+  activityLog?: ServerLogSink,
+): void {
+  try {
+    const byteCount = putTruncatedSettingsAside(editorSettingsUserRecordPath(stateDir));
+    if (byteCount === undefined) return;
+    (activityLog ?? processServerLogSink()).write(
+      activityLogEvent(
+        SETTINGS_PUT_ASIDE_OPERATION,
+        { correlationId: newCorrelationId() },
+        { byteCount, completeness: "complete", loss: "none" },
+      ),
+    );
+  } catch (error) {
+    emitServerDiagnostic(
+      undefined,
+      serverDiagnosticFromError({
+        correlationId: newCorrelationId(),
+        operation: "editor.settings.recover",
+        source: "editor-settings.user",
+        error,
+        redact: (): string => "editor-settings-recovery-failed",
+      }),
+    );
+  }
 }
 
 function loadUserRecord(

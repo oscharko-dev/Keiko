@@ -65,7 +65,7 @@ it("expires while the final registry read is in flight", () => {
           target_commitish: commit,
           draft: true,
           prerelease: false,
-          assets: [],
+          assetCount: 0,
         },
       ]),
       readReceipt: () => ({

@@ -3574,6 +3574,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.failed": "Nicht gespeichert. Bitte erneut versuchen.",
   "atlassianConnectors.live.title": "Jira Live-Pods",
   "atlassianConnectors.connect.title": "Jira verbinden",
+  "atlassianConnectors.live.connect": "Verbinden",
   "atlassianConnectors.live.add": "Jira Pod erstellen",
   "chat.mcp.tool": "MCP-Aktion",
   "chat.mcp.writeApproval.title": "MCP-Aktion freigeben",
@@ -4717,6 +4718,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.turn.answerInterrupted": "Antwort unterbrochen",
   "chat.turn.failed": "Beitrag fehlgeschlagen",
   "chat.turn.cancelled": "Beitrag abgebrochen",
+  "chat.turn.retryInComposer": "Im Eingabefeld erneut versuchen",
   "chat.answerCut.length.title": "Antwort am Längenlimit abgeschnitten",
   "chat.answerCut.length.body":
     "Das Modell hat seine maximale Länge erreicht. Der Text bleibt erhalten, ist aber nicht vollständig.",
@@ -6055,6 +6057,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.regenerate.running": "Antwort wird neu generiert",
   "chat.regenerate.cancel": "Regenerierung abbrechen",
   "chat.regenerate.action": "Antwort neu generieren",
+  "chat.regenerate.imageNote":
+    "Für eine neue Antwort braucht Keiko die ursprünglichen Bilder. Falls sie abgelaufen sind, hänge sie an eine neue Frage an.",
   "chat.regenerate.cancelShort": "Abbrechen",
   "chat.regenerate.short": "Neu generieren",
   "chat.repository.openInEditor": "{path}{range} im Editor öffnen",
@@ -6176,8 +6180,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.setupHint.choose-model.bodyWithPath":
     "Keiko braucht ein Modell aus deinem Gateway, bevor du chatten kannst. Füge eins unter Einstellungen > Modelle hinzu.",
   "chat.setupHint.activate-model.title": "Aktiviere ein Modell, um zu chatten",
-  "chat.setupHint.activate-model.body":
-    "Deine Modelle sind eingerichtet. Aktiviere eins, dann kannst du chatten.",
+  "chat.setupHint.activate-model.body": "Deine Modelle sind eingerichtet.",
   "chat.setupHint.action.choose-model": "Modell einrichten",
   "chat.setupHint.action.activate-model": "Modell aktivieren",
   "chat.loadingGateway": "Verbindung zum Gateway wird hergestellt…",
@@ -6191,8 +6194,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Deine nächste Nachricht kann gesendet werden, sobald diese Antwort fertig ist – oder brich die Antwort zuerst ab.",
   "chat.send.statusQueued": "Nachricht wird gesendet…",
   "chat.send.statusContacting": "Antwort wird vorbereitet…",
-  "chat.send.statusWaitingForConnection":
-    "Wartet auf eine freie Verbindung. Andere Vorgänge in Keiko nutzen sie gerade; diese Antwort beginnt, sobald eine frei ist.",
+  "chat.send.statusWaitingForConnection": "Wartet auf eine Verbindung zu Keiko…",
   "chat.send.statusAwaitingDecision": "Deine Entscheidung steht aus",
   "chat.send.statusStreaming": "Antwort wird empfangen…",
   "chat.send.statusCancelled": "Antwort abgebrochen.",
@@ -7806,7 +7808,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.loadingDiff": "Diff wird geladen…",
   "gitClientWindow.ui.noDiff": "Kein Diff-Inhalt für diese Änderung.",
   "gitClientWindow.ui.noConflictDiff":
-    "Diese Datei ist noch im Konflikt, aber es gibt keine Zeilen zu vergleichen: Sie gleicht deiner Fassung, eine Seite hat sie gelöscht, oder sie ist keine Textdatei. Behalte die Fassung, die du willst, und merke die Datei dann vor.",
+    "Diese Datei ist noch im Konflikt, aber es gibt keine Zeilen zu vergleichen: Die Datei gleicht deiner Fassung, eine Seite hat sie gelöscht, oder sie ist keine Textdatei. Behalte die Fassung, die du willst, und merke die Datei dann vor.",
   "gitClientWindow.ui.selectChange": "Wähle eine Änderung, um ihren Diff zu sehen.",
   "gitClientWindow.ui.loadingHistory": "Verlauf wird geladen…",
   "gitClientWindow.ui.historyAfterSelect":
@@ -7969,8 +7971,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "inspectorPanel.ui.noWindowFocused": "Kein Fenster fokussiert",
   "inspectorPanel.ui.openWindows": "Geöffnete Fenster",
   "searchResults.ui.workspaceSearchResults": "Suchergebnisse im Arbeitsbereich",
-  "voiceDialog.ui.stopVoiceDialogue": "Sprachdialog beenden",
-  "voiceDialog.ui.leaveVoiceDialogue": "Sprachdialog verlassen",
   "chatWindow.ui.whenMutedKeikoCannotHear":
     "Bei Stummschaltung kann Keiko dein Mikrofon nicht hören, bis du die Stummschaltung aufhebst.",
   "workflowHandoff.ui.workflowResultActions": "Aktionen für das Workflow-Ergebnis",
@@ -7991,8 +7991,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "relationshipPanel.ui.deniedAt": "Abgelehnt am",
   "relationshipPanel.ui.focusModeOn": "Fokusmodus: an",
   "relationshipPanel.ui.focusModeOff": "Fokusmodus: aus",
-  "voiceDialog.ui.voiceProfile": "Sprachprofil: {profile}",
-  "voiceDialog.ui.voiceProfileTitle": "Sprachprofil",
   "voiceDialog.status.ready": "Der Sprachdialog ist bereit.",
   "voiceDialog.status.preparing": "Der Sprachdialog wird vorbereitet…",
   "voiceDialog.status.reconnecting": "Die Verbindung zum Sprachdialog wird wiederhergestellt…",
@@ -8008,12 +8006,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "voiceDialog.status.connecting": "Die Verbindung zum Sprachdialog wird hergestellt…",
   "voiceDialog.status.mute": "Mikrofon im Sprachdialog stummschalten",
   "voiceDialog.status.unmute": "Mikrofon im Sprachdialog einschalten",
-  "voiceDialog.status.fallback":
-    "Der Sprachdialog ist optional. Du kannst im Textchat weiterschreiben.",
   "voiceDialog.ui.mode": "Sprachdialogmodus",
-  "voiceDialog.ui.speak": "Sprechen",
-  "voiceDialog.ui.startSpeaking": "Sprechen starten",
-  "voiceDialog.ui.stopSpeakingAndSend": "Sprechen beenden und senden",
   "workflowHandoff.ui.run": "Workflow-Lauf {label} – {status}",
   "governedDelivery.ui.confirmHighRisk": "Ich bestätige diesen Merge mit hohem Risiko",
   "governedDelivery.ui.createPr": "Pull Request erstellen",
@@ -8036,7 +8029,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "voiceDialog.ui.personaNeutral": "Neutrale Stimme",
   "gitClientWindow.sync.run": "Sync ausführen: {state}",
   "gitClientWindow.sync.syncing": "wird synchronisiert",
-  "voiceDialog.ui.stop": "Stopp",
   "workflowHandoff.ui.evidence": "Nachweis",
   "relationshipDialog.ui.cancel": "Abbrechen",
   "relationshipDialog.ui.close": "Schließen",
@@ -8281,15 +8273,17 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.level.fast": "Zügig",
   "modelSpeed.level.moderate": "Mäßig",
   "modelSpeed.level.slow": "Langsam",
-  "modelSpeed.details": "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde.",
+  "modelSpeed.details": "Modellgeschwindigkeit: {level}, etwa {rate}.",
   "modelSpeed.detailsWithFirst":
-    "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde. Erste Ausgabe des gemessenen Schritts nach {firstToken}.",
+    "Modellgeschwindigkeit: {level}, etwa {rate}. Erste Ausgabe des gemessenen Schritts nach {firstToken}.",
   "modelSpeed.gauge.title": "Modellgeschwindigkeit",
-  "modelSpeed.gauge.rate": "{rate} Token/s",
+  "modelSpeed.gauge.rate": "{rate} {unit}",
+  "modelSpeed.gauge.unit": "Token/s",
+  "modelSpeed.gauge.spokenUnit": "Token pro Sekunde",
   "modelSpeed.gauge.firstText": "Erste Ausgabe des gemessenen Schritts nach {time}",
   "modelSpeed.gauge.bounds":
     "Grün ab {fast} Token/s, Gelb ab {slow}, Rot unter {slow}. Geschätzt aus dem Text, den das Modell streamt.",
-  "modelSpeed.gauge.last": "Zuletzt gemessen: {rate} Token/s",
+  "modelSpeed.gauge.last": "Zuletzt gemessen: {rate}",
   "modelSpeed.gauge.noneShort": "Noch keine Messung",
   "modelSpeed.gauge.unratedShort": "Zu wenige Messwerte",
   "modelSpeed.gauge.none": "Noch keine Antwort gemessen.",
@@ -8297,8 +8291,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.gauge.unratedLabel":
     "Modellgeschwindigkeit. Ausgabe empfangen. Zu wenige Messwerte für eine Schätzung.",
   "modelSpeed.gauge.live": "Live, während das Modell antwortet.",
-  "modelSpeed.gauge.restLabel":
-    "Modellgeschwindigkeit. Zuletzt gemessen: etwa {rate} Token pro Sekunde.",
+  "modelSpeed.gauge.restLabel": "Modellgeschwindigkeit. Zuletzt gemessen: etwa {rate}.",
   "modelSpeed.gauge.noneLabel": "Modellgeschwindigkeit. Noch keine Antwort gemessen.",
   "modelWait.searchingAgain": "Keiko durchsucht die Dokumente erneut.",
   "modelWait.slow": "Das Modell antwortet gerade langsam. Keiko wartet weiter.",

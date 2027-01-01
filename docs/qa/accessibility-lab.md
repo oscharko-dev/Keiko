@@ -62,10 +62,11 @@ exits 0 or 1 like a full one, but its report says "Partial run": it measures a s
    in "…", unselected tabs, the fixture items' entries and context menus. Up to three levels deep.
    It never presses a confirm, submit or send control and skips destructive, global or starting
    actions by name (English and German). Two documented exceptions: a dialog's "Open …" button (it
-   opens the window the dialog prepares), and a control or menu entry that ends in "…", whatever its
-   verb: by convention it opens a dialog first (a confirmation or a form), which is measured and closed
-   with Escape, **never confirmed**. Inside a dialog only its "Open …" button and popups are pressed;
-   its other openers, buttons ending in "…" among them, are skipped. Every skipped control is listed in the report with its reason,
+   opens the window the dialog prepares), and menu entries or controls outside a dialog whose labels
+   end in "…". By convention these open a confirmation or a form, which the bench measures and closes
+   with Escape, **never confirming**. Inside a dialog the bench presses only its "Open …" button and
+   popups. It skips other openers, including ordinary buttons ending in "…", disclosures and tabs.
+   The report lists each skipped control with its reason,
    also one that opened nothing within its wait (2.5 s; 8 s for a popup, "…", rail or fixture entry), one a probe
    could not press and one discovery cannot find again for replay.
 
@@ -106,10 +107,11 @@ The standard run measures each criterion where it means something:
 | focus return         | every dialog opened from a control, both themes and languages, 100 %                             |
 | reduced motion       | every surface, both themes, English                                                              |
 
-A standard run has four sessions (light/dark × en/de) and measures reduced motion in English only.
-`--full` runs axe and the Tab walk under all nine contrast × zoom steps in all four sessions, with
-resize text at 200 % and reflow at 400 %, adds pointer-only controls, tabindex and target size at 100 % in every contrast mode,
-and measures reduced motion in both languages. `--quick` has one session.
+Standard and full runs each have four sessions (light/dark × en/de). `--quick` has one session
+(dark, English). The standard run measures reduced motion in English and the full run in both languages.
+In each session `--full` runs axe and the Tab walk at all nine contrast × zoom steps. In each contrast
+mode it also checks pointer-only controls, positive tabindex and target size at 100 %, resize text
+at 200 % and reflow at 400 %.
 
 ## Measurements, criteria and EN 301 549
 
@@ -148,8 +150,9 @@ the findings:
   or one member of an unchecked group. Arrow-key widgets with roving tabindex contribute their
   current Tab stop. A transparent control can still take focus, and image-map links use their
   associated image's box. A person checks whether the missed control has another keyboard path. A
-  surface that closed before this comparison, with stops not yet visited, is a review item too. Editable regions and media controls without
-  a `tabindex` attribute are not part of this comparison;
+  surface that closed before this comparison, with stops not yet visited, is a review item too.
+  Editing hosts and audio or video players with controls can enter the comparison without an explicit
+  `tabindex`. A nested editable region needs its own non-negative `tabindex`;
 - Tab leaving an open modal with the page body active. Chromium does this at a bare native
   `showModal()` boundary when it loses document focus, then the next Tab returns to the first
   control. Keiko's command palette keeps focus in its search field. The body reading needs human

@@ -1,3 +1,4 @@
+// @activity-log-sites symbols
 // Indexing orchestrator (Epic #189, Issue #196). Composes #194 discovery, #195 chunking,
 // and #192 embedding into a single streaming pipeline that produces `vectors` rows for a
 // capsule. Every state change emits one `IndexingEvent`; consumers drive the AsyncIterable
@@ -231,6 +232,7 @@ import {
   type ChunkToEmbed,
   type EmbedBatchResult,
   type IndexingEvent,
+  type EmbeddingFlushMetrics,
   type IndexingLogContext,
   type IndexingOptions,
   type IndexingResult,
@@ -431,6 +433,8 @@ interface RunState {
     { readonly causeKind: string; readonly count: number; readonly cause: unknown } | undefined;
   // Chunked documents waiting for a shared embedding flush (#4780), in discovery order. Their
   // restore snapshots stay captured until the flush finalizes them.
+  flushSequence: number;
+  activeFlush: EmbeddingFlushMetrics | undefined;
   readonly pendingEmbedding: PendingEmbeddingDocument[];
   // True while the events of one settled flush group leave. A stop (identity failure, outage
   // breaker) waits for the group's last event, so every document of it is reported.
@@ -1049,6 +1053,25 @@ function returnToPreviousVersion(
   const key = String(documentId);
   const previous = state.restoreSnapshots.get(key);
   if (previous === undefined) {
+    if (reason !== "failed") {
+      const moved = podIsMoved(state);
+      if (!moved) {
+        // An uncommitted first reading has no previous version. Read it again on discovery.
+        updateDocumentStatusRow(
+          state.options.store._internal.db,
+          state.capsule.id,
+          documentId,
+          "pending",
+        );
+      }
+      emitIndexingActivity(state.options.logSink, {
+        op: "indexing.document.restored",
+        context: documentLogContext(state, documentId),
+        reason,
+        restoredVectorCount: 0,
+        outcome: moved ? "skipped-model-moved" : "no-snapshot",
+      });
+    }
     takeRestoreSnapshot(state, documentId);
     return;
   }
@@ -1608,6 +1631,7 @@ function resolveChunkSourceText(
 // ─── Batch boundaries ─────────────────────────────────────────────────────────
 // ─── Per-document embedding step ──────────────────────────────────────────────
 interface EmbedDocumentResult {
+  readonly retryWithheld?: boolean;
   /** What the search model answered. Only these say that it is there; see `trackGatewayEvidence`. */
   readonly vectorCount: number;
   /** The vectors this run had already made of the same texts. */
@@ -1713,8 +1737,12 @@ async function embedOneChunkBatch(
     ...(state.options.logSink !== undefined
       ? {
           logSink: state.options.logSink,
-          logContext:
-            documentId === undefined ? state.logContext : documentLogContext(state, documentId),
+          logContext: {
+            ...(documentId === undefined
+              ? state.logContext
+              : documentLogContext(state, documentId)),
+            flush: state.activeFlush,
+          },
         }
       : {}),
   });
@@ -1805,6 +1833,7 @@ function logEmbeddingStarted(
     chunkCount,
     batchCount,
     batchSize: state.batchSize,
+    ...(state.activeFlush === undefined ? {} : { flushId: state.activeFlush.flushId }),
     ...(flush === undefined ? {} : { flush }),
   });
 }
@@ -1851,6 +1880,9 @@ async function prepareDocumentEmbedding(
 // kept, each document is still finalized on its own (events, counters, snapshot restore), and a
 // document whose shared flush failed deterministically is retried alone, so it fails alone.
 interface PendingEmbeddingDocument {
+  // Published or failed entries have released their restore snapshot. Cleanup must never
+  // mistake them for an abandoned first reading if a later entry or job write throws.
+  settled?: true;
   readonly result: ExtractionResult;
   readonly documentId: DocumentId;
   /** The passages the search model is asked for. */
@@ -1975,9 +2007,11 @@ async function retryAlone(
     return {
       ...documentResultFrom(vectors, entry.documentId),
       errors: outage.errors,
+      retryWithheld: true,
       evidence: NO_GATEWAY_EVIDENCE,
     };
   }
+  countIsolationRetry(state);
   const alone = { ...flush, isolationRetry: true };
   const answered = new Set(stored.map((vector) => vector.chunkId));
   const missing = entry.chunks.filter((chunk) => !answered.has(chunk.id));
@@ -2031,7 +2065,12 @@ async function bisectRefusedFlush(
     const errors = fatal.length > 0 ? fatal : [stop ?? cancellationError()];
     return [
       ...settled,
-      ...remaining.map(() => ({ ...NO_CHUNKS_EMBEDDED, errors, evidence: NO_GATEWAY_EVIDENCE })),
+      ...remaining.map(() => ({
+        ...NO_CHUNKS_EMBEDDED,
+        errors,
+        evidence: NO_GATEWAY_EVIDENCE,
+        ...(stop !== undefined && fatal.length === 0 ? { retryWithheld: true } : {}),
+      })),
     ];
   }
   return [...settled, ...(await embedFlushGroupContained(state, remaining, true))];
@@ -2050,11 +2089,16 @@ function worthBisecting(
   );
 }
 
+function countIsolationRetry(state: RunState): void {
+  if (state.activeFlush !== undefined) state.activeFlush.retryCount += 1;
+}
+
 async function embedFlushGroup(
   state: RunState,
   group: readonly PendingEmbeddingDocument[],
   isolationRetry = false,
 ): Promise<readonly EmbedDocumentResult[]> {
+  if (isolationRetry) countIsolationRetry(state);
   const [only] = group;
   if (group.length === 1 && only !== undefined) {
     return [await embedDocumentChunks(state, only.documentId, only.chunks)];
@@ -2089,7 +2133,7 @@ function* finalizeEmbeddedDocument(
   // A cancellation-only result settles nothing: the document gets its pre-run state back, as a
   // document cancelled before its embedding does (audit of #4831).
   if (isCancellationOnlyEmbedResult(state, embedResult)) {
-    restoreSnapshotOnCancellation(state, documentId);
+    returnToPreviousVersion(state, documentId, "cancelled");
     return;
   }
   const handling = applyEmbedResult(state, result, documentId, [], embedResult);
@@ -2103,10 +2147,15 @@ function abandonPendingEmbedding(
   state: RunState,
   pending: readonly PendingEmbeddingDocument[],
 ): void {
-  for (const entry of pending) {
-    const reason = cancellationRequested(state) ? "cancelled" : "stopped";
-    returnToPreviousVersion(state, entry.documentId, reason);
-  }
+  if (pending.length === 0) return;
+  const reason = cancellationRequested(state) ? "cancelled" : "stopped";
+  for (const entry of pending) returnToPreviousVersion(state, entry.documentId, reason);
+  emitIndexingActivity(state.options.logSink, {
+    op: "indexing.embedding.abandoned",
+    context: state.logContext,
+    reason,
+    abandonedDocumentCount: pending.length,
+  });
 }
 
 const STOPPED_BEFORE_EMBEDDING: EmbedDocumentResult = Object.freeze({
@@ -2147,7 +2196,7 @@ async function embedFlushGroupContained(
     // One document after the other, so a stop or a dead gateway is seen.
     else
       results.push(
-        ...(await /* NOSONAR typescript:S9382 */ embedFlushGroupContained(state, [entry])),
+        ...(await /* NOSONAR typescript:S9382 */ embedFlushGroupContained(state, [entry], true)),
       );
   }
   return results;
@@ -2163,11 +2212,15 @@ function settleEntry(
   try {
     const { reusedVectorCount } = entry;
     const settled = { ...result, reusedVectorCount };
-    return [...finalizeEmbeddedDocument(state, entry.result, entry.documentId, settled)];
+    const events = [...finalizeEmbeddedDocument(state, entry.result, entry.documentId, settled)];
+    entry.settled = true;
+    return events;
   } catch (cause) {
     const { sourceId, relativePath } = entry.result;
     const document = { sourceId, documentId: entry.documentId, relativePath };
-    return recordContainedError(state, document, cause);
+    const events = recordContainedError(state, document, cause);
+    entry.settled = true;
+    return events;
   }
 }
 
@@ -2211,6 +2264,31 @@ function settlementFailed(reason: unknown): never {
   throw endsTheRun(reason) ? reason : new SettlementFailedError(reason);
 }
 
+async function measuredFlush(
+  state: RunState,
+  group: readonly PendingEmbeddingDocument[],
+): Promise<readonly IndexingEvent[] | undefined> {
+  const started = state.elapsed();
+  state.flushSequence += 1;
+  const metrics = { flushId: state.flushSequence, retryCount: 0 };
+  state.activeFlush = metrics;
+  try {
+    return await settleFlushGroup(state, group);
+  } finally {
+    state.activeFlush = undefined;
+    emitIndexingActivity(state.options.logSink, {
+      op: "indexing.embedding.flush",
+      context: state.logContext,
+      durationMs: Math.max(0, state.elapsed() - started),
+      counts: {
+        ...metrics,
+        flushDocumentCount: group.length,
+        flushChunkCount: group.reduce((sum, entry) => sum + entry.chunks.length, 0),
+      },
+    });
+  }
+}
+
 async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingEvent> {
   const unsettled = state.pendingEmbedding.splice(0);
   // Whatever ends this flush early (cancellation, a stop after a yielded event, a thrown error)
@@ -2220,7 +2298,7 @@ async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingE
       const group = nextFlushGroup(unsettled, embeddingWindow(state));
       if (group.length === 0) return;
       if (cancellationRequested(state) || embeddingStopped(state) !== undefined) return;
-      const events = await settleFlushGroup(state, group).catch(settlementFailed);
+      const events = await measuredFlush(state, group).catch(settlementFailed);
       if (events === undefined) return;
       unsettled.splice(0, group.length);
       state.yieldingSettledFlush = true;
@@ -2231,7 +2309,10 @@ async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingE
       }
     }
   } finally {
-    abandonPendingEmbedding(state, unsettled);
+    abandonPendingEmbedding(
+      state,
+      unsettled.filter((entry) => entry.settled !== true),
+    );
   }
 }
 
@@ -2398,7 +2479,7 @@ function failExtractedDocument(
 function preservedChunkCount(state: RunState, documentId: DocumentId): number {
   const { db } = state.options.store._internal;
   const kept = countChunksForDocument(db, state.capsule.id, documentId);
-  if (kept > 0) return kept;
+  if (kept > 0 || !state.restoreSnapshots.has(String(documentId))) return kept;
   returnToPreviousVersion(state, documentId, "stopped");
   return countChunksForDocument(db, state.capsule.id, documentId);
 }
@@ -2788,7 +2869,11 @@ function appendDocumentFailure(
   documentId: DocumentId,
   relativePath: string,
   error: IndexingJobError,
-  options: { readonly deleteChunks: boolean; readonly keepProgress?: boolean },
+  options: {
+    readonly deleteChunks: boolean;
+    readonly keepProgress?: boolean;
+    readonly retryWithheld?: boolean;
+  },
 ): PersistedHandling {
   countFailedDocument(state, documentId);
   const keptVectorCount =
@@ -2813,6 +2898,7 @@ function appendDocumentFailure(
     failureKind: error.code,
     cause: failureCauseOf(error),
     failureClass: error.transient === true ? "transient" : "terminal",
+    ...(options.retryWithheld === true ? { retryWithheld: true } : {}),
     consecutiveTransientEmbedFailures: state.consecutiveTransientEmbedFailures,
     ...(causeKind === undefined ? {} : { causeKind }),
     ...(keptVectorCount === undefined ? {} : { keptVectorCount }),
@@ -2962,6 +3048,7 @@ function applyEmbedResult(
     };
     return appendDocumentFailure(state, events, sourceId, documentId, relativePath, firstErr, {
       deleteChunks: false,
+      ...(embedResult.retryWithheld === true ? { retryWithheld: true } : {}),
       keepProgress: resumesFromCheckpoint(state, documentId),
     });
   }
@@ -3079,7 +3166,37 @@ function boundedNeedsRechunk(
 
 function tableSourceText(store: KnowledgeStore, checkpoint: ExtractionCheckpointRecord): string {
   const { db, contentCipher } = store._internal;
-  return readDocumentTextRow(db, contentCipher, checkpoint.capsuleId, checkpoint.documentId) ?? "";
+  const text = readDocumentTextRow(db, contentCipher, checkpoint.capsuleId, checkpoint.documentId);
+  if (text === undefined) throw new Error("Stored table text is missing.");
+  return text;
+}
+
+function commitEmbeddingWindow(
+  input: Pick<WriteBoundedCheckpointInput, "state" | "checkpoint" | "fingerprint"> & {
+    readonly chunkCount: number;
+  },
+  cursor: number,
+  lastId: ChunkId,
+): void {
+  const { state, checkpoint, fingerprint, chunkCount } = input;
+  const jobDb = state.options.store._internal.db;
+  // Staged readings also mirror their cursor into the live store, alongside the resume token.
+  inTransaction(jobDb, () => {
+    writeBoundedCheckpoint({
+      state,
+      checkpoint,
+      fingerprint,
+      phase: "embedding",
+      chunkCursor: chunkCount,
+      embeddedChunkCursor: cursor,
+      lastEmbeddedChunkId: lastId,
+    });
+    updateJobCounters(jobDb, state.jobId, {
+      ...buildCounters(state),
+      resumeToken: String(lastId),
+    });
+  });
+  state.lastResumeToken = lastId;
 }
 
 function boundedEmbedDeps(
@@ -3116,19 +3233,7 @@ function boundedEmbedDeps(
       ? {}
       : { logSink, logContext: documentLogContext(state, documentId) }),
     onBatch: (cursor, lastId): void => {
-      writeBoundedCheckpoint({
-        state,
-        checkpoint,
-        fingerprint,
-        phase: "embedding",
-        chunkCursor: chunkCount,
-        embeddedChunkCursor: cursor,
-        lastEmbeddedChunkId: lastId,
-      });
-      // The job stays resumable while one long document is under way: a restart between batches
-      // finds a resume token and continues from the checkpoint instead of failing the run.
-      state.lastResumeToken = lastId;
-      persistJobProgress(state);
+      commitEmbeddingWindow({ state, checkpoint, fingerprint, chunkCount }, cursor, lastId);
     },
   };
 }
@@ -3191,6 +3296,7 @@ function logBoundedChunkFailure(state: RunState, documentId: DocumentId, cause: 
     lane: "bounded",
     cancelled: cause instanceof BoundedIndexingCancelledError || cancellationRequested(state),
     policyRejection: cause instanceof BoundedIndexingPolicyError,
+    ...(cause instanceof BoundedIndexingPolicyError ? { policyReason: cause.policyReason } : {}),
   });
 }
 
@@ -4176,6 +4282,14 @@ function shouldStopAfterEvent(
   return event.kind === "document-failed" && event.error.code === "INCOMPATIBLE_EMBEDDING_IDENTITY";
 }
 
+function flushBeforeExtraction(state: RunState, evt: ExtractionEvent): boolean {
+  return (
+    evt.kind === "file-discovered" &&
+    state.pendingEmbedding.length > 0 &&
+    hasRecognisableExtension(extensionOf(evt.relativePath))
+  );
+}
+
 async function* streamDiscoveryEvent(
   state: RunState,
   source: KnowledgeSource,
@@ -4183,18 +4297,14 @@ async function* streamDiscoveryEvent(
 ): AsyncGenerator<IndexingEvent, boolean> {
   // Discovery waits here before reading the file. Settle the preceding batch before PDF
   // parsing or image recognition can keep its restore snapshots open for a long time.
-  if (
-    evt.kind === "file-discovered" &&
-    state.pendingEmbedding.length > 0 &&
-    hasRecognisableExtension(extensionOf(evt.relativePath))
-  ) {
+  if (flushBeforeExtraction(state, evt)) {
     yield* flushPendingEmbedding(state);
     if (embeddingStopped(state) !== undefined) return true;
     if (cancellationRequested(state)) return false;
   }
   let stop = false;
   for await (const event of handleDiscoveryEvent(state, source, evt)) {
-    persistJobProgress(state);
+    if (!state.yieldingSettledFlush) persistJobProgress(state);
     yield event;
     stop ||= shouldStopAfterEvent(event);
     if (stop && !state.yieldingSettledFlush) return true;
@@ -4601,6 +4711,18 @@ function indexAtStart(
   };
 }
 
+function emptyEmbeddingQueue(): Pick<
+  RunState,
+  "flushSequence" | "activeFlush" | "pendingEmbedding" | "yieldingSettledFlush"
+> {
+  return {
+    flushSequence: 0,
+    activeFlush: undefined,
+    pendingEmbedding: [],
+    yieldingSettledFlush: false,
+  };
+}
+
 function buildInitialState(
   options: IndexingOptions,
   capsule: KnowledgeCapsule,
@@ -4642,8 +4764,7 @@ function buildInitialState(
     ...indexAtStart(options.store._internal.db, capsule),
     indexDropped: false,
     repeatedInternalFailure: undefined,
-    pendingEmbedding: [],
-    yieldingSettledFlush: false,
+    ...emptyEmbeddingQueue(),
     settledIdentityFailure: undefined,
     consecutiveTransientEmbedFailures: 0,
     gatewayAnswering: false,

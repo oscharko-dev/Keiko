@@ -1,4 +1,11 @@
-import { expect, type Locator, type Page, type Request, type Response } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Request,
+  type Response,
+} from "@playwright/test";
 
 // Opens a new chat composer the way a person does: Chat History, then New.
 //
@@ -135,4 +142,34 @@ export async function expectComposerControlsToFit(bar: Locator): Promise<void> {
     });
     expect(facts).toEqual({ wide: true, controls: true, oneRow: true, inside: true, apart: true });
   }).toPass({ timeout: 5_000 });
+}
+
+/** Measure the icon box, independent of the shape of the strokes inside it. */
+export async function expectCentredButtonIcons(page: Page, required?: Locator): Promise<void> {
+  const measured = await (required ?? page.locator("body")).evaluate(async (wanted) => {
+    await document.fonts.ready;
+    const buttons = document.querySelectorAll<HTMLElement>('button, [role="button"]');
+    return [...buttons].flatMap((button, index) => {
+      const icons = [...button.querySelectorAll("svg, img")].filter(
+        (icon) =>
+          icon.checkVisibility({ visibilityProperty: true }) &&
+          icon.closest('button, [role="button"]') === button,
+      );
+      const icon = icons[0];
+      if (!icon || icons.length !== 1 || button.innerText.trim() !== "") return [];
+      const box = button.getBoundingClientRect();
+      const glyph = icon.getBoundingClientRect();
+      const dx = (glyph.left + glyph.right - box.left - box.right) / 2;
+      const dy = (glyph.top + glyph.bottom - box.top - box.bottom) / 2;
+      return [{ index, control: button.className, dx, dy, required: button === wanted }];
+    });
+  });
+  if (required !== undefined) expect(measured.some((icon) => icon.required)).toBe(true);
+  await test.info().attach("icon-centres", {
+    body: JSON.stringify(measured),
+    contentType: "application/json",
+  });
+  expect
+    .soft(measured.filter(({ dx, dy }) => Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5))
+    .toEqual([]);
 }

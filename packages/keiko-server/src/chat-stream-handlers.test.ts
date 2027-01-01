@@ -73,7 +73,8 @@ import {
 } from "./sse-write.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import type { RuntimeGatewayConfig } from "./deps.js";
-import { createInMemoryUiStore, type UiStore } from "./store/index.js";
+import { openNodeUiDatabase, buildUiStoreOverDatabase } from "./store/db.js";
+import { createInMemoryUiStore, createNodeUiStore, type UiStore } from "./store/index.js";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import type {
   GatewayCallRequest,
@@ -1157,11 +1158,14 @@ describe("desktop chat SSE streaming handler", () => {
       const paired = channel.pair(fakePairingRequestBody());
       if (!paired.paired) throw new TypeError("Fixture pairing failed.");
       clock = 10 * 60_000;
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
       const req = makeReq({
         chatId: reason === "unknown-chat" ? "missing-chat" : seedChat(),
         projectPath: projectDir,
         content: reason === "empty-content" ? "" : "Inspect.",
         modelId: reason === "unknown-model" ? "missing-model" : CHAT_MODEL,
+        ...(reason === "unknown-model" ? { clientTurnId: "queued-voice-model" } : {}),
       });
       req.headers = { cookie: `${APP_SESSION_COOKIE_NAME}=${paired.cookieToken}` };
       const handlers = { buffered: handleSendDesktopChat, streamed: handleSendDesktopChatStream };
@@ -1170,6 +1174,12 @@ describe("desktop chat SSE streaming handler", () => {
         deps(streamingModel("must not run").model, { codingAppSessionChannel: channel }),
       );
       expect(typeof result === "object" ? result.status : 0).toBeGreaterThanOrEqual(400);
+      if (reason === "unknown-model") {
+        expect(result).toMatchObject({ status: 400, body: { error: { code: "NO_MODEL" } } });
+        const refusal = sink.events.find((event) => event.op === "chat.send.rejected");
+        expect(refusal).toMatchObject({ extra: { reason: "readiness", modelKind: "unknown" } });
+        expect(JSON.stringify(sink.events)).not.toContain("missing-model");
+      }
       expect(registry.inspect(paired.cookieToken)?.lastSeenAtMs).toBe(0);
       clock = 31 * 60_000;
       expect(registry.inspect(paired.cookieToken)).toBeUndefined();
@@ -5897,6 +5907,130 @@ describe("desktop chat SSE streaming handler", () => {
       expect(line).not.toContain("A visible answer begins.");
     },
   );
+
+  it.each([false, true])(
+    "settles the dispatched answer privately after expiry (signed out: %s)",
+    async (signedOut) => {
+      const tail = "final paragraph";
+      const chatId = seedChat();
+      const req = makeReq({
+        chatId,
+        projectPath: projectDir,
+        content: "Question",
+        clientTurnId: "expiry",
+      });
+      const captured = captureResWithEvents();
+      Object.assign(captured.res, { req });
+      let live = true;
+      let runOut = false;
+      bindRequestStreamAuthority(
+        req,
+        () => live,
+        "session",
+        () => runOut,
+      );
+      const model: ModelPort = {
+        call: () => Promise.resolve(normalizedResponse("Buffered answer")),
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          yield await Promise.resolve({
+            type: "delta" as const,
+            token: "Visible text.\n\nHeldTail",
+          });
+          live = false;
+          runOut = true;
+          endSseStreamIfAuthorityEnded(captured.res);
+          if (signedOut) runOut = false;
+          yield { type: "delta", token: tail };
+          yield { type: "done", response: normalizedResponse("Visible text.\n\nHeldTail" + tail) };
+        },
+      };
+      await handleSendDesktopChatStream(routeContext(req, captured.res), deps(model));
+      expect(captured.destroyed).toBe(true);
+      expect(captured.writes.join("")).not.toContain("HeldTail");
+      expect(captured.writes.join("")).not.toContain("event: done");
+      if (signedOut) {
+        expect(store.listMessages(chatId)).toMatchObject([
+          { role: "user", turnState: "cancelled" },
+        ]);
+        return;
+      }
+      expect(store.listMessages(chatId)).toMatchObject([
+        { role: "user", turnState: "completed" },
+        { role: "assistant", content: "Visible text.\n\nHeldTail" + tail },
+      ]);
+    },
+  );
+
+  it("finishes the answer and reports once when a checkpoint cannot be written", async () => {
+    let attempts = 0;
+    store = {
+      ...store,
+      checkpointChatAnswer: (): void => {
+        attempts += 1;
+        throw new Error("database or disk is full");
+      },
+    };
+    const chatId = seedChat();
+    const req = makeReq({
+      chatId,
+      projectPath: projectDir,
+      content: "Question",
+      clientTurnId: "checkpoint-refused",
+    });
+    const captured = captureResWithEvents();
+    const diagnostics: import("./diagnostics-log.js").ServerDiagnosticRecord[] = [];
+    const held = heldStreamingModel("Already visible");
+    const running = handleSendDesktopChatStream(
+      routeContext(req, captured.res),
+      deps(held.model, { diagnostics: { record: (record) => diagnostics.push(record) } }),
+    );
+    await held.firstDeltaPublished;
+    held.release();
+    await running;
+    expect(captured.writes.join("")).toContain("event: done");
+    expect(store.listMessages(chatId)[0]).toMatchObject({ turnState: "completed" });
+    expect(attempts).toBe(1);
+    expect(
+      diagnostics.filter(({ operation }) => operation === "chat.answer.checkpoint"),
+    ).toHaveLength(1);
+  });
+
+  it("recovers the published prefix after restart before the provider settles", async () => {
+    store.close();
+    const path = join(tmp, "running.db");
+    store = withMemoryAllowed(createNodeUiStore(path));
+    store.createProject(projectDir, "repo");
+    const chatId = seedChat();
+    const clientTurnId = "crash-between-deltas";
+    const req = makeReq({ chatId, projectPath: projectDir, content: "Question", clientTurnId });
+    const captured = captureResWithEvents();
+    const held = heldStreamingModel("Already visible");
+    const running = handleSendDesktopChatStream(routeContext(req, captured.res), deps(held.model));
+    await held.firstDeltaPublished;
+    try {
+      expect(captured.writes.join("")).toContain("Already visible.");
+      const events = createBufferedServerLogSink();
+      const reopened = buildUiStoreOverDatabase(openNodeUiDatabase(path, events));
+      try {
+        expect(reopened.listMessages(chatId)).toMatchObject([
+          { role: "user", turnState: "failed" },
+          { role: "assistant", turnState: "failed", content: "Already visible.\n\n" },
+        ]);
+        const identity = canonicalPlainTurnIdentity(chatId, "Question");
+        expect(reopened.inspectChatTurn(chatId, clientTurnId, identity).kind).toBe("interrupted");
+        expect(events.events.find((event) => event.op === "store.opened")?.extra).toMatchObject({
+          recoveredAnswerCount: 1,
+        });
+        expect(JSON.stringify(events.events)).not.toContain("Already visible");
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      held.release();
+      await running;
+    }
+  });
 
   it.each([
     { ended: "revoked", ranOut: false },

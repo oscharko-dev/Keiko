@@ -745,8 +745,14 @@ array of inputs (#4780). Chunked documents wait until the indexing batch size (6
 is reached, the source ends, or a large page-windowed document needs the gateway; they are then
 embedded together, in discovery order, with the embedding batcher's item, character and token caps
 still in force. A document larger than the batch is embedded on its own as before, and a scalar
-transport keeps one document per flush. Each document is still finalized on its own. If a shared
-call fails deterministically, every document it left incomplete is embedded alone, so only the
+transport keeps one document per flush. Each document is still finalized on its own.
+
+Document outcomes can arrive in a different order. A later unchanged file, skip or extraction
+failure can be reported while an earlier document waits for embedding. Match events by job and
+document ID where supplied. Discovery and early failures may identify a source and relative path.
+The job's final event closes the stream.
+
+If a shared call fails deterministically, every document it left incomplete is embedded alone, so only the
 document whose input is refused fails. `INCOMPATIBLE_EMBEDDING_IDENTITY` fails every document of the
 group and is not retried per document; a cancellation of the shared call is batch-wide too, but
 settles nothing (each document gets its pre-run state back). A cancellation during the retries alone

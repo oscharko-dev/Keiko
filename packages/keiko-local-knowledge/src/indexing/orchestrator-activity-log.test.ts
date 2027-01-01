@@ -77,6 +77,40 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
     expect(persisted).toMatchObject({ lane: "bounded", cancelled: true });
   });
 
+  it("resolves indexing.embedding.flush.counts", () => {
+    const events = emitAndCapture({
+      op: "indexing.embedding.flush",
+      context: JOB_CONTEXT,
+      durationMs: 8,
+      counts: { flushId: 1, flushDocumentCount: 2, flushChunkCount: 4, retryCount: 0 },
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.embedding.flush.counts",
+      persistedLineFor("indexing.embedding.flush", events),
+    );
+    expect(persisted).toMatchObject({
+      durationMs: 8,
+      flushId: 1,
+      flushDocumentCount: 2,
+      flushChunkCount: 4,
+      retryCount: 0,
+    });
+  });
+
+  it("resolves indexing.embedding.abandoned.counts", () => {
+    const events = emitAndCapture({
+      op: "indexing.embedding.abandoned",
+      context: JOB_CONTEXT,
+      reason: "stopped",
+      abandonedDocumentCount: 2,
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.embedding.abandoned.counts",
+      persistedLineFor("indexing.embedding.abandoned", events),
+    );
+    expect(persisted).toMatchObject({ reason: "stopped", abandonedDocumentCount: 2 });
+  });
+
   it("resolves indexing.document.embedding-started.counts", () => {
     const events = emitAndCapture({
       op: "indexing.document.embedding-started",
@@ -143,6 +177,21 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
     );
     expect(persisted).toMatchObject({ outcome: "skipped-model-moved", restoredVectorCount: 0 });
     expect(persisted).not.toHaveProperty("documentStatus");
+  });
+
+  it("records a cancelled first reading with no snapshot", () => {
+    const events = emitAndCapture({
+      op: "indexing.document.restored",
+      context: DOCUMENT_CONTEXT,
+      reason: "cancelled",
+      restoredVectorCount: 0,
+      outcome: "no-snapshot",
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.document.restored.reason",
+      persistedLineFor("indexing.document.restored", events),
+    );
+    expect(persisted).toMatchObject({ outcome: "no-snapshot", restoredVectorCount: 0 });
   });
 
   it("resolves indexing.pod.model-replaced.outcome", () => {
@@ -253,6 +302,7 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
       failureKind: "unavailable",
       failureClass: "transient",
       consecutiveTransientEmbedFailures: 2,
+      retryWithheld: true,
       keptVectorCount: 24,
     });
     const persisted = expectActivityLogProof(
@@ -262,6 +312,7 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
     expect(persisted).toMatchObject({
       failureClass: "transient",
       consecutiveTransientEmbedFailures: 2,
+      retryWithheld: true,
       keptVectorCount: 24,
     });
   });

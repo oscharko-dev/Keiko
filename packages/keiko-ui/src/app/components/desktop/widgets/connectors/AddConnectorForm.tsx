@@ -383,7 +383,7 @@ function EntryFieldsView({
 function submitLabelKey(busy: boolean, jiraLive: boolean, verifying: boolean): MessageKey {
   if (busy && verifying) return "atlassianConnectors.verify.verifying";
   if (busy) return "atlassianConnectors.add.saving";
-  return jiraLive ? "atlassianConnectors.live.add" : "atlassianConnectors.add.submit";
+  return jiraLive ? "atlassianConnectors.live.connect" : "atlassianConnectors.add.submit";
 }
 
 function EntryForm({

@@ -3796,6 +3796,49 @@ describe("private OpenCode run control", () => {
     await expect(fixture.runtime.runPort.abortTask(FIXTURE_RUN_ID)).resolves.toBe(false);
   });
 
+  it.each([
+    ["succeeded", true],
+    ["failed", false],
+  ] as const)(
+    "settles a scheduled answer from its actual %s outcome",
+    async (_outcome, success) => {
+      const wake = {
+        id: "msg_wake",
+        type: "synthetic",
+        metadata: { source: "automation", automation: { id: "aut_1" } },
+        time: { created: 1 },
+        text: "PRIVATE_SCHEDULE",
+      };
+      let rows: readonly Readonly<Record<string, unknown>>[] = [];
+      const diagnostics = persistedDiagnostics();
+      const fixture = await startBridgeFixture(facade, undefined, {
+        runControl: { promptBodies: [], abortSessions: [], statusResponses: [{}] },
+        diagnostics: diagnostics.sink,
+        historyResponseFactory: () => Promise.resolve(v2Envelope(rows.slice().reverse())),
+      });
+      try {
+        // Only the monitor is under test here. The real-binary wake covers dispatch and restart.
+        const port = fixture.runtime.runPort;
+        await expect(port.submitTask(FIXTURE_RUN_ID, "arm the monitor")).resolves.toBe(true);
+        const turn = success ? completedTurnHistory() : failedTurnHistory();
+        rows = [wake, ...turn.slice(1)];
+        await expect(
+          port.waitForTerminal(FIXTURE_RUN_ID, AbortSignal.timeout(2_000)),
+        ).resolves.toBe(success);
+        const persisted = diagnostics.read();
+        expect(persisted).not.toMatch(
+          /PRIVATE_SCHEDULE|SENTINEL_PROVIDER_DETAIL|parent-message-missing/u,
+        );
+        if (!success)
+          expect(expectPersistedDiagnostic(persisted, "opencode.turn")).toMatchObject({
+            diagnosticSummary: "runtime-turn-failed",
+          });
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
   it("records a body-free diagnostic when a submitted turn terminates as failed", async () => {
     const records: Parameters<ServerDiagnosticSink["record"]>[0][] = [];
     let history: readonly Readonly<Record<string, unknown>>[] = completedTurnHistory().slice(0, 1);
@@ -9932,6 +9975,28 @@ describe("private OpenCode tool bridge", () => {
       } finally {
         await fixture.stop();
       }
+    }
+  });
+
+  it("reports an orphan answer with its body-free cause and refuses the history", async () => {
+    const diagnostics = persistedDiagnostics();
+    const fixture = await startBridgeFixture(
+      { execute: vi.fn(() => Promise.resolve(completed)) },
+      undefined,
+      {
+        diagnostics: diagnostics.sink,
+        historyResponse: Promise.resolve(v2Envelope(completedTurnHistory().slice(1).reverse())),
+        expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+      },
+    );
+    try {
+      const record = expectPersistedDiagnostic(diagnostics.read(), "opencode.history");
+      expect(record).toMatchObject({
+        correlationId: FIXTURE_RUN_ID,
+        code: "stage=history:reason=opencode-v2-parent-message-missing",
+      });
+    } finally {
+      await fixture.stop();
     }
   });
 

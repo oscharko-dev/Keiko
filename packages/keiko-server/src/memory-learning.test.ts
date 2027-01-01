@@ -1018,22 +1018,20 @@ describe("memory learning passes", () => {
   });
 
   it("learns what was said in one Chat when the person opens another", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const deps = makeDeps({ env: { KEIKO_MEMORY_LEARNING_IDLE_MS: "3600000" } });
     const first = makeChat(deps);
     const runtime = memoryLearningRuntime(deps);
     runtime.noteChatOpened(first.chatId, undefined);
     writeTurn(deps, first, "I prefer tables for numbers.");
     runtime.noteChatOpened(first.chatId, undefined);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await vi.advanceTimersByTimeAsync(20);
     expect(bodies(deps, first)).toEqual([]);
     runtime.noteChatOpened("another-chat", undefined);
-    // A Chat change waits a second, so a quick switch back and forth starts no pass.
-    await vi.waitFor(
-      () => {
-        expect(bodies(deps, first)).toEqual(["I prefer tables for numbers."]);
-      },
-      { timeout: 5_000 },
-    );
+    await vi.advanceTimersByTimeAsync(999);
+    expect(bodies(deps, first)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(bodies(deps, first)).toEqual(["I prefer tables for numbers."]);
   });
 
   it("never learns a turn written with memory off, even after memory is switched on", async () => {
@@ -1445,6 +1443,27 @@ describe("memory learning passes", () => {
     ).toMatchObject({ attemptCount: 3 });
   });
 
+  it("settles a numbered sibling once when another item omits its turn", async () => {
+    const learner = promptLearner((prompt) => {
+      const answer = JSON.parse(salienceAnswer(prompt)) as { items: { turn?: number }[] };
+      const second = answer.items[1];
+      if (second === undefined) throw new Error("Missing sibling in the learner fixture");
+      delete second.turn;
+      return JSON.stringify(answer);
+    });
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    writeTurn(deps, chat, "I use Vim.");
+    const runtime = memoryLearningRuntime(deps);
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
+    await runtime.runPass("inactivity", undefined);
+    expect(learner.prompts).toHaveLength(1);
+    expect(windowTurns(learner.prompts[0] ?? "")).toHaveLength(2);
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+  });
+
   it("keeps a window's turns pending when no item of the answer names one of its turns", async () => {
     // Turns counted from 0, or not named at all: nothing can be told about any turn.
     const learner = promptLearner(() =>
@@ -1461,6 +1480,105 @@ describe("memory learning passes", () => {
     );
     expect(bodies(deps, chat)).toEqual([]);
     expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([chat.chatId]);
+  });
+
+  it("retries an answered window from the turn whose position could not be saved", async () => {
+    const learner = promptLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    const store = deps.store.memoryLearning;
+    if (store === undefined) throw new Error("learning store missing");
+    const facts = ["I live in Berlin.", "I use Vim.", "I write Atlas in Rust."];
+    for (const fact of facts) writeTurn(deps, chat, fact);
+    const pending = store.listPending(chat.chatId, 8);
+    const runtime = memoryLearningRuntime(deps);
+    const advance = store.advance.bind(store);
+    const fault = vi
+      .spyOn(store, "advance")
+      .mockImplementationOnce(advance)
+      .mockImplementationOnce(() => {
+        throw new Error("synthetic second cursor write failure");
+      });
+    try {
+      await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("failed");
+    } finally {
+      fault.mockRestore();
+    }
+    expect(store.readPosition(chat.chatId)).toEqual(pending[1]?.position);
+    expect(store.listPending(chat.chatId, 8)).toEqual(pending.slice(2));
+    expect(bodies(deps, chat)).toEqual(facts.slice(0, 2));
+    await expect(runtime.runPass("retry", undefined)).resolves.toBe("completed");
+    expect(learner.prompts.map((prompt) => windowTurns(prompt).map(({ said }) => said))).toEqual([
+      facts,
+      facts.slice(1),
+    ]);
+    expect(bodies(deps, chat)).toEqual(facts);
+    expect(store.listPending(chat.chatId, 8)).toEqual([]);
+  });
+
+  it("leaves both turns pending when the learner answers a cancelled window", async () => {
+    const entered = deferred<AbortSignal>();
+    const release = deferred<undefined>();
+    const learner = promptLearner();
+    const late: ModelPort = {
+      async call(request, signal): Promise<NormalizedResponse> {
+        entered.resolve(signal);
+        await release.promise;
+        return learner.port.call(request, signal);
+      },
+    };
+    const deps = makeDeps({ modelPortFactory: () => late });
+    const chat = makeChat(deps);
+    const first = writeTurn(deps, chat, "I use Vim.");
+    const second = writeTurn(deps, chat, "I live in Berlin.");
+    const pass = memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    const signal = await entered.promise;
+    const turn = runSerializedChatTurn(
+      deps,
+      chat.chatId,
+      new AbortController().signal,
+      () => "ok",
+      undefined,
+      "test-chat-turn",
+    );
+    release.resolve(undefined);
+    expect(signal.aborted).toBe(true);
+    await expect(pass).resolves.toBe("cancelled");
+    await expect(turn).resolves.toBe("ok");
+    expect(windowTurns(learner.prompts[0] ?? "")).toHaveLength(2);
+    expect(bodies(deps, chat)).toEqual([]);
+    expect(deps.store.memoryLearning?.listPending(chat.chatId, 8).map(({ id }) => id)).toEqual([
+      first.userId,
+      first.assistantId,
+      second.userId,
+      second.assistantId,
+    ]);
+  });
+
+  it("learns an update as new when its earlier window item lacks evidence", async () => {
+    const learner = promptLearner((prompt) => {
+      const items = windowTurns(prompt).map(({ turn, said }) => ({
+        turn,
+        body: said,
+        evidence: turn === 1 ? "Absent from the first turn." : said,
+        about: "self",
+        type: "fact",
+        relation: turn === 1 ? "new" : "update",
+        related: null,
+        earlier: turn === 1 ? null : 1,
+      }));
+      return JSON.stringify({ items });
+    });
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I use PostgreSQL 14.");
+    writeTurn(deps, chat, "I use PostgreSQL 16.");
+    await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+      "completed",
+    );
+    expect(learner.prompts).toHaveLength(1);
+    expect(bodies(deps, chat)).toEqual(["I use PostgreSQL 16."]);
+    expect(learned(deps, chat, ["superseded"])).toEqual([]);
   });
 
   it("asks a turn alone after its window failed, so a model that names no turn still learns", async () => {
@@ -2063,19 +2181,16 @@ describe("memory learning passes", () => {
     store = openStore();
     deps = makeDeps({ store, memoryVault: vault });
     // The restart learns the leftover once, without the first fact twice.
-    // A restart waits a fixed five seconds before its first pass, so this test outlives the
-    // default five-second test timeout by design; its own bound is the wait below.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     memoryLearningRuntime(deps).start();
-    await vi.waitFor(
-      () => {
-        expect(bodies(deps, chat)).toEqual([
-          "I drink tea.",
-          "I live in Hamburg.",
-          "I write Atlas in Rust.",
-        ]);
-      },
-      { timeout: 10_000 },
-    );
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(bodies(deps, chat)).toEqual([
+      "I drink tea.",
+      "I live in Hamburg.",
+      "I write Atlas in Rust.",
+    ]);
     expect(learned(deps, chat)).toHaveLength(3);
     store.close();
   }, 20_000);

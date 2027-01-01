@@ -24,8 +24,6 @@ import { downloadSkillMarkdown, type MarkdownSkillLibrary } from "./useMarkdownS
 import { skillHeading, type SkillDocument, type SkillWorkspace } from "./useSkillWorkspace";
 import styles from "./MarkdownSkillControl.module.css";
 
-const PlusIcon = Icons.plus;
-const SparkIcon = Icons.spark;
 const EditorIcon = Icons.editor;
 const DownloadIcon = Icons.download;
 const TrashIcon = Icons.trash;
@@ -46,7 +44,7 @@ export function SkillWorkspacePane(props: PaneProps): ReactNode {
   return (
     <section className={styles.cmpWorkspace}>
       {workspace.confirming ? <DiscardBar workspace={workspace} /> : null}
-      {view.kind === "empty" ? <EmptyWorkspace workspace={workspace} /> : null}
+      {view.kind === "empty" ? <EmptyWorkspace /> : null}
       {view.kind === "author" ? (
         <MarkdownSkillAuthor
           key={props.modelId}
@@ -80,7 +78,7 @@ function DiscardBar({ workspace }: { readonly workspace: SkillWorkspace }): Reac
   );
 }
 
-function EmptyWorkspace({ workspace }: { readonly workspace: SkillWorkspace }): ReactNode {
+function EmptyWorkspace(): ReactNode {
   const t = useTranslate();
   return (
     <div className={styles.cmpEmptyWorkspace}>
@@ -89,20 +87,6 @@ function EmptyWorkspace({ workspace }: { readonly workspace: SkillWorkspace }): 
       </span>
       <h3>{t("chat.skills.emptyTitle")}</h3>
       <p>{t("chat.skills.emptyText")}</p>
-      <div className={styles.cmpInline}>
-        <button
-          type="button"
-          className={styles.cmpPrimary}
-          onClick={() => workspace.create(`# ${t("chat.skills.newName")}\n\n`, "skill.md")}
-        >
-          <PlusIcon size={16} />
-          {t("chat.skills.new")}
-        </button>
-        <button type="button" onClick={() => workspace.show("author")}>
-          <SparkIcon size={16} />
-          {t("chat.skills.author.short")}
-        </button>
-      </div>
     </div>
   );
 }

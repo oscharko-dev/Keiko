@@ -4820,7 +4820,6 @@ const KNOWN_V2_HISTORY_FAILURES = new Set([
   "opencode-v2-message-time-invalid",
   "opencode-v2-message-id-invalid",
   "opencode-v2-content-invalid",
-  "opencode-v2-parent-message-missing",
   "opencode-v2-tool-invalid",
   "opencode-v2-tool-time-invalid",
   "opencode-v2-tool-state-invalid",

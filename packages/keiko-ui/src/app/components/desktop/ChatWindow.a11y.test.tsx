@@ -489,7 +489,7 @@ describe("ChatWindow first-run setup hint", () => {
       name: "configured models nobody activated",
       capabilities: [setupCapability("inactive-chat")],
       title: "Activate a model to start chatting",
-      body: "Your models are set up. Activate one, then you can chat.",
+      body: "Your models are set up.",
       action: "Activate a model",
     },
     {
@@ -507,7 +507,7 @@ describe("ChatWindow first-run setup hint", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     const hint = screen.getByTestId("chat-setup-hint");
     expect(hint).toHaveTextContent(scenario.title);
-    expect(hint).toHaveTextContent(scenario.body);
+    expect(within(hint).getByText(scenario.body)).toBeVisible();
     // The blocked send keeps pointing at the sentence that says why.
     expect(container.querySelector("#cmp-no-model-alert")).toHaveTextContent(scenario.title);
     await userEvent.setup().click(within(hint).getByRole("button", { name: scenario.action }));
@@ -533,9 +533,9 @@ describe("ChatWindow first-run setup hint", () => {
         </I18nProvider>,
       );
       expect(await screen.findByText("Aktiviere ein Modell, um zu chatten")).toBeVisible();
-      expect(screen.getByTestId("chat-setup-hint")).toHaveTextContent(
-        "Deine Modelle sind eingerichtet. Aktiviere eins, dann kannst du chatten.",
-      );
+      expect(
+        within(screen.getByTestId("chat-setup-hint")).getByText("Deine Modelle sind eingerichtet."),
+      ).toBeVisible();
     } finally {
       window.localStorage.removeItem(I18N_STORAGE_KEY);
     }

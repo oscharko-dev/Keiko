@@ -163,6 +163,7 @@ function logEmbeddingRetry(
   extra: EmbeddingRetryExtra,
 ): void {
   if (outcome.ok) return;
+  countTransportRetry(options.logContext, op);
   if (op === "embedding.chunk.retry" || op === "embedding.chunk.retry-exhausted") {
     logScalarEmbeddingRetry(options, outcome, op, durationMs, extra);
     return;
@@ -184,6 +185,11 @@ function logEmbeddingRetry(
     completedCount: extra.completedCount ?? 0,
     transport: "array-batch",
   });
+}
+
+function countTransportRetry(context: IndexingLogContext | undefined, op: string): void {
+  const flush = context?.flush;
+  if (flush !== undefined && op !== "embedding.chunk.retry-exhausted") flush.retryCount += 1;
 }
 
 // ─── Concurrency primitive ───────────────────────────────────────────────────

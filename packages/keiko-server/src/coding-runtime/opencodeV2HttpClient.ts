@@ -1,5 +1,6 @@
 import { parseRuntimeLoopbackServiceEndpoint } from "@oscharko-dev/keiko-sandbox";
 import {
+  isOpenCodePrompt,
   OPENCODE_TURN_ORIGIN_METADATA,
   type KeikoContinuationOrigin,
 } from "./opencodeTurnOrigin.js";
@@ -63,7 +64,7 @@ const TAIL_PAGE_SIZE = 50;
 const MAX_MESSAGE_PAGES = 64;
 const MAX_MESSAGES = 4096;
 const MAX_TAIL_PAGES = Math.ceil(MAX_MESSAGES / TAIL_PAGE_SIZE) + 1;
-// How many older pages a window past the bound reads to find the user message its newest messages
+// How many older pages a window past the bound reads to find the prompt its newest messages
 // answer, holding only that one message (#4279).
 const MAX_PARENT_SEARCH_PAGES = 64;
 const MAX_EVENT_FRAME_BYTES = 1024 * 1024;
@@ -1411,7 +1412,7 @@ function nextMessagesCursor(
   return next;
 }
 
-/** Where the read past the bound stopped, so the user message before its window can be found. */
+/** Where the read past the bound stopped, so the prompt before its window can be found. */
 interface OlderPages {
   readonly request: V2Request;
   readonly base: string;
@@ -1421,9 +1422,9 @@ interface OlderPages {
 }
 
 // The newest messages that fit the bound, oldest first. An assistant message is projected against
-// the user message it answers, so the window opens on a user message. When the newest messages
+// the prompt it answers, so the window opens on a prompt. When the newest messages
 // hold none (one long autonomous turn of more messages than the bound), the window opens on the
-// nearest older user message instead, followed by the newest messages: everything between them is
+// nearest older prompt instead, followed by the newest messages: everything between them is
 // left out, which the truncation says. Without it the window was empty, so the run showed nothing
 // and every later read was a complete one again (#4279).
 async function newestWindow(
@@ -1431,20 +1432,16 @@ async function newestWindow(
   older: OlderPages | undefined,
 ): Promise<OpenCodeV2MessageWindow> {
   const kept = newestFirst.slice(0, MAX_MESSAGES).reverse();
-  const firstUser = kept.findIndex(isUserMessage);
-  if (firstUser >= 0) return { messages: kept.slice(firstUser), truncated: true };
+  const firstPrompt = kept.findIndex(isOpenCodePrompt);
+  if (firstPrompt >= 0) return { messages: kept.slice(firstPrompt), truncated: true };
   const parent =
-    newestFirst.slice(MAX_MESSAGES).find(isUserMessage) ??
-    (older === undefined ? undefined : await olderUserMessage(older));
+    newestFirst.slice(MAX_MESSAGES).find(isOpenCodePrompt) ??
+    (older === undefined ? undefined : await olderPrompt(older));
   return { messages: parent === undefined ? [] : [parent, ...kept.slice(1)], truncated: true };
 }
 
-function isUserMessage(message: Readonly<Record<string, unknown>>): boolean {
-  return message.type === "user";
-}
-
-/** The newest user message older than the pages read so far, reading at most a bounded number. */
-async function olderUserMessage(
+/** The newest prompt older than the pages read so far, reading at most a bounded number. */
+async function olderPrompt(
   older: OlderPages,
   page = 0,
   response = older.response,
@@ -1458,9 +1455,9 @@ async function olderUserMessage(
     older.signal,
   );
   const batch = arrayEnvelope(next);
-  const parent = batch.find(isUserMessage);
+  const parent = batch.find(isOpenCodePrompt);
   if (parent !== undefined || batch.length < MESSAGE_PAGE_SIZE) return parent;
-  return olderUserMessage(older, page + 1, next);
+  return olderPrompt(older, page + 1, next);
 }
 
 interface SessionPage {

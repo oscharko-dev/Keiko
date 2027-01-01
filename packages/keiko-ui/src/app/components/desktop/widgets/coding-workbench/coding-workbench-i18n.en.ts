@@ -183,7 +183,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.checkHelp.scripts-refused":
     "Usually a rule of your organization prevents that. Run the check where script files are allowed, for example in your build pipeline.",
   "codingWorkbench.turnSummary.checkHelp.dependencies-unavailable":
-    "Check the package source in Settings. Then check again.",
+    "Check the package source in Settings. On macOS outside Docker or Podman, Keiko keeps your existing node_modules, even from another platform. Without them, it skips Yarn or pnpm projects and projects that need install scripts or binding.gyp.",
   "codingWorkbench.turnSummary.missed.commit": "Not committed",
   "codingWorkbench.turnSummary.missed.push": "Not pushed",
   "codingWorkbench.turnSummary.missed.pullRequest": "Pull request not opened",
@@ -585,9 +585,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.toolProfile": "Tool profile",
   "codingWorkbench.info.toolProfile.native": "OpenCode native tools",
   "codingWorkbench.info.toolProfile.mappedPlan":
-    "Plan reads the project. In Build, the agent can edit files and request project checks within the selected mode. Checks may run with your account’s file and network access.",
+    "Plan reads the project. In Build, Keiko can edit files and request project checks within the selected mode. Checks may run with your account’s file and network access.",
   "codingWorkbench.info.toolProfile.mapped":
-    "The agent can edit files when the selected mode allows it. Available project checks depend on the runner. Plan is unavailable.",
+    "Keiko can edit files when the selected mode allows it. Available project checks depend on the runner. Plan is unavailable.",
   "codingWorkbench.info.modelReadiness": "Model readiness",
   "codingWorkbench.info.modelReadiness.verified": "Verified",
   "codingWorkbench.info.modelReadiness.partial": "Partly verified",
@@ -973,9 +973,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.gitUnavailableHelp":
     "This folder's Git status could not be read, so it may not be a Git repository. Open Git to check it.",
   "codingWorkbench.repository.folderModeHint":
-    "Not a Git repository: the agent edits, runs and verifies here, without commits or pushes.",
+    "Not a Git repository: Keiko edits, runs and verifies here, without commits or pushes.",
   "codingWorkbench.repository.folderModeHintNoGit":
-    "Git is not installed: the agent edits, runs and verifies here, without commits or pushes.",
+    "Git is not installed: Keiko edits, runs and verifies here, without commits or pushes.",
   "codingWorkbench.repository.folderModeUnsupported":
     "On this installation, Keiko runs a coding task only in a new worktree of a Git repository, so it cannot work in this folder. Choose a Git repository.",
   "codingWorkbench.repository.folderModeUnsupportedNoGit":
@@ -991,7 +991,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.setup.title": "Code setup",
   "codingWorkbench.setup.help": "Prepare a governed task workspace for the selected repository.",
   "codingWorkbench.setup.folderHelp":
-    "Open the selected folder for the agent. No branch is needed: it works directly in this folder.",
+    "Open the selected folder for Keiko. Keiko works directly in this folder without a branch.",
   "codingWorkbench.setup.folderBindFailed":
     "The folder could not be opened for the Workbench. Check that it is still available, then try again.",
   "codingWorkbench.setup.repositoryNotConnected":
@@ -1735,7 +1735,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "What this runs depends on how this computer is set up; Keiko decides after you approve.",
   "codingWorkbench.approval.verification.unavailable":
     "Keiko could not look up the command, so only the kind of check is shown.",
-  "codingWorkbench.approval.native.title": "What the agent wants to do",
+  "codingWorkbench.approval.native.title": "What Keiko wants to do",
   "codingWorkbench.approval.native.help": "Allows exactly this action once.",
   "codingWorkbench.approval.native.help.shell": "Runs this command once in the task workspace.",
   "codingWorkbench.approval.native.help.worktreeRemove":
@@ -1764,7 +1764,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.mcpTool": "Requested MCP tool",
   "codingWorkbench.approval.native.noResources": "No command, path, or address was named.",
   "codingWorkbench.approval.native.nothingNamed":
-    "Approval is unavailable because this request names no command, path, or address. Deny it so the agent can continue.",
+    "Approval is unavailable because this request names no command, path, or address. Deny it so Keiko can continue.",
   "codingWorkbench.approval.native.loading": "Loading the requested action…",
   "codingWorkbench.approval.native.unavailable":
     "The requested action is unavailable. If this browser is not connected, choose Connect browser to see it before deciding.",
@@ -1784,7 +1784,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.edit.deleted": "will be deleted",
   "codingWorkbench.approval.native.edit.noLines": "No line changes.",
   "codingWorkbench.approval.native.edit.notShown":
-    "This change cannot be shown, so it cannot be approved. Deny it so the agent can continue.",
+    "This change cannot be shown, so it cannot be approved. Deny it so Keiko can continue.",
   "codingWorkbench.approval.native.permission.shell": "Shell command",
   "codingWorkbench.approval.native.permission.edit": "File change",
   "codingWorkbench.approval.native.permission.write": "File change",
@@ -2042,7 +2042,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.invalid-intent":
     "Keiko refused the task before it ran, for example because a file you referenced with @ is missing, outside the workspace or protected, because an attached file is not an image or PDF the selected model accepts, or because the slash command is not available. Check the referenced and attached files and the command, then start the task again.",
   "codingWorkbench.event.failure.workspace-unqualified":
-    "Keiko does not let an agent work in this folder because it contains Keiko's own installation, which the agent could otherwise change. Choose a project folder outside the Keiko installation, then start the task again.",
+    "Keiko blocks work in this folder to protect its own installation. Choose a project folder outside the Keiko installation, then start the task again.",
   "codingWorkbench.event.failure.runtime-supervisor-grants-acl":
     "Keiko could not start the coding run on this Windows computer because Windows did not allow Keiko to use its own folder. Move or copy the Keiko folder into a folder that belongs to you, for example inside your own user folder, then start the task again. If that is not possible, ask your administrator.",
   "codingWorkbench.event.failure.runtime-supervisor-grants-directory":
@@ -2161,9 +2161,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.editRefusal.DIRTY":
     "The file has unsaved changes. Save it before continuing.",
   "codingWorkbench.activity.editRefusal.VERSION_MISMATCH":
-    "The file changed since the last read. Ask the agent to read it again.",
+    "The file changed since the last read. Ask Keiko to read it again.",
   "codingWorkbench.activity.editRefusal.CONTENT_HASH_MISMATCH":
-    "The file changed since the last read. Ask the agent to read it again.",
+    "The file changed since the last read. Ask Keiko to read it again.",
   "codingWorkbench.activity.editRefusal.NO_ACTIVE_SESSION":
     "No Workbench is connected for this run. Reopen this task and keep it open.",
   "codingWorkbench.activity.editRefusal.NO_ACTIVE_BRIDGE":
@@ -2175,7 +2175,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.editRefusal.DECOMPOSE_PER_ROOT":
     "The change spans folders. Request a separate edit for each folder.",
   "codingWorkbench.activity.editRefusal.PRECONDITION_REQUIRED":
-    "The file version was missing. Ask the agent to read the file first.",
+    "The file version was missing. Ask Keiko to read the file first.",
   "codingWorkbench.activity.editRefusal.POLICY_DENIED":
     "Keiko blocked this edit. Check the task permissions.",
   "codingWorkbench.activity.editRefusal.APPROVAL_REQUIRED":
@@ -2328,7 +2328,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The call's arguments could not be read, so the tool did not run.",
   "codingWorkbench.activity.failure.cancelled": "This step was stopped.",
   "codingWorkbench.activity.failure.agentRetries":
-    "The agent sees this result and can continue from it.",
+    "Keiko sees this result and can continue from it.",
   "codingWorkbench.activity.refusalCause.approval-declined": "You declined it.",
   "codingWorkbench.activity.refusalCause.approval-expired": "Nobody decided in time.",
   "codingWorkbench.runStatus.failedCommands": "{count} commands failed",
@@ -2359,7 +2359,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.commandRow.modelSawStart": "Model received only the start",
   "codingWorkbench.activity.prompt": "Prompt",
   "codingWorkbench.activity.input": "Input",
-  "codingWorkbench.activity.agentMessage": "Message to the agent",
+  "codingWorkbench.activity.agentMessage": "Message to Keiko",
   "codingWorkbench.activity.subagentReport": "Report",
   "codingWorkbench.activity.output": "Output",
   "codingWorkbench.activity.changeStat": "Lines added: {added}, removed: {removed}",
@@ -2545,6 +2545,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Keiko could not read the issue this task is bound to ({code}). Check that you are still signed in to the issue tracker and that the issue still exists, then start again.",
   "codingWorkbench.alert.startRefusedDrift":
     "What you approved no longer matches the task, folder, branch or limits as they are now ({code}). Check the task and press Start again, so that it is approved afresh.",
+  "codingWorkbench.alert.startRefusedGitUnavailable":
+    "Git did not answer Keiko's check of this repository, so no task was started ({code}). Check that “git status” works in this repository in a terminal on this computer, then start again. If it does, create an error report and pass it to your support.",
   "codingWorkbench.alert.startRefusedAuthorityExpired":
     "Your approval for this task has expired ({code}). Press Start again to approve it afresh.",
   "codingWorkbench.alert.startRefusedAuthorityReplayed":
@@ -2587,7 +2589,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.diff.lineReference.toolRemoved":
     "{code} (removed line {line}, from a tool call's change)",
   "codingWorkbench.jiraIssue.hint":
-    "This task names Jira issue {key}. The Jira Pod “{pod}” can let the agent read it.",
+    "This task names Jira issue {key}. The Jira Pod “{pod}” can let Keiko read it.",
   "codingWorkbench.jiraIssue.use": "Use this Jira Pod",
   "codingWorkbench.issue.cancel": "Cancel",
   "codingWorkbench.issue.accepted": "Issue {issue} · base {baseRef}",

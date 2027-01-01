@@ -8568,14 +8568,25 @@ describe("Chat transcript recovery across browser tabs", () => {
     },
   );
 
-  it.each(["completed", "failed"] as const)(
-    "reconciles an admitted pending turn that later becomes %s",
-    async (turnState) => {
-      const { result } = await mountChat(false);
+  it.each([
+    { turnState: "completed", stream: false },
+    { turnState: "failed", stream: false },
+    { turnState: "completed", stream: true },
+  ] as const)(
+    "reconciles a pending turn that later becomes $turnState (stream $stream)",
+    async ({ turnState, stream }) => {
+      const { result } = await mountChat(stream);
       const text = "Pick a flower";
       const [user, answer] = await pair("pending", text, "An orchid.");
       const final = [{ ...user, turnState }, ...(turnState === "completed" ? [answer] : [])];
-      vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("disconnected"));
+      if (stream) {
+        vi.mocked(sendDesktopChatStream).mockImplementationOnce(
+          async (_input, _signal, handlers) => {
+            handlers.onToken("Part already read");
+            throw await Promise.resolve(new TypeError("disconnected"));
+          },
+        );
+      } else vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("disconnected"));
       vi.mocked(fetchChatMessages)
         .mockResolvedValueOnce({ messages: [{ ...user, turnState: "pending" }] })
         .mockResolvedValue({ messages: final });
@@ -11190,47 +11201,53 @@ describe("useChatSession canonical Voice FIFO", () => {
     }
   });
 
-  it("keeps a spoken turn recoverable while its model is deactivated, and delivers it on Retry", async () => {
-    const rendered = await setupVoiceQueueSession();
-    let active = false;
-    vi.mocked(sendDesktopChat).mockImplementation((request) =>
-      active
-        ? Promise.resolve(completedTurn(request.content, "reactivated-assistant"))
-        : Promise.reject(
-            new ApiError("CONVERSATION_MODEL_NOT_READY", "The model is not activated.", 400),
-          ),
-    );
-    vi.useFakeTimers();
-    try {
-      let delivery: Promise<SendMessageOutcome> | undefined;
-      const settled = vi.fn();
-      act(() => {
-        delivery = rendered.result.current.enqueueCanonicalVoiceTurn?.(
-          canonicalVoiceTurn("recorded words", "voice-model-off"),
-        );
-        void delivery?.then(settled);
-      });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(30_000);
-      });
-      expect(settled).not.toHaveBeenCalled();
-      expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(true);
-      expect(
-        vi.mocked(sendDesktopChat).mock.calls.map(([request]) => request.clientTurnId),
-      ).toEqual(["voice-model-off", "voice-model-off", "voice-model-off"]);
+  it.each(["CONVERSATION_MODEL_NOT_READY", "NO_MODEL"])(
+    "keeps a spoken turn recoverable on %s and delivers it on Retry",
+    async (code) => {
+      const rendered = await setupVoiceQueueSession();
+      let active = false;
+      vi.mocked(sendDesktopChat).mockImplementation((request) =>
+        active
+          ? Promise.resolve(completedTurn(request.content, "reactivated-assistant"))
+          : Promise.reject(new ApiError(code, "The model is unavailable.", 400)),
+      );
+      vi.useFakeTimers();
+      try {
+        let delivery: Promise<SendMessageOutcome> | undefined;
+        const settled = vi.fn();
+        act(() => {
+          delivery = rendered.result.current.enqueueCanonicalVoiceTurn?.(
+            canonicalVoiceTurn("recorded words", "voice-model-off"),
+          );
+          void delivery?.then(settled);
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(30_000);
+        });
+        expect(settled).not.toHaveBeenCalled();
+        expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(true);
+        expect(
+          vi.mocked(sendDesktopChat).mock.calls.map(([request]) => request.clientTurnId),
+        ).toEqual(["voice-model-off", "voice-model-off", "voice-model-off"]);
 
-      active = true;
-      act(() => {
-        rendered.result.current.retryPendingCanonicalVoiceTurn?.();
-      });
-      await expect(delivery).resolves.toEqual({
-        status: "completed",
-        assistantMessageId: "reactivated-assistant",
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+        active = true;
+        act(() => {
+          rendered.result.current.retryPendingCanonicalVoiceTurn?.();
+        });
+        await expect(delivery).resolves.toEqual({
+          status: "completed",
+          assistantMessageId: "reactivated-assistant",
+        });
+        const calls = vi.mocked(sendDesktopChat).mock.calls;
+        expect(calls.at(-1)?.[0]).toMatchObject({
+          clientTurnId: "voice-model-off",
+          modelId: chat().selectedModel,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("lets an admitted Voice request finish against its captured chat after navigation", async () => {
     const chatA = chat({ id: "chat-a", updatedAt: 2 });

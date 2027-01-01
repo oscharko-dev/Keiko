@@ -90,6 +90,12 @@ const CHUNKING_FAILED_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: false,
     },
+    policyReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["chunk-count"],
+    },
     policyRejection: {
       type: "boolean",
       dataClass: "closed-enum",
@@ -103,6 +109,57 @@ const CHUNKING_FAILED_OPERATION = defineActivityLogOperation({
   analyzerProjection: "failure-cluster",
   failureClasses: ["document-chunking"],
   proofIds: ["indexing.chunking.failed.body-free"],
+  releaseImpact: "patch",
+});
+
+const FLUSH_COUNT_FIELDS = {
+  flushId: { type: "integer", dataClass: "count", required: true },
+  flushDocumentCount: { type: "integer", dataClass: "count", required: true },
+  flushChunkCount: { type: "integer", dataClass: "count", required: true },
+  retryCount: { type: "integer", dataClass: "count", required: true },
+} as const;
+
+const EMBEDDING_FLUSH_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "indexing.embedding.flush",
+  category: "indexing",
+  owner: "keiko-local-knowledge",
+  emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
+  fields: {
+    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    ...FLUSH_COUNT_FIELDS,
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["embedding-not-started"],
+  proofIds: ["indexing.embedding.flush.counts"],
+  releaseImpact: "patch",
+});
+
+const EMBEDDING_ABANDONED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "indexing.embedding.abandoned",
+  category: "indexing",
+  owner: "keiko-local-knowledge",
+  emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
+  fields: {
+    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    abandonedDocumentCount: { type: "integer", dataClass: "count", required: true },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["cancelled", "stopped"],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["embedding-not-started"],
+  proofIds: ["indexing.embedding.abandoned.counts"],
   releaseImpact: "patch",
 });
 
@@ -120,6 +177,7 @@ const DOCUMENT_EMBEDDING_STARTED_OPERATION = defineActivityLogOperation({
     batchSize: { type: "integer", dataClass: "count", required: true },
     // Cross-document batching (#4780): how many documents and chunks share this embedding flush,
     // and whether this is a document embedded alone after its shared flush failed.
+    flushId: { type: "integer", dataClass: "count", required: false },
     flushDocumentCount: { type: "integer", dataClass: "count", required: false },
     flushChunkCount: { type: "integer", dataClass: "count", required: false },
     isolationRetry: { type: "boolean", dataClass: "closed-enum", required: false },
@@ -198,7 +256,7 @@ const DOCUMENT_RESTORED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["restored", "skipped-model-moved", "kept-in-place"],
+      values: ["restored", "skipped-model-moved", "kept-in-place", "no-snapshot"],
     },
     documentStatus: {
       type: "string",
@@ -409,6 +467,7 @@ const DOCUMENT_FAILED_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["transient", "terminal"],
     },
+    retryWithheld: { type: "boolean", dataClass: "closed-enum", required: false },
     consecutiveTransientEmbedFailures: { type: "integer", dataClass: "count", required: true },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
     // The class of an unexpected throw that failed this one document. Absent otherwise.
@@ -732,12 +791,30 @@ export interface ResumeRetryDecision {
 
 export type IndexingActivity =
   | {
+      readonly op: "indexing.embedding.flush";
+      readonly context: IndexingLogContext;
+      readonly durationMs: number;
+      readonly counts: {
+        readonly flushId: number;
+        readonly flushDocumentCount: number;
+        readonly flushChunkCount: number;
+        readonly retryCount: number;
+      };
+    }
+  | {
+      readonly op: "indexing.embedding.abandoned";
+      readonly context: IndexingLogContext;
+      readonly reason: "cancelled" | "stopped";
+      readonly abandonedDocumentCount: number;
+    }
+  | {
       readonly op: "indexing.chunking.failed";
       readonly context: DocumentContext;
       readonly lane: "standard" | "standard-chunker" | "bounded";
       readonly failureKind: string;
       readonly sourceTextLength?: number;
       readonly cancelled?: boolean;
+      readonly policyReason?: "chunk-count";
       readonly policyRejection?: boolean;
       readonly cause?: unknown;
     }
@@ -747,6 +824,7 @@ export type IndexingActivity =
       readonly chunkCount: number;
       readonly batchCount: number;
       readonly batchSize: number;
+      readonly flushId?: number;
       readonly flush?: {
         readonly documentCount: number;
         readonly chunkCount: number;
@@ -771,7 +849,7 @@ export type IndexingActivity =
       readonly context: DocumentContext;
       readonly reason: "failed" | "cancelled" | "stopped";
       readonly restoredVectorCount: number;
-      readonly outcome: "restored" | "skipped-model-moved" | "kept-in-place";
+      readonly outcome: "restored" | "skipped-model-moved" | "kept-in-place" | "no-snapshot";
       readonly documentStatus?:
         "pending" | "extracted" | "extracted-image" | "skipped" | "failed" | "unsupported";
     }
@@ -806,6 +884,7 @@ export type IndexingActivity =
       readonly context: DocumentContext;
       readonly failureKind: string;
       readonly failureClass: "transient" | "terminal";
+      readonly retryWithheld?: boolean;
       readonly consecutiveTransientEmbedFailures: number;
       readonly causeKind?: string;
       readonly keptVectorCount?: number;
@@ -1008,6 +1087,7 @@ function emitDocumentStart(sink: KnowledgeLogSink | undefined, event: IndexingAc
         chunkCount: event.chunkCount,
         batchCount: event.batchCount,
         batchSize: event.batchSize,
+        ...(event.flushId === undefined ? {} : { flushId: event.flushId }),
         ...(event.flush === undefined
           ? {}
           : {
@@ -1093,6 +1173,7 @@ function emitDocumentFailure(sink: KnowledgeLogSink | undefined, event: Indexing
             ? {}
             : { sourceTextLength: event.sourceTextLength }),
           ...(event.cancelled === undefined ? {} : { cancelled: event.cancelled }),
+          ...(event.policyReason === undefined ? {} : { policyReason: event.policyReason }),
           ...(event.policyRejection === undefined
             ? {}
             : { policyRejection: event.policyRejection }),
@@ -1138,6 +1219,7 @@ function emitDocumentTerminal(
         {
           ...documentFields(event.context),
           failureClass: event.failureClass,
+          ...(event.retryWithheld === true ? { retryWithheld: true } : {}),
           consecutiveTransientEmbedFailures: event.consecutiveTransientEmbedFailures,
           failureKind: event.failureKind,
           ...(event.causeKind === undefined ? {} : { causeKind: event.causeKind }),
@@ -1318,6 +1400,30 @@ function emitSourceActivity(sink: KnowledgeLogSink | undefined, event: IndexingA
   return false;
 }
 
+function emitFlushActivity(sink: KnowledgeLogSink | undefined, event: IndexingActivity): boolean {
+  if (event.op === "indexing.embedding.flush") {
+    emitKnowledgeLogEvent(
+      sink,
+      activityLogEvent(
+        EMBEDDING_FLUSH_OPERATION,
+        envelope(event.context, "info", undefined, event.durationMs),
+        { ...contextFields(event.context), ...event.counts },
+      ),
+    );
+    return true;
+  }
+  if (event.op !== "indexing.embedding.abandoned") return false;
+  emitKnowledgeLogEvent(
+    sink,
+    activityLogEvent(EMBEDDING_ABANDONED_OPERATION, envelope(event.context, "info"), {
+      ...contextFields(event.context),
+      reason: event.reason,
+      abandonedDocumentCount: event.abandonedDocumentCount,
+    }),
+  );
+  return true;
+}
+
 function emitPodActivity(sink: KnowledgeLogSink | undefined, event: IndexingActivity): boolean {
   if (event.op === "indexing.pod.state-settled") {
     emitKnowledgeLogEvent(
@@ -1345,6 +1451,7 @@ function emitPodActivity(sink: KnowledgeLogSink | undefined, event: IndexingActi
 }
 
 function emitJobActivity(sink: KnowledgeLogSink | undefined, event: IndexingActivity): boolean {
+  if (emitFlushActivity(sink, event)) return true;
   if (event.op === "indexing.source.refresh-turn") {
     emitKnowledgeLogEvent(
       sink,

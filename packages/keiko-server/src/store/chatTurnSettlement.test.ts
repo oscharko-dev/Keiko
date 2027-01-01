@@ -75,6 +75,24 @@ describe("a turn whose end storage refused", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("deletes the checkpoint with the owning question", () => {
+    const id = admit();
+    store.checkpointChatAnswer(id, 0, "One");
+    expect(db.prepare("SELECT content FROM chat_answer_chunks").get()).toEqual({ content: "One" });
+    db.prepare("DELETE FROM chat_messages WHERE id = ?").run(id);
+    expect(db.prepare("SELECT count(*) AS n FROM chat_answer_chunks").get()).toEqual({ n: 0 });
+  });
+
+  it.each(["failed", "cancelled"] as const)("clears the checkpoint when a turn is %s", (state) => {
+    const id = admit();
+    store.checkpointChatAnswer(id, 0, "One");
+    store.checkpointChatAnswer(id, 1, "Two");
+    expect(page()).toEqual([["Question", "pending"]]);
+    store.failChatTurn(chatId, TURN, state);
+    store.checkpointChatAnswer(id, 2, "late");
+    expect(db.prepare("SELECT count(*) AS n FROM chat_answer_chunks").get()).toEqual({ n: 0 });
+  });
+
   it.each(["failed", "cancelled"] as const)("is %s on the next read", (state) => {
     admit();
     refuseWrites(true);

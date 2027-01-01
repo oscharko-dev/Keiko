@@ -185,18 +185,28 @@ describe("emitEmbeddingActivity — Activity Log proofs", () => {
   });
 
   it("resolves embedding.batch.grouped.counts", () => {
-    const events = emitAndCapture({
-      op: "embedding.batch.grouped",
-      uniqueChunkCount: 20,
-      batchCount: 4,
-      concurrency: 2,
-      endpointDigest: DIGEST,
-    });
+    const { sink, events } = capturingSink();
+    emitEmbeddingActivity(
+      sink,
+      { ...CONTEXT, flush: { flushId: 7, retryCount: 0 } },
+      {
+        op: "embedding.batch.grouped",
+        uniqueChunkCount: 20,
+        batchCount: 4,
+        concurrency: 2,
+        endpointDigest: DIGEST,
+      },
+    );
     const persisted = expectActivityLogProof(
       "embedding.batch.grouped.counts",
       persistedLineFor("embedding.batch.grouped", events),
     );
-    expect(persisted).toMatchObject({ uniqueChunkCount: 20, batchCount: 4, concurrency: 2 });
+    expect(persisted).toMatchObject({
+      flushId: 7,
+      uniqueChunkCount: 20,
+      batchCount: 4,
+      concurrency: 2,
+    });
   });
 
   it("resolves embedding.batch.transport-selected.profile", () => {

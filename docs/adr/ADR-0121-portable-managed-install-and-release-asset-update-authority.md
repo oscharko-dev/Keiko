@@ -283,6 +283,12 @@ continuity only; it cannot replace the installation binding or release authentic
 
 GitHub Release Assets are the authoritative source of portable installability.
 
+An administrator may set `KEIKO_PORTABLE_RELEASE_MIRROR` to a single HTTPS origin for portable
+metadata and downloads (#4880). The mirror serves the original GitHub records and assets directly.
+Only validated repository asset paths are mapped to that origin. The mirror has no redirect or
+fallback authority. Preflight and staging apply the same egress and release verification rules.
+See [package gateways](../trust/package-gateways.md#portable-release-mirror).
+
 For portable-managed installs, asset presence, platform labels, and attached release metadata
 determine whether the product is installable. GitHub release prose is informational only.
 

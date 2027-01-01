@@ -655,7 +655,10 @@ The Editor's Git Retry records an attempt and settlement for each failed read it
 request shares the attempt correlation. The staged and unstaged diff requests share one diff retry
 correlation. Blame is retried only for a requested annotation. An unavailable structured diff or
 blame response carries an HTTP marker beside its schema-valid zero-value body, so the retry settles
-as `retry-failed` with `errorKind: unavailable`. A clean empty result settles as `retry-recovered`.
+as `retry-failed` with `errorKind: unavailable`.
+A retry of a Git read that returns an unavailable reply with reason `timeout` keeps that reason
+in `gitClientOperationReason` under the same correlation id. A clean empty result settles as
+`retry-recovered`.
 When the workspace refuses a Files preview's Editor handoff, the preview stays open and reports
 an unavailable client diagnostic under its own correlation. The event carries the digest of
 `Files preview Editor handoff refused.` without a root, a path, or the workspace's refusal text.
@@ -1908,6 +1911,25 @@ replacement was written.
 for the document at `batchSize`, written before the first one is sent; it is not the number of
 requests that were made. A document in a shared request reads 1.
 
+On a stopped or cancelled first reading, `indexing.document.restored` with `no-snapshot` and
+zero restored vectors records that no earlier version existed. A model change still takes precedence.
+
+A table whose stored parser text row is missing fails its bounded read. The activity identifies
+the failed document by digest. Keiko never embeds an empty substitute for the missing row.
+
+The bounded lane of `indexing.chunking.failed` uses `policyReason: chunk-count` when the passage
+count reaches the configured bound with text still to read. Other failures omit this field.
+
+When an outage breaker stops an isolated embedding retry, `indexing.document.failed` carries
+`retryWithheld: true`. The unanswered call was counted earlier. The skipped retry adds no call.
+
+Within a job correlation, `flushId` joins each document's embedding start to the
+`embedding.batch.*` calls and one `indexing.embedding.flush` summary. The counts cover the
+original group and its chunks once. Duration includes the retries and settlement. `retryCount`
+counts transport retry decisions, including partial progress, and additional isolation attempts.
+`indexing.embedding.abandoned` counts waiting documents by stop or cancellation reason.
+A cancellation during preparation can also return the current document before it joins the queue.
+
 Documents can share one embedding request. `indexing.document.embedding-started` then carries
 `flushDocumentCount` and `flushChunkCount`, the documents and chunks in that request. When a shared
 request fails and a document is sent again on its own, its line carries `isolationRetry: true`. That line still gives the counts of the failed shared
@@ -2050,7 +2072,8 @@ its route finished it, for example a streamed answer whose browser session ended
 (the browser gave the turn up: a stop, a closed window, a switch to another Chat or its own limit
 for a silent stream) or `page-closed` (the page's connection ended with the turn still open, also
 because the browser session ended or the reader stopped reading), and `openTurns` counts the turns the same page still carried.
-The line's `status` is the turn's own; the `request` line shows the 202 of the short request.
+The `request` line with `chatTurnCarried: true` records admission to the page (HTTP 202).
+Read `chat.turn.carried` under the same correlation id for the turn's own status and ending.
 `page-closed` for several turns at the same moment is one lost connection or one ended browser
 session, not several failed turns. A lost connection stops the running turns; an ended browser
 session cuts what already streams, while a turn answered in one piece whose model call was under way
@@ -2977,7 +3000,9 @@ as `checkout-busy`. The projection also
 counts the native tool calls of the pass that ended in an error (`toolErrorCount`) and, of those, the
 calls the runtime refused for their arguments before the tool ran and asked the model to repeat
 (`toolArgumentErrorCount`, matched on the runtime's own message and pinned on the real binary, #4546);
-never the message itself. A sync
+never the message itself. `automationPromptCount` counts newly projected scheduled prompts that
+anchor a turn. It omits the prompt, message id and automation metadata. A missing parent records
+`stage=history:reason=opencode-v2-parent-message-missing` on the existing history diagnostic. A sync
 reads and projects only a bounded tail of the newest messages once the earlier pass is committed and
 caught up (#4104): the projection plans an anchor message, the read ends there, and the older messages
 are carried over unchanged. The runtime completes a streamed part in place, so every message from the
@@ -3743,3 +3768,25 @@ query words classified as common in that pool or message background (`commonQuer
 and candidates rejected by the strict relevance rule (`lexicalFloorDropCount`). This last count
 precedes budget selection and includes profile facts that the profile later supplies separately.
 `belowFloorMemoryCount` excludes those supplied facts. No query words or memory bodies enter the log.
+
+### Recovery at startup
+
+When restart recovery saves a published answer, `store.opened` carries
+`recoveredAnswerCount` after the transaction succeeds. A normal open omits the
+field. No question, answer, identifier, or file location enters that evidence.
+The damaged-data notice also covers a truncated editor user record. Its existing
+`store.damaged-notice-closed` event uses the store value `editor` and the file
+count. The notice lists the local backup location for the person.
+`editor.settings.put-aside` records that the first settings read saved that backup and removed the
+damaged file; `byteCount` is its size. Neither line carries a path or a setting.
+
+A refused write of a published chunk does not fail the answer. The turn reports it once as a server
+diagnostic for `chat.answer.checkpoint` and writes no further chunks, so a recovered answer never
+has a hole.
+
+### A start refused because Git did not answer
+
+`git.runtime-identity` with state `failed` names the Git call that gave no answer: `gitProbe`
+(`config`, `version` or `read`), `gitFailure` (`not-started`, `exit-nonzero`, `unreadable`, or
+`version-unsupported` for a Git too old for a partial clone) and, when the operating system or Git
+gave one, `systemErrorCode` or `exitCode`. No path, output or URL is recorded.

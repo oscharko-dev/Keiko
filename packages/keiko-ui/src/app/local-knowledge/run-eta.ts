@@ -30,8 +30,8 @@ export interface RunMeasure {
 }
 
 export const ETA_MIN_OBSERVED_MS = 2 * 60_000;
-export const ETA_MIN_FRACTION = 0.05;
-export const ETA_MAX_RATE_DEVIATION = 1 / 3;
+const ETA_MIN_FRACTION = 0.05;
+const ETA_MAX_RATE_DEVIATION = 1 / 3;
 /** The recent rate is read over the last minute of readings. */
 const ETA_RECENT_WINDOW_MS = 60_000;
 /** Readings kept per step: ten minutes at one reading every two seconds. */
@@ -77,7 +77,7 @@ function advancePoints(readings: readonly RunReading[]): readonly RunReading[] {
 }
 
 /** The first and last readings, once they span two minutes and five percent of the total. */
-function observedLongEnough(
+export function observedLongEnough(
   measure: RunMeasure,
 ): { readonly first: RunReading; readonly last: RunReading } | undefined {
   const first = measure.readings[0];

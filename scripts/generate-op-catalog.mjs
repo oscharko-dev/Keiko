@@ -2565,6 +2565,31 @@ function applicableHelpers(relPath) {
   );
 }
 
+// Only the legacy discovery list opts in. Keep line numbers for diagnostics, dynamic sites
+// and every typed registration and proof. A repeated operation in one function still has
+// one site per occurrence. Changing the function's name changes the recorded site.
+function legacySymbolSites(entries, relPath, input) {
+  const file = ts.createSourceFile(relPath, input, ts.ScriptTarget.Latest);
+  const owners = file.statements
+    .filter((node) => ts.isFunctionDeclaration(node) && node.name !== undefined)
+    .map((node) => ({
+      name: node.name.text,
+      start: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
+      end: file.getLineAndCharacterOfPosition(node.getEnd()).line + 1,
+    }));
+  const counts = new Map();
+  return entries.map((entry) => {
+    if (!OP_NAME_PATTERN.test(entry.op) || entry.sourceKind !== undefined) return entry;
+    const line = Number(entry.site.slice(relPath.length + 1));
+    const owner = owners.find((fn) => fn.start <= line && line <= fn.end);
+    if (owner === undefined) return entry;
+    const anchor = `${relPath}#${owner.name}/${entry.op}`;
+    const occurrence = (counts.get(anchor) ?? 0) + 1;
+    counts.set(anchor, occurrence);
+    return { ...entry, site: `${anchor}/${String(occurrence)}` };
+  });
+}
+
 // Every catalog entry contributed by one file: object-literal `op:` properties plus every
 // positional-helper call site that applies to this file. Comments are blanked exactly once, here,
 // and every extractor below — including the file-level category-binding tier — scans that blanked
@@ -2572,7 +2597,8 @@ function applicableHelpers(relPath) {
 // Blanking preserves length and every newline's offset (see `blankComments`), so `lines`/`offsets`
 // computed against it are exactly the real file's line numbers.
 function entriesForFile(absPath, relPath) {
-  const source = blankComments(readFileSync(absPath, "utf8"));
+  const input = readFileSync(absPath, "utf8");
+  const source = blankComments(input);
   const lines = source.split("\n");
   const offsets = lineOffsets(source);
   const constMap = collectConstStrings(source);
@@ -2583,7 +2609,10 @@ function entriesForFile(absPath, relPath) {
       scanHelperCalls(source, offsets, constMap, relPath, helper),
     ),
   ];
-  return applyFileCategoryBindingTier(entries, source);
+  const classified = applyFileCategoryBindingTier(entries, source);
+  return /^\/\/ @activity-log-sites symbols\r?\n/u.test(input)
+    ? legacySymbolSites(classified, relPath, input)
+    : classified;
 }
 
 function compareEntries(left, right) {

@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import styles from "./Ico.module.css";
 
 export interface IcoProps {
   readonly size?: number;
@@ -26,7 +27,7 @@ export function Ico({
   const useFill = fill !== undefined;
   return (
     <svg
-      className={className}
+      className={[styles.cmpGlyph, className].filter(Boolean).join(" ")}
       width={size}
       height={size}
       viewBox={`0 0 ${String(vb)} ${String(vb)}`}

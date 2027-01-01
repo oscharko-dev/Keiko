@@ -188,6 +188,31 @@ function labelsWith(
   return new Set(given.length > 0 ? given : footer.filter((label) => label !== undefined));
 }
 
+/** Legacy mixed traces have no whole marker. Recover it only for corroborated criteria. */
+function traceCriteria(
+  given: readonly unknown[],
+  named: readonly FooterReference[],
+): ReadonlySet<string> {
+  const criteria = labelsWith(
+    given,
+    JIRA_REQUIREMENT_CRITERION_LABEL_PREFIX,
+    named.map(({ requirement, criterion }) => criterionLabel(criterion ?? `${requirement}/all`)),
+  );
+  const recovered = new Set(criteria);
+  const whole = new Set(
+    named.filter((item) => item.criterion === undefined).map((item) => item.requirement),
+  );
+  for (const { requirement, criterion } of named) {
+    if (criterion === undefined || !whole.has(requirement)) continue;
+    if (
+      criteria.has(criterionLabel(criterion)) &&
+      given.includes(`${JIRA_REQUIREMENT_LABEL_PREFIX}${requirement}`)
+    )
+      recovered.add(criterionLabel(`${requirement}/all`));
+  }
+  return recovered;
+}
+
 /** What the fields of an issue or of a draft item prove about their source requirements. */
 export function jiraTraceSource(description: unknown, labels: unknown): JiraTraceSource {
   const given = asArray(labels) ?? [];
@@ -213,13 +238,7 @@ export function jiraTraceSource(description: unknown, labels: unknown): JiraTrac
       JIRA_REQUIREMENT_LABEL_PREFIX,
       named.map(({ requirement }) => `${JIRA_REQUIREMENT_LABEL_PREFIX}${requirement}`),
     ),
-    criteria: labelsWith(
-      given,
-      JIRA_REQUIREMENT_CRITERION_LABEL_PREFIX,
-      named.map(({ criterion }) =>
-        criterion === undefined ? undefined : criterionLabel(criterion),
-      ),
-    ),
+    criteria: traceCriteria(given, named),
     revisions: labelsWith(
       given,
       JIRA_REQUIREMENT_REVISION_LABEL_PREFIX,
@@ -257,7 +276,7 @@ export function declaredJiraTraceSource(requirementIds: readonly string[]): Jira
     requirements.push(`${JIRA_REQUIREMENT_LABEL_PREFIX}${requirement}`);
     if (document !== undefined)
       documents.push(`${JIRA_REQUIREMENT_DOCUMENT_LABEL_PREFIX}${document}`);
-    if (criterion !== undefined) criteria.push(criterionLabel(`${requirement}${criterion}`));
+    criteria.push(criterionLabel(`${requirement}${criterion ?? "/all"}`));
   }
   return {
     references: new Set(),
@@ -308,17 +327,17 @@ const CRITERION_SUFFIX = /AC\d{1,3}$/u;
 
 /**
  * The labels read as references, `R1` or `R1#AC1`, so they compare by the same rule as a footer: a
- * requirement of which no criterion is named is meant as a whole. Labels cannot say that one is
- * meant as a whole beside its own criteria; only a footer can. A criterion of no named requirement
- * proves nothing and equals only itself.
+ * requirement without a criterion is whole. An explicit all marker retains the whole beside
+ * its criteria. Older issues with only criteria still refer to those criteria alone.
  */
 function labelReferences({ requirements, criteria }: JiraTraceSource): ReadonlySet<string> {
   const names = [...requirements].map((label) => label.slice(JIRA_REQUIREMENT_LABEL_PREFIX.length));
   const refined = new Set<string>();
   const parts = [...criteria].map((label) => {
-    const criterion = CRITERION_SUFFIX.exec(label)?.[0] ?? "";
+    const criterion = CRITERION_SUFFIX.exec(label)?.[0] ?? "all";
     const owner = names.find((name) => criterionLabel(`${name}/${criterion}`) === label);
     if (owner === undefined) return `#${label}`;
+    if (criterion === "all") return owner;
     refined.add(owner);
     return `${owner}#${criterion}`;
   });

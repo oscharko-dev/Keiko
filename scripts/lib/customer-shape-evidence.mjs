@@ -1,3 +1,4 @@
+import { TREE_PROVEN_RELEASE_JOBS } from "./release-qualification-jobs.mjs";
 import { STAGED_ROOT_NAME } from "./staged-npm-root.mjs";
 export { stagedNpmRootArtifact } from "./staged-npm-root.mjs";
 import { SIGNED_ADMISSION_JOB } from "./mac-evidence.mjs";
@@ -1198,10 +1199,9 @@ const TAG_AUTHORIZATION_JOB = "Authorize the publish of this tag";
 const STAGE_AUTHORIZATION_JOB = "Validate the release inputs once";
 const ROOT_STAGING_JOB = "Stage the single root npm tarball";
 const NATIVE_ADMISSION_JOB = "Qualify the selected npm runtimes on their native targets";
-const OTHER_PRODUCT_QUALIFICATION_JOBS = [
-  "Qualify staged Coding Workbench on customer shape",
-  "Prove the macOS native boundary / macOS native boundary from the model's shell",
-];
+const OTHER_PRODUCT_QUALIFICATION_JOBS = TREE_PROVEN_RELEASE_JOBS.map(
+  ({ releaseJob }) => releaseJob,
+);
 
 function positiveReleaseId(id) {
   return Number.isSafeInteger(id) && id > 0;
@@ -1411,8 +1411,8 @@ function skippedJob(job) {
  * A job that calls a reusable workflow lists its skip under the caller's name only, so an absent
  * inner job is accepted only when its caller is itself listed as skipped.
  */
-function treeProvenSkip(input, name) {
-  if (!(input.treeProvenJobs instanceof Set) || !input.treeProvenJobs.has(name)) {
+function treeProvenSkip(input, name, proof) {
+  if (!(proof instanceof Set) || !proof.has(name)) {
     return false;
   }
   const job = latestQualificationJob(input.releaseJobs, input.releaseRun, name);
@@ -1465,9 +1465,17 @@ function assertReleaseRunQualifications(input) {
     return;
   }
   assertRouteUnused(input, SIGNED_ADMISSION_JOB);
+  assertHostedQualifications(input);
+}
+
+function assertHostedQualifications(input) {
+  let proof;
   for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) {
-    const job = latestQualificationJob(releaseJobs, releaseRun, name);
-    if (!successfulQualificationJob(job) && !treeProvenSkip(input, name)) {
+    const job = latestQualificationJob(input.releaseJobs, input.releaseRun, name);
+    if (successfulQualificationJob(job)) continue;
+    proof ??=
+      typeof input.treeProvenJobs === "function" ? input.treeProvenJobs() : input.treeProvenJobs;
+    if (!treeProvenSkip(input, name, proof)) {
       throw new Error(`the tagged release qualification did not succeed for ${name}`);
     }
   }

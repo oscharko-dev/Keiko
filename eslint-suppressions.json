@@ -487,9 +487,6 @@
     }
   },
   "packages/keiko-server/src/memory-learning.test.ts": {
-    "keiko-test-determinism/no-fixed-sleep": {
-      "count": 1
-    },
     "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
       "count": 1
     }

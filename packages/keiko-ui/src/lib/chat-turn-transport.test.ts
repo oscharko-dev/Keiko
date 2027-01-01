@@ -18,6 +18,7 @@ import {
 } from "./browser-stream-capacity";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { refusedRead } from "./session-read-recovery";
+import { observeTurnConnection } from "./chat-turn-connection";
 import { openChatTurnLane, sendChatTurn } from "./chat-turn-transport";
 
 vi.mock("./client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));
@@ -95,8 +96,14 @@ describe("one connection for every Chat turn", () => {
 
   it("carries five buffered turns on one page stream and gives it back afterwards", async () => {
     const keys = ["turn-1", "turn-2", "turn-3", "turn-4", "turn-5"];
-    const answers = keys.map((key) => sendChatTurn(TURN_PATH, turn(key)));
+    const turns = keys.map((key) => {
+      const controller = new AbortController();
+      const notice = vi.fn();
+      observeTurnConnection(controller.signal, notice);
+      return { notice, answer: sendChatTurn(TURN_PATH, turn(key, controller.signal)) };
+    });
     await sentTurns(5);
+    for (const { notice } of turns) expect(notice.mock.calls).toEqual([[true], [false]]);
     expect(server.of(CHAT_TURN_PAGE_PATH)).toHaveLength(1);
     const pageKey = server.of(CHAT_TURN_PAGE_PATH)[0]?.headers.get(CHAT_TURN_PAGE_HEADER);
     expect(pageKey).toMatch(/^[A-Za-z0-9-]{16,64}$/u);
@@ -106,7 +113,7 @@ describe("one connection for every Chat turn", () => {
     }
     // Answered in another order than sent: each caller gets its own answer.
     for (const key of [...keys].reverse()) server.answer(key, 200, JSON.stringify({ key }));
-    const responses = await Promise.all(answers);
+    const responses = await Promise.all(turns.map(({ answer }) => answer));
     await expect(Promise.all(responses.map((response) => response.json()))).resolves.toEqual(
       keys.map((key) => ({ key })),
     );
@@ -400,10 +407,14 @@ describe("a Chat turn the page cannot carry", () => {
   it("does not send a turn that was cancelled while it waited", async () => {
     server.pageAnswer = (): Promise<Response> => new Promise(() => undefined);
     const stop = new AbortController();
+    const waiting = vi.fn();
+    observeTurnConnection(stop.signal, waiting);
     const buffered = sendChatTurn(TURN_PATH, turn("waiting", stop.signal));
+    expect(waiting).toHaveBeenCalledWith(true);
     const lane = openChatTurnLane(stop.signal, { correlationId: "w", onWaiting: vi.fn() });
     stop.abort();
     await expect(buffered).rejects.toMatchObject({ name: "AbortError" });
+    expect(waiting).toHaveBeenLastCalledWith(false);
     await expect(lane).resolves.toBeNull();
     expect(server.of(TURN_PATH)).toHaveLength(0);
   });
@@ -419,8 +430,14 @@ describe("a Chat turn the page cannot carry", () => {
       new Promise((resolve) => {
         answer = resolve;
       });
-    const pending = sendChatTurn(TURN_PATH, turn("impatient"));
+    const controller = new AbortController();
+    const notice = vi.fn();
+    observeTurnConnection(controller.signal, notice);
+    const pending = sendChatTurn(TURN_PATH, turn("impatient", controller.signal));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notice).toHaveBeenCalledWith(true);
     await vi.advanceTimersByTimeAsync(5_000);
+    expect(notice).toHaveBeenLastCalledWith(false);
     expect(server.of(TURN_PATH)).toHaveLength(1);
     for (const admission of held) admission.release();
     // While its model works, the page nobody waits for any more takes no slot once one is free.

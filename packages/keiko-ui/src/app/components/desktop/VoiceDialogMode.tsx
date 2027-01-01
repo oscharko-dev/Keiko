@@ -2,30 +2,8 @@
 
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
 
-// Issue #1559, Epic #1556 — presentational dialog-mode controls.
-//
-// Four surfaces compose the spoken-dialogue UX over the existing voice hooks. None of them owns
-// transport or capability gating — the caller renders them only when `useVoiceDialogMode` reports the
-// deployment can hold a realtime dialogue, so a no-voice / STT-only / speech-output-only deployment
-// shows nothing new and the composer stays clean and fully text-capable (AC1/AC3):
-//   - VoiceDialogModeSwitch: a role="switch" that enters / leaves spoken dialogue.
-//   - VoiceProfileSelect: a male / female / neutral persona selector with a visible active-voice label.
-//   - VoiceDialogSessionStatus: a live-region status strip announcing the session state.
-//   - VoiceDialogControls: the active-session cluster (mute reuse + Stop + Leave + persona selector).
-//
-// Reuses the existing `.auto-toggle`, `.cmp-voice*`, `.ksel-*`, and `.sr-only` classes so globals.css is
-// NOT modified (its SHA is pinned by tests). Decorative glyphs are `aria-hidden`; the accessible name
-// always comes from the control's label.
-
-import { useEffect, useId, useRef, type ReactNode, type Ref } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import type { VoicePersona } from "@oscharko-dev/keiko-contracts";
-import KeikoSelect from "./KeikoSelect";
-import { VoicePlaybackMuteButton } from "./VoicePlayback";
-import {
-  voiceDialogStateHeadline,
-  voiceDialogStateIsLive,
-  type VoiceDialogState,
-} from "./hooks/voice-dialog-state";
 import { COMPOSER_ICON_CLASS } from "./composer/composerClasses";
 
 // Display label per persona, for every surface that offers one. Content-free: the label describes the
@@ -82,16 +60,14 @@ export function VoiceDialogModeSwitch({
   );
 }
 
-interface VoiceProfileSelectProps {
-  readonly personas: readonly VoicePersona[];
-  readonly selected: VoicePersona;
-  readonly onSelect: (persona: VoicePersona) => void;
-  readonly disabled?: boolean | undefined;
-  readonly compact?: boolean | undefined;
+/** Chat announces only the headline left after speech activity has settled. */
+export function VoiceDialogAnnouncement({ headline }: { readonly headline: string }): ReactNode {
+  return (
+    <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      {headline}
+    </span>
+  );
 }
-
-// Stable id for the visible active-voice label that names the selector (AC2/AC4).
-export const VOICE_PROFILE_LABEL_ID = "cmp-voice-dialog-profile-label";
 
 // GEN-UI-A11Y-013 (WCAG 4.1.2) — the Interrupt (barge-in) buttons are inert until the assistant
 // holds the floor. They use `aria-disabled` (NOT the native `disabled` attribute) with an onClick
@@ -106,21 +82,13 @@ export interface VoiceDialogInterruptButtonProps {
   readonly onInterrupt: () => void;
 }
 
-// Issue #2894 (KEIKO-0217) — the session-cluster Interrupt affordance, extracted so
-// VoiceDialogControls (below) and ChatWindow's composer render the exact same aria-disabled +
-// aria-describedby markup from one implementation instead of a second hand-rolled copy. Presence
-// is the caller's decision (VoiceDialogControls shows it whenever `onInterrupt` is passed;
-// ChatWindow mounts it once a dialogue session is connected); this component only owns whether
-// the mounted button is actionable.
 export function VoiceDialogInterruptButton({
   iconOnly = false,
   canInterrupt,
   onInterrupt,
 }: VoiceDialogInterruptButtonProps): ReactNode {
   const t = useOptionalWidgetTranslate();
-  // KfQ 3765608983: two instances of this button can co-exist (e.g. the sibling
-  // VoiceDialogControls cluster and ChatWindow's composer overlay if both mount). Use a
-  // useId()-generated per-instance id so duplicate ids never appear in the DOM.
+  // Each open chat owns a distinct accessible description.
   const hintId = useId();
   return (
     <button
@@ -151,201 +119,5 @@ export function VoiceDialogInterruptButton({
         {t("voiceDialog.interrupt.unavailableHint")}
       </span>
     </button>
-  );
-}
-
-export function VoiceProfileSelect({
-  personas,
-  selected,
-  onSelect,
-  disabled = false,
-  compact = false,
-}: VoiceProfileSelectProps): ReactNode {
-  const tUi = useOptionalWidgetTranslate();
-  // Render nothing when there is nothing to choose; the caller already gates on availability, but this
-  // keeps the component honest in isolation (no empty combobox).
-  if (personas.length === 0) {
-    return null;
-  }
-  return (
-    <div className={`cmp-model mono${compact ? " cmp-model-compact" : ""}`}>
-      <span id={VOICE_PROFILE_LABEL_ID} className="sr-only">
-        {tUi("voiceDialog.ui.voiceProfile", { profile: tUi(PERSONA_KEYS[selected]) })}
-      </span>
-      <KeikoSelect
-        value={selected}
-        ariaLabelledBy={VOICE_PROFILE_LABEL_ID}
-        disabled={disabled}
-        menuTitle={tUi("voiceDialog.ui.voiceProfileTitle")}
-        onValueChange={(next) => {
-          // KeikoSelect is string-typed; the options are persona enums, so the value is always a valid
-          // persona. Guard anyway so a future option never widens the call.
-          if ((personas as readonly string[]).includes(next)) {
-            onSelect(next as VoicePersona);
-          }
-        }}
-        sections={[
-          {
-            options: personas.map((persona) => ({
-              value: persona,
-              label: tUi(PERSONA_KEYS[persona]),
-            })),
-          },
-        ]}
-      />
-    </div>
-  );
-}
-
-interface VoiceDialogSessionStatusProps {
-  readonly state: VoiceDialogState;
-}
-
-export function VoiceDialogSessionStatus({ state }: VoiceDialogSessionStatusProps): ReactNode {
-  const t = useOptionalWidgetTranslate();
-  const isError = state === "error";
-  const isLive = voiceDialogStateIsLive(state);
-  return (
-    <div
-      className={`cmp-voice-preview${isError ? " cmp-voice-error" : ""}`}
-      role={isError ? "alert" : "status"}
-      aria-live={isError ? undefined : "polite"}
-      aria-atomic="true"
-      data-dialog-state={state}
-    >
-      <p className={isError ? "cmp-voice-error-text" : undefined}>
-        {isLive ? <span className="cmp-voice-dot" aria-hidden="true" /> : null}
-        {voiceDialogStateHeadline(state, t)}
-      </p>
-      <span className="sr-only">{t("voiceDialog.status.fallback")}</span>
-    </div>
-  );
-}
-
-interface VoiceDialogControlsProps {
-  readonly state: VoiceDialogState;
-  readonly muted: boolean;
-  readonly onToggleMute: () => void;
-  readonly canInterrupt?: boolean | undefined;
-  readonly onInterrupt?: (() => void) | undefined;
-  readonly onStop: () => void;
-  readonly onLeave: () => void;
-  readonly personas: readonly VoicePersona[];
-  readonly selectedPersona: VoicePersona;
-  readonly onSelectPersona: (persona: VoicePersona) => void;
-  readonly compact?: boolean | undefined;
-  readonly muteButtonRef?: Ref<HTMLButtonElement> | undefined;
-}
-
-export function VoiceDialogControls({
-  state,
-  muted,
-  onToggleMute,
-  canInterrupt = false,
-  onInterrupt,
-  onStop,
-  onLeave,
-  personas,
-  selectedPersona,
-  onSelectPersona,
-  compact = false,
-  muteButtonRef,
-}: VoiceDialogControlsProps): ReactNode {
-  const tUi = useOptionalWidgetTranslate();
-  const leaveRef = useRef<HTMLButtonElement>(null);
-
-  // Focus handoff (WCAG 2.4.3): when the session errors out, move focus to the Leave control so the
-  // recovery path is immediately reachable — mirrors VoicePlaybackStatus's failed-state handoff.
-  useEffect(() => {
-    if (state === "error") {
-      leaveRef.current?.focus();
-    }
-  }, [state]);
-
-  return (
-    <div className="cmp-voice-actions" data-dialog-state={state}>
-      <VoiceProfileSelect
-        personas={personas}
-        selected={selectedPersona}
-        onSelect={onSelectPersona}
-        compact={compact}
-      />
-      <VoicePlaybackMuteButton muted={muted} onToggle={onToggleMute} buttonRef={muteButtonRef} />
-      {onInterrupt !== undefined ? (
-        <VoiceDialogInterruptButton canInterrupt={canInterrupt} onInterrupt={onInterrupt} />
-      ) : null}
-      <button
-        type="button"
-        className="cmp-voice-btn"
-        aria-label={tUi("voiceDialog.ui.stopVoiceDialogue")}
-        onClick={onStop}
-      >
-        {tUi("voiceDialog.ui.stop")}
-      </button>
-      <button type="button" ref={leaveRef} className="cmp-voice-btn" onClick={onLeave}>
-        {tUi("voiceDialog.ui.leaveVoiceDialogue")}
-      </button>
-    </div>
-  );
-}
-
-export interface VoiceDialogTurnControlsProps {
-  // True while the dialogue mic is capturing the user's spoken turn (recording).
-  readonly listening: boolean;
-  // True while the assistant holds the floor and its answer is being spoken.
-  readonly speaking: boolean;
-  // True only when a barge-in is currently meaningful (the assistant holds the floor).
-  readonly canInterrupt: boolean;
-  // Toggle: start capturing when idle; stop-and-send (end the user turn) while listening.
-  readonly onListen: () => void;
-  // Barge-in: take the floor from the speaking assistant.
-  readonly onInterrupt: () => void;
-  readonly compact?: boolean | undefined;
-}
-
-// Issue #1560, Epic #1556 (ADR-0096) — the per-turn dialogue controls the user drives to actually
-// speak. Separate from VoiceDialogControls (whose signature #1559 tests pin) so this issue adds the
-// turn loop without disturbing the session cluster. Both buttons are plain, keyboard-operable buttons
-// with a stable accessible name (WCAG 2.2 AA, AC4); the mic exposes its on/off state via aria-pressed,
-// and the decorative glyphs are aria-hidden so the label is the accessible name.
-export function VoiceDialogTurnControls({
-  listening,
-  speaking,
-  canInterrupt,
-  onListen,
-  onInterrupt,
-  compact = false,
-}: VoiceDialogTurnControlsProps): ReactNode {
-  const tUi = useOptionalWidgetTranslate();
-  // The mic label changes with capture state so a screen-reader user always hears what the next press
-  // does: begin a turn, or end it and send. `speaking` is reflected in the data attribute for styling
-  // only; it never widens the accessible name.
-  const micLabel = tUi(
-    listening ? "voiceDialog.ui.stopSpeakingAndSend" : "voiceDialog.ui.startSpeaking",
-  );
-  // Reuse the existing `.cmp-voice-actions` cluster class (globals.css is SHA-pinned, #1300 proof gate);
-  // capture / floor state rides on data-* attributes, so no new selector is introduced.
-  return (
-    <div
-      className="cmp-voice-actions"
-      data-voice-turn="true"
-      data-compact={compact ? "true" : "false"}
-    >
-      <button
-        type="button"
-        className="cmp-voice-btn"
-        aria-pressed={listening}
-        aria-label={micLabel}
-        data-tip={micLabel}
-        data-listening={listening ? "true" : "false"}
-        data-speaking={speaking ? "true" : "false"}
-        onClick={onListen}
-      >
-        <span aria-hidden="true">
-          {tUi(listening ? "voiceDialog.ui.stop" : "voiceDialog.ui.speak")}
-        </span>
-      </button>
-      <VoiceDialogInterruptButton canInterrupt={canInterrupt} onInterrupt={onInterrupt} />
-    </div>
   );
 }

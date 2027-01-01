@@ -152,6 +152,23 @@ describe("package source file locations", () => {
     expect(uvConfigPaths(linux({ UV_CONFIG_FILE: "/only/uv.toml" }))).toEqual(["/only/uv.toml"]);
   });
 
+  it("reads Windows uv settings from ProgramData then roaming AppData unless overridden", () => {
+    const location = {
+      ...linux({ ProgramData: "C:\\ProgramData", AppData: "D:\\Roaming" }),
+      platform: "win32" as const,
+      realHome: "C:\\Users\\p",
+      execPath: "C:\\node\\node.exe",
+    };
+    expect(uvConfigPaths(location)).toEqual([
+      "C:\\ProgramData\\uv\\uv.toml",
+      "D:\\Roaming\\uv\\uv.toml",
+    ]);
+    const explicit = "D:\\custom\\uv.toml";
+    expect(
+      uvConfigPaths({ ...location, env: { ...location.env, UV_CONFIG_FILE: explicit } }),
+    ).toEqual([explicit]);
+  });
+
   it("reads environment names case-insensitively and ignores blank values", () => {
     expect(
       packageSourceEnvValue({ Npm_Config_Registry: " https://a/ " }, "npm_config_registry"),

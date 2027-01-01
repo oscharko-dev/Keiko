@@ -16,6 +16,7 @@ const trackRules = new Map([
   ["identifier-in-question", ["hitsAt10", 40]],
   ["whole-questions", ["ndcgAt10", 300]],
   ["multi-hop", ["ndcgAt10", 180]],
+  ["multi-hop-inference", ["hitsAt10", 40]],
   ["long-files", ["ndcgAt10", 60]],
 ]);
 const indexingTrack = "indexing-time";
@@ -315,6 +316,12 @@ function checkResult(record) {
   );
   checkProvenance(record);
   const worse = worseTracks(record.tracks);
+  if (
+    record.tracks["multi-hop-inference"].hitsAt10.questions >
+    record.tracks["multi-hop"].ndcgAt10.questions
+  ) {
+    refuse("the inference subgroup exceeds the multi-hop question count");
+  }
   checkNegativeControl(record);
   if (worse.length > 0) refuse(`search measured worse in ${worse.join(", ")}`);
 }

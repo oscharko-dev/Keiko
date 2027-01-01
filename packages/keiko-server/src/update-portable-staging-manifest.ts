@@ -14,6 +14,7 @@ import {
 import type { UpdatePortableTarget } from "@oscharko-dev/keiko-contracts";
 import { UPDATE_PORTABLE_TARGET_ASSET_NAMES } from "@oscharko-dev/keiko-contracts/runtime/update-session";
 import {
+  portableReleaseUrl,
   fetchGitHubReleaseAsset,
   fetchWithPortableRetry,
   firstClassArchiveSetComplete,
@@ -218,7 +219,7 @@ async function fetchRelease(
   const response = await fetchWithPortableRetry(
     () =>
       gatewayFetch(
-        `https://api.github.com/repos/oscharko-dev/keiko/releases/${String(portable.releaseId)}`,
+        portableReleaseUrl(options.env, portable.releaseId),
         fetchOptions(options, input, {
           accept: "application/vnd.github+json",
           maxBytes: MAX_RELEASE_METADATA_BYTES,
@@ -259,15 +260,18 @@ async function fetchPortableAssetResponse(
   stage: StageRequest,
 ): Promise<Response> {
   try {
-    return await fetchGitHubReleaseAsset(asset.downloadUrl, (url) =>
-      fetchWithPortableRetry(
-        () =>
-          gatewayFetch(
-            url,
-            fetchOptions(options, stage, { accept: "application/octet-stream", maxBytes }),
-          ),
-        { signal: stage.signal },
-      ),
+    return await fetchGitHubReleaseAsset(
+      asset.downloadUrl,
+      (url) =>
+        fetchWithPortableRetry(
+          () =>
+            gatewayFetch(
+              url,
+              fetchOptions(options, stage, { accept: "application/octet-stream", maxBytes }),
+            ),
+          { signal: stage.signal },
+        ),
+      options.env,
     );
   } catch {
     throw new PortableUpdateStagingError("portable-download-failed", "asset redirect failed");

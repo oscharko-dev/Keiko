@@ -593,9 +593,9 @@ export async function seedPod(page, { name, documents }) {
   const pods = await podsWindow(page);
   await pods.getByRole("button", { name: "Create pod" }).click();
   await page.getByRole("menuitem", { name: /^Documents/u }).click();
-  const dialog = page.getByRole("dialog", { name: "Create Knowledge Pod" });
-  await dialog.getByRole("textbox", { name: "Knowledge Pod display name" }).fill(name);
-  await dialog.getByRole("button", { name: "Create Knowledge Pod" }).click();
+  const dialog = page.getByRole("dialog", { name: /^(New|Create) Knowledge Pod$/u });
+  await dialog.getByRole("textbox", { name: /^(Name|Knowledge Pod display name)$/u }).fill(name);
+  await dialog.getByRole("button", { name: /^(Create pod|Create Knowledge Pod)$/u }).click();
   await pods.getByRole("button", { name: "Add documents", exact: true }).click();
   await page.getByRole("menuitem", { name: "Files…", exact: true }).click();
   await pods

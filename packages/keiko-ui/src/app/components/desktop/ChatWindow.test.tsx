@@ -646,6 +646,26 @@ describe("ChatWindow cancel button", () => {
     },
   );
 
+  it("explains image reuse beside Regenerate using only the reloaded question", () => {
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        messages: [
+          makeMessage({
+            content: "What do you see?",
+            attachments: [{ id: "image", kind: "image", sizeBytes: 120 }],
+          }),
+          makeMessage({ id: "answer", role: "assistant", content: "A tree.", timestamp: 2 }),
+        ],
+      }),
+    );
+    const action = screen.getByRole("button", { name: /regenerate response/i });
+    expect(action).toHaveAccessibleDescription(
+      "Keiko needs the original images to answer again. If they have expired, attach them to a new question.",
+    );
+    expect(screen.getByText(/Keiko needs the original images/u)).toBeVisible();
+  });
+
   it("does not offer plain regeneration after connecting sources to a plain chat", () => {
     renderWindow(
       makeSession({
@@ -664,6 +684,43 @@ describe("ChatWindow cancel button", () => {
     );
     expect(screen.getByText("Plain answer")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /regenerate response/i })).toBeNull();
+  });
+
+  it("puts a cancelled question back in the draft for review without sending it", async () => {
+    const user = userEvent.setup();
+    const session = makeSession({
+      activeChat: makeChat(),
+      messages: [makeMessage({ content: "Try this question", turnState: "cancelled" })],
+    });
+    renderWindow(session);
+    await user.click(screen.getByRole("button", { name: "Retry in composer" }));
+    expect(session.setDraft).toHaveBeenCalledWith("Try this question");
+    expect(session.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("checks a live edit before the next draft publication when retrying", () => {
+    const session = makeSession({
+      activeChat: makeChat(),
+      messages: [makeMessage({ content: "Stopped question", turnState: "cancelled" })],
+    });
+    renderWindow(session);
+    const input = screen.getByRole("textbox", { name: "Chat message" });
+    const retry = screen.getByRole("button", { name: "Retry in composer" });
+    input.focus();
+    fireEvent.paste(input, { clipboardData: { getData: () => "Keep this", files: [] } });
+    fireEvent.click(retry);
+    expect(session.setDraft).not.toHaveBeenCalledWith("Stopped question");
+  });
+
+  it("does not replace a draft with a cancelled question", () => {
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        draft: "Keep my text",
+        messages: [makeMessage({ content: "Older question", turnState: "cancelled" })],
+      }),
+    );
+    expect(screen.queryByRole("button", { name: "Retry in composer" })).not.toBeInTheDocument();
   });
 
   it("does not offer regeneration on an answer a newer stopped question follows", () => {

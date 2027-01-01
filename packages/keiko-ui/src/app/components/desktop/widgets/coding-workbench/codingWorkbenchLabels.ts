@@ -1236,6 +1236,7 @@ type StartRefusedAlert =
   | "EditsBlocked"
   | "SelectionMismatch"
   | "ExpectedWorkspaceMissing"
+  | "GitUnavailable"
   | "KnowledgePodUnavailable"
   | "PodRuntime"
   | "JiraPodUnavailable"
@@ -1258,6 +1259,7 @@ const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> =
   EDITS_BLOCKED: "EditsBlocked",
   WORKSPACE_SELECTION_MISMATCH: "SelectionMismatch",
   EXPECTED_WORKSPACE_MISSING: "ExpectedWorkspaceMissing",
+  GIT_UNAVAILABLE: "GitUnavailable",
   // #4698: the selection itself blocked the start, so the sentence points at the Pod or server.
   KNOWLEDGE_POD_UNAVAILABLE: "KnowledgePodUnavailable",
   POD_RUNTIME_UNSUPPORTED: "PodRuntime",

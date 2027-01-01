@@ -3,6 +3,8 @@ import {
   GIT_DIFF_TRUNCATION_MAX_OVERAGE_BYTES,
   GIT_REPOSITORY_SCHEMA_VERSION,
   GIT_STATUS_CODES,
+  GIT_MESSAGE_MAX_CHARS,
+  isBoundedGitMessage,
   isSafeGitRefName,
   validateGitRepositoryDiffResponse,
   validateGitRepositoryStatusResponse,
@@ -246,6 +248,14 @@ describe("status response: reason, message, repositoryRoot, branch, changes/maxC
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reasons).toContain("reason invalid");
+  });
+
+  it("bounds the wire shape while the server selects the Git explanation", () => {
+    expect(isBoundedGitMessage(undefined)).toBe(true);
+    expect(isBoundedGitMessage("x".repeat(GIT_MESSAGE_MAX_CHARS))).toBe(true);
+    expect(isBoundedGitMessage("fatal: synthetic failure on a private remote")).toBe(true);
+    expect(isBoundedGitMessage("")).toBe(false);
+    expect(isBoundedGitMessage("text\u0000more")).toBe(false);
   });
 
   it("rejects a non-string message, and one over the character cap", () => {

@@ -420,13 +420,13 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Die Aktualisierung wurde abgebrochen. Noch nicht erreichte Seiten sind nicht betroffen; eine Seite, die in diesem Moment bereits neu eingelesen wurde, ist möglicherweise bis zu einer späteren erfolgreichen Aktualisierung vorübergehend nicht durchsuchbar.",
   "localKnowledge.manualRefresh.reason.indexFailed":
     "Das Einlesen ist bei der Aktualisierung fehlgeschlagen. Seiten, die zum Zeitpunkt des Fehlers neu eingelesen wurden, sind möglicherweise vorübergehend nicht durchsuchbar, bis eine spätere erfolgreiche Aktualisierung sie repariert.",
-  "localKnowledge.create.title": "Knowledge Pod erstellen",
+  "localKnowledge.create.title": "Neuer Knowledge Pod",
   "localKnowledge.create.description": "Benenne diesen Knowledge Pod.",
-  "localKnowledge.create.nameLabel": "Anzeigename des Knowledge Pod",
+  "localKnowledge.create.nameLabel": "Name",
   "localKnowledge.create.validation.nameRequired":
     "Der Anzeigename des Knowledge Pod ist erforderlich.",
   "localKnowledge.create.creating": "Wird erstellt…",
-  "localKnowledge.create.submit": "Knowledge Pod erstellen",
+  "localKnowledge.create.submit": "Pod erstellen",
   "localKnowledge.overview.backToWorkspace": "Zurück zum Arbeitsbereich",
   "localKnowledge.overview.backToPods": "Alle Pods",
   "localKnowledge.overview.backToPods.aria": "Zurück zu allen Knowledge Pods",

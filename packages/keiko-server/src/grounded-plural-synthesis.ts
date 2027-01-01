@@ -1,4 +1,4 @@
-import { ASK_HUMAN_GUIDANCE } from "./ask-human/model-guidance.js";
+import { CHAT_ASK_HUMAN_GUIDANCE } from "./ask-human/model-guidance.js";
 import { ASK_HUMAN_CHAT_TOOL_ID } from "./ask-human/chat-catalog.js";
 import { currentOwnAssessmentPolicy, type UiHandlerDeps } from "./deps.js";
 import { connectedSearchNoEvidenceAnswer } from "./grounded-faithfulness.js";
@@ -316,7 +316,7 @@ function groundedModel(
         return model.call(round, signal);
       const messages = round.messages.map((message) =>
         message === guidance
-          ? { ...message, content: `${message.content} ${ASK_HUMAN_GUIDANCE}` }
+          ? { ...message, content: `${message.content} ${CHAT_ASK_HUMAN_GUIDANCE}` }
           : message,
       );
       return model.call({ ...round, messages }, signal);

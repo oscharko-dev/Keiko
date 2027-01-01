@@ -2062,6 +2062,8 @@ export function createNodeGitMutationAdapter(
 export {
   GIT_WORKTREE_READ_COMMAND_RULES,
   GitWorktreeReadError,
+  GitLazyFetchGuardUnsupportedError,
+  GitProbeFailedError,
   readGitRemoteUrl,
   readGitPushRemoteUrls,
   readGitFetchRemoteUrl,
@@ -2210,3 +2212,6 @@ import {
   type GitStagedRow,
 } from "./git-staged-rows.js";
 export { takesUnnamedEntry, withGitStagedRenameSources } from "./git-staged-rows.js";
+
+// The preparation of a run names a Git that is not installed.
+export { ExecutableNotFoundError } from "./errors.js";

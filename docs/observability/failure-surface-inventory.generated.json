@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "7bdb15ebfc5ca51173f32819888fca89d25398113b8c253f99719e78ddb7c4b7"
+    "catalogDigest": "2ef4d5865d2ff8a9961697686e7de3cad86f3917b845640114ac72d9dc23249e"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 933,
-    "proofCount": 967,
-    "resolvedProofCount": 967,
+    "operationCount": 936,
+    "proofCount": 970,
+    "resolvedProofCount": 970,
     "failureClassCount": 471,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -761,6 +761,8 @@
         "indexing.document.resume-decided",
         "indexing.document.skipped",
         "indexing.document.withdrawn",
+        "indexing.embedding.abandoned",
+        "indexing.embedding.flush",
         "indexing.job.finished",
         "indexing.job.received",
         "indexing.job.started",
@@ -867,6 +869,7 @@
         "editor.local-history.rekey.failed",
         "editor.producer-turn.completed",
         "editor.runtime-changeset.denied",
+        "editor.settings.put-aside",
         "editor.verification.container-engine",
         "editor.verification.dependencies",
         "editor.verification.execute",
@@ -1338,7 +1341,7 @@
     "embedding-identity-mismatch": ["memory-knowledge.rejection"],
     "embedding-identity-refresh": ["memory-knowledge.dependency-failure"],
     "embedding-identity-rejection": ["memory-knowledge.rejection"],
-    "embedding-not-started": ["memory-knowledge.dependency-failure"],
+    "embedding-not-started": ["memory-knowledge.crash"],
     "embedding-partial-failure": ["memory-knowledge.dependency-failure"],
     "embedding-partial-progress": ["memory-knowledge.dependency-failure"],
     "embedding-persistence": ["memory-knowledge.dependency-failure"],
@@ -1572,7 +1575,7 @@
     "ui-process-stop-request": ["ui.crash"],
     "ui-store-migration": ["bff.dependency-failure"],
     "sqlite-state-path": ["runtime-packages.rejection"],
-    "ui-store-corruption": ["bff.dependency-failure"],
+    "ui-store-corruption": ["bff.dependency-failure", "editor-delivery.dependency-failure"],
     "ui-store-open": ["bff.dependency-failure"],
     "update-candidate-authority": ["runtime-packages.rejection"],
     "update-package": ["runtime-packages.dependency-failure"],
@@ -2675,6 +2678,7 @@
     "editor.runtime-changeset.denied.reason": [
       "packages/keiko-server/src/editor/agentRoutes.test.ts"
     ],
+    "editor.settings.put-aside.line": ["packages/keiko-server/src/damaged-data.test.ts"],
     "editor.verification.container-engine.answer-recorded": [
       "packages/keiko-server/src/editor/containerEngineEvidence.test.ts"
     ],
@@ -3532,6 +3536,12 @@
       "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
     ],
     "indexing.document.withdrawn.reason": [
+      "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
+    ],
+    "indexing.embedding.abandoned.counts": [
+      "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
+    ],
+    "indexing.embedding.flush.counts": [
       "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
     ],
     "indexing.job.finished.counts": [

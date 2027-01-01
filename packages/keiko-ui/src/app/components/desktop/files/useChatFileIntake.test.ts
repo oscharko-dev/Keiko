@@ -1,9 +1,10 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import type { ChatSessionApi } from "../hooks/useChatSession";
 import { useChatFileIntake, type ComposerTurn } from "./useChatFileIntake";
 import { useReadingFiles } from "./useReadingFiles";
 
-type Outcome = { ok: true } | { ok: false; reason: "empty" };
+type Outcome = Awaited<ReturnType<ChatSessionApi["addPendingAttachment"]>>;
 
 const FIRST: ComposerTurn = { chatId: "chat-1", userTurns: 1 };
 
@@ -97,6 +98,24 @@ it("lets another chat's files wait behind nothing of the chat before", async () 
   });
 });
 
+it.each([
+  ["text-only-model", "delivery-refused"],
+  ["delivery-refused", "text-only-model"],
+] as const)("keeps %s distinct from %s in one batch", async (first, second) => {
+  const { view, started, finish } = intake();
+  act(() => {
+    view.result.current.intake.add([file("a.png"), file("b.png")]);
+  });
+  await waitFor(() => expect(started).toContain("a.png"));
+  await finish("a.png", { ok: false, reason: first });
+  await waitFor(() => expect(started).toContain("b.png"));
+  await finish("b.png", { ok: false, reason: second });
+  expect(view.result.current.intake.refusals).toMatchObject([
+    { reason: first, refused: ["a.png"] },
+    { reason: second, refused: ["b.png"] },
+  ]);
+});
+
 it("names a turn's refused files together, and none of the turn before", async () => {
   const { view, started, finish } = intake();
   act(() => {
@@ -108,15 +127,15 @@ it("names a turn's refused files together, and none of the turn before", async (
     });
     await finish(name, { ok: false, reason: "empty" });
   }
-  expect(view.result.current.intake.refusal?.refused).toEqual(["a.txt", "b.txt"]);
+  expect(view.result.current.intake.refusals[0]?.refused).toEqual(["a.txt", "b.txt"]);
   // A spoken turn goes out while the last files are still being read.
   view.rerender({ chatId: "chat-1", userTurns: 2 });
-  expect(view.result.current.intake.refusal).toBeUndefined();
+  expect(view.result.current.intake.refusals).toEqual([]);
   for (const name of ["c.txt", "d.txt"]) {
     await waitFor(() => {
       expect(started).toContain(name);
     });
     await finish(name, { ok: false, reason: "empty" });
   }
-  expect(view.result.current.intake.refusal?.refused).toEqual(["c.txt", "d.txt"]);
+  expect(view.result.current.intake.refusals[0]?.refused).toEqual(["c.txt", "d.txt"]);
 });

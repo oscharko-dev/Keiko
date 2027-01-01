@@ -979,6 +979,25 @@ describe("Send works without attachments", () => {
 // ─── Pure-logic unit tests (no rendering) ────────────────────────────────────
 
 describe("rejectionMessage", () => {
+  it.each([
+    ["text-only-model", "status", "warning", /model/iu],
+    ["delivery-refused", "alert", "error", /add it again/iu],
+  ] as const)(
+    "gives a named %s refusal its own severity and recovery",
+    (reason, role, tone, action) => {
+      render(<AttachRejectionAlert reason={reason} refused={["chart.png"]} />);
+      const notice = screen.getByRole(role);
+      expect(notice).toHaveAttribute("data-tone", tone);
+      expect(notice).toHaveTextContent("chart.png");
+      expect(notice).toHaveTextContent(action);
+    },
+  );
+
+  it("announces a failed image delivery even without a file name", () => {
+    render(<AttachRejectionAlert reason="delivery-refused" />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/add it again/iu);
+  });
+
   it("text-only-model reason includes model-choice guidance", () => {
     const msg = rejectionMessage("text-only-model");
     expect(msg).toMatch(/model/i);

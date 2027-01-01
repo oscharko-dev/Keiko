@@ -1374,6 +1374,15 @@ describe("native npm runtime qualification", () => {
         ? [{ ...job, name: "Prove the macOS native boundary", conclusion }]
         : skipped(job);
     const both = new Set([boundary, customer]);
+    let reads = 0;
+    const prove = () => {
+      reads += 1;
+      return both;
+    };
+    expect(qualifiedNpmArtifactSet(input((job) => [job], prove)).receipts).toHaveLength(3);
+    expect(reads).toBe(0);
+    expect(qualifiedNpmArtifactSet(input(skipped, prove)).receipts).toHaveLength(3);
+    expect(reads).toBe(1);
     const refused = "the tagged release qualification did not succeed";
     for (const change of [skipped, caller("skipped")]) {
       expect(qualifiedNpmArtifactSet(input(change, both)).receipts).toHaveLength(3);
@@ -1539,7 +1548,19 @@ describe("native npm runtime qualification", () => {
     const release = parse(workflow);
     const native = parse(pullRequestWorkflow).jobs["qualify-npm-runtime"];
     const build = native.steps.find((step) => step.name === "Build the unpublished root package");
-    expect(build.if).toBe("${{ inputs.npm_runtime_candidate }}");
+    // A pull request builds and admits Windows from its own tree; release calls are unchanged.
+    const unpublished =
+      "${{ inputs.npm_runtime_candidate || github.event_name == 'pull_request' && !inputs.qualify_npm_runtime }}";
+    expect(build.if).toBe(unpublished);
+    expect(
+      native.steps.find((step) => step.name === "Assemble the unpublished root package").if,
+    ).toBe(unpublished);
+    expect(native.if).toBe(
+      "${{ inputs.qualify_npm_runtime || inputs.npm_runtime_candidate || github.event_name == 'pull_request' }}",
+    );
+    expect(native.strategy.matrix.include).toContain(
+      "github.event_name == 'pull_request' && !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate",
+    );
     expect(
       native.steps.some(
         (step) => step.with?.["artifact-ids"] === "${{ inputs.staged_root_artifact_id }}",

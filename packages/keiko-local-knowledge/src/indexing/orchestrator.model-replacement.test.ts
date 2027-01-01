@@ -37,6 +37,7 @@ import {
 import { writeMeta } from "../embedding-migration-record.js";
 import type { KnowledgeLogEvent } from "../knowledge-log.js";
 import { createDefaultParserRegistry } from "../parsers/index.js";
+import { buildTextPdf } from "../parsers/parser-test-fixtures.js";
 import { addSourceToCapsule } from "../source-lifecycle.js";
 import type { KnowledgeStore } from "../store.js";
 
@@ -440,6 +441,23 @@ describe("runIndexingJob — moving a pod onto another search model", () => {
       outcome: "not-published",
       discardedVectorCount: 1,
     });
+  });
+
+  it("rebuilds an unchanged PDF from its pages after dropping the index", async () => {
+    const files = [{ relativePath: "policy.pdf", content: buildTextPdf(["Alpha refund policy"]) }];
+    const store = await indexedPod(files);
+    expect(podIndex(store).vectors).toBe(1);
+    forgetStoredText(store);
+    const seen: string[] = [];
+    const events = await drain(store, {
+      workspaceFs: memoryFs(ROOT, files),
+      replacementIdentity: { identity: NEXT, modelEpoch: 0, reembedOnly: true },
+      embeddingAdapter: adapterFor(NEXT, seen),
+    });
+
+    expect(events.at(-1)?.kind).toBe("job-completed");
+    expect(seen.join(" ")).toContain("Alpha refund policy");
+    expect(podIndex(store)).toEqual({ ...MOVED, vectors: 1 });
   });
 
   it("extracts again when the stored text cannot be read", async () => {

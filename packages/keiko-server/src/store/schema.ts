@@ -4201,6 +4201,20 @@ function planPendingMigrations(db: DatabaseSync, start: number): readonly Migrat
     );
 }
 
+function ensureChatAnswerChunks(db: DatabaseSync): void {
+  // Append only browser-safe chunks. Settlement and deletion discard them atomically.
+  db.exec(`CREATE TABLE IF NOT EXISTS chat_answer_chunks (
+      user_id TEXT NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+      sequence INTEGER NOT NULL,
+      content TEXT NOT NULL,
+      PRIMARY KEY (user_id, sequence)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS clear_chat_answer_chunks AFTER UPDATE OF client_turn_state ON chat_messages
+      WHEN OLD.role = 'user' AND OLD.client_turn_state = 'pending'
+        AND NEW.client_turn_state IS NOT 'pending'
+      BEGIN DELETE FROM chat_answer_chunks WHERE user_id = OLD.id; END;`);
+}
+
 // Applies pending migrations inside a single transaction. Throws (and rolls back) on any failure.
 export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): void {
   const start = currentUserVersion(db);
@@ -4235,6 +4249,7 @@ export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): vo
     else upgrade();
   }
   ensureChatCutAnswersTable(db);
+  ensureChatAnswerChunks(db);
   if (start >= LEGACY_MANIFEST_BACKFILL_SCHEMA_VERSION) repairOrphanWorkspaceManifests(db, safeLog);
   // The open that migrates to the purge version scrubs the store files itself. Every later open
   // finishes a scrub that one still owes.

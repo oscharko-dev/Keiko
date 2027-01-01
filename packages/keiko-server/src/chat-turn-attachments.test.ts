@@ -563,6 +563,7 @@ describe("another answer to the same question", () => {
     );
     const text = await listed.text();
     expect(listed.status).toBe(200);
+    expect(text).toContain('"kind":"image"');
     expect(text).not.toContain(ref);
     expect(text).not.toContain(IMAGE_SHA);
   });

@@ -50,7 +50,9 @@
   min-height: var(--files-target-size, var(--space-8));
 }
 
+/* A box of the arrow's own size: rotating a text line would move the arrow off centre. */
 .cmpForward {
+  display: grid;
   transform: rotate(180deg);
 }
 

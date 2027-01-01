@@ -416,6 +416,7 @@ const LINUX_GATEWAY_HOST_PID_NAMESPACE_ENV = "KEIKO_LINUX_GATEWAY_HOST_PID_NAMES
 
 interface ChildReference {
   current: ChildProcess | undefined;
+  setupGroup?: boolean;
   failure: LinuxGatewayDiagnosticKind | undefined;
   /** The host ended the run; it knows the reason, so what breaks because of it is no failure. */
   stopped?: boolean;
@@ -775,7 +776,7 @@ function terminateForRelayFailure(
 ): void {
   if (reference.failure !== undefined || reference.stopped === true) return;
   reference.failure = failure;
-  reference.current?.kill("SIGKILL");
+  signalChild(reference, "SIGKILL");
 }
 
 function stopForHost(reference: ChildReference): void {
@@ -882,10 +883,43 @@ async function runWithCleanup(
   return outcome.status;
 }
 
-function forwardSignals(child: ChildProcess, onSignal?: () => void): () => void {
+// Before the ready handshake Bubblewrap may already have forked its waiting helper.
+// Only the host creates a private group, and only for this setup phase. The namespace
+// takes over teardown through IPC once ready, including targets in another session.
+function signalChild(reference: ChildReference, signal: NodeJS.Signals): void {
+  const child = reference.current;
+  if (child === undefined) return;
+  if (reference.setupGroup === true && child.pid !== undefined) {
+    // Relinquish ownership before the syscall, even on an already departed group.
+    reference.current = undefined;
+    signalSetupGroup(child, child.pid);
+    return;
+  }
+  child.kill(signal);
+}
+
+function signalSetupGroup(child: ChildProcess, pid: number): void {
+  if (!Number.isSafeInteger(pid) || pid <= 1) return;
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch (error: unknown) {
+    // The setup group may have left between observing the leader and signalling it.
+    if (isRecord(error) && error.code === "ESRCH") return;
+    reportSetupFailure(child);
+  }
+}
+
+// waitForChild owns the error event and rejects through the launcher's cleanup
+// and closed diagnostic protocol. A signal listener must never throw to the host.
+function reportSetupFailure(child: ChildProcess): void {
+  child.emit("error", new LinuxGatewayLauncherError("host-relay-failed"));
+}
+
+function forwardSignals(reference: ChildReference, onSignal?: () => void): () => void {
   const listeners = SIGNALS.map((signal) => {
     const listener = (): void => {
-      child.kill(signal);
+      signalChild(reference, signal);
       onSignal?.();
     };
     process.on(signal, listener);
@@ -1077,7 +1111,7 @@ async function runNamespace(config: CommonConfig): Promise<number> {
             stdio: targetStdio(),
           });
           childReference.current = child;
-          stopForwarding = forwardSignals(child);
+          stopForwarding = forwardSignals(childReference);
           return waitForChildOrRelayFailure(child, childReference);
         },
         () => {
@@ -1096,23 +1130,27 @@ async function runNamespace(config: CommonConfig): Promise<number> {
 
 async function runHost(config: CommonConfig): Promise<number> {
   if (process.platform !== "linux") return fail("unsupported-platform");
-  const childReference: ChildReference = { current: undefined, failure: undefined };
   const preserveDiagnosticFd = activeDiagnosticFd() === LINUX_GATEWAY_DIAGNOSTIC_FD;
   const [command, args] = buildLinuxGatewayNamespaceCommand(config);
+  const setupGroup = config.backend === "bubblewrap";
   const child = spawn(command, args, {
+    detached: setupGroup,
     cwd: config.cwd,
     env: nestedLauncherEnvironment(preserveDiagnosticFd),
     stdio: nestedLauncherStdio(preserveDiagnosticFd),
   });
-  childReference.current = child;
+  const childReference: ChildReference = { current: child, failure: undefined, setupGroup };
   const onFatal = (): void => {
     terminateForRelayFailure(childReference, "host-relay-failed");
   };
   const service = serviceForwardingEnabled()
     ? createHostRuntimeService(child, config.gatewayPort, onFatal)
     : undefined;
-  const bridge = createHostBridge(child, config, onFatal, () => service?.ready());
-  const stopForwarding = forwardSignals(child, () => {
+  const bridge = createHostBridge(child, config, onFatal, () => {
+    childReference.setupGroup = false;
+    service?.ready();
+  });
+  const stopForwarding = forwardSignals(childReference, () => {
     childReference.stopped = true;
     closeNamespaceChannel(child);
   });

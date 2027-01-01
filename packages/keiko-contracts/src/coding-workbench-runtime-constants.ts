@@ -206,12 +206,14 @@ export type CodingWorkbenchRuntimeFailureCode =
  * `retry-binding-changed` refuses a Retry whose interrupted run's Jira Pod credential identity or
  * configured MCP server definition changed since that run admitted it, or whose run recorded no
  * identity to compare. No restore mends that, so the person starts a new task (#4698 review).
+ * `git-unavailable` refuses a start because Git gave no answer when Keiko checked the repository.
  * `unprotected-choice-required` is no failure: Windows does not start Keiko's sandbox helper, and
  * nobody has allowed a run without it since Keiko started. The refusal names the reason, the
  * Workbench asks, and the same start is sent again after a yes (ADR-0043 D21).
  */
 export type CodingWorkbenchRuntimeStartRefusalCode =
   | "unprotected-choice-required"
+  | "git-unavailable"
   | "workspace-location-unsupported"
   | "workspace-volume-unsupported"
   | "workspace-selection-mismatch"

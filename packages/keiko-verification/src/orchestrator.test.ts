@@ -885,6 +885,8 @@ describe("runVerification — nested package steps", () => {
     let asked = 0;
     const report = await runVerification(planOf([step()], ws.info.root), {
       ...depsWith(ws, rec.fn),
+      fs: { ...nodeWorkspaceFs, realPath: () => ws.info.root },
+      stepFs: nodeWorkspaceFs,
       stepWorkspace: () => {
         asked += 1;
         return copy.info;

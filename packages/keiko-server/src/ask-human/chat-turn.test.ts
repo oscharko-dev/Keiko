@@ -1,4 +1,7 @@
-import { callGroundedSynthesisModel } from "../grounded-plural-synthesis.js";
+import {
+  GROUNDED_TOOL_TURN_GUIDANCE,
+  callGroundedSynthesisModel,
+} from "../grounded-plural-synthesis.js";
 import {
   createGroundedSynthesisAttemptAdmission,
   createGroundedSynthesisCallBudget,
@@ -347,9 +350,19 @@ it.each([
           const offered = request.toolCatalog;
           if (offered?.kind !== "bound") throw new Error("Missing tool offer.");
           expect(offered.projection.tools.map(({ alias }) => alias)).toContain(ASK_HUMAN_TOOL_NAME);
-          const instructions = request.messages.filter(({ role }) => role === "system");
-          expect(instructions.at(-1)?.content).toContain("call ask_human");
-          expect(instructions.at(-1)?.content).toContain("Never use ask_human for clarification");
+          expect(request.messages).toEqual([
+            {
+              role: "system",
+              content:
+                "When the user requests an operation supported by an offered tool, invoke the matching tool. If the Chat's mode requires an action approval, Keiko presents the approval control and waits for the decision before the effect; asking for permission in prose does not replace it. Invoke modifying tools only when the user has actually requested that change. Server authority, mode, approval and budget checks remain binding.",
+            },
+            { role: "system", content: `${scenario.environment} ${supplied}` },
+            { role: "user", content: message.content },
+            {
+              role: "system",
+              content: `${GROUNDED_TOOL_TURN_GUIDANCE} After checking the available sources, if a required fact can only be obtained from a source you cannot access, call ask_human before giving a partial answer or declaring missing evidence. Ask only for that fact. Never use ask_human for clarification, choices, approval or secrets.`,
+            },
+          ]);
           return Promise.resolve({ ...modelResponse(request, false), content: text });
         },
       };

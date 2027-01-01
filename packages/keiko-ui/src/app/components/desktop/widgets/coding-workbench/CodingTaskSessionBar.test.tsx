@@ -344,6 +344,33 @@ describe("CodingTaskTranscript", () => {
     );
   });
 
+  it("searches an earlier page with the current query when the read settles", async () => {
+    const recent = sessionWith([historyMessage("m-201", undefined, "Latest request")], true);
+    if (recent.detail === null) throw new Error("Missing recent transcript.");
+    const saved = { ...recent, detail: { ...recent.detail, before: "m-201" } };
+    vi.mocked(historyApi.fetchCodingTask).mockResolvedValueOnce({
+      task: recent.detail.task,
+      messages: [
+        historyMessage("m-1", undefined, "Repair the parser"),
+        historyMessage("m-2", undefined, "Repair the formatter"),
+      ],
+      truncated: false,
+    });
+    const transcript = (search: string): ReactNode => (
+      <TranscriptSearch search={search}>
+        <CodingTaskTranscript session={saved} shownRun={undefined} />
+      </TranscriptSearch>
+    );
+
+    const view = render(transcript("parser"));
+    expect(screen.queryByText("Repair the parser")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+    view.rerender(transcript("formatter"));
+    expect(await screen.findByText("Repair the formatter")).toBeVisible();
+    expect(screen.queryByText("Repair the parser")).toBeNull();
+    expect(screen.queryByText("Latest request")).toBeNull();
+  });
+
   it("keeps earlier rows and focus when the newest page's cursor moves", async () => {
     const m201 = historyMessage("m-201", "run-7", "Original newest request");
     const current = sessionWith([m201], true);

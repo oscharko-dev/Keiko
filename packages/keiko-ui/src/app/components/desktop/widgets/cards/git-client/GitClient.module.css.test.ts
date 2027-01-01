@@ -36,6 +36,15 @@ function declarations(selector: string, scope: Container = sheet): Record<string
 }
 
 describe("Git window layout (#4967)", () => {
+  it("keeps a failed read outside the centered empty view", () => {
+    const source = readFileSync(join(here, "ChangesPane.tsx"), "utf8");
+    expect(source).toMatch(
+      /<div className=\{styles\.cmpState\}>\s*<GitReadNotice\s+read="gitStatus"/u,
+    );
+    expect(declarations(".cmpState")).not.toHaveProperty("text-align", "center");
+    expect(declarations(".cmpEmpty")).toHaveProperty("text-align", "center");
+  });
+
   it("answers to the size of the window, not of the browser", () => {
     expect(declarations(".cmpWindow")).toStrictEqual({ container: "git-window / size" });
     const viewportQueries: string[] = [];

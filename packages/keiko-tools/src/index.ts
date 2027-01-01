@@ -40,6 +40,7 @@ export {
 export {
   CommandCancelledError,
   CommandDeniedError,
+  ExecutableNotFoundError,
   CommandTimeoutError,
   OutputLimitError,
   PatchApplyDisabledError,

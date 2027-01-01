@@ -126,3 +126,6 @@ export class PatchApplyError extends ToolError {
     if (failure !== undefined) Object.defineProperty(this, "cause", { value: failure.cause });
   }
 }
+
+// The executable is on no search path: refused like any command, and told apart from a policy denial.
+export class ExecutableNotFoundError extends CommandDeniedError {}

@@ -14471,6 +14471,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      automationPromptCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       mergedEventCount: {
         type: "integer",
         dataClass: "count",
@@ -17101,6 +17106,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "workspace-location-unsupported",
           "workspace-volume-unsupported",
           "unprotected-choice-required",
+          "git-unavailable",
           "knowledge-pod-unavailable",
           "pod-runtime-unsupported",
           "jira-pod-unavailable",
@@ -25859,6 +25865,37 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "editor.settings.put-aside",
+    category: "diagnostic",
+    owner: "keiko-server",
+    emitter: "editor.editorSettingsStore.recoverTruncatedEditorSettings",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      byteCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["ui-store-corruption"],
+    proofIds: ["editor.settings.put-aside.line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "editor.verification.container-engine",
     category: "security",
     owner: "keiko-server",
@@ -27648,6 +27685,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "loss-state",
         required: true,
       },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       capsuleIdDigest: {
         type: "string",
         dataClass: "digest",
@@ -27711,6 +27753,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "loss-state",
         required: true,
       },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       capsuleIdDigest: {
         type: "string",
         dataClass: "digest",
@@ -27769,6 +27816,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "loss-state",
         required: true,
+      },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
       capsuleIdDigest: {
         type: "string",
@@ -28062,6 +28114,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "loss-state",
         required: true,
       },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       capsuleIdDigest: {
         type: "string",
         dataClass: "digest",
@@ -28128,6 +28185,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "loss-state",
         required: true,
+      },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
       capsuleIdDigest: {
         type: "string",
@@ -28280,6 +28342,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "loss-state",
         required: true,
       },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       capsuleIdDigest: {
         type: "string",
         dataClass: "digest",
@@ -28366,6 +28433,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "loss-state",
         required: true,
       },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       capsuleIdDigest: {
         type: "string",
         dataClass: "digest",
@@ -28439,6 +28511,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "loss-state",
         required: true,
       },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       capsuleIdDigest: {
         type: "string",
         dataClass: "digest",
@@ -28497,6 +28574,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "loss-state",
         required: true,
+      },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
       capsuleIdDigest: {
         type: "string",
@@ -28621,6 +28703,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "loss-state",
         required: true,
       },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       capsuleIdDigest: {
         type: "string",
         dataClass: "digest",
@@ -28691,6 +28778,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "loss-state",
         required: true,
       },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       capsuleIdDigest: {
         type: "string",
         dataClass: "digest",
@@ -28739,6 +28831,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "loss-state",
         required: true,
+      },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
       capsuleIdDigest: {
         type: "string",
@@ -28810,6 +28907,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "loss-state",
         required: true,
+      },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
       capsuleIdDigest: {
         type: "string",
@@ -28908,6 +29010,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "loss-state",
         required: true,
+      },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
       capsuleIdDigest: {
         type: "string",
@@ -39772,6 +39879,29 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         maxLength: 128,
         maxItems: 5,
       },
+      gitProbe: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["config", "version", "read"],
+      },
+      gitFailure: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["not-started", "exit-nonzero", "unreadable", "version-unsupported"],
+      },
+      systemErrorCode: {
+        type: "string",
+        dataClass: "error-kind",
+        required: false,
+        maxLength: 41,
+      },
+      exitCode: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "state",
@@ -47034,6 +47164,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      policyReason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["chunk-count"],
+      },
       policyRejection: {
         type: "boolean",
         dataClass: "closed-enum",
@@ -47422,6 +47558,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       flushDocumentCount: {
         type: "integer",
         dataClass: "count",
@@ -47667,6 +47808,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: ["transient", "terminal"],
       },
+      retryWithheld: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       consecutiveTransientEmbedFailures: {
         type: "integer",
         dataClass: "count",
@@ -47825,7 +47971,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["restored", "skipped-model-moved", "kept-in-place"],
+        values: ["restored", "skipped-model-moved", "kept-in-place", "no-snapshot"],
       },
       documentStatus: {
         type: "string",
@@ -48054,6 +48200,101 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     analyzerProjection: "timeline",
     failureClasses: ["document-not-refreshed"],
     proofIds: ["indexing.document.withdrawn.reason"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
+    op: "indexing.embedding.abandoned",
+    category: "indexing",
+    owner: "keiko-local-knowledge",
+    emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      capsuleIdDigest: {
+        type: "string",
+        dataClass: "digest",
+        required: true,
+        maxLength: 64,
+      },
+      abandonedDocumentCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      reason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["cancelled", "stopped"],
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["embedding-not-started"],
+    proofIds: ["indexing.embedding.abandoned.counts"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
+    op: "indexing.embedding.flush",
+    category: "indexing",
+    owner: "keiko-local-knowledge",
+    emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      capsuleIdDigest: {
+        type: "string",
+        dataClass: "digest",
+        required: true,
+        maxLength: 64,
+      },
+      flushId: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      flushDocumentCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      flushChunkCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      retryCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["embedding-not-started"],
+    proofIds: ["indexing.embedding.flush.counts"],
     releaseImpact: "patch",
   },
   {
@@ -56214,6 +56455,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      chatTurnCarried: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       responseBytes: {
         type: "integer",
         dataClass: "count",
@@ -63438,7 +63684,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["chats", "knowledge", "memory"],
+        values: ["chats", "knowledge", "memory", "editor"],
       },
       fileCount: {
         type: "integer",
@@ -63658,6 +63904,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: true,
         values: ["plaintext"],
+      },
+      recoveredAnswerCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
       migrationsAppliedCount: {
         type: "integer",
@@ -66988,6 +67239,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "deadline-exceeded",
           "request-aborted",
           "network-unavailable",
+          "mirror-setting-invalid",
           "unexpected-failure",
         ],
       },
@@ -66996,6 +67248,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "safe-platform-class",
         required: true,
         values: ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"],
+      },
+      releaseOrigin: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["mirror"],
       },
     },
     causal: "correlation",

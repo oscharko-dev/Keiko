@@ -9,6 +9,11 @@ ComposerShell exists. The one-row footer and its narrow order (components.html#c
 - Markdown source and formatting
 - Speed, start and stop
 
+## File intake
+
+A file or model that cannot be used gets a warning with the next choice. A failed transfer
+gets an error and a retry step. Keep the affected file name and the reason in one announcement.
+
 ## Migration package 2
 
 - [AttachmentStrip.tsx](../../packages/keiko-ui/src/app/components/desktop/AttachmentStrip.tsx)

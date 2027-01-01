@@ -6298,7 +6298,7 @@ describe("CodingWorkbenchWindow", () => {
     });
     renderWorkbench(nativeEditApprovalState());
     expect(screen.getByRole("heading", { name: "File change" })).toBeInTheDocument();
-    const review = screen.getByRole("group", { name: "What the agent wants to do" });
+    const review = screen.getByRole("group", { name: "What Keiko wants to do" });
     expect(review).toHaveTextContent("src/app.ts");
     expect(review).toHaveTextContent("src/app.test.ts");
     // File names alone are not the change: without it there is nothing to approve.
@@ -6452,7 +6452,7 @@ describe("CodingWorkbenchWindow", () => {
         },
       }),
     );
-    expect(screen.getByRole("group", { name: "What the agent wants to do" })).toHaveTextContent(
+    expect(screen.getByRole("group", { name: "What Keiko wants to do" })).toHaveTextContent(
       "fixture-server_write",
     );
     expect(screen.queryByRole("group", { name: "Research destination" })).toBeNull();
@@ -6491,7 +6491,7 @@ describe("CodingWorkbenchWindow", () => {
       expect(screen.getByText("Native MCP action")).toBeInTheDocument();
       expect(screen.queryByText("native-mcp")).toBeNull();
       if (status === "ready") {
-        expect(screen.getByRole("group", { name: "What the agent wants to do" })).toHaveTextContent(
+        expect(screen.getByRole("group", { name: "What Keiko wants to do" })).toHaveTextContent(
           "docs_lookupCalls this MCP tool once.",
         );
       }
@@ -6504,7 +6504,7 @@ describe("CodingWorkbenchWindow", () => {
     approvalReviewHookMock.mockReturnValue(nativeReview("shell", ["npm run build\n  && npm test"]));
     renderWorkbench(nativeAskState("shell"));
 
-    const review = screen.getByRole("group", { name: "What the agent wants to do" });
+    const review = screen.getByRole("group", { name: "What Keiko wants to do" });
     expect(review).toHaveTextContent("Runs this command once in the task workspace.");
     expect(screen.queryByText(/remain hidden/u)).toBeNull();
     // One help line per ask, never the generic one beside the native one.
@@ -6716,7 +6716,7 @@ describe("CodingWorkbenchWindow", () => {
     approvalReviewHookMock.mockReturnValue(nativeReview("webfetch", ["https://example.test/doc"]));
     renderWorkbench(nativeAskState("webfetch"));
 
-    const review = screen.getByRole("group", { name: "What the agent wants to do" });
+    const review = screen.getByRole("group", { name: "What Keiko wants to do" });
     expect(review).toHaveTextContent("Internet access exists only in Full access.");
     expect(review).not.toHaveTextContent("task workspace");
   });
@@ -6754,7 +6754,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.getByText("No command, path, or address was named.")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Approval is unavailable because this request names no command, path, or address. Deny it so the agent can continue.",
+        "Approval is unavailable because this request names no command, path, or address. Deny it so Keiko can continue.",
       ),
     ).toBeInTheDocument();
     expect(approve).toHaveAccessibleDescription(/names no command, path, or address/u);
@@ -12362,6 +12362,8 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(hint).toHaveTextContent(scenario.title);
       const announcement = screen.getByTestId("coding-runtime-announcement");
       expect(announcement).toHaveTextContent(/^No active coding run\.$/u);
+      expectPoliteAtomicStatus(announcement);
+      expect(within(announcement).getByText("No active coding run.")).toHaveClass("sr-only");
       expect(announcement).not.toHaveTextContent(/unavailable/iu);
       expect(screen.getByRole("combobox", { name: /Coding model/u })).toHaveTextContent(
         scenario.chip,
@@ -13998,7 +14000,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
     expect(within(dialog).getByText("Build")).toBeVisible();
     expect(
       within(dialog).getByText(
-        "The agent can edit files when the selected mode allows it. Available project checks depend on the runner. Plan is unavailable.",
+        "Keiko can edit files when the selected mode allows it. Available project checks depend on the runner. Plan is unavailable.",
       ),
     ).toBeVisible();
     expect(modeChip()).not.toHaveTextContent("Plan");
@@ -14012,13 +14014,13 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
       "en",
       { menu: "Task actions", item: "Information" },
       "Plan",
-      "Plan reads the project. In Build, the agent can edit files and request project checks within the selected mode. Checks may run with your account’s file and network access.",
+      "Plan reads the project. In Build, Keiko can edit files and request project checks within the selected mode. Checks may run with your account’s file and network access.",
     ],
     [
       "de",
       { menu: "Aufgabenaktionen", item: "Informationen" },
       "Planen",
-      "In Planen liest der Agent das Projekt. In Bauen kann er im gewählten Modus Dateien ändern und Projektprüfungen anfordern. Prüfungen können mit den Datei- und Netzwerkrechten deines Kontos laufen.",
+      "In Planen liest Keiko das Projekt. In Bauen kann Keiko im gewählten Modus Dateien ändern und Projektprüfungen anfordern. Prüfungen können mit den Datei- und Netzwerkrechten deines Kontos laufen.",
     ],
   ] as const)(
     "explains mapped Plan and Build capabilities in %s",

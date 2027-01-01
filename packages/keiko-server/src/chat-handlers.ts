@@ -21,6 +21,7 @@ import { withChatOutageWindow, type ChatModelWaitPolicy } from "./chat-model-wai
 import { bufferedChatRequestDeps, bufferedChatWaitPolicy } from "./chat-buffered-model-status.js";
 import { raceAbort } from "./abort-race.js";
 import {
+  invalidConversationModelResult,
   mappedConversationReadinessError,
   conversationModelNotReadyResult,
 } from "./conversation-readiness-admission.js";
@@ -1082,10 +1083,7 @@ function invalidChatModelResult(modelId: string, deps: UiHandlerDeps): RouteResu
       ? undefined
       : unreadyChatModelResult();
   }
-  return {
-    status: 400,
-    body: errorBody("BAD_REQUEST", "modelId must be a configured chat model id."),
-  };
+  return invalidConversationModelResult(capability !== undefined);
 }
 
 function unreadyChatModelResult(): RouteResult {
@@ -1149,6 +1147,7 @@ function routeErrorFields(
 function chatExecutionRejectionReason(result: RouteResult): ChatRejectionReason | undefined {
   const actual = routeErrorFields(result);
   if (actual?.code === "GROUNDING_SCOPE_CHANGED") return "grounding-scope";
+  if (actual?.code === "NO_MODEL") return "readiness";
   const expected = routeErrorFields(conversationModelNotReadyResult());
   if (actual === undefined || expected === undefined) return undefined;
   return result.status === 400 &&

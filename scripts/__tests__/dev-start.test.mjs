@@ -36,6 +36,7 @@ const {
   resolveDevGatewayConfigAction,
   run,
   shouldShellNpmCommand,
+  spawnDevelopmentRunner,
   startDevelopmentRunner,
   startUnderLock,
   withDevStartLock,
@@ -504,6 +505,7 @@ describe("dev-start npm process wrapper", () => {
       options: {
         cwd: "C:\\repo",
         shell: true,
+        windowsHide: true,
         stdio: "inherit",
       },
     });
@@ -511,6 +513,19 @@ describe("dev-start npm process wrapper", () => {
       npm_config_audit: "false",
       npm_config_fund: "false",
     });
+  });
+
+  it("hides the detached runner console and keeps pairing on the pipe", () => {
+    const end = vi.fn();
+    const child = { pid: 1, stdin: { once: vi.fn(), end }, unref: vi.fn() };
+    const start = vi.fn(() => child);
+    expect(spawnDevelopmentRunner(34201, 34202, "pairing", start)).toBe(child);
+    expect(start.mock.calls[0][2]).toMatchObject({
+      detached: true,
+      windowsHide: true,
+      stdio: ["pipe", expect.any(Number), expect.any(Number)],
+    });
+    expect(end).toHaveBeenCalledWith("pairing");
   });
 
   it("reports spawn errors instead of collapsing them to failed (null)", () => {

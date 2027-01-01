@@ -13,6 +13,7 @@ import { notifyCompletedChatMemoryChanges } from "@/lib/memory-vault-view-change
 import { confirmedSourceChat, hasPendingSourceWrite } from "@/lib/pending-source-writes";
 import { isMemoryInterfaceOffered } from "../windows/interfaceOffer";
 import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
+import { observeTurnConnection } from "@/lib/chat-turn-connection";
 import {
   loadChatModule,
   raceUiAbort,
@@ -6875,6 +6876,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         projectPath: chat.projectPath,
       };
       latestSendSignalRef.current = controller.signal;
+      observeTurnConnection(controller.signal, (waiting) => {
+        updateOwnedSendStatus(controller.signal, waiting ? "waiting-for-connection" : "contacting");
+      });
       // Warm the optional recovery code in parallel. Transcript reads never wait for it.
       void loadChatTurnRecovery(correlationId);
       setLatestMemory(undefined);
@@ -7445,6 +7449,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         projectPath: chat.projectPath,
       };
       latestSendSignalRef.current = controller.signal;
+      observeTurnConnection(controller.signal, (waiting) => {
+        updateOwnedSendStatus(controller.signal, waiting ? "waiting-for-connection" : "contacting");
+      });
       const stopModelStatusWatch = watchBufferedModelStatusLazily(controller.signal, (retrying) => {
         if (latestSendSignalRef.current === controller.signal) setModelServiceRetrying(retrying);
       });

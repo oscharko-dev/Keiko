@@ -423,6 +423,13 @@ describe("staged publish package", () => {
     ["![logo](./logo.png)", "./logo.png"],
     ["[plain](http://example.com/a)", "http://example.com/a"],
     ["[guide]: docs/guide.md", "docs/guide.md"],
+    ["[guide\\]x]: docs/guide.md", "docs/guide.md"],
+    ["> [guide]: docs/guide.md", "docs/guide.md"],
+    ["[two\nlines]: docs/guide.md", "docs/guide.md"],
+    ["[guide]:\n  <docs/guide.md>", "docs/guide.md"],
+    ['<source srcset="https://example.com/a.png 1x, img/b.png 2x">', "img/b.png"],
+    ["<img srcset='https://example.com/a.png, ./b.png 640w'>", "./b.png"],
+    ['<img SRCSET="https://example.com/a.png 1x,\n b.png 2x, c.png 3x">', "b.png"],
     ["<img SRC=img/a.png>", "img/a.png"],
     ['<img srcset="img/a@2x.png 2x" alt="" />', "img/a@2x.png"],
   ])("refuses a README whose target npmjs.com cannot render: %s", (markdown, target) => {
@@ -440,6 +447,7 @@ describe("staged publish package", () => {
       join(root, "README.md"),
       [
         '<img src="https://raw.githubusercontent.com/o/r/dev/a.png" alt="" />',
+        '<img srcset="https://example.com/a,b.png 1x, https://example.com/b.png 2x">',
         "[docs](https://github.com/o/r/blob/dev/docs/a.md) [top](#top)",
         "[mail](mailto:security@example.com)",
         "",
@@ -482,6 +490,13 @@ describe("staged publish package", () => {
     expect(readme).toContain("https://github.com/example/other/blob/dev/file.md");
     expect(readme).toContain("[top](#top)");
     expect(readFileSync(join(root, "README.md"), "utf8")).toBe(markdown);
+  });
+
+  it("retains commas in a URL but consumes repeated candidate separators", () => {
+    const commas = ",".repeat(1_024);
+    expect(
+      findRelativeReadmeTargets(`<source srcset="https://example.com/a,b${commas} x,y.png 2x">`),
+    ).toEqual(["x,y.png"]);
   });
 
   it("finds no relative target in the repository README that npm publishes", () => {

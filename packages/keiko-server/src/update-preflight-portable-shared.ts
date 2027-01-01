@@ -1,11 +1,13 @@
+import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import type { UpdatePreflightBlocker, UpdatePortableTarget } from "@oscharko-dev/keiko-contracts";
 import { UPDATE_PORTABLE_TARGET_ASSET_NAMES } from "@oscharko-dev/keiko-contracts/runtime/update-session";
 import { blocker } from "./update-preflight-impact.js";
-
-export {
+import {
   portableFetchFailureReason,
   type PortableFetchFailureReason,
 } from "./update-fetch-failure.js";
+
+export { portableFetchFailureReason, type PortableFetchFailureReason };
 
 export interface GitHubAsset {
   readonly id: number;
@@ -48,6 +50,49 @@ export class PortableAssetRedirectError extends Error {
     super(REDIRECT_FAILURE_MESSAGES[reason]);
     this.name = "PortableAssetRedirectError";
   }
+}
+
+/** The administrator's mirror setting is not a usable origin: named, so support can see it. */
+export class PortableMirrorSettingError extends PortableAssetRedirectError {
+  public constructor() {
+    super("unsafe-origin");
+    this.name = "PortableMirrorSettingError";
+  }
+}
+
+export type ReleaseFetchFailureReason = PortableFetchFailureReason | "mirror-setting-invalid";
+
+export function releaseFetchFailureReason(error: unknown): ReleaseFetchFailureReason {
+  return error instanceof PortableMirrorSettingError
+    ? "mirror-setting-invalid"
+    : portableFetchFailureReason(error);
+}
+
+/** Recorded with a failed fetch only when a mirror is configured; absent means GitHub. */
+export function portableReleaseOrigin(env: EnvSource): "mirror" | undefined {
+  return env.KEIKO_PORTABLE_RELEASE_MIRROR === undefined ? undefined : "mirror";
+}
+
+// A mirror serves the original release records verbatim. Only the transport origin changes.
+// Compare the whole setting so URL normalization cannot silently discard a path or credentials.
+function mirrorOrigin(env: EnvSource): string | undefined {
+  const value = env.KEIKO_PORTABLE_RELEASE_MIRROR;
+  if (value === undefined) return undefined;
+  if (URL.canParse(value)) {
+    const url = new URL(value);
+    if (
+      url.protocol === "https:" &&
+      url.port === "" &&
+      (value === url.origin || value === url.origin + "/")
+    )
+      return url.origin;
+  }
+  throw new PortableMirrorSettingError();
+}
+
+export function portableReleaseUrl(env: EnvSource, id: number | "latest"): string {
+  const origin = mirrorOrigin(env) ?? "https://api.github.com";
+  return `${origin}/repos/oscharko-dev/keiko/releases/${String(id)}`;
 }
 
 function transientNetworkError(error: unknown): boolean {
@@ -254,10 +299,22 @@ async function followAssetRedirects(
 export async function fetchGitHubReleaseAsset(
   initialUrl: string,
   fetchHop: (url: string) => Promise<Response>,
+  env: EnvSource = {},
 ): Promise<Response> {
   const initial = new URL(initialUrl);
   if (!isApprovedAssetUrl(initial, true)) {
     throw new PortableAssetRedirectError("unsafe-origin");
+  }
+  const mirror = mirrorOrigin(env);
+  if (mirror !== undefined) {
+    // Preserve the approved repository path. A mirror must serve the bytes directly.
+    if (
+      initial.search ||
+      !/^\/oscharko-dev\/keiko\/releases\/download\/v[\d.]+\/[a-z0-9._-]+$/iu.test(initial.pathname)
+    ) {
+      throw new PortableAssetRedirectError("unsafe-origin");
+    }
+    return terminalAssetResponse(await fetchHop(mirror + initial.pathname));
   }
   return followAssetRedirects(initial.toString(), 0, new Set<string>(), fetchHop);
 }

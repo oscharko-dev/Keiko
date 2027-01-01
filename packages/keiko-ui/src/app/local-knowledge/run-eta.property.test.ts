@@ -6,15 +6,16 @@ import {
   propertySettings,
 } from "../../../../../tests/support/property-testing";
 import {
-  ETA_MAX_RATE_DEVIATION,
-  ETA_MIN_FRACTION,
-  ETA_MIN_OBSERVED_MS,
-  ETA_MIN_READING_GAP_MS,
+  observedLongEnough,
   recordReading,
   remainingMs,
   roundRemaining,
   type RunMeasure,
 } from "./run-eta";
+
+// Knowledge Pods, “Rules for long runs”. A change to the estimator must still
+// meet what the page promises, even if its internal thresholds change.
+const pollMs = 2_000;
 
 interface Series {
   readonly total: number;
@@ -81,12 +82,7 @@ it("doubling all counts or shifting the clock preserves the estimate or its abse
       shown += 1;
       expect(ms).toBeGreaterThan(0);
       expect(Number.isFinite(ms)).toBe(true);
-      const last = measure.readings.at(-1);
-      expect(last?.done).toBeLessThan(measure.total);
-      expect(last?.done).toBeGreaterThanOrEqual(measure.total * ETA_MIN_FRACTION);
-      expect((last?.at ?? 0) - (measure.readings[0]?.at ?? 0)).toBeGreaterThanOrEqual(
-        ETA_MIN_OBSERVED_MS,
-      );
+      expect(observedLongEnough(measure)).toBeDefined();
     },
   });
   assertFrequencyFloor({
@@ -103,6 +99,13 @@ it("doubling all counts or shifting the clock preserves the estimate or its abse
     share: 0.2,
     validatedRuns: 200,
   });
+});
+
+it("starts at the first qualifying poll and still hides an earlier or smaller sample", () => {
+  const steps = Array.from({ length: 61 }, (_, poll) => ({ gap: pollMs, add: poll === 0 ? 0 : 1 }));
+  expect(remainingMs(measureOf({ total: 1_000, steps: steps.slice(0, 60) }))).toBeUndefined();
+  expect(remainingMs(measureOf({ total: 1_201, steps }))).toBeUndefined();
+  expect(remainingMs(measureOf({ total: 1_200, steps }))).toBe(2_280_000);
 });
 
 it("withdraws a steady estimate after a stall or a sustained slowdown", () => {
@@ -149,7 +152,7 @@ it("shows the estimate of a steady run whose count advances in batches", async (
     name,
     generate: (random): { batch: number; every: number; phase: number; batches: number } => ({
       batch: random.integer(8, 128),
-      every: random.integer(2, 45) * ETA_MIN_READING_GAP_MS,
+      every: random.integer(2, 45) * pollMs,
       phase: random.integer(0, 44) * 1_000,
       batches: random.integer(40, 120),
     }),
@@ -158,19 +161,19 @@ it("shows the estimate of a steady run whose count advances in batches", async (
       let measure: RunMeasure | undefined;
       let rises = 0;
       let previous = 0;
-      for (let at = 0; at <= every * batches; at += ETA_MIN_READING_GAP_MS) {
+      for (let at = 0; at <= every * batches; at += pollMs) {
         const done = Math.min(total, batch * Math.floor((at + (phase % every)) / every));
         if (at > 0 && done > previous) rises += 1;
         previous = done;
         measure = recordReading(measure, "doc:search", total, { at, done });
-        if (at < ETA_MIN_OBSERVED_MS || done < total * ETA_MIN_FRACTION || done >= total) continue;
+        if (observedLongEnough(measure) === undefined) continue;
         if (rises < 2) continue;
         checked += 1;
         // A plain comparison per reading: thousands of readings per run make `expect` here the
         // test's whole cost, which under coverage instrumentation outran the test timeout.
         const ms = remainingMs(measure);
         const truth = (total - done) / (batch / every);
-        if (ms === undefined || !(Math.abs(ms - truth) <= truth * ETA_MAX_RATE_DEVIATION)) {
+        if (ms === undefined || !(Math.abs(ms - truth) <= truth / 3)) {
           expect.fail(`Unreliable estimate: ${JSON.stringify({ at, done, total, ms, truth })}`);
         }
       }

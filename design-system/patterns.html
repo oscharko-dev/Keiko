@@ -578,11 +578,14 @@
             because its model is fixed, and before a repository is chosen, because there is no
             composer yet. While the composer holds another task's draft its picker is locked, so the
             step is named without the action. A Workbench without a repository adds
-            <em>Choose a repository</em>, which opens the window's own picker. The
-            <a href="messages.html#mapping">shared mapping</a> treats an inactive runtime or a model
-            that needs a larger context as setup. A policy denial is information. Use amber for a
-            pending decision. A check or catalogue read that actually failed gets an error and a
-            recovery action. Keep unknown readiness neutral while checking.
+            <em>Choose a repository</em>, which opens the window's own picker. If the configured
+            model's context window is too small or Keiko cannot confirm the minimum of 32,000
+            tokens, the Workbench hint suggests choosing a larger model or asking the gateway
+            administrator to declare the limit. When available, <em>Set up a model</em> opens
+            Settings. The <a href="messages.html#mapping">shared mapping</a> treats an inactive
+            runtime as setup. A policy denial is information. Use amber for a pending decision. A
+            check or catalogue read that actually failed gets an error and a recovery action. Keep
+            unknown readiness neutral while checking.
           </p>
           <p>
             The title and sentence are announced politely through the shell's always-mounted live
@@ -788,8 +791,8 @@
                   class="cls"
                   >--space-4</span
                 >) only below 640 px of width or 480 px of height. The shared modal shell sets it
-                once, so it holds for every large dialog: the viewer, the skill library, first
-                setup, a repository, a pod.
+                once, so it holds for every large dialog, including the empty skill library, the
+                viewer, first setup, a repository, a pod.
               </td>
             </tr>
             <tr>

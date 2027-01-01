@@ -2871,7 +2871,10 @@ without answer or tool-result bodies.
   call (the whole draft) with the closed reason and the offending references. Nothing is read from
   summaries, labels or descriptions. A valid reference adds the labels `keiko-requirement`,
   `keiko-doc-<scope>`, `keiko-req-<id>`, `keiko-rev-<12 hex of the content digest>` (and
-  `keiko-ac-<id>-AC<n>`) and a plain-text footer `----` / `Keiko traceability` with the source
+  `keiko-ac-<id>-AC<n>` for each criterion). When the same issue traces both a whole requirement
+  and one of its criteria, `keiko-ac-<id>-all` keeps both references recoverable from labels alone.
+  A legacy criterion label with its parent and no such marker keeps the narrower meaning.
+  Keiko also writes a plain-text footer `----` / `Keiko traceability` with the source
   location, the document and requirement digests and the closed finding codes, closed by the line
   `End of Keiko traceability`. The footer passes the Chat content redactor and is neutralized for
   Jira wiki markup. On create the connector applies them only where the create screen offers the

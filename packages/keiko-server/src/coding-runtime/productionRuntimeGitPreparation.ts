@@ -7,6 +7,13 @@ import {
   readVerifiedRepositoryIdentity,
   type VerifiedRepositoryIdentity,
 } from "../gitDelivery/verifiedRepositoryIdentity.js";
+import {
+  GitLazyFetchGuardUnsupportedError,
+  ExecutableNotFoundError,
+  GitProbeFailedError,
+  GitWorktreeReadError,
+  type NodeGitWorktreeReaderDeps,
+} from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { gitDeliveryTerminationHandler } from "../gitDelivery/execution.js";
 import { unrecognisedOriginRecorder } from "../coding-context/githubIssueReaderAuthorization.js";
 import type { GitHubRepositoryOriginResolver } from "../github/repositoryOrigin.js";
@@ -55,6 +62,21 @@ const GIT_RUNTIME_IDENTITY_OPERATION = defineActivityLogOperation({
       maxLength: 128,
       maxItems: 5,
     },
+    // Which Git call gave no answer and how, when that is why the preparation failed.
+    gitProbe: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["config", "version", "read"],
+    },
+    gitFailure: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["not-started", "exit-nonzero", "unreadable", "version-unsupported"],
+    },
+    systemErrorCode: { type: "string", dataClass: "error-kind", required: false, maxLength: 41 },
+    exitCode: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -77,6 +99,8 @@ interface PreparationInput {
   readonly now: () => number;
   /** The bound of one identity read; tests inject an already-aborted signal. */
   readonly identityReadSignal?: () => AbortSignal;
+  /** The process boundary of the identity read; tests inject a Git that does not start. */
+  readonly spawn?: NodeGitWorktreeReaderDeps["spawn"];
 }
 export interface RuntimeGitPreparation {
   readonly prepare: (request: LaunchInput) => Promise<void>;
@@ -121,7 +145,7 @@ class GitPreparation implements RuntimeGitPreparation {
       logPreparation(this.input.deps, request.runId, "prepared");
     } catch (error) {
       logPreparation(this.input.deps, request.runId, "failed", error);
-      throw error;
+      throw gitLaunchRefusal(error) ?? error;
     }
   };
 
@@ -179,6 +203,7 @@ async function readIdentity(
       workspace,
       signal: input.identityReadSignal?.() ?? AbortSignal.timeout(ADMISSION_TIMEOUT_MS),
       onTerminated: gitDeliveryTerminationHandler(deps.execution ?? {}, runId),
+      ...(input.spawn === undefined ? {} : { spawn: input.spawn }),
     },
     sha256Hex(context.workspaceRoot),
     { resolveOrigin: observedOriginResolver(deps, runId) },
@@ -186,6 +211,52 @@ async function readIdentity(
   if (context.issueBinding !== undefined && context.issueBinding.remoteDigest !== identity.digest)
     throw new CodingRuntimeLaunchRejectedError("repository-unavailable", false, "issue-drift");
   return identity;
+}
+
+interface GitCallFailure {
+  readonly gitProbe: "config" | "version" | "read";
+  readonly gitFailure: "not-started" | "exit-nonzero" | "unreadable" | "version-unsupported";
+  readonly systemErrorCode?: string;
+  readonly exitCode?: number;
+}
+
+// A read that never reached Git: the operating system names why. A refused or cancelled command
+// carries no such code and keeps the generic refusal.
+function unstartedRead(error: unknown): GitCallFailure | undefined {
+  if (!(error instanceof GitWorktreeReadError) || error.reason !== "spawn-failed") return undefined;
+  const cause = error.cause;
+  const code = cause instanceof Error && "code" in cause ? cause.code : undefined;
+  if (typeof code !== "string" || !/^E[A-Z0-9_]{1,40}$/u.test(code)) return undefined;
+  return { gitProbe: "read", gitFailure: "not-started", systemErrorCode: code };
+}
+
+function gitCallFailure(error: unknown): GitCallFailure | undefined {
+  if (error instanceof GitProbeFailedError) {
+    const { probe, kind, systemErrorCode, exitCode } = error.failure;
+    return {
+      gitProbe: probe,
+      gitFailure: kind,
+      ...(systemErrorCode === undefined ? {} : { systemErrorCode }),
+      ...(exitCode === undefined ? {} : { exitCode }),
+    };
+  }
+  if (error instanceof GitLazyFetchGuardUnsupportedError)
+    return { gitProbe: "version", gitFailure: "version-unsupported" };
+  if (error instanceof ExecutableNotFoundError)
+    return { gitProbe: "read", gitFailure: "not-started", systemErrorCode: "ENOENT" };
+  return unstartedRead(error);
+}
+
+// A Git that does not answer is named instead of reaching the person as the generic authority
+// refusal. A Git too old for a partial clone did answer and keeps that refusal; the log names it.
+function gitLaunchRefusal(error: unknown): CodingRuntimeLaunchRejectedError | undefined {
+  const failure = gitCallFailure(error);
+  if (failure === undefined || failure.gitFailure === "version-unsupported") return undefined;
+  return new CodingRuntimeLaunchRejectedError(
+    "git-unavailable",
+    false,
+    `${failure.gitProbe}-${failure.gitFailure}`,
+  );
 }
 
 function logPreparation(
@@ -209,7 +280,11 @@ function logPreparation(
         state,
         ...(error === undefined
           ? {}
-          : { frames: keikoStackFrames(error), causeChain: causeChain(error) }),
+          : {
+              frames: keikoStackFrames(error),
+              causeChain: causeChain(error),
+              ...gitCallFailure(error),
+            }),
       },
     ),
   );

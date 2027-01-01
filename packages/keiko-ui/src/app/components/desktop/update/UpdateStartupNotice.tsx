@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { fetchStartupUpdatePreflight } from "@/lib/api";
 import { useTranslate } from "@/lib/i18n";
@@ -84,11 +84,7 @@ interface UpdateStartupNoticeProps {
   readonly fetchReport?: () => Promise<UpdatePreflightReport>;
 }
 
-type NoticeState =
-  | { readonly status: "idle" }
-  | { readonly status: "ready"; readonly report: UpdatePreflightReport }
-  | { readonly status: "failed" }
-  | { readonly status: "dismissed" };
+const REPORT_INTERVAL_MS = 60 * 60_000;
 
 const DISMISSED_NOTICE_KEY_PREFIX = "keiko.updateStartupNotice.dismissed.";
 
@@ -113,9 +109,35 @@ function dismissalStorageKey(report: UpdatePreflightReport): string {
   return `${DISMISSED_NOTICE_KEY_PREFIX}${dismissalFingerprint(report)}`;
 }
 
+type NoticePresentation = "shown" | "dismissed" | "suppressed";
+
+function dismissalKey(report: UpdatePreflightReport): string {
+  return report.updateAvailable && report.targetVersion !== undefined
+    ? DISMISSED_NOTICE_KEY_PREFIX + report.currentVersion + "|" + report.targetVersion
+    : dismissalStorageKey(report);
+}
+
+function noticeFingerprint(
+  report: UpdatePreflightReport,
+  presentation: NoticePresentation,
+): string {
+  return [presentation, dismissalFingerprint(report)].join("|");
+}
+
+function noticePresentation(
+  report: UpdatePreflightReport,
+  dismissed: string | undefined,
+): "shown" | "suppressed" | "dismissed" {
+  if (!hasStartupUpdateSignal(report)) return "suppressed";
+  return dismissed === dismissalKey(report) || isDismissed(report) ? "dismissed" : "shown";
+}
+
 function isDismissed(report: UpdatePreflightReport): boolean {
   try {
-    return window.localStorage.getItem(dismissalStorageKey(report)) === "1";
+    return (
+      window.localStorage.getItem(dismissalKey(report)) === "1" ||
+      window.localStorage.getItem(dismissalStorageKey(report)) === "1"
+    );
   } catch {
     return false;
   }
@@ -123,7 +145,7 @@ function isDismissed(report: UpdatePreflightReport): boolean {
 
 function persistDismissal(report: UpdatePreflightReport): void {
   try {
-    window.localStorage.setItem(dismissalStorageKey(report), "1");
+    window.localStorage.setItem(dismissalKey(report), "1");
   } catch {
     // Dismissal persistence is a convenience only; keep the update path usable if storage is blocked.
   }
@@ -131,7 +153,7 @@ function persistDismissal(report: UpdatePreflightReport): void {
 
 function reportNoticePresentation(
   report: UpdatePreflightReport,
-  presentation: "shown" | "dismissed" | "suppressed",
+  presentation: NoticePresentation,
 ): void {
   reportClientDiagnostic("Keiko startup update notice classified.", {
     correlationId: newClientCorrelationId(),
@@ -144,48 +166,71 @@ function reportNoticePresentation(
   });
 }
 
+function watchReports(
+  fetchReport: () => Promise<UpdatePreflightReport>,
+  present: (report: UpdatePreflightReport) => void,
+): () => void {
+  let cancelled = false;
+  let reading = false;
+  const refresh = async (): Promise<void> => {
+    if (cancelled || reading) return;
+    reading = true;
+    try {
+      const next = await fetchReport();
+      if (cancelled) return;
+      present(next);
+    } catch {
+      if (!cancelled) reportClientDiagnostic("update-startup-notice: preflight-fetch-failed");
+    } finally {
+      reading = false;
+    }
+  };
+  const resume = (): void => {
+    if (!document.hidden) void refresh();
+  };
+  void refresh();
+  const timer = window.setInterval(() => void refresh(), REPORT_INTERVAL_MS);
+  window.addEventListener("focus", resume);
+  document.addEventListener("visibilitychange", resume);
+  return (): void => {
+    cancelled = true;
+    window.clearInterval(timer);
+    window.removeEventListener("focus", resume);
+    document.removeEventListener("visibilitychange", resume);
+  };
+}
+
 function useNoticeState(
   ready: boolean,
   fetchReport: () => Promise<UpdatePreflightReport>,
-): { readonly state: NoticeState; readonly dismiss: (report: UpdatePreflightReport) => void } {
-  const [state, setState] = useState<NoticeState>({ status: "idle" });
+): {
+  readonly report: UpdatePreflightReport | undefined;
+  readonly dismiss: (report: UpdatePreflightReport) => void;
+} {
+  const [report, setReport] = useState<UpdatePreflightReport>();
+  const dismissed = useRef<string | undefined>(undefined);
+  const previous = useRef<string | undefined>(undefined);
 
   useEffect(() => {
-    if (!ready || state.status !== "idle") return;
-    let cancelled = false;
-    fetchReport()
-      .then((report) => {
-        if (cancelled) return;
-        if (!hasStartupUpdateSignal(report)) {
-          reportNoticePresentation(report, "suppressed");
-          return;
-        }
-        if (isDismissed(report)) {
-          reportNoticePresentation(report, "dismissed");
-          setState({ status: "dismissed" });
-          return;
-        }
-        reportNoticePresentation(report, "shown");
-        setState({ status: "ready", report });
-      })
-      .catch(() => {
-        if (cancelled) return;
-        // Startup can race a BFF restart. Keep the notice non-blocking, but retain a bounded,
-        // body-free diagnostic so the failure is observable without exposing transport details.
-        reportClientDiagnostic("update-startup-notice: preflight-fetch-failed");
-        setState({ status: "failed" });
-      });
-    return (): void => {
-      cancelled = true;
-    };
-  }, [fetchReport, ready, state.status]);
+    if (!ready) return;
+    return watchReports(fetchReport, (next) => {
+      const presentation = noticePresentation(next, dismissed.current);
+      const fingerprint = noticeFingerprint(next, presentation);
+      if (previous.current === fingerprint) return;
+      previous.current = fingerprint;
+      reportNoticePresentation(next, presentation);
+      setReport(presentation === "shown" ? next : undefined);
+    });
+  }, [fetchReport, ready]);
 
   return {
-    state,
-    dismiss: (report): void => {
-      reportNoticePresentation(report, "dismissed");
-      persistDismissal(report);
-      setState({ status: "dismissed" });
+    report,
+    dismiss: (current): void => {
+      reportNoticePresentation(current, "dismissed");
+      dismissed.current = dismissalKey(current);
+      previous.current = noticeFingerprint(current, "dismissed");
+      persistDismissal(current);
+      setReport(undefined);
     },
   };
 }
@@ -196,7 +241,7 @@ export function UpdateStartupNotice({
   openUpdates,
   fetchReport = fetchStartupUpdatePreflight,
 }: UpdateStartupNoticeProps): ReactNode {
-  const { state, dismiss } = useNoticeState(ready, fetchReport);
-  if (state.status !== "ready") return null;
-  return <NoticeContent report={state.report} dismiss={dismiss} openUpdates={openUpdates} />;
+  const { report, dismiss } = useNoticeState(ready, fetchReport);
+  if (report === undefined) return null;
+  return <NoticeContent report={report} dismiss={dismiss} openUpdates={openUpdates} />;
 }

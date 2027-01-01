@@ -135,6 +135,8 @@ export interface VerificationDeps {
   // leaves credential-named entries out. Asked for at each step, after the dependency bootstrap
   // installed into `workspace`.
   readonly stepWorkspace?: (() => WorkspaceInfo) | undefined;
+  /** Reads the private copy after preparation. Bootstrap and planning use the source port. */
+  readonly stepFs?: WorkspaceFs | undefined;
   // Makes `stepWorkspace` ready (#4842): awaited before each admitted step, so the first one makes
   // the copy, after the bootstrap, and a run without an admitted step never makes one. The approved
   // scripts are proved against the copy, so it is there first. It rejects when the run's signal ends
@@ -1371,15 +1373,24 @@ function selectWorkbenchHost(host: StepHost, error: unknown, abortReason?: Abort
 
 // Resolve the copy once after the dependency install. The folder checks, digest reads and
 // actual command must all use that same copy, including for targeted tests and Maven.
-function workbenchStepDeps(deps: VerificationDeps): VerificationDeps | undefined {
-  if (deps.windowsWorkbenchHost === undefined) return deps;
+function preparedStepDeps(deps: VerificationDeps): VerificationDeps | undefined {
   const copy = deps.stepWorkspace?.();
-  if (copy === undefined) return undefined;
-  const fs = deps.fs ?? nodeWorkspaceFs;
-  const source = fs.realPath(deps.workspace.root);
-  const target = fs.realPath(copy.root);
-  if (isWithinWorkspace(source, target) || isWithinWorkspace(target, source)) return undefined;
-  return { ...deps, workspace: copy, stepWorkspace: () => copy, requireApprovedScripts: true };
+  const host = deps.windowsWorkbenchHost !== undefined;
+  if (copy === undefined) return host ? undefined : deps;
+  const fs = deps.stepFs ?? deps.fs ?? nodeWorkspaceFs;
+  if (host) {
+    // Compare both real paths in the same namespace as the private command.
+    const source = fs.realPath(deps.workspace.root);
+    const target = fs.realPath(copy.root);
+    if (isWithinWorkspace(source, target) || isWithinWorkspace(target, source)) return undefined;
+  }
+  return {
+    ...deps,
+    fs,
+    workspace: copy,
+    stepWorkspace: () => copy,
+    ...(host ? { requireApprovedScripts: true } : {}),
+  };
 }
 
 function stepNetwork(step: VerificationStep, input: VerificationDeps): NetworkResolution {
@@ -1481,7 +1492,7 @@ async function executePreparedStep(
   deadline: number | undefined,
 ): Promise<VerificationResult> {
   const input = host.deps;
-  const deps = workbenchStepDeps(input);
+  const deps = preparedStepDeps(input);
   if (deps === undefined) return missingStepCopy(step, input);
   const bound = bindStep(step, deps);
   const refusal = scriptsRefusal(step, deps, bound);
@@ -1514,7 +1525,7 @@ function startedLauncher(
   recordUnreadable: () => void,
 ): ScriptLauncher | undefined {
   if (run.result === undefined) return undefined;
-  const { root } = deps.stepWorkspace?.() ?? deps.workspace;
+  const { root } = deps.workspace;
   const fs = deps.fs ?? nodeWorkspaceFs;
   return silentScriptLauncher(step, run.result, { root, fs, recordUnreadable });
 }

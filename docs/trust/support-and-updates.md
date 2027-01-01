@@ -68,9 +68,11 @@ cannot undo possible changes or exposure. Keep each database with its matching v
 
 ## How an update reaches you
 
-- **In the app.** Keiko checks for a newer release when it starts (see
-  [what leaves your machine](what-leaves-your-machine.md)) and shows what the release changes. A
-  person decides whether to install it. Nothing installs in the background
+- **In the app.** Keiko checks when you first open the interface and once a day while it stays
+  open. If your computer slept through a check, Keiko checks once when you return. If the check
+  fails, Keiko keeps the last result and waits at least an hour before trying again. You can
+  [check for updates](what-leaves-your-machine.md) at any time. Dismiss a notice to hide it for
+  that version. You decide whether to install the update. Nothing installs in the background
   ([ADR-0099](../adr/ADR-0099-governed-in-app-updates-and-release-impact-contract.md)).
 - **Managed installations.** IT can turn off installing from inside the app and roll out releases
   centrally ([administrator controls](administrator-controls.md)).

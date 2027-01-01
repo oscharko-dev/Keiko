@@ -341,6 +341,12 @@ describe("one page stream for every Chat turn", () => {
       await readAll(response);
     }
     await vi.waitFor(() => {
+      for (const turn of turns) {
+        const receipt = harness.sink.events.find(
+          (event) => event.op === "request" && event.correlationId === turn,
+        );
+        expect(receipt).toMatchObject({ status: 202, extra: { chatTurnCarried: true } });
+      }
       expect(held.signals).toHaveLength(5);
     });
     const health = await send(harness, agent, "/api/health", {});

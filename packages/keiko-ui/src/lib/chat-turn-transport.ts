@@ -26,6 +26,7 @@ import { admitDirectBrowserStreamAsync } from "./browser-stream-capacity";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { clientErrorEvidence } from "./client-error-evidence";
 import { bffFailure } from "./api";
+import { turnConnectionObserver } from "./chat-turn-connection";
 import { sessionRead } from "./inflight-reads";
 import { bffRequestErrorKind } from "./http";
 import { takeSseFrames } from "./workbench-stream-multiplexer";
@@ -37,8 +38,8 @@ import { takeSseFrames } from "./workbench-stream-multiplexer";
  */
 const LIVENESS_CHECK_MS = 15_000;
 const SILENT_CHECKS_MAX = 4;
-/** A turn without a waiting notice goes directly when the page's connection is not ready by then. */
-const UNANNOUNCED_WAIT_MS = 5_000;
+/** A buffered turn goes directly when the page's connection is not ready by then. */
+const BUFFERED_CONNECTION_WAIT_MS = 5_000;
 /** A reader that got its terminal event leaves the server this long to end the turn itself. */
 const SETTLE_MS = 1_000;
 /** Pauses before the server is asked again to end a turn nobody reads. */
@@ -500,15 +501,19 @@ function pageLane(
 
 /** Sends one buffered turn over the page's connection, or directly when none is ready soon. */
 export async function sendChatTurn(url: string, init: RequestInit): Promise<Response> {
+  const publish = turnConnectionObserver(init.signal);
   const { page, release } = holdPage();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const impatient = new Promise<false>((resolve) => {
     timer = setTimeout(() => {
       resolve(false);
-    }, UNANNOUNCED_WAIT_MS);
+    }, BUFFERED_CONNECTION_WAIT_MS);
   });
   try {
-    const ready = await untilAborted(Promise.race([page.ready, impatient]), init.signal);
+    publish?.(true);
+    const ready = await untilAborted(Promise.race([page.ready, impatient]), init.signal).finally(
+      () => publish?.(false),
+    );
     if (ready === undefined) throw abortReason(init.signal);
     const carried = ready === true ? await carry(page, url, init) : undefined;
     if (carried !== undefined) return carried;

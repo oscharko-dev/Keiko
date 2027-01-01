@@ -243,7 +243,11 @@ import {
   type VoiceAuraState,
   type VoiceAuraStateSnapshot,
 } from "./hooks/voice-dialog-state";
-import { VoiceDialogInterruptButton, VoiceDialogModeSwitch } from "./VoiceDialogMode";
+import {
+  VoiceDialogAnnouncement,
+  VoiceDialogInterruptButton,
+  VoiceDialogModeSwitch,
+} from "./VoiceDialogMode";
 import styles from "./ChatWindow.module.css";
 import type {
   OpenEditorFileRequest,
@@ -891,16 +895,21 @@ function MessageCopyButton({
 
 function MessageRegenerateButton({
   messageId,
+  usesImages,
   regenerating,
   onRegenerate,
   onCancel,
 }: {
   readonly messageId: string;
+  readonly usesImages: boolean;
   readonly regenerating: boolean;
   readonly onRegenerate: (assistantMessageId: string) => Promise<void>;
   readonly onCancel: () => void;
 }): ReactNode {
   const t = useTranslate();
+  const optionalT = useOptionalWidgetTranslate();
+  const noteId = useId();
+  const note = usesImages && !regenerating;
   const [status, setStatus] = useState("");
   const handleClick = useCallback(() => {
     if (regenerating) {
@@ -918,6 +927,7 @@ function MessageRegenerateButton({
           type="button"
           // A normal action, never the red stop style: red is for failures (messages.html).
           className="chat-msg-collapse"
+          aria-describedby={note ? noteId : undefined}
           aria-label={regenerating ? t("chat.regenerate.cancel") : t("chat.regenerate.action")}
           aria-busy={regenerating ? "true" : undefined}
           onClick={handleClick}
@@ -925,6 +935,7 @@ function MessageRegenerateButton({
           {regenerating ? t("chat.regenerate.cancelShort") : t("chat.regenerate.short")}
         </button>
       </div>
+      {note ? <p id={noteId}>{optionalT("chat.regenerate.imageNote")}</p> : null}
       <output className="sr-only">{status}</output>
     </>
   );
@@ -1127,6 +1138,7 @@ function ChatBubbleFooterActions({
   isUser,
   message,
   showRegenerate,
+  usesImages,
   regenerating,
   onRegenerate,
   onCancelRegenerate,
@@ -1143,6 +1155,7 @@ function ChatBubbleFooterActions({
   readonly claimNoticeText: string | undefined;
   readonly handoffSource: ChatHandoffMessageSource | undefined;
   readonly showRegenerate: boolean;
+  readonly usesImages: boolean;
   readonly regenerating: boolean;
   readonly onRegenerate: ((assistantMessageId: string) => Promise<void>) | undefined;
   readonly onCancelRegenerate: (() => void) | undefined;
@@ -1158,6 +1171,7 @@ function ChatBubbleFooterActions({
       {showRegenerate && onRegenerate !== undefined && onCancelRegenerate !== undefined ? (
         <MessageRegenerateButton
           messageId={message.id}
+          usesImages={usesImages}
           regenerating={regenerating}
           onRegenerate={onRegenerate}
           onCancel={onCancelRegenerate}
@@ -1259,6 +1273,50 @@ function currentGitHubPodId(chat: Chat | undefined, chatId: string): string | un
   return chat?.id === chatId ? chat.githubPodBinding?.podId : undefined;
 }
 
+function cancelledQuestionAction(
+  message: ChatMessage | null,
+  latest: boolean,
+  editor: RefObject<ComposerInputHandle | null>,
+): ReactNode {
+  if (!latest || message?.turnState !== "cancelled") return null;
+  return <RetryCancelledQuestion message={message} editor={editor} />;
+}
+
+function RetryCancelledQuestion({
+  message,
+  editor,
+}: {
+  readonly message: ChatMessage;
+  readonly editor: RefObject<ComposerInputHandle | null>;
+}): ReactNode {
+  const session = useChatSessionComposer();
+  const t = useOptionalWidgetTranslate();
+  if (
+    session.activeChat?.id !== message.chatId ||
+    session.loading ||
+    session.sending ||
+    session.draft !== "" ||
+    (session.draftPersistence !== undefined && session.draftPersistence.phase !== "saved") ||
+    session.pendingAttachments.length > 0 ||
+    message.content.trim() === ""
+  )
+    return null;
+  return (
+    <button
+      type="button"
+      className="chat-msg-collapse"
+      onClick={() => {
+        // The editor publishes its text a frame later. A just-typed draft already belongs to the person.
+        if (editor.current?.currentMarkdown !== "") return;
+        session.setDraft(message.content);
+        editor.current.focus();
+      }}
+    >
+      {t("chat.turn.retryInComposer")}
+    </button>
+  );
+}
+
 function ChatTurnStatus({
   state,
   role,
@@ -1311,6 +1369,7 @@ function ChatBubbleImpl({
   onRegenerate,
   onCancelRegenerate,
   showRegenerate = false,
+  usesImages,
   regenerating = false,
   repositoryRoots,
   openRepositoryReference,
@@ -1342,6 +1401,7 @@ function ChatBubbleImpl({
   readonly onRegenerate?: (assistantMessageId: string) => Promise<void>;
   readonly onCancelRegenerate?: () => void;
   readonly showRegenerate?: boolean;
+  readonly usesImages?: boolean;
   readonly regenerating?: boolean;
   readonly repositoryRoots: readonly RepositoryReferenceRoot[];
   readonly openRepositoryReference: OpenRepositoryReference | undefined;
@@ -1485,6 +1545,7 @@ function ChatBubbleImpl({
               turnUserMessageId,
             )}
             showRegenerate={showRegenerate && canRegeneratePlainAnswer(message, activeChat)}
+            usesImages={usesImages === true}
             regenerating={regenerating}
             onRegenerate={onRegenerate}
             onCancelRegenerate={onCancelRegenerate}
@@ -1566,9 +1627,14 @@ interface ConversationThreadProps {
   readonly onRegenerate: (assistantMessageId: string) => Promise<void>;
   readonly onCancelRegenerate: () => void;
   readonly showRegenerateControls: boolean;
+  readonly retryEditor: RefObject<ComposerInputHandle | null>;
   readonly registerQuestionAnchor?: (messageId: string, node: HTMLDivElement | null) => void;
   readonly focusedMessageId: string | null;
   readonly loadEarlierMessages: LoadEarlierMessages | undefined;
+}
+
+function chatQuestionHasImages(question: ChatMessage | null): boolean {
+  return question?.attachments?.some((file) => file.kind === "image") === true;
 }
 
 function ConversationThreadImpl({
@@ -1587,6 +1653,7 @@ function ConversationThreadImpl({
   onRegenerate,
   onCancelRegenerate,
   showRegenerateControls,
+  retryEditor,
   registerQuestionAnchor,
   focusedMessageId,
   loadEarlierMessages,
@@ -1654,6 +1721,7 @@ function ConversationThreadImpl({
                   layout="turn"
                 />
               ) : null}
+              {cancelledQuestionAction(userMessage, isLastTurn, retryEditor)}
             </div>
             <div className="chat-turn-cell chat-turn-answer">
               {turn.responses.map((response, index) => (
@@ -1674,6 +1742,7 @@ function ConversationThreadImpl({
                   onRegenerate={onRegenerate}
                   onCancelRegenerate={onCancelRegenerate}
                   showRegenerate={showRegenerateControls && latestAssistantId === response.id}
+                  usesImages={chatQuestionHasImages(userMessage)}
                   regenerating={regeneratingMessageId === response.id}
                   streaming={
                     liveAssistant === undefined &&
@@ -2532,9 +2601,7 @@ interface VoiceDialogComposerControlsProps {
   readonly onToggleVoiceDialog: () => void;
   readonly voiceDialogButtonRef: Ref<HTMLButtonElement>;
   // Issue #2894 (KEIKO-0217) — the barge-in affordance. `onInterrupt` is defined only once a
-  // dialogue session is actually connected (mirrors VoiceDialogControls's own presence gate:
-  // the button mounts when the caller has something to interrupt); `canInterrupt` then governs
-  // whether the mounted button is actionable, exactly as VoiceDialogInterruptButton expects.
+  // dialogue session is connected. The button then stays focusable between answers.
   readonly canInterrupt: boolean;
   readonly onInterrupt: (() => void) | undefined;
   readonly compact: boolean | undefined;
@@ -3834,11 +3901,7 @@ function ComposerVoiceOverlay({
 }): ReactNode {
   return (
     <>
-      {voiceAuraActive ? (
-        <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {announcedVoiceHeadline}
-        </span>
-      ) : null}
+      {voiceAuraActive ? <VoiceDialogAnnouncement headline={announcedVoiceHeadline} /> : null}
       {voiceDialogAvailable ? (
         <div
           ref={voiceLayerRef}
@@ -4607,8 +4670,9 @@ function ComposerCoreImpl({
                 session={session}
                 selectedModelCapability={selectedModelCapability}
               />
-              {/* Inline rejection notice above the draft; it is announced politely (AC #2) */}
-              <AttachRejectionAlert reason={undefined} {...intake.refusal} />
+              {intake.refusals.map((refusal) => (
+                <AttachRejectionAlert key={`${refusal.reason}:${refusal.mimeType}`} {...refusal} />
+              ))}
               {/* Issue #152 / AC#1 + AC#4 — lifecycle status announcement next to the textarea so
                 SR users hear the state without losing composer focus. Issue #495 — dictation
                 inline dictation error. */}
@@ -6425,6 +6489,7 @@ function ChatWindowLog({
   cancelGrounded,
   regenerateMessage,
   cancelSend,
+  retryEditor,
   registerQuestionAnchor,
   lastSentDocuments,
 }: {
@@ -6453,6 +6518,7 @@ function ChatWindowLog({
   readonly cancelGrounded: () => void;
   readonly regenerateMessage: (assistantMessageId: string) => Promise<void>;
   readonly cancelSend: () => void;
+  readonly retryEditor: RefObject<ComposerInputHandle | null>;
   readonly registerQuestionAnchor: (messageId: string, node: HTMLDivElement | null) => void;
   readonly lastSentDocuments: readonly SentDocumentDisclosure[];
 }): ReactNode {
@@ -6501,6 +6567,7 @@ function ChatWindowLog({
                 onRegenerate={regenerateMessage}
                 onCancelRegenerate={cancelSend}
                 showRegenerateControls={!effectiveMinimal}
+                retryEditor={retryEditor}
                 registerQuestionAnchor={registerQuestionAnchor}
                 focusedMessageId={focusedQuestionId}
                 loadEarlierMessages={loadEarlierMessages}
@@ -7076,6 +7143,7 @@ export function ChatWindow({
               cancelGrounded={cancelGrounded}
               regenerateMessage={regenerateMessage}
               cancelSend={cancelSend}
+              retryEditor={composerInputRef}
               registerQuestionAnchor={registerQuestionAnchor}
               lastSentDocuments={lastSentDocuments}
             />

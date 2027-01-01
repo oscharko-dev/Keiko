@@ -11,19 +11,21 @@ import {
   type DamagedDataStore,
 } from "@/lib/damaged-data-api";
 import { formatDate } from "@/lib/format";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, useTranslate } from "@/lib/i18n";
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
 import { CopyButton } from "./copy/CopyButton";
+import { useEditorShellActions } from "./EditorShellActionsContext";
 import { FileTypeIcon } from "./files/FileTypeIcon";
 import { HEALTH_POLL_INTERVAL_MS } from "./hooks/useBackendHealth";
 import { useWindowStageEvidence } from "./hooks/useWindowStageEvidence";
 import { Icons } from "./Icons";
 import { SupportReportButton } from "./SupportReportButton";
+import { Button } from "./widgets/shared/Button";
 import { InlineMessage } from "./widgets/shared/InlineMessage";
 
 const ErrorIcon = Icons.error;
 
-const TITLES: Readonly<Record<DamagedDataStore, WidgetMessageKey>> = {
+const TITLES: Readonly<Record<Exclude<DamagedDataStore, "editor">, WidgetMessageKey>> = {
   chats: "damagedData.title.chats",
   knowledge: "damagedData.title.knowledge",
   memory: "damagedData.title.memory",
@@ -76,18 +78,27 @@ function useDamagedData(): {
   return { files: files.filter(({ path }) => !closed.has(path)), close };
 }
 
-function DamagedDataMessage({
-  files,
-  latest,
-  onClose,
-}: {
+function useDamageTitle(store: DamagedDataStore): string {
+  const t = useOptionalWidgetTranslate();
+  const translate = useTranslate();
+  return store === "editor"
+    ? `${translate("window.type.editor.title")} · ${translate("settings.title")}`
+    : t(TITLES[store]);
+}
+
+interface DamagedDataMessageProps {
   readonly files: readonly DamagedDataFile[];
   readonly latest: DamagedDataFile;
   readonly onClose: () => void;
-}): ReactNode {
+}
+
+function DamagedDataMessage({ files, latest, onClose }: DamagedDataMessageProps): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const translate = useTranslate();
+  const editor = useEditorShellActions();
   const locale = useLocale();
   useWindowStageEvidence("damaged data notice");
+  const title = useDamageTitle(latest.store);
   const paths = files.map(({ path }) => path);
   return (
     <InlineMessage
@@ -95,7 +106,7 @@ function DamagedDataMessage({
       tone="danger"
       announce
       icon={<ErrorIcon size={18} />}
-      title={t(TITLES[latest.store])}
+      title={title}
       body={
         <>
           {t("damagedData.happened", { date: formatDate(latest.at, locale) })}{" "}
@@ -106,12 +117,17 @@ function DamagedDataMessage({
               <code>{path}</code>{" "}
             </span>
           ))}
-          {t("damagedData.next")}
+          {latest.store === "editor" ? null : t("damagedData.next")}
         </>
       }
       close={{ label: t("damagedData.close"), onClose }}
       actions={
         <>
+          {latest.store === "editor" && editor !== null && (
+            <Button size="sm" onClick={editor.openEditorSettings}>
+              {translate("command.openEditorSettings")}
+            </Button>
+          )}
           <SupportReportButton compact errorKey={`damaged-${latest.store}`} />
           <CopyButton what="location" text={paths.join("\n")} />
         </>

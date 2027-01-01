@@ -529,8 +529,8 @@ function ProtectionAndReadiness({
  * outside the region, so a screen reader announced "Running" for the whole outage. The other
  * phases change with every tool call and would make the region chatter.
  */
-// The live run status sentence, which is also the line's visible text. While the model still needs
-// setting up it leaves that to the setup hint (#4848).
+// Keep the idle sentence in the live region when a run ends. Setup hints and any
+// additional readiness problems still have their own visible text.
 function RunStatusSummary({
   state,
   researchGrant,
@@ -546,6 +546,16 @@ function RunStatusSummary({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const setupStep = useWorkbenchModelSetupStep();
+  const sentence = runStatusAnnouncement(
+    state,
+    t,
+    researchGrant,
+    phase,
+    awaits,
+    setupStep,
+    missedStepCount,
+  );
+  const idle = t("codingWorkbench.announcement.noActiveRun");
   return (
     <span
       className={styles.cmpRunStatusSummary}
@@ -554,7 +564,14 @@ function RunStatusSummary({
       aria-live="polite"
       aria-atomic="true"
     >
-      {runStatusAnnouncement(state, t, researchGrant, phase, awaits, setupStep, missedStepCount)}
+      {sentence.startsWith(idle) ? (
+        <>
+          <span className="sr-only">{idle}</span>
+          {sentence.slice(idle.length)}
+        </>
+      ) : (
+        sentence
+      )}
     </span>
   );
 }

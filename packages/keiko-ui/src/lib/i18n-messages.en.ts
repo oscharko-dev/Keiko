@@ -589,7 +589,7 @@ export const EN_MESSAGES = {
   "permControl.fullAccess": "Full access",
   "permControl.noteKeiko":
     "No rights by default. You approve while manual; Keiko governs per policy when autonomous.",
-  "permControl.noteLegacyFull": "Legacy: agent acts without prompts.",
+  "permControl.noteLegacyFull": "Legacy: Keiko acts without prompts.",
   "permControl.noteLegacyAsk": "Legacy: you approve each privileged action.",
 } as const;
 

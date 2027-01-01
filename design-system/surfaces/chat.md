@@ -8,6 +8,20 @@ Streaming and tool examples lack a unified draft, history selection, interrupted
 - Choice and workflow handoff
 - History and bulk selection
 
+## Regenerating a question with pictures
+
+Show a quiet, visible description of the original pictures beside Regenerate when a question
+carried images. Bind the same description to the action for screen readers. A new answer
+needs the originals. If they have expired, the person can attach them to a new question.
+
+## Waiting and retrying
+
+Use the composer's polite status while Chat connects. After a cancelled question, offer
+“Retry in composer” beside its text when the draft is empty. Restore just the question for
+review. The person chooses the files and sends it. Keep an existing draft and its attachments safe.
+
+- `RetryCancelledQuestion` (in `ChatWindow.tsx`)
+
 ## Follow-up searches
 
 The processing pipeline numbers document searches within each turn, including the accessible

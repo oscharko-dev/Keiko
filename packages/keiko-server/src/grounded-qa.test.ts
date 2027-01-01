@@ -5398,7 +5398,10 @@ describe("handleGroundedAsk", () => {
     expect(prompt).not.toContain(secret);
   });
 
-  it("rejects non-chat model ids for single-connector grounded asks", async () => {
+  it.each([
+    ["text-embedding-3-small", "BAD_REQUEST"],
+    ["removed-chat", "NO_MODEL"],
+  ])("rejects %s before a grounded answer with %s", async (modelId, code) => {
     const project = store.createProject(tmp, "demo");
     const chat = store.createChat(project.path, "Knowledge chat", CHAT_MODEL);
     const uiDbPath = join(tmp, "keiko-ui.db");
@@ -5420,7 +5423,7 @@ describe("handleGroundedAsk", () => {
         JSON.stringify({
           chatId: chat.id,
           content: "What is alpha?",
-          modelId: "text-embedding-3-small",
+          modelId,
         }),
       ),
       deps(
@@ -5436,7 +5439,7 @@ describe("handleGroundedAsk", () => {
     );
     expect(result.status).toBe(400);
     const body = result.body as { error: { code: string; message: string } };
-    expect(body.error.code).toBe("BAD_REQUEST");
+    expect(body.error.code).toBe(code);
     expect(body.error.message).toBe("modelId must be a configured chat model id.");
     expect(requests).toEqual([]);
     expect(store.listMessages(chat.id)).toEqual([]);

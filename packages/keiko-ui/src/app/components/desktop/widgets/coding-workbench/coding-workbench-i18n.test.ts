@@ -535,10 +535,10 @@ describe("Coding Workbench translations", () => {
     );
     const tools = "codingWorkbench.info.toolProfile.mapped";
     expect(translateCodingWorkbench("en", tools)).toContain(
-      "The agent can edit files when the selected mode allows it.",
+      "Keiko can edit files when the selected mode allows it.",
     );
     expect(translateCodingWorkbench("de", tools)).toContain(
-      "Der Agent kann Dateien ändern, wenn der gewählte Modus es erlaubt.",
+      "Keiko kann Dateien ändern, wenn der gewählte Modus es erlaubt.",
     );
     const guard = "codingWorkbench.protection.macos.body";
     expect(translateCodingWorkbench("en", guard)).toContain("You don’t need to do anything.");

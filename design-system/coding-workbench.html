@@ -301,11 +301,15 @@
           </p>
         </div>
         <p>
-          When a successful run has check results, the live status line names the latest result of
-          each check in that run. <b>Run finished. Tests: Not run</b> tells the person that the task
-          ended while a test request was blocked. A check interrupted before a verdict reads
-          <b>Incomplete</b>. Without current results from the server, the status reads
-          <b>Run finished</b>. Starting the next run clears the previous results.
+          The expanded result for missing dependencies explains why a check on macOS outside Docker
+          or Podman may skip a project. Keiko keeps user-installed node_modules even from another
+          platform. Without them it skips Yarn or pnpm projects and projects that need install
+          scripts or binding.gyp. When a successful run has check results, the live status line
+          names the latest result of each check in that run.
+          <b>Run finished. Tests: Not run</b> tells the person that the task ended while a test
+          request was blocked. A check interrupted before a verdict reads <b>Incomplete</b>. Without
+          current results from the server, the status reads <b>Run finished</b>. Starting the next
+          run clears the previous results.
         </p>
         <p>
           When Windows refuses to start the runtime, show the reason in the failed run.
@@ -1010,11 +1014,11 @@ Review the parser tests.</textarea>
             href="patterns.html#setup-hints"
             >Patterns · Setup hints</a
           >): "Activate a model to get started" with the in-place activation or Settings &gt;
-          Models, and "Choose a repository" when none is bound. The status line then reads "No
-          active coding run." with no "unavailable", the model chip reads "Choose a model" or
-          "Activate a model", and a disabled Start names the same step. A check that ran and failed
-          keeps the red alert. When a stored model record is refused for its permissions, the hint
-          of the activation step says so ("Saved model settings not used") and keeps its actions.
+          Models, and "Choose a repository" when none is bound. Only screen readers hear "No active
+          coding run." The model chip reads "Choose a model" or "Activate a model", and a disabled
+          Start names the same step. A check that ran and failed keeps the red alert. When a stored
+          model record is refused for its permissions, the hint of the activation step says so
+          ("Saved model settings not used") and keeps its actions.
         </p>
       </section>
 
@@ -1052,18 +1056,19 @@ Review the parser tests.</textarea>
         <div class="sec-head">
           <h2>Coding Workbench connector selection</h2>
           <p>
-            The Connectors menu enables server switches once the runtime reports its selection
-            policy. Until then every server reads “Checking…”, because no switch position is a
-            selection yet. If the runtime turns out to be unavailable or its state cannot be read,
-            the menu shows the readiness line for it in place of the switches. Below the switches
-            the menu says “The task uses only the servers switched on here.” When the runtime
-            requires explicit selection, every switch starts off. Switching all servers on keeps
-            those exact names for Start. A server added later stays off until the person selects it.
-            A runtime without configured MCP support offers no server switches. The menu says “This
-            runtime cannot use configured MCP servers.” Each server switch follows its Settings
-            eligibility for this runtime. Ineligible servers show the Settings change needed. A
-            server already picked stays visible and can be removed. New picks wait for the current
-            Settings read. A failed read offers Load again.
+            Connector names, availability messages and their recovery actions follow the reading
+            size and wrap inside the menu. The Connectors menu enables server switches once the
+            runtime reports its selection policy. Until then every server reads “Checking…”, because
+            no switch position is a selection yet. If the runtime turns out to be unavailable or its
+            state cannot be read, the menu shows the readiness line for it in place of the switches.
+            Below the switches the menu says “The task uses only the servers switched on here.” When
+            the runtime requires explicit selection, every switch starts off. Switching all servers
+            on keeps those exact names for Start. A server added later stays off until the person
+            selects it. A runtime without configured MCP support offers no server switches. The menu
+            says “This runtime cannot use configured MCP servers.” Each server switch follows its
+            Settings eligibility for this runtime. Ineligible servers show the Settings change
+            needed. A server already picked stays visible and can be removed. New picks wait for the
+            current Settings read. A failed read offers Load again.
           </p>
           <p>
             The native Workbench on macOS and Windows shows the Knowledge Pod, Jira and GitHub

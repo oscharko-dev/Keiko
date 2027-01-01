@@ -160,6 +160,7 @@ export function run(command, args, cwd, options = {}) {
     cwd,
     stdio: "inherit",
     shell: shouldShellNpmCommand(command, platform),
+    windowsHide: true,
     env: { ...process.env, npm_config_audit: "false", npm_config_fund: "false" },
   });
   if (result.error !== undefined) {
@@ -591,7 +592,7 @@ async function resolveDevPorts() {
   return { bffPort, nextPort };
 }
 
-function spawnDevelopmentRunner(bffPort, nextPort, pairingSecret) {
+export function spawnDevelopmentRunner(bffPort, nextPort, pairingSecret, spawnImpl = spawn) {
   mkdirSync(stateDir, { recursive: true });
   // Bounded log growth: append mode grew dev-ui.log without limit across daily
   // dev sessions (webpack/next/tsc-watch output is verbose). Keep exactly one
@@ -605,7 +606,8 @@ function spawnDevelopmentRunner(bffPort, nextPort, pairingSecret) {
   const inherited = { ...process.env };
   Reflect.deleteProperty(inherited, APP_SESSION_SECRET_ENV);
   // ADR-0141 D2: the secret goes to the runner on standard input, never in its exec environment.
-  const child = spawn(process.execPath, [runnerScript], {
+  const child = spawnImpl(process.execPath, [runnerScript], {
+    windowsHide: true,
     cwd: repoRoot,
     detached: true,
     stdio: ["pipe", logFd, logFd],

@@ -200,7 +200,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.checkHelp.scripts-refused":
     "Meist verhindert das eine Regel deiner Organisation. Führe die Prüfung dort aus, wo Skriptdateien erlaubt sind, zum Beispiel in deiner Build-Pipeline.",
   "codingWorkbench.turnSummary.checkHelp.dependencies-unavailable":
-    "Prüfe die Paketquelle in den Einstellungen. Dann prüfe erneut.",
+    "Prüfe die Paketquelle in den Einstellungen. Unter macOS außerhalb von Docker oder Podman lässt Keiko deine vorhandenen node_modules unverändert, auch von anderen Plattformen. Bei einer Neuinstallation überspringt Keiko Prüfungen, wenn das Projekt Installationsskripte oder binding.gyp braucht oder Yarn oder pnpm verwendet.",
   "codingWorkbench.turnSummary.missed.commit": "Nicht committet",
   "codingWorkbench.turnSummary.missed.push": "Nicht gepusht",
   "codingWorkbench.turnSummary.missed.pullRequest": "Pull Request nicht geöffnet",
@@ -636,9 +636,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.toolProfile": "Tool-Profil",
   "codingWorkbench.info.toolProfile.native": "Native OpenCode-Tools",
   "codingWorkbench.info.toolProfile.mappedPlan":
-    "In Planen liest der Agent das Projekt. In Bauen kann er im gewählten Modus Dateien ändern und Projektprüfungen anfordern. Prüfungen können mit den Datei- und Netzwerkrechten deines Kontos laufen.",
+    "In Planen liest Keiko das Projekt. In Bauen kann Keiko im gewählten Modus Dateien ändern und Projektprüfungen anfordern. Prüfungen können mit den Datei- und Netzwerkrechten deines Kontos laufen.",
   "codingWorkbench.info.toolProfile.mapped":
-    "Der Agent kann Dateien ändern, wenn der gewählte Modus es erlaubt. Welche Projektprüfungen möglich sind, hängt von der Ausführungsumgebung ab. Planen ist nicht verfügbar.",
+    "Keiko kann Dateien ändern, wenn der gewählte Modus es erlaubt. Welche Projektprüfungen möglich sind, hängt von der Ausführungsumgebung ab. Planen ist nicht verfügbar.",
   "codingWorkbench.info.modelReadiness": "Modellbereitschaft",
   "codingWorkbench.info.modelReadiness.verified": "Geprüft",
   "codingWorkbench.info.modelReadiness.partial": "Teilweise geprüft",
@@ -1029,9 +1029,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.gitUnavailableHelp":
     "Der Git-Status dieses Ordners konnte nicht gelesen werden – möglicherweise ist er kein Git-Repository. Öffne Git, um das zu prüfen.",
   "codingWorkbench.repository.folderModeHint":
-    "Kein Git-Repository: Der Agent bearbeitet, führt aus und prüft hier, ohne Commits oder Pushes.",
+    "Kein Git-Repository: Keiko bearbeitet, führt aus und prüft hier, ohne Commits oder Pushes.",
   "codingWorkbench.repository.folderModeHintNoGit":
-    "Git ist nicht installiert: Der Agent bearbeitet, führt aus und prüft hier, ohne Commits oder Pushes.",
+    "Git ist nicht installiert: Keiko bearbeitet, führt aus und prüft hier, ohne Commits oder Pushes.",
   "codingWorkbench.repository.folderModeUnsupported":
     "Auf dieser Installation führt Keiko eine Coding-Aufgabe nur in einem neuen Worktree eines Git-Repositorys aus und kann daher nicht in diesem Ordner arbeiten. Wähle ein Git-Repository.",
   "codingWorkbench.repository.folderModeUnsupportedNoGit":
@@ -1048,7 +1048,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.setup.help":
     "Bereite einen gesteuerten Aufgabenarbeitsbereich für das ausgewählte Repository vor.",
   "codingWorkbench.setup.folderHelp":
-    "Öffne den ausgewählten Ordner für den Agenten. Ein Branch ist nicht nötig: Der Agent arbeitet direkt in diesem Ordner.",
+    "Öffne den ausgewählten Ordner für Keiko. Keiko arbeitet ohne Branch direkt in diesem Ordner.",
   "codingWorkbench.setup.folderBindFailed":
     "Der Ordner konnte nicht für den Workbench geöffnet werden. Prüfe, ob er noch verfügbar ist, und versuche es erneut.",
   "codingWorkbench.setup.repositoryNotConnected":
@@ -1809,7 +1809,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Was hier ausgeführt wird, hängt von der Einrichtung dieses Computers ab; Keiko entscheidet nach der Freigabe.",
   "codingWorkbench.approval.verification.unavailable":
     "Keiko konnte den Befehl nicht ermitteln, daher wird nur die Art der Prüfung gezeigt.",
-  "codingWorkbench.approval.native.title": "Was der Agent ausführen möchte",
+  "codingWorkbench.approval.native.title": "Was Keiko ausführen möchte",
   "codingWorkbench.approval.native.help": "Erlaubt genau diese Aktion einmal.",
   "codingWorkbench.approval.native.help.shell":
     "Führt diesen Befehl einmal im Aufgaben-Workspace aus.",
@@ -1841,7 +1841,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.noResources":
     "Weder Befehl noch Pfad noch Adresse wurde genannt.",
   "codingWorkbench.approval.native.nothingNamed":
-    "Die Genehmigung ist gesperrt, weil diese Anfrage weder Befehl noch Pfad noch Adresse nennt. Ablehnen lässt den Agenten weiterarbeiten.",
+    "Die Genehmigung ist gesperrt, weil diese Anfrage weder Befehl noch Pfad noch Adresse nennt. Ablehnen lässt Keiko weiterarbeiten.",
   "codingWorkbench.approval.native.loading": "Angeforderte Aktion wird geladen…",
   "codingWorkbench.approval.native.unavailable":
     "Die angeforderte Aktion ist nicht abrufbar. Ist dieser Browser nicht verbunden, wähle „Browser verbinden“, um sie vor der Entscheidung zu sehen.",
@@ -1861,7 +1861,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.edit.deleted": "wird gelöscht",
   "codingWorkbench.approval.native.edit.noLines": "Es ändert sich keine Zeile.",
   "codingWorkbench.approval.native.edit.notShown":
-    "Diese Änderung lässt sich nicht anzeigen und deshalb nicht genehmigen. Ablehnen lässt den Agenten weiterarbeiten.",
+    "Diese Änderung lässt sich nicht anzeigen und deshalb nicht genehmigen. Ablehnen lässt Keiko weiterarbeiten.",
   "codingWorkbench.approval.native.permission.shell": "Shell-Befehl",
   "codingWorkbench.approval.native.permission.edit": "Dateiänderung",
   "codingWorkbench.approval.native.permission.write": "Dateiänderung",
@@ -2126,7 +2126,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.invalid-intent":
     "Keiko hat die Aufgabe abgelehnt, bevor sie lief, zum Beispiel weil eine mit @ referenzierte Datei fehlt, außerhalb des Arbeitsbereichs liegt oder geschützt ist, weil eine angehängte Datei kein Bild oder PDF ist, das das gewählte Modell annimmt, oder weil der Slash-Befehl nicht verfügbar ist. Prüfe die referenzierten und angehängten Dateien und den Befehl und starte die Aufgabe dann erneut.",
   "codingWorkbench.event.failure.workspace-unqualified":
-    "Keiko lässt in diesem Ordner keinen Agenten arbeiten, weil er Keikos eigene Installation enthält, die der Agent sonst verändern könnte. Wähle einen Projektordner außerhalb der Keiko-Installation und starte die Aufgabe dann erneut.",
+    "Keiko sperrt diesen Ordner, um die eigene Installation vor Änderungen zu schützen. Wähle einen Projektordner außerhalb der Keiko-Installation und starte die Aufgabe dann erneut.",
   "codingWorkbench.event.failure.runtime-supervisor-grants-acl":
     "Keiko konnte den Coding-Lauf auf diesem Windows-Computer nicht starten, weil Windows Keiko nicht erlaubt hat, seinen eigenen Ordner zu nutzen. Verschiebe oder kopiere den Keiko-Ordner in einen Ordner, der dir gehört, zum Beispiel in deinen eigenen Benutzerordner, und starte die Aufgabe dann erneut. Geht das nicht, bitte deine Administration um Hilfe.",
   "codingWorkbench.event.failure.runtime-supervisor-grants-directory":
@@ -2244,9 +2244,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.editRefusal.DIRTY":
     "Die Datei enthält ungespeicherte Änderungen. Speichere sie, bevor du fortfährst.",
   "codingWorkbench.activity.editRefusal.VERSION_MISMATCH":
-    "Die Datei hat sich seit dem Lesen geändert. Bitte den Agenten, sie erneut zu lesen.",
+    "Die Datei hat sich seit dem Lesen geändert. Bitte Keiko, sie erneut zu lesen.",
   "codingWorkbench.activity.editRefusal.CONTENT_HASH_MISMATCH":
-    "Die Datei hat sich seit dem Lesen geändert. Bitte den Agenten, sie erneut zu lesen.",
+    "Die Datei hat sich seit dem Lesen geändert. Bitte Keiko, sie erneut zu lesen.",
   "codingWorkbench.activity.editRefusal.NO_ACTIVE_SESSION":
     "Für diesen Lauf ist keine Workbench verbunden. Öffne diese Aufgabe erneut und lass sie geöffnet.",
   "codingWorkbench.activity.editRefusal.NO_ACTIVE_BRIDGE":
@@ -2258,7 +2258,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.editRefusal.DECOMPOSE_PER_ROOT":
     "Die Änderung betrifft mehrere Ordner. Fordere für jeden Ordner eine eigene Änderung an.",
   "codingWorkbench.activity.editRefusal.PRECONDITION_REQUIRED":
-    "Die Dateiversion fehlt. Bitte den Agenten, die Datei zuerst zu lesen.",
+    "Die Dateiversion fehlt. Bitte Keiko, die Datei zuerst zu lesen.",
   "codingWorkbench.activity.editRefusal.POLICY_DENIED":
     "Keiko hat diese Änderung blockiert. Prüfe die Berechtigungen der Aufgabe.",
   "codingWorkbench.activity.editRefusal.APPROVAL_REQUIRED":
@@ -2413,7 +2413,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Argumente des Aufrufs waren nicht lesbar, das Werkzeug lief nicht.",
   "codingWorkbench.activity.failure.cancelled": "Dieser Schritt wurde abgebrochen.",
   "codingWorkbench.activity.failure.agentRetries":
-    "Der Agent sieht dieses Ergebnis und kann darauf aufbauen.",
+    "Keiko sieht dieses Ergebnis und kann darauf aufbauen.",
   "codingWorkbench.activity.refusalCause.approval-declined": "Du hast ihn abgelehnt.",
   "codingWorkbench.activity.refusalCause.approval-expired": "Niemand hat rechtzeitig entschieden.",
   "codingWorkbench.runStatus.failedCommands": "{count} Befehle fehlgeschlagen",
@@ -2446,7 +2446,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.commandRow.modelSawStart": "Modell erhielt nur den Anfang",
   "codingWorkbench.activity.prompt": "Auftrag",
   "codingWorkbench.activity.input": "Eingabe",
-  "codingWorkbench.activity.agentMessage": "Meldung an den Agenten",
+  "codingWorkbench.activity.agentMessage": "Meldung an Keiko",
   "codingWorkbench.activity.subagentReport": "Bericht",
   "codingWorkbench.activity.output": "Ausgabe",
   "codingWorkbench.activity.changeStat": "Zeilen hinzugefügt: {added}, entfernt: {removed}",
@@ -2640,6 +2640,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Keiko konnte das Issue, an das diese Aufgabe gebunden ist, nicht lesen ({code}). Prüfe, ob du noch im Issue-Tracker angemeldet bist und das Issue noch existiert, und starte dann erneut.",
   "codingWorkbench.alert.startRefusedDrift":
     "Das, was du freigegeben hast, passt nicht mehr zu Aufgabe, Ordner, Branch oder Limits, wie sie jetzt sind ({code}). Prüfe die Aufgabe und drücke erneut auf Start, damit sie neu freigegeben wird.",
+  "codingWorkbench.alert.startRefusedGitUnavailable":
+    "Git hat Keikos Prüfung dieses Repositorys nicht beantwortet, deshalb wurde keine Aufgabe gestartet ({code}). Prüfe, ob „git status“ in diesem Repository in einem Terminal auf diesem Computer funktioniert, und starte dann erneut. Wenn ja, erstelle einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.alert.startRefusedAuthorityExpired":
     "Deine Freigabe für diese Aufgabe ist abgelaufen ({code}). Drücke erneut auf Start, um sie neu freizugeben.",
   "codingWorkbench.alert.startRefusedAuthorityReplayed":
@@ -2686,7 +2688,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.diff.lineReference.toolRemoved":
     "{code} (entfernte Zeile {line}, aus der Änderung eines Tool-Aufrufs)",
   "codingWorkbench.jiraIssue.hint":
-    "Die Aufgabe nennt das Jira-Issue {key}. Mit dem Jira Pod „{pod}“ kann der Agent es lesen.",
+    "Die Aufgabe nennt das Jira-Issue {key}. Mit dem Jira Pod „{pod}“ kann Keiko es lesen.",
   "codingWorkbench.jiraIssue.use": "Diesen Jira Pod verwenden",
   "codingWorkbench.issue.cancel": "Abbrechen",
   "codingWorkbench.issue.accepted": "Issue {issue} · Basis {baseRef}",

@@ -273,7 +273,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     await user.type(screen.getByLabelText("Name", { exact: true }), "Lab Jira");
     await user.type(screen.getByLabelText("Address"), "https://jira.example.invalid");
     await user.type(screen.getByLabelText("Access token"), "synthetic-pat");
-    await user.click(screen.getByRole("button", { name: "Create Jira Pod" }));
+    await user.click(screen.getByRole("button", { name: "Connect" }));
     expect(await screen.findByTestId("acx-connector")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "More actions: Lab Jira" }));
     expect(screen.getAllByRole("menuitem", { name: "Verify connection" })).toHaveLength(1);

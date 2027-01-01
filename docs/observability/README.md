@@ -317,6 +317,12 @@ reported in `legacyDiscovery`; they can neither register nor authorize a product
 Producers move into the authoritative array operation by operation, without adding a second
 catalog or treating heuristic inference as contract truth.
 
+A file can begin with `// @activity-log-sites symbols` to identify legacy entries by enclosing
+top-level function, operation and occurrence within that function. This keeps the indexing
+orchestrator's entries stable across unrelated edits. Registrations, typed emissions, diagnostics,
+dynamic operations, invalid names and entries outside named functions keep their exact lines.
+The failure-surface inventory already tracks proof files independently of source line numbers.
+
 Each authoritative entry defines the exact flattened fields a producer may emit, including their
 primitive types, maximum lengths/counts, closed values and safe data classes. It also records the
 causal and lifecycle role, analyzer projection, supported failure classes, executable proof ids,

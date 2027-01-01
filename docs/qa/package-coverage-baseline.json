@@ -342,7 +342,7 @@
       }
     },
     "keiko-ui": {
-      "files": 1097,
+      "files": 1098,
       "uncoveredFiles": 4,
       "uncoveredLines": 2939,
       "totalLines": 58777,

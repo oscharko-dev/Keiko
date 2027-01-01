@@ -65,7 +65,11 @@ import { OPENCODE_PLAN_CARRIER_TOOLS } from "./opencodeProtocol.js";
 import { openCodePlanCarrierSignal } from "./opencodeSafeActivity.js";
 import { ConversationLedger } from "./opencodeV2HistoryConversation.js";
 import { OPTIONAL_COUNT_FIELD } from "../activity-log-field-shapes.js";
-import { keikoContinuationOrigin } from "./opencodeTurnOrigin.js";
+import {
+  isOpenCodePrompt,
+  keikoContinuationOrigin,
+  openCodePromptKind,
+} from "./opencodeTurnOrigin.js";
 import { noteRunQuestion } from "./codingRuntimeSnapshotStore.js";
 
 const HISTORY_TOOLS: ReadonlySet<string> = new Set(OPENCODE_MODEL_VISIBLE_TOOL_NAMES);
@@ -128,6 +132,7 @@ const HISTORY_PROJECTION_OPERATION = defineActivityLogOperation({
     // `required: false`: lines written before this field existed lack it.
     reasoningSignalCount: OPTIONAL_COUNT_FIELD,
     nativeRetrySignalCount: OPTIONAL_COUNT_FIELD,
+    automationPromptCount: OPTIONAL_COUNT_FIELD,
     // #3873 review (PR #3876): the runtime event stream's events that did not cost a history read of
     // their own, because a read already queued or a later control hint's read covered them
     // (`coalescedSyncHints`), since the previous line. Each one is a read saved; when a run's timeline
@@ -267,6 +272,7 @@ interface Candidate {
   /** Points to the producer's part already retained by the history, until an event needs its diff. */
   readonly toolPart?: Readonly<Record<string, unknown>>;
   readonly emptyText?: true;
+  readonly automationPrompt?: true;
   readonly nativeRetryState?: true;
   // An idle message that ended the session's execution but not the run's work (see `BackgroundChildren`).
   readonly heldIdle?: true;
@@ -288,6 +294,7 @@ interface PendingProjection {
   readonly shells: ReadonlyMap<number, NativeShellEvent>;
   readonly signals: ReadonlyMap<string, CodingSafeActivitySignal>;
   readonly emptyTextCount: number;
+  readonly automationPromptCount: number;
   readonly nativeRetrySignalCount: number;
   readonly heldIdleCount: number;
   readonly silentReleaseCount: number;
@@ -1192,6 +1199,10 @@ function nativeCompactionCandidates(
   }));
 }
 
+function missingPrompt(): OpenCodeV2HistoryError {
+  return new OpenCodeV2HistoryError("reason=opencode-v2-parent-message-missing");
+}
+
 function messageCandidates(
   message: Readonly<Record<string, unknown>>,
   parentMessageId: string | undefined,
@@ -1204,10 +1215,21 @@ function messageCandidates(
   const id = messageId(message);
   const occurredAt = eventTime(message);
   if (message.type === "assistant") {
-    if (parentMessageId === undefined) throw new Error("opencode-v2-parent-message-missing");
+    if (parentMessageId === undefined) throw missingPrompt();
     return assistantCandidates(message, parentMessageId, live, tools);
   }
-  if (message.type === "user" && typeof message.text === "string") {
+  if (openCodePromptKind(message) === "automation") {
+    // The scheduled intent already belongs to Coding History. Supply only the turn anchor:
+    // neither the automation's private prompt nor its metadata belongs on the live timeline.
+    const anchor = candidate(`${id}:message`, "observation", id, {
+      kind: "message",
+      role: "user",
+      messageId: id,
+      occurredAt,
+    });
+    return [{ ...anchor, automationPrompt: true }];
+  }
+  if (message.type === "user") {
     return [
       candidate(`${id}:message`, "observation", id, {
         kind: "message",
@@ -1415,7 +1437,7 @@ interface BackgroundChildren {
    * and no exit status, and the runtime appends a synthetic message naming the shell id when the
    * command ends (completed, failed or cancelled) and runs the session again. As `opencode run` does
    * (upstream parity scenario `packages/cli-rs/parity/scenarios/C.10/background.cli.ts`), the run
-   * waits only for commands its current prompt started: a user message clears the set, so a dev
+   * waits only for commands its current prompt started: a new prompt clears the set, so a dev
    * server of an earlier prompt never holds a later one. The session tree already holds the run while
    * the runtime lists a running job; this closes the gap between the job's end and the wake turn
    * without a clock. A subagent's own background command is reported to the child, not here.
@@ -1507,7 +1529,7 @@ function observeBackgroundChildren(
   message: Readonly<Record<string, unknown>>,
   children: BackgroundChildren,
 ): void {
-  if (message.type === "user") children.jobs.clear();
+  if (isOpenCodePrompt(message)) children.jobs.clear();
   const reported = backgroundReport(message);
   if (reported !== undefined && effectiveReportState(message) !== "running")
     children.reported.add(reported);
@@ -1641,7 +1663,7 @@ function settleReuse(reuse: MessageReuse): OpenCodeV2ProjectionReuse {
 }
 
 /**
- * What a scan carries from one message to the next: the user message the next assistant message
+ * What a scan carries from one message to the next: the prompt the next assistant message
  * answers and the background children launched and reported so far. A tail read resumes from it.
  */
 interface ScanState {
@@ -1715,7 +1737,9 @@ function scanMessage(
   context: ScanContext,
 ): void {
   const { live, known, tools, reuse } = context;
-  if (message.type === "user") cursor.parentMessageId = messageId(message);
+  const prompt = openCodePromptKind(message);
+  if (prompt === "invalid") throw missingPrompt();
+  if (prompt !== undefined) cursor.parentMessageId = messageId(message);
   observeBackgroundChildren(message, cursor.children);
   const { parentMessageId, children } = cursor;
   cursor.candidates.push(
@@ -1842,6 +1866,7 @@ function makePending(
 type PassCounts = Pick<
   PendingProjection,
   | "emptyTextCount"
+  | "automationPromptCount"
   | "nativeRetrySignalCount"
   | "heldIdleCount"
   | "silentReleaseCount"
@@ -1854,6 +1879,7 @@ type PassCounts = Pick<
 
 const NO_PASS_COUNTS: PassCounts = {
   emptyTextCount: 0,
+  automationPromptCount: 0,
   nativeRetrySignalCount: 0,
   heldIdleCount: 0,
   silentReleaseCount: 0,
@@ -1868,6 +1894,7 @@ function countPassCandidate(
   counts: { -readonly [K in keyof PassCounts]: number },
   item: Candidate,
 ): void {
+  counts.automationPromptCount += Number(item.automationPrompt === true);
   counts.emptyTextCount += Number(item.emptyText === true);
   counts.nativeRetrySignalCount += Number(item.nativeRetryState === true);
   counts.heldIdleCount += Number(item.heldIdle === true);
@@ -1881,6 +1908,7 @@ function countPassCandidate(
 
 /** The pass counts a line carries only when they are not zero. */
 const NON_ZERO_PASS_COUNTS = [
+  "automationPromptCount",
   "heldIdleCount",
   "silentReleaseCount",
   "backgroundJobHoldCount",

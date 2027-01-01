@@ -305,6 +305,7 @@ import {
 import { persistGroundedExchange } from "./grounded-message-persistence.js";
 import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
 import {
+  invalidConversationModelResult,
   captureConversationReadinessAdmission,
   mappedConversationReadinessError,
   validateConversationReadinessAdmission,
@@ -882,10 +883,7 @@ function resolveGroundedModelId(
   const modelId = requestedModelId ?? chat.selectedModel;
   const capability = chatCapability(deps, modelId);
   if (capability?.kind !== "chat") {
-    return {
-      status: 400,
-      body: errorBody("BAD_REQUEST", "modelId must be a configured chat model id."),
-    };
+    return invalidConversationModelResult(capability !== undefined);
   }
   return modelId;
 }

@@ -65,6 +65,20 @@ describe("optional widget catalog ownership", () => {
     expect(await loadOptionalWidgetMessages("de")).toBe(await first);
   });
 
+  it("lets a translated gauge rate supply the unit in every measured label", () => {
+    for (const messages of [OPTIONAL_WIDGET_EN_MESSAGES, OPTIONAL_WIDGET_DE_MESSAGES]) {
+      expect(messages["modelSpeed.gauge.rate"]).toContain("{unit}");
+      for (const template of [
+        messages["modelSpeed.details"],
+        messages["modelSpeed.detailsWithFirst"],
+        messages["modelSpeed.gauge.restLabel"],
+        messages["modelSpeed.gauge.last"],
+      ]) {
+        expect(template).toMatch(/\{rate\}(?:\.|$)/u);
+      }
+    }
+  });
+
   it("preserves exact optional English/German key parity", () => {
     expect(Object.keys(OPTIONAL_WIDGET_DE_MESSAGES).sort()).toEqual(
       Object.keys(OPTIONAL_WIDGET_EN_MESSAGES).sort(),

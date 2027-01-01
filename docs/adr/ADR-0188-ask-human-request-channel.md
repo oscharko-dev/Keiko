@@ -280,6 +280,12 @@ uses the existing human session, run and turn identity checks with durable reque
 
 ### Workbench delivery
 
+The authenticated gateway adds the fixed Ask Human instruction to the last system message
+before estimating the prompt, creating a system message if needed. The round must offer the
+exact request action. Native OpenCode requires an enabled product and a current session bound
+to the run. The direct profile requires the run's mapped MCP action. A status offer alone
+receives no instruction.
+
 A live run waits on a durable checkpoint keyed by its run, native session, turn and tool call.
 The run dispatches no further model work while waiting for information. The local status step and
 the provider delivery receipt belong to this particular live run. A retry of an ambiguous send

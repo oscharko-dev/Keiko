@@ -411,11 +411,11 @@ describe("isClientDiagnosticIngestRequest", () => {
   // PR #3625 review (GitClientWindow.tsx finding): the closed unavailable reason is evidence for a
   // resolved-unavailable retry failure only — never a discard, and never a recovered or superseded
   // retry — so a reason on any other outcome must refuse the whole report, fail-closed.
-  it("accepts the closed unavailable reason only alongside retry-failed", () => {
+  it.each(["git-error", "timeout"])("accepts %s only alongside retry-failed", (reason) => {
     const retryFailedWithReason = {
       operation: "status-read",
       outcome: "retry-failed",
-      reason: "git-error",
+      reason,
     };
     expect(
       isClientDiagnosticIngestRequest({
@@ -424,9 +424,10 @@ describe("isClientDiagnosticIngestRequest", () => {
       }),
     ).toBe(true);
     for (const invalid of [
-      { operation: "status-read", outcome: "retry-recovered", reason: "git-error" },
-      { operation: "status-read", outcome: "retry-superseded", reason: "git-error" },
-      { operation: "repository-clone", outcome: "discarded-failed", reason: "git-error" },
+      { operation: "status-read", outcome: "retry-recovered", reason },
+      { operation: "status-read", outcome: "retry-superseded", reason },
+      { operation: "repository-clone", outcome: "discarded-failed", reason },
+      { operation: "checkout-selection", outcome: "retry-failed", reason: "timeout" },
       { operation: "status-read", outcome: "retry-failed", reason: "not-a-real-reason" },
       { operation: "status-read", outcome: "retry-failed", reason: 7 },
     ]) {

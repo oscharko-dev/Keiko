@@ -62,7 +62,10 @@ import {
   nativeToolchainReadRoots,
 } from "@oscharko-dev/keiko-sandbox";
 import { plantDirectoryRedirect } from "../../../../tests/support/symlink-fixture.js";
-import { CodingRuntimeRunEffortLedger } from "./codingRuntimeRunEffort.js";
+import {
+  CodingRuntimeRunEffortLedger,
+  createCodingRuntimeRunEffortRegistry,
+} from "./codingRuntimeRunEffort.js";
 import type { CodingSafeActivitySignal } from "./codingSafeActivityProjection.js";
 import {
   NATIVE_EFFECT_FIXTURE_RUN_ID,
@@ -154,6 +157,7 @@ import {
   continuationWorkspaceKey,
   retainSettledRun,
   seedContinuation,
+  withoutBaseline,
   type SessionContinuationContext,
 } from "./opencodeSessionContinuation.js";
 import {
@@ -669,6 +673,7 @@ function materializePrivateConfiguration(
   fixture: Fixture,
   options: LaunchOptions,
   profileConfig: string,
+  mappedMcp = false,
 ): void {
   const document = {
     ...(JSON.parse(profileConfig) as Record<string, unknown>),
@@ -691,7 +696,7 @@ function materializePrivateConfiguration(
   for (const [name, source] of Object.entries(
     createGeneratedOpenCodeV2Plugins(
       options.toolProfile ?? "native",
-      false,
+      mappedMcp,
       false,
       options.toolIsolation,
     ),
@@ -755,6 +760,7 @@ function launch(
   mcp?: OpenCodeNativeMcpAdmission,
 ): Launched {
   const external = acceptedExternalRoots(options, fixture);
+  const mappedMcp = mcp !== undefined && options.toolProfile === "direct";
   const profile = buildOpenCodeLaunchProfile({
     executable: binary,
     stateRoot: fixture.state,
@@ -766,10 +772,11 @@ function launch(
       maxOutputTokens: 4_096,
     },
     ...(mcp === undefined ? {} : { mcp: mcp.config }),
+    ...(mappedMcp ? { mappedMcpActions: [...mcp.grants.actions.keys()] } : {}),
     ...(external.length === 0 ? {} : { externalReadRoots: external }),
   });
   if (!profile.ok) throw new Error("fixture-profile-invalid");
-  materializePrivateConfiguration(fixture, options, profile.config);
+  materializePrivateConfiguration(fixture, options, profile.config, mappedMcp);
   const git = fixtureHostGit();
   const gatewayUrl = `http://127.0.0.1:${String(ports.gateway)}/v1`;
   const confinement = (): ReturnType<typeof createRuntimeGatewayConfinement> =>
@@ -1007,8 +1014,8 @@ function advertisedDefinitions(gateway: Stub): readonly {
 }
 
 /** The tool names the runtime advertised to the model in its first request of the run. */
-function advertisedToolNames(gateway: Stub): readonly string[] {
-  const tools = object(gateway.requests[0]?.body)?.tools;
+function advertisedToolNames(gateway: Stub, index = 0): readonly string[] {
+  const tools = object(gateway.requests[index]?.body)?.tools;
   if (!Array.isArray(tools)) return [];
   return tools.flatMap((tool: unknown) => {
     const name = object(object(tool)?.function)?.name;
@@ -5404,7 +5411,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
   const viaCodeMode = (code: string): ScriptedCall => ({ name: "execute", arguments: { code } });
   // The runtime starts a location's MCP servers lazily, on its first use, and registers their tools
   // shortly after it reports them connected: wait until Code Mode itself lists the server.
-  async function connected(run: Run, name = "fixture"): Promise<void> {
+  async function waitForMcpConnection(run: Run): Promise<void> {
     await expect
       .poll(
         async () => {
@@ -5414,6 +5421,10 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
         { timeout: 20_000 },
       )
       .toContain('"connected"');
+  }
+
+  async function connected(run: Run, name = "fixture"): Promise<void> {
+    await waitForMcpConnection(run);
     await expect
       .poll(
         async () => await scriptedTurn(run, viaCodeMode("return Object.keys(tools).join(',');")),
@@ -5572,6 +5583,166 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
         });
       } finally {
         relayed.release();
+        await relayed.close();
+      }
+    },
+    120_000,
+  );
+
+  // A policy decision alone cannot show whether a tool ran. Compare committed history with
+  // the relay's tools/call deliveries, including another read of the very same terminal rows.
+  async function readyForCalls(run: Run, profile: "native" | "direct"): Promise<void> {
+    if (profile === "native") {
+      await connected(run);
+      await settledIdle(run);
+      return;
+    }
+    await waitForMcpConnection(run);
+    await expect
+      .poll(async () => {
+        const index = run.gateway.requests.length;
+        await run.client.prompt(run.sessionId, "Answer without calling a tool.");
+        await settledIdle(run);
+        return advertisedToolNames(run.gateway, index);
+      })
+      .toEqual(expect.arrayContaining(["fixture_first", "fixture_next"]));
+  }
+
+  async function checkMcpHistory(
+    run: Run,
+    profile: "native" | "direct",
+    grant: OpenCodeNativeMcpAdmission,
+    received: readonly unknown[],
+  ): Promise<void> {
+    // A run id must be evidence-safe text; the shared RUN_ID is not, and the authority refuses it.
+    const runId = "run-2";
+    const names = [...grant.grants.actions.keys()];
+    const effort = createCodingRuntimeRunEffortRegistry();
+    effort.beginRun(runId);
+    const owner = realNativeRuntime(50, "governed-assist", undefined, {
+      runId: runId,
+      onToolSettled: (action, status) => {
+        effort.toolSettled(runId, action, status);
+      },
+    });
+    try {
+      await filePortable.before(async (portable) => {
+        const prepared = preparedRun(
+          runId,
+          run.fixture.state,
+          run.fixture.workspace,
+          run.password,
+          createHash("sha256")
+            .update(readFileSync(join(openCodeConfigDirectory(run.fixture.state), "opencode.json")))
+            .digest("hex"),
+          portable.sidecar,
+          "governed-assist",
+        );
+        prepared.mappedMcp = profile === "direct";
+        prepared.mcp = grant.grants;
+        const settle = nativeToolSettlementObserver(
+          {
+            toolProfile: profile,
+            toolFacade: owner.facade,
+            activityLog: createBufferedServerLogSink(),
+          },
+          prepared,
+          undefined,
+        );
+        if (!settle) throw new Error("missing MCP settlement owner");
+        await compareMcpHistory(
+          run,
+          profile,
+          names,
+          settle,
+          received,
+          () => effort.read(runId)?.toolInvocationCount,
+        );
+      });
+    } finally {
+      owner.dispose();
+    }
+  }
+
+  async function compareMcpHistory(
+    run: Run,
+    profile: "native" | "direct",
+    names: readonly string[],
+    settle: FileTurn["settle"],
+    received: readonly unknown[],
+    count: () => number | undefined,
+  ): Promise<void> {
+    // The operator declines exactly one request. Only the later tool may reach the relay.
+    const declined = 1;
+    const readHistory = async (): Promise<void> => {
+      // A reconnect starts with a fresh projection. The run still owns the original call ids.
+      const projection = createOpenCodeV2HistoryProjection({
+        runId: RUN_ID,
+        activityLog: undefined,
+        toolProfile: profile,
+        mappedMcpToolNames: names,
+        mcpToolNames: names,
+      });
+      const messages = await run.client.messages(run.sessionId);
+      for (const event of projection.project(run.sessionId, messages, undefined)) {
+        const signal = projection.takeSignal(event);
+        if (signal?.kind === "tool") settle(signal);
+      }
+    };
+    // Discovery itself runs a program on native. Baseline its calls before comparing both turns.
+    await readHistory();
+    const before = count() ?? 0;
+    for (const tool of ["first", "next"]) {
+      const call =
+        profile === "direct"
+          ? { name: mcpToolAction("fixture", tool), arguments: {} }
+          : viaCodeMode(`return await tools.fixture.${tool}({});`);
+      const reply = await scriptedTurn(run, call);
+      await settledIdle(run);
+      if (tool === "next") expect(reply).toContain("RELAYED");
+      else expect(reply).not.toContain("RELAYED");
+      expect(received).toEqual(tool === "first" ? [] : ["next"]);
+      await readHistory();
+      expect(count()).toBe(before + declined + received.length);
+      await readHistory();
+      expect(count()).toBe(before + declined + received.length);
+    }
+  }
+
+  it.skipIf(skip).each(["native", "direct"] as const)(
+    "matches a refused MCP call and its distinct successor against the connector on %s",
+    async (toolProfile) => {
+      const received: unknown[] = [];
+      const relayed = await relayFixture(
+        [
+          {
+            name: "fixture",
+            description: undefined,
+            enabled: true,
+            transport: { kind: "remote", url: "https://fixture.example.invalid/mcp" },
+            tools: { first: "read", next: "read" },
+          },
+        ],
+        relayedEcho("RELAYED", [], ["first", "next"], received),
+      );
+      try {
+        const mode = "governed-assist";
+        const admission = relayed.admission(mode);
+        const asked: string[] = [];
+        const onAsk: AskAnswer = ({ permission }) => {
+          if (!admission.grants.actions.has(permission)) return permission === "execute";
+          asked.push(permission);
+          return permission === mcpToolAction("fixture", "next");
+        };
+        await withRun({ mode, toolProfile, onAsk, mcpAdmission: () => admission }, async (run) => {
+          await readyForCalls(run, toolProfile);
+          await checkMcpHistory(run, toolProfile, admission, received);
+          expect(asked).toEqual([
+            mcpToolAction("fixture", "first"),
+            mcpToolAction("fixture", "next"),
+          ]);
+        });
+      } finally {
         await relayed.close();
       }
     },
@@ -7186,8 +7357,11 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
         activityLog: successor.context.activityLog,
         host: wakeHost(run, successor),
       });
+      const before = await client.messages(run.sessionId);
       await observeWake(run, successor, wakes, store);
       await waitForIdleWakeSession(client);
+      const after = await client.messages(run.sessionId);
+      assertWakeHistory(run.sessionId, before, after);
       await stopChild(launched.child);
       retainSettledRun(
         successor.context,
@@ -7205,6 +7379,31 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
     } finally {
       await stopChild(launched.child);
     }
+  }
+
+  // The model receiving a prompt does not prove that the monitor can reconcile the answer.
+  function assertWakeHistory(
+    sessionId: string,
+    before: readonly Readonly<Record<string, unknown>>[],
+    after: readonly Readonly<Record<string, unknown>>[],
+  ): void {
+    const baseline = new Set(before.map((message) => String(message.id)));
+    const fresh = withoutBaseline(after, baseline);
+    expect(fresh.map((message) => message.type)).toEqual([
+      "system",
+      "synthetic",
+      "assistant",
+      "idle",
+    ]);
+    const wake = fresh[1];
+    expect(object(wake?.metadata)?.source).toBe("automation");
+    expect(wake?.text).toBe(PROMPT.prompt);
+    const projection = createOpenCodeV2HistoryProjection();
+    const events = projection.project(sessionId, fresh, undefined);
+    expect(events.at(-1)?.kind).toBe("terminal");
+    expect(events.flatMap((event) => projection.takeSignal(event) ?? [])).toContainEqual(
+      expect.objectContaining({ role: "assistant", parentMessageId: wake?.id }),
+    );
   }
 
   async function observeWake(

@@ -81,10 +81,13 @@ interface Run {
   readonly logs: readonly KnowledgeLogEvent[];
   readonly vectorCount: number;
   readonly vectorsOf: (relativePath: string) => number;
+  readonly statuses: readonly string[];
+  readonly progressWrites: number;
   readonly failedInJobRow: number;
 }
 
 interface RunShape {
+  readonly rejectProgress?: boolean;
   /** Files indexed by a complete earlier run of the same pod. */
   readonly previous?: Readonly<Record<string, string>>;
   /** Closes the iterator right after the first event this returns true for. */
@@ -143,6 +146,19 @@ async function indexFiles(
     });
   try {
     if (shape.previous !== undefined) await collect(jobFor(shape.previous));
+    store._internal.db.exec(`
+      CREATE TEMP TABLE progress_writes (n INTEGER);
+      CREATE TEMP TRIGGER count_progress AFTER UPDATE OF processed_documents ON indexing_jobs
+      WHEN NEW.processed_documents > 0 AND NEW.status = 'running'
+      BEGIN INSERT INTO progress_writes VALUES (NEW.processed_documents); END;
+    `);
+    if (shape.rejectProgress === true) {
+      store._internal.db.exec(`
+        CREATE TEMP TRIGGER reject_progress AFTER UPDATE OF processed_documents ON indexing_jobs
+        WHEN NEW.processed_documents > 0 AND NEW.status = 'running'
+        BEGIN SELECT RAISE(ABORT, 'progress refused'); END;
+      `);
+    }
     const events = await collect(jobFor(files), shape.closeAfter);
     const db = store._internal.db;
     const vectorsByPath = new Map(
@@ -158,6 +174,11 @@ async function indexFiles(
     const jobId = events.find((event) => event.kind === "job-started")?.jobId;
     const jobRow = jobId === undefined ? undefined : selectJobById(db, jobId);
     return {
+      statuses: db
+        .prepare("SELECT status FROM documents ORDER BY id")
+        .all()
+        .map((row) => String(row.status)),
+      progressWrites: Number(db.prepare("SELECT COUNT(*) AS n FROM progress_writes").get()?.n),
       failedInJobRow: jobRow?.failed_documents ?? -1,
       events,
       logs,
@@ -186,6 +207,50 @@ function startedLines(logs: readonly KnowledgeLogEvent[]): readonly KnowledgeLog
 }
 
 describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
+  it("reports a later skip before a waiting document finishes", async () => {
+    const run = await indexFiles(
+      { "a.txt": "New content.", "b.txt": "Unchanged." },
+      recordingAdapter().adapter,
+      { batchSize: 8 },
+      { previous: { "b.txt": "Unchanged." } },
+    );
+    const settled = run.events.filter((event) =>
+      ["document-skipped", "document-embedded"].includes(event.kind),
+    );
+    expect(settled).toMatchObject([
+      { kind: "document-skipped", documentId: idOf("b.txt") },
+      { kind: "document-embedded", documentId: idOf("a.txt") },
+    ]);
+  });
+
+  it("writes the settled group once before reporting its first member", async () => {
+    const run = await indexFiles(
+      shortFiles(5),
+      recordingAdapter().adapter,
+      { batchSize: 4 },
+      {
+        closeAfter: (event) => event.kind === "document-embedded",
+      },
+    );
+    expect(run.progressWrites).toBe(1);
+    expect(run.vectorCount).toBe(4);
+  });
+
+  it("keeps a published group when its subsequent progress write fails", async () => {
+    const run = await indexFiles(
+      shortFiles(2),
+      recordingAdapter().adapter,
+      {},
+      {
+        rejectProgress: true,
+      },
+    );
+    expect(run.events.at(-1)?.kind).toBe("job-failed");
+    expect(run.vectorCount).toBe(2);
+    expect(run.statuses).toEqual(["extracted", "extracted"]);
+    expect(run.logs.some((line) => line.op === "indexing.document.restored")).toBe(false);
+  });
+
   it("embeds many short documents in shared calls and keeps their order", async () => {
     const files = shortFiles(10);
     const recorded = recordingAdapter();
@@ -194,9 +259,24 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     // 10 one-chunk documents at a batch of 4: calls of 4, 4 and 2, never one per document.
     expect(recorded.calls).toEqual([4, 4, 2]);
     expect(run.vectorCount).toBe(10);
+    expect(run.logs.some((line) => line.op === "indexing.embedding.abandoned")).toBe(false);
+    expect(run.statuses).toEqual(Array.from({ length: 10 }, () => "extracted"));
+    for (const path of Object.keys(files)) expect(run.vectorsOf(path)).toBe(1);
     expect(embeddedIds(run.events)).toEqual(Object.keys(files).sort().map(idOf));
     const flushed = startedLines(run.logs);
     expect(flushed).toHaveLength(10);
+    const receipts = run.logs.filter((line) => line.op === "indexing.embedding.flush");
+    expect(receipts).toHaveLength(2);
+    expect(receipts.map((line) => line.extra?.flushId)).toEqual([1, 2]);
+    expect(receipts[0]?.durationMs).toEqual(expect.any(Number));
+    const batches = run.logs.filter((line) => line.op === "embedding.batch.completed");
+    expect(batches.map((line) => line.extra?.flushId)).toEqual([1, 2]);
+    expect(receipts[0]?.extra).toMatchObject({
+      flushDocumentCount: 4,
+      flushChunkCount: 4,
+      retryCount: 0,
+    });
+    expect(flushed.map((line) => line.extra?.flushId)).toEqual([1, 1, 1, 1, 2, 2, 2, 2, 2, 2]);
     expect(flushed[0]?.extra).toMatchObject({
       chunkCount: 1,
       flushDocumentCount: 4,
@@ -353,6 +433,8 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     // The clean half succeeds together. Only the rejected pair needs singleton calls.
     expect(recorded.calls).toEqual([4, 2, 2, 1, 1]);
     const retried = startedLines(run.logs).filter((line) => line.extra?.isolationRetry === true);
+    const flush = run.logs.find((line) => line.op === "indexing.embedding.flush");
+    expect(flush?.extra).toMatchObject({ flushId: 1, retryCount: 4 });
     expect(retried).toHaveLength(6);
   });
 
@@ -419,6 +501,7 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
         batchSize: 4,
       });
       expect(calls).toEqual(["drift"]);
+      expect(run.vectorsOf("a-short.txt")).toBe(0);
       expect(run.vectorsOf(next)).toBe(0);
       if (next.endsWith(".pdf")) {
         expect(run.events).not.toContainEqual(
@@ -501,6 +584,22 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
         if (chunked === 3) controller.abort();
       },
     });
+    const abandoned = run.logs.filter((line) => line.op === "indexing.document.restored");
+    expect(
+      run.logs.find((line) => line.op === "indexing.embedding.abandoned")?.extra,
+    ).toMatchObject({
+      abandonedDocumentCount: 2,
+      reason: "cancelled",
+    });
+    expect(abandoned).toHaveLength(3);
+    for (const line of abandoned) {
+      expect(line.extra).toMatchObject({
+        reason: "cancelled",
+        outcome: "no-snapshot",
+        restoredVectorCount: 0,
+      });
+    }
+    expect(run.statuses).toEqual(["pending", "pending", "pending"]);
     expect(recorded.calls).toEqual([]);
     expect(run.vectorCount).toBe(0);
     expect(run.events.some((event) => event.kind === "document-embedded")).toBe(false);
@@ -577,6 +676,7 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(recorded.calls).toEqual([3, 1, 1]);
     expect(run.vectorsOf("a.txt")).toBe(1);
     expect(run.vectorsOf("c.txt")).toBe(0);
+    expect([...run.statuses].sort()).toEqual(["extracted", "pending", "pending"]);
     expect(run.events.at(-1)?.kind).toBe("job-cancelled");
   });
 
@@ -627,6 +727,9 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(second).toBeGreaterThan(1);
     expect((first ?? 0) + (second ?? 0)).toBe(size);
     expect(run.vectorsOf("a-63.txt")).toBe(1);
+    const withheld = run.logs.filter((line) => line.extra?.retryWithheld === true);
+    expect(withheld.length).toBeGreaterThan(0);
+    expect(withheld.every((line) => line.op === "indexing.document.failed")).toBe(true);
     const terminal = run.events.at(-1);
     expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
       EMBEDDING_GATEWAY_UNAVAILABLE_CODE,

@@ -794,6 +794,54 @@ describe("bounded large-document indexing", () => {
     });
   });
 
+  it("fails a buffered extraction whose stored text row disappeared", async () => {
+    const { db } = store._internal;
+    db.exec(`
+      CREATE TEMP TRIGGER lose_text AFTER INSERT ON extraction_checkpoints
+      WHEN NEW.strategy = 'standard-buffer'
+      BEGIN DELETE FROM document_texts WHERE document_id = NEW.document_id; END;
+    `);
+    const events = await drain(
+      runIndexingJob(
+        options("One stored passage.", {
+          workspaceFs: memoryFs(ROOT, [
+            { relativePath: "policy.csv", content: "name,days\nRefund,14\n" },
+          ]),
+          largeDocumentPolicy: DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
+        }),
+      ),
+    );
+    expect(db.prepare("SELECT COUNT(*) AS n FROM document_texts").get()?.n).toBe(0);
+    expect(events.find((event) => event.kind === "document-failed")).toMatchObject({
+      error: { code: "CHUNKING_FAILED" },
+    });
+    expect(events.some((event) => event.kind === "document-embedded")).toBe(false);
+  });
+
+  it("refuses a table whose text disappears between chunking and embedding", async () => {
+    const { db } = store._internal;
+    let removed = false;
+    const events = await drain(
+      runIndexingJob(
+        options("One stored passage.", {
+          workspaceFs: memoryFs(ROOT, [
+            { relativePath: "policy.csv", content: "name,days\nRefund,14\n" },
+          ]),
+          largeDocumentPolicy: DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
+          progress: (event) => {
+            if (event.kind !== "document-chunked") return;
+            removed = db.prepare("DELETE FROM document_texts").run().changes === 1;
+          },
+        }),
+      ),
+    );
+    expect(removed).toBe(true);
+    expect(events.some((event) => event.kind === "document-embedded")).toBe(false);
+    expect(
+      events.some((event) => event.kind === "document-failed" || event.kind === "job-failed"),
+    ).toBe(true);
+  });
+
   it("records no stored pages for a document that is read whole", async () => {
     const log: KnowledgeLogEvent[] = [];
     const logSink = { write: (event: KnowledgeLogEvent): void => void log.push(event) };
@@ -1048,12 +1096,39 @@ describe("bounded large-document indexing", () => {
     expect(tableCount("extraction_checkpoints")).toBe(0);
   });
 
+  it("does not commit a batch checkpoint if writing job progress fails", async () => {
+    const { db } = store._internal;
+    db.exec(`
+      CREATE TEMP TRIGGER reject_progress BEFORE UPDATE OF resume_token ON indexing_jobs
+      WHEN NEW.status = 'running' AND NEW.resume_token IS NOT NULL AND OLD.resume_token IS NULL
+      BEGIN SELECT RAISE(ABORT, 'progress refused'); END;
+    `);
+    const events = await drain(runIndexingJob(options(syntheticDoc(6, 12), { batchSize: 1 })));
+    expect(
+      events.some((event) => event.kind === "document-failed" || event.kind === "job-failed"),
+    ).toBe(true);
+    expect(db.isTransaction).toBe(false);
+    expect(selectExtractionCheckpoint(db, capsuleId, documentId)?.embeddedChunkCursor).toBe(0);
+  });
+
   it("fails with a controlled checkpoint when the chunk count policy is exceeded", async () => {
     const content = syntheticDoc(6, 12);
+    const logs: KnowledgeLogEvent[] = [];
+    const logSink = {
+      write: (event: KnowledgeLogEvent): void => {
+        logs.push(event);
+      },
+    };
     const events = await drain(
-      runIndexingJob(options(content, { largeDocumentPolicy: { ...policy(), maxChunkCount: 1 } })),
+      runIndexingJob(
+        options(content, { logSink, largeDocumentPolicy: { ...policy(), maxChunkCount: 1 } }),
+      ),
     );
 
+    expect(logs.find((line) => line.op === "indexing.chunking.failed")?.extra).toMatchObject({
+      policyRejection: true,
+      policyReason: "chunk-count",
+    });
     const failure = events.find((event) => event.kind === "document-failed");
     expect(failure).toMatchObject({
       kind: "document-failed",

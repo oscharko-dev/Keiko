@@ -300,6 +300,11 @@
     "reason": "A throwing terminal Node warning channel must preserve the already settled write or transform refusal. The exact owner stamp is already retained and queued before the warning. The locking test forces this warning failure and proves original-outcome preservation and exact recovery."
   },
   {
+    "path": "packages/keiko-evidence/src/store.ts",
+    "owner": "adviseOrder",
+    "reason": "The waiter mark only orders writers; a mark failure leaves the lock to decide, which reports its own failure. (#5012)"
+  },
+  {
     "path": "packages/keiko-git/src/runner.ts",
     "owner": "signalledGroup",
     "reason": "A process group that is gone or was never formed is the closed result false, and the caller then signals the Git child itself. The run still settles with its own exit, abort or timeout result."
