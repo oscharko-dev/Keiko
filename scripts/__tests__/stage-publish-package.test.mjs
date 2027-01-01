@@ -423,6 +423,8 @@ describe("staged publish package", () => {
     ["![logo](./logo.png)", "./logo.png"],
     ["[plain](http://example.com/a)", "http://example.com/a"],
     ["[guide]: docs/guide.md", "docs/guide.md"],
+    ["[guide\\]x]: docs/guide.md", "docs/guide.md"],
+    ["> [guide]: docs/guide.md", "docs/guide.md"],
     ["[guide]:\n  <docs/guide.md>", "docs/guide.md"],
     ['<source srcset="https://example.com/a.png 1x, img/b.png 2x">', "img/b.png"],
     ["<img srcset='https://example.com/a.png, ./b.png 640w'>", "./b.png"],

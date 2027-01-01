@@ -81,7 +81,7 @@ export function stagedVendorDirectory(workspaceName) {
 // for both pages; publishing refuses it while any target is relative.
 const ABSOLUTE_README_TARGET = /^(?:https:\/\/|mailto:|#)/u;
 const MARKDOWN_TARGET = /\]\(\s*<?([^)\s>]+)/gu;
-const REFERENCE_TARGET = /^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)/gmu;
+const REFERENCE_TARGET = /^(?: {0,3}>)* {0,3}\[(?:[^\]\\\n]|\\.)+\]:\s*<?([^\s>]+)/gmu;
 const HTML_TARGET = /\b(?:src|href)\s*=\s*["']?([^"'\s>]+)/giu;
 
 const SRCSET = /\bsrcset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/giu;
