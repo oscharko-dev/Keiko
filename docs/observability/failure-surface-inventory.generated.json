@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "fab9c5fba49f0c19548f94adeadca9676cf8f110de73ad2d7df2e91bb8a72050"
+    "catalogDigest": "f9289d78d3affc9e6195c1faa8b312a9e56aae35a3954b3b7aebbb3c0a6433cc"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 931,
-    "proofCount": 965,
-    "resolvedProofCount": 965,
+    "operationCount": 933,
+    "proofCount": 967,
+    "resolvedProofCount": 967,
     "failureClassCount": 471,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -583,6 +583,8 @@
         "coding-runtime.repository-rerank",
         "coding-runtime.revert.applied",
         "coding-runtime.revert.dispatch-failed",
+        "coding-runtime.revert.interrupted",
+        "coding-runtime.revert.interrupted-failed",
         "coding-runtime.revert.refused",
         "coding-runtime.ripgrep.resolved",
         "coding-runtime.run-state-base",
@@ -2424,6 +2426,12 @@
     ],
     "coding-runtime.revert.dispatch-failed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOperationCoordinator.test.ts"
+    ],
+    "coding-runtime.revert.interrupted.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/interruptedRevert.test.ts"
+    ],
+    "coding-runtime.revert.interrupted-failed.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/interruptedRevert.test.ts"
     ],
     "coding-runtime.revert.refused.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeRevert.test.ts"
