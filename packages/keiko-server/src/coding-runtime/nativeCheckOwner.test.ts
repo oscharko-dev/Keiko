@@ -206,6 +206,51 @@ describe("a check on Windows, where the process list is slow", () => {
   });
 });
 
+// The server died while a check of an earlier run was still at work. Its process is the one the
+// reading misses, in each way a reading can miss one.
+describe("a check that still runs, hidden in the gap of a reading", () => {
+  function restarted(db: DatabaseSync, ...after: string[]): () => string | undefined {
+    runMigrations(db);
+    host.readings = [BOTH];
+    const before = createCodingRuntimeRunStore(db).forWorkbench(0).nativeVerification;
+    before?.track?.("run-earlier", 71);
+    before?.acquire(gateKey(ROOT), "run-earlier");
+    host.reads = 0;
+    host.readings = after;
+    const ledger = createCodingRuntimeRunStore(db).forWorkbench(0).nativeVerification;
+    return () => ledger?.blockReason?.(gateKey(ROOT));
+  }
+  const held = (db: DatabaseSync): unknown =>
+    db.prepare("SELECT run_id FROM coding_native_checks").all();
+
+  it.each([
+    ["it ended up unread", "71 gone\n"],
+    ["the system refused to name it", "71 unidentified\n"],
+    ["a new process took its number", row(71, 901, 1)],
+    ["only its child is left, and unread", "73 gone\n"],
+  ])("keeps the folder blocked while %s", (_case, gap) => {
+    using db = new DatabaseSync(":memory:");
+    const blocked = restarted(db, SERVER + gap);
+    // Read again, three times at most, and never taken for the proof of an end.
+    expect(host.reads).toBe(3);
+    expect(blocked()).toBe("verification-unconfirmed");
+    expect(held(db)).toEqual([{ run_id: "run-earlier" }]);
+
+    host.readings = [BOTH];
+    expect(blocked()).toBe("verification-running");
+    host.readings = [SERVER];
+    expect(blocked()).toBeUndefined();
+    expect(held(db)).toEqual([]);
+  });
+
+  it("needs the second reading without a gap as well", () => {
+    using db = new DatabaseSync(":memory:");
+    const blocked = restarted(db, SERVER, SERVER + "71 gone\n");
+    expect(blocked()).toBe("verification-unconfirmed");
+    expect(held(db)).toEqual([{ run_id: "run-earlier" }]);
+  });
+});
+
 describe("what a reading with a gap proves", () => {
   it("never takes a process that only took over the number of the run's process for it", () => {
     host.readings = [SERVER + row(71, 901, 41)];
