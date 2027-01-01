@@ -40,6 +40,21 @@ import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 const RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml";
 const RELEASE_LINE = /^release\/(\d+\.\d+)$/u;
 const moduleRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const SKIPPED_VERSIONS_PATH = "docs/release/skipped-versions.json";
+const EXACT_VERSION = /^\d+\.\d+\.\d+$/u;
+
+// A number the repository deliberately never published. Each one needs its reason here: its tag is
+// then no release, and the next cut may step over it. Anything not listed stays a divergence.
+export function declaredSkippedVersions(
+  read = () => readFileSync(resolve(moduleRoot, SKIPPED_VERSIONS_PATH), "utf8"),
+) {
+  return JSON.parse(read()).versions.map(({ version, reason }) => {
+    if (!EXACT_VERSION.test(String(version)) || String(reason ?? "").trim() === "") {
+      throw new Error(`${SKIPPED_VERSIONS_PATH}: every entry needs a version and a reason.`);
+    }
+    return version;
+  });
+}
 
 // The release line the repository DECLARES, read from the one place a new line has to be opened
 // anyway: `RELEASE_BASE_BRANCH` in the release workflow. check:release-required-workflows already
@@ -98,13 +113,63 @@ function isDeclaredMajorStep(checkout, latest, declaredLine) {
   );
 }
 
-function checkoutDiverges(checkoutVersion, latestVersion, declaredLine) {
+function compareVersions(left, right) {
+  return left.major - right.major || left.minor - right.minor || left.patch - right.patch;
+}
+
+// With two channels, the measure is the newest version either of them publishes.
+function newestPublished(latest, next) {
+  const latestVersion = parseVersion(latest);
+  const nextVersion = parseVersion(next);
+  if (nextVersion && latestVersion && compareVersions(nextVersion, latestVersion) > 0) {
+    return { channel: "next", name: next, version: nextVersion };
+  }
+  return { channel: "latest", name: latest, version: latestVersion };
+}
+
+function followsNewest(checkout, newest, { skipped, declaredLine }) {
+  const chain = skipped
+    .map(parseVersion)
+    .sort(compareVersions)
+    .reduce(
+      (bases, version) =>
+        isExactlyOneStepAhead(version, bases.at(-1)) ? [...bases, version] : bases,
+      [newest],
+    );
+  return chain.some(
+    (base) =>
+      isExactlyOneStepAhead(checkout, base) || isDeclaredMajorStep(checkout, base, declaredLine),
+  );
+}
+
+// Equal to either published head, a maintenance patch on latest, or the next cut after the newest.
+function checkoutDiverges(checkoutVersion, latestVersion, newest, register) {
   const checkout = parseVersion(checkoutVersion);
   const latest = parseVersion(latestVersion);
   if (checkout === undefined || latest === undefined) return true;
-  if (sameVersion(checkout, latest)) return false;
-  if (isDeclaredMajorStep(checkout, latest, declaredLine)) return false;
-  return !isExactlyOneStepAhead(checkout, latest);
+  if (sameVersion(checkout, latest) || sameVersion(checkout, newest)) return false;
+  if (checkout.minor === latest.minor && isExactlyOneStepAhead(checkout, latest)) return false;
+  return !followsNewest(checkout, newest, register);
+}
+
+function versionFailures({ latest, next, checkoutVersion, skipped, declaredLine }) {
+  const failures = Object.entries({ latest, next })
+    .filter(([, version]) => skipped.includes(version))
+    .map(
+      ([channel, version]) =>
+        `npm ${channel} names ${version}, which is declared as a skipped version.`,
+    );
+  if (latest === undefined) return failures;
+  const newest = newestPublished(latest, next);
+  const register = { skipped, declaredLine };
+  if (checkoutDiverges(checkoutVersion, latest, newest.version, register)) {
+    failures.push(
+      `checkout version ${checkoutVersion} diverges from npm ${newest.channel} ${newest.name} ` +
+        "(must equal it, be exactly one patch/minor release ahead, or be the major release its " +
+        "line declares).",
+    );
+  }
+  return failures;
 }
 
 function parsedJson(result) {
@@ -140,7 +205,7 @@ function readNpmChannels({ packageName, registry, rows, runNpm }) {
   return parsed;
 }
 
-function readTags({ rows, runGit }) {
+function readTags({ rows, runGit, skipped }) {
   const result = runGit(["tag", "--list", "v*"]);
   if (result?.error !== undefined || result?.status !== 0) {
     rows.push({ source: "newest tag", value: UNREADABLE });
@@ -149,7 +214,7 @@ function readTags({ rows, runGit }) {
   const tags = String(result.stdout ?? "")
     .split(/\r?\n/u)
     .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+    .filter((line) => line.length > 0 && !skipped.includes(line.replace(/^v/u, "")));
   const newest = greatestTag(tags);
   rows.push({ source: "newest tag", value: newest ?? "(none)" });
   return { newestTag: newest, tags };
@@ -441,9 +506,10 @@ export function checkReleaseAlignment(input) {
   } = input;
   const rows = [{ source: "checkout version", value: checkoutVersion }];
 
+  const skipped = (input.readSkippedVersions ?? declaredSkippedVersions)();
   const channelsOnNpm = readNpmChannels({ packageName, registry, rows, runNpm });
   const latest = channelsOnNpm?.latest;
-  const { newestTag, tags } = readTags({ rows, runGit }) ?? {};
+  const { newestTag, tags } = readTags({ rows, runGit, skipped }) ?? {};
   const githubLatestTag = readGithubLatestRelease({ repository, rows, runGh });
   const deployment = readNewestDeployment({ repository, rows, runGh });
 
@@ -462,7 +528,17 @@ export function checkReleaseAlignment(input) {
     runGit,
   });
   return assessAlignment(
-    { split, latest, tags, githubLatestTag, newestTag, rows, deployment },
+    {
+      split,
+      latest,
+      next: channelsOnNpm?.next,
+      skipped,
+      tags,
+      githubLatestTag,
+      newestTag,
+      rows,
+      deployment,
+    },
     input,
   );
 }
@@ -478,13 +554,15 @@ function assessAlignment(state, input) {
     tags,
   });
   failures.push(...split.failures);
-  if (latest !== undefined && checkoutDiverges(checkoutVersion, latest, readReleaseLine())) {
-    failures.push(
-      `checkout version ${checkoutVersion} diverges from npm latest ${latest} ` +
-        "(must equal it, be exactly one patch/minor release ahead, or be the major release its " +
-        "line declares).",
-    );
-  }
+  failures.push(
+    ...versionFailures({
+      latest,
+      next: state.next,
+      checkoutVersion,
+      skipped: state.skipped,
+      declaredLine: readReleaseLine(),
+    }),
+  );
 
   return draftOrResult({ ...state, failures }, input);
 }

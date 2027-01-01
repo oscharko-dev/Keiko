@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   checkReleaseAlignment,
   declaredReleaseLine,
+  declaredSkippedVersions,
   printAlignmentReport,
   releaseAlignmentExitCode,
   runReleaseAlignment,
@@ -722,5 +723,70 @@ describe("a stable version on next", () => {
     { latest: "1.14.0", github: "1.13.0" },
   ])("refuses channel drift %j", (change) => {
     expect(observe(change).aligned).toBe(false);
+  });
+});
+
+describe("the newest published version on either channel", () => {
+  const diverges = (result) =>
+    result.failures.some((failure) => failure.includes("diverges from npm"));
+
+  function observeTwoChannels({ next = "0.4.0", checkout, skipped = [], tags }) {
+    return checkReleaseAlignment(
+      alignedSeams({
+        checkoutVersion: checkout,
+        runNpm: () => ok(JSON.stringify({ latest: "0.3.15", next })),
+        runGit: gitTags(tags ?? ["v0.3.15"]),
+        readSkippedVersions: () => skipped,
+      }),
+    );
+  }
+
+  it("accepts a release cut one step ahead of next", () => {
+    expect(diverges(observeTwoChannels({ checkout: "0.5.0" }))).toBe(false);
+  });
+
+  it("still fails when a number is passed over without an entry", () => {
+    expect(diverges(observeTwoChannels({ checkout: "0.6.0" }))).toBe(true);
+  });
+
+  it("steps over a deliberately skipped version", () => {
+    expect(diverges(observeTwoChannels({ checkout: "0.6.0", skipped: ["0.5.0"] }))).toBe(false);
+  });
+
+  it("measures a new minor from next, not from an older latest", () => {
+    expect(diverges(observeTwoChannels({ next: "0.6.0", checkout: "0.4.0" }))).toBe(true);
+  });
+
+  it("keeps a maintenance patch on latest while next is ahead", () => {
+    expect(diverges(observeTwoChannels({ checkout: "0.3.16" }))).toBe(false);
+  });
+
+  it("does not count the tag of a skipped version as a release", () => {
+    const result = checkReleaseAlignment(
+      alignedSeams({
+        checkoutVersion: "0.3.17",
+        runGit: gitTags(["v0.3.14", "v0.3.15", "v0.3.16"]),
+        readSkippedVersions: () => ["0.3.16"],
+      }),
+    );
+    expect(result.failures).toEqual([]);
+  });
+
+  it("refuses a channel that names a skipped version", () => {
+    const result = observeTwoChannels({ checkout: "0.5.0", skipped: ["0.4.0"] });
+    expect(result.failures).toContain(
+      "npm next names 0.4.0, which is declared as a skipped version.",
+    );
+  });
+});
+
+describe("the skipped version register", () => {
+  it("names every skipped version with its reason", () => {
+    expect(declaredSkippedVersions()).toEqual(["1.16.0", "1.17.0"]);
+  });
+
+  it("refuses an entry without a reason", () => {
+    const read = () => JSON.stringify({ versions: [{ version: "1.16.0", reason: " " }] });
+    expect(() => declaredSkippedVersions(read)).toThrow(/reason/u);
   });
 });

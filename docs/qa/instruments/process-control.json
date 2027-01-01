@@ -243,6 +243,12 @@
       "pullRequest": 5055,
       "change": "Two weekly gateway runs exist, the infrastructure retry also covers the dev Sonar scan, the portable tag guard is one script, and the quality config and Windows native checks judge more strictly.",
       "switchBack": "Revert gateway-negative-control.yml, installed-gateway-cases.yml, infra-failure-retry.yml, portable-assets.yml and the two check scripts of #5055."
+    },
+    {
+      "at": "2027-01-01T18:36:05Z",
+      "pullRequest": 5067,
+      "change": "Release alignment measures against the newest published version of either channel and reads skipped versions from a register; the release run requests the Mac audit itself.",
+      "switchBack": "Revert check-release-alignment.mjs, check-published-mac-control.mjs, release.yml, coding-workbench-customer-shape.yml and skipped-versions.json of this change."
     }
   ],
   "reviewer": {
