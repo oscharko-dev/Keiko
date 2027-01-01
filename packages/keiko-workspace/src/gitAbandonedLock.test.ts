@@ -119,7 +119,7 @@ describe("a Keiko that dies while it takes a lock", () => {
   it("is proved gone also when the private file is still linked", () => {
     const path = leaveLock("index.lock");
     const [id] = readdirSync(records);
-    linkSync(path, `${path}.${id ?? ""}.keiko.lock`);
+    linkSync(path, inGit(`.keiko-${id ?? ""}.lock`));
     expect(releaseAbandonedGitLocks(root, { system: system() })).toBe(1);
     expect(readdirSync(inGit("")).filter((name) => name.includes("lock"))).toEqual([]);
     expect(readdirSync(records)).toEqual([]);
@@ -132,6 +132,27 @@ describe("a Keiko that dies while it takes a lock", () => {
     );
     expect(readdirSync(inGit("")).filter((name) => name.includes("lock"))).toEqual(["index.lock"]);
     expect(readdirSync(records)).toEqual([]);
+  });
+
+  it("takes the lock back when its private file cannot be removed", () => {
+    expect(() => openSignedGitLock(inGit("index.lock"), system({ remove: () => false }))).toThrow(
+      "git-lock-second-name-stayed",
+    );
+    expect(existsSync(inGit("index.lock"))).toBe(false);
+    expect(readdirSync(records)).toEqual([]);
+  });
+
+  it("still says that the lock is held when its private file cannot be removed", () => {
+    writeFileSync(inGit("index.lock"), "");
+    expect(() => openSignedGitLock(inGit("index.lock"), system({ remove: () => false }))).toThrow(
+      expect.objectContaining({ code: "EEXIST" }) as Error,
+    );
+    expect(readFileSync(inGit("index.lock"), "utf8")).toBe("");
+  });
+
+  it("locks a branch whose name is as long as a file name may be", () => {
+    const path = leaveLock(`refs/heads/${"b".repeat(250)}.lock`);
+    expect(existsSync(path)).toBe(true);
   });
 
   it("still signs the lock on a drive without hard links", () => {

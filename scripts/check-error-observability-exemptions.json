@@ -933,5 +933,15 @@
     "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
     "owner": "linkUnlessUnsupported",
     "reason": "Only an existing lock is rethrown. A drive that has no hard links answers with the closed result false, and the lock is then created and signed in two steps."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "discard",
+    "reason": "A file that cannot be removed is the closed result false. The caller then takes its lock back and throws, or keeps the record so that the next start of Keiko releases the lock."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "lockNamesRecord",
+    "reason": "A lock that cannot be read counts as naming the record, so the record stays and the original failure is rethrown."
   }
 ]

@@ -51,6 +51,8 @@ export interface GitLockSystem {
   readonly processExists: (pid: number) => boolean;
   /** Makes a second name for a file, all at once; a test supplies its own. */
   readonly link?: ((from: string, to: string) => void) | undefined;
+  /** Removes the private file behind a lock and says whether it is gone; a test supplies its own. */
+  readonly remove?: ((path: string) => boolean) | undefined;
 }
 
 // Some container images have none; host name, namespace and the record folder still tell them apart.
@@ -126,7 +128,8 @@ export function openSignedGitLock(path: string, system: GitLockSystem = nodeLock
     heldRecords.set(descriptor, record);
     return descriptor;
   } catch (error) {
-    rmSync(record, { force: true });
+    // A lock that could not be taken back keeps its record, so the next start releases it.
+    if (!lockNamesRecord(path, basename(record))) discard(record);
     throw error;
   }
 }
@@ -161,9 +164,9 @@ function signatureOf(record: string, system: GitLockSystem): string {
   return `${SIGNATURE} ${facts.join(" ")}\n`;
 }
 
-/** The private file the lock at `path` is linked from; Git never reads a name ending in `.lock`. */
+/** The private file a lock is linked from; Git never reads a name ending in `.lock` as a branch. */
 function stagedLockPath(path: string, id: string): string {
-  return `${path}.${id}.keiko.lock`;
+  return join(dirname(path), `.keiko-${id}.lock`);
 }
 
 function publishSignedLock(
@@ -173,23 +176,37 @@ function publishSignedLock(
   system: GitLockSystem,
 ): number {
   const staged = stagedLockPath(path, basename(record));
-  writeFileSync(staged, signature, { flag: "wx", mode: 0o600 });
   let linked: boolean;
+  let single: boolean;
   try {
+    writeFileSync(staged, signature, { flag: "wx", mode: 0o600 });
     linked = linkUnlessUnsupported(staged, path, system.link ?? linkSync);
   } finally {
-    // Closed before it is linked and removed, so that Windows drops the name at once.
-    rmSync(staged, { force: true });
+    single = (system.remove ?? discard)(staged);
   }
-  return linked ? openOwnLock(path) : createAndSign(path, signature);
+  if (!linked) return createAndSign(path, signature);
+  if (single) return openOwnLock(path);
+  // With a second name the holder could not prove the lock its own when it releases it.
+  discard(path);
+  throw new Error("git-lock-second-name-stayed");
 }
 
-// From here on the lock is this process's own: a step that fails takes it back.
+// Windows refuses to remove a file for the moment another program, such as a virus scanner, reads it.
+function discard(path: string): boolean {
+  try {
+    rmSync(path, { force: true, recursive: true, maxRetries: 4, retryDelay: 20 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A lock that is this process's own is taken back when a step after its creation fails.
 function openOwnLock(path: string): number {
   try {
     return openSync(path, constants.O_WRONLY | constants.O_NOFOLLOW);
   } catch (error) {
-    rmSync(path, { force: true });
+    discard(path);
     throw error;
   }
 }
@@ -201,8 +218,18 @@ function createAndSign(path: string, signature: string): number {
     return descriptor;
   } catch (error) {
     closeSync(descriptor);
-    rmSync(path, { force: true });
+    discard(path);
     throw error;
+  }
+}
+
+/** Whether the lock at `path` names this record; one that cannot be read may still do so. */
+function lockNamesRecord(path: string, id: string): boolean {
+  if (!regularFile(path)) return false;
+  try {
+    return SIGNED.exec(readLockFile(path)?.text ?? "")?.[1] === id;
+  } catch {
+    return true;
   }
 }
 
