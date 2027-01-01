@@ -154,7 +154,9 @@ describe("the update check's npm registry (#4877)", () => {
   it("carries the cause and status of a refusal into the report and the log (#4931)", async () => {
     const registry = await fakeRegistry(() => ({ status: 401 }));
     const host = new URL(registry.base).host;
-    const env = npmConfig(`registry=${registry.base}\n//${host}/repository/npm-group/:_authToken=${TOKEN}`);
+    const env = npmConfig(
+      `registry=${registry.base}\n//${host}/repository/npm-group/:_authToken=${TOKEN}`,
+    );
     const outcome = await fetchRegistryLatestVersion(deps(env), "1.0.0", "check-4931");
 
     const report = degradedRegistryReport(reportBase("1.0.0", new Date(0).toISOString()), outcome);

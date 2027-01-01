@@ -24,14 +24,21 @@ function installationBlocked(report: UpdatePreflightReport): boolean {
   return report.registryStatus === "not-used" && report.releaseMetadataStatus === "not-needed";
 }
 
-export function updateResult(report: UpdatePreflightReport, guard: string | undefined): UpdateResult {
+export function updateResult(
+  report: UpdatePreflightReport,
+  guard: string | undefined,
+): UpdateResult {
   if (report.status === "current" && !report.updateAvailable) {
     return { result: "current", message: "Keiko is up to date." };
   }
   if (report.status === "degraded" && installationBlocked(report)) {
     return { result: "blocked", message: "Update blocked. Review the installation requirements." };
   }
-  if (report.status !== "update-available" || !report.updateAvailable || report.targetVersion === undefined) {
+  if (
+    report.status !== "update-available" ||
+    !report.updateAvailable ||
+    report.targetVersion === undefined
+  ) {
     return failedCheck(report);
   }
   if (guard !== undefined) return { result: "blocked", message: `Update blocked. ${guard}` };

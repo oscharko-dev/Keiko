@@ -232,7 +232,9 @@ function parseSubcommand(args: readonly string[]): UpdateSubcommand | "help" | u
   const subcommand = args[0];
   if (subcommand === undefined || subcommand === "--help" || subcommand === "-h") return "help";
   if (subcommand === "status" || subcommand === "check" || subcommand === "apply") {
-    return args.length === 1 || (args.length === 2 && args[1] === "--json") ? subcommand : undefined;
+    return args.length === 1 || (args.length === 2 && args[1] === "--json")
+      ? subcommand
+      : undefined;
   }
   return undefined;
 }
@@ -330,12 +332,17 @@ function applyGuard(
   const localGuard = policyApplyGuard(status) ?? installModeApplyGuard(status);
   if (localGuard !== undefined) return localGuard;
   // Startup deliberately leaves package review to the manual check.
-  if (command === "status" && report.blockers.length === 1 &&
-      report.blockers[0]?.code === "release-impact-not-loaded") {
+  if (
+    command === "status" &&
+    report.blockers.length === 1 &&
+    report.blockers[0]?.code === "release-impact-not-loaded"
+  ) {
     return undefined;
   }
-  const guard = releaseEligibilityApplyGuard(report, status) ??
-    portableCliApplyGuard(status) ?? remediationApplyGuard(remediation);
+  const guard =
+    releaseEligibilityApplyGuard(report, status) ??
+    portableCliApplyGuard(status) ??
+    remediationApplyGuard(remediation);
   if (guard !== undefined) return guard;
   if (command === "apply" && candidate === undefined) {
     return "The fresh update check did not issue a usable server-approved candidate. Run `keiko update check` and retry.";
@@ -380,11 +387,16 @@ function successfulApply(session: UpdateSession | undefined): boolean {
 }
 
 async function runCommand(
-  runtime: UpdateRuntime, io: CliIo, deps: UpdateCliDeps, command: UpdateSubcommand, json: boolean,
+  runtime: UpdateRuntime,
+  io: CliIo,
+  deps: UpdateCliDeps,
+  command: UpdateSubcommand,
+  json: boolean,
 ): Promise<number> {
-  const report = command === "status"
-    ? await runtime.preflight.getStartupReport()
-    : await runtime.preflight.runManualCheck();
+  const report =
+    command === "status"
+      ? await runtime.preflight.getStartupReport()
+      : await runtime.preflight.runManualCheck();
   const status = runtime.session.getStatus();
   const remediation = remediationStatus(runtime, report);
   const candidate = candidateRequestForApply(report);
@@ -397,7 +409,11 @@ async function runCommand(
   }
   let exitCode = 0;
   if (outcome.result === "could-not-check") exitCode = 3;
-  else if (command === "apply" && outcome.result === "update-available" && candidate !== undefined) {
+  else if (
+    command === "apply" &&
+    outcome.result === "update-available" &&
+    candidate !== undefined
+  ) {
     exitCode = await runApply(runtime, io, deps, report, status, candidate, json);
   } else if (refused) {
     if (!json) io.err(`keiko update apply: ${outcome.message}\n`);
@@ -408,13 +424,19 @@ async function runCommand(
 }
 
 async function runApply(
-  runtime: UpdateRuntime, io: CliIo, deps: UpdateCliDeps, report: UpdatePreflightReport,
-  status: UpdateSessionStatus, candidate: UpdateSessionStartRequest, json: boolean,
+  runtime: UpdateRuntime,
+  io: CliIo,
+  deps: UpdateCliDeps,
+  report: UpdatePreflightReport,
+  status: UpdateSessionStatus,
+  candidate: UpdateSessionStartRequest,
+  json: boolean,
 ): Promise<number> {
   const started = runtime.session.start(candidate, report);
-  if (!json) io.out(
-    `Update session: ${started.reused ? "reused" : "started"} for ${report.targetVersion ?? "the approved target"}\n`,
-  );
+  if (!json)
+    io.out(
+      `Update session: ${started.reused ? "reused" : "started"} for ${report.targetVersion ?? "the approved target"}\n`,
+    );
   const terminal = await waitForTerminalSession(
     runtime.session,
     started.session.sessionId,

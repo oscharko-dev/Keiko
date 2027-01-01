@@ -56,12 +56,12 @@ these commands for a single object on stdout when the command returns a report.
 Read `result` for the preflight decision and `exitCode` for the command outcome. In text mode,
 look for the `Result` line.
 
-| Result | Meaning | status / check | apply |
-| --- | --- | --- | --- |
-| `current` | Keiko verified that the installed version is current. | 0 | 0 |
-| `update-available` | A newer version exists. Run a manual check for any pending review. | 0 | 0 on success or restart required, 1 on failure |
-| `blocked` | Installation requires another step, permission or a different installation method. | 0 | 1 for a refused update, 0 for an externally managed or ineligible installation without a version lookup |
-| `could-not-check` | Keiko could not verify the latest version. | 3 | 3 |
+| Result             | Meaning                                                                            | status / check | apply                                                                                                   |
+| ------------------ | ---------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------- |
+| `current`          | Keiko verified that the installed version is current.                              | 0              | 0                                                                                                       |
+| `update-available` | A newer version exists. Run a manual check for any pending review.                 | 0              | 0 on success or restart required, 1 on failure                                                          |
+| `blocked`          | Installation requires another step, permission or a different installation method. | 0              | 1 for a refused update, 0 for an externally managed or ineligible installation without a version lookup |
+| `could-not-check`  | Keiko could not verify the latest version.                                         | 3              | 3                                                                                                       |
 
 Unexpected command failures return 1 and invalid arguments return 2. In these cases read stderr
 for the diagnostic, as stdout may be empty. Use `result` to distinguish successful inspections.
