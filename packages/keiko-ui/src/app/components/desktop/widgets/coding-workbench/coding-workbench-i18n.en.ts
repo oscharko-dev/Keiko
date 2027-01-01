@@ -2536,7 +2536,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "A Coding run is still active. Wait for it to finish or stop it ({code}).",
   "codingWorkbench.hold.run-starting": "A Coding run is starting. Wait for its status ({code}).",
   "codingWorkbench.hold.undo-open":
-    "An Undo or Restore in this folder needs your attention. Open the earlier task and finish it or close its notice.",
+    "An Undo or Restore in this folder needs your attention. Open the earlier task and finish it or close its notice ({code}).",
   "codingWorkbench.hold.task-held-elsewhere":
     "This task is in use elsewhere. Try again later ({code}).",
   "codingWorkbench.hold.checkout-switching":

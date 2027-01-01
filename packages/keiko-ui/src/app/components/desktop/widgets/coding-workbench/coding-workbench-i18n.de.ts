@@ -2631,7 +2631,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Ein Coding-Lauf ist noch aktiv. Warte, bis er endet, oder halte ihn an ({code}).",
   "codingWorkbench.hold.run-starting": "Ein Coding-Lauf startet. Warte auf seinen Status ({code}).",
   "codingWorkbench.hold.undo-open":
-    "In diesem Ordner ist ein Vorgang offen. Öffne die frühere Aufgabe. Mach die Änderungen vollständig rückgängig oder stelle sie wieder her. Du kannst auch den Hinweis schließen.",
+    "In diesem Ordner ist ein Vorgang offen. Öffne die frühere Aufgabe. Mach die Änderungen vollständig rückgängig oder stelle sie wieder her. Du kannst auch den Hinweis schließen ({code}).",
   "codingWorkbench.hold.task-held-elsewhere":
     "Diese Aufgabe wird anderweitig verwendet. Versuche es später erneut ({code}).",
   "codingWorkbench.hold.checkout-switching":
