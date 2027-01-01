@@ -939,6 +939,26 @@ describe("MemoryListContent — earlier entries", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a conflicted value in German history and marks it as unused", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl } = serverWith([makeRecord({ body: "Alter Plan", status: "conflicted" })]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      render(
+        <I18nProvider>
+          <MemoryListContent query="" onQueryChange={vi.fn()} fetchMemoriesImpl={fetchImpl} />
+        </I18nProvider>,
+      );
+      const toggle = await screen.findByRole("button", { name: "Frühere Einträge" });
+      expect(screen.queryByText("Alter Plan")).not.toBeInTheDocument();
+      await user.click(toggle);
+      const row = (await screen.findByText("Alter Plan")).closest("li");
+      expect(row).toHaveTextContent("Keiko nutzt das nicht mehr. Du kannst es löschen.");
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
   it("is named in German with the informal tone", async () => {
     window.localStorage.setItem(I18N_STORAGE_KEY, "de");
     try {

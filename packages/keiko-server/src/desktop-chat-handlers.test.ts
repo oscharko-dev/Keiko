@@ -53,6 +53,7 @@ import type {
 } from "@oscharko-dev/keiko-model-gateway";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type {
+  MemoryEdgeId,
   MemoryId,
   MemoryRecord,
   MemoryScope,
@@ -397,10 +398,11 @@ function insertAcceptedMemory(
   body: string,
   scope: MemoryScope = { kind: "user", userId: makeMemoryUserId("local-operator") },
   type: MemoryRecord["type"] = "preference",
+  id = makeMemoryId(`mem-${String(Date.now())}`),
 ): MemoryRecord {
   const now = Date.now();
   return vault.insertMemory({
-    id: makeMemoryId(`mem-${String(now)}`),
+    id,
     schemaVersion: "1",
     scope,
     type,
@@ -3420,6 +3422,67 @@ describe("desktop chat routes", () => {
       ).toBe(true);
     });
     memoryVault.close();
+  });
+
+  it("answers a German question about a replaced preference with its earlier value", async () => {
+    seedRecallHistory(store, projectDir);
+    const memoryDir = join(tmp, "memory-german-history");
+    mkdirSync(memoryDir);
+    const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+    try {
+      const earlier = insertAcceptedMemory(memoryVault, "Ich bevorzuge Listen mit Nummerierung.");
+      const current = insertAcceptedMemory(
+        memoryVault,
+        "Ich bevorzuge Tabellen mit Summenzeile.",
+        undefined,
+        "preference",
+        makeMemoryId("mem-current"),
+      );
+      memoryVault.updateMemory(earlier.id, { status: "superseded" }, Date.now());
+      memoryVault.insertEdge({
+        id: "history-edge" as MemoryEdgeId,
+        schemaVersion: "1",
+        fromMemoryId: earlier.id,
+        toMemoryId: current.id,
+        kind: "supersedes",
+        createdAt: Date.now(),
+      });
+      const question = "Was wollte ich vor den Tabellen mit Summenzeile?";
+      const model: ModelPort = {
+        call(request, signal): Promise<NormalizedResponse> {
+          const system = request.messages[0]?.content ?? "";
+          const prompt = request.messages.at(-1)?.content ?? "";
+          const history = /earlier value, since replaced: Ich bevorzuge (.+)/u.exec(prompt);
+          const german = system.includes("Respond in the same language as the user's question");
+          const prior = history?.[1];
+          const reply =
+            german && prior !== undefined && prompt.includes(question) ? `Früher: ${prior}` : "[]";
+          return fakeModel(reply).call(request, signal);
+        },
+      };
+      await restartWithDeps(deps(model, { memoryVault }));
+      const chat = store.createChat(projectDir, "t", CHAT_MODEL);
+      const response = await browser.fetch(`${base()}/api/desktop/chat`, {
+        method: "POST",
+        headers: POST_JSON_HEADERS,
+        body: JSON.stringify({
+          chatId: chat.id,
+          projectPath: projectDir,
+          modelId: CHAT_MODEL,
+          content: question,
+          memory: { enabled: true, budgetTokens: 900, context: {} },
+        }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        messages: [
+          { role: "user" },
+          { role: "assistant", content: "Früher: Listen mit Nummerierung." },
+        ],
+      });
+    } finally {
+      memoryVault.close();
+    }
   });
 
   it("returns empty memory result and omits prompt injection when memory.enabled is false", async () => {
