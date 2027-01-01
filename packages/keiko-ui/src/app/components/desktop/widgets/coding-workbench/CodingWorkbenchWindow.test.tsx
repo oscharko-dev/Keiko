@@ -14267,6 +14267,53 @@ describe("turn revert (B3, S04)", () => {
     expect(screen.queryByRole("button", { name: "Undo last turn" })).not.toBeInTheDocument();
   });
 
+  it("finishes an undo Keiko's own end cut off on the ended run, and has the files read again", async () => {
+    const invalidated = vi.fn();
+    window.addEventListener("keiko:git-repository-state-invalidated", invalidated);
+    try {
+      revertHookMock.mockReturnValue({
+        revert: {
+          staged: false,
+          fileCount: 0,
+          additions: 0,
+          deletions: 0,
+          interrupted: {
+            action: "undo",
+            written: { count: 1, paths: ["a.txt"] },
+            outstanding: { count: 2, paths: ["b.txt", "c.txt"] },
+            unclear: { count: 0, paths: [] },
+            canFinish: true,
+          },
+        },
+      });
+      const liveActions = renderWorkbench(
+        liveState({
+          run: {
+            status: "ready",
+            value: snapshot({ state: "recovery-required", runId: "run-1" }),
+            error: null,
+          },
+        }),
+        actions(),
+        undefined,
+        activeWorkspaceWithBinding("/repo", "/repo-task"),
+      );
+
+      expect(screen.getAllByText("Undo not finished")).toHaveLength(1);
+      await userEvent.click(screen.getByRole("button", { name: "Finish undo" }));
+
+      expect(liveActions.revert).toHaveBeenCalledExactlyOnceWith(
+        "undo",
+        expect.objectContaining({ runId: "run-1", finishes: true }),
+      );
+      await waitFor(() => {
+        expect(invalidated).toHaveBeenCalled();
+      });
+    } finally {
+      window.removeEventListener("keiko:git-repository-state-invalidated", invalidated);
+    }
+  });
+
   it("offers Restore while an undo is staged and restores through the same action", async () => {
     const user = userEvent.setup();
     revertHookMock.mockReturnValue({ revert: { ...NEWEST, staged: true } });

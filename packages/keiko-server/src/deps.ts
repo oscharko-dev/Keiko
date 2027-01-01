@@ -649,6 +649,7 @@ import {
   type ResolvedCodingRun,
   type RunResolver,
 } from "./coding-runtime/codingRunHost.js";
+import { createOpenRevertRecords } from "./coding-runtime/interruptedRevert.js";
 import {
   CodingScheduledWakes,
   codingWakeCapacityBlock,
@@ -7770,6 +7771,11 @@ function buildRunResolver(
   if (plane === undefined || ledger === undefined) return undefined;
   const events = shared.eventHub;
   const records = plane.orchestrator.retainedRunRecords();
+  const interruptedRevert = createOpenRevertRecords(
+    dirname(args.resolvedUiDbPath),
+    processServerLogSink(),
+  );
+  interruptedRevert.reconcile((runId) => ledger.get(runId) !== undefined);
   return (runId) => {
     const record = ledger.get(runId);
     if (record === undefined) return undefined;
@@ -7784,6 +7790,7 @@ function buildRunResolver(
       retry: (...invocation) =>
         retryRetainedRun(windows, ledger.workbenchSlotOf?.(runId), invocation),
       purge: (id) => runProjection?.purge(id, "stop"),
+      interruptedRevert,
       memoriesUsed: shared.projectMemory?.memoriesUsedInRun,
     });
     return { record, content, host: { operations, events } };

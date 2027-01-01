@@ -257,6 +257,8 @@
   "coding-runtime.repository-rerank": "tools-workflows",
   "coding-runtime.revert.applied": "tools-workflows",
   "coding-runtime.revert.dispatch-failed": "tools-workflows",
+  "coding-runtime.revert.interrupted": "tools-workflows",
+  "coding-runtime.revert.interrupted-failed": "tools-workflows",
   "coding-runtime.revert.refused": "tools-workflows",
   "coding-runtime.ripgrep.resolved": "tools-workflows",
   "coding-runtime.run-state-base": "tools-workflows",

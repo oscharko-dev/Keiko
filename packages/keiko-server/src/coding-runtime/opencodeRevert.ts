@@ -13,8 +13,16 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import {
+  recordInterruptedRevertFailure,
+  type OpenRevertFile,
+  type OpenRevertRecord,
+  type OpenRevertRecords,
+} from "./interruptedRevert.js";
+import {
+  fileRevertPlans,
   selectiveRevert,
   writeSelection,
+  type FileRevertPlan,
   type SelectiveRevert,
 } from "./opencodeSelectiveRevert.js";
 import { correlationIdOrUnknown } from "../correlation.js";
@@ -63,6 +71,7 @@ import {
   fileSignatureSync,
   guardedNativeWrite,
   provenNotApplied,
+  RevertRecordUnwrittenError,
   signatures,
   undoDiagnosticFileName,
   UNCERTAIN_REASONS,
@@ -251,6 +260,8 @@ export interface OpenCodeStagedRevert extends CodingRuntimeRevertCounts {
   indexMoves?: TurnIndexMoves | undefined;
   /** The files as the turn left them, which a Restore writes back: what its write must produce. */
   redo?: ReadonlyMap<string, string> | undefined;
+  /** How Keiko could finish a write of its own end, per file it can prove (`interruptedRevert`). */
+  plans?: ReadonlyMap<string, FileRevertPlan> | undefined;
   /**
    * The runtime's write ended in a state the files cannot settle. The record claims nothing: a later
    * Undo, Restore or the undo window's end read the files again and settle it when they now show a
@@ -345,6 +356,8 @@ export interface OpenCodeRevertRun extends OpenCodeAgentImageRun {
     "active" | "clearRevert" | "commitRevert" | "messages" | "sessionDiff" | "stageRevert"
   >;
   revert?: OpenCodeStagedRevert | undefined;
+  /** Removes the durable record of the write in progress; kept while its outcome is uncertain. */
+  closeRevertRecord?: (() => void) | undefined;
   /**
    * Counts the run's interrupts (`abortTask`): it advances when one begins and again when it ends,
    * so an odd value means a stop is interrupting the session now. A state read that fails while it
@@ -372,6 +385,8 @@ export interface OpenCodeRevertPorts {
   /** Interrupts the turn in flight and resolves once the session is idle (`abortTask`). */
   readonly abortTask: (runId: string) => Promise<boolean>;
   readonly activityLog: ServerLogSink | undefined;
+  /** Where a write is noted before its first file, so that a crash cannot hide a half one. */
+  readonly openRecords?: Pick<OpenRevertRecords, "open"> | undefined;
   /** Set for a run confined in Keiko's sandbox on Windows: it offers no Undo and no Restore. */
   readonly undoUnavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
 }
@@ -424,11 +439,13 @@ async function commitStagedRevert(
       // `unsettled` outcome reports as a warning.
       return "unsettled";
     }
+    closeSettledRecord(run);
     if (run.revert === undefined) return "none";
   }
   try {
     await run.client.commitRevert(run.sessionId);
     run.revert = undefined;
+    closeSettledRecord(run);
     recordRevertApplied(
       ports.activityLog,
       runId,
@@ -492,8 +509,81 @@ async function revertTurn(
       return recordRevertRefusal(ports, runId, action, "run-unavailable", correlationId);
     return recordRevertRefusal(ports, runId, action, "revert-failed", correlationId, error);
   } finally {
+    closeSettledRecord(run);
     finish();
   }
+}
+
+/** The files settled the write, one way or the other, so its record has nothing left to tell. */
+function closeSettledRecord(run: OpenCodeRevertRun): void {
+  if (run.revert?.uncertain !== undefined) return;
+  run.closeRevertRecord?.();
+  run.closeRevertRecord = undefined;
+}
+
+/**
+ * Notes the write on disk and only then makes it. A record that cannot be written refuses the
+ * revert with every file untouched: what cannot even be noted could not be told after a crash.
+ */
+async function recordedWrite<Result>(
+  ports: OpenCodeRevertPorts,
+  run: OpenCodeRevertRun,
+  record: Omit<OpenRevertRecord, "runId" | "workspaceRoot">,
+  write: () => Promise<Result>,
+): Promise<Result> {
+  const { runId, workspaceRoot } = run;
+  try {
+    run.closeRevertRecord = ports.openRecords?.open({ runId, workspaceRoot, ...record });
+  } catch (error) {
+    throw new RevertRecordUnwrittenError(error);
+  }
+  return write();
+}
+
+/**
+ * The plans an undo of whole files needs for its record. The undo itself does not: when they cannot
+ * be read, it goes on, and a crash in it is still named, only without a way to finish.
+ */
+async function turnPlans(
+  ports: OpenCodeRevertPorts,
+  run: OpenCodeRevertRun,
+  turn: SelectedTurn & { readonly range: TurnRange | undefined; readonly correlationId: string },
+): Promise<ReadonlyMap<string, FileRevertPlan>> {
+  if (turn.selective !== undefined) return turn.selective.plans;
+  if (ports.openRecords === undefined) return new Map();
+  try {
+    const wanted = new Set(turn.files);
+    const { from, to } = turn.range ?? {};
+    const diffs = await run.client.sessionDiff(run.sessionId, undefined, from, to, wanted);
+    const starts = run.agentImages?.turnStart;
+    return fileRevertPlans(run.workspaceRoot, diffs, turn.proven, starts);
+  } catch (error) {
+    const { runId } = run;
+    recordInterruptedRevertFailure(ports.activityLog, runId, "plan", error, turn.correlationId);
+    return new Map();
+  }
+}
+
+function undoRecordFile(
+  run: OpenCodeRevertRun,
+  path: string,
+  before: string,
+  plan: FileRevertPlan | undefined,
+): OpenRevertFile {
+  if (plan !== undefined) return { path, before, after: plan.expected, patch: plan.undo };
+  const start = run.agentImages?.turnStart.get(path);
+  return start === undefined || start === START_UNKNOWN
+    ? { path, before }
+    : { path, before, after: start };
+}
+
+function restoreRecordFiles(staged: OpenCodeStagedRevert): readonly OpenRevertFile[] {
+  return [...(staged.witness ?? [])].map(([path, before]) => {
+    const after = staged.redo?.get(path);
+    const plan = staged.plans?.get(path);
+    const patch = plan?.expected === before ? plan.restore : undefined;
+    return { path, before, ...(after === undefined ? {} : { after, patch }) };
+  });
 }
 
 interface AppliedRevert extends CodingRuntimeRevertCounts {
@@ -686,6 +776,14 @@ async function stageTurnRevert(
   },
 ): Promise<RevertOutcome> {
   const { boundary } = turn;
+  const plans = await turnPlans(ports, run, turn);
+  const record = {
+    action: "undo" as const,
+    files: [...turn.proven].map(([path, before]) =>
+      undoRecordFile(run, path, before, plans.get(path)),
+    ),
+    staged: (await indexPathCount(ports, run)) > 0,
+  };
   // The sidecar only knows a whole-turn file switch. With exclusions it rewinds
   // history alone. Both the native and the scoped writer use the same gate.
   const guarded = await guardedNativeWrite({
@@ -693,7 +791,7 @@ async function stageTurnRevert(
     root: run.workspaceRoot,
     files: turn.files,
     before: turn.proven,
-    call: () => stageSelection(run, boundary, turn),
+    call: () => recordedWrite(ports, run, record, () => stageSelection(run, boundary, turn)),
   });
   if (guarded.kind === "changed") return { ok: false, reason: "workspace-changed" };
   if (guarded.kind === "failed") throw guarded.error;
@@ -704,7 +802,7 @@ async function stageTurnRevert(
       reason: "unexpected-content",
       error: undefined,
     });
-  return recordStagedTurn(ports, run, guarded.result, {
+  const outcome = await recordStagedTurn(ports, run, guarded.result, {
     ...turn,
     landed: guarded.landed,
     expected,
@@ -714,6 +812,8 @@ async function stageTurnRevert(
         .filter((file) => run.agentImages?.turnStart.get(file) === START_UNKNOWN),
     ),
   });
+  if (run.revert !== undefined) run.revert.plans = plans;
+  return outcome;
 }
 
 /**
@@ -1068,7 +1168,13 @@ async function clearOrRollBack(
     files: staged.files,
     before: staged.witness ?? new Map<string, string>(),
     after: staged.redo,
-    call: () => clearStagedFiles(run, staged),
+    call: () =>
+      recordedWrite(
+        ports,
+        run,
+        { action: "restore", files: restoreRecordFiles(staged), staged: false },
+        () => clearStagedFiles(run, staged),
+      ),
   });
   if (guarded.kind === "done") return { ok: true, settlement: guarded.settlement };
   if (guarded.kind === "uncertain") {
@@ -1237,6 +1343,7 @@ export async function settleUncertainRevertOnTurn(
   const uncertain = run.revert?.uncertain;
   if (uncertain === undefined) return;
   const settled = await settleUncertainRevert({ activityLog }, run, correlationId);
+  closeSettledRecord(run);
   if (settled !== "unknown") return;
   writeRefusal(activityLog, run.runId, "submit", "outcome-uncertain", correlationId, undefined, {
     uncertainReason: uncertain.reason,

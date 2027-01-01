@@ -2809,6 +2809,24 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.unsettled.sendRefused": "Senden ist gesperrt, bis das geklärt ist.",
   "codingWorkbench.revert.unsettled":
     "Das Rückgängigmachen ist nicht abgeschlossen: Die Dateien zeigen weder den Stand vor noch nach deiner letzten Anfrage, deshalb hält Keiko neue Nachrichten zurück. Stelle einen der beiden Stände wieder her und sende erneut, oder halte den Lauf an, um weiterzuarbeiten.",
+  "codingWorkbench.revert.interrupted.undo.title": "Rückgängig nicht abgeschlossen",
+  "codingWorkbench.revert.interrupted.restore.title": "Wiederherstellen nicht abgeschlossen",
+  "codingWorkbench.revert.interrupted.undo.text":
+    "Keiko wurde beendet, während es deine Dateien zurückschrieb. Dateien mit dem Stand vor deiner letzten Anfrage: {written} von {total}.",
+  "codingWorkbench.revert.interrupted.restore.text":
+    "Keiko wurde beendet, während es die Änderungen wiederherstellte. Dateien, die sie wieder haben: {written} von {total}.",
+  "codingWorkbench.revert.interrupted.unclear":
+    "Dateien mit keinem der beiden Stände: {count}. Sie können halb geschrieben oder seitdem geändert worden sein. Keiko lässt sie, wie sie sind; sieh sie dir in Git oder im Editor an.",
+  "codingWorkbench.revert.interrupted.manual":
+    "Den Rest kann Keiko nicht selbst schreiben. Hole ihn mit Git oder im Editor zurück.",
+  "codingWorkbench.revert.interrupted.staged":
+    "Was die Anfrage in Git vorgemerkt hat, bleibt vorgemerkt.",
+  "codingWorkbench.revert.interrupted.undo.finish": "Rückgängig abschließen",
+  "codingWorkbench.revert.interrupted.restore.finish": "Wiederherstellen abschließen",
+  "codingWorkbench.revert.interrupted.files": "Dateien zeigen",
+  "codingWorkbench.revert.interrupted.files.outstanding": "Noch zu schreiben: {count}",
+  "codingWorkbench.revert.interrupted.files.unclear": "Selbst prüfen: {count}",
+  "codingWorkbench.revert.interrupted.files.written": "Schon geschrieben: {count}",
   "codingWorkbench.revert.index.restored":
     "Was sie vorgemerkt hat, ist wieder nicht vorgemerkt, wie zuvor.",
   "codingWorkbench.revert.index.partial":

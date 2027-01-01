@@ -315,7 +315,11 @@ import {
   type TaskBranchMove,
 } from "./codingWorkbenchTaskBranch";
 import { Button } from "../shared/Button";
-import { CodingWorkbenchRevertBar } from "./CodingWorkbenchRevert";
+import { notifyGitRepositoryStateInvalidated } from "../cards/git-repository-state-events";
+import {
+  CodingWorkbenchRevertBar,
+  type CodingWorkbenchRevertBarProps,
+} from "./CodingWorkbenchRevert";
 import { CodingWorkbenchTurnSummary } from "./CodingWorkbenchTurnSummary";
 import { turnGitLineShown } from "./CodingWorkbenchTurnGit";
 import {
@@ -4653,16 +4657,34 @@ function turnWroteFiles(git: ReturnType<typeof useCodingWorkbenchRevert>["git"])
 }
 
 function WorkbenchTurnUndo({
+  root,
   state,
   actions,
   revert,
   inCard,
 }: {
+  readonly root: string | null;
   readonly inCard: boolean;
   readonly state: CodingWorkbenchRuntimeState;
   readonly actions: WorkbenchColumnsProps["actions"];
   readonly revert: ReturnType<typeof useCodingWorkbenchRevert>;
 }): ReactNode {
+  const finishes = revert.revert?.interrupted !== undefined;
+  const onRevert: CodingWorkbenchRevertBarProps["onRevert"] = (action, includePaths) => {
+    const run = state.run.value;
+    if (run?.runId === undefined) return;
+    void actions
+      .revert(action, {
+        runId: run.runId,
+        revision: run.revision,
+        ...(finishes ? { finishes } : {}),
+        ...(includePaths === undefined ? {} : { includePaths }),
+      })
+      .finally(() => {
+        // It wrote files of an ended run, whose revision stands still: nothing else says so.
+        if (finishes) notifyGitRepositoryStateInvalidated(root ?? "");
+      });
+  };
   return (
     <CodingWorkbenchRevertBar
       revert={revert.revert}
@@ -4673,15 +4695,7 @@ function WorkbenchTurnUndo({
       busy={state.mutation.status === "pending" || revert.refreshing}
       applying={state.mutation.kind === "revert" && state.mutation.status === "pending"}
       sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
-      onRevert={(action, includePaths): void => {
-        const run = state.run.value;
-        if (run?.runId !== undefined)
-          void actions.revert(action, {
-            runId: run.runId,
-            revision: run.revision,
-            ...(includePaths === undefined ? {} : { includePaths }),
-          });
-      }}
+      onRevert={onRevert}
     />
   );
 }
@@ -5167,7 +5181,13 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     revert: revert.revert !== null || turnGitLineShown(revert.git),
   });
   const undo = (
-    <WorkbenchTurnUndo state={state} actions={actions} revert={revert} inCard={showsTurnSummary} />
+    <WorkbenchTurnUndo
+      root={liveWorkspaceRoot}
+      state={state}
+      actions={actions}
+      revert={revert}
+      inCard={showsTurnSummary}
+    />
   );
   const scopedActions = [
     summaryTarget !== undefined,

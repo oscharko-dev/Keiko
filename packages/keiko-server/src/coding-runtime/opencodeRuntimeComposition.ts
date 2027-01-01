@@ -249,6 +249,7 @@ import {
   type OpenCodeCommandPresentation,
   type OpenCodeCommandsRunPort,
 } from "./opencodeCommands.js";
+import type { OpenRevertRecords } from "./interruptedRevert.js";
 import {
   beginOpenCodeTurnImages,
   createOpenCodeRevertRunPort,
@@ -898,6 +899,8 @@ export interface OpenCodeRuntimeCompositionInput {
   readonly mcpPlatform?: NodeJS.Platform | undefined;
   readonly portable: VerifiedPortableInput;
   readonly stateBaseRoot: string;
+  /** Where an Undo or Restore is noted before it writes; absent, a crash in one goes untold. */
+  readonly openRevertRecords?: Pick<OpenRevertRecords, "open"> | undefined;
   /** Picks another folder for a run's state before it is made; it answers with one in every case. */
   readonly chooseStateBase?: ((runId: string, signal: AbortSignal) => Promise<string>) | undefined;
   /**
@@ -1368,6 +1371,7 @@ function runPortProfile(
     askHuman: input.askHuman,
     mcpRecovery: input.mcpRecovery,
     ...undoProfile(toolProfile, input.toolIsolation),
+    openRevertRecords: input.openRevertRecords,
     mcpAuthorization: toolProfile === "native",
     mappedMcpStatus: toolProfile === "direct" && hasRuntimeMcp(input),
     mcpCredentials: input.mcpCredentials,
@@ -1561,12 +1565,17 @@ function revertPorts(
   ports: Parameters<typeof createOpenCodeRevertRunPort>[0],
 ): Partial<OpenCodeRevertRunPort> {
   return profile.snapshots
-    ? createOpenCodeRevertRunPort({ ...ports, undoUnavailable: profile.undoUnavailable })
+    ? createOpenCodeRevertRunPort({
+        ...ports,
+        undoUnavailable: profile.undoUnavailable,
+        openRecords: profile.openRevertRecords,
+      })
     : {};
 }
 
 /** What the tool profile decides about a run's port. */
 interface RunPortProfile {
+  readonly openRevertRecords?: Pick<OpenRevertRecords, "open"> | undefined;
   readonly askHuman?: WorkbenchAskHumanRun | undefined;
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
   readonly mcpRecovery: (runId: string) => Promise<void>;
@@ -1757,7 +1766,11 @@ function createRunPort(
     ...runMcpPorts(readyRun, activityLog, profile),
     ...deliveryPorts,
     abortTask,
-    ...revertPorts(profile, { readyRun: revertRun, abortTask, activityLog }),
+    ...revertPorts(profile, {
+      readyRun: revertRun,
+      abortTask,
+      activityLog,
+    }),
     waitForTerminal: nativeWaitForTerminal(readyRun, profile, diagnostics, activityLog),
     turnWaitExpired: (runId) => readyRun(runId)?.runtimeAdapter.turnWaitExpired?.() === true,
     listSchedules: (runId) => liveRunSchedules(runs.get(runId)),

@@ -1184,6 +1184,13 @@ export const CODING_WORKBENCH_RUNTIME_REVERT_LIVE_STATES: readonly CodingWorkben
 export const CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES: readonly CodingWorkbenchRuntimeStateName[] =
   Object.freeze(["succeeded", "failed"] as const);
 
+/**
+ * The end states a run without a runtime can be in when a crash, or its own end, cut off an Undo or
+ * Restore. Such a run takes no new one; the same action only finishes the one that began.
+ */
+export const CODING_WORKBENCH_RUNTIME_REVERT_INTERRUPTED_STATES: readonly CodingWorkbenchRuntimeStateName[] =
+  Object.freeze(["succeeded", "failed", "cancelled", "taken-over", "recovery-required"] as const);
+
 export function isCodingWorkbenchRuntimeRevertAction(
   value: unknown,
 ): value is CodingWorkbenchRuntimeRevertAction {
@@ -1259,6 +1266,8 @@ export interface CodingWorkbenchRuntimeRevertState {
    * nothing is unsettled.
    */
   readonly unsettled?: boolean | undefined;
+  /** What is left of an Undo or Restore that Keiko's own end cut off; absent when none was. */
+  readonly interrupted?: CodingWorkbenchRuntimeInterruptedRevert | undefined;
   /**
    * The run's newest settled turn changed files, and this run offers no Undo for them:
    * `windows` for a sandboxed Windows run, `state-path-too-long` for a missing Windows
@@ -1266,6 +1275,28 @@ export interface CodingWorkbenchRuntimeRevertState {
    * The reason survives runtime shutdown.
    */
   readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
+}
+
+/** Files of a cut-off write in one state: the whole number, and those a list can show. */
+export interface CodingWorkbenchRuntimeInterruptedFiles {
+  readonly count: number;
+  readonly paths: readonly string[];
+}
+
+/**
+ * An Undo or Restore that was writing files when Keiko ended. Every file is compared with the two
+ * states the write knows, now and not then: `written` shows the new one, `outstanding` the old one,
+ * and `unclear` neither, so it may be half written or changed since. Nothing is ever guessed.
+ */
+export interface CodingWorkbenchRuntimeInterruptedRevert {
+  readonly action: CodingWorkbenchRuntimeRevertAction;
+  readonly written: CodingWorkbenchRuntimeInterruptedFiles;
+  readonly outstanding: CodingWorkbenchRuntimeInterruptedFiles;
+  readonly unclear: CodingWorkbenchRuntimeInterruptedFiles;
+  /** Asking for `action` again finishes every outstanding file; the unclear ones stay untouched. */
+  readonly canFinish: boolean;
+  /** The Git index of the turn's staged paths was not put back, and finishing does not either. */
+  readonly staged?: true | undefined;
 }
 
 /**
@@ -1376,6 +1407,7 @@ function validateRevertState(value: unknown, errors: string[]): void {
         "indexPathCount",
         "indexIncomplete",
         "unsettled",
+        "interrupted",
         "unavailable",
       ],
       "revertChannelPayload",
@@ -1399,8 +1431,37 @@ function validateRevertState(value: unknown, errors: string[]): void {
 function validateRevertFiles(value: Record<string, unknown>, errors: string[]): void {
   if (value.files !== undefined && !turnFilesValid(value.files, value.fileCount))
     errors.push("revertChannelPayload.files is invalid");
+  if (value.interrupted !== undefined && !interruptedRevertValid(value.interrupted))
+    errors.push("revertChannelPayload.interrupted is invalid");
   if (value.unattributed !== undefined && !unattributedValid(value.unattributed, value.fileCount))
     errors.push("revertChannelPayload.unattributed is invalid");
+}
+
+function interruptedRevertValid(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    exactKeys(
+      value,
+      ["action", "written", "outstanding", "unclear", "canFinish", "staged"],
+      "interrupted",
+    ).length === 0 &&
+    isCodingWorkbenchRuntimeRevertAction(value.action) &&
+    [value.written, value.outstanding, value.unclear].every(interruptedFilesValid) &&
+    typeof value.canFinish === "boolean" &&
+    (value.staged === undefined || value.staged === true)
+  );
+}
+
+function interruptedFilesValid(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    exactKeys(value, ["count", "paths"], "files").length === 0 &&
+    revertCountValid(value.count) &&
+    Array.isArray(value.paths) &&
+    value.paths.length <= CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES &&
+    value.paths.length <= Number(value.count) &&
+    value.paths.every(isCodingWorkbenchTurnFilePath)
+  );
 }
 
 function unattributedValid(value: unknown, fileCount: unknown): boolean {

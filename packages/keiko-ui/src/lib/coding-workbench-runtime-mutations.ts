@@ -23,6 +23,7 @@ import {
   type CodingWorkbenchRuntimeInboxAction,
   type CodingWorkbenchRuntimeRevertAction,
   CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES,
+  CODING_WORKBENCH_RUNTIME_REVERT_INTERRUPTED_STATES,
   CODING_WORKBENCH_RUNTIME_REVERT_LIVE_STATES,
   lastAllowedCodingRunMode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
@@ -488,7 +489,20 @@ export function revertAdmitsRunState(state: string | undefined): boolean {
   return state !== undefined && REVERT_STATES.has(state);
 }
 
+// An undo that Keiko's own end cut off is finished on a run without a runtime, however it ended.
+const INTERRUPTED_REVERT_STATES: ReadonlySet<string> = new Set(
+  CODING_WORKBENCH_RUNTIME_REVERT_INTERRUPTED_STATES,
+);
+
+function admitsRevertOf(target: CodingWorkbenchRevertTarget, state: string): boolean {
+  return target.finishes === true
+    ? INTERRUPTED_REVERT_STATES.has(state)
+    : revertAdmitsRunState(state);
+}
+
 export interface CodingWorkbenchRevertTarget {
+  /** Finishes the cut-off undo or restore of an ended run instead of making a new one. */
+  readonly finishes?: true | undefined;
   readonly includePaths?: readonly string[] | undefined;
   readonly runId: string;
   readonly revision: number;
@@ -507,7 +521,7 @@ export function createRevertMutation(
 ): CodingWorkbenchMutationCommand {
   const snapshot = current.run.value;
   const runId = snapshot?.runId;
-  if (!runId || snapshot === null || !revertAdmitsRunState(snapshot.state))
+  if (!runId || snapshot === null || !admitsRevertOf(target, snapshot.state))
     throw codingWorkbenchRuntimeActionError(
       "The last turn can only be undone while the run is open.",
     );

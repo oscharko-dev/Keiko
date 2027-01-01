@@ -28,6 +28,7 @@ Inline diffs lack a keyboard contract for split panes, virtual lines, stale comm
 - [CodingWorkbenchCommitReview.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchCommitReview.tsx)
 - [CodingWorkbenchDeliveryReview.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDeliveryReview.tsx)
 - [CodingWorkbenchDraftDelivery.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDraftDelivery.tsx)
+- [CodingWorkbenchInterruptedRevert.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchInterruptedRevert.tsx)
 - [CodingWorkbenchRevert.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRevert.module.css)
 - [CodingWorkbenchRevert.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRevert.tsx)
 - [CodingWorkbenchWindowedDiff.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindowedDiff.tsx)

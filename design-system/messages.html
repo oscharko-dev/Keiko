@@ -607,7 +607,9 @@
                 </td>
                 <td class="ex">
                   Keiko was closed or crashed; the run goes on with Continue. Also when the file it
-                  was writing may be incomplete.
+                  was writing may be incomplete, and when an undo stopped halfway: that notice says
+                  how many files are back and offers
+                  <a href="#undo-interrupted">Finish undo</a>.
                 </td>
               </tr>
               <tr>
@@ -897,6 +899,46 @@
                 <div class="c-msg-act">
                   <button class="c-btn c-btn--sm c-btn--primary">Keiko neu laden</button>
                 </div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn c-msg--compact" id="undo-interrupted">
+              <span class="c-msg-ico"
+                ><span class="ico" data-licon="alert" data-size="18"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Undo not finished</div>
+                <div class="c-msg-tx">
+                  Keiko ended while it wrote your files back. Files with the state before your last
+                  request: 30 of 90.
+                </div>
+                <div class="c-msg-act">
+                  <button class="c-btn c-btn--sm c-btn--primary">Finish undo</button>
+                </div>
+                <details>
+                  <summary class="c-disclosure">Show files</summary>
+                  <p>Still to write: 60 · Already written: 30</p>
+                </details>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn c-msg--compact" lang="de">
+              <span class="c-msg-ico"
+                ><span class="ico" data-licon="alert" data-size="18"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Rückgängig nicht abgeschlossen</div>
+                <div class="c-msg-tx">
+                  Keiko wurde beendet, während es deine Dateien zurückschrieb. Dateien mit dem Stand
+                  vor deiner letzten Anfrage: 29 von 90. Dateien mit keinem der beiden Stände: 1.
+                  Sie können halb geschrieben oder seitdem geändert worden sein. Keiko lässt sie,
+                  wie sie sind; sieh sie dir in Git oder im Editor an.
+                </div>
+                <div class="c-msg-act">
+                  <button class="c-btn c-btn--sm c-btn--primary">Rückgängig abschließen</button>
+                </div>
+                <details>
+                  <summary class="c-disclosure">Dateien zeigen</summary>
+                  <p>Noch zu schreiben: 60 · Selbst prüfen: 1 · Schon geschrieben: 29</p>
+                </details>
               </div>
             </div>
             <div id="narrow-hint" style="max-width: 300px">

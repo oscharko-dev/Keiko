@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchRunMemoriesUsed } from "@oscharko-dev/keiko-contracts";
 import { retainedCodingRunOperations } from "./codingRunHost.js";
 import type { CodingRetainedRunRecords } from "./codingRuntimeOrchestrator.js";
+import type { InterruptedRevertPort } from "./interruptedRevert.js";
 import type { CodingRuntimeSnapshot } from "./codingRuntimeSnapshotStore.js";
 
 const RUN_ID = "run-retained-memories";
@@ -54,5 +55,106 @@ describe("retainedCodingRunOperations memoriesUsed", () => {
       partial: false,
       unavailable: false,
     });
+  });
+});
+
+describe("retainedCodingRunOperations after a cut-off undo", () => {
+  const record = { runId: RUN_ID, revision: 7 } as CodingRuntimeSnapshot;
+  const LEFT = {
+    action: "undo",
+    written: { count: 1, paths: ["a.txt"] },
+    outstanding: { count: 1, paths: ["b.txt"] },
+    unclear: { count: 0, paths: [] },
+    canFinish: true,
+  } as const;
+  const ASK = { requestId: "request-1", expectedRevision: 7, action: "undo" };
+  const REASON = {
+    staged: false,
+    fileCount: 0,
+    additions: 0,
+    deletions: 0,
+    unavailable: "turn-not-recorded",
+  } as const;
+
+  function host(
+    port: InterruptedRevertPort | undefined,
+  ): ReturnType<typeof retainedCodingRunOperations> {
+    return retainedCodingRunOperations({
+      runId: RUN_ID,
+      read: () => record,
+      records: {
+        undoUnavailable: () => REASON,
+        snapshot: () => ({ runId: RUN_ID }),
+      } as unknown as CodingRetainedRunRecords,
+      retry: () => Promise.resolve({ ok: false, failureCode: "invalid-intent" }),
+      interruptedRevert: port,
+    });
+  }
+
+  function port(finish: Awaited<ReturnType<InterruptedRevertPort["finish"]>>): {
+    readonly [Name in keyof InterruptedRevertPort]: ReturnType<
+      typeof vi.fn<InterruptedRevertPort[Name]>
+    >;
+  } {
+    return {
+      state: vi.fn<InterruptedRevertPort["state"]>(() => Promise.resolve(LEFT)),
+      finish: vi.fn<InterruptedRevertPort["finish"]>(() => Promise.resolve(finish)),
+    };
+  }
+
+  it("tells what is left, and the reason for no undo only when nothing is", async () => {
+    const left = port({ ok: true, fileCount: 1, additions: 0, deletions: 0 });
+    await expect(host(left).revertState(RUN_ID)).resolves.toEqual({
+      staged: false,
+      fileCount: 0,
+      additions: 0,
+      deletions: 0,
+      interrupted: LEFT,
+    });
+    left.state.mockResolvedValue(undefined);
+    await expect(host(left).revertState(RUN_ID)).resolves.toEqual(REASON);
+    await expect(host(undefined).revertState(RUN_ID)).resolves.toEqual(REASON);
+    await expect(host(left).revertState("run-other")).resolves.toBeUndefined();
+  });
+
+  it("finishes exactly the action asked for at the run's own revision", async () => {
+    const left = port({ ok: true, fileCount: 1, additions: 0, deletions: 0 });
+    await expect(host(left).submitRevert(RUN_ID, ASK, "corr-1")).resolves.toEqual({
+      ok: true,
+      snapshot: { runId: RUN_ID },
+    });
+    expect(left.finish).toHaveBeenCalledExactlyOnceWith(RUN_ID, "undo", "corr-1");
+  });
+
+  it.each([
+    ["no object", null],
+    ["another revision", { ...ASK, expectedRevision: 6 }],
+    ["another action", { ...ASK, action: "commit" }],
+    ["no request id", { ...ASK, requestId: 1 }],
+    ["a field of its own", { ...ASK, includePaths: ["a.txt"] }],
+  ])("refuses %s without a write", async (_name, input) => {
+    const left = port({ ok: true, fileCount: 1, additions: 0, deletions: 0 });
+    await expect(host(left).submitRevert(RUN_ID, input)).resolves.toEqual({
+      ok: false,
+      failureCode: "invalid-intent",
+    });
+    expect(left.finish).not.toHaveBeenCalled();
+  });
+
+  it("names why nothing was finished", async () => {
+    await expect(
+      host(port({ ok: false, reason: "workspace-changed" })).submitRevert(RUN_ID, ASK),
+    ).resolves.toEqual({
+      ok: false,
+      failureCode: "invalid-intent",
+      revertRefusalReason: "files-changed",
+    });
+    await expect(
+      host(port({ ok: false, reason: "revert-failed" })).submitRevert(RUN_ID, ASK),
+    ).resolves.toEqual({ ok: false, failureCode: "runtime-failed" });
+    await expect(host(undefined).submitRevert(RUN_ID, ASK)).resolves.toMatchObject({ ok: false });
+    await expect(
+      host(port({ ok: false, reason: "revert-failed" })).submitRevert("run-other", ASK),
+    ).resolves.toMatchObject({ ok: false });
   });
 });

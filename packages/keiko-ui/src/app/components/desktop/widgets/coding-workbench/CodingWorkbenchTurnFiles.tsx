@@ -66,7 +66,8 @@ export function turnFileList(
 ): TurnFileList {
   if (revert?.staged === true || (revert === null && undo.kept))
     return { ...NO_FILES, kind: "undone" };
-  if (revert !== null) return requestFiles(revert);
+  // A cut-off undo knows which files it wrote, not what the request changed.
+  if (revert !== null && revert.interrupted === undefined) return requestFiles(revert);
   if (!undo.closed || changes.status !== "ready" || changes.files.length === 0) return NO_FILES;
   const files = changes.files.map(({ path }) => ({ path }));
   return { kind: "open", files, count: Math.max(files.length, changes.totalFiles) };

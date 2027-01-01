@@ -4186,16 +4186,29 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {
       start: [],
-      state: ["coding-runtime.revert.applied"],
+      state: ["coding-runtime.revert.applied", "coding-runtime.revert.interrupted"],
       end: [],
-      failure: ["coding-runtime.revert.refused"],
+      failure: ["coding-runtime.revert.interrupted-failed", "coding-runtime.revert.refused"],
       loss: [],
     },
-    requiredCausalOperations: ["coding-runtime.revert.applied", "coding-runtime.revert.refused"],
+    requiredCausalOperations: [
+      "coding-runtime.revert.applied",
+      "coding-runtime.revert.interrupted",
+      "coding-runtime.revert.interrupted-failed",
+      "coding-runtime.revert.refused",
+    ],
     requiredLossOperations: [],
-    requiredProofOperations: ["coding-runtime.revert.applied", "coding-runtime.revert.refused"],
+    requiredProofOperations: [
+      "coding-runtime.revert.applied",
+      "coding-runtime.revert.interrupted",
+      "coding-runtime.revert.interrupted-failed",
+      "coding-runtime.revert.refused",
+    ],
     requiredReplayProofIds: [],
-    requiredResourceOperations: ["coding-runtime.revert.applied"],
+    requiredResourceOperations: [
+      "coding-runtime.revert.applied",
+      "coding-runtime.revert.interrupted",
+    ],
     requiredEvidenceClasses: [
       "closed-enum",
       "completeness-state",
@@ -4204,8 +4217,14 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "loss-state",
       "opaque-id",
     ],
-    requiredFrameOperations: ["coding-runtime.revert.refused"],
-    requiredCauseOperations: ["coding-runtime.revert.refused"],
+    requiredFrameOperations: [
+      "coding-runtime.revert.interrupted-failed",
+      "coding-runtime.revert.refused",
+    ],
+    requiredCauseOperations: [
+      "coding-runtime.revert.interrupted-failed",
+      "coding-runtime.revert.refused",
+    ],
   },
   {
     contractKind: "activity-log-failure-class",

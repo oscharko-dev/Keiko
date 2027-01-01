@@ -20382,9 +20382,9 @@
       "lifecycleTransitions": ["failure", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": ["coding-runtime.revert.applied"],
+        "state": ["coding-runtime.revert.applied", "coding-runtime.revert.interrupted"],
         "end": [],
-        "failure": ["coding-runtime.revert.refused"],
+        "failure": ["coding-runtime.revert.interrupted-failed", "coding-runtime.revert.refused"],
         "loss": []
       },
       "causalEdges": [
@@ -20393,12 +20393,20 @@
           "mode": "correlation"
         },
         {
+          "op": "coding-runtime.revert.interrupted",
+          "mode": "correlation"
+        },
+        {
+          "op": "coding-runtime.revert.interrupted-failed",
+          "mode": "correlation"
+        },
+        {
           "op": "coding-runtime.revert.refused",
           "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["coding-runtime.revert.applied"],
+      "resourceSignals": ["coding-runtime.revert.applied", "coding-runtime.revert.interrupted"],
       "replayReferences": [],
       "operations": [
         {
@@ -20494,6 +20502,102 @@
             "causeChain": false
           },
           "proofIds": ["coding-runtime.revert.applied.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-runtime.revert.interrupted",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "action",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "fileCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "runId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            },
+            {
+              "name": "stage",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.revert.interrupted.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-runtime.revert.interrupted-failed",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "runId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            },
+            {
+              "name": "step",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["coding-runtime.revert.interrupted-failed.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         },

@@ -6,6 +6,7 @@ import {
   CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES,
   isCodingWorkbenchTurnFilePath,
   type CodingWorkbenchRuntimeGitOutcome,
+  type CodingWorkbenchRuntimeInterruptedRevert,
   type CodingWorkbenchRuntimeRevertIndexOutcome,
   type CodingWorkbenchRuntimeRevertState,
   type CodingWorkbenchRuntimeRevertUnavailable,
@@ -94,6 +95,8 @@ export interface CodingRuntimeRevertState extends CodingRuntimeRevertCounts {
   readonly indexIncomplete?: boolean | undefined;
   /** An Undo or Restore the files could not settle holds the next turn back; absent otherwise. */
   readonly unsettled?: boolean | undefined;
+  /** What a crash left of this run's last Undo or Restore; absent when none was cut off. */
+  readonly interrupted?: CodingWorkbenchRuntimeInterruptedRevert | undefined;
   /** The newest turn changed files and the run offers no Undo for them; absent otherwise. */
   readonly unavailable?: CodingRuntimeUndoUnavailable | undefined;
 }

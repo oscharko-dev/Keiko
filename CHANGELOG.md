@@ -172,6 +172,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Files: The open file stays marked when a Files window is shown again, and after the folder behind a linked path was replaced the window no longer opens the old sub-folder. A connected chat keeps that file as its context after a reload. #5012
 - Debugging: When selecting a stack frame cannot open its file, the panel now says why and what to do, instead of only that the action failed. #5012
 - Knowledge Pods: A picked link that leads to a protected file, such as a credential file, is now refused when you add it instead of only when the pod is processed. #5012
+- Coding Workbench: If Keiko ends unexpectedly in the middle of an undo or a restore, the next start tells you how many files were written and which ones were not. Where Keiko can be sure of every remaining file, one button finishes it; a file somebody changed since is left alone and named. #5012
 - Coding Workbench: When you answer a question and another one is waiting, the focus now stays with the next question, so a screen reader reads it. #5012
 - Chat: The list of questions no longer gives a question a wrong number while earlier messages are not loaded, and screen readers hear when earlier messages have loaded. #5012
 - Coding Workbench: When the MCP servers or the waiting messages cannot be read, the notice is now shown in full in a narrow window, with a clear button to try again. #5012

@@ -130,6 +130,18 @@ describe("createRevertMutation", () => {
 
   const approvedTarget = { runId: "run-1", revision: 4 };
 
+  it("finishes a cut-off undo on an ended run only", () => {
+    const finish = { ...approvedTarget, finishes: true } as const;
+    const on = (state: CodingWorkbenchRuntimeSnapshot["state"]): CodingWorkbenchRuntimeState =>
+      stateWithRun(snapshot({ state, revision: 4 }));
+
+    expect(createRevertMutation("undo", on("recovery-required"), finish).expected).toEqual(
+      approvedTarget,
+    );
+    expect(() => createRevertMutation("undo", on("running"), finish)).toThrow();
+    expect(() => createRevertMutation("undo", on("recovery-required"), approvedTarget)).toThrow();
+  });
+
   it.each(["undo", "restore"] as const)(
     "binds a %s to the observed run and revision with a fresh request id",
     async (action) => {

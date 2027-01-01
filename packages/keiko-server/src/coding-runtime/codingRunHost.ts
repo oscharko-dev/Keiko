@@ -9,7 +9,11 @@ import type {
   CodingWorkbenchRuntimeSnapshot,
   SkillDiscoveryResultV1,
 } from "@oscharko-dev/keiko-contracts";
-import type { CodingWorkbenchCommand } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  isCodingWorkbenchRuntimeRevertAction,
+  type CodingWorkbenchCommand,
+  type CodingWorkbenchRuntimeRevertAction,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CodingAppSessionChannel } from "../coding-app-session/sessionChannel.js";
 import type { PrDescriptionDraftPreview } from "../gitDelivery/prDescriptionTypes.js";
 import type {
@@ -29,7 +33,12 @@ import type {
   CodingRuntimeStartResult,
 } from "./codingRuntimeOrchestratorTypes.js";
 import type { CodingRuntimeSnapshot } from "./codingRuntimeSnapshotStore.js";
-import type { CodingRuntimeRevertState } from "./codingRuntimeRevert.js";
+import {
+  revertRefusalFailureCode,
+  revertRefusalReason,
+  type CodingRuntimeRevertState,
+} from "./codingRuntimeRevert.js";
+import type { InterruptedRevertPort } from "./interruptedRevert.js";
 import type { CodingRuntimeMentionables } from "./opencodeCommands.js";
 
 type RunRead<T> = T | Promise<T>;
@@ -153,6 +162,8 @@ interface RetainedCodingRunOperationsInput {
   readonly records: CodingRetainedRunRecords;
   readonly retry: CodingRunOperations["retry"];
   readonly purge?: ((runId: string) => void) | undefined;
+  /** What a crash left of the run's last Undo or Restore, and the way to finish it. */
+  readonly interruptedRevert?: InterruptedRevertPort | undefined;
   /** The shared run-memory ledger outlives the actor, so a retained run still lists its memories. */
   readonly memoriesUsed?: ((runId: string) => CodingWorkbenchRunMemoriesUsed) | undefined;
 }
@@ -207,6 +218,75 @@ function retainedMemoriesUsed(
       : memoriesUsed(runId);
 }
 
+/** A cut-off Undo or Restore outlives the run's control, and so does the reason for none at all. */
+async function retainedRevertState(
+  record: CodingRuntimeSnapshot,
+  records: CodingRetainedRunRecords,
+  port: InterruptedRevertPort | undefined,
+): Promise<CodingRuntimeRevertState | undefined> {
+  const interrupted = await port?.state(record.runId);
+  if (interrupted === undefined) return records.undoUnavailable(record);
+  return { staged: false, fileCount: 0, additions: 0, deletions: 0, interrupted };
+}
+
+/**
+ * Finishes what the crash cut off, and nothing else: a run without its control takes no new Undo.
+ * Asking twice is harmless, since every file is proven to be in the old state before it is written.
+ */
+async function finishRetainedRevert(
+  record: CodingRuntimeSnapshot,
+  input: unknown,
+  records: CodingRetainedRunRecords,
+  port: InterruptedRevertPort | undefined,
+  correlationId: string | undefined,
+): Promise<CodingRuntimeOrchestratorResult> {
+  const action = retainedRevertAction(input, record.revision);
+  if (action === undefined || port === undefined) return ACTOR_REQUIRED;
+  const result = await port.finish(record.runId, action, correlationId);
+  if (result.ok) return { ok: true, snapshot: records.snapshot(record) };
+  const revertRefusal = revertRefusalReason(result.reason);
+  return {
+    ok: false,
+    failureCode: revertRefusalFailureCode(result.reason),
+    ...(revertRefusal === undefined ? {} : { revertRefusalReason: revertRefusal }),
+  };
+}
+
+const RETAINED_REVERT_KEYS = ["action", "expectedRevision", "requestId"];
+
+function retainedRevertAction(
+  input: unknown,
+  revision: number,
+): CodingWorkbenchRuntimeRevertAction | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const body = input as Readonly<Record<string, unknown>>;
+  const exact =
+    JSON.stringify(Object.keys(body).sort((a, b) => a.localeCompare(b))) ===
+    JSON.stringify(RETAINED_REVERT_KEYS);
+  if (!exact || typeof body.requestId !== "string" || body.expectedRevision !== revision)
+    return undefined;
+  return isCodingWorkbenchRuntimeRevertAction(body.action) ? body.action : undefined;
+}
+
+function retainedRevertOperations(
+  recordFor: (runId: string) => CodingRuntimeSnapshot | undefined,
+  records: CodingRetainedRunRecords,
+  port: InterruptedRevertPort | undefined,
+): Pick<CodingRunOperations, "revertState" | "submitRevert"> {
+  return {
+    revertState: async (runId): Promise<CodingRuntimeRevertState | undefined> => {
+      const record = recordFor(runId);
+      return record === undefined ? undefined : retainedRevertState(record, records, port);
+    },
+    submitRevert: async (runId, input, correlationId): Promise<CodingRuntimeOrchestratorResult> => {
+      const record = recordFor(runId);
+      return record === undefined
+        ? ACTOR_REQUIRED
+        : finishRetainedRevert(record, input, records, port, correlationId);
+    },
+  };
+}
+
 /** The exact durable run remains readable after its actor retires. Live operations stay closed. */
 export function retainedCodingRunOperations({
   runId,
@@ -214,6 +294,7 @@ export function retainedCodingRunOperations({
   records,
   retry,
   purge,
+  interruptedRevert,
   memoriesUsed,
 }: RetainedCodingRunOperationsInput): CodingRunOperations {
   const recordFor = (requestedId: string): CodingRuntimeSnapshot | undefined => {
@@ -247,11 +328,7 @@ export function retainedCodingRunOperations({
         ? undefined
         : records.reviewDescriptionDraft(record, proposalId, snapshotDigest);
     },
-    // No runtime is left to undo with, but the reason the run offers no Undo outlives its control.
-    revertState: (requestedId): Promise<CodingRuntimeRevertState | undefined> => {
-      const record = recordFor(requestedId);
-      return Promise.resolve(record === undefined ? undefined : records.undoUnavailable(record));
-    },
+    ...retainedRevertOperations(recordFor, records, interruptedRevert),
     memoriesUsed: retainedMemoriesUsed(recordFor, memoriesUsed),
     stop: end("stop"),
     takeover: end("takeover"),

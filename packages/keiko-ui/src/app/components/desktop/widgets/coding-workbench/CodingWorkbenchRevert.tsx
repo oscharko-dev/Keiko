@@ -29,6 +29,7 @@ import {
   type TurnChanges,
   type TurnFileSelection,
 } from "./CodingWorkbenchTurnFiles";
+import { InterruptedRevertNotice } from "./CodingWorkbenchInterruptedRevert";
 import styles from "./CodingWorkbenchRevert.module.css";
 
 export interface CodingWorkbenchRevertBarProps {
@@ -288,6 +289,14 @@ export function CodingWorkbenchRevertBar({
 }: CodingWorkbenchRevertBarProps): ReactNode {
   const reason = undoUnavailableReason(row.revert, unavailable);
   if (reason !== undefined) return <UndoUnavailableNotice reason={reason} />;
+  if (row.revert?.interrupted !== undefined)
+    return (
+      <InterruptedRevertNotice
+        interrupted={row.revert.interrupted}
+        busy={row.busy}
+        onFinish={row.onRevert}
+      />
+    );
   // Nothing is offered while the files settle neither state: the notice names the two ways out.
   return row.revert?.unsettled === true ? (
     <UnsettledNotice sendRefused={sendRefused === true} />

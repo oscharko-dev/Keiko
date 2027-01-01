@@ -777,3 +777,66 @@ describe("CodingWorkbenchRevertBar where the system has no Undo", () => {
     expect(view.container).toBeEmptyDOMElement();
   });
 });
+
+describe("CodingWorkbenchRevertBar after Keiko ended inside an undo", () => {
+  const left = (
+    change: Partial<NonNullable<CodingWorkbenchRuntimeRevertState["interrupted"]>> = {},
+  ): CodingWorkbenchRuntimeRevertState => ({
+    staged: false,
+    fileCount: 0,
+    additions: 0,
+    deletions: 0,
+    interrupted: {
+      action: "undo",
+      written: { count: 30, paths: ["alt/back.txt"] },
+      outstanding: { count: 60, paths: ["alt/open.txt"] },
+      unclear: { count: 0, paths: [] },
+      canFinish: true,
+      ...change,
+    },
+  });
+
+  it("says how far the undo came and finishes it with one button", async () => {
+    const onRevert = renderBar(left(), { settled: true });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Undo not finishedKeiko ended while it wrote your files back. Files with the state before your last request: 30 of 90.",
+    );
+    expect(screen.queryByText(/neither state/u)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Finish undo" }));
+    expect(onRevert).toHaveBeenCalledExactlyOnceWith("undo");
+  });
+
+  it("folds the files and names them by what they show", async () => {
+    const { view } = renderBar(
+      left({ unclear: { count: 1, paths: ["alt/half.txt"] }, staged: true }),
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("Files in neither state: 1.");
+    expect(screen.getByRole("status")).toHaveTextContent("stays staged.");
+    expect(screen.getByText("open.txt")).not.toBeVisible();
+    await userEvent.click(screen.getByText("Show files"));
+    expect(screen.getByText("open.txt")).toBeVisible();
+    expect(screen.getByText("Still to write: 60")).toBeVisible();
+    expect(screen.getByText("Check yourself: 1")).toBeVisible();
+    expect(screen.getByText("Already written: 30")).toBeVisible();
+    expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("offers no button for a rest Keiko cannot write, and says what to do", () => {
+    renderBar(left({ canFinish: false }));
+
+    expect(screen.queryByRole("button", { name: "Finish undo" })).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Bring it back with Git or in the Editor.",
+    );
+  });
+
+  it("names a restore as one and waits while it is finished", async () => {
+    const onRevert = renderBar(left({ action: "restore" }), { busy: true });
+
+    expect(screen.getByText("Restore not finished")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Applying…" }));
+    expect(onRevert).not.toHaveBeenCalled();
+  });
+});

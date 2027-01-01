@@ -207,6 +207,7 @@ import {
   type McpOAuthIssuerPort,
   type OpenCodeRuntimeCompositionInput,
 } from "./opencodeRuntimeComposition.js";
+import { createOpenRevertRecords } from "./interruptedRevert.js";
 import {
   openCodeRunRoot,
   recordRunStateBaseFailure,
@@ -1908,11 +1909,18 @@ function runtimeStateRootOf(runtimeStateRoot: string): string {
 function openCodeStateBase(
   input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot" | "diagnostics" | "activityLog">,
   run: ProductionRuntimeBackendInput,
-): Pick<OpenCodeRuntimeCompositionInput, "stateBaseRoot" | "chooseStateBase"> {
-  const stateBaseRoot = join(runtimeStateRootOf(input.runtimeStateRoot), runStateDirectory(run));
-  if (process.platform !== "win32" || run.toolIsolation !== "standalone") return { stateBaseRoot };
+): Pick<
+  OpenCodeRuntimeCompositionInput,
+  "stateBaseRoot" | "chooseStateBase" | "openRevertRecords"
+> {
   const { diagnostics, activityLog } = input;
+  const root = runtimeStateRootOf(input.runtimeStateRoot);
+  const stateBaseRoot = join(root, runStateDirectory(run));
+  const openRevertRecords = createOpenRevertRecords(root, activityLog);
+  if (process.platform !== "win32" || run.toolIsolation !== "standalone")
+    return { stateBaseRoot, openRevertRecords };
   return {
+    openRevertRecords,
     stateBaseRoot,
     chooseStateBase: (runId, signal) =>
       windowsRunStateBase(stateBaseRoot, runId, { signal, diagnostics, activityLog }),

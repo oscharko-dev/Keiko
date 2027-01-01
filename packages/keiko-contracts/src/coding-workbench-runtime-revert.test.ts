@@ -243,3 +243,38 @@ describe("revert channel payload where the system has no Undo", () => {
     ).toBe(false);
   });
 });
+
+describe("a cut-off undo on the revert channel", () => {
+  const LEFT = {
+    action: "undo",
+    written: { count: 30, paths: ["a.txt"] },
+    outstanding: { count: 60, paths: [] },
+    unclear: { count: 0, paths: [] },
+    canFinish: true,
+  };
+  const valid = (interrupted: unknown): boolean =>
+    validateCodingWorkbenchRuntimeRevertChannelPayload({
+      session: "active",
+      revert: { ...STATE, interrupted },
+    }).ok;
+
+  it("carries what is left, by what each file shows", () => {
+    expect(valid(LEFT)).toBe(true);
+    expect(valid({ ...LEFT, action: "restore", canFinish: false, staged: true })).toBe(true);
+  });
+
+  it.each([
+    ["no object", 1],
+    ["a foreign action", { ...LEFT, action: "commit" }],
+    ["an unknown field", { ...LEFT, root: "/home" }],
+    ["a missing list", { ...LEFT, unclear: undefined }],
+    ["more names than files", { ...LEFT, written: { count: 0, paths: ["a.txt"] } }],
+    ["a path that hides something", { ...LEFT, written: { count: 1, paths: ["a\u202e.txt"] } }],
+    ["an unknown field in a list", { ...LEFT, written: { count: 1, paths: [], patch: "" } }],
+    ["no list of names", { ...LEFT, written: { count: 1, paths: "a.txt" } }],
+    ["no word on finishing", { ...LEFT, canFinish: undefined }],
+    ["a staged flag that says no", { ...LEFT, staged: false }],
+  ])("refuses %s", (_name, interrupted) => {
+    expect(valid(interrupted)).toBe(false);
+  });
+});

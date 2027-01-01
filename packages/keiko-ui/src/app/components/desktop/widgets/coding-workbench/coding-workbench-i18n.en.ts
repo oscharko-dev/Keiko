@@ -2706,6 +2706,23 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.unsettled.sendRefused": "Sending is blocked until this undo is settled.",
   "codingWorkbench.revert.unsettled":
     "The undo is not finished: the files show neither the state before nor after your last request, so Keiko holds new messages back. Restore one of the two states and send again, or stop the run to continue.",
+  "codingWorkbench.revert.interrupted.undo.title": "Undo not finished",
+  "codingWorkbench.revert.interrupted.restore.title": "Restore not finished",
+  "codingWorkbench.revert.interrupted.undo.text":
+    "Keiko ended while it wrote your files back. Files with the state before your last request: {written} of {total}.",
+  "codingWorkbench.revert.interrupted.restore.text":
+    "Keiko ended while it restored the changes. Files that have them again: {written} of {total}.",
+  "codingWorkbench.revert.interrupted.unclear":
+    "Files in neither state: {count}. They may be half written or changed since. Keiko leaves them as they are; check them in Git or in the Editor.",
+  "codingWorkbench.revert.interrupted.manual":
+    "Keiko can't write the rest itself. Bring it back with Git or in the Editor.",
+  "codingWorkbench.revert.interrupted.staged": "What the request staged in Git stays staged.",
+  "codingWorkbench.revert.interrupted.undo.finish": "Finish undo",
+  "codingWorkbench.revert.interrupted.restore.finish": "Finish restoring",
+  "codingWorkbench.revert.interrupted.files": "Show files",
+  "codingWorkbench.revert.interrupted.files.outstanding": "Still to write: {count}",
+  "codingWorkbench.revert.interrupted.files.unclear": "Check yourself: {count}",
+  "codingWorkbench.revert.interrupted.files.written": "Already written: {count}",
   "codingWorkbench.revert.index.restored": "What it staged is unstaged again, as before.",
   "codingWorkbench.revert.index.partial":
     "Some staged changes were left in place: they may be yours or Keiko's, and Keiko could not tell which. Check the Git window before you commit.",
