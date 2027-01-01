@@ -2091,7 +2091,6 @@ function resolveConfig(
     if (unreadable) {
       recordConfigLoadIssue(error, failure);
     }
-    const config = resolveEnvOnlyConfig(env);
     return environmentOnlyConfiguration(env, path, unreadable);
   }
 }
