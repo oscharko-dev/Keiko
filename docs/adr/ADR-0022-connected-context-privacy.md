@@ -1043,7 +1043,10 @@ and a floor that changes the line count keep whole-file masking. Every other red
 its byte cap (#4113) drops its partial last line and restates the cut hunk's shown line counts before
 redaction; body lines are never rewritten, and output that is not a patch is unchanged. The registered
 `git.diff.view-bounded` Activity Log operation records truncation, shown and maximum bytes and the
-floored-file count, never diff content or paths.
+floored-file count and whether whole-file totals were available. For a clipped tracked patch
+the same governed Git reader can request bounded NUL-delimited line statistics. Only the two counts
+for the matching section cross the wire. The preview keeps its byte ceiling and the log carries
+neither diff content nor paths.
 Markdown credential labels use the same emphasis-aware field grammar for terminal value spans and
 pending streaming context, including nested emphasis. Completed public prose labels pass the same
 strict check in whole-text inference and publication; YAML anchor/alias grammar remains unchanged.
