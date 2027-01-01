@@ -73,6 +73,14 @@ function reportFor(path) {
   return { lcov: parseLcov(`SF:${path}\nDA:2,1\nDA:3,0\nend_of_record\n`), sources: ["lcov"] };
 }
 
+function fakeClock() {
+  let time = 0;
+  const sleep = vi.fn(async (ms) => {
+    time += ms;
+  });
+  return { now: () => time, sleep };
+}
+
 describe("SonarCloud PR quality gate", () => {
   it("parses SonarCloud's periods array without treating metrics as missing", () => {
     expect(
@@ -115,7 +123,7 @@ describe("SonarCloud PR quality gate", () => {
     expect(evaluate({ analysis: undefined })).toEqual(
       expect.arrayContaining([
         "SonarCloud has no analysis for this pull request.",
-        "SonarCloud analysis is not bound to the current head commit.",
+        expect.stringContaining("SonarCloud analysis is not bound to the current head commit ("),
         "SonarCloud native quality gate is missing.",
       ]),
     );
@@ -459,7 +467,7 @@ describe("SonarCloud PR quality gate", () => {
       return { component: { measures: [] } };
     };
     await expect(
-      runSonarPullRequestGate({ headSha: "head", load, pullRequest: "2316" }),
+      runSonarPullRequestGate({ headSha: "head", load, pullRequest: "2316", ...fakeClock() }),
     ).rejects.toThrow("SonarCloud has no analysis");
   });
 
@@ -726,10 +734,63 @@ describe("the gate and an earlier analysis of the same head", () => {
         log: vi.fn(),
         pullRequest: "7",
         scanStartedAt: "2026-12-22T10:30:00Z",
+        ...fakeClock(),
       });
 
     await expect(gate("2026-12-22T10:05:00+0000")).rejects.toThrow(refused);
     await expect(gate("2026-12-22T10:41:07+0000")).rejects.not.toThrow(refused);
+  });
+
+  const listing = (commits) => {
+    let reads = 0;
+    return (path) => {
+      if (path.includes("project_pull_requests")) {
+        const sha = commits[Math.min(reads++, commits.length - 1)];
+        const status = { qualityGateStatus: "OK" };
+        const entry = { analysisDate: STARTED, commit: { sha }, key: "7", status };
+        return Promise.resolve({ pullRequests: [entry] });
+      }
+      if (path.includes("issues/search")) return Promise.resolve({ total: 0 });
+      if (path.includes("qualitygates/show")) return Promise.resolve(passingGate);
+      const values = path.includes("metricKeys=security_hotspots")
+        ? passingOverallMeasures
+        : { new_violations: 0 };
+      const measures = Object.entries(values).map(([metric, value]) => ({
+        metric,
+        value: String(value),
+      }));
+      return Promise.resolve({ component: { measures } });
+    };
+  };
+
+  const waitingGate = (commits, clock) =>
+    runSonarPullRequestGate({
+      base: "b".repeat(40),
+      execute: () => "M\tREADME.md",
+      headSha: OWN_HEAD,
+      load: listing(commits),
+      log: vi.fn(),
+      pullRequest: "7",
+      scanStartedAt: STARTED,
+      ...clock,
+    });
+
+  it("waits while the list still names the previous commit", async () => {
+    const clock = fakeClock();
+
+    await expect(
+      waitingGate(["c".repeat(40), "c".repeat(40), OWN_HEAD], clock),
+    ).resolves.toBeUndefined();
+    expect(clock.sleep).toHaveBeenCalledTimes(2);
+  });
+
+  it("stays red after its time when the list never names the head, and names both commits", async () => {
+    const clock = fakeClock();
+
+    await expect(waitingGate(["c".repeat(40)], clock)).rejects.toThrow(
+      `(expected ${OWN_HEAD}, found ${"c".repeat(40)}).`,
+    );
+    expect(clock.now()).toBe(5 * 60_000);
   });
 
   it("requires the start of its own scan", async () => {

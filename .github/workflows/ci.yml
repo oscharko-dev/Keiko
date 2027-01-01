@@ -666,6 +666,7 @@ jobs:
           fi
           npm run check:ui-i18n
       - run: npm run check:adr-index
+      - run: npm run check:instrument-register
       - name: End-to-end suite wiring gate (#2629, #2955)
         # Runs after `npm run typecheck` (which builds packages) on purpose: since #2955 the gate
         # resolves every /api literal in tests/e2e against the server's REAL API_ROUTES table, read

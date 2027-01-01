@@ -246,6 +246,7 @@ const REQUIRED_CI_COMMANDS = [
   // ADR numbering-collision fix so a duplicate/unindexed ADR can never silently return.
   "npm run format:check",
   "npm run check:adr-index",
+  "npm run check:instrument-register",
   // Sonar scope and native compensation must remain required CI evidence.
   "npm run check:sonar-scope",
   "npm run check:native:macos",
