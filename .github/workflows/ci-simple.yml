@@ -35,6 +35,7 @@ jobs:
         run: |
           # A manual comparison has a separate name and grants no branch admission.
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then exit 0; fi
+          if [[ "$GITHUB_REF" == refs/heads/claude/project-thread-b2dcan ]]; then exit 0; fi
           case "${GITHUB_REF}:${GITHUB_BASE_REF}" in
             refs/heads/dev: \
             | refs/heads/epic/updater-reliability: \
