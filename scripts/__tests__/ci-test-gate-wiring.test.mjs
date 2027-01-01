@@ -731,17 +731,27 @@ describe("CI test/gate wiring guard", () => {
     ]);
   });
 
+  it("runs both secret scans without a condition that could skip one", () => {
+    const scans = parse(ci).jobs["secret-scan"].steps.filter((step) =>
+      step.run?.includes('gitleaks" git '),
+    );
+    expect(scans).toHaveLength(2);
+    for (const scan of scans) expect(scan, scan.name).not.toHaveProperty("if");
+  });
+
   it("keeps the record and coverage gates as real commands", () => {
     const { jobs } = parse(ci);
     const records = (command) =>
       jobs.quality.steps.find((step) => step.run === command && step.if?.includes("'records'"));
     expect(records("npm run check:release-impact").if).toBe("matrix.check == 'records'");
-    for (const command of [
-      "npm run check:perf-evidence",
-      "npm run check:perf-evidence:coding-runtime",
-      "npm run check:tool-catalog-performance",
+    const onPush = "matrix.check == 'records' && github.event_name == 'push'";
+    for (const [command, condition] of [
+      ["npm run check:perf-evidence", onPush],
+      ["npm run check:perf-evidence:coding-runtime", onPush],
+      ["npm run check:tool-catalog-performance", onPush],
     ]) {
-      expect(records(command), command).toBeDefined();
+      const gate = jobs.quality.steps.find((step) => step.run === command);
+      expect(gate?.if, command).toBe(condition);
     }
     const judged = jobs["coverage-sonar"].steps.map((step) => step.run ?? "");
     expect(judged).toContain('npm run check:coverage:new-code -- --base="$BASE_SHA"');
