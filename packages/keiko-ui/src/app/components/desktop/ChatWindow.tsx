@@ -2497,7 +2497,6 @@ interface ComposerBarProps {
   readonly ready: boolean;
   readonly selectedModelCapability: ModelCapability | undefined;
   readonly onAttachFiles: (files: readonly File[]) => void;
-  readonly controlsNarrow?: boolean;
   // Issue #495 — capability-gated dictation. The mic affordance renders only when
   // `voiceDictationVisible` is true (STT advertised + browser can capture). `dictation` is the
   // composer-local state machine and `micButtonRef` lets the preview return focus to the button.

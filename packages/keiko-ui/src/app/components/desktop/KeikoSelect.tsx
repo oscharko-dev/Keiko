@@ -677,18 +677,25 @@ function upwardMenuBounds(
   return placement === "up" ? windowBounds(trigger) : undefined;
 }
 
-function KeikoSelectMenuHead(props: KeikoSelectMenuProps): ReactNode {
+function KeikoSelectMenuHead({
+  ariaLabel,
+  flatOptions,
+  menuCountLabel,
+  menuTitle,
+  placeholder,
+}: Pick<
+  KeikoSelectMenuProps,
+  "ariaLabel" | "flatOptions" | "menuCountLabel" | "menuTitle" | "placeholder"
+>): ReactNode {
   const t = useTranslate();
   // The title names the main choice, so a second one is not part of its number.
-  const main = props.flatOptions.filter((option) => option.choice === undefined);
-  const count = (main.length === 0 ? props.flatOptions : main).length;
+  const main = flatOptions.filter((option) => option.choice === undefined);
+  const count = (main.length === 0 ? flatOptions : main).length;
   return (
     <div className="ksel-menu-head">
-      <div className="ksel-menu-title">
-        {props.menuTitle ?? props.ariaLabel ?? props.placeholder}
-      </div>
+      <div className="ksel-menu-title">{menuTitle ?? ariaLabel ?? placeholder}</div>
       <div className="ksel-menu-note">
-        {props.menuCountLabel ??
+        {menuCountLabel ??
           t(count === 1 ? "select.optionCount.one" : "select.optionCount.other", { count })}
       </div>
     </div>
@@ -724,7 +731,15 @@ function KeikoSelectMenu(props: KeikoSelectMenuProps): ReactNode {
         maxHeight: Math.max(0, window.innerHeight - position.top - MENU_VIEWPORT_PADDING),
       }}
     >
-      {props.showMenuHeader ? <KeikoSelectMenuHead {...props} /> : null}
+      {props.showMenuHeader ? (
+        <KeikoSelectMenuHead
+          ariaLabel={props.ariaLabel}
+          flatOptions={flatOptions}
+          menuCountLabel={props.menuCountLabel}
+          menuTitle={props.menuTitle}
+          placeholder={props.placeholder}
+        />
+      ) : null}
       <KeikoSelectSearchField search={search} />
       <KeikoSelectStatus announces={props.announces} status={props.status} />
       <div

@@ -709,6 +709,7 @@
 }
 .c-composer .cmp-actions {
   flex: none;
+  margin-inline-start: auto;
 }
 /* Words give way inside their chip; the row itself never wraps. */
 .c-composer-bar :is(.c-pill, .c-pill > span:not(.ico)) {
@@ -722,9 +723,6 @@
 .cmp-attachment {
   max-inline-size: 100%;
   margin-bottom: var(--space-3);
-}
-.c-composer .cmp-actions {
-  margin-inline-start: auto;
 }
 .c-composer .c-iconbtn,
 .cmpModelChip .ico {

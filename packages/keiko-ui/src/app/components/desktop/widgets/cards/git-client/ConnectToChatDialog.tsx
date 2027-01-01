@@ -520,16 +520,25 @@ interface ConnectDialogState {
 
 // Consolidates the dialog's own form state with the submit flow so ConnectToChatDialog's body
 // stays under the max-lines-per-function bar.
-function useConnectDialogState(
-  currentBranch: string | undefined,
-  baseBranchName: string | undefined,
-  baseBranchChoices: readonly string[],
-  connect: typeof connectGitChangeToChat,
-  startChat: SubmitInput["startChat"],
-  onConnected: SubmitInput["onConnected"],
-  onClose: () => void,
-  t: I18nTranslate,
-): ConnectDialogState {
+function useConnectDialogState({
+  currentBranch,
+  baseBranchName,
+  baseBranchChoices,
+  connect,
+  startChat,
+  onConnected,
+  onClose,
+  t,
+}: {
+  readonly currentBranch: string | undefined;
+  readonly baseBranchName: string | undefined;
+  readonly baseBranchChoices: readonly string[];
+  readonly connect: typeof connectGitChangeToChat;
+  readonly startChat: SubmitInput["startChat"];
+  readonly onConnected: SubmitInput["onConnected"];
+  readonly onClose: () => void;
+  readonly t: I18nTranslate;
+}): ConnectDialogState {
   const [chatId, setChatId] = useState("");
   const [mode, setMode] = useState<ConnectMode>("comparison");
   const [baseRef, setBaseRef] = useState(() =>
@@ -700,16 +709,16 @@ export function ConnectToChatDialog({
   );
   const startChat = useStartChat(projectId, currentBranch, catalog, createChat);
   const recordConnection = useRecordConnection(projectId, catalog, listChats, onConnected);
-  const state = useConnectDialogState(
+  const state = useConnectDialogState({
     currentBranch,
     baseBranchName,
-    baseChoices,
+    baseBranchChoices: baseChoices,
     connect,
     startChat,
-    recordConnection,
+    onConnected: recordConnection,
     onClose,
     t,
-  );
+  });
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   useDialogTabTrap(dialogRef);
   useModalInteractionLock({ initialFocusRef: dialogRef });

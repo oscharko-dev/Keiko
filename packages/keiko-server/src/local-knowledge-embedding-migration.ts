@@ -551,16 +551,17 @@ function overtaken(store: KnowledgeStore, runId: string): boolean {
 
 // Returns false when the verified target is no longer the configured endpoint: the run stops, its
 // open pods are settled with that reason, and a new start verifies the endpoint again.
-async function reembedPendingPods(
-  deps: UiHandlerDeps,
-  store: KnowledgeStore,
-  identity: { readonly modelId: string; readonly provider: string },
-  attempted: Set<string>,
-  signal: AbortSignal,
-  correlationId: string,
-  runId: string,
-  enrolledAtStart: ReadonlySet<string>,
-): Promise<boolean> {
+async function reembedPendingPods(run: {
+  readonly deps: UiHandlerDeps;
+  readonly store: KnowledgeStore;
+  readonly identity: { readonly modelId: string; readonly provider: string };
+  readonly attempted: Set<string>;
+  readonly signal: AbortSignal;
+  readonly correlationId: string;
+  readonly runId: string;
+  readonly enrolledAtStart: ReadonlySet<string>;
+}): Promise<boolean> {
+  const { deps, store, identity, attempted, signal, correlationId, runId, enrolledAtStart } = run;
   // Re-listed after every pod: a pod created meanwhile joins the migration and is embedded too.
   for (;;) {
     const pod = nextPendingPod(store, attempted);
@@ -673,7 +674,7 @@ async function reembedAndCutOver(
     listEmbeddingMigrationPods(store).map((pod) => String(pod.capsuleId)),
   );
   for (;;) {
-    const reachable = await reembedPendingPods(
+    const reachable = await reembedPendingPods({
       deps,
       store,
       identity,
@@ -682,7 +683,7 @@ async function reembedAndCutOver(
       correlationId,
       runId,
       enrolledAtStart,
-    );
+    });
     if (!reachable) return "target-changed";
     if (isAborted()) return undefined;
     // An overtaken run starts no new wait and reopens no pod of the other change.
