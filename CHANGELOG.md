@@ -34,7 +34,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Desktop: In Safari, a newly opened window no longer stays empty at times. #5012
 - Coding Workbench: In Safari, the input and its buttons stay in view when the window gets larger while a long text is being written. #5012
 - Coding Workbench: An unfinished Undo or Restore now holds new requests in every window using that folder. If its record is damaged, Keiko asks you to check your files. #3012
-- After a restart of Keiko, the Workbench now says why the Undo of an earlier run is no longer offered. (#3012)
+- Coding Workbench: After a restart of Keiko, it now says why the Undo of an earlier run is no longer offered. #3012
 - Coding Workbench: The approval for staging shows the line counts Git records, also for files with masked values or other encodings, and shows no numbers when it cannot count exactly. #3012
 - Git: Unstaging a renamed file now takes the whole rename back in one step, also when you ask for it in Chat. #3012
 - Git: Fetch, clone and push with a GitHub connection now follow every proxy exception exactly like the rest of Keiko, also one written as `*.domain`, as an address range, or with a port. #5012
@@ -174,7 +174,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Knowledge Pods: A single added file is now shown under its own name also when its folder's name has umlauts as macOS stores them, or is very long. #5012
 - Editor: With Windows contrast themes (forced colors) the code is readable again; before, the editor showed a blank white area. #5012
 - Editor: With Windows contrast themes the editor now uses the colours of your theme, light or dark, so selected text, search hits and the chosen suggestion stay readable. #5012
-- Desktop: If an update left the sidebar or footer missing, you can keep working and reload Keiko when ready. If model setup is missing, Keiko offers a reload where setup would open.
+- Desktop: If an update left the sidebar or footer missing, you can keep working and reload Keiko when ready. If model setup is missing, Keiko offers a reload where setup would open. #5012
 - Files: The open file stays marked when a Files window is shown again, and after the folder behind a linked path was replaced the window no longer opens the old sub-folder. A connected chat keeps that file as its context after a reload. #5012
 - Debugging: When selecting a stack frame cannot open its file, the panel now says why and what to do, instead of only that the action failed. #5012
 - Knowledge Pods: A picked link that leads to a protected file, such as a credential file, is now refused when you add it instead of only when the pod is processed. #5012
