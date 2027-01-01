@@ -2081,6 +2081,21 @@ describe("GET /api/git/diff", () => {
 
   // Git's own notices are not error output. On Windows nearly every diff of a file with LF line
   // endings carried the line-ending warning, and a large one was read as a failed diff.
+  it("counts a cut diff independently of the reconciled hunk", async () => {
+    const runner = vi.fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(root + "\n"))
+      .mockResolvedValueOnce(cutRun({}))
+      .mockResolvedValueOnce(ok("6000\t6000\ta.ts\0"));
+    const response = await handleGitDiff(
+      ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree`),
+      deps(runner),
+    );
+    expect(response.body).toMatchObject({
+      truncated: true, lineTotals: { addedLines: 6000, removedLines: 6000 },
+    });
+    expect(runner.mock.calls[2]?.[0]).toContain("--numstat");
+  });
+
   it("keeps a cut diff a bounded view when git only printed warnings", async () => {
     const runner = vi
       .fn<GitProcessRunner>()

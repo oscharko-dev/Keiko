@@ -10,6 +10,22 @@ function assertDefined<T>(val: T | undefined, label = "value"): T {
 }
 
 describe("parseUnifiedDiff", () => {
+  it.each([
+    ["+a\n+b\n+c\n", 3, 0],
+    ["-a\n-b\n-c\n", 0, 3],
+    ["-a\n-b\n+c\n+d\n", 2, 2],
+  ] as const)("keeps line totals across the byte boundary for %s", (body, addedLines, removedLines) => {
+    const first = "diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\n";
+    const next = "diff --git a/b b/b\n@@ -1," + String(removedLines) + " +1," + String(addedLines) + " @@\n";
+    const patch = first + next + body;
+    for (const delta of [-1, 0, 1]) {
+      const result = parseUnifiedDiff(patch, { maxBytes: patch.length + delta });
+      expect(result.truncated).toBe(delta < 0);
+      expect(result.files[0]).toMatchObject({ addedLines: 1, removedLines: 1, truncated: false });
+      expect(result.files[1]).toMatchObject({ addedLines, removedLines, truncated: delta < 0 });
+    }
+  });
+
   it("returns empty result for empty input", () => {
     const result = parseUnifiedDiff("");
     expect(result).toEqual({ files: [], truncated: false, totalBytes: 0 });
