@@ -2,6 +2,7 @@ import type {
   KnowledgeCitationEditorTargetRequest,
   KnowledgeCitationEditorTargetResponse,
 } from "@oscharko-dev/keiko-contracts";
+import { readCitationExcerpt } from "@oscharko-dev/keiko-local-knowledge";
 import type { UiHandlerDeps } from "./deps.js";
 import {
   FilesError,
@@ -91,6 +92,87 @@ async function resolveOfficeTarget(
   return openDocumentPassage(deps, current, extension);
 }
 
+// Stored chunk offsets refer to decoded UTF-16 text. An end at the next
+// line's first character is exclusive. Count CRLF once, including on Windows.
+function citedLines(
+  text: string,
+  start: number | undefined,
+  end: number | undefined,
+): { lineStart: number; lineEnd: number } | undefined {
+  if (
+    start === undefined ||
+    end === undefined ||
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    start < 0 ||
+    end <= start ||
+    end > text.length
+  )
+    return undefined;
+  const selected = text.slice(start, end);
+  const passage = selected.trim();
+  const before = text.slice(0, start + selected.length - selected.trimStart().length);
+  if (passage.length === 0) return undefined;
+  const lineStart = before.split(/\r\n|\r|\n/u).length;
+  return { lineStart, lineEnd: lineStart + passage.split(/\r\n|\r|\n/u).length - 1 };
+}
+
+// CSV, JSON and markup can be indexed through a projection. Offsets in a
+// transformed passage must never be treated as coordinates in the live file.
+function verifiedRange(
+  deps: UiHandlerDeps,
+  source: VerifiedSource,
+  text: string,
+): ReturnType<typeof citedLines> {
+  const { characterStart, characterEnd, lineage, documentLabel } = source.current;
+  if (source.citation.characterStart === undefined || source.citation.characterEnd === undefined)
+    return undefined;
+  const lines = citedLines(text, characterStart, characterEnd);
+  if (!lines || characterStart === undefined || characterEnd === undefined) return undefined;
+  const session = openStoreForDeps(deps);
+  try {
+    const excerpt = readCitationExcerpt(
+      session.store,
+      lineage.capsuleId,
+      {
+        ...lineage,
+        safeDisplayName: documentLabel,
+        characterStart,
+        characterEnd,
+      },
+      text.length,
+    );
+    return excerpt === text.slice(characterStart, characterEnd).trim() ? lines : undefined;
+  } finally {
+    session.close();
+  }
+}
+
+function matchesEditorRead(
+  content: Awaited<ReturnType<typeof readFilesContent>>,
+  source: VerifiedSource,
+): boolean {
+  return !content.symlink && sameTarget(content, source);
+}
+
+function textTarget(
+  deps: UiHandlerDeps,
+  current: VerifiedSource,
+  content: Awaited<ReturnType<typeof readFilesContent>>,
+): KnowledgeCitationEditorTargetResponse {
+  const range = verifiedRange(deps, current, content.content);
+  return {
+    outcome: "authorized",
+    target: {
+      root: content.root,
+      path: content.path,
+      ...(range
+        ? { ...range, expectedContentHash: content.session.version.contentHash }
+        : { positionUnknown: true as const }),
+    },
+  };
+}
+
 export async function resolveKnowledgeCitationEditorTarget(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -113,7 +195,7 @@ export async function resolveKnowledgeCitationEditorTarget(
       deps.redactor,
       root,
     );
-    if (content.symlink || !sameTarget(content, source)) {
+    if (!matchesEditorRead(content, source)) {
       return { outcome: "rejected", reason: "editor-read-refused" };
     }
     if (!(await verifyKnowledgeCitationEditorSourceBytes(source))) {
@@ -127,7 +209,7 @@ export async function resolveKnowledgeCitationEditorTarget(
     if (!sameVerifiedSource(current, source)) {
       return { outcome: "rejected", reason: "source-modified" };
     }
-    return { outcome: "authorized", target: { root: content.root, path: content.path } };
+    return textTarget(deps, current, content);
   } catch (error) {
     if (!(error instanceof FilesError)) throw error;
     return { outcome: "rejected", reason: "editor-read-refused" };

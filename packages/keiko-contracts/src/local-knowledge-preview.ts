@@ -226,7 +226,14 @@ export type KnowledgeCitationEditorTargetResponse =
   | {
       readonly outcome: "authorized";
       /** Server-derived from the stored citation; ordinary Editor guards still apply. */
-      readonly target: { readonly root: string; readonly path: string };
+      readonly target: {
+        readonly root: string;
+        readonly path: string;
+        readonly lineStart?: number;
+        readonly lineEnd?: number;
+        readonly expectedContentHash?: string;
+        readonly positionUnknown?: true;
+      };
     }
   | { readonly outcome: "rejected"; readonly reason: KnowledgeCitationEditorTargetReason };
 

@@ -22,6 +22,8 @@
  * flow reducer and the diff-review surface. The feature ships OFF (ADR-0042 D7), so the server returns
  * `disabled`/`deferred` and no model-generated code is produced or executed in v1.
  */
+import { useLocalKnowledgeTranslate } from "@/app/local-knowledge/local-knowledge-i18n";
+import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
 import { toExactArrayBuffer } from "@/lib/bytes";
 import type { EditorAgentSessionSnapshot } from "@/lib/types";
 import type {
@@ -571,6 +573,7 @@ export interface EditorRuntimeWidgetProps {
   readonly safetyRootBinding?: EditorAgentRootBinding | undefined;
   readonly file?: string;
   readonly openFiles?: readonly string[] | undefined;
+  readonly revealContentHash?: string | undefined;
   readonly revealLineStart?: number | undefined;
   readonly revealLineEnd?: number | undefined;
   readonly revealRequestId?: string | undefined;
@@ -747,14 +750,8 @@ async function sha256HexBytes(bytes: Uint8Array, fallbackText: string): Promise<
     const digest = await cryptoLike.subtle.digest("SHA-256", toExactArrayBuffer(bytes));
     return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   }
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < fallbackText.length; index += 1) {
-    const code = fallbackText.codePointAt(index) ?? 0;
-    hash ^= code;
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-    if (code > 0xffff) index += 1;
-  }
-  return hash.toString(16).padStart(8, "0").repeat(8).slice(0, 64);
+  // The citation version and the ordinary Editor read both use SHA-256.
+  return sha256Hex(fallbackText);
 }
 
 function editorRangeToWire(range: EditorRange): {
@@ -1752,6 +1749,72 @@ function languageServiceStatus(
   };
 }
 
+function buildLineRevealRequest({
+  revealLineStart,
+  revealLineEnd,
+  revealContentHash,
+  fileModelMatchesTarget,
+  citationChanged,
+  activeContentHash,
+  revealRequestId,
+  file,
+}: Pick<
+  EditorRuntimeWidgetProps,
+  "revealLineStart" | "revealLineEnd" | "revealContentHash" | "revealRequestId"
+> & {
+  readonly file: string | undefined;
+  readonly fileModelMatchesTarget: boolean;
+  readonly citationChanged: boolean;
+  readonly activeContentHash: string | null;
+}): EditorSurfaceProps["revealRequest"] {
+  if (revealLineStart === undefined) return undefined;
+  if (
+    revealContentHash !== undefined &&
+    (!fileModelMatchesTarget || citationChanged || activeContentHash !== revealContentHash)
+  )
+    return undefined;
+  const end = definedOr(revealLineEnd, revealLineStart);
+  return {
+    id: definedOr(
+      revealRequestId,
+      `${definedOr(file, "file")}:${String(revealLineStart)}:${String(end)}`,
+    ),
+    range: {
+      start: { line: Math.max(0, Math.floor(revealLineStart) - 1), column: 0 },
+      end: {
+        line: Math.max(Math.max(0, Math.floor(revealLineStart) - 1), Math.floor(end) - 1),
+        column: 0,
+      },
+    },
+  };
+}
+
+function citationNotice(visible: boolean, message: string): ReactNode {
+  return visible ? <output>{message}</output> : null;
+}
+
+function previewStart(hash: string | undefined, line: number | undefined): number | undefined {
+  return hash === undefined ? line : undefined;
+}
+
+function isCitationChanged(
+  revealLineStart: number | undefined,
+  revealContentHash: string | undefined,
+  fileModelMatchesTarget: boolean,
+  dirty: boolean,
+  version: { readonly contentHash: string } | null,
+  activeContentHash: string | null,
+): boolean {
+  return (
+    revealLineStart !== undefined &&
+    revealContentHash !== undefined &&
+    fileModelMatchesTarget &&
+    (dirty ||
+      (version !== null && version.contentHash !== revealContentHash) ||
+      (activeContentHash !== null && activeContentHash !== revealContentHash))
+  );
+}
+
 function EditorRuntimeWidget({
   windowId,
   sessionActive = true,
@@ -1761,6 +1824,7 @@ function EditorRuntimeWidget({
   root,
   safetyRootBinding,
   file,
+  revealContentHash,
   revealLineStart,
   revealLineEnd,
   revealRequestId,
@@ -1789,6 +1853,7 @@ function EditorRuntimeWidget({
 }: EditorRuntimeWidgetProps): ReactNode {
   const commonT = useTranslate();
   const optionalT = useOptionalWidgetTranslate();
+  const sourceT = useLocalKnowledgeTranslate();
   const sourceControlT = useEditorSourceControlTranslate();
   const languageIntelligenceT = useEditorLanguageIntelligenceTranslate();
   const locale = useLocale();
@@ -4519,27 +4584,27 @@ function EditorRuntimeWidget({
     setRenameReview(null);
   }, []);
 
-  const buildLineRevealRequest = (): EditorSurfaceProps["revealRequest"] => {
-    if (revealLineStart === undefined) return undefined;
-    const end = definedOr(revealLineEnd, revealLineStart);
-    return {
-      id: definedOr(
-        revealRequestId,
-        `${definedOr(file, "file")}:${String(revealLineStart)}:${String(end)}`,
-      ),
-      range: {
-        start: { line: Math.max(0, Math.floor(revealLineStart) - 1), column: 0 },
-        end: {
-          line: Math.max(Math.max(0, Math.floor(revealLineStart) - 1), Math.floor(end) - 1),
-          column: 0,
-        },
-      },
-    };
-  };
+  const citationChanged = isCitationChanged(
+    revealLineStart,
+    revealContentHash,
+    fileModelMatchesTarget,
+    dirty,
+    version,
+    activeContentHash,
+  );
   const surfaceRevealRequest = useLatestSurfaceReveal(
     editorSessionKeyOrNull(root, file),
     file,
-    buildLineRevealRequest(),
+    buildLineRevealRequest({
+      revealLineStart,
+      revealLineEnd,
+      revealContentHash,
+      fileModelMatchesTarget,
+      citationChanged,
+      activeContentHash,
+      revealRequestId,
+      file,
+    }),
     outlineRevealRequest,
     symbolRevealRequest,
     callHierarchyRevealRequest,
@@ -4763,16 +4828,22 @@ function EditorRuntimeWidget({
     const previewRequestKey = JSON.stringify([root, file, revealRequestId]);
     if (previewTarget !== null && closedSourcePreviewKey !== previewRequestKey) {
       panel = (
-        <FilePreview
-          key={documentSessionKey(previewTarget.root, previewTarget.path)}
-          root={previewTarget.root}
-          path={previewTarget.path}
-          revealLineStart={revealLineStart}
-          revealLineEnd={revealLineEnd}
-          revealRequestId={revealRequestId}
-          parentCorrelationId={loadCorrelationId}
-          onClose={() => setClosedSourcePreviewKey(previewRequestKey)}
-        />
+        <>
+          {citationNotice(
+            revealContentHash !== undefined,
+            sourceT("localKnowledge.sources.unknown"),
+          )}
+          <FilePreview
+            key={documentSessionKey(previewTarget.root, previewTarget.path)}
+            root={previewTarget.root}
+            path={previewTarget.path}
+            revealLineStart={previewStart(revealContentHash, revealLineStart)}
+            revealLineEnd={revealLineEnd}
+            revealRequestId={revealRequestId}
+            parentCorrelationId={loadCorrelationId}
+            onClose={() => setClosedSourcePreviewKey(previewRequestKey)}
+          />
+        </>
       );
     } else if (editorLoadError !== null) {
       panel = (
@@ -4797,6 +4868,7 @@ function EditorRuntimeWidget({
       panel = (
         <div style={{ position: "relative", flex: "1 1 auto", minHeight: 0, height: "100%" }}>
           {debugSessionHost}
+          {citationNotice(citationChanged, sourceT("localKnowledge.sources.changed"))}
           <EditorSurfaceHost
             key={editorSurfaceKey}
             buffer={buffer}

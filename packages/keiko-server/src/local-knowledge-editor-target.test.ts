@@ -97,6 +97,16 @@ async function fixture(
   const seeded = await seedCapsuleWithVectors(knowledge, {
     text: indexedText,
     chunkingOptions: { maxTokens: 512, minTokens: 0, overlapTokens: 0 },
+    ...(filePath === "long.txt"
+      ? {
+          unit: {
+            kind: "page" as const,
+            pageNumber: 1,
+            characterStart: text.indexOf("here"),
+            characterEnd: text.length,
+          },
+        }
+      : {}),
     ...officeUnit(filePath, text.length),
     safeDisplayName: filePath,
     contentHash: createHash("sha256").update(text).digest("hex"),
@@ -313,6 +323,32 @@ describe("provenance-bound Knowledge citation Editor target", () => {
     expect(result).not.toHaveProperty("body.preview.row");
   });
 
+  it("refuses a conflicting stored offset even if the chunk identity still matches", async () => {
+    const sample = await fixture();
+    replaceCitations(sample, [{ ...sample.citation, characterStart: 1 }]);
+    expect(await openTarget(sample.selection)).toEqual(refused("lineage-mismatch"));
+  });
+
+  it("reveals the cited range at line 150", async () => {
+    const sample = await fixture("long.txt", "text/plain", "line\n".repeat(149) + "here");
+    expect(await openTarget(sample.selection)).toMatchObject({
+      body: { outcome: "authorized", target: { lineStart: 150, lineEnd: 150 } },
+    });
+  });
+
+  it("does not mark transformed text even with a valid content digest", async () => {
+    const sample = await fixture(
+      "records.csv",
+      "text/csv",
+      CONTENT,
+      "different normalized projection".padEnd(CONTENT.length),
+    );
+    const result = await openTarget(sample.selection);
+    expect(result).toMatchObject({ body: { outcome: "authorized" } });
+    expect(result).not.toHaveProperty("body.target.lineStart");
+    expect(result).toHaveProperty("body.target.positionUnknown", true);
+  });
+
   it("offers a text citation using the stored stable identity without making it a PDF", async () => {
     const sample = await fixture();
     expect(getPdfCitationPreviewStatus(deps(), sample.selection)).toMatchObject({
@@ -335,6 +371,9 @@ describe("provenance-bound Knowledge citation Editor target", () => {
         target: {
           root: sample.root,
           path: "guide.txt",
+          lineStart: 1,
+          lineEnd: 1,
+          expectedContentHash: sample.citation.documentContentHash,
         },
       },
     });
@@ -350,6 +389,9 @@ describe("provenance-bound Knowledge citation Editor target", () => {
         target: {
           root: sample.root,
           path,
+          lineStart: 1,
+          lineEnd: 1,
+          expectedContentHash: sample.citation.documentContentHash,
         },
       },
     });

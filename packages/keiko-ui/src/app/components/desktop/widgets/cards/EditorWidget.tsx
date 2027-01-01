@@ -576,13 +576,21 @@ function WorkspaceRegistrationNotice({
 export function paneLineRevealProps(
   addressedFile: string | undefined,
   paneFile: string,
-): Pick<EditorRuntimeWidgetProps, "revealLineEnd" | "revealLineStart" | "revealRequestId"> {
+): Pick<
+  EditorRuntimeWidgetProps,
+  "revealLineEnd" | "revealLineStart" | "revealRequestId" | "revealContentHash"
+> {
   // A pane with no file open is not an addressee, and neither is an empty addressee — matching two
   // empty strings would hand the request to whichever pane happens to be showing nothing.
   if (addressedFile !== undefined && addressedFile.length > 0 && addressedFile === paneFile) {
     return {};
   }
-  return { revealLineStart: undefined, revealLineEnd: undefined, revealRequestId: undefined };
+  return {
+    revealLineStart: undefined,
+    revealLineEnd: undefined,
+    revealRequestId: undefined,
+    revealContentHash: undefined,
+  };
 }
 
 interface RevealAddresseeDecision {

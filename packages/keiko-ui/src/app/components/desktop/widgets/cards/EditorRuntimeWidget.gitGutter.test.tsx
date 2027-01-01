@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
 import { axe } from "jest-axe";
 import { type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -253,6 +254,43 @@ function emptyGitEditorResponse(url: URL): object {
 }
 
 describe("EditorRuntimeWidget Git gutter", () => {
+  it.each([true, false])(
+    "marks only the citation whose digest matches this editor buffer (%s)",
+    async (matches) => {
+      const text = "line\n".repeat(149) + "here";
+      const hash = sha256Hex(text);
+      const response = fileResponse(text);
+      vi.mocked(fetchFilesContent).mockResolvedValue({
+        ...response,
+        session: { ...response.session, version: { ...VERSION, contentHash: hash } },
+      });
+      const expected = matches ? hash : "0".repeat(64);
+      render(
+        <EditorRuntimeWidget
+          windowId="git-gutter"
+          root="/repo"
+          file="src/app.ts"
+          revealLineStart={150}
+          revealLineEnd={150}
+          revealRequestId="citation-150"
+          revealContentHash={expected}
+        />,
+      );
+      await screen.findByTestId("editor-surface");
+      if (matches) {
+        await waitFor(() =>
+          expect(surface.props?.revealRequest).toMatchObject({
+            id: "citation-150",
+            range: { start: { line: 149, column: 0 }, end: { line: 149, column: 0 } },
+          }),
+        );
+      } else {
+        expect(await screen.findByText(/changed since|seit dieser Antwort/u)).toBeInTheDocument();
+        expect(surface.props?.revealRequest).toBeUndefined();
+      }
+    },
+  );
+
   it("delivers a new same-file debug line after outline navigation and accepts the next outline jump", async () => {
     const view = await renderEditor();
     const props = { windowId: "git-gutter", root: "/repo", file: "src/app.ts" };

@@ -27,6 +27,7 @@ export interface OpenEditorFileRequest {
   readonly path: string;
   /** An explicit source binding for a new Editor. Null follows the active task. */
   readonly rootBinding?: "coding-repository" | null;
+  readonly expectedContentHash?: string | undefined;
   readonly lineStart?: number | undefined;
   readonly lineEnd?: number | undefined;
 }
