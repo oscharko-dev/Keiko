@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import type { UpdatePreflightReport } from "@/lib/types";
@@ -164,6 +164,25 @@ describe("UpdateStartupNotice", () => {
     view.unmount();
     fireEvent.focus(window);
     expect(fetchReport).toHaveBeenCalledTimes(2);
+  });
+
+  it("picks up a dismissal from a second window on return", async () => {
+    const fetchReport = vi.fn(async () => report());
+    const first = render(
+      <UpdateStartupNotice ready openUpdates={vi.fn()} fetchReport={fetchReport} />,
+    );
+    await screen.findByText("Update available");
+    const second = render(
+      <UpdateStartupNotice ready openUpdates={vi.fn()} fetchReport={fetchReport} />,
+    );
+    await within(second.container).findByText("Update available");
+    fireEvent.click(within(first.container).getByRole("button", { name: "Not now" }));
+    await act(async () => {
+      fireEvent.focus(window);
+    });
+    expect(screen.queryByText("Update available")).toBeNull();
+    first.unmount();
+    second.unmount();
   });
 
   it("supports Not now dismissal for the launched session", async () => {
@@ -556,6 +575,9 @@ describe("UpdateStartupNotice", () => {
         />,
       );
       fireEvent.click(await screen.findByRole("button", { name: button }));
+      await act(async () => {
+        fireEvent.focus(window);
+      });
       const presentations = diagnostics.mock.calls.flatMap(([, meta]) =>
         meta?.updateNotice === undefined ? [] : [meta.updateNotice],
       );
