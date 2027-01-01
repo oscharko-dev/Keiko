@@ -600,12 +600,18 @@ kill its target. Every gateway command runs in a PID namespace (`bwrap --unshare
 Bubblewrap's reaper as process 1, or `unshare --pid --fork`), without requiring a `/proc` remount.
 Commands therefore see the host's `/proc`, whose process numbers are not their own. Before it exits,
 the namespace launcher ends what the target left behind, so the run ends as a whole and nothing
-keeps the reaper waiting. Two gaps remain, both with Bubblewrap only and inside the isolated network
-namespace. Where the parent-death signal has no effect, a target that kills or suspends its own
-namespace launcher can leave processes behind; `--as-pid-1` would close this, but Node.js does not
-reap orphans, and a command that waits for its stopped background process would then wait forever.
-And a signal in the first milliseconds can end the outer Bubblewrap process before it has armed the
-parent-death signal, which leaves its waiting setup process behind before any target has started.
+keeps the reaper waiting. During launch the host puts Bubblewrap in a separate process group.
+A forwarded interrupt, hangup or termination, or a host relay failure before readiness, ends that
+group together. The waiting setup helper can already exist before the parent-death signal is armed.
+The group belongs to the host only until the first ready message. At that point the namespace
+launcher owns target shutdown through the existing private channel. The host signals the group at
+most once while the original child is live. It never signals a reaped leader's number.
+
+A direct kill of the outer process that bypasses the host during setup can still leave the helper
+behind. Where parent-death signals have no effect, a target that kills or suspends its own namespace
+launcher can leave processes in the isolated network namespace. The `--as-pid-1` alternative requires
+an orphan reaper. Node.js does not reap orphans, so a command waiting for stopped background work
+could then wait forever.
 
 The original V2 service launch additionally opts in to a bounded reverse route using
 `KEIKO_LINUX_GATEWAY_SERVICE=1`. Ordinary gateway commands do not opt in. The same anonymous IPC

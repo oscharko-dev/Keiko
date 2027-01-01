@@ -389,14 +389,111 @@ describe("Linux gateway launcher in-process orchestration", () => {
     },
   );
 
+  it.each(["SIGTERM", "SIGINT", "SIGHUP", "relay failure"])(
+    "stops the private Bubblewrap setup group before readiness on %s",
+    async (ending) => {
+      const control = fakeChild();
+      const kill = vi.fn(() => {
+        queueMicrotask(() => {
+          control.exit(null);
+        });
+        return true;
+      });
+      setProcessProperty("kill", kill);
+      Object.assign(control.child, { pid: 34921, exitCode: null, signalCode: null });
+      spawnMock.mockReturnValueOnce(control.child);
+      const run = runLinuxGatewayLauncher(hostArgs(19_983));
+      if (ending === "relay failure") {
+        control.child.emit("message", { kind: "unexpected" });
+        await expect(run).rejects.toThrow("host-relay-failed");
+      } else {
+        process.emit(ending);
+        await expect(run).resolves.toBe(1);
+      }
+      expect(spawnMock.mock.calls[0]?.[2]?.detached).toBe(true);
+      expect(kill).toHaveBeenCalledExactlyOnceWith(-34921, "SIGKILL");
+      expect(control.kill).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([0, 1])("never signals a privileged or broadcast group number (%i)", async (pid) => {
+    const control = fakeChild();
+    const kill = vi.fn();
+    setProcessProperty("kill", kill);
+    Object.assign(control.child, { pid, exitCode: null, signalCode: null });
+    spawnMock.mockReturnValueOnce(control.child);
+    const run = runLinuxGatewayLauncher(hostArgs(19_983));
+    process.emit("SIGTERM");
+    control.exit(null);
+    await expect(run).resolves.toBe(1);
+    expect(kill).not.toHaveBeenCalled();
+    expect(control.kill).not.toHaveBeenCalled();
+  });
+
+  it("accepts an already vanished setup group without signalling a replacement", async () => {
+    const control = fakeChild();
+    const kill = vi.fn(() => {
+      throw Object.assign(new Error("Group exited"), { code: "ESRCH" });
+    });
+    setProcessProperty("kill", kill);
+    Object.assign(control.child, { pid: 34922, exitCode: null, signalCode: null });
+    spawnMock.mockReturnValueOnce(control.child);
+    const run = runLinuxGatewayLauncher(hostArgs(19_983));
+    process.emit("SIGTERM");
+    process.emit("SIGTERM");
+    control.exit(null);
+    await expect(run).resolves.toBe(1);
+    expect(kill).toHaveBeenCalledExactlyOnceWith(-34922, "SIGKILL");
+    expect(control.kill).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { exitCode: 0, signalCode: null },
+    { exitCode: null, signalCode: "SIGTERM" },
+  ])("leaves an exited group leader alone (%j)", async (status) => {
+    const control = fakeChild();
+    const kill = vi.fn();
+    setProcessProperty("kill", kill);
+    Object.assign(control.child, { pid: 34923, ...status });
+    spawnMock.mockReturnValueOnce(control.child);
+    const run = runLinuxGatewayLauncher(hostArgs(19_983));
+    process.emit("SIGTERM");
+    control.exit(status.exitCode);
+    await expect(run).resolves.toBe(status.exitCode ?? 1);
+    expect(kill).not.toHaveBeenCalled();
+    expect(control.kill).not.toHaveBeenCalled();
+  });
+
+  it("exposes a group signalling failure without retrying a numeric identity", async () => {
+    const control = fakeChild();
+    const failure = Object.assign(new Error("Signal refused"), { code: "EPERM" });
+    setProcessProperty(
+      "kill",
+      vi.fn(() => {
+        throw failure;
+      }),
+    );
+    Object.assign(control.child, { pid: 34924, exitCode: null, signalCode: null });
+    spawnMock.mockReturnValueOnce(control.child);
+    const run = runLinuxGatewayLauncher(hostArgs(19_983));
+    process.emit("SIGTERM");
+    control.exit(1);
+    await expect(run).rejects.toThrow("host-relay-failed");
+  });
+
   it("treats what breaks after a signal to the host as part of the stop", async () => {
     const control = fakeChild();
+    const kill = vi.fn();
+    setProcessProperty("kill", kill);
+    Object.assign(control.child, { pid: 34921, exitCode: null, signalCode: null });
     const disconnect = vi.fn(() => Object.assign(control.child, { connected: false }));
     Object.assign(control.child, { connected: true, disconnect });
     control.kill.mockReturnValue(true);
     spawnMock.mockReturnValueOnce(control.child);
     const run = runLinuxGatewayLauncher(hostArgs(19_983));
+    control.child.emit("message", { kind: "ready" });
     process.emit("SIGTERM");
+    expect(kill).not.toHaveBeenCalled();
     expect(control.kill).toHaveBeenCalledExactlyOnceWith("SIGTERM");
     expect(disconnect).toHaveBeenCalledOnce();
     control.child.emit("message", { kind: "unexpected" });
