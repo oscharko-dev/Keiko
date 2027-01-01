@@ -20,6 +20,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { readActivityLogText } from "../../scripts/lib/activity-log-files.mjs";
 import { pairBrowserPage, redeemLauncherPairingInPage } from "./support/browser-pairing.js";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./support/evidence.js";
+import { choosePortForServer } from "./support/own-server.js";
 
 // Issue #3405 (Epic #3403) - current browser qualification for the governed update UI. The test
 // boots the packaged CLI UI and opens Updates through the real Settings/startup entry points. Its
@@ -168,25 +169,6 @@ interface OutageHarness {
   readonly launcherSecret: string;
 }
 
-function freeLoopbackPort(): Promise<number> {
-  return new Promise<number>((resolvePort, reject) => {
-    const probe = createNetServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      if (typeof address !== "object" || address === null) {
-        probe.close();
-        reject(new Error("Could not reserve a loopback port for the update outage harness"));
-        return;
-      }
-      probe.close((error) => {
-        if (error !== undefined) reject(error);
-        else resolvePort(address.port);
-      });
-    });
-  });
-}
-
 async function createOutageHarness(): Promise<OutageHarness> {
   const root = mkdtempSync(join(realpathSync(homedir()), ".keiko-e2e-update-outage-"));
   const launcherCwd = join(root, "launcher");
@@ -199,7 +181,7 @@ async function createOutageHarness(): Promise<OutageHarness> {
     encoding: "utf8",
     mode: 0o600,
   });
-  const port = await freeLoopbackPort();
+  const port = await choosePortForServer();
   const env = { ...process.env };
   // The fixture models a global install launched by Node, not its parent's npm exec command.
   delete env.npm_command;
