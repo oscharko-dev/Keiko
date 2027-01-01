@@ -18,6 +18,7 @@ import { LazySupportReportButton } from "./LazySupportReportButton";
 import { clientErrorEvidence, isChunkLoadFailure } from "@/lib/client-error-evidence";
 import { Component, type ReactNode } from "react";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
+import { MissingPartPanel } from "./MissingPartFallback";
 import { resetPersistedShortcutOverrides } from "./shellRecovery";
 import styles from "./AppShellBoundary.module.css";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
@@ -81,7 +82,11 @@ class InnerAppShellBoundary extends Component<InnerAppShellBoundaryProps, AppShe
     if (!this.state.failed) return this.props.children;
     return (
       <div className={styles.surface} data-app-shell-crashed="true">
-        {this.state.partMissing === true ? this.renderMissingPart() : this.renderCrash()}
+        {this.state.partMissing === true ? (
+          <MissingPartPanel reload={this.reload} />
+        ) : (
+          this.renderCrash()
+        )}
       </div>
     );
   }
@@ -91,18 +96,6 @@ class InnerAppShellBoundary extends Component<InnerAppShellBoundaryProps, AppShe
       <button type="button" className={styles.action} onClick={this.reload}>
         {this.props.t("shell.error.reload")}
       </button>
-    );
-  }
-
-  private renderMissingPart(): ReactNode {
-    const t = this.props.t;
-    return (
-      <div className={styles.panel} role="alert">
-        <p className={styles.title}>{t("window.error.chunkTitle")}</p>
-        <p className={styles.hint}>{t("window.error.chunkBody")}</p>
-        {/* No error report: its code went with the missing part. */}
-        <div className={styles.actions}>{this.renderReload()}</div>
-      </div>
     );
   }
 

@@ -178,7 +178,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Desktop: If an update left the sidebar or footer missing, you can keep working and reload Keiko when ready. If model setup is missing, Keiko offers a reload where setup would open. #5012
 - General: Text in the connector menu and in warnings at the message field is slightly larger. #4698
 - General: Escape closes the gauge tooltip without stopping the run. #4923
-- Command line: When the setting for the evidence folder is present but empty, Keiko now uses `.keiko/evidence` in the folder you start it in, not that folder itself. #3620
+- Command line: When the setting for the evidence folder is present but empty, Keiko now uses its usual evidence folder inside the folder you start it in, not that folder itself. #3620
 - Command line: A dry run of removing shortcuts no longer says it cleared the record of a shortcut that is already gone; it says the record would be cleared. #5012
 - Activity Log: A Git read that took too long is now told apart from one that failed. #5012
 - Activity Log: The log now records when a removed Workbench model choice comes back. #5012

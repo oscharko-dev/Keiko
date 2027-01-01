@@ -140,9 +140,8 @@ import {
   OPEN_MODEL_SETTINGS_EVENT,
   openEditorSettingsPanel,
 } from "./widgets/panels/settingsPanelEvents";
-import { MissingPartMessage, MissingPartNotice } from "./MissingPartNotice";
-import boundaryStyles from "./AppShellBoundary.module.css";
-import { askedPart, leaveOutPart, reportPartFailure } from "./optionalPart";
+import { loadMissingNotice, loadMissingSetup, useMissingPartAtHand } from "./MissingPartFallback";
+import { askedPart, leaveOutPart } from "./optionalPart";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./widgets/panels/model-retrieval-navigation";
 import { POD_LIST_VIEW, useWorkspaceConnectorWindows } from "./connector-windows-context";
 import "./widgets";
@@ -317,23 +316,11 @@ export function GatewaySetupLoading({
   );
 }
 
-// Setup is required. The desktop is inert, so the reload must sit outside it, in the dialog's place.
-function MissingGatewaySetup(): ReactNode {
-  return (
-    <div className={boundaryStyles.surface} role="alert">
-      <MissingPartMessage role="group" />
-    </div>
-  );
-}
-
 export const GatewaySetupDialog = dynamic(
   () =>
     import("./modals/GatewaySetupDialog")
       .then((mod) => mod.GatewaySetupDialog)
-      .catch((error: unknown) => {
-        reportPartFailure(error, "setup");
-        return MissingGatewaySetup;
-      }),
+      .catch(loadMissingSetup),
   { ssr: false, loading: GatewaySetupLoading },
 );
 
@@ -431,14 +418,7 @@ export const SourceConnectionNotice = dynamic(
 // Keep the shared reload notice available even if the rest of the notice row went with the update.
 export const ShellFailureNotices = dynamic(
   () =>
-    import("./ShellFailureNotices")
-      .then((mod) => mod.ShellFailureNotices)
-      .catch((error: unknown) => {
-        reportPartFailure(error, "optional");
-        return function FallbackNotice(): ReactNode {
-          return <MissingPartNotice />;
-        };
-      }),
+    import("./ShellFailureNotices").then((mod) => mod.ShellFailureNotices).catch(loadMissingNotice),
   { ssr: false },
 );
 
@@ -2899,6 +2879,7 @@ function AppShellInner(): ReactNode {
     };
   }, []);
 
+  useMissingPartAtHand();
   const backendHealth = useBackendHealth();
   // Memoized on the two numbers, so a health poll that changes nothing re-renders no indicator.
   const configuredSpeed = modelSpeedThresholdsOf(
