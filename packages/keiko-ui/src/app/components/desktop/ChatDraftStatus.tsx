@@ -8,6 +8,17 @@ import { Button } from "./widgets/shared/Button";
 import { InlineMessage } from "./widgets/shared/InlineMessage";
 import type { ChatDraftPersistence } from "./hooks/useChatDraft";
 
+function saveFailureKey(persistence: ChatDraftPersistence): WidgetMessageKey {
+  return persistence.diskFull === true ? "chat.draft.diskFull" : "chat.draft.failed";
+}
+
+function readOnlyFailure(persistence: ChatDraftPersistence): boolean {
+  return (
+    persistence.readOnly === true &&
+    (persistence.phase === "load-failed" || persistence.phase === "failed")
+  );
+}
+
 function draftNoticeKey(
   persistence: ChatDraftPersistence | undefined,
 ): WidgetMessageKey | undefined {
@@ -15,13 +26,13 @@ function draftNoticeKey(
   const { phase, hasUnsavedChanges } = persistence;
   if (phase === "conflict") return "chat.draft.conflict";
   if (phase === "too-large") return "chat.draft.tooLarge";
+  if (readOnlyFailure(persistence)) return "chat.draft.readOnly";
   if (phase === "load-failed") {
     return hasUnsavedChanges ? "chat.draft.loadFailedUnsaved" : "chat.draft.loadFailed";
   }
   // A failed save stays visible until a successful read/save resolves it, even if later edits
   // happen to match the last acknowledged text. Hydration failures have their own phase.
-  if (phase === "failed")
-    return persistence.diskFull === true ? "chat.draft.diskFull" : "chat.draft.failed";
+  if (phase === "failed") return saveFailureKey(persistence);
   if (hasUnsavedChanges && phase === "unavailable") return "chat.draft.unavailable";
   return undefined;
 }

@@ -1829,8 +1829,10 @@ one line for each: the first belongs to the earlier change and counts its vector
 to the new start, which has recorded nothing yet, and counts none.
 `embedding-migration.run-failed` records a run that threw, with its `failureKind`, frames and cause
 chain; the old model stays active. With a `capsuleIdDigest` it records instead a pod chosen for deletion whose deletion threw: the change goes on, and the pod stays as it is unless it was already gone. A run that ends on its own without publishing its change also writes `embedding-migration.pod-settled` for each pod it
-leaves open, under the run's correlation; a status read that finds a change without a run writes the
-same lines under its own request's correlation, linked to the start as above. No line carries a model endpoint, a pod name or id, or any text.
+leaves open, under the run's correlation; startup that must settle a lost run links these lines to the original start.
+When the server can resume a confirmed run, it records a new `embedding-migration.started` under the
+startup correlation with the original start as parent. The earlier completed Pod rows remain ready.
+No line carries a model endpoint, a pod name or id, or any text.
 
 Processing a single pod that is still on another model writes `indexing.pod.model-replaced` under the
 run's correlation: `outcome` is `reembedded` (the complete new index took the old one's place) or
@@ -2225,12 +2227,13 @@ Chat stream diagnostic path. Neither path records the answer text.
 When storage also refuses to record that a turn ended, as a full disk does, the ending is kept in
 memory and repeated before that Chat's messages or draft are read again or something is sent in it,
 so the question does not stay running until the next start. Text the person had already seen is tried
-first; if there is no room for it, the turn ends without it. A repeat that fails for another reason
+first. If that fails, the store retries with the checkpointed prefix in publication order.
+Only a turn without a matching checkpoint falls back to ending without text. A repeat that fails for another reason
 than storage is given up, is always recorded with `abandoned`, and leaves the turn to the next start.
 
 `chat.turn.settlement-refused` records refused attempts, with the error class and Keiko's stack
 frames, each time their number has doubled (1, 2, 4 and so on), so that a disk that stays full does
-not write a line per read. An attempt with the text and one without it count separately.
+not write a line per read. The full write and the fallback count separately.
 `answerWaiting` says that such text is still kept in memory. `chat.turn.settlement-recovered` records
 the attempt that went through: `refusalCount` is the number of refused attempts before it, and
 `answerKept` says whether the text was stored. Text that was waiting and is not kept is lost. Both
@@ -2829,6 +2832,14 @@ to fit the model (`trimmed`) or could not fit a single one (`refused`), with the
 the prompt size and the input budget.
 `client.knowledge-catalog.unavailable` records the six counts of a Knowledge Pod picker that offered
 no usable pod (pods, ready pods, sets, bound, missing, not ready), never a name, path or id.
+
+`search.central-embedding-refused` records a Pod that retrieval excluded from the central model’s
+search. Older provider labels carry no endpoint fingerprint. For those labels Keiko compares only
+the model id when checking the connection. A matching id can therefore pass after an endpoint move.
+A fingerprinted label must match the configured endpoint. A known mismatch in vector dimensions or
+metric still excludes the Pod under either label. The absence of a refusal cannot establish which
+endpoint produced a legacy index.
+
 `search.knowledge-pod.ranked` counts observed group frequencies above the scope size in
 `excessiveGroupCount` before bounding their weights. It records one completed Knowledge Pod search, the question's own or a
 follow-up one, under the correlation its caller passes: mode, strategy and duration, the admitted and
@@ -3790,3 +3801,10 @@ has a hole.
 (`config`, `version` or `read`), `gitFailure` (`not-started`, `exit-nonzero`, `unreadable`, or
 `version-unsupported` for a Git too old for a partial clone) and, when the operating system or Git
 gave one, `systemErrorCode` or `exitCode`. No path, output or URL is recorded.
+
+### A read sent again after a closed proxy tunnel
+
+Keiko keeps a proxy tunnel for the next request. A proxy may close it while that request is being
+written. `http.gateway.proxy-tunnel.resent` says that a read (`GET` or `HEAD`) met such a tunnel
+before any answer and was sent once more on a new one; `endpointClass` names the kind of target. A
+request that may change something is never sent again: it fails and the person decides.

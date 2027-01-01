@@ -34,6 +34,8 @@ export interface JiraFieldReference {
   readonly accountId?: string;
   /** Display only; never accepted as a mutation identity. */
   readonly label?: string;
+  /** Display only, scoped to this parent on a cascading select. */
+  readonly children?: readonly JiraFieldReference[];
 }
 export interface JiraFieldMetadata {
   readonly id: string;
@@ -44,6 +46,8 @@ export interface JiraFieldMetadata {
   readonly richText: boolean;
   /** A declared Jira Epic Link can carry a parent even when its value type is opaque. */
   readonly epicLink?: true;
+  /** Agile Sprint metadata identifies numeric references even on opaque custom fields. */
+  readonly sprintReference?: true;
   readonly operations: readonly JiraFieldOperation[];
   readonly allowedValues?: readonly JiraFieldReference[];
   /** Jira's declared schema type (`string`, `array:string`, `any`, …) so a caller can shape an

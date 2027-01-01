@@ -68,7 +68,9 @@ function review(
   operation: "jira.create" | "jira.draft" | "jira.edit" | "jira.transition" = "jira.draft",
   fields: Record<string, unknown> = { summary: "Synthetic epic", priority: { id: "1" } },
   target: Record<string, unknown> = { projectId: "10000", issueTypeId: "10002" },
-  binding: typeof BINDING = BINDING,
+  binding: typeof BINDING & {
+    readonly choices?: readonly (readonly [string, string, string])[];
+  } = BINDING,
 ): RenderResult {
   const item = {
     ...target,
@@ -176,6 +178,14 @@ describe("Jira approval names stay with their metadata binding", () => {
   );
 });
 
+it("names an option on the first write without a metadata tool call", () => {
+  review([], "jira.create", { summary: "Request", customfield_5: { id: "502" } }, undefined, {
+    ...BINDING,
+    choices: [["customfield_5", "502", "Logistics"]],
+  });
+  expect(screen.getByText("Logistics")).toBeVisible();
+});
+
 describe("Jira approval selection values from instance metadata", () => {
   it.each(["jira.create", "jira.draft"] as const)(
     "shows priority id 1 as the instance's Highest label in %s",
@@ -234,6 +244,7 @@ describe("Jira approval selection values from instance metadata", () => {
   ])("keeps the requested id visible for $name", ({ values }) => {
     review([metadata(values)]);
     expectRawId();
+    expect(screen.getByText(/name unavailable/iu)).toBeVisible();
   });
 
   it.each(["projectId", "issueTypeId"])("does not reuse a choice from another %s", (key) => {

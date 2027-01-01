@@ -76,7 +76,13 @@
 }
 
 /* a zero-length round-capped dash would draw a dot at rest */
-.cmpSpeed:not([data-level]) .cmpSpeedFill {
+.cmpSpeed[data-measuring] {
+  --speed: var(--text-secondary);
+  --speed-fill: 10;
+  --speed-turn: -96deg;
+}
+
+.cmpSpeed:not([data-level], [data-measuring]) .cmpSpeedFill {
   opacity: 0;
 }
 

@@ -4,7 +4,11 @@ import {
   currentProcessScopeKind,
   currentProcessScopeObservation,
 } from "@oscharko-dev/keiko-security/process-scope";
-import { startTempRecovery, tempHandoffFailures } from "@oscharko-dev/keiko-security";
+import {
+  isStorageReadOnlyError,
+  startTempRecovery,
+  tempHandoffFailures,
+} from "@oscharko-dev/keiko-security";
 import { createNativeProcessScope } from "@oscharko-dev/keiko-security/native-process-scope";
 // `keiko ui` — launches the local Wave 1 UI BFF (ADR-0011). It resolves the packaged static export
 // (dist/ui/static) and the precomputed CSP hashes (dist/ui/csp-hashes.json) relative to this
@@ -23,6 +27,7 @@ import { createNativeProcessScope } from "@oscharko-dev/keiko-security/native-pr
 import type { Server } from "node:http";
 import { existsSync, fstatSync, readFileSync, unwatchFile, watchFile } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
+import { blockedStartFolder, blockedStartFolderSentence } from "./start-folder-check.js";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -1169,6 +1174,29 @@ async function maybeReExecForSqlite(
   return reExecWithSqliteFlag(env, spawnFn, cwd);
 }
 
+function startWriteFailure(
+  error: unknown,
+  parsed: UiCliArgs,
+  env: EnvSource,
+  cwd: string,
+): ReturnType<typeof blockedStartFolder> {
+  if (isStorageReadOnlyError(error)) return "data-folder-not-writable";
+  if (!shouldProbeDataFolder(error)) return undefined;
+  const folder =
+    parsed.uiDbPath === undefined ? env.KEIKO_UI_DATA_DIR : dirname(resolve(cwd, parsed.uiDbPath));
+  return folder ? blockedStartFolder([resolve(cwd, folder)]) : undefined;
+}
+
+function shouldProbeDataFolder(error: unknown): boolean {
+  if (!(error instanceof Error) || !("code" in error)) return false;
+  return (
+    error.code === "EACCES" ||
+    error.code === "EPERM" ||
+    error.code === "EROFS" ||
+    error.code === "ERR_SQLITE_ERROR"
+  );
+}
+
 async function buildHandlerDepsOrReport(
   parsed: UiCliArgs,
   cwd: string,
@@ -1197,6 +1225,11 @@ async function buildHandlerDepsOrReport(
       }),
     });
   } catch (error) {
+    const reason = startWriteFailure(error, parsed, effectiveEnv, cwd);
+    if (reason !== undefined) {
+      io.err(`keiko ui: ${blockedStartFolderSentence(reason)}\n`);
+      return 2;
+    }
     if (error instanceof UiStoreError && uiStartRefusalOf(error) === undefined) {
       io.err(uiStoreRefusal(error));
       return 2;

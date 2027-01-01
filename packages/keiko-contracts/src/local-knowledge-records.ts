@@ -200,6 +200,8 @@ export const PARSER_DIAGNOSTIC_SEVERITIES: readonly ParserDiagnosticSeverity[] =
 ] as const;
 
 export interface ParserDiagnostic {
+  /** Local detail view only. Never copy the document path or the parser payload. */
+  readonly safeDisplayName?: string;
   readonly severity: ParserDiagnosticSeverity;
   readonly code: string;
   readonly message: string;

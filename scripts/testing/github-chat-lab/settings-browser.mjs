@@ -208,32 +208,37 @@ export async function startProduct(directory, port, secret, { nativeCoding = fal
 }
 
 export async function openPodHub(page) {
-  const panel = page.getByRole("region", { name: "GitHub Pods", exact: true });
-  // The rail button toggles the window, and a restored layout may already show it.
-  if (!(await panel.isVisible()))
-    await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
+  const panel = page.getByRole("region", { name: "All pods", exact: true });
+  const rail = page.getByRole("button", { name: "Knowledge Pods", exact: true });
+  const back = page.getByRole("button", { name: "Back to all Knowledge Pods", exact: true });
+  // A minimized window still owns a pressed rail button. The list or its detail must be visible.
+  if (!(await panel.isVisible()) && !(await back.isVisible())) await rail.click();
+  await panel.or(back).first().waitFor();
+  if (await back.isVisible()) await back.click();
   await panel.waitFor();
   return panel;
 }
 
 /** The Pod form is the one place a GitHub connection is created, as for a Jira Pod. */
 export async function openPodForm(page) {
-  const panel = await openPodHub(page);
-  await panel.getByRole("button", { name: "Create GitHub Pod", exact: true }).click();
-  const form = panel.getByRole("form", { name: "Create GitHub Pod", exact: true });
+  await openPodHub(page);
+  await page.getByRole("button", { name: "Create pod", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^GitHub\b/u }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect GitHub", exact: true });
+  const form = dialog.getByRole("form", { name: "Create GitHub Pod", exact: true });
   await form.waitFor();
   return form;
 }
 
 export async function connectInPodForm(page, form, token) {
-  const password = form.getByLabel("API token", { exact: true });
+  const password = form.getByLabel("Access token", { exact: true });
   const [response] = await Promise.all([
     page.waitForResponse(
       (response) =>
         response.request().method() === "POST" && new URL(response.url()).pathname === LIST,
     ),
     (async () => {
-      await form.getByLabel("Base URL", { exact: true }).fill(PUBLIC_GITHUB_WEB);
+      await form.getByLabel("Address", { exact: true }).fill(PUBLIC_GITHUB_WEB);
       await password.fill(token);
       await form.getByRole("button", { name: "Verify connection", exact: true }).click();
     })(),

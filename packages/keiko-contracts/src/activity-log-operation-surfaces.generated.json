@@ -611,6 +611,7 @@
   "http.gateway.fetch.completed": "model-gateway",
   "http.gateway.fetch.failed": "model-gateway",
   "http.gateway.fetch.started": "model-gateway",
+  "http.gateway.proxy-tunnel.resent": "model-gateway",
   "http.gateway.tls.ca-bundle-fallback": "model-gateway",
   "http.gateway.tls.trust-failed": "model-gateway",
   "http.request.body.cancelled": "bff",

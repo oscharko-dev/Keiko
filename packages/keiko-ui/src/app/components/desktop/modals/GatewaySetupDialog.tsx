@@ -26,6 +26,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import {
   ApiError,
+  fetchConfig,
   fetchModels,
   setupGateway,
   type GatewaySetupInput,
@@ -2956,6 +2957,35 @@ function GatewaySetupEmbeddingConfirmation({
   );
 }
 
+/** The dialog's description, or why setup starts empty when the stored connection file is unreadable. */
+function GatewaySetupDescription({
+  preserveExisting,
+  description,
+}: {
+  readonly preserveExisting: boolean;
+  readonly description: string;
+}): ReactNode {
+  const t = useGatewaySetupTranslate();
+  const [unreadable, setUnreadable] = useState(false);
+  useEffect(() => {
+    if (preserveExisting) return;
+    let active = true;
+    void fetchConfig().then(
+      (stored) => {
+        if (active) setUnreadable(stored.configUnreadable === true);
+      },
+      () => {
+        // A transport failure carries no evidence about the local file.
+        if (active) setUnreadable(false);
+      },
+    );
+    return (): void => {
+      active = false;
+    };
+  }, [preserveExisting]);
+  return unreadable ? t("gatewaySetup.ui.copy.connectionUnreadable") : description;
+}
+
 export function GatewaySetupDialog({
   onCancel,
   preserveExisting = false,
@@ -3881,7 +3911,10 @@ export function GatewaySetupDialog({
               {dialogCopy.title}
             </h1>
             <p id={embeddingChange === undefined ? "gw-setup-desc" : undefined}>
-              {dialogCopy.description}
+              <GatewaySetupDescription
+                preserveExisting={preserveExisting}
+                description={dialogCopy.description}
+              />
             </p>
           </div>
 

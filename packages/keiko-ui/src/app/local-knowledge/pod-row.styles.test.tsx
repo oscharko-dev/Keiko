@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { parse } from "postcss";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { PodRowActions, PodTrashButton } from "./pod-row";
 
 const styles = parse(readFileSync(join(import.meta.dirname, "pod-row.module.css"), "utf8"));
 
@@ -17,6 +18,24 @@ function addAreaStyles(element: Element): Record<string, string> {
   });
   return values;
 }
+
+it("keeps one action column for short and long next steps and wraps the label", () => {
+  const sizes: string[] = [];
+  styles.walkRules(".cmpPodActions .cmpNext", (rule) => {
+    const properties: Record<string, string> = {};
+    rule.walkDecls((declaration) => {
+      properties[declaration.prop] = declaration.value;
+      if (declaration.prop === "inline-size") sizes.push(declaration.value);
+    });
+    expect(properties).toMatchObject({
+      "white-space": "normal",
+      "overflow-wrap": "anywhere",
+      "min-inline-size": "0",
+    });
+    expect(properties).not.toHaveProperty("width");
+  });
+  expect(sizes).toEqual([expect.stringMatching(/^var\(--pod-action-width,/u)]);
+});
 
 it.each([
   ["a collapsed picker", <button aria-expanded="false">Add</button>, "2", "end"],
@@ -94,3 +113,42 @@ it.each(["documents", "jira", "github", "sets"])(
     expect([...rounded]).toEqual([container.querySelector("h2")]);
   },
 );
+
+it("uses the same compact control height for the next step, Delete and More", () => {
+  render(
+    <PodRowActions
+      next={{ label: "Add documents", ariaLabel: "Add documents to Docs", onClick: vi.fn() }}
+      trash={
+        <PodTrashButton label="Delete Docs" title="Delete" disabled={false} onClick={vi.fn()} />
+      }
+      menuLabel="More for Docs"
+      menuItems={[{ key: "show", label: "Show", onSelect: vi.fn() }]}
+      busy={false}
+    />,
+  );
+  expect(screen.getAllByRole("button").map((button) => button.dataset.size)).toEqual([
+    "sm",
+    "sm",
+    "sm",
+  ]);
+  styles.walkRules(".cmpPodActions .cmpNext", (rule) => {
+    expect(rule.toString()).toContain("min-height: var(--control-height-sm)");
+  });
+});
+
+it("keeps Pod controls on shared buttons, inline messages and the shared dialog shell", () => {
+  const sources = [
+    "connector-graph.tsx",
+    "capsule-set-compose.tsx",
+    "delete-pod-dialog.tsx",
+    "disconnect-dialog.tsx",
+    "embedding-migration-panel.tsx",
+    "[capsuleId]/broad-folder-confirm.tsx",
+    "[capsuleId]/add-documents.tsx",
+    "capsule-detail.module.css",
+  ];
+  for (const file of sources) {
+    const source = readFileSync(join(import.meta.dirname, file), "utf8");
+    expect(source, file).not.toMatch(/\b(?:lk-btn|mc-dialog|cmpMsg\w*)\b/u);
+  }
+});

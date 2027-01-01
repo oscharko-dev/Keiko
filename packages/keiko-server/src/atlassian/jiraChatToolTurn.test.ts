@@ -4597,6 +4597,18 @@ describe("four-item Epic and Task template fullchain", () => {
       field("project", "project", true),
       field("issuetype", "issuetype", true),
       { ...field("summary", "string", true), name: "Summary" },
+      {
+        ...field("customfield_599", "option"),
+        name: "Business area",
+        schema: {
+          type: "option",
+          custom: "com.atlassian.jira.plugin.system.customfieldtypes:select",
+        },
+        allowedValues: [
+          { id: "502", value: "Logistics" },
+          { id: "503", value: "Unused option" },
+        ],
+      },
       { ...field("description", "string"), name: "Description" },
       {
         ...field("labels", "array"),
@@ -5214,6 +5226,24 @@ describe("four-item Epic and Task template fullchain", () => {
       ),
     ).toBe(true);
     expect(JSON.stringify(journeyExchanges(f))).not.toContain("sourceDigest");
+  });
+
+  it("carries only the chosen label into the pending card without a create-fields turn", async () => {
+    const f = fixture(true, undefined, true, false, true);
+    const draft = backlog();
+    for (const item of draft.items) item.fields.customfield_599 = { id: "502" };
+    draftToSend = stageBacklog(f, draft.items);
+    saveTemplates(f);
+    typedJira(f);
+    const pending = sendBatch(f, "first-choice");
+    void pending.catch(() => undefined);
+    await awaitReadGrantedForWrite(f);
+    const approval = await pendingApproval(f);
+    await postWriteDecision(f, approval, "reject");
+    expect((await pending).status).toBe(200);
+    expect(approval).toMatchObject({ choices: [["customfield_599", "502", "Logistics"]] });
+    expect(JSON.stringify(approval)).not.toContain("Unused option");
+    expect(f.writes()).toBe(0);
   });
 
   it("approves the complete templated batch once and reconciles a later turn without duplicate parents or children", async () => {

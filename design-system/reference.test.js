@@ -34,7 +34,8 @@ function tokenColour(token, light) {
 function luminance(token, light = false, hover = 0) {
   const [level, saturation, hue] = tokenColour(token, token === "accent" ? false : light);
   const [endLevel, endSaturation, endHue] = tokenColour("fg", light);
-  assert.equal(hue, endHue);
+  // The hue of the foreground only matters while mixing towards it.
+  if (hover !== 0) assert.equal(hue, endHue);
   const l = level + (endLevel - level) * hover;
   const chroma = saturation + (endSaturation - saturation) * hover;
   const a = chroma * Math.cos((hue * Math.PI) / 180);
@@ -69,6 +70,19 @@ test("primary buttons retain label contrast through light and dark hover transit
     for (let step = 0; step <= 20; step += 1) {
       const fill = luminance("accent", light, (weight * step) / 20);
       assert.ok((fill + 0.05) / (ink + 0.05) >= 4.5);
+    }
+  }
+});
+
+test("the row menu trigger stays legible at rest in both themes", () => {
+  const button = read(
+    "../packages/keiko-ui/src/app/components/desktop/widgets/shared/Button.module.css",
+  );
+  assert.match(button, /\.cmpButton_ghost\s*\{[^}]*color: var\(--action-tertiary-text\)/u);
+  assert.match(read("keiko-semantic-tokens.css"), /--action-tertiary-text: var\(--fg-muted\)/u);
+  for (const light of [false, true]) {
+    for (const surface of ["card", "card-2"]) {
+      assert.ok(tokenContrast("fg-muted", surface, light) >= 4.5);
     }
   }
 });

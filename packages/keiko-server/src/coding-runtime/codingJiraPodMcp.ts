@@ -206,7 +206,11 @@ export interface CodingJiraPods {
   readonly preflightWrite: (
     binding: CodingJiraPodBinding,
     authority: CodingJiraRunAuthority,
-    call: { readonly tool: string; readonly arguments: CatalogJsonObject },
+    call: {
+      readonly request?: object;
+      readonly tool: string;
+      readonly arguments: CatalogJsonObject;
+    },
   ) => Promise<string | undefined>;
   /** Late binding: the custody graph exists only after the coding runtime was composed. */
   readonly attach: (deps: CodingJiraPodDeps) => void;
@@ -784,7 +788,11 @@ class CodingJiraPodService implements CodingJiraPods {
   public async preflightWrite(
     binding: CodingJiraPodBinding,
     authority: CodingJiraRunAuthority,
-    call: { readonly tool: string; readonly arguments: CatalogJsonObject },
+    call: {
+      readonly request?: object;
+      readonly tool: string;
+      readonly arguments: CatalogJsonObject;
+    },
   ): Promise<string | undefined> {
     const operation = JIRA_MUTATION_OPERATIONS.find((name) => name === call.tool);
     if (operation === undefined || this.#closed || authority.signal?.aborted === true)
@@ -801,12 +809,11 @@ class CodingJiraPodService implements CodingJiraPods {
       inputAuthority: () => undefined,
     };
     try {
-      const checked = await checkJiraManagedMutation(
-        operation,
-        call.arguments,
-        context,
-        this.connection(binding, context, privateLifetime),
-      );
+      const checked = await checkJiraManagedMutation(operation, call.arguments, context, {
+        ...this.connection(binding, context, privateLifetime),
+        reviewFields:
+          call.request === undefined ? undefined : authority.names?.startReview?.(call.request),
+      });
       return checked.ok ? undefined : preflightRefusal(authority.runId, operation, checked);
     } catch (error) {
       // A dry run that cannot complete decides nothing: the card is asked and the executor gate

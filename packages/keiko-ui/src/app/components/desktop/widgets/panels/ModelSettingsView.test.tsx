@@ -1,8 +1,9 @@
-import { render, screen, within, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import type { SafeGatewayConfig, ModelCapability } from "@/lib/types";
 import { model } from "@/test-utils/chat-session-fixtures";
+import styles from "./ModelSettings.module.css";
 import { ModelsTabContent } from "./ModelSettingsView";
 
 vi.mock("@/lib/gateway-retrieval-settings-api", () => ({
@@ -123,5 +124,53 @@ it.each([
     expect(within(hint).queryByRole("button")).toBeNull();
   } finally {
     window.localStorage.removeItem("keiko.locale");
+  }
+});
+
+it("keeps a long model name on the disclosure while the caption can shrink", async () => {
+  await loadLocaleMessages("en");
+  const name = "chat-".repeat(26);
+  renderModels(model({ id: name }), null);
+  const control = await screen.findByRole("button", { name: `Model details for ${name}` });
+  expect(within(control).getByText(name)).toHaveClass(styles.cmpModelCaption ?? "");
+});
+
+it("shows cost and speed in the details of an unchecked chat model", async () => {
+  await loadLocaleMessages("en");
+  renderModels(model({ id: "unchecked-chat", costClass: "low", latencyClass: "fast" }), null);
+  const row = (await screen.findByText("unchecked-chat")).closest("li");
+  if (row === null) throw new TypeError("expected a model list item");
+  const button = within(row).getByRole("button", { name: /Model details.*unchecked-chat/u });
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(button);
+  const details = await within(row).findByRole("region", {
+    name: /Model details.*unchecked-chat/u,
+  });
+  expect(details).toHaveTextContent("Cost: Low");
+  expect(details).toHaveTextContent("Speed: Fast");
+  expect(button).toHaveTextContent("unchecked-chat");
+  fireEvent.click(button);
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  expect(details).not.toBeInTheDocument();
+});
+
+it("opens details for embedding and other models without a readiness check", async () => {
+  await loadLocaleMessages("en");
+  renderModels(
+    [
+      model({ id: "search-entry", kind: "embedding", costClass: "high", latencyClass: "slow" }),
+      model({ id: "voice-entry", kind: "voice" }),
+    ],
+    null,
+  );
+  for (const id of ["search-entry", "voice-entry"]) {
+    const row = (await screen.findByText(id)).closest("li");
+    if (row === null) throw new TypeError("expected a model row");
+    const action = within(row).getByRole("button", { name: `Model details for ${id}` });
+    expect(action).toHaveTextContent("Details");
+    fireEvent.click(action);
+    expect(
+      await within(row).findByRole("region", { name: `Model details for ${id}` }),
+    ).toBeVisible();
   }
 });

@@ -124,8 +124,56 @@ function KnowledgeCoverageNotice({
 function jiraReportOf(exchange: ChatToolExchange): ReturnType<typeof jiraReportView> {
   return exchange.call.name === "jira_report" ? jiraReportView(exchange.result?.data) : undefined;
 }
+/** The configured provider identifier comes from the admitted catalog. A tool alias
+ * alone cannot make arbitrary connector data displayable. Only project text blocks. */
+function externalToolText(exchange: ChatToolExchange): string | undefined {
+  const result = exchange.result;
+  if (result?.status !== "completed" || !exchange.call.name.startsWith("mcp_")) return undefined;
+  if (!/^keiko\.mcp\.t[0-9a-f]{64}$/u.test(result.toolRef?.canonicalId ?? "")) return undefined;
+  return mcpTextContent(result.data);
+}
+
+function mcpTextContent(data: unknown): string | undefined {
+  if (typeof data !== "object" || data === null || Array.isArray(data) || !("content" in data))
+    return undefined;
+  return mcpTextBlocks(data.content);
+}
+
+function mcpTextBlocks(blocks: unknown): string | undefined {
+  if (!Array.isArray(blocks)) return undefined;
+  const text = blocks.flatMap((block: unknown): string[] => {
+    if (typeof block !== "object" || block === null || !("type" in block) || block.type !== "text")
+      return [];
+    return "text" in block && typeof block.text === "string" ? [block.text] : [];
+  });
+  return text.length === 0 ? undefined : text.join("\n");
+}
+
+function McpCallDetails({
+  exchange,
+  output,
+}: {
+  readonly exchange: ChatToolExchange;
+  readonly output: string;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <details>
+      <summary>{t(jiraToolDetailsLabel(exchange))}</summary>
+      <strong>{t("chat.tool.mcpInput")}</strong>
+      <pre className={styles.cmpServerQuestionText}>
+        {JSON.stringify(exchange.call.arguments ?? {}, null, 2)}
+      </pre>
+      <strong>{t("chat.tool.mcpOutput")}</strong>
+      <pre className={styles.cmpServerQuestionText}>{output}</pre>
+    </details>
+  );
+}
+
 function JiraToolResultDetails({ exchange }: { readonly exchange: ChatToolExchange }): ReactNode {
   const t = useTranslate();
+  const output = externalToolText(exchange);
+  if (output !== undefined) return <McpCallDetails exchange={exchange} output={output} />;
   const data = exchange.result?.data ?? exchange.draftProgress;
   if (data == null) return null;
   const failure = knowledgeToolFailureView(exchange);

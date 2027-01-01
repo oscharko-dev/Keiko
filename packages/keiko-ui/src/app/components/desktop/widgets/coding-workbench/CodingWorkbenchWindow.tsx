@@ -4400,12 +4400,32 @@ function useWorkbenchResumeSelection(snapshot: CodingWorkbenchRuntimeSnapshot | 
   };
 }
 
-/** The request's own trouble comes first; behind a shown request the saved draft says nothing. */
 function composerDraftStatus(
   request: SummaryDraft,
   saved: ChatDraftPersistence | undefined,
-): ChatDraftPersistence | undefined {
-  return request.active || draftNeedsAttention(request.persistence) ? request.persistence : saved;
+  t: ReturnType<typeof useCodingWorkbenchTranslate>,
+): ReactNode {
+  const requestNotice = <ChatDraftStatus persistence={request.persistence} />;
+  const savedNotice = <ChatDraftStatus persistence={saved} />;
+  if (!request.active && !draftNeedsAttention(request.persistence)) return savedNotice;
+  const taskLabel = t("codingWorkbench.turnSummary.savedTask");
+  const requestLabel = t("codingWorkbench.turnSummary.request");
+  return (
+    <>
+      {draftNeedsAttention(request.persistence) ? (
+        <fieldset className={styles.cmpDraftGroup} aria-label={requestLabel}>
+          <strong>{requestLabel}</strong>
+          {requestNotice}
+        </fieldset>
+      ) : null}
+      {draftNeedsAttention(saved) ? (
+        <fieldset className={styles.cmpDraftGroup} aria-label={taskLabel}>
+          <strong>{taskLabel}</strong>
+          {savedNotice}
+        </fieldset>
+      ) : null}
+    </>
+  );
 }
 
 interface WorkbenchColumnDraft {
@@ -5535,7 +5555,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                 {t("codingWorkbench.turnSummary.temporaryDraft")}
               </output>
             ) : null}
-            <ChatDraftStatus persistence={composerDraftStatus(summaryDraft, draftPersistence)} />
+            {composerDraftStatus(summaryDraft, draftPersistence, t)}
             {taskComposer}
           </div>
         </div>

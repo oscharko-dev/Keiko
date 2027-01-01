@@ -10,6 +10,7 @@
  * every BFF call and the file/save lifecycle; this surface adds no I/O of its own (Engineering Note:
  * workspace API clients stay in the host, never in the editor tier).
  */
+import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { memo, useEffect, useState, type ReactElement } from "react";
 import {
   KeikoCodeEditor,
@@ -166,6 +167,7 @@ function resolveLoadState(
 function EditorSurface(props: EditorSurfaceProps): ReactElement {
   // Idempotent and cheap after the first call; computing it in render means the very first paint
   // already reflects an unsupported runtime instead of flashing an editor that cannot mount.
+  const translate = useOptionalWidgetTranslate();
   const runtime = ensureMonacoRuntime();
   const languageId = props.fileModel.identity.language;
   const onRuntimeError = props.onRuntimeError;
@@ -204,6 +206,7 @@ function EditorSurface(props: EditorSurfaceProps): ReactElement {
         buffer={props.buffer}
         fileModel={props.fileModel}
         loadState={loadState}
+        loadingLabel={translate("editor.ui.loadingFile")}
         saveStatus={props.saveStatus}
         saveError={props.saveError}
         modifiedAt={props.modifiedAt}

@@ -545,6 +545,7 @@ describe("ChatWindow first-run setup hint", () => {
     const { container } = renderWindow(noModelSession([setupCapability("failed-chat", false)]), {
       onOpenModelSettings: vi.fn(),
     });
+    expect(screen.getByRole("alert")).toHaveAttribute("id", "cmp-no-model-alert");
     expect(screen.getByRole("alert")).toHaveAttribute("data-tone", "danger");
     expect(screen.getByRole("alert")).toHaveTextContent(
       "No conversation model is currently available. Check gateway and model status in Settings.",

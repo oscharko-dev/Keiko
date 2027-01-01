@@ -31,6 +31,7 @@ const GIT_DIFF_VIEW_BOUNDED_OPERATION = defineActivityLogOperation({
   emitter: "gitDiffView.redactedDiffViewBody",
   fields: {
     truncated: { type: "boolean", dataClass: "closed-enum", required: true },
+    totalsAvailable: { type: "boolean", dataClass: "closed-enum", required: true },
     shownBytes: { type: "integer", dataClass: "count", required: true },
     maxBytes: { type: "integer", dataClass: "count", required: true },
     credentialFloorFileCount: { type: "integer", dataClass: "count", required: true },
@@ -67,6 +68,9 @@ export function redactedDiffViewBody(
   const redacted = deepRedactStrings({ ...body, diff }, redactString, {
     keepFixedValues: true,
   }) as GitRepositoryDiffResponse;
+  const sameSections =
+    body.diff.match(/^diff --git /gmu)?.length === redacted.diff.match(/^diff --git /gmu)?.length;
+  const totalsAvailable = body.lineTotals !== undefined && sameSections;
   if (body.truncated || credentialFloorFileCount > 0) {
     log.sink.write(
       activityLogEvent(
@@ -74,6 +78,7 @@ export function redactedDiffViewBody(
         { correlationId: correlationIdOrUnknown(log.correlationId) },
         {
           truncated: body.truncated,
+          totalsAvailable,
           shownBytes: Buffer.byteLength(diff, "utf8"),
           maxBytes: body.maxBytes,
           credentialFloorFileCount,
@@ -81,5 +86,7 @@ export function redactedDiffViewBody(
       ),
     );
   }
-  return redacted;
+  if (totalsAvailable || body.lineTotals === undefined) return redacted;
+  const { lineTotals: _discarded, ...preview } = redacted;
+  return preview;
 }

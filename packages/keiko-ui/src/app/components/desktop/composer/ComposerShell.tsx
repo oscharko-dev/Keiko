@@ -27,10 +27,12 @@ const NOTICE_MARKS = {
 
 export function ComposerNotice({
   tone,
+  actionable = false,
   children,
   id,
 }: {
   readonly tone: keyof typeof NOTICE_MARKS;
+  readonly actionable?: boolean;
   readonly children: ReactNode;
   readonly id?: string;
 }): ReactNode {
@@ -39,6 +41,7 @@ export function ComposerNotice({
     <output
       className={styles.cmpComposerNotice}
       data-tone={tone}
+      data-actionable={actionable || tone === "warning" || tone === "error"}
       id={id}
       role={tone === "error" ? "alert" : undefined}
     >

@@ -137,10 +137,18 @@ export async function handleKnowledgeCitationEditorTarget(
 ): Promise<RouteResult> {
   try {
     const body = await readJsonObject(ctx.req);
-    const allowedFields = new Set(["chatId", "assistantMessageId", "marker", "stableId"]);
+    const allowedFields = new Set([
+      "chatId",
+      "assistantMessageId",
+      "marker",
+      "stableId",
+      "original",
+    ]);
     if (Object.keys(body).some((key) => !allowedFields.has(key))) {
       throw new InvalidRequest("Only a stored citation selection is accepted.");
     }
+    if (body.original !== undefined && body.original !== true)
+      throw new InvalidRequest("Invalid document request.");
     const selection = selectionInput(body);
     if (selection.stableId === undefined || selection.stableId.trim().length === 0) {
       throw new InvalidRequest('Field "stableId" must be a non-empty string.');
@@ -148,6 +156,7 @@ export async function handleKnowledgeCitationEditorTarget(
     const result = await resolveKnowledgeCitationEditorTarget(ctx, deps, {
       ...selection,
       stableId: selection.stableId,
+      ...(body.original === true ? { original: true as const } : {}),
     });
     logKnowledgeCitationEditorTarget(ctx.correlationId ?? UNKNOWN_CORRELATION_ID, result);
     return { status: 200, body: result };

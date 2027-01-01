@@ -193,6 +193,25 @@ describe("parseGitEditorUnifiedDiff", () => {
     expect(parsed.files.some((file) => file.path.includes("other"))).toBe(false);
   });
 
+  it("counts a complete file even when a hunk cannot be displayed", () => {
+    const patch =
+      "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,6000 +1,6000 @@\n" +
+      "-old\n".repeat(6000) +
+      "+new\n".repeat(6000);
+    const parsed = parseGitEditorUnifiedDiff(patch, {
+      scope: "unstaged",
+      selectedRootPrefix: "",
+      processTruncated: false,
+    });
+    expect(parsed.files).toMatchObject([
+      {
+        truncated: true,
+        hunks: [],
+        lineTotals: { addedLines: 6000, removedLines: 6000 },
+      },
+    ]);
+  });
+
   it("drops incomplete final hunks and marks the file and response truncated", () => {
     const parsed = parseGitEditorUnifiedDiff(
       [

@@ -1541,6 +1541,20 @@ describe("SettingsPanel gateway readiness checks", () => {
 });
 
 describe("SettingsPanel load-error handling (uiux-fix C287/C285)", () => {
+  it("reports an unreadable stored connection instead of inviting first setup", async () => {
+    fetchConfigMock.mockResolvedValue({
+      config: null,
+      configPresent: false,
+      configUnreadable: true,
+    });
+    fetchModelsMock.mockResolvedValue({ models: [] });
+    render(<SettingsPanel />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /could not read the saved connection/iu,
+    );
+    expect(screen.queryByTestId("models-connect-hint")).toBeNull();
+  });
+
   it("invites a gateway setup when a successful load reports none", async () => {
     fetchConfigMock.mockResolvedValue({ config: null, configPresent: false });
     fetchModelsMock.mockResolvedValue({ models: [] });

@@ -11,7 +11,7 @@ import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react"
 import { Icons } from "@/app/components/desktop/Icons";
 import { useDialogTabTrap } from "@/app/components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
-import { KnowledgePodDialog } from "./knowledge-pod-dialog";
+import { Dialog, dialogParts } from "@/app/components/desktop/widgets/shared/Dialog";
 import {
   useLocalKnowledgeTranslate as useTranslate,
   type I18nTranslate,
@@ -166,7 +166,7 @@ function DialogActions({
 }): ReactNode {
   const t = useTranslate();
   return (
-    <div className="mc-dialog-actions">
+    <div className={dialogParts.actions}>
       <Button ref={cancelRef} type="button" variant="ghost" disabled={busy} onClick={onCancel}>
         {t("common.cancel")}
       </Button>
@@ -211,14 +211,14 @@ export function DeletePodDialog({
   };
 
   return (
-    <KnowledgePodDialog
+    <Dialog
       dialogRef={dialogRef}
       title={<DeleteTitle name={target.name} />}
       titleClassName={styles.cmpDeleteTitle}
       descriptionId={descriptionId}
       role="alertdialog"
     >
-      <div id={descriptionId} className="mc-dialog-body">
+      <div id={descriptionId} className={dialogParts.body}>
         <ConsequenceList target={target} />
         <p className={styles.cmpUndo}>{t("localKnowledge.pod.delete.undo")}</p>
       </div>
@@ -230,6 +230,6 @@ export function DeletePodDialog({
         onCancel={onCancel}
         onConfirm={confirm}
       />
-    </KnowledgePodDialog>
+    </Dialog>
   );
 }

@@ -1,3 +1,4 @@
+import type { UpdateResult } from "./update-result.js";
 import type {
   UpdateInstallMode,
   UpdatePreflightReport,
@@ -95,15 +96,21 @@ function activeSessionLine(status: UpdateSessionStatus): string {
 
 export function renderUpdateStatus(input: {
   readonly title: string;
+  readonly outcome: UpdateResult;
+  readonly refused: boolean;
   readonly report: UpdatePreflightReport;
   readonly status: UpdateSessionStatus;
   readonly remediation: UpdateRemediationStatusReport;
 }): readonly string[] {
   return [
     input.title,
+    `Result: ${input.outcome.result}`,
+    ...(input.refused ? [] : [input.outcome.message]),
     `Current version: ${input.report.currentVersion}`,
     `Target version: ${input.report.targetVersion ?? "none"}`,
-    `Update available: ${yesNo(input.report.updateAvailable)}`,
+    ...(input.report.status === "degraded"
+      ? []
+      : [`Update available: ${yesNo(input.report.updateAvailable)}`]),
     `Availability: ${input.report.availabilityState}`,
     `Severity: ${input.report.severity}`,
     `Registry metadata: ${input.report.registryStatus}`,

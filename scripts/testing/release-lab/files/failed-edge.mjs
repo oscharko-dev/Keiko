@@ -467,7 +467,7 @@ function replaceStoredEdge(peer, storageKeys, suffix) {
 
 async function inspectMountedLegacyEdge({ page, stateDir, control, storageKeys, lookups, peer }) {
   await connectFiles(control.files, control.bound);
-  await expect(control.bound.locator(".scope-pill")).toContainText("Folder:");
+  await expect(control.bound.locator("[data-source-trigger]")).toContainText("Folder:");
   await decision(stateDir, "acknowledged", (row) => lookups.ids.has(row.correlationId));
   const current = await canonical(page, control);
   assertScope(current, control.root, "workspace-root", []);

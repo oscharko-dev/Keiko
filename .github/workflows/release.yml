@@ -447,3 +447,21 @@ jobs:
           KEIKO_RELEASE_VERIFY_ATTEMPTS: "80"
           KEIKO_RELEASE_VERIFY_DELAY_MS: "60000"
         run: npm run release:publish -- --tag "$NPM_DIST_TAG" --complete-portable
+
+  # The release run is started with the workflow token, for which GitHub creates no workflow_run
+  # follow-up. It therefore asks for the native Mac audit of its publication itself.
+  request-mac-audit:
+    name: Request the Mac audit of the published package
+    needs: publish
+    # Also after a failed later stage: the audit reads itself whether npm received the package.
+    if: ${{ !cancelled() && needs.publish.result != 'skipped' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the audit on dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run coding-workbench-customer-shape.yml --ref dev -f audit_release_run="$GITHUB_RUN_ID" -f audit_release_attempt="$GITHUB_RUN_ATTEMPT"

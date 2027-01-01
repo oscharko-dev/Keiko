@@ -33,6 +33,7 @@ import { clearChatScopeTransitions, registerChatWindowRuntime } from "./windows/
 import { cutResult } from "../../../test-utils/workspace-api-fixture";
 
 interface WorkspaceHookOptions {
+  readonly onPanelClosed?: (panel: AppWindow) => void;
   readonly onWindowLimitReached?: (limit: number) => void;
   readonly onGitChangeBind?: (
     chatWindowId: string,
@@ -3160,6 +3161,21 @@ describe("AppShell grounding connections", () => {
       searchRoot: "/repo/editor-selected",
     });
     rafSpy.mockRestore();
+  });
+
+  it("records the successful frame close of a tool panel for undo", async () => {
+    const history = win("codingHistory");
+    mocks.state.workspaceResult = workspaceResult([history], []);
+    await renderMounted();
+    mocks.pushUndo.mockClear();
+    if (!mocks.state.workspaceOptions) throw new Error("Missing workspace options");
+    mocks.state.workspaceOptions.onPanelClosed?.(history);
+    expect(mocks.pushUndo).toHaveBeenCalledWith({
+      kind: "ui.panel.toggle",
+      panel: history.type,
+      before: true,
+      after: false,
+    });
   });
 
   it("opens Git from the rail with the selected project and records it for redo", async () => {

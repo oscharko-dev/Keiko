@@ -3061,6 +3061,21 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     }
   });
 
+  // A first start names the file it will write: nothing stored is not an unreadable connection.
+  it("does not call a configuration file unreadable that does not exist yet", async () => {
+    const deps = buildUiHandlerDeps({
+      configPath: join(tmp("config-absent-"), "keiko.config.json"),
+      evidenceDir: tmp("config-absent-evidence-"),
+      env: isolatedMemoryEnv({}),
+      uiDbPath: join(tmp("config-absent-ui-"), "keiko-ui.db"),
+    });
+    try {
+      expect(deps.gatewayConfig?.unreadable?.()).toBe(false);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
   // #4492 finding 7: an unreadable KEIKO_CONFIG_FILE became "no gateway configured" without a
   // line, and the person only saw the setup screen.
   it("records a configuration file it cannot load, without its path or contents", async () => {
@@ -3076,6 +3091,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       uiDbPath: join(tmp("config-unreadable-ui-"), "keiko-ui.db"),
     });
     try {
+      expect(deps.gatewayConfig?.unreadable?.()).toBe(true);
       const failures = diagnostics.filter((record) => record.operation === "gateway.config.load");
       expect(failures).toHaveLength(1);
       expect(failures[0]).toMatchObject({ source: "server.deps.resolveConfig" });

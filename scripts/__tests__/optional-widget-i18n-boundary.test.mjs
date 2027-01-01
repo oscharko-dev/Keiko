@@ -65,6 +65,14 @@ describe("optional widget locale import ownership", () => {
     expect(modules.has(optionalGerman)).toBe(false);
   });
 
+  it("loads transcript hashing with Chat and keeps it out of startup", () => {
+    const hasher = resolve(root, "src/app/components/desktop/hooks/canonical-voice-hasher.ts");
+    expect(closure(initial).has(hasher)).toBe(false);
+    expect(closure([resolve(root, "src/app/components/desktop/ChatWindow.tsx")]).has(hasher)).toBe(
+      true,
+    );
+  });
+
   it("loads English widget copy with Chat while keeping German behind its locale import", () => {
     const modules = closure([resolve(root, "src/app/components/desktop/ChatWindow.tsx")]);
     expect(modules.has(helper)).toBe(true);

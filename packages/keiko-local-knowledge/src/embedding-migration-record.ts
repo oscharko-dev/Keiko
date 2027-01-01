@@ -21,6 +21,8 @@ export type EmbeddingMigrationChoice = "reindex" | "leave";
 export type EmbeddingMigrationPodState = "pending" | "reindexing" | "ready" | "failed";
 
 export interface CentralEmbeddingModelRef {
+  readonly vectorDimensions?: EmbeddingModelIdentity["vectorDimensions"];
+  readonly vectorMetric?: EmbeddingModelIdentity["vectorMetric"];
   readonly modelId: string;
   readonly provider: string;
 }
@@ -32,6 +34,8 @@ export interface ActiveCentralEmbedding extends CentralEmbeddingModelRef {
 export interface EmbeddingMigrationTarget {
   readonly identity: EmbeddingModelIdentity;
   readonly startedAt: number;
+  readonly runState?: "running" | "failed";
+  readonly lastError?: string;
   // The start that owns this record. Every start writes a new one, also a retry to the same target.
   readonly runId: string;
   // The correlation of the request that made that start. What ends the change later, also after a
@@ -90,7 +94,13 @@ export function parseModelRef(
   record: MetaRecord | undefined,
 ): CentralEmbeddingModelRef | undefined {
   if (record === undefined || !isName(record.modelId) || !isName(record.provider)) return undefined;
-  return { modelId: record.modelId, provider: record.provider };
+  if (record.vectorDimensions === undefined && record.vectorMetric === undefined) {
+    return { modelId: record.modelId, provider: record.provider };
+  }
+  const parsed = validateEmbeddingModelIdentity(record);
+  if (!parsed.ok) return undefined;
+  const { modelId, provider, vectorDimensions, vectorMetric } = parsed.value;
+  return { modelId, provider, vectorDimensions, vectorMetric };
 }
 
 // The two parsers decide what a readable record is, for the readers and for the repair alike.
@@ -112,6 +122,10 @@ export function parseTargetRecord(
   return {
     identity: identity.value,
     startedAt: record.startedAt,
+    ...(record.runState === "running" || record.runState === "failed"
+      ? { runState: record.runState }
+      : {}),
+    ...(typeof record.lastError === "string" ? { lastError: record.lastError } : {}),
     // A record written before runs had an id is still one run: its start time names it.
     runId: typeof record.runId === "string" ? record.runId : `started-${String(record.startedAt)}`,
     ...(typeof record.startCorrelationId === "string"

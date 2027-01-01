@@ -11,6 +11,9 @@ const EN_MESSAGES = {
   "gitGutter.openHunk": "Open change hunk",
   "gitGutter.peekTitle": "Change preview",
   "gitGutter.closePeek": "Close change preview",
+  "gitGutter.stage": "Stage hunk",
+  "gitGutter.refused":
+    "Could not stage this hunk. Refresh the preview and check staging permissions. Use Git for files over 64 KiB or with text conversions.",
   "gitGutter.truncated": "This hunk was truncated by the bounded Git read.",
   "gitGutter.refresh": "Changes",
   "gitGutter.hunkHeader": "Hunk header",
@@ -47,6 +50,9 @@ const DE_MESSAGES = {
   "gitGutter.openHunk": "Änderungsabschnitt öffnen",
   "gitGutter.peekTitle": "Änderungsvorschau",
   "gitGutter.closePeek": "Änderungsvorschau schließen",
+  "gitGutter.stage": "Abschnitt vormerken",
+  "gitGutter.refused":
+    "Der Abschnitt ließ sich nicht vormerken. Aktualisiere die Vorschau und prüfe die Berechtigungen. Verwende Git für Dateien über 64 KiB oder mit Textkonvertierung.",
   "gitGutter.truncated": "Dieser Abschnitt wurde durch den begrenzten Git-Lesezugriff gekürzt.",
   "gitGutter.refresh": "Änderungen",
   "gitGutter.hunkHeader": "Abschnittskopf",

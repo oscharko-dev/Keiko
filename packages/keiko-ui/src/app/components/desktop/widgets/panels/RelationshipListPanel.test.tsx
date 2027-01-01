@@ -15,6 +15,8 @@
 //   • aria-live="polite" region present for filter announcements
 //   • axe-core PASS on empty state
 
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
+import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { axe, toHaveNoViolations } from "jest-axe";
@@ -131,6 +133,7 @@ describe("RelationshipListPanel", () => {
   });
 
   afterEach(() => {
+    localStorage.removeItem(I18N_STORAGE_KEY);
     vi.clearAllMocks();
   });
 
@@ -168,6 +171,27 @@ describe("RelationshipListPanel", () => {
       expect(listItemsOf(container).length).toBeGreaterThan(0);
       // No full-panel "Loading…" swap (the edge badge has its own role=status, so query by text).
       expect(screen.queryByText(/^loading…$/i)).toBeNull();
+    });
+  });
+
+  it("offers a localized next action in German on an empty graph", async () => {
+    mockListRelationships.mockResolvedValue({ entries: [], truncated: false, nextCursor: null });
+    await Promise.all([loadLocaleMessages("de"), loadOptionalWidgetMessages("de")]);
+    localStorage.setItem(I18N_STORAGE_KEY, "de");
+    render(
+      <I18nProvider>
+        <RelationshipListPanel
+          filters={defaultFilters}
+          selectedId={undefined}
+          onSelect={vi.fn()}
+          onFilterChange={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    await waitFor(() => {
+      const empty = screen.getByTestId("list-empty");
+      expect(empty).toHaveTextContent("Keine aktiven Beziehungen");
+      expect(empty).not.toHaveTextContent(/No active relationships/iu);
     });
   });
 
@@ -666,10 +690,10 @@ describe("RelationshipListPanel", () => {
       // Single-character shortcuts must not fire app-wide while the window is merely
       // open in the background (uiux-fix F026 C039).
       fireEvent.keyDown(window, { key: "/" });
-      expect(document.activeElement).not.toBe(filterInput);
+      await waitFor(() => expect(document.activeElement).not.toBe(filterInput));
 
       fireEvent.keyDown(screen.getByTestId("relationship-list-panel"), { key: "/" });
-      expect(document.activeElement).toBe(filterInput);
+      await waitFor(() => expect(document.activeElement).toBe(filterInput));
     });
   });
 

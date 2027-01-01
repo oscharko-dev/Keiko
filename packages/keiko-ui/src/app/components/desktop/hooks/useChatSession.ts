@@ -98,6 +98,7 @@ import {
   browserSessionWaitText,
   serverApiError,
 } from "@/lib/api-shared-primitives";
+import { subscribeToAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import { appSessionAnnouncedAt } from "@/lib/app-session-state";
 import type { SseDonePayload, SseErrorPayload } from "@/lib/api";
 
@@ -3667,6 +3668,7 @@ interface CanonicalReconciliationRead {
    * when the person has left that chat or sent another question since.
    */
   readonly onHeld?: ((messages: readonly ChatMessage[]) => void) | undefined;
+  readonly onPending?: (() => void) | undefined;
 }
 
 function noteHeldQuestion(
@@ -3676,13 +3678,31 @@ function noteHeldQuestion(
   if (hasExactCanonicalUserMessage(messages, input.canonicalTurnRef)) input.onHeld?.(messages);
 }
 
-/** Cancellation may finish locally before the server settles its accepted canonical turn. */
+// A renewal may race the refusal of either the first read or a later poll.
+async function readCanonicalTranscript(
+  input: CanonicalReconciliationRead,
+): Promise<Awaited<ReturnType<typeof fetchChatMessages>>> {
+  const announced = appSessionAnnouncedAt();
+  const read = (): Promise<Awaited<ReturnType<typeof fetchChatMessages>>> =>
+    raceUiAbort(fetchChatMessages(input.chatId, input.projectPath, input.signal), input.signal);
+  try {
+    return await read();
+  } catch (error) {
+    if (
+      !isBrowserSessionRequired(error) ||
+      !input.current() ||
+      appSessionAnnouncedAt() <= announced
+    )
+      throw error;
+    return read();
+  }
+}
+
+/** A local cancellation or a lost stream can precede settlement of the accepted turn. */
 async function canonicalReconciliationPayload(
   input: CanonicalReconciliationRead,
 ): Promise<Awaited<ReturnType<typeof fetchChatMessages>>> {
-  const read = (): Promise<Awaited<ReturnType<typeof fetchChatMessages>>> =>
-    raceUiAbort(fetchChatMessages(input.chatId, input.projectPath, input.signal), input.signal);
-  let payload = await read();
+  let payload = await readCanonicalTranscript(input);
   noteHeldQuestion(input, payload.messages);
   while (
     input.waitForTerminal &&
@@ -3693,10 +3713,11 @@ async function canonicalReconciliationPayload(
         message.turnState === "pending",
     )
   ) {
+    input.onPending?.();
     try {
       const waited = await sleepUnlessAborted(CANONICAL_VOICE_RECONCILE_INTERVAL_MS, input.signal);
       if (!waited || !input.current()) return payload;
-      payload = await read();
+      payload = await readCanonicalTranscript(input);
     } catch (error) {
       if (!input.signal.aborted && input.current())
         reportChatWorkFailure("Canonical chat reconciliation failed.", error, input.correlationId);
@@ -3724,6 +3745,7 @@ function canonicalTurnPresentation(
 }
 
 interface FailedSendPresentation {
+  readonly disconnected: boolean;
   readonly canonicalUser: "hide" | "preserve";
   readonly missingOptimistic: "hide" | "preserve";
 }
@@ -4032,6 +4054,7 @@ function failedSendPresentation(
 ): FailedSendPresentation {
   const keepRetryableUser = settled.status === "cancelled" || preserveUserOnMissing;
   return {
+    disconnected: settled.status === "failed" && settled.connectionLostSince !== undefined,
     canonicalUser: exactTurnInProgress || keepRetryableUser ? "preserve" : "hide",
     missingOptimistic: !exactTurnInProgress && keepRetryableUser ? "preserve" : "hide",
   };
@@ -4887,6 +4910,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       onHeld: (messages: readonly ChatMessage[]) => void,
     ): Promise<CanonicalTurnReconciliation> => {
       const controller = new AbortController();
+      const checkedAt = appSessionAnnouncedAt();
       const timer = setTimeout(() => {
         controller.abort();
       }, CANONICAL_USER_RECONCILIATION_TIMEOUT_MS);
@@ -4897,9 +4921,19 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           chatId,
           projectPath,
           canonicalTurnRef,
-          signal: controller.signal,
-          waitForTerminal: signal.aborted,
+          signal:
+            presentation.disconnected && !signal.aborted
+              ? AbortSignal.any([controller.signal, signal])
+              : controller.signal,
+          waitForTerminal: signal.aborted || presentation.disconnected,
           onHeld,
+          onPending: () => {
+            if (!presentation.disconnected || signal.aborted) return;
+            // Each transcript GET has its own deadline. Once this exact turn
+            // is pending, the first-read deadline must not cut off the answer.
+            clearTimeout(timer);
+            setReportedError(undefined);
+          },
           current: () => ownsAttempt(chatId, signal),
         });
         const persistence = hasExactCanonicalUserMessage(payload.messages, canonicalTurnRef)
@@ -4943,7 +4977,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
               : { ...previous, messages: [...previous.messages, optimistic] },
           );
         }
-        return { persistence: "unknown", sessionLost: isBrowserSessionRequired(error) };
+        return {
+          persistence: "unknown",
+          sessionLost: isBrowserSessionRequired(error),
+          pending: isBrowserSessionRequired(error) && appSessionAnnouncedAt() > checkedAt,
+        };
       } finally {
         clearTimeout(timer);
         reconciliationControllersRef.current.delete(controller);
@@ -6235,9 +6273,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       if (read !== undefined && !isInFlight(sendStatusRef.current))
         launchChatWork(refreshTranscript(read), read.turn.correlationId);
     };
+    // Renewal can finish while this page stays focused and online. Resume the
+    // owned read only. The original turn must never be dispatched again.
+    const unsubscribe = subscribeToAppSessionRedemptions(resume);
     window.addEventListener("focus", resume);
     window.addEventListener("online", resume);
     return (): void => {
+      unsubscribe();
       window.removeEventListener("focus", resume);
       window.removeEventListener("online", resume);
     };
@@ -6249,7 +6291,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       settled: SendAttemptOutcome,
       reconciliation: CanonicalTurnReconciliation,
     ): void => {
-      if (endedWithSession(settled, reconciliation) && ownsAttempt(chat.id, signal))
+      if (!ownsAttempt(chat.id, signal)) return;
+      if (reconciliation.pending !== true && endedWithSession(settled, reconciliation))
         setReportedError(ANSWER_ENDED_WITH_SESSION);
     },
     [ownsAttempt],

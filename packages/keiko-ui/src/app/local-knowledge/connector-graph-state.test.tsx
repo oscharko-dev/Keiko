@@ -45,7 +45,7 @@ interface GraphFixture {
 }
 function mountGraph(
   capsules: readonly CapsuleListEntry[],
-  actions: Pick<ConnectorGraphProps, "startIndexingImpl"> = {},
+  actions: Pick<ConnectorGraphProps, "startIndexingImpl" | "deleteCapsuleImpl"> = {},
 ): GraphFixture {
   const fetchCapsulesImpl = vi.fn<typeof fetchCapsules>().mockResolvedValue({ capsules });
   const fetchCapsuleSetsImpl = vi
@@ -70,6 +70,41 @@ function visibility(state: DocumentVisibilityState): void {
   vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
   document.dispatchEvent(new Event("visibilitychange"));
 }
+
+it("forgets a deletion only after a catalog confirms the pod is gone", async () => {
+  const entry = pod("restored", "ready");
+  const f = mountGraph([entry], {
+    deleteCapsuleImpl: (capsuleId) => Promise.resolve({ ok: true, capsuleId }),
+  });
+  await flush();
+  expect(f.hook.result.current.capsules).toEqual([entry]);
+
+  // A stale read still lists the deleted pod.
+  await act(async () => {
+    f.hook.result.current.handleDeleteCapsule(entry.id);
+    await Promise.resolve();
+  });
+  expect(f.hook.result.current.capsules).toEqual([]);
+
+  f.capsules.mockRejectedValueOnce(new Error("offline"));
+  act(() => f.hook.result.current.reload());
+  await flush();
+  expect(f.hook.result.current.loadStatus).toBe("error");
+
+  act(() => f.hook.result.current.reload());
+  await flush();
+  expect(f.hook.result.current.capsules).toEqual([]);
+
+  f.capsules.mockResolvedValueOnce({ capsules: [] });
+  act(() => f.hook.result.current.reload());
+  await flush();
+  expect(f.hook.result.current.capsules).toEqual([]);
+
+  // A later restore of the same catalog must be visible.
+  act(() => f.hook.result.current.reload());
+  await flush();
+  expect(f.hook.result.current.capsules).toEqual([entry]);
+});
 
 it.each(["draft", "ready", "stale", "error"] as const)(
   "does not poll a catalog containing only %s Pods",

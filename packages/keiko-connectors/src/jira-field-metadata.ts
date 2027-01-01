@@ -248,6 +248,22 @@ function metadataField(value: unknown): JiraFieldMetadata | undefined {
   return metadataFieldDetails(raw.fieldId, raw.name, raw.required, raw);
 }
 export const EPIC_LINK_FIELD_TYPE = "com.pyxis.greenhopper.jira:gh-epic-link";
+/** A child belongs only to its own parent. Display facts never admit an extra write identity. */
+function reviewMetadata(
+  definition: Pick<JiraFieldMetadata, "kind" | "allowedValues">,
+  schema: Record<string, unknown>,
+  values: unknown,
+): Pick<JiraFieldMetadata, "sprintReference" | "allowedValues"> {
+  if (schema.custom === "com.pyxis.greenhopper.jira:gh-sprint") return { sprintReference: true };
+  if (!isCascading(schema) || !Array.isArray(values) || !definition.allowedValues) return {};
+  return {
+    allowedValues: definition.allowedValues.map((parent, index) => {
+      const children = allowedReferences(asRecord(values[index])?.children);
+      return children === undefined ? parent : { ...parent, children };
+    }),
+  };
+}
+
 function metadataFieldDetails(
   id: string,
   name: string,
@@ -259,6 +275,7 @@ function metadataFieldDetails(
   if (schema === undefined || operations === undefined) return undefined;
   const definition = boundedReferences(fieldKind(id, schema), raw.allowedValues);
   if (definition === undefined) return undefined;
+  const display = reviewMetadata(definition, schema, raw.allowedValues);
   const schemaType =
     definition.kind === "option" && isCascading(schema)
       ? JIRA_CASCADING_SCHEMA_TYPE
@@ -269,6 +286,7 @@ function metadataFieldDetails(
     required,
     hasDefaultValue: raw.hasDefaultValue === true,
     ...definition,
+    ...display,
     ...(schemaType === undefined ? {} : { schemaType }),
     ...(schema.custom === EPIC_LINK_FIELD_TYPE ? { epicLink: true as const } : {}),
     richText:

@@ -49,6 +49,10 @@ a reviewable diff without touching files — requires no special configuration.
 
 ## Decision
 
+At intake, validate containment and denied paths for the entire target set first. Each requested
+file must exist as a regular file and a module must identify a directory. Fail before gathering
+context or asking the model when a target is missing or of the wrong kind.
+
 ### D1 — Module layout under `src/workflows/unit-tests/**`
 
 The new layer lives entirely under `src/workflows/unit-tests/`. The existing placeholder

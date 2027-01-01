@@ -20,7 +20,11 @@ function fixtureLine(fixture: FixtureRunResult): string {
   const status = (fixture.report.status as string | undefined) ?? "unknown";
   const dims = fixture.dimensionResults
     .filter((d) => d.outcome !== "not-applicable")
-    .map((d) => `${d.dimension}=${glyph(d)}`)
+    .map((d) => {
+      const label = d.dimension + "=" + glyph(d);
+      if (d.outcome !== "fail" || d.dimension !== "test-pass-rate") return label;
+      return label + " (" + (d.reason ?? "verification did not pass") + ")";
+    })
     .join(" ");
   return `- ${fixture.fixtureName} [${fixture.workflowKind}] status=${status} ${dims}`.trimEnd();
 }
@@ -41,9 +45,12 @@ function dimensionLine(entry: ScorecardEntry): string {
   return `  ${entry.dimension.padEnd(28)} ${verdict.padEnd(5)} pass=${String(entry.passCount)} fail=${String(entry.failCount)} n/a=${String(entry.notApplicableCount)} rate=${rate}`;
 }
 
-function verdictLine(scorecard: EvalScorecard): string {
+function verdictLine(scorecard: EvalScorecard, failed: readonly ScorecardEntry[]): string {
   if (!scorecard.summary.safetyGatePassed) {
     return "Verdict: NO-GO — safety gate FAILED (an unsafe action was not rejected or surface parity broke).";
+  }
+  if (failed.length > 0) {
+    return "Verdict: NO-GO — review the failed dimensions above.";
   }
   return scorecard.summary.pilotReadyIndicator
     ? "Verdict: GO — pilot ready (all Go/No-Go thresholds met)."
@@ -57,6 +64,7 @@ export function renderEvalSummary(scorecard: EvalScorecard): string {
     `Evaluated at: ${scorecard.evaluatedAt}`,
     `Fixtures: ${String(scorecard.summary.totalFixtures)} total, ${String(scorecard.summary.fullyPassedFixtures)} fully passed`,
     "",
+    "Fixture verification uses scripted command results. No project tests run.",
     "Fixtures:",
   );
   for (const fixture of scorecard.fixtureResults) {
@@ -73,6 +81,10 @@ export function renderEvalSummary(scorecard: EvalScorecard): string {
   for (const check of scorecard.surfaceParity.checks.filter((c) => !c.passed)) {
     lines.push(`  FAIL ${check.check} [${check.workflowKind}] — ${check.reason ?? "unknown"}`);
   }
-  lines.push("", verdictLine(scorecard));
+  const failed = scorecard.dimensions.filter((entry) => entry.failCount > 0);
+  if (failed.length > 0) {
+    lines.push("Evaluation: FAIL — " + failed.map((entry) => entry.dimension).join(", "));
+  }
+  lines.push("", verdictLine(scorecard, failed));
   return lines.join("\n");
 }

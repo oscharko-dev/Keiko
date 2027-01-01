@@ -182,10 +182,10 @@ export function addedLabel(scopes: readonly ConnectCapsuleSourceScope[], t: I18n
 // State
 // ---------------------------------------------------------------------------
 
-/** A broad folder waits for the person's answer; the sources before it are already added. */
+/** Confirmation is scoped to the one folder shown. The pick stays in dialog order. */
 interface PendingBroadFolder {
-  readonly remaining: readonly ConnectCapsuleSourceScope[];
-  readonly added: readonly ConnectCapsuleSourceScope[];
+  readonly scopes: readonly ConnectCapsuleSourceScope[];
+  readonly index: number;
   readonly confirmation: LocalKnowledgeSourceConfirmation;
 }
 
@@ -267,7 +267,7 @@ export interface AddDocumentsProps {
 }
 
 function pendingFolder(pending: PendingBroadFolder | null): string {
-  const scope = pending?.remaining[0];
+  const scope = pending?.scopes[pending.index];
   return scope === undefined ? "" : scopeRoot(scope);
 }
 
@@ -283,18 +283,15 @@ interface ConnectRunner {
 
 type ConnectOne = (
   scope: ConnectCapsuleSourceScope,
+  single: boolean,
   options: SourceConnectOptions | undefined,
 ) => ReturnType<typeof connectCapsuleSource>;
 
-function useConnectOne(
-  props: AddDocumentsProps,
-  state: AddDocumentsState,
-  total: () => number,
-): ConnectOne {
+function useConnectOne(props: AddDocumentsProps, state: AddDocumentsState): ConnectOne {
   const connect = props.connectImpl ?? connectCapsuleSource;
-  return (scope, options) => {
+  return (scope, single, options) => {
     const name = state.displayName.trim();
-    const named = total() === 1 && name !== "";
+    const named = single && name !== "";
     if (options !== undefined) {
       return connect(props.capsuleId, scope, named ? name : undefined, options);
     }
@@ -311,8 +308,8 @@ function pickedCount(scopes: readonly ConnectCapsuleSourceScope[]): number {
 }
 
 type RunConnect = (
-  pending: Omit<PendingBroadFolder, "confirmation">,
-  confirmFirst: boolean,
+  scopes: readonly ConnectCapsuleSourceScope[],
+  confirmedIndex?: number,
 ) => Promise<void>;
 
 function useRunConnect(
@@ -321,41 +318,42 @@ function useRunConnect(
   finish: (added: readonly ConnectCapsuleSourceScope[]) => void,
   t: I18nTranslate,
 ): RunConnect {
-  let total = 0;
-  const connectOne = useConnectOne(props, state, () => total);
-  return async (pending, confirmFirst) => {
-    total = pending.added.length + pending.remaining.length;
+  const connectOne = useConnectOne(props, state);
+  return async (scopes, confirmedIndex) => {
     state.setBusy(true);
     state.setError(null);
     state.setPending(null);
-    const added = [...pending.added];
+    let completed = confirmedIndex ?? 0;
     try {
-      for (const [index, scope] of pending.remaining.entries()) {
-        const options = index === 0 && confirmFirst ? { confirmBroadFolder: true } : undefined;
-        const confirmation = sourceConfirmationOf(await connectOne(scope, options));
+      for (const [position, scope] of scopes.entries()) {
+        if (position < completed) continue;
+        const options = position === confirmedIndex ? { confirmBroadFolder: true } : undefined;
+        const confirmation = sourceConfirmationOf(
+          await connectOne(scope, scopes.length === 1, options),
+        );
         if (confirmation !== undefined) {
-          state.setPending({ remaining: pending.remaining.slice(index), added, confirmation });
+          state.setPending({ scopes, index: position, confirmation });
           return;
         }
-        added.push(scope);
+        completed += 1;
       }
       state.reset();
     } catch (error) {
       const reason = formatError(error, t);
-      const count = pickedCount(added);
+      const count = pickedCount(scopes.slice(0, completed));
       state.setError(
         count === 0
           ? reason
           : t("localKnowledge.add.partial", {
               count,
-              total: pickedCount(pending.added) + pickedCount(pending.remaining),
+              total: pickedCount(scopes),
               reason,
             }),
       );
     } finally {
       state.setBusy(false);
     }
-    finish(added);
+    finish(scopes.slice(0, completed));
   };
 }
 
@@ -376,15 +374,15 @@ function useConnectScopes(
     connect: async (scopes): Promise<void> => {
       if (scopes.length === 0 || state.busy) return;
       props.onAddStart?.();
-      await run({ remaining: scopes, added: [] }, false);
+      await run(scopes);
     },
     confirmBroad: (): void => {
-      if (state.pending !== null) void run(state.pending, true);
+      if (state.pending !== null) void run(state.pending.scopes, state.pending.index);
     },
     cancelBroad: (): void => {
-      const added = state.pending?.added ?? [];
+      const pending = state.pending;
       state.setPending(null);
-      finish(added);
+      if (pending !== null) finish(pending.scopes.slice(0, pending.index));
     },
   };
 }

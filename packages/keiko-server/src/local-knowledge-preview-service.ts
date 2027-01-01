@@ -32,6 +32,7 @@ import {
 import {
   probePdfPreviewSourceAvailability,
   probeKnowledgeCitationEditorSource,
+  officeExtension,
   type KnowledgeCitationEditorSource,
 } from "./local-knowledge-preview-delivery.js";
 
@@ -428,6 +429,12 @@ export function resolveKnowledgeCitationEditorSource(
   if (lookup.kind !== "ok") return { kind: "rejected", reason: "lineage-missing" };
   const failure = currentSnapshotPrecheck(citation, lookup.snapshot, citationDisplay(citation));
   if (failure !== undefined) return failure;
+  if (
+    (citation.characterStart !== undefined || citation.characterEnd !== undefined) &&
+    !storedSpanMatchesCurrentSnapshot(citation, lookup.snapshot)
+  ) {
+    return { kind: "rejected", reason: "lineage-mismatch" };
+  }
   return probeKnowledgeCitationEditorSource(store, {
     citation,
     current: lookup.snapshot,
@@ -554,10 +561,16 @@ export function getPdfCitationPreviewStatus(
         );
         const unambiguous =
           sameSelection.kind === "selected" && sameSelection.citations.length === 1;
-        return unambiguous &&
-          resolveKnowledgeCitationEditorSource(session.store, citation, correlationId).kind === "ok"
+        if (!unambiguous) return status;
+        const source = resolveKnowledgeCitationEditorSource(session.store, citation, correlationId);
+        if (source.kind === "rejected") {
+          if (source.reason === "source-modified" || source.reason === "document-content-mismatch")
+            return { ...status, reason: source.reason };
+          return status;
+        }
+        return officeExtension(citation.documentMediaType) === undefined
           ? { ...status, editorOpenAvailable: true as const }
-          : status;
+          : { ...status, documentOpenAvailable: true as const };
       }),
     };
   } finally {

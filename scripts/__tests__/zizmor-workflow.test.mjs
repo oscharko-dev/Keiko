@@ -82,4 +82,9 @@ describe("zizmor workflow job", () => {
     // global install needs its own documented justification, not a revival of this one.
     expect(config).not.toMatch(/adhoc-packages:/u);
   });
+
+  it("keeps no accepted trigger finding for a workflow without that trigger", () => {
+    // The qualification lost its `workflow_run` trigger; a returning one must be judged anew.
+    expect(config).not.toContain("- coding-workbench-customer-shape.yml:");
+  });
 });

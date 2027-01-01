@@ -275,11 +275,13 @@ interface ActionsMenuProps {
   readonly triggerClassName?: string | undefined;
   /** Opts a visible trigger into the shared Button styles. */
   readonly triggerVariant?: ButtonProps["variant"];
+  /** Match the neighbouring controls when the menu sits in a page header. */
+  readonly dotsSize?: ButtonProps["size"];
   /** How much waits behind the menu, shown on the "⋯" trigger; the description says what. */
   readonly count?: ActionsMenuCount | undefined;
 }
 
-/** The row menu. It has one size, the small control, so it never makes its row taller. */
+/** The row menu defaults to the small control so it never makes a compact row taller. */
 export function ActionsMenu({
   label,
   items,
@@ -289,6 +291,7 @@ export function ActionsMenu({
   trigger: triggerContent,
   triggerClassName,
   triggerVariant,
+  dotsSize,
   count,
 }: ActionsMenuProps): ReactNode {
   const { id, open, show, root, trigger, menu, close, onKeyDown } = useActionsMenuState();
@@ -309,6 +312,7 @@ export function ActionsMenu({
         content={triggerContent}
         className={triggerClassName}
         variant={triggerVariant}
+        dotsSize={dotsSize}
         label={label}
         open={open}
         controls={open ? id : undefined}
@@ -344,13 +348,15 @@ function MenuTrigger({
   content,
   className,
   variant,
+  dotsSize,
   ...props
 }: TriggerProps & {
+  readonly dotsSize: ButtonProps["size"];
   readonly content: ReactNode | undefined;
   readonly className: string | undefined;
   readonly variant: ButtonProps["variant"];
 }): ReactNode {
-  if (content === undefined) return <DotsTrigger {...props} />;
+  if (content === undefined) return <DotsTrigger {...props} size={dotsSize} />;
   const button = {
     ref: props.trigger,
     type: "button",
@@ -375,6 +381,7 @@ function MenuTrigger({
 }
 
 function DotsTrigger({
+  size = "sm",
   trigger,
   label,
   open,
@@ -385,12 +392,12 @@ function DotsTrigger({
   onToggle,
   onKeyDown,
   describedBy,
-}: TriggerProps): ReactNode {
+}: TriggerProps & { readonly size: ButtonProps["size"] }): ReactNode {
   return (
     <Button
       ref={trigger}
       variant="ghost"
-      size="sm"
+      size={size}
       iconOnly
       aria-label={label}
       aria-describedby={describedBy}

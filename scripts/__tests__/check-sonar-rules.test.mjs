@@ -463,8 +463,8 @@ describe("a rule engine change", () => {
 });
 
 describe("the scope a run answers for (#4667)", () => {
-  // Core quality answers for the diff, its own job for the whole tree after an engine change: the
-  // whole-tree analysis outlasted Core quality's 60-minute bound behind lint.
+  // Core quality checks the diff. The separate sonar-rules-engine job checks all sources
+  // after an engine change. Repository lint runs its own shards.
   const engineChange = (args) => {
     if (args[0] === "merge-base") return "base\n";
     if (args[0] === "ls-tree") return "src/untouched.ts\nsrc/changed.ts\n";
@@ -523,6 +523,24 @@ describe("the scope a run answers for (#4667)", () => {
     expect(seen).toEqual(["src/untouched.ts", "src/changed.ts"]);
     expect(verdict.summary).toContain("the rule engine changed, so all 2 source file(s)");
   });
+
+  it.each(["engine", "full"])(
+    "reports a changed engine when filters leave no files in %s",
+    async (scope) => {
+      const seen = [];
+      const verdict = await evaluate({
+        argv: [`--scope=${scope}`],
+        exists: () => true,
+        analysed: () => false,
+        lint: recordingLint(seen),
+        run: engineChange,
+      });
+      expect(seen).toEqual([]);
+      expect(verdict.ok).toBe(true);
+      expect(verdict.summary).toContain("the rule engine changed");
+      expect(verdict.summary).toContain("no source files");
+    },
+  );
 
   it("lints nothing in the engine scope while the rule engine stands", async () => {
     const verdict = await evaluate({

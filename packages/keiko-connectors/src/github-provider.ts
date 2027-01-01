@@ -120,7 +120,10 @@ export {
   GITHUB_RESOLVE_THREAD,
   type GitHubEverydayWriteInput,
 } from "./github-provider/writeDispatcher.js";
-export { previewGitHubIssueRemovals } from "./github-provider/issueRemovals.js";
+export {
+  inspectGitHubIssueState,
+  previewGitHubIssueRemovals,
+} from "./github-provider/issueRemovals.js";
 export {
   previewGitHubRerun,
   type GitHubRerunPin,

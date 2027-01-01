@@ -961,6 +961,38 @@ describe("GitClientWindow — repository list", () => {
     },
   );
 
+  // The failed list commits before React runs its passive effects. A background read that starts in
+  // that gap must not be ended by the decision the older render made.
+  it("keeps the Retry when a background read starts right as the failure appears", async () => {
+    const listRepositories = vi
+      .fn<GitClientSeam["listRepositories"]>()
+      .mockRejectedValueOnce(new Error("repository list unavailable"))
+      .mockReturnValue(new Promise(() => undefined));
+    const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previous = environment.IS_REACT_ACT_ENVIRONMENT;
+    render(<GitClientWindow client={makeClient({ listRepositories })} />);
+    environment.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      const retry = await new Promise<HTMLElement>((resolve) => {
+        const observer = new MutationObserver(() => {
+          const button = screen.queryByRole("button", { name: "Retry" });
+          if (button === null) return;
+          observer.disconnect();
+          button.focus();
+          notifyProjectRemoved("/repos/elsewhere");
+          resolve(button);
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(listRepositories).toHaveBeenCalledTimes(2);
+      expect(retry).toBeInTheDocument();
+      expect(retry).toHaveFocus();
+    } finally {
+      environment.IS_REACT_ACT_ENVIRONMENT = previous === true;
+    }
+  });
+
   // #4667: a repository removed in the Coding Workbench leaves an open Git window's list at once,
   // instead of staying offered until a later reload.
   it("drops a repository another surface removed from its list", async () => {
@@ -3945,6 +3977,27 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
+  it("explains a refused branch name and keeps Escape available", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      branchCreate: vi.fn<GitClientSeam["branchCreate"]>(async () => ({
+        schemaVersion: "1",
+        status: "recovery-required",
+        actionKind: "branch-create",
+        executionErrorCode: "precondition-failed",
+      })),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await user.click(await readyAction("New branch"));
+    const dialog = screen.getByRole("dialog", { name: "New branch" });
+    await user.type(within(dialog).getByLabelText("Branch name"), "bad ..name");
+    await user.click(within(dialog).getByRole("button", { name: "Create branch" }));
+    expect(await within(dialog).findByText(/valid branch name/u)).toBeInTheDocument();
+    expect(client.branchSwitch).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(dialog).not.toBeInTheDocument();
+  });
+
   it("keeps the new-branch dialog open and shows the reason when the create-then-switch is blocked", async () => {
     const user = userEvent.setup();
     const client = makeClient({
@@ -3972,6 +4025,10 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(screen.getByRole("dialog", { name: "New branch" })).toBeInTheDocument();
     const outcome = await findResultText("git-branch-outcome", "branch-already-exists", dialog);
     expect(outcome).toHaveTextContent("Blocked");
+    expect(outcome).toHaveTextContent("already exists");
+    expect(within(dialog).getByLabelText("Branch name")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(dialog).not.toBeInTheDocument();
   });
 
   // #3645: branch creation can succeed while the automatic switch fails (e.g. a dirty worktree

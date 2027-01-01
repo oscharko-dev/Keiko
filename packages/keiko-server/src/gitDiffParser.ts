@@ -34,6 +34,7 @@ export interface GitUnifiedDiffParseOptions {
   readonly scope: GitEditorDiffScope;
   readonly selectedRootPrefix: string;
   readonly processTruncated: boolean;
+  readonly lineTotals?: GitEditorDiffFile["lineTotals"];
 }
 
 export interface ParsedGitUnifiedDiff {
@@ -510,15 +511,82 @@ function parseFile(
   if (parsed.fatal) return undefined;
   const processTail = isFinal && options.processTruncated;
   const truncated = parsed.malformed || processTail;
+  const content = editorFileContent(parsed.hunks, header.binary, processTail);
   return {
     path: identity.path,
     ...(identity.oldPath === undefined ? {} : { oldPath: identity.oldPath }),
     layer: options.scope === "staged" ? "staged" : "worktree",
     status: identity.status,
     binary: header.binary,
-    ...editorFileContent(parsed.hunks, header.binary, processTail),
+    ...content,
+    ...verifiedTotals(
+      lines,
+      content,
+      truncated,
+      header.binary,
+      processTail ? options.lineTotals : null,
+    ),
     truncated,
   };
+}
+
+function verifiedTotals(
+  lines: readonly string[],
+  content: Pick<GitEditorDiffFile, "addedLines" | "removedLines">,
+  truncated: boolean,
+  binary: boolean,
+  source: GitEditorDiffFile["lineTotals"] | null,
+): Pick<GitEditorDiffFile, "lineTotals"> {
+  if (!truncated || binary) return {};
+  const totals = source === null ? completeSectionTotals(lines) : source;
+  if (
+    !totals ||
+    totals.addedLines < content.addedLines ||
+    totals.removedLines < content.removedLines
+  )
+    return {};
+  return { lineTotals: totals };
+}
+
+function sectionFinished(remaining: { old: number; next: number }): boolean {
+  return remaining.old === 0 && remaining.next === 0;
+}
+
+// Count a complete Git section before presentation limits discard lines or hunks.
+// The scan holds two counters and never allocates a second set of rendered rows.
+export function completeSectionTotals(lines: readonly string[]): GitEditorDiffFile["lineTotals"] {
+  const totals = { addedLines: 0, removedLines: 0 };
+  let remaining: { old: number; next: number } | undefined;
+  for (const line of lines) {
+    if (line.startsWith("@@ ")) {
+      if (remaining && !sectionFinished(remaining)) return undefined;
+      const coords = parseHunkHeader(line, GIT_EDITOR_DIFF_MAX_HEADER_CHARS);
+      if (!coords) return undefined;
+      remaining = { old: coords.oldCount, next: coords.newCount };
+    } else if (remaining && !countSectionLine(line, remaining, totals)) {
+      return undefined;
+    }
+  }
+  return remaining && sectionFinished(remaining) ? totals : undefined;
+}
+
+function countSectionLine(
+  line: string,
+  remaining: { old: number; next: number },
+  totals: { addedLines: number; removedLines: number },
+): boolean {
+  if (line === "" || line === String.raw`\ No newline at end of file`) return true;
+  if (line.startsWith("+")) {
+    totals.addedLines++;
+    remaining.next--;
+  } else if (line.startsWith("-")) {
+    totals.removedLines++;
+    remaining.old--;
+  } else if (line.startsWith(" ")) {
+    remaining.next--;
+    remaining.old--;
+  } else return false;
+  return remaining.old >= 0 && remaining.next >= 0;
 }
 
 function editorFileContent(

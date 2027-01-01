@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react"
 import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import { useDialogTabTrap } from "@/app/components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
-import { KnowledgePodDialog } from "./knowledge-pod-dialog";
+import { Dialog, dialogParts } from "@/app/components/desktop/widgets/shared/Dialog";
 import { useLocalKnowledgeTranslate as useTranslate } from "./local-knowledge-i18n";
 
 export function useConfirmDialogEscape(
@@ -53,15 +53,15 @@ export function DisconnectConfirmDialog({
   useConfirmDialogEscape(dialogRef, onCancel);
 
   return (
-    <KnowledgePodDialog
+    <Dialog
       dialogRef={dialogRef}
       title={t("localKnowledge.disconnect.title")}
       descriptionId={descriptionId}
     >
-      <p id={descriptionId} className="mc-dialog-body">
+      <p id={descriptionId} className={dialogParts.body}>
         {t("localKnowledge.disconnect.description", { name: capsuleName })}
       </p>
-      <div className="mc-dialog-actions">
+      <div className={dialogParts.actions}>
         <Button ref={cancelRef} type="button" variant="ghost" onClick={onCancel}>
           {t("common.cancel")}
         </Button>
@@ -76,6 +76,6 @@ export function DisconnectConfirmDialog({
           {t("localKnowledge.disconnect.confirm")}
         </Button>
       </div>
-    </KnowledgePodDialog>
+    </Dialog>
   );
 }

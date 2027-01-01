@@ -4,7 +4,15 @@ import { useId, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { NATIVE_DIALOG_STYLE } from "@/app/components/desktop/native-element-styles";
 
-interface KnowledgePodDialogProps {
+/** Common layout slots for native fields and action groups in a dialog. */
+export const dialogParts = {
+  actions: "mc-dialog-actions",
+  body: "mc-dialog-body",
+  field: "mc-dialog-field",
+  label: "mc-dialog-label",
+} as const;
+
+interface DialogProps {
   readonly dialogRef: RefObject<HTMLDialogElement | null>;
   readonly title: ReactNode;
   readonly titleRef?: RefObject<HTMLHeadingElement | null>;
@@ -17,8 +25,8 @@ interface KnowledgePodDialogProps {
   readonly children: ReactNode;
 }
 
-/** Native Pod dialog shell. Each action owns its own initial focus and pending-request behavior. */
-export function KnowledgePodDialog({
+/** Shared dialog shell for prompts and confirmations. Each action owns its own initial focus and pending-request behavior. */
+export function Dialog({
   dialogRef,
   title,
   titleRef,
@@ -29,7 +37,7 @@ export function KnowledgePodDialog({
   role,
   onBackdropClick,
   children,
-}: KnowledgePodDialogProps): ReactNode {
+}: DialogProps): ReactNode {
   const titleId = useId();
   return createPortal(
     // Pointer dismissal is optional and supplemental to the dialog's Cancel and Escape.

@@ -1863,7 +1863,7 @@ interface UseStorageSyncArgs {
   readonly zc: CurrentRef<number>;
   readonly beforeApplyRemote: () => void;
   readonly lastAppliedSerializedRef: CurrentRef<string | null>;
-  readonly suppressNextLocalPersistRef: CurrentRef<boolean>;
+  readonly incomingLayoutRef: CurrentRef<string | null>;
 }
 
 // Serialize a persisted snapshot to a stable equality key. Uses the sanitize path
@@ -1888,7 +1888,7 @@ function useWorkspaceStorageSync({
   zc,
   beforeApplyRemote,
   lastAppliedSerializedRef,
-  suppressNextLocalPersistRef,
+  incomingLayoutRef,
 }: UseStorageSyncArgs): void {
   useEffect(() => {
     const onStorage = (event: StorageEvent): void => {
@@ -1912,10 +1912,12 @@ function useWorkspaceStorageSync({
       // must not be immediately re-written to localStorage (echoing back exactly
       // what the sibling tab wrote). suppressNextServerPersistRef already guards
       // the server PUT; this guards the localStorage write.
-      applyPersistedWorkspaceSnapshot(snapshot, layout, zc, worldVP());
+      const applied = applyPersistedWorkspaceSnapshot(snapshot, layout, zc, worldVP());
       // A kept window the sibling left out has to be written back, or a reload loses it (#4887).
-      suppressNextLocalPersistRef.current =
-        layout.hiddenRef.current.wins.length === splitHiddenWindows(snapshot).hidden.wins.length;
+      incomingLayoutRef.current =
+        layout.hiddenRef.current.wins.length === splitHiddenWindows(snapshot).hidden.wins.length
+          ? serializePersistedSnapshot(applied)
+          : null;
     };
     window.addEventListener("storage", onStorage);
     return () => {
@@ -1927,7 +1929,7 @@ function useWorkspaceStorageSync({
     zc,
     beforeApplyRemote,
     lastAppliedSerializedRef,
-    suppressNextLocalPersistRef,
+    incomingLayoutRef,
     storageScope,
   ]);
 }
@@ -2529,6 +2531,7 @@ export interface UseWorkspaceOptions extends Pick<
   readonly storageScope?: string | undefined;
   readonly cameraSmoothness?: number | undefined;
   readonly onWindowLimitReached?: ((limit: number) => void) | undefined;
+  readonly onPanelClosed?: ((panel: AppWindow) => void) | undefined;
   /** The parallel-session limit refused a new window of a limited type (`parallelLimited`). */
   readonly onWindowTypeLimitReached?:
     ((type: WindowType, limit: number, cfg?: AppWindow["cfg"]) => void) | undefined;
@@ -2879,11 +2882,9 @@ export function useWorkspace(
   const zc = useRef<number>(3);
   const snapZone = useRef<SnapZone | null>(null);
   const suppressNextServerPersistRef = useRef(false);
-  // GEN-PERF-PERSISTENCE-001/012 — the last sanitized snapshot serialization that is
-  // currently applied, and a flag suppressing the immediate localStorage rewrite of a
-  // snapshot that just arrived from persistence (cross-tab storage event).
+  // Compare the applied storage value on receipt and the fitted layout at flush time.
   const lastAppliedSerializedRef = useRef<string | null>(null);
-  const suppressNextLocalPersistRef = useRef(false);
+  const incomingLayoutRef = useRef<string | null>(null);
   const beforeApplyRemote = useCallback((): void => {
     suppressNextServerPersistRef.current = true;
   }, []);
@@ -3010,7 +3011,7 @@ export function useWorkspace(
     zc,
     beforeApplyRemote,
     lastAppliedSerializedRef,
-    suppressNextLocalPersistRef,
+    incomingLayoutRef,
   });
   useWorkspaceServerSync({
     storageScope,
@@ -3054,24 +3055,19 @@ export function useWorkspace(
   // + setItem. Sanitize windows once and reuse the result for connection pruning/persistence.
   useDebouncedPersist(() => {
     if (persistedLayout === null) return;
-    // GEN-PERF-PERSISTENCE-012 — a snapshot that just arrived from a sibling tab's
-    // storage event was immediately re-written to localStorage (a byte-identical
-    // echo). Skip that single rewrite; a genuine later local mutation clears the
-    // flag and persists normally.
-    if (suppressNextLocalPersistRef.current) {
-      suppressNextLocalPersistRef.current = false;
-      return;
-    }
     const layout = withHiddenWindows(persistedLayout, hiddenRef.current);
     const persisted = sanitizePersistedWorkspace(layout.wins, layout.conns);
+    const serialized = JSON.stringify({ windows: persisted.wins, connections: persisted.conns });
+    // Suppress only the actual incoming layout. A local edit can replace the pending
+    // save before the trailing debounce runs, including on pagehide.
+    const incoming = incomingLayoutRef.current;
+    incomingLayoutRef.current = null;
+    if (serialized === incoming) return;
     persistList(WS_LS, persisted.wins, storageScope);
     persistList(CONN_LS, persisted.conns, storageScope);
     // Track what is now durably applied so a cross-tab storage event echoing this
     // exact value is recognised as a no-op (PERSISTENCE-001 equality guard).
-    lastAppliedSerializedRef.current = JSON.stringify({
-      windows: persisted.wins,
-      connections: persisted.conns,
-    });
+    lastAppliedSerializedRef.current = serialized;
   }, [persistedLayout, storageScope]);
 
   useKeyboardCtrls({ setWins, rect, cancelConnectRef, snapRef: snapChordRef, isLayoutLocked });
@@ -3404,11 +3400,23 @@ export function useWorkspace(
     [finishWindowCloses, isLiveWindowCloseReady, winsRef],
   );
 
+  const panelClosedRef = useRef(opts.onPanelClosed);
+  useLayoutEffect(() => {
+    panelClosedRef.current = opts.onPanelClosed;
+  }, [opts.onPanelClosed]);
   const closeWithTeardown = useCallback<WorkspaceApi["close"]>(
     (id) => {
-      void closeWindowsWithTeardown([id]);
+      const panel = winsRef.current.find((win) => win.id === id);
+      void closeWindowsWithTeardown([id]).then((closed) => {
+        if (panel === undefined || !closed.includes(id)) return;
+        const kind = WIN_TYPES[panel.type];
+        // A limited type (Chat, Workbench) keeps its own session lifecycle: Undo could only open a blank one.
+        const isPanel =
+          kind.tool === true && kind.singleton === true && kind.parallelLimited !== true;
+        if (isPanel && !panel.minimized) panelClosedRef.current?.(panel);
+      });
     },
-    [closeWindowsWithTeardown],
+    [closeWindowsWithTeardown, winsRef],
   );
 
   const closeActions = useMemo<Pick<WorkspaceApi, "close" | "closeSettled">>(

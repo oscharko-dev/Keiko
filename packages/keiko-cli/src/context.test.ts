@@ -47,6 +47,19 @@ afterEach(() => {
 });
 
 describe("runContextCli — --help / -h (issue #640)", () => {
+  it.each([
+    ["--jsn"],
+    ["stray"],
+    ["--json=maybe"],
+    ["--json", "--json"],
+    ["--dir", "src", "--dir", "elsewhere"],
+  ])("rejects %s before discovery", async (...args) => {
+    const c = makeIo();
+    expect(await runContextCli(args, c.io)).toBe(2);
+    expect(c.err()).toContain("Usage:");
+    expect(c.out()).toBe("");
+  });
+
   it("exits 0 with usage on stdout for --help", async () => {
     const c = makeIo();
     const code = await runContextCli(["--help"], c.io);

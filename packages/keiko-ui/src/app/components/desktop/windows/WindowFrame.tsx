@@ -1,5 +1,8 @@
 "use client";
 
+// Register every body before the first frame renders, including windows restored at startup.
+import "../widgets";
+
 import {
   memo,
   useCallback,

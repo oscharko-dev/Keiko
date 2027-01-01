@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import type { Server, IncomingMessage, ServerResponse } from "node:http";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   CodingWorkbenchAuthorityEnvelope,
   GitDeliveryExecutionResult,
@@ -446,6 +446,22 @@ describe("local mutation routes — central enforcement + validation (real dispa
     expect(((await res.json()) as GitDeliveryLocalErrorBody).error.code).toBe(
       "GIT_DELIVERY_LOCAL_FORBIDDEN_PAYLOAD",
     );
+  });
+
+  it.each([
+    { hunkId: null },
+    { hunkId: "@@ -1 +1 @@" },
+    { hunkId: "a".repeat(64) + ":1", pathspecs: ["a.txt", "b.txt"] },
+    { hunkId: "a".repeat(64) + ":1", includeUntracked: true },
+  ])("rejects malformed or mixed hunk selections %#", async (overrides) => {
+    const response = await post(STAGE, {
+      schemaVersion: "1",
+      projectId,
+      pathspecs: ["a.txt"],
+      includeUntracked: false,
+      ...overrides,
+    });
+    expect(response.status).toBe(400);
   });
 
   it("400s a pathspec that escapes the worktree", async () => {
@@ -962,6 +978,24 @@ describe("local mutation routes — real specs through the route group (direct h
     expect(res.status).toBe(403);
     expect(res.body).toMatchObject({ error: { code: "GIT_DELIVERY_AUTHORITY_DENIED" } });
     expect(adapter.calls()).toEqual([]);
+  });
+
+  it("carries a stage selector through the real stage spec", async () => {
+    const seam = recordingAdapter();
+    const stage = vi.spyOn(seam.adapter, "stage");
+    const hunkId = "a".repeat(64) + ":1";
+    const response = await handlerFor(STAGE, seams({ adapterFactory: () => seam.adapter }))(
+      ctxFor(STAGE, {
+        schemaVersion: "1",
+        projectId,
+        pathspecs: ["src/a.ts"],
+        includeUntracked: false,
+        hunkId,
+      }),
+      deps(),
+    );
+    expect(response.body).toMatchObject({ status: "succeeded" });
+    expect(stage).toHaveBeenCalledWith({ pathspecs: ["src/a.ts"], hunkId });
   });
 
   it("stages and unstages via the real staging specs", async () => {

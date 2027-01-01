@@ -15,7 +15,7 @@ sentences names the reason:
 - “Your data was last opened with a newer Keiko version”
 - “An update was not finished and its record can't be used”
 - “The disk with your Keiko data is full”
-- “Keiko is not allowed to write to its data folder”
+- “Keiko cannot write to its data folder”
 
 No chat, project or setting is removed in any of these cases.
 
@@ -31,7 +31,10 @@ No chat, project or setting is removed in any of these cases.
   damaged record does not stop the start: Keiko goes on and keeps the damaged file beside the new one
   as `runtime-state.json.corrupt.<time>`.
 - _Full or locked:_ after a failed start Keiko tries to write a small file into its state and data
-  folders. The answer of the operating system decides which sentence is shown.
+  folders. The answer of the operating system decides which sentence is shown. A read-only
+  database also names the data folder on direct UI startup. If writing fails during a session,
+  leave the window open, restore write permission for your account on the Keiko data folder,
+  and retry saving the draft before closing the window.
 
 **Diagnostic Steps**
 

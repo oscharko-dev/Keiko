@@ -47,6 +47,18 @@ function DraftHarness(): React.JSX.Element {
 }
 
 describe("quiet private draft persistence", () => {
+  it("keeps a refused draft editable and names the data folder and remedy", async () => {
+    vi.mocked(writeChatDraft).mockRejectedValueOnce(
+      new ApiError("STORAGE_READ_ONLY", "Denied", 507),
+    );
+    render(<DraftHarness />);
+    const message = screen.getByLabelText("Message");
+    await userEvent.type(message, "Keep");
+    await userEvent.click(screen.getByRole("button", { name: "Flush" }));
+    expect(await screen.findByText(/write.*Keiko data folder.*allow.*retry/iu)).toBeVisible();
+    expect(message).toHaveValue("Keep");
+  });
+
   it("names a full disk as the reason a draft was not saved, until a save fails otherwise", async () => {
     vi.mocked(writeChatDraft).mockRejectedValueOnce(new ApiError("STORAGE_FULL", "Full", 507));
     render(<DraftHarness />);

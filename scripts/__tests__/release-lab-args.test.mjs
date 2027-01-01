@@ -336,7 +336,8 @@ describe("release lab report", () => {
         },
       });
       expect(code).toBe(2);
-      expect(files.filter((file) => existsSync(file))).toEqual([]);
+      expect(files.filter((file) => existsSync(file))).toEqual([files[1]]);
+      expect(JSON.parse(readFileSync(files[1], "utf8"))).toMatchObject({ trustworthy: false });
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

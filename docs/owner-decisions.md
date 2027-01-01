@@ -163,6 +163,11 @@ read records `hasInput`). The runtime's error type, status, provider body and ev
 field stay out, and a question's arguments and answers stay in its question card, not in the tool
 row. See ADR-0137.
 
+Configured MCP tools in Chat show a disclosure for completed exchanges with an admitted
+catalogue reference and MCP text content. The input and text output come from the server-redacted
+transcript. Keiko renders returned text as plain text, leaves out private metadata and binary
+resources, and keeps the existing unavailable-view guidance for unsupported results.
+
 ## Knowledge Pod scope (2026-11-04)
 
 Knowledge Pods use local storage and have

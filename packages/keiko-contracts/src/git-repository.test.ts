@@ -56,6 +56,18 @@ function makeValidStatusResponse(overrides: Record<string, unknown> = {}): Recor
   };
 }
 
+it.each([
+  [{ addedLines: 0, removedLines: 6000 }, true],
+  [{ addedLines: 2, removedLines: 0 }, true],
+  [{ addedLines: -1, removedLines: 2 }, false],
+  [{ addedLines: 0, removedLines: Number.MAX_SAFE_INTEGER + 1 }, false],
+  [{ addedLines: 1, removedLines: 2, path: "extra" }, false],
+  [null, false],
+] as const)("checks bounded diff totals %j", (lineTotals, valid) => {
+  const body = makeValidDiffResponse({ truncated: true, lineTotals });
+  expect(validateGitRepositoryDiffResponse(body).ok).toBe(valid);
+});
+
 function makeValidDiffResponse(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     schemaVersion: GIT_REPOSITORY_SCHEMA_VERSION,

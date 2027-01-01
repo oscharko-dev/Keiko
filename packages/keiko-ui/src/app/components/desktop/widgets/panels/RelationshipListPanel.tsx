@@ -742,9 +742,7 @@ export function RelationshipListPanel({
           zero (synchronous truth); otherwise the loading row above covers the gap. */}
       {(!loading || items.length > 0) && error === null && visibleItems.length === 0 && (
         <div className="insp-empty" data-testid="list-empty">
-          {hasUserFilter
-            ? "No relationships match the current filter."
-            : 'No active relationships yet. Create one with "+ New relationship", or connect a source — connections appear here automatically.'}
+          {tUi(hasUserFilter ? "relationships.list.noMatches" : "relationships.list.empty")}
         </div>
       )}
 

@@ -142,6 +142,15 @@ describe("git editor diff guards", () => {
     expect(isGitEditorDiffFileStatus("binary")).toBe(false);
   });
 
+  it("accepts only a bounded stage selector with the readable hunk", () => {
+    const stageId = "a".repeat(64) + ":1";
+    const file = diffFile({ hunks: [{ ...diffHunk(), stageId }] });
+    expect(isGitEditorDiffFile(file)).toBe(true);
+    for (const invalid of [false, null, stageId + "x", "x", stageId + "0".repeat(12)]) {
+      expect(isGitEditorDiffHunk({ ...diffHunk(), stageId: invalid })).toBe(false);
+    }
+  });
+
   it("enforces exact coordinates for each line kind", () => {
     expect(isGitEditorDiffLine(diffLine())).toBe(true);
     expect(isGitEditorDiffLine(diffLine({ kind: "add", oldLine: null, newLine: 2 }))).toBe(true);
@@ -151,6 +160,17 @@ describe("git editor diff guards", () => {
     );
     expect(isGitEditorDiffLine(diffLine({ kind: "add", oldLine: 1, newLine: 2 }))).toBe(false);
     expect(isGitEditorDiffLine(diffLine({ kind: "ctx", oldLine: null }))).toBe(false);
+  });
+
+  it("admits independent whole-file totals only for clipped text", () => {
+    const lineTotals = { addedLines: 6000, removedLines: 6000 };
+    const file = { ...diffFile(), truncated: true, lineTotals };
+    expect(isGitEditorDiffFile(file)).toBe(true);
+    expect(isGitEditorDiffFile({ ...file, binary: true })).toBe(false);
+    expect(isGitEditorDiffFile({ ...file, truncated: false })).toBe(false);
+    expect(isGitEditorDiffFile({ ...file, lineTotals: { ...lineTotals, addedLines: -1 } })).toBe(
+      false,
+    );
   });
 
   it("accepts line, hunk, and file cap edges and rejects one over each edge", () => {

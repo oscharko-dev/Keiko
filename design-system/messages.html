@@ -736,10 +736,12 @@
                   <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
                 </td>
                 <td class="ex">
-                  A run that was interrupted, or whose programs Keiko could not confirm as ended. An
-                  answer the model cut at its length limit: the text stays, marked as not complete,
-                  and if no sources are connected and it is the current version of the Chat's last
-                  answer, it offers
+                  A run that was interrupted, or whose programs Keiko could not confirm as ended. A
+                  shortened diff has one compact inline info message above the preview. Label the
+                  visible rows and bytes as preview measurements. Show whole-file changes or mark
+                  lower bounds with ≥ in both the file list and its heading. An answer the model cut
+                  at its length limit: the text stays, marked as not complete, and if no sources are
+                  connected and it is the current version of the Chat's last answer, it offers
                   <i>Continue answer</i>. Nothing waits for the person — say what happened, what
                   stays and what to check.
                 </td>
@@ -1891,7 +1893,10 @@
             <figcaption class="mock-cap">
               <b>Error</b> · a save failed. When the disk is full, the text names that reason
               instead: “The disk of this computer is full. Keep this window open, free some space
-              and retry.”
+              and retry.” If the folder is read-only, say “Keiko cannot write to the Keiko data
+              folder. Keep this window open. Allow your account to write to the folder and retry.”
+              In German, “Keiko kann nicht in den Keiko-Datenordner schreiben. Lass dieses Fenster
+              offen. Erlaube deinem Konto, dort zu schreiben, und versuche es erneut.”
             </figcaption>
           </figure>
 

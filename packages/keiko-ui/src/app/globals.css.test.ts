@@ -1043,10 +1043,17 @@ describe("Fix 4 — dense desktop text clarity", () => {
     }
   });
 
-  it("keeps Files root controls above the micro-text floor", () => {
-    expect(css).toContain(".files {\n  --files-root-action-reserve: 92px");
+  it("leaves the empty workspace mark to the avatar scene", () => {
+    expect(css).not.toMatch(/empty-workspace-blob|emptyWorkspaceBlobPulse/u);
+  });
 
-    expect(css).toContain("padding: 2px var(--files-root-action-reserve) 8px 2px");
+  it("leaves model rows, checks and badges to scoped model settings", () => {
+    expect(css).not.toMatch(/\.ml-[a-z]/u);
+  });
+
+  it("keeps Files root controls above the micro-text floor", () => {
+    expect(css).not.toContain("--files-root-action-reserve");
+    expect(cssBlock(".files-root-bar")).not.toContain("padding");
 
     const sidebarBarBlock = cssBlock(".ed-sidebar .files-root-bar");
     expect(sidebarBarBlock).not.toContain("padding-right");

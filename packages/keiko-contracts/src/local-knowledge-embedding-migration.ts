@@ -12,6 +12,10 @@ export type EmbeddingMigrationRequestChoice = (typeof EMBEDDING_MIGRATION_POD_CH
 export type EmbeddingMigrationWirePodState = "pending" | "reindexing" | "ready" | "failed";
 
 export interface EmbeddingMigrationModel {
+  // A fixed adapter label. Endpoints, credentials and endpoint fingerprints stay on the server.
+  readonly provider?: "openai-compatible";
+  readonly vectorDimensions?: number;
+  readonly vectorMetric?: "cosine" | "dot" | "euclidean";
   readonly modelId: string;
 }
 
@@ -24,6 +28,9 @@ export interface EmbeddingMigrationTargetModel extends EmbeddingMigrationModel {
 // One start of a change. A stop names the run the person saw, so a window that is out of date never
 // stops a newer change.
 export interface EmbeddingMigrationRun {
+  readonly startedAt?: number;
+  readonly state?: "starting" | "running" | "failed" | "interrupted";
+  readonly lastError?: string;
   readonly id: string;
   readonly target: EmbeddingMigrationModel;
 }
@@ -93,7 +100,21 @@ export interface EmbeddingMigrationPodStatus {
   readonly externalEmbeddingsDenied?: boolean;
 }
 
+// Pod totals use the same counting units as each row.
+export interface EmbeddingMigrationTotals extends Pick<
+  EmbeddingMigrationPodStatus,
+  "documentCount" | "chunkCount"
+> {
+  readonly podCount: number;
+  readonly readyPodCount: number;
+  readonly failedPodCount: number;
+  readonly embeddedCount: number;
+}
+
 export interface EmbeddingMigrationStatusResponse {
+  readonly totals?: EmbeddingMigrationTotals;
+  // A progress snapshot. The publication transaction independently checks every invariant.
+  readonly canCutOver?: boolean;
   // Absent when no embedding model is configured at all.
   readonly active?: EmbeddingMigrationModel;
   // False when the active model is no longer configured: no pod question can be embedded with it,

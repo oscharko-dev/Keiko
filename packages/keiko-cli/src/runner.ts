@@ -70,7 +70,7 @@ Usage:
   keiko portable <setup|launch|status|resolve-root>
                            Manage archive-first portable setup and launch.
   keiko start|stop|status|restart Manage the local Keiko UI process.
-  keiko models list        List registered model capabilities.
+  keiko models list [--config PATH] List configured model capabilities.
   keiko models validate    Validate gateway configuration.
   keiko run <task>         Run a bounded dry-run task through the agent harness.
   keiko context [OPTIONS]  Print a redacted workspace context summary (dry-run).
@@ -79,8 +79,6 @@ Usage:
   keiko investigate [OPTIONS] Investigate a bug and propose a fix + regression test (dry-run by default).
   keiko evidence <list|show> Inspect redacted evidence manifests written by \`keiko run\`.
   keiko evaluate [OPTIONS]     Run the evaluation harness (offline by default; --live for live model).
-  keiko prompt-enhancer [OPTIONS] Enhance a raw prompt into a governed, reviewable Enhanced Prompt.
-  keiko memory <maintain|stats> Run a memory maintenance pass or print vault stats (#204).
   keiko task-workspace <reconciliation|health|repair|cleanup|cleanup-orphans>
                            Inspect or repair governed task workspaces.
   keiko ui [OPTIONS]       Launch the local UI on 127.0.0.1 and print its URL.

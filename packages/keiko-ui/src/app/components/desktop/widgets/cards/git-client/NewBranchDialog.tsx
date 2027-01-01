@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
@@ -54,6 +55,28 @@ function detachedStartOptions(
   ];
 }
 
+function needsBranchNameHint(trimmed: string): boolean {
+  return (
+    trimmed.length > 0 &&
+    (!isSafeGitRefName(trimmed) || trimmed.startsWith("-") || trimmed === DETACHED_HEAD_START)
+  );
+}
+
+function BranchHint({
+  name,
+  outcome,
+  error,
+}: {
+  readonly name: string;
+  readonly outcome: GitMutationOutcome | null;
+  readonly error: string | null;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return needsBranchNameHint(name) && outcome === null && error === null ? (
+    <p style={SUBTLE_TEXT_STYLE}>{t("gitClientWindow.ui.checkBranchName")}</p>
+  ) : null;
+}
+
 export function NewBranchDialog({
   branches,
   currentBranch,
@@ -84,7 +107,14 @@ export function NewBranchDialog({
   useDialogTabTrap(dialogRef);
   useModalInteractionLock({ initialFocusRef: inputRef });
 
+  // Disabling a focused submit button moves focus to the document body in
+  // Chromium. Restore the dialog's keyboard target when a retry becomes possible.
+  useEffect(() => {
+    if (!busy && (error !== null || outcome !== null)) inputRef.current?.focus();
+  }, [busy, error, outcome]);
+
   const trimmed = branchName.trim();
+  const invalidName = needsBranchNameHint(trimmed);
   const canSubmit =
     trimmed.length > 0 && baseBranchName.length > 0 && !busy && blockedReason === undefined;
 
@@ -155,6 +185,7 @@ export function NewBranchDialog({
             ref={inputRef}
             value={branchName}
             style={INPUT_STYLE}
+            aria-invalid={invalidName}
             aria-label={t("gitClientWindow.ui.branchName")}
             onChange={(event) => setBranchName(event.currentTarget.value)}
           />
@@ -199,6 +230,7 @@ export function NewBranchDialog({
               : "gitClientWindow.ui.branchHint",
           )}
         </p>
+        <BranchHint name={trimmed} outcome={outcome} error={error} />
         {blockedReason === undefined ? null : <p role="alert">{blockedReason}</p>}
         {error !== null || (outcome !== null && outcome.status !== "succeeded") ? (
           <MutationOutcome outcome={outcome} error={error} testid="git-branch-outcome" />

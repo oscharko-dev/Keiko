@@ -15,6 +15,7 @@ file. The command checks both lists for duplicate IDs before it judges any relea
 npm run check:instrument-register                                  # validate the register
 node scripts/check-instrument-register.mjs --release --today 2026-12-18   # also judge release-critical instruments
 node scripts/instrument-msa.mjs stability-power --nights 30        # reproduce a study
+node scripts/instrument-msa.mjs stability-power --rates 0.01,0.15   # probabilities per run, from 0 to 1
 ```
 
 The delivery process itself is judged by [`../process-control.md`](../process-control.md); its plan,

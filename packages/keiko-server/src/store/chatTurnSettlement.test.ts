@@ -79,8 +79,10 @@ describe("a turn whose end storage refused", () => {
     const id = admit();
     store.checkpointChatAnswer(id, 0, "One");
     expect(db.prepare("SELECT content FROM chat_answer_chunks").get()).toEqual({ content: "One" });
+    expect(db.prepare("SELECT count(*) AS n FROM chat_answer_reserve").get()).toEqual({ n: 1 });
     db.prepare("DELETE FROM chat_messages WHERE id = ?").run(id);
     expect(db.prepare("SELECT count(*) AS n FROM chat_answer_chunks").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT count(*) AS n FROM chat_answer_reserve").get()).toEqual({ n: 0 });
   });
 
   it.each(["failed", "cancelled"] as const)("clears the checkpoint when a turn is %s", (state) => {
@@ -91,6 +93,7 @@ describe("a turn whose end storage refused", () => {
     store.failChatTurn(chatId, TURN, state);
     store.checkpointChatAnswer(id, 2, "late");
     expect(db.prepare("SELECT count(*) AS n FROM chat_answer_chunks").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT count(*) AS n FROM chat_answer_reserve").get()).toEqual({ n: 0 });
   });
 
   it.each(["failed", "cancelled"] as const)("is %s on the next read", (state) => {
@@ -166,6 +169,91 @@ describe("a turn whose end storage refused", () => {
       expect.objectContaining({ refusalCount: 1, answerKept: false }),
     ]);
   });
+
+  it("settles while returning a large displaced question to the empty composer", () => {
+    const text = "Q".repeat(96 * 1024);
+    store.updateChatDraft(chatId, { text, expectedRevision: 0 });
+    const admission = store.admitChatTurn(TURN, question(text), {
+      identityContent: text,
+      draftSubmission: { revision: 1 },
+    });
+    if (admission.kind !== "admitted") throw new Error("Missing admission");
+    store.updateChatDraft(chatId, { text: "", expectedRevision: 1 });
+    const id = admission.userMessage.id;
+    store.checkpointChatAnswer(id, 0, "One");
+    // Reclaim the free pages left by clearing the composer before the disk fills.
+    db.exec("VACUUM");
+    db.exec("PRAGMA max_page_count = 1");
+    expect(() => retain(id, "One" + "x".repeat(950_000))).toThrow(/full/u);
+    store.failChatTurn(chatId, TURN);
+    expect(page()).toEqual([
+      [text, "failed"],
+      ["One", "failed"],
+    ]);
+    expect(store.readChatDraft(chatId).text).toBe(text);
+  });
+
+  it("recovers a published prefix once across restarts", () => {
+    const id = admit();
+    store.checkpointChatAnswer(id, 0, "One");
+    store.checkpointChatAnswer(id, 1, "Two");
+    for (let restart = 0; restart < 2; restart += 1) {
+      store.close();
+      db = openNodeUiDatabase(join(dir, "ui.db"));
+      store = buildUiStoreOverDatabase(db);
+      expect(page()).toEqual([
+        ["Question", "failed"],
+        ["OneTwo", "failed"],
+      ]);
+    }
+    db.prepare("DELETE FROM chat_messages WHERE id = ?").run(id);
+    expect(db.prepare("SELECT count(*) AS n FROM chat_answer_chunks").get()).toEqual({ n: 0 });
+  });
+
+  it.each([
+    { via: "handler", size: 18, count: 1 },
+    { via: "read", size: 18, count: 1 },
+    { via: "handler", size: 3750, count: 1 },
+    { via: "handler", size: 3750, count: 10 },
+    { via: "handler", size: 16, count: 4400 },
+    { via: "read", size: 3750, count: 10 },
+  ])(
+    "settles with the checkpointed prefix when the remaining answer cannot fit ($via, $count × $size)",
+    ({ via, size, count }) => {
+      const id = admit();
+      const chunks = Array.from({ length: count }, (_, i) =>
+        String.fromCodePoint(65 + (i % 26)).repeat(size),
+      );
+      db.exec("BEGIN IMMEDIATE");
+      for (const [sequence, chunk] of chunks.entries())
+        store.checkpointChatAnswer(id, sequence, chunk);
+      db.exec("COMMIT");
+      const prefix = chunks.join("");
+      db.exec("PRAGMA max_page_count = 1");
+      const tail = "Further text ".repeat(20_000);
+      expect(() => {
+        store.checkpointChatAnswer(id, count, tail);
+      }).toThrow(/full/u);
+      expect(() => retain(id, prefix + tail)).toThrow(/full/u);
+      if (via === "handler") store.failChatTurn(chatId, TURN);
+      expect(page()).toEqual([
+        ["Question", "failed"],
+        [prefix, "failed"],
+      ]);
+      expect(recoveries()[0]?.extra).toMatchObject({ answerKept: true });
+      store.close();
+      db = openNodeUiDatabase(join(dir, "ui.db"));
+      store = buildUiStoreOverDatabase(db);
+      expect(page()).toEqual([
+        ["Question", "failed"],
+        [prefix, "failed"],
+      ]);
+      expect(db.prepare("SELECT count(*) AS n FROM chat_answer_reserve").get()).toEqual({ n: 0 });
+      expect(store.listGatewayMessages(chatId, "another-turn", 20)).not.toContainEqual(
+        expect.objectContaining({ content: prefix }),
+      );
+    },
+  );
 
   it("ends the question without its text while the disk has no room for the text", () => {
     const userMessageId = admit();

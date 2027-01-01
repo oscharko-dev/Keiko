@@ -150,6 +150,7 @@ type PreflightDeps = JiraChatAdmissionOptions["deps"] &
   >;
 
 export interface JiraChatTemplatePreflightPorts {
+  readonly reviewFields?: (action: JiraChatCatalogAction) => JiraManagedConnection["reviewFields"];
   readonly deps: PreflightDeps;
   /** The proposed write's arguments, only when they match the approval's digest. */
   readonly writeArguments: (action: JiraChatCatalogAction) => CatalogJsonObject | undefined;
@@ -208,6 +209,7 @@ function dryRunTarget(
     invocation,
     connection: {
       baseUrl: current.credential.baseUrl,
+      reviewFields: ports.reviewFields?.(action),
       deployment: current.credential.deployment,
       http: factory(current.credential, context.correlationId, { beforeDispatch: allowed }),
       issueTemplates: jiraIssueTemplateSource(ports.deps.store, current.credential.baseUrl),

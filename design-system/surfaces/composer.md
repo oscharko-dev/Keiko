@@ -6,6 +6,9 @@ ComposerShell exists. The one-row footer and its narrow order (components.html#c
 
 - ComposerShell and MarkdownComposer
 - Draft, attachments and paste
+- Use body-small for a notice asking for action, including a blocked send, microphone
+  setup, model selection or attachment recovery. Its size follows the action independently
+  of severity. Keep a passive model check or delivery receipt at caption size.
 - Markdown source and formatting
 - Speed, start and stop
 
@@ -14,9 +17,17 @@ ComposerShell exists. The one-row footer and its narrow order (components.html#c
 A file or model that cannot be used gets a warning with the next choice. A failed transfer
 gets an error and a retry step. Keep the affected file name and the reason in one announcement.
 
+## Speed while the first samples arrive
+
+On the first streamed output lift the needle just off rest and show a short neutral arc.
+When the start was observed, the details and accessible name include the time to first output. The live rate and level take over once
+two subsequent counts span two seconds. Keep the last speed through a brief tool step of
+the same run. Count-only history cannot start the dial.
+
 ## Migration package 2
 
 - [AttachmentStrip.tsx](../../packages/keiko-ui/src/app/components/desktop/AttachmentStrip.tsx)
+- [ChatSourceList.tsx](../../packages/keiko-ui/src/app/components/desktop/ChatSourceList.tsx)
 - [ChatSentFiles.tsx](../../packages/keiko-ui/src/app/components/desktop/files/ChatSentFiles.tsx)
 - [FileCard.tsx](../../packages/keiko-ui/src/app/components/desktop/files/FileCard.tsx)
 - [fileCard.module.css](../../packages/keiko-ui/src/app/components/desktop/files/fileCard.module.css)

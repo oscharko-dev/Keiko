@@ -1,6 +1,8 @@
 // Read-only Git repository status/diff wire contract (Issue #1386, Epic #1491).
 // Pure types + validation helpers only: no filesystem, no process, no clock, no crypto.
 
+import { isGitDiffLineTotals, type GitDiffLineTotals } from "./git-editor.js";
+
 export const GIT_REPOSITORY_SCHEMA_VERSION = "1" as const;
 
 // The one git ref-name predicate in the repository. It used to live only in keiko-tools, where the
@@ -198,6 +200,8 @@ export interface GitRepositoryStatusResponse {
 export type GitDiffScope = "all" | "worktree" | "staged";
 
 export interface GitRepositoryDiffResponse {
+  /** Exact counts for the last, clipped file section, when Git could count it. */
+  readonly lineTotals?: GitDiffLineTotals;
   readonly schemaVersion: typeof GIT_REPOSITORY_SCHEMA_VERSION;
   readonly root: string;
   readonly repositoryRoot?: string | undefined;
@@ -467,6 +471,12 @@ function validateDiffEnvelopeFields(
 ): void {
   validateGitReadOptionals(input, reasons, { checkMessage: false });
   if (input.path !== undefined && !isString(input.path)) reasons.push("path must be a string");
+  if (
+    input.lineTotals !== undefined &&
+    (input.truncated !== true || !isGitDiffLineTotals(input.lineTotals))
+  ) {
+    reasons.push("lineTotals invalid");
+  }
   validateDiffRequiredFields(input, reasons);
 }
 

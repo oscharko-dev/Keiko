@@ -97,11 +97,13 @@ describe("Git delivery lazy request boundary", () => {
     const input = {
       projectId: "/private/repository",
       pathspecs,
+      hunkId: "a".repeat(64) + ":1",
       includeUntracked: false,
       approval,
     };
     const pending = api.fetchGitDeliveryStage(input);
     try {
+      input.hunkId = "b".repeat(64) + ":2";
       input.projectId = "/different/repository";
       input.includeUntracked = true;
       pathspecs.splice(0, 1, "unreviewed.ts", "extra.ts");
@@ -119,6 +121,7 @@ describe("Git delivery lazy request boundary", () => {
         projectId: "/private/repository",
         pathspecs: ["reviewed.ts"],
         includeUntracked: false,
+        hunkId: "a".repeat(64) + ":1",
         userInitiated: true,
         approval: stageInput().approval,
       }),

@@ -4202,16 +4202,40 @@ function planPendingMigrations(db: DatabaseSync, start: number): readonly Migrat
 }
 
 function ensureChatAnswerChunks(db: DatabaseSync): void {
-  // Append only browser-safe chunks. Settlement and deletion discard them atomically.
+  // Reserve room for the terminal rows and their indexes with the first chunk.
+  // Updating the pending question can rewrite all its overflow pages before
+  // SQLite frees the old ones, even though its status gets shorter.
+  // Upgrade the original unconditional cleanup trigger once, before installing
+  // the reserve. Terminal history can now refer to chunks left in place.
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'chat_answer_reserve'").get())
+    db.exec("DROP TRIGGER IF EXISTS clear_chat_answer_chunks");
   db.exec(`CREATE TABLE IF NOT EXISTS chat_answer_chunks (
       user_id TEXT NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
       sequence INTEGER NOT NULL,
       content TEXT NOT NULL,
       PRIMARY KEY (user_id, sequence)
     ) STRICT, WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS chat_answer_reserve (
+      user_id TEXT PRIMARY KEY NOT NULL,
+      sequence INTEGER NOT NULL CHECK (sequence = 0),
+      space BLOB NOT NULL
+    ) STRICT, WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS release_chat_answer_space AFTER DELETE ON chat_answer_chunks
+      WHEN OLD.sequence = 0
+      BEGIN DELETE FROM chat_answer_reserve WHERE user_id = OLD.user_id; END;
+    CREATE TRIGGER IF NOT EXISTS reserve_chat_answer_space AFTER INSERT ON chat_answer_chunks
+      WHEN NEW.sequence = 0
+      BEGIN
+        INSERT INTO chat_answer_reserve VALUES (NEW.user_id, 0,
+          zeroblob(8 * (SELECT page_size FROM pragma_page_size) +
+            (SELECT octet_length(content) FROM chat_messages WHERE id = NEW.user_id)));
+      END;
     CREATE TRIGGER IF NOT EXISTS clear_chat_answer_chunks AFTER UPDATE OF client_turn_state ON chat_messages
       WHEN OLD.role = 'user' AND OLD.client_turn_state = 'pending'
         AND NEW.client_turn_state IS NOT 'pending'
+        AND NOT EXISTS (SELECT 1 FROM chat_messages
+          WHERE id = 'interrupted-' || OLD.id AND chat_id = OLD.chat_id
+            AND role = 'assistant' AND content = '…' AND client_turn_state = NEW.client_turn_state)
       BEGIN DELETE FROM chat_answer_chunks WHERE user_id = OLD.id; END;`);
 }
 

@@ -537,6 +537,39 @@ describe("AddDocuments — a broad folder asks once with its file count", () => 
     ).toBe("„keiko-docs“ ist ein ganzer Hauptordner");
   });
 
+  it("confirms only the named folder when a picker returns two broad folders", async () => {
+    const { connectImpl, onAdded } = renderAdd();
+    const user = userEvent.setup();
+    const paths = ["/fixtures/first", "/fixtures/second"];
+    mockPick.mockResolvedValueOnce({
+      kind: "picked",
+      paths,
+      selections: paths.map((path) => ({ path, kind: "directory" })),
+    });
+    connectImpl
+      .mockResolvedValueOnce(BROAD)
+      .mockImplementationOnce(connected())
+      .mockResolvedValueOnce(BROAD);
+    await user.click(await addButton());
+    await user.click(screen.getByRole("menuitem", { name: t("localKnowledge.add.folder") }));
+    await user.click(
+      await screen.findByRole("button", { name: t("localKnowledge.add.broad.confirm") }),
+    );
+    expect(
+      await screen.findByRole("region", {
+        name: t("localKnowledge.add.broad.title.location", { folder: "second" }),
+      }),
+    ).toBeVisible();
+    expect(connectImpl).toHaveBeenLastCalledWith(POD, {
+      kind: "folder",
+      rootPath: "/fixtures/second",
+      recursive: true,
+    });
+    await user.click(screen.getByRole("button", { name: t("common.cancel") }));
+    expect(connectImpl).toHaveBeenCalledTimes(3);
+    expect(onAdded).toHaveBeenCalledWith("first");
+  });
+
   it("adds the folder with the confirmation once the person says Add all", async () => {
     const { connectImpl, onAdded } = renderAdd();
     connectImpl.mockResolvedValueOnce(BROAD);

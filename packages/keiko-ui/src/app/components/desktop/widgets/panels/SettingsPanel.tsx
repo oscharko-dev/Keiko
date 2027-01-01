@@ -695,6 +695,8 @@ async function loadSettingsData(handlers: SettingsLoadHandlers, t: I18nTranslate
   try {
     const [configPayload, modelPayload] = await Promise.all([fetchConfig(), fetchModels()]);
     if (handlers.isCancelled()) return;
+    if (configPayload.configUnreadable)
+      handlers.setModelError(t("settings.models.connectionUnreadable"));
     handlers.applyConfig(configPayload.config, configPayload.configPresent);
     handlers.setModels(modelPayload.models);
     handlers.setEmbeddingModelId(modelPayload.embeddingModelId);

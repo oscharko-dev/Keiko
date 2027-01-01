@@ -120,6 +120,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.prepareCommit": "Prepare commit",
   "codingWorkbench.turnSummary.prepareCommitPrompt":
     "Prepare a commit proposal for these changes. Stop for my review before committing.",
+  "codingWorkbench.turnSummary.savedTask": "Saved task draft",
+  "codingWorkbench.turnSummary.request": "Summary request",
   "codingWorkbench.turnSummary.temporaryDraft":
     "This request belongs to this repository and branch. Clear it to return to your saved draft.",
   "codingWorkbench.turnSummary.earlierDraftPending":
@@ -821,6 +823,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The model source cannot be used right now. Check it under Settings > Models.",
   "codingWorkbench.composer.blocked.modelSourceUnreachable":
     "Keiko could not reach the model gateway at its last check. Check the connection under Settings > Models.",
+  "codingWorkbench.composer.blocked.workspaceUnbound":
+    "Pick the repository or folder Keiko should work in.",
   "codingWorkbench.composer.blocked.workspaceUnhealthy":
     "The task workspace cannot take a run right now (state: {health}). Check the folder, or choose another repository or folder.",
   "codingWorkbench.composer.blocked.runActive":
@@ -1203,12 +1207,15 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.diff.gitError": "Git could not compare this file.",
   "codingWorkbench.changes.diff.error": "The selected file diff is unavailable",
   "codingWorkbench.changes.diff.truncated":
-    "This bounded file diff is incomplete because it reached the server limit.",
+    "This diff is incomplete. The preview reached its size limit.",
+  "codingWorkbench.diffWindow.preview":
+    "Preview: {rows} lines · {size} · Files: {files}. Choose a file or page to view up to {page} lines at a time.",
   "codingWorkbench.diffWindow.notice":
     "This diff is large: {rows} lines in {files} files, {size} in total. Only one file and up to {page} of its lines are shown at a time, and nothing is left out. Choose a file or a page to read the rest.",
   "codingWorkbench.diffWindow.files": "Files in this diff",
   "codingWorkbench.diff.openInEditor": "Open {path} in the Editor",
-  "codingWorkbench.diffWindow.fileMeta": "+{added} −{removed} · {size} · {rows} lines",
+  "codingWorkbench.diffWindow.previewMeta": "{added} {removed} · Preview: {size} · {rows} lines",
+  "codingWorkbench.diffWindow.fileMeta": "{added} {removed} · {size} · {rows} lines",
   "codingWorkbench.diffWindow.fileMetaBinary": "Binary file",
   "codingWorkbench.diffWindow.position": "File {file} of {files}, lines {from} to {to} of {rows}",
   "codingWorkbench.diffWindow.positionEmpty": "File {file} of {files}, no text lines",
@@ -1344,9 +1351,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.setupHint.choose-another-model.title": "Choose another model to continue",
   "codingWorkbench.setupHint.choose-another-model.body":
     "The model you chose is no longer available. Pick another one for the next task.",
-  "codingWorkbench.setupHint.choose-repository.title": "Choose where Keiko works",
-  "codingWorkbench.setupHint.choose-repository.body":
-    "Pick the repository or folder Keiko should work in.",
   "codingWorkbench.setupHint.action.choose-model": "Set up a model",
   "codingWorkbench.setupHint.action.activate-model": "Activate a model",
   "codingWorkbench.setupHint.action.choose-another-model": "Choose a model",

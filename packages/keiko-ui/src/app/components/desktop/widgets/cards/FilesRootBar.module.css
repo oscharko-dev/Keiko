@@ -5,10 +5,9 @@
   align-items: stretch;
 }
 
-/* Let the actions occupy real space as the workspace scales, so the path and
-   navigation controls never share their hit area with a floating button. */
+/* The toolbar wraps its own actions, leaving the full path width available. */
 .cmpRootGroup .cmpRootBar {
-  padding-right: var(--space-1);
+  padding: 2px var(--space-1) 8px 2px;
 }
 
 .cmpToolbar,

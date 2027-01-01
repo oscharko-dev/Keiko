@@ -178,6 +178,10 @@ export async function runEvidenceCli(
   io: CliIo,
   deps: EvidenceCliDeps = {},
 ): Promise<number> {
+  if (args[0] === "--help" || args[0] === "-h") {
+    io.out(USAGE);
+    return 0;
+  }
   const parsed = parseEvidenceArgs(args);
   if (!parsed.ok || parsed.parsed === undefined) {
     io.err(parsed.error);
