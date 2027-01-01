@@ -455,6 +455,21 @@ const INVALID_SETUP_MANIFEST_CASES: readonly InvalidSetupManifestCase[] = [
 ];
 
 describe("runPortableCli", () => {
+  it("ignores a launch folder registration when KEIKO_STATE_DIR is empty", async () => {
+    const home = tempRoot();
+    const cwd = join(home, "launch");
+    writePortableRegistration(cwd, {});
+    const result = capture();
+    const code = await runPortableCli(
+      ["resolve-root", "--target", "windows-x64"],
+      result.io,
+      { ...windowsPortableEnv(home), KEIKO_STATE_DIR: "" },
+      { cwd, homedir: () => home },
+    );
+    expect(code, result.err()).toBe(0);
+    expect(result.out().trim()).toBe(join(home, "AppData", "Local", "Programs", "Keiko"));
+  });
+
   it("records one install-layout normalization even when the Windows volume check is slow", async () => {
     const home = tempRoot();
     const stateDir = join(home, ".keiko");

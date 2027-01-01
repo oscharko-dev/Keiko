@@ -251,6 +251,28 @@ afterEach(async () => {
 });
 
 describe("portable update activation handoff", () => {
+  it.each([
+    { envDir: "", fact: undefined, expected: ".keiko" },
+    { envDir: "custom", fact: "", expected: "custom" },
+  ])(
+    "locks $expected when KEIKO_STATE_DIR is empty or the runtime path is empty",
+    async ({ envDir, fact, expected }) => {
+      const activator = createPortableUpdateActivator({ env: { KEIKO_STATE_DIR: envDir } });
+      const input = {
+        sessionId: "empty-state",
+        targetVersion: TARGET_VERSION,
+        stage: stageSummary(),
+      };
+      // The first activation holds the lock until its missing coordinator rejects in a microtask.
+      const first = activator.activate({ ...input, runtimeFacts: { portableStateDir: fact } });
+      const second = activator.activate({ ...input, runtimeFacts: { portableStateDir: expected } });
+      await Promise.all([
+        expect(first).rejects.toThrow("portable handoff capability is unavailable"),
+        expect(second).rejects.toThrow("portable activation recovery is pending"),
+      ]);
+    },
+  );
+
   it("attests schema 2 registration against the active root setup generation binding", async () => {
     const install = await makeInstall();
     registerCurrentInstall(install);

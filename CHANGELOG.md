@@ -33,6 +33,7 @@ described in the [release policy](docs/release/release-policy.md).
 ### Fixed
 
 - Desktop: In Safari, a newly opened window no longer stays empty at times. #5012
+- Command line: When the setting for the evidence folder is present but empty, Keiko now uses `.keiko/evidence` in the folder you start it in, not that folder itself. #3620
 - Chat: A Stop sent just as your browser session is renewed now still ends a reply that is waiting for the model. #4947
 - Coding Workbench: In Safari, the input and its buttons stay in view when the window gets larger while a long text is being written. #5012
 - Knowledge Pods: When a pod moves to another search model, Keiko checks all new search data before it is used, and prepares again what belongs to a different model of the same name. #4887

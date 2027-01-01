@@ -3,7 +3,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS } from "../../packages/keiko-contracts/src/coding-app-session.ts";
 import { openExternal, resolveExternalOpener } from "../lib/browser-opener.mjs";
@@ -40,6 +40,22 @@ const {
   startUnderLock,
   withDevStartLock,
 } = await import("../dev-start.mjs");
+
+describe("dev-start state directory", () => {
+  afterEach(() => {
+    vi.stubEnv("KEIKO_STATE_DIR", stateDirectory);
+    vi.resetModules();
+  });
+
+  it("locks the checkout default when KEIKO_STATE_DIR is empty", async () => {
+    vi.stubEnv("KEIKO_STATE_DIR", "");
+    vi.resetModules();
+    const started = await import("../dev-start.mjs");
+    expect(started.DEV_START_LOCK_FILE).toBe(
+      resolve(import.meta.dirname, "../../.keiko/dev/dev-start.lock"),
+    );
+  });
+});
 
 describe("dev-start paired-browser default", () => {
   it("opens by default, preserves --open, and fails closed for CI or --no-open", () => {

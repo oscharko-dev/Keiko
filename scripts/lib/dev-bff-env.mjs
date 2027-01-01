@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { configuredDirectory } from "../../packages/keiko-contracts/src/configured-directory.ts";
 
 // The dev BFF's effective environment and state directory, shared by the process itself and by its
 // tests so the exact same merge/default logic backs both (#3557 review findings 1 and 2 — the
@@ -81,7 +82,9 @@ export function resolveDevUiStaticRoot(processEnv) {
  * (`<cwd>/.keiko`), so a dev session never shares a directory with a real `keiko` invocation.
  */
 export function resolveDevBffStateDir({ repoRoot, processEnv }) {
-  return resolve(processEnv.KEIKO_STATE_DIR ?? join(repoRoot, ".keiko", "dev"));
+  return resolve(
+    configuredDirectory(processEnv.KEIKO_STATE_DIR) ?? join(repoRoot, ".keiko", "dev"),
+  );
 }
 
 /**
@@ -96,17 +99,17 @@ export function resolveDevBffStateDir({ repoRoot, processEnv }) {
  * shared one memory audit, and with it the Journal's content-free Refused rows, whatever state
  * directory it was given (#4212).
  */
-export function buildDevBffEnv({ repoRoot, processEnv, stateDir }) {
+export function buildDevBffEnv({ repoRoot, processEnv, stateDir: supplied }) {
+  const stateDir = configuredDirectory(supplied) ?? resolveDevBffStateDir({ repoRoot, processEnv });
   const env = loadLocalKeikoEnv(repoRoot, {
     ...processEnv,
     KEIKO_STATE_DIR: stateDir,
-    KEIKO_UI_DATA_DIR: processEnv.KEIKO_UI_DATA_DIR ?? join(stateDir, "ui"),
-    KEIKO_MEMORY_DIR: processEnv.KEIKO_MEMORY_DIR ?? join(stateDir, "memory"),
+    KEIKO_UI_DATA_DIR: configuredDirectory(processEnv.KEIKO_UI_DATA_DIR) ?? join(stateDir, "ui"),
+    KEIKO_MEMORY_DIR: configuredDirectory(processEnv.KEIKO_MEMORY_DIR) ?? join(stateDir, "memory"),
   });
-  const evidenceDir = env.KEIKO_EVIDENCE_DIR ?? "";
   return {
     ...env,
-    KEIKO_EVIDENCE_DIR: evidenceDir === "" ? join(stateDir, "evidence") : evidenceDir,
+    KEIKO_EVIDENCE_DIR: configuredDirectory(env.KEIKO_EVIDENCE_DIR) ?? join(stateDir, "evidence"),
   };
 }
 

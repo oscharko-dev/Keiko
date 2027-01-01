@@ -51,6 +51,18 @@ function deps(exitCode: number | undefined, calls: string[][] = []): GatewayServ
 }
 
 describe("keiko gateway-service", () => {
+  it("uses the default log folder when KEIKO_STATE_DIR is empty", async () => {
+    const cwd = join(tmpdir(), "keiko-gateway-state");
+    const securityLogSinkFactory = vi.fn(() => ({ write: vi.fn() }));
+    await runGatewayServiceCli(
+      ["status"],
+      makeIo().io,
+      { KEIKO_STATE_DIR: "" },
+      { ...deps(0), cwd, securityLogSinkFactory },
+    );
+    expect(securityLogSinkFactory).toHaveBeenCalledWith(join(cwd, ".keiko"));
+  });
+
   it.each([
     ["status", ["--gateway-service-status", PIN]],
     ["install", ["--gateway-service-install", PIN]],

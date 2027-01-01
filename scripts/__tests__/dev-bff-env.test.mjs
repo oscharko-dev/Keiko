@@ -29,6 +29,12 @@ afterEach(() => {
 });
 
 describe("resolveDevBffStateDir", () => {
+  it("uses the checkout default when KEIKO_STATE_DIR is empty", () => {
+    const repoRoot = tempRepoRoot();
+    const processEnv = { KEIKO_STATE_DIR: "" };
+    expect(resolveDevBffStateDir({ repoRoot, processEnv })).toBe(join(repoRoot, ".keiko", "dev"));
+  });
+
   it("defaults to <repoRoot>/.keiko/dev when KEIKO_STATE_DIR is unset", () => {
     const repoRoot = tempRepoRoot();
     const stateDir = resolveDevBffStateDir({ repoRoot, processEnv: {} });
@@ -79,6 +85,17 @@ describe("resolveDevUiStaticRoot", () => {
 });
 
 describe("buildDevBffEnv", () => {
+  it("derives child folders from the dev default when KEIKO_STATE_DIR is empty", () => {
+    const repoRoot = tempRepoRoot();
+    const processEnv = { KEIKO_STATE_DIR: "" };
+    const env = buildDevBffEnv({ repoRoot, processEnv, stateDir: processEnv.KEIKO_STATE_DIR });
+    const state = join(repoRoot, ".keiko", "dev");
+    expect(env.KEIKO_STATE_DIR).toBe(state);
+    expect(env.KEIKO_UI_DATA_DIR).toBe(join(state, "ui"));
+    expect(env.KEIKO_MEMORY_DIR).toBe(join(state, "memory"));
+    expect(env.KEIKO_EVIDENCE_DIR).toBe(join(state, "evidence"));
+  });
+
   // #3557 review: a `.env` that exists but cannot be read must not pass for a missing one, which
   // would drop its KEIKO_LOG_* settings without a trace.
   it("fails closed when the local .env exists but cannot be read", () => {
@@ -108,13 +125,19 @@ describe("buildDevBffEnv", () => {
     expect(env.KEIKO_STATE_DIR).not.toBe(join(repoRoot, ".keiko"));
   });
 
-  it("derives KEIKO_UI_DATA_DIR and KEIKO_MEMORY_DIR from stateDir when unset", () => {
-    const repoRoot = tempRepoRoot();
-    const stateDir = join(repoRoot, ".keiko", "dev");
-    const env = buildDevBffEnv({ repoRoot, processEnv: {}, stateDir });
-    expect(env.KEIKO_UI_DATA_DIR).toBe(join(stateDir, "ui"));
-    expect(env.KEIKO_MEMORY_DIR).toBe(join(stateDir, "memory"));
-  });
+  it.each([
+    ["unset", {}],
+    ["empty", { KEIKO_UI_DATA_DIR: "", KEIKO_MEMORY_DIR: "" }],
+  ])(
+    "derives KEIKO_UI_DATA_DIR and KEIKO_MEMORY_DIR from stateDir when %s",
+    (_case, processEnv) => {
+      const repoRoot = tempRepoRoot();
+      const stateDir = join(repoRoot, ".keiko", "dev");
+      const env = buildDevBffEnv({ repoRoot, processEnv, stateDir });
+      expect(env.KEIKO_UI_DATA_DIR).toBe(join(stateDir, "ui"));
+      expect(env.KEIKO_MEMORY_DIR).toBe(join(stateDir, "memory"));
+    },
+  );
 
   // #4212: without a configured evidence directory the BFF fell back to `./.keiko/evidence` in the
   // checkout, so dev BFFs with different state directories shared one memory audit. It now lives
