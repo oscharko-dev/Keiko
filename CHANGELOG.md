@@ -36,8 +36,17 @@ described in the [release policy](docs/release/release-policy.md).
 - Git: Fetch, clone and push with a GitHub connection now follow every proxy exception exactly like the rest of Keiko, also one written as `*.domain`, as an address range, or with a port. #5012
 - Git: You can now unstage a file before the first commit of a new repository. #3012
 - Chat: When unstaging a file would also take back staged changes you did not name, Keiko changes nothing and says why. #3012
+- Git: You can commit, push and open a pull request right after a run finishes, while its Undo is still offered. #3012
+- Git: After a crash, Keiko releases the Git lock it left itself, and says how to end one that another Git left. #3012
+- Git: Cancelling a clone ends it at once. #3012
+- Git: A file in conflict shows both sides. #3012
+- Git: A repository you add can start and connect its own chat. #3012
 - Knowledge Pods: Counts now read “1 page”, “1 passage”, “1 Pod” and “1 more job” when there is only one. #5012
 - GitHub Pods: A screen reader names the Pod when it announces that a connection check succeeded. #5036
+- Knowledge Pods: A GitHub Pod whose access GitHub refused no longer says Connected. #3012
+- Editor: Text you typed right before you closed the window, switched files or reloaded is offered again. #3012
+- Editor: The first workspace search takes your typing, not the open file. #3012
+- Editor: A file keeps its byte order mark when you save it. #3012
 - Coding Workbench: An answer you are typing to a question stays protected while you look at another task, and closing the window or reloading asks first. #3012
 - Coding Workbench: A commit or pull request request that you are editing stays in the input when a saved draft loads late. #3012
 - Coding Workbench: When your saved model settings are refused because of their permissions, the setup hint now says why your model is no longer activated. #3012
