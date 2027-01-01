@@ -7,7 +7,15 @@
  * DOM/Monaco edges are touched only inside the returned callbacks/effect, never at module scope.
  */
 import { type OnChange, type OnMount } from "@monaco-editor/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { buildSaveRequest } from "./save-state.js";
 import { createTypedTextLedger, type TypedTextLedger } from "./typed-text-ledger.js";
@@ -556,8 +564,23 @@ function useTypedTextSettlement(
   }, [props.fileModel.identity.uri, typed]);
   useEffect(() => {
     const expected = props.buffer.content.text;
-    if (refs.editorRef.current?.getModel?.()?.getValue() === expected) typed.settle(expected);
+    if (matchesModelText(refs.editorRef.current?.getModel?.()?.getValue(), expected))
+      typed.settle(expected);
   });
+}
+
+function forMountedModel(syncIfMounted: () => boolean): () => void {
+  let frame: number | null = null;
+  let cancelled = false;
+  const syncWhenMounted = (): void => {
+    if (cancelled || syncIfMounted()) return;
+    frame = window.requestAnimationFrame(syncWhenMounted);
+  };
+  syncWhenMounted();
+  return (): void => {
+    cancelled = true;
+    if (frame !== null) window.cancelAnimationFrame(frame);
+  };
 }
 
 function useControlledModelValueSync(
@@ -567,16 +590,16 @@ function useControlledModelValueSync(
   typed: TypedTextLedger,
 ): void {
   const reconciledHostEditIdRef = useRef<string | null>(null);
-  useEffect(() => {
+  const session = JSON.stringify([modelRootKey(props), props.fileModel.identity.uri]);
+
+  const synchronize = useCallback((): (() => void) => {
     const expected = props.buffer.content.text;
     const ownedText = owningHostEditText(reconciledHostEditIdRef, props.hostEditRequest, expected);
     const syncChange: ProgrammaticEditorChange =
       props.fileModel.lastChangeOrigin === null
         ? { text: expected, suppress: true }
         : { text: expected, origin: props.fileModel.lastChangeOrigin, suppress: true };
-    let frame: number | null = null;
-    let cancelled = false;
-    const syncIfMounted = (): boolean => {
+    return forMountedModel((): boolean => {
       const model = refs.editorRef.current?.getModel?.();
       if (model === undefined || model === null) return false;
       syncControlledModel(model, {
@@ -587,16 +610,7 @@ function useControlledModelValueSync(
         onLineEndingAdopted: props.onLineEndingAdopted,
       });
       return true;
-    };
-    const syncWhenMounted = (): void => {
-      if (cancelled || syncIfMounted()) return;
-      frame = window.requestAnimationFrame(syncWhenMounted);
-    };
-    syncWhenMounted();
-    return (): void => {
-      cancelled = true;
-      if (frame !== null) window.cancelAnimationFrame(frame);
-    };
+    });
   }, [
     programmaticChangeRef,
     props.buffer.content.text,
@@ -608,6 +622,22 @@ function useControlledModelValueSync(
     refs,
     typed,
   ]);
+  useAttachedBufferSync(session, synchronize);
+}
+
+// Apply a recovered buffer before paint in the same model. Wait until the
+// registry swaps models and clears pending typing when the file changes.
+function useAttachedBufferSync(session: string, synchronize: () => () => void): void {
+  const attached = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (attached.current === session) return synchronize();
+    return undefined;
+  }, [session, synchronize]);
+  useEffect(() => {
+    if (attached.current === session) return undefined;
+    attached.current = session;
+    return synchronize();
+  }, [session, synchronize]);
 }
 
 // Builds the completion wiring from the live props ref so a resolver swap (e.g. the host opening a

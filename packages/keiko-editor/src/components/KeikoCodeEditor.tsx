@@ -34,13 +34,11 @@ const DIAGNOSTIC_OVERVIEW_WIDTH = 8;
 const DIAGNOSTIC_OVERVIEW_MARKER_HEIGHT = 4;
 
 /** A sized placeholder shown while Monaco loads — same box as the editor, so no layout shift. */
-function EditorLoadingBox(): ReactElement {
+function EditorLoadingBox({ label }: { readonly label: string | undefined }): ReactElement {
   return (
-    <div
-      data-testid="keiko-editor-loading"
-      style={{ width: "100%", height: "100%" }}
-      aria-hidden="true"
-    />
+    <div data-testid="keiko-editor-loading" style={{ width: "100%", height: "100%" }} role="status">
+      {label}
+    </div>
   );
 }
 
@@ -312,7 +310,7 @@ function ReadyEditorSurface(props: {
       height={EDITOR_HEIGHT}
       // The host's workspace keys leave a marked editor alone.
       wrapperProps={CODE_EDITOR_HOST_PROPS}
-      loading={<EditorLoadingBox />}
+      loading={<EditorLoadingBox label={props.editorProps.loadingLabel} />}
       options={props.options}
       keepCurrentModel
       // Monaco model lifecycle (Issue #2322): the editor package now keeps Monaco models outside
@@ -348,7 +346,7 @@ function EditorLoadStateSurface(props: {
   if (loadState.status === "error") {
     return <EditorRuntimeErrorBox message={loadState.message} />;
   }
-  return <EditorLoadingBox />;
+  return <EditorLoadingBox label={props.editorProps.loadingLabel} />;
 }
 
 function EditorBody(props: {
