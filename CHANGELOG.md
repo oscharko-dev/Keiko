@@ -178,6 +178,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: When the MCP servers or the waiting messages cannot be read, the notice is now shown in full in a narrow window, with a clear button to try again. #5012
 - Coding Workbench: A project, a location or a branch you choose right after opening the list now counts also while Keiko is still reading the workspace. Before, the choice could be lost and the list stayed open. #5012
 - Coding Workbench: A project check is no longer refused with “another Coding run holds a conflicting workspace write” just because other programs start or end, or because Windows answers slowly. If Keiko still cannot prepare the check, it says so. #3012
+- Coding Workbench: On Windows, project checks now also run where PowerShell is blocked or slow. If Keiko ended during a check and cannot tell whether it has finished, the commit says why it waits and what to do. #3012
 
 ### Known limits
 
