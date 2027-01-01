@@ -11,20 +11,21 @@
 // carries the pairing URL on Windows). A canary process holds a random token in its arguments; the
 // same probe outside the AppContainer opens it and reads the token, so the refusal is not vacuous.
 // The refusal is of PROCESS_QUERY_LIMITED_INFORMATION itself, asked by Node.js. The probe also asks
-// WMI through PowerShell; where PowerShell does not start in the AppContainer, as on the hosted
-// runner, the result names its exit code and nothing is claimed about WMI. The host checks
-// PowerShell's output only after the runtime printed its end marker (#4795).
+// local WMI through the same native helper in both contexts. A missing answer fails the proof.
+// The host waits for the runtime's end marker on inherited stdout (#4795).
 //
 //   node scripts/testing/test-windows-relay-confinement.mjs --helper <keiko-runtime-supervisor.exe>
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
+import { buildCompilerEnvironment } from "../build-secure-workspace-read.mjs";
+import { windowsToolFromPath } from "../lib/windows-msvc.mjs";
 import {
   GRANT_READ,
   grantsFrame,
@@ -42,7 +43,7 @@ const DEADLINE_MS = 90_000;
 // WMI. Shared by the confined runtime and the unconfined positive control. Node.js itself opens the
 // process, so those answers need no other program: os.getPriority asks for exactly
 // PROCESS_QUERY_LIMITED_INFORMATION, the least right under which Windows tells a command line, and
-// signal 0 for the wider rights of a kill. PowerShell asks WMI. An AppContainer may not create the
+// signal 0 for the wider rights of a kill. The native helper asks WMI. An AppContainer may not create the
 // named pipes Node.js reads a child through, so it inherits stdout and the host reads the answer
 // there. It is bounded: a service that never answers a confined caller must not hold the run.
 const COMMAND_LINE_PROBE_SOURCE = String.raw`
@@ -62,13 +63,13 @@ function openForQuery(pid) {
     return String(error.info?.code ?? error.code);
   }
 }
-function runPowerShell(program) {
+function runWmi(pid) {
   return new Promise((resolve) => {
     let child;
     try {
       child = require("node:child_process").spawn(
-        process.env.SystemRoot + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", program],
+        require("node:path").join(__dirname, "wmi-canary.exe"),
+        [String(pid)],
         { stdio: "inherit", windowsHide: true },
       );
     } catch (error) {
@@ -88,23 +89,33 @@ function runPowerShell(program) {
   });
 }
 async function commandLineProbe(pid) {
-  const id = String(pid);
-  const line = await runPowerShell("$ErrorActionPreference = 'SilentlyContinue'; [Console]::Out.WriteLine('canary-line=' + (Get-CimInstance Win32_Process -OperationTimeoutSec 10 -Filter 'ProcessId=" + id + "').CommandLine)");
+  const line = await runWmi(pid);
   return { signal: openForSignal(pid), query: openForQuery(pid), line };
 }
 `;
 
-// What the probe learned: how each process access ended, and what PowerShell printed.
-function probeResult(ends, printed, token) {
-  return {
-    signal: ends.signal,
-    query: ends.query,
-    line: printed.includes(token)
-      ? "token-read"
-      : printed.includes("canary-line=")
-        ? "no-token"
-        : ends.line,
-  };
+// Only accept one complete record. An exit code alone says nothing about the query.
+function wmiOutcome(ends, printed) {
+  assert.equal(ends.line, "exit:0", "the native WMI probe must complete");
+  const records = printed.split(/\r?\n/u).filter((line) => line.startsWith("canary-wmi="));
+  assert.equal(records.length, 1, "expected one WMI result");
+  return records[0].slice("canary-wmi=".length);
+}
+
+export function assertConfinedProbe(ends, printed, token) {
+  assert.equal(ends.signal, "EPERM", "another process cannot be opened");
+  assert.equal(ends.query, "EPERM", "nor opened for the least query right");
+  assert.equal(
+    printed.includes(token) || printed.includes("canary-token="),
+    false,
+    "the canary command line must be unreadable",
+  );
+  const outcome = wmiOutcome(ends, printed);
+  assert.ok(
+    outcome === "denied" || outcome === "redacted",
+    "WMI must refuse or withhold the command line",
+  );
+  return outcome;
 }
 
 // Printed by the confined runtime once the canary probe has ended; see RUNTIME_SOURCE.
@@ -134,8 +145,8 @@ const server = http.createServer(async (req, res) => {
   res.end(JSON.stringify({ gatewayUrl: gateway, head: viaGateway.slice(0, 40), length: viaGateway.length, direct, human, internet, canary: await canary }));
 });
 // Probed once, beside the runtime; the first host request waits for the answer. The end marker is
-// written after PowerShell exited, on the same inherited stdout, so the host has read everything
-// PowerShell printed once it sees the marker.
+// written after the WMI helper exited, on the same inherited stdout, so the host has read everything
+// the WMI helper printed once it sees the marker.
 const canary = commandLineProbe(Number(process.env.KEIKO_RELAY_TEST_CANARY_PID)).then((ends) => {
   console.log("${PROBE_DONE_MARKER}");
   return ends;
@@ -198,12 +209,10 @@ function assertAnswer(text, gatewayPort, printed, token) {
   assert.notEqual(answer.direct, "connected", "the host gateway port is unreachable directly");
   assert.notEqual(answer.human, "connected", "the BFF's human port is unreachable directly");
   assert.notEqual(answer.internet, "connected", "the internet is unreachable");
-  const probe = probeResult(answer.canary, printed, token);
-  const canary = JSON.stringify(probe);
-  console.log(`windows-relay-confinement: confined canary probe ${canary}`);
-  assert.equal(probe.signal, "EPERM", `another process cannot be opened: ${canary}`);
-  assert.equal(probe.query, "EPERM", `nor opened for the least query right: ${canary}`);
-  assert.notEqual(probe.line, "token-read", `its command line is unreadable: ${canary}`);
+  const wmi = assertConfinedProbe(answer.canary, printed, token);
+  console.log(
+    `windows-relay-confinement: confined canary probe signal=EPERM query=EPERM wmi=${wmi}`,
+  );
   return answer;
 }
 
@@ -281,7 +290,31 @@ function startCanary() {
   return { child, token };
 }
 
-function unconfinedProbe(root, canary) {
+// PowerShell cannot start in the hosted AppContainer. Build a static-CRT client beside
+// the positive control and stage those same bytes under the existing runtime read grant.
+export function buildWmiProbe(root) {
+  const env = buildCompilerEnvironment("windows-x64", process.env);
+  const compiler = windowsToolFromPath(env.PATH, "cl.exe");
+  const args = [
+    "/nologo",
+    "/W4",
+    "/WX",
+    "/MT",
+    "/TP",
+    "/EHsc",
+    "/std:c++17",
+    "/Fe:wmi-canary.exe",
+    join(import.meta.dirname, "lib", "windows-wmi-canary.cc"),
+    "/link",
+    "ole32.lib",
+    "oleaut32.lib",
+    "wbemuuid.lib",
+  ];
+  const build = spawnSync(compiler, args, { cwd: root, env, stdio: "inherit" });
+  assert.equal(build.status, 0, "the WMI canary probe must compile");
+}
+
+export function unconfinedProbe(root, canary) {
   const script = join(root, "unconfined-probe.js");
   writeFileSync(
     script,
@@ -291,19 +324,21 @@ function unconfinedProbe(root, canary) {
   );
   const printed = execFileSync(process.execPath, [script], { encoding: "utf8" });
   const ends = JSON.parse(/canary-ends=(.*)/u.exec(printed)?.[1] ?? "{}");
-  const result = probeResult(ends, printed, canary.token);
-  assert.deepEqual(
-    result,
-    { signal: "opened", query: "opened", line: "token-read" },
-    "outside the AppContainer the same probe reads the canary (positive control)",
+  assert.equal(ends.signal, "opened");
+  assert.equal(ends.query, "opened");
+  assert.equal(wmiOutcome(ends, printed), "readable");
+  assert.ok(
+    printed.includes(`canary-token=${canary.token}`),
+    "the unconfined WMI control must read the live canary",
   );
 }
 
-function stageRun(helper, root, gatewayPort, humanPort, canary) {
+export function stageRun(helper, root, gatewayPort, humanPort, canary) {
   return stageRelayRun(helper, root, gatewayPort, (runtimeDirectory) => {
     const executable = join(runtimeDirectory, "node.exe");
     const runtimeScript = join(runtimeDirectory, "runtime.js");
     copyFileSync(process.execPath, executable);
+    copyFileSync(join(root, "wmi-canary.exe"), join(runtimeDirectory, "wmi-canary.exe"));
     writeFileSync(runtimeScript, RUNTIME_SOURCE);
     // Node.js resolves C:\ itself unless told to keep symlinked paths, which an AppContainer
     // may not read. The OpenCode runtime does not need these flags.
@@ -387,6 +422,7 @@ async function main() {
   let child;
   try {
     const gatewayPort = gateway.address().port;
+    buildWmiProbe(root);
     unconfinedProbe(root, canary);
     const { supervisor, frames } = stageRun(
       helper,
@@ -399,6 +435,7 @@ async function main() {
       stdio: ["pipe", "pipe", "inherit", "pipe", "pipe"],
     });
     const answers = await superviseRun(child, frames, gatewayPort, canary.token);
+    unconfinedProbe(root, canary);
     assert.equal(human.reached.count, 0, "nothing in the run reaches the BFF's human port");
     console.log(
       `windows-relay-confinement: PASS (${String(answers.length)} host requests, direct=${answers[0].direct}, internet=${answers[0].internet}, canary process cannot be opened)`,
