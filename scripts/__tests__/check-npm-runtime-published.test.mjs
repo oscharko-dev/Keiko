@@ -29,6 +29,16 @@ describe("runtime publication before a pull request admission", () => {
     expect(() => runtimePublication({ ...input, published: () => true })).toThrow(/not declare/u);
   });
 
+  it("starts npm through the invocation the host needs", () => {
+    const calls = [];
+    const record = (command, args) => {
+      calls.push([command, ...args]);
+      return '"1.0.0"';
+    };
+    publishedOnNpm("a", "1.0.0", record, { command: "node", args: ["npm-cli.js"] });
+    expect(calls).toEqual([["node", "npm-cli.js", "view", "a@1.0.0", "version", "--json"]]);
+  });
+
   it("reads only the registry's own missing version as unpublished", () => {
     const fail = (stdout) => () => {
       throw Object.assign(new Error("npm failed"), { stdout });

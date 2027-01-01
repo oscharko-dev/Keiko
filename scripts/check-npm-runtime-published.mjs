@@ -4,6 +4,8 @@
 // measured, with its reason. Every other absence fails: nothing is skipped silently.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
+import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 import { requiredPlatformRuntimePackageNames } from "./release-workspace-policy.mjs";
 
@@ -23,13 +25,23 @@ export function runtimePublication({ head, base, names, published }) {
 
 // Only the registry's own "no such version" means unpublished. An outage or any other failure of
 // the lookup is an error, never a reason to leave the admission out.
-export function publishedOnNpm(name, version, run = execFileSync) {
+export function publishedOnNpm(
+  name,
+  version,
+  run = execFileSync,
+  npm = hostNpmInvocation(resolveHostExecutable("npm")),
+) {
   try {
-    const answer = run("npm", ["view", `${name}@${version}`, "version", "--json"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 60_000,
-    });
+    // Windows cannot start npm.cmd directly, so the host invocation names npm's own CLI there.
+    const answer = run(
+      npm.command,
+      [...npm.args, "view", `${name}@${version}`, "version", "--json"],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 60_000,
+      },
+    );
     return String(answer).includes(version);
   } catch (error) {
     if (String(error?.stdout ?? "").includes('"E404"')) return false;
